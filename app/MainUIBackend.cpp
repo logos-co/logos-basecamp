@@ -1,4 +1,5 @@
 #include "MainUIBackend.h"
+#include "logos_api_client.h"
 
 #include <QDebug>
 
@@ -9,8 +10,12 @@
 #include "ShellIntentInstaller.h"
 #include "ShellIntentEndpoint.h"
 #include "ShellIntents.h"
+#include "DefaultApps.h"
+#include "IntentChooserQueue.h"
+#include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
 #include "UIPluginPresenter.h"
+#include "intents/IntentsModuleHost.h"
 #include "AppsModel.h"
 #include "BasecampModelRoles.h"
 #include "ShellSections.h"
@@ -19,15 +24,26 @@
 #include "UIPluginManager.h"
 #include "PackageCoordinator.h"
 #include "BuildInfo.h"
+#include "utils/BuiltInApps.h"
 #include "utils/InstalledPlacement.h"
 #include "utils/LogosBasecampPaths.h"
+#include "utils/RevealInFileManager.h"
 
 #include <QDebug>
 #include <QJSValue>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPointer>
 #include <QLoggingCategory>
 #include <QMap>
 #include <QNetworkInformation>
 #include <QTimer>
+
+#include <tuple>
+#include <type_traits>
 
 // Off below warnings by default:
 //   QT_LOGGING_RULES="logos.basecamp.intents.debug=true"
@@ -38,8 +54,29 @@ Q_LOGGING_CATEGORY(lcBasecampIntents, "logos.basecamp.intents", QtInfoMsg)
 // the test harness. Unqualified below to keep the use sites unchanged.
 using namespace ShellIntents;
 
+namespace {
+
+template <typename> struct SignalArgs;
+template <typename Class, typename... Args>
+struct SignalArgs<void (Class::*)(Args...)> { using type = std::tuple<std::decay_t<Args>...>; };
+
+// Re-emits `signal` as the backend's `reemitted`. connect() accepts a re-emit
+// that declares fewer arguments and drops the rest without a word, so it must
+// declare every one.
+template <typename Sender, typename Signal, typename Reemitted>
+void reemit(Sender* sender, Signal signal, MainUIBackend* backend, Reemitted reemitted)
+{
+    static_assert(std::is_same_v<typename SignalArgs<Signal>::type,
+                                 typename SignalArgs<Reemitted>::type>,
+                  "a re-emitted signal must declare every argument of the one it re-emits");
+    QObject::connect(sender, signal, backend, reemitted);
+}
+
+} // namespace
+
 MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
-                             const LogosBasecamp::HostProfile& hostProfile, QObject* parent)
+                             const LogosBasecamp::HostProfile& hostProfile,
+                             IntentsModuleHost* intentsHost, QObject* parent)
     : QObject(parent)
     , m_hostProfile(hostProfile)
     , m_currentActiveSectionIndex(0)
@@ -76,6 +113,25 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     m_intentRegistry = new IntentRegistry(this);
     m_intentBroker   = new IntentBroker(m_intentRegistry, /*presenter=*/nullptr, this);
     m_intentAdapter  = new IntentBridgeAdapter(m_intentBroker, this);
+    m_chooserQueue   = new IntentChooserQueue(this);
+    m_confirmations  = new ConfirmationQueue(this);
+    connect(m_chooserQueue, &IntentChooserQueue::show, this,
+            [this](const QString& id, const QString& intent, const QString& requester,
+                   const QVariantList& providers) {
+                // Its details and its not-installed section come from the
+                // catalog, which is fetched the first time something needs it.
+                if (m_packageCoordinator) m_packageCoordinator->requestCatalog();
+                emit intentChooserRequested(id, intent, requester, providers);
+            });
+    connect(m_chooserQueue, &IntentChooserQueue::close, this, &MainUIBackend::intentChooserDismissed);
+    // Claimed in main.cpp as soon as intents_module loaded; null when it is off.
+    m_intentsHost = m_hostProfile.intentsModule ? intentsHost : nullptr;
+    if (m_intentsHost) {
+        m_intentsHost->setParent(this);
+        m_intentsHost->setAttention(m_hostProfile.intentsAttention);
+    } else if (intentsHost) {
+        delete intentsHost;
+    }
 
     m_coreModuleManager = new CoreModuleManager(m_logosAPI, m_core, this);
     // Only what the package manager installed is integrity-checked: the user
@@ -84,7 +140,26 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
         m_coreModuleManager->setInstalledModulesRoot(LogosBasecampPaths::modulesDirectory());
     m_uiPluginManager   = new UIPluginManager(m_logosAPI, m_coreModuleManager, m_hostProfile, this);
     m_packageCoordinator    = new PackageCoordinator(m_logosAPI, m_coreModuleManager, m_uiPluginManager, m_appsModel, m_hostProfile, this);
-    m_appsModel->setInstallRegistry(m_packageCoordinator->installRegistry());
+    // It shows each one, or answers it at once.
+    m_confirmations->setBegin([this](const ConfirmationQueue::Request& r) {
+        m_packageCoordinator->beginPackageConfirmation(r.id, r.intent, r.params, r.requester);
+        return true;
+    });
+    m_packageCoordinator->setChangeInFlight([this]() { return !m_confirmations->changing().isEmpty(); });
+    connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
+            m_confirmations, &ConfirmationQueue::installedChanged);
+    connect(m_packageCoordinator, &PackageCoordinator::packageOnItsWay,
+            m_confirmations, &ConfirmationQueue::progressed);
+    connect(m_packageCoordinator, &PackageCoordinator::packageFilesChanged,
+            m_confirmations, &ConfirmationQueue::activity);
+    connect(m_uiPluginManager, &UIPluginManager::installerChangeEnded,
+            m_confirmations, &ConfirmationQueue::changeEnded);
+    // The app making a change closed: nothing is making it any more.
+    connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged, this, [this]() {
+        const QString changing = m_confirmations->changing();
+        if (!changing.isEmpty() && !m_uiPluginManager->isUiAppLoaded(changing))
+            m_confirmations->requesterGone(changing);
+    });
     // The platform's own backend: by features alone Qt can pick glib, which
     // outside Linux never sees the connection go.
     if (QNetworkInformation::loadDefaultBackend()) {
@@ -112,6 +187,7 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     m_intentPresenter->setDialogProbe([this]() { return m_overlayActive; });
     m_intentBroker->setPresenter(m_intentPresenter);
     wireIntents();
+    if (m_intentsHost) wireIntentsModule();
 
     // Forward manager signals into our own signals of the same name. QML
     // binds to these; by funneling through the facade we keep a stable
@@ -133,103 +209,93 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                 m_pendingUiModulesRefresh = false;
                 endModulesLoading();
             });
-    connect(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
-            this,              &MainUIBackend::launcherAppsChanged);
-    connect(m_uiPluginManager, &UIPluginManager::recentlyClosedAppsChanged,
-            this,              &MainUIBackend::recentlyClosedAppsChanged);
-    connect(m_uiPluginManager, &UIPluginManager::loadingModulesChanged,
-            this,              &MainUIBackend::loadingModulesChanged);
-    connect(m_uiPluginManager, &UIPluginManager::stoppedAppsChanged,
-            this,              &MainUIBackend::stoppedAppsChanged);
-    connect(m_uiPluginManager, &UIPluginManager::currentVisibleAppChanged,
-            this,              &MainUIBackend::currentVisibleAppChanged);
-    connect(m_uiPluginManager, &UIPluginManager::navigateToApps,
-            this,              &MainUIBackend::navigateToApps);
-    connect(m_uiPluginManager, &UIPluginManager::packageInstallFailedNotice,
-            this,              &MainUIBackend::installFailureNoticeRequested);
-    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice,
-            this,              &MainUIBackend::loadFailureNoticeRequested);
-    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested,
-            this,              &MainUIBackend::missingDepsPopupRequested);
-    connect(m_uiPluginManager, &UIPluginManager::unloadCascadeConfirmationRequested,
-            this,              &MainUIBackend::unloadCascadeConfirmationRequested);
-    connect(m_uiPluginManager, &UIPluginManager::pluginWindowRequested,
-            this,              &MainUIBackend::pluginWindowRequested);
-    connect(m_uiPluginManager, &UIPluginManager::pluginWindowRemoveRequested,
-            this,              &MainUIBackend::pluginWindowRemoveRequested);
-    connect(m_uiPluginManager, &UIPluginManager::presentAppRequested,
-            this,              &MainUIBackend::presentAppRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
+           this,              &MainUIBackend::launcherAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::recentlyClosedAppsChanged,
+           this,              &MainUIBackend::recentlyClosedAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::loadingModulesChanged,
+           this,              &MainUIBackend::loadingModulesChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::stoppedAppsChanged,
+           this,              &MainUIBackend::stoppedAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::currentVisibleAppChanged,
+           this,              &MainUIBackend::currentVisibleAppChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::navigateToApps,
+           this,              &MainUIBackend::navigateToApps);
+    reemit(m_uiPluginManager, &UIPluginManager::packageInstallFailedNotice,
+           this,              &MainUIBackend::installFailureNoticeRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice,
+           this,              &MainUIBackend::loadFailureNoticeRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested,
+           this,              &MainUIBackend::missingDepsPopupRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::unloadCascadeConfirmationRequested,
+           this,              &MainUIBackend::unloadCascadeConfirmationRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::pluginWindowRequested,
+           this,              &MainUIBackend::pluginWindowRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::pluginWindowRemoveRequested,
+           this,              &MainUIBackend::pluginWindowRemoveRequested);
+    reemit(m_uiPluginManager, &UIPluginManager::presentAppRequested,
+           this,              &MainUIBackend::presentAppRequested);
 
     // Forward PackageCoordinator dialog signals. One uninstallPlanRequested
-    // serves all four initiators — see buildPlanPayload.
-    connect(m_packageCoordinator, &PackageCoordinator::uninstallPlanRequested,
-            this,             &MainUIBackend::uninstallPlanRequested);
-    connect(m_packageCoordinator, &PackageCoordinator::dependencyDataReadyChanged,
-            this,             &MainUIBackend::dependencyDataReadyChanged);
+    // serves one package or several — see buildPlanPayload.
+    reemit(m_packageCoordinator, &PackageCoordinator::uninstallPlanRequested,
+           this,             &MainUIBackend::uninstallPlanRequested);
+    reemit(m_packageCoordinator, &PackageCoordinator::dependencyDataReadyChanged,
+           this,             &MainUIBackend::dependencyDataReadyChanged);
     // Distinct upgrade/downgrade/reinstall cascade signal — same dialog shape
     // as the uninstall variant, but the title + body need the target version +
     // UpgradeMode so a downgrade doesn't look like a bare uninstall.
-    connect(m_packageCoordinator, &PackageCoordinator::upgradeCascadeConfirmationRequested,
-            this,             &MainUIBackend::upgradeCascadeConfirmationRequested);
-    connect(m_packageCoordinator, &PackageCoordinator::optionalGatePreviewUpdated,
-            this, &MainUIBackend::optionalGatePreviewUpdated);
-    connect(m_packageCoordinator, &PackageCoordinator::installGateConfirmationRequested,
-            this,             &MainUIBackend::installGateConfirmationRequested);
-    connect(m_packageCoordinator, &PackageCoordinator::requestOpenAddApplicationDialog,
-            this,             &MainUIBackend::requestOpenAddApplicationDialog);
-    connect(m_packageCoordinator, &PackageCoordinator::addApplicationDataUpdated,
-            this,             &MainUIBackend::addApplicationDataUpdated);
-    connect(m_packageCoordinator, &PackageCoordinator::launchAppRequested,
-            this,             &MainUIBackend::launchAppRequested);
+    reemit(m_packageCoordinator, &PackageCoordinator::upgradeCascadeConfirmationRequested,
+           this,             &MainUIBackend::upgradeCascadeConfirmationRequested);
+    reemit(m_packageCoordinator, &PackageCoordinator::optionalGatePreviewUpdated,
+           this, &MainUIBackend::optionalGatePreviewUpdated);
+    reemit(m_packageCoordinator, &PackageCoordinator::installGateConfirmationRequested,
+           this,             &MainUIBackend::installGateConfirmationRequested);
+    reemit(m_packageCoordinator, &PackageCoordinator::confirmationWithdrawn,
+           this,             &MainUIBackend::confirmationWithdrawn);
     connect(m_packageCoordinator, &PackageCoordinator::launchAppRequested,
             this, [this](const QString& name) {
         m_uiPluginManager->onAppLauncherClicked(name);
     }, Qt::QueuedConnection);
-    // The resolver's required packages are cached here and published as a
-    // property; QML binds a shell-declared AppsFilterProxy to it. Nothing on
-    // this side holds a pointer to that proxy.
-    connect(m_packageCoordinator, &PackageCoordinator::requiredPackagesResolved,
-            this, [this](const QVariantList& entries) {
-        if (m_requiredPackages == entries) return;
-        m_requiredPackages = entries;
-        emit requiredPackagesChanged();
-    });
-
-    // Widened to int at this hop rather than connected signal-to-signal, so
-    // the conversion is written down instead of relying on the implicit
-    // enum-to-int the connect check would otherwise permit silently.
-    connect(m_packageCoordinator, &PackageCoordinator::catalogInstallStageChanged,
-            this, [this](const QString& name, InstallStage::Value stage) {
-        emit catalogInstallStageChanged(name, static_cast<int>(stage));
-    });
-    connect(m_packageCoordinator, &PackageCoordinator::catalogInstallFinished,
-            this,             &MainUIBackend::catalogInstallFinished);
-    connect(m_packageCoordinator, &PackageCoordinator::catalogInstallFailed,
-            this,             &MainUIBackend::catalogInstallFailed);
+    // An app goes to App Manager, any other package to Package Manager.
+    connect(m_packageCoordinator, &PackageCoordinator::installRequested,
+            this, [this](const QString& name, const QString& repositoryUrl) {
+        const QString type = m_appsModel
+            ? m_appsModel->rowDataByName(name, repositoryUrl).value(QStringLiteral("type")).toString()
+            : QString();
+        if (logos::defaultapps::installSlotFor(type) == logos::defaultapps::Slot::Apps)
+            requestAppInstall(name, repositoryUrl);
+        else
+            requestPackageInstall(name, repositoryUrl);
+    }, Qt::QueuedConnection);
 
     // Package repositories — pure re-emits so QML binding to backend.*
-    connect(m_packageCoordinator, &PackageCoordinator::repositoriesChanged,
-            this,             &MainUIBackend::repositoriesChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::installTrustUpdated,
-            this,             &MainUIBackend::installTrustUpdated);
-    connect(m_packageCoordinator, &PackageCoordinator::trustedPublishersChanged,
-            this,             &MainUIBackend::trustedPublishersChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::trustedPublisherChangeFailed,
-            this,             &MainUIBackend::trustedPublisherChangeFailed);
-    connect(m_packageCoordinator, &PackageCoordinator::installRefused,
-            this,             &MainUIBackend::installFailureNoticeRequested);
-    connect(m_packageCoordinator, &PackageCoordinator::repositoriesLoadingChanged,
-            this,             &MainUIBackend::repositoriesLoadingChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::downloadSourceChanged,
-            this,             &MainUIBackend::downloadSourceChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::onboardingRequiredChanged,
-            this,             &MainUIBackend::onboardingRequiredChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::storageStateChanged,
-            this,             &MainUIBackend::storageStateChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::appsLoadingChanged,
-            this,             &MainUIBackend::appsLoadingChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted,
-            this,             &MainUIBackend::repositoryOperationCompleted);
+    reemit(m_packageCoordinator, &PackageCoordinator::repositoriesChanged,
+           this,             &MainUIBackend::repositoriesChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::installTrustUpdated,
+           this,             &MainUIBackend::installTrustUpdated);
+    reemit(m_packageCoordinator, &PackageCoordinator::trustedPublishersChanged,
+           this,             &MainUIBackend::trustedPublishersChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::trustedPublisherChangeFailed,
+           this,             &MainUIBackend::trustedPublisherChangeFailed);
+    reemit(m_packageCoordinator, &PackageCoordinator::installRefused,
+           this,             &MainUIBackend::installFailureNoticeRequested);
+    connect(m_packageCoordinator, &PackageCoordinator::builtInCopySetAside,
+            this,             &MainUIBackend::noticeBuiltInCopy);
+    connect(m_coreModuleManager,  &CoreModuleManager::builtInCopySetAside,
+            this,             &MainUIBackend::noticeBuiltInCopy);
+    reemit(m_packageCoordinator, &PackageCoordinator::repositoriesLoadingChanged,
+           this,             &MainUIBackend::repositoriesLoadingChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::downloadSourceChanged,
+           this,             &MainUIBackend::downloadSourceChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::onboardingRequiredChanged,
+           this,             &MainUIBackend::onboardingRequiredChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::storageStateChanged,
+           this,             &MainUIBackend::storageStateChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::appsLoadingChanged,
+           this,             &MainUIBackend::appsLoadingChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted,
+           this,             &MainUIBackend::repositoryOperationCompleted);
 
     // Any of the three managers can trigger coreModulesChanged:
     //   * CoreModuleManager on stats-tick / refresh
@@ -282,6 +348,7 @@ QAbstractItemModel* MainUIBackend::appsModel() const
 
 void MainUIBackend::beginShutdown()
 {
+    if (m_intentsHost) m_intentsHost->shutdown();   // modules stopping now stay stopped
     if (m_uiPluginManager) {
         m_uiPluginManager->shutdown();
     }
@@ -416,6 +483,7 @@ void MainUIBackend::wireIntents()
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped,
             this, [this](const QString& name, QWidget* widget) {
                 m_intentBroker->onAppUnavailable(name);
+                m_confirmations->requesterGone(name);
                 emit appStopped(widget, name);
             });
     connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested,
@@ -423,31 +491,20 @@ void MainUIBackend::wireIntents()
                 m_intentBroker->onAppUnavailable(name);
             });
 
-    // Chooser signals are re-emitted for QML. The broker itself is NOT put into
+    // The chooser reaches QML through this seam alone, which also tells the
+    // broker whether anyone is listening. The broker itself is NOT put into
     // the QML context — that would break the facade contract this class holds.
-    connect(m_intentBroker, &IntentBroker::chooserRequested,
-            this,           &MainUIBackend::intentChooserRequested);
-    connect(m_intentBroker, &IntentBroker::chooserDismissed,
-            this,           &MainUIBackend::intentChooserDismissed);
-
-    // …and the seam that tells the broker whether anyone is actually listening
-    // to those signals. Counting receivers on the broker would always report
-    // the two connections just made above.
     m_intentChooser = std::make_unique<ShellIntentChooser>(
         [this](const QString& dispatchId, const QString& intent,
                const QString& requesterName, const QVariantList& providers) {
             const int receivers = this->receivers(
                 SIGNAL(intentChooserRequested(QString, QString, QString, QVariantList)));
-            if (receivers > 0) {
-                // Its details and its not-installed section come from the
-                // catalog, which is fetched the first time something needs it.
-                if (m_packageCoordinator) m_packageCoordinator->requestCatalog();
-                emit intentChooserRequested(dispatchId, intent, requesterName, providers);
-            }
+            if (receivers > 0)
+                m_chooserQueue->request({dispatchId, intent, requesterName, providers});
             return receivers;
         },
         [this](const QString& dispatchId) {
-            emit intentChooserDismissed(dispatchId);
+            m_chooserQueue->withdraw(dispatchId);
         });
     m_intentBroker->setChooser(m_intentChooser.get());
 
@@ -503,42 +560,27 @@ void MainUIBackend::wireIntents()
     m_shellEndpoint = std::make_unique<ShellIntentEndpoint>(
         [this](const QString& dispatchId, const QString& intent,
                const QVariantMap& params, const QString& requesterName) {
-            // Package confirmations are serviced in C++, NOT through the QML
-            // relay below: PackageCoordinator owns the cascade-unload that must
-            // finish before the requester is told it may delete anything, the
-            // dependent caches the dialog is drawn from, and the pending
-            // dispatch id that binds an answer to the dialog it came from.
-            //
-            // They also could not use the relay's receiver count: that counts
-            // ContentViews' connections, and these dialogs live in the separate
-            // OverlayDialogs widget.
-            // Also serviced in C++ rather than the QML relay: it takes a
-            // parameter, has to decide whether the named app is installed, and
-            // must answer on a timing floor. A `case` in ContentViews' switch
-            // could do none of that.
-            if (intent == kAppLaunchIntent)
-                return beginAppLaunch(dispatchId, params);
-
-            if (kPackageConfirmIntents.contains(intent)) {
-                return m_packageCoordinator
-                    && m_packageCoordinator->beginPackageConfirmation(
-                           dispatchId, intent, params, requesterName)
-                    ? 1 : 0;
-            }
-            const int receivers =
-                this->receivers(SIGNAL(shellIntentRequested(QString, QString, QVariantMap, QString)));
-            if (receivers > 0)
-                emit shellIntentRequested(dispatchId, intent, params, requesterName);
-            return receivers;
+            return deliverShellIntent(dispatchId, intent, params, requesterName);
         });
+    // The confirmation lets go of it before the queue shows the next, which
+    // it would otherwise refuse as one already open.
+    m_shellEndpoint->setOnEnded([this](const QString& dispatchId) {
+        if (m_packageCoordinator) m_packageCoordinator->shellIntentEnded(dispatchId);
+        m_confirmations->withdrawn(dispatchId);
+    });
     m_intentBroker->registerEndpoint(QStringLiteral("main_ui"), m_shellEndpoint.get());
 
     // How PackageCoordinator answers. A callback rather than the broker itself,
     // so it never has to know one exists.
     if (m_packageCoordinator) {
         m_packageCoordinator->setIntentResponder(
-            [this](const QString& requestId, bool ok, const QString& error, const QVariant& data) {
-                return respondToShellIntent(requestId, ok, data, error);
+            [this](const QString& requestId, bool ok, const QString& error, const QVariant& data,
+                   std::function<void(bool)> heard) {
+                answerShellIntent(requestId, ok, data, error,
+                                  [this, requestId, ok, data, heard = std::move(heard)](bool taken) {
+                                      m_confirmations->answered(requestId, ok && taken, data);
+                                      if (heard) heard(taken);
+                                  });
             });
     }
 
@@ -570,11 +612,31 @@ void MainUIBackend::wireIntents()
         LinkRequestCoordinator::requesterName(), ShellIntents::kWebReachableIntents);
 
     m_linkRequests = new LinkRequestCoordinator(m_intentBroker, m_intentRegistry, this);
-    connect(m_linkRequests, &LinkRequestCoordinator::linkFailed,
-            this, &MainUIBackend::linkFailed);
+    reemit(m_linkRequests, &LinkRequestCoordinator::linkFailed,
+           this, &MainUIBackend::linkFailed);
     if (m_hostProfile.packageCatalog && m_packageCoordinator) {
         m_linkRequests->setCatalogGate([this](std::function<void()> then) {
             m_packageCoordinator->whenCatalogLoaded(std::move(then));
+        });
+    }
+    // With intents_module, links go through it alone, as the link requester.
+    if (m_intentsHost) {
+        m_linkRequests->setSubmitter([this](const QString& requestId, const QString& intent,
+                                            const QVariantMap& params) {
+            QPointer<LinkRequestCoordinator> links(m_linkRequests);
+            // A refusal comes back as a `failed` result, like any other.
+            m_intentsHost->shellRequest(intent, params, /*asLink=*/true,
+                [this, links, requestId, intent](const QVariantMap& envelope) {
+                    // Nothing installed publishes it to the web; a package not installed yet may.
+                    if (envelope.value(QStringLiteral("error")).toString() == QStringLiteral("not_declared")
+                        && m_intentRegistry) {
+                        const QStringList candidates = m_intentRegistry->installableFor(
+                            LinkRequestCoordinator::requesterName(), intent);
+                        if (!candidates.isEmpty()) m_intentInstaller->offerInstall(intent, candidates);
+                    }
+                    if (links) links->resultArrived(requestId, envelope);
+                });
+            return true;
         });
     }
 
@@ -582,9 +644,194 @@ void MainUIBackend::wireIntents()
     m_intentRegistryBootstrapped = true;
 }
 
+int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& intent,
+                                      const QVariantMap& params, const QString& requesterName)
+{
+    // Package confirmations are serviced in C++, NOT through the QML
+    // relay below: PackageCoordinator owns the cascade-unload that must
+    // finish before the requester is told it may delete anything, the
+    // dependent caches the dialog is drawn from, and the pending
+    // dispatch id that binds an answer to the dialog it came from.
+    //
+    // They also could not use the relay's receiver count: that counts
+    // ContentViews' connections, and these dialogs live in the separate
+    // OverlayDialogs widget.
+    // Also serviced in C++ rather than the QML relay: it takes a
+    // parameter, has to decide whether the named app is installed, and
+    // must answer on a timing floor. A `case` in ContentViews' switch
+    // could do none of that.
+    if (intent == kAppLaunchIntent)
+        return beginAppLaunch(dispatchId, params);
+
+    // One approved change at a time, whichever app asks (ConfirmationQueue).
+    if (kPackageConfirmIntents.contains(intent)) {
+        if (!m_packageCoordinator) return 0;
+        m_confirmations->submit({dispatchId, intent, params, requesterName});
+        return 1;
+    }
+    const int receivers =
+        this->receivers(SIGNAL(shellIntentRequested(QString, QString, QVariantMap, QString)));
+    if (receivers > 0)
+        emit shellIntentRequested(dispatchId, intent, params, requesterName);
+    return receivers;
+}
+
+void MainUIBackend::wireIntentsModule()
+{
+    if (!m_intentsHost->isClaimed()) return;
+#ifdef ENABLE_QML_INSPECTOR
+    m_intentsHost->setAcceptSynthesizedInput(true);
+#endif
+    m_intentsHost->declareShell(ShellIntents::moduleDeclaration(
+        QStringLiteral("main_ui"),
+        QStringLiteral("Logos"),
+        QStringLiteral("qrc:/qt/qml/Basecamp/Icons/assets/settings.svg"),
+        LinkRequestCoordinator::requesterName()));
+    m_intentsHost->setPresenter(m_intentPresenter);
+    m_intentsHost->setShellProvider([this](const QString& id, const QString& intent,
+                                           const QVariantMap& params, const QString& requester) {
+        return deliverShellIntent(id, intent, params, requester);
+    });
+    // A core module the person chose starts as the Module Inspector would
+    // start it; an app's backend starts with its app, in the host.
+    m_intentsHost->setAppOfModule([this](const QString& module) {
+        return m_uiPluginManager->appOfBackend(module);
+    });
+    // Its package: an app's backend ships in its app's.
+    m_intentsHost->setRequesterBundled([this](const QString& module) {
+        const QString app = m_uiPluginManager->appOfBackend(module);
+        return m_packageCoordinator
+            && m_packageCoordinator->requesterIsBundled(app.isEmpty() ? module : app);
+    });
+    // Basecamp's own requests go to the default app for them with no chooser:
+    // its Install to App Manager, its Details to Package Manager.
+    m_intentsHost->setDefaultProvider([](const QString& intent) {
+        return logos::defaultapps::defaultProviderFor(intent);
+    });
+    m_intentsHost->setProviderStarter([this](const QString& provider, std::function<void()> done) {
+        if (!m_coreModuleManager->knownModules().contains(provider)
+            || m_coreModuleManager->loadedModules().contains(provider)) {
+            done();
+            return;
+        }
+        m_coreModuleManager->loadModuleInBackground(provider, [done](bool) { done(); });
+    });
+    m_uiPluginManager->setIntentsModuleHost(m_intentsHost);
+
+    // Pulled from the event loop, never from inside the event's callback.
+    if (LogosAPIClient* client = m_logosAPI->getClient(QStringLiteral("intents_module"))) {
+        client->onEventWhenAvailable(
+            QStringLiteral("intents_module"), QStringLiteral("work_available"),
+            [host = QPointer<IntentsModuleHost>(m_intentsHost)](const QString&, const QVariantList&) {
+                if (host) QMetaObject::invokeMethod(host, &IntentsModuleHost::pullWork, Qt::QueuedConnection);
+            });
+    }
+    // What was asked before anyone listened.
+    QMetaObject::invokeMethod(m_intentsHost, &IntentsModuleHost::pullWork, Qt::QueuedConnection);
+
+    connect(m_intentsHost, &IntentsModuleHost::chooserRequested, this,
+            [this](const QString& id, const QString& intent, const QString& requester,
+                   const QVariantList& providers) {
+                m_chooserQueue->request({id, intent, requester, providers});
+            });
+    connect(m_intentsHost, &IntentsModuleHost::chooserDismissed,
+            m_chooserQueue, &IntentChooserQueue::withdraw);
+    connect(m_intentsHost, &IntentsModuleHost::shellDeliveryEnded, this,
+            [this](const QString& id) {
+                if (m_packageCoordinator) m_packageCoordinator->shellIntentEnded(id);
+                m_confirmations->withdrawn(id);
+            });
+    // Someone else may hold it now: it does not keep running.
+    connect(m_intentsHost, &IntentsModuleHost::presenterRoleLost, this, [this]() {
+        qWarning() << "intents_module could not be claimed again; unloading it";
+        m_coreModuleManager->unloadModule(QStringLiteral("intents_module"));
+    });
+    connect(m_intentsHost, &IntentsModuleHost::installOffered, this,
+            [this](const QString& intent) {
+                // Basecamp's own requests fall back to the App Manager instead.
+                if (ShellIntents::kShellUses.contains(intent)) return;
+                const QStringList candidates = m_intentRegistry
+                    ? m_intentRegistry->installableProvidersFor(intent) : QStringList{};
+                if (candidates.isEmpty()) m_intentInstaller->nothingInstallable(intent);
+                else m_intentInstaller->offerInstall(intent, candidates);
+            });
+    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice, this,
+            [this](const QString& name, const QString&) { m_intentsHost->appLoadFailed(name); });
+    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested, this,
+            [this](const QString& name, const QVariantList&, const QString&) {
+                m_intentsHost->appLoadFailed(name);
+            });
+    connect(m_uiPluginManager, &UIPluginManager::appReady,
+            m_intentsHost, &IntentsModuleHost::appReady);
+    connect(m_uiPluginManager, &UIPluginManager::appBackendStopped, this,
+            [this](const QString& name, QWidget*) { m_intentsHost->unregisterBackend(name); });
+    connect(m_coreModuleManager, &CoreModuleManager::coreModulesChanged,
+            this, &MainUIBackend::pushInstalledToIntentsModule);
+    connect(m_coreModuleManager, &CoreModuleManager::coreModulesChanged,
+            this, &MainUIBackend::keepIntentsModuleRunning);
+}
+
+void MainUIBackend::keepIntentsModuleRunning()
+{
+    if (!m_intentsHost->takeReload(
+            m_coreModuleManager->loadedModules().contains(QStringLiteral("intents_module"))))
+        return;
+    qWarning() << "intents_module stopped; loading it again";
+    QPointer<IntentsModuleHost> host(m_intentsHost);
+    m_coreModuleManager->loadModuleInBackground(QStringLiteral("intents_module"), [host](bool loaded) {
+        if (host) host->reloadFinished(loaded);
+    });
+}
+
+// Apps and core modules alike. An app asks and answers through its backend,
+// which goes in with the app's name and icon; the app itself is only a name there.
+void MainUIBackend::pushInstalledToIntentsModule()
+{
+    if (!m_intentsHost || !m_uiPluginManager || !m_coreModuleManager) return;
+    const QMap<QString, QVariantMap> plugins = m_uiPluginManager->uiPluginMetadataSnapshot();
+    const QStringList known = m_coreModuleManager->knownModules();
+    QJsonArray installed;
+    for (auto it = plugins.cbegin(); it != plugins.cend(); ++it) {
+        const QString installDir = it.value().value(QStringLiteral("installDir")).toString();
+        const QString displayName = displayNameFor(it.key());
+        const QString icon = m_uiPluginManager->pluginIconUrl(it.key());
+        installed.append(QJsonObject{
+            {QStringLiteral("name"), it.key()},
+            {QStringLiteral("installDir"), installDir},
+            {QStringLiteral("displayName"), displayName},
+            {QStringLiteral("iconSource"), icon}});
+        // From the metadata.json its app ships for it, under its name, whether
+        // or not it ran yet: the core knows it only once the app first opens.
+        // Not when an installed module has the name: that one runs instead
+        // (PluginLoader refuses the app's), and is only itself.
+        const QString backend = m_uiPluginManager->backendOfApp(it.key());
+        if (backend.isEmpty() || (known.contains(backend) && !m_uiPluginManager->isAppBackend(backend)))
+            continue;
+        installed.append(QJsonObject{
+            {QStringLiteral("name"), backend},
+            {QStringLiteral("installDir"), QDir(installDir).filePath(backend)},
+            {QStringLiteral("displayName"), displayName},
+            {QStringLiteral("iconSource"), icon}});
+    }
+    if (m_core) {
+        for (const QJsonValue& v : QJsonDocument::fromJson(m_core->modulesInfoJson().toUtf8()).array()) {
+            const QJsonObject module = v.toObject();
+            const QString name = module.value(QStringLiteral("name")).toString();
+            if (name.isEmpty() || plugins.contains(name) || m_uiPluginManager->isAppBackend(name)) continue;
+            const QFileInfo path(module.value(QStringLiteral("path")).toString());
+            installed.append(QJsonObject{
+                {QStringLiteral("name"), name},
+                {QStringLiteral("installDir"), path.isDir() ? path.absoluteFilePath() : path.absolutePath()},
+                {QStringLiteral("displayName"), displayNameFor(name)}});
+        }
+    }
+    m_intentsHost->setInstalled(installed);
+}
+
 void MainUIBackend::rebuildIntentRegistry()
 {
     if (!m_intentRegistry || !m_uiPluginManager) return;
+    pushInstalledToIntentsModule();
     m_intentRegistry->rebuild(
         m_uiPluginManager->uiPluginMetadataSnapshot(),
         [this](const QString& name) { return displayNameFor(name); },
@@ -657,6 +904,12 @@ void MainUIBackend::rebuildInstallableProviders()
 bool MainUIBackend::respondToShellIntent(const QString& requestId, bool ok,
                                          const QVariant& data, const QString& error)
 {
+    return answerShellIntent(requestId, ok, data, error, {});
+}
+
+bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const QVariant& data,
+                                      const QString& error, std::function<void(bool)> heard)
+{
     // `data` is an untyped QVariant, so QML hands over the QJSValue wrapper
     // untouched — and a QJSValue is engine-bound, hence non-canonical, so the
     // broker would drop the response and mint `failed` at a caller that did
@@ -666,19 +919,29 @@ bool MainUIBackend::respondToShellIntent(const QString& requestId, bool ok,
                         ? data.value<QJSValue>().toVariant()
                         : data;
 
-    if (!m_intentBroker || !m_shellEndpoint) return false;
-    return m_intentBroker->submitResponse(m_shellEndpoint.get(), requestId, ok, flat, error);
+    if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId))
+        return m_intentsHost->respondShell(requestId, ok, flat, error, std::move(heard));
+    const bool taken = m_intentBroker && m_shellEndpoint
+        && m_intentBroker->submitResponse(m_shellEndpoint.get(), requestId, ok, flat, error);
+    if (heard) heard(taken);
+    return taken;
 }
 
 void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
                                          const QString& providerName)
 {
-    if (m_intentBroker) m_intentBroker->resolveChooser(dispatchId, providerName);
+    if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
+        m_intentsHost->choose(dispatchId, providerName);
+    else if (m_intentBroker)
+        m_intentBroker->resolveChooser(dispatchId, providerName);
 }
 
 void MainUIBackend::cancelIntentChooser(const QString& dispatchId)
 {
-    if (m_intentBroker) m_intentBroker->cancelChooser(dispatchId);
+    if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
+        m_intentsHost->cancelChoice(dispatchId);
+    else if (m_intentBroker)
+        m_intentBroker->cancelChooser(dispatchId);
 }
 
 QString MainUIBackend::repositoryUrlFor(const QString& packageName) const
@@ -740,7 +1003,10 @@ QVariantMap MainUIBackend::providerDetailsFor(const QString& packageName) const
     out.insert(QStringLiteral("moduleName"), packageName);
     out.insert(QStringLiteral("displayName"), displayNameFor(packageName));
 
-    if (m_packageCoordinator) {
+    // Basecamp's own requests and links come from no package.
+    const bool aPackage = packageName != QLatin1String("main_ui")
+                          && packageName != LinkRequestCoordinator::requesterName();
+    if (m_packageCoordinator && aPackage) {
         out.insert(QStringLiteral("trust"), m_packageCoordinator->installedTrust(packageName));
         out.insert(QStringLiteral("installType"),
                    m_packageCoordinator->installType(packageName));
@@ -782,39 +1048,86 @@ void MainUIBackend::showPackageDetails(const QString& packageName)
     // all to reach one settings screen — and it has since been deleted in
     // favour of the generic path. Adding a second would be walking backwards.
     // This also means the shell dogfoods the mechanism it asks apps to use.
-    if (m_intentBroker && m_shellEndpoint
-        && m_registryDeclares(QStringLiteral("packages.show"))) {
-        m_intentBroker->submit(m_shellEndpoint.get(),
-                               QStringLiteral("shell-details-") + packageName,
-                               QStringLiteral("packages.show"),
-                               QVariantMap{{QStringLiteral("name"), packageName}});
-        return;
-    }
-
-    showPackageDetailsFallback(packageName);
+    QPointer<MainUIBackend> self(this);
+    askInstallerApp(QStringLiteral("packages.show"), {{QStringLiteral("name"), packageName}},
+                    [self, packageName]() {
+        if (self) self->showPackageDetailsFallback(packageName);
+    });
 }
 
-void MainUIBackend::requestPackageInstall(const QString& packageName)
+void MainUIBackend::requestAppInstall(const QString& appName, const QString& repositoryUrl)
+{
+    if (appName.isEmpty()) return;
+    QVariantMap params{{QStringLiteral("name"), appName}};
+    // Two repositories can list it: the one its tile came from.
+    if (!repositoryUrl.isEmpty()) params.insert(QStringLiteral("repositoryUrl"), repositoryUrl);
+    QPointer<MainUIBackend> self(this);
+    askInstallerApp(QStringLiteral("apps.install"), params, [self]() {
+        if (self) self->setCurrentActiveSectionIndex(ShellSection::AppManager);
+    });
+}
+
+void MainUIBackend::requestPackageInstall(const QString& packageName, const QString& repositoryUrl)
 {
     if (packageName.isEmpty()) return;
-    if (m_intentBroker && m_shellEndpoint
-        && m_registryDeclares(QStringLiteral("packages.install"))) {
-        m_intentBroker->submit(m_shellEndpoint.get(),
-                               QStringLiteral("shell-install-") + packageName,
-                               QStringLiteral("packages.install"),
-                               QVariantMap{{QStringLiteral("name"), packageName}});
-        return;
-    }
-
-    if (m_packageCoordinator)
-        m_packageCoordinator->openApp(packageName, repositoryUrlFor(packageName),
-                                      {}, /*allowFastLaunch=*/false);
+    QVariantMap params{{QStringLiteral("name"), packageName}};
+    if (!repositoryUrl.isEmpty()) params.insert(QStringLiteral("repositoryUrl"), repositoryUrl);
+    QPointer<MainUIBackend> self(this);
+    askInstallerApp(QStringLiteral("packages.install"), params, [self]() {
+        if (self) self->setCurrentActiveSectionIndex(ShellSection::PackageManager);
+    });
 }
 
-bool MainUIBackend::m_registryDeclares(const QString& intent) const
+void MainUIBackend::searchApps(const QString& query)
 {
-    return m_intentRegistry
-        && m_intentRegistry->resolve(intent).status != IntentRegistry::None;
+    setCurrentActiveSectionIndex(ShellSection::AppManager);
+    if (query.isEmpty()) return;
+    // Its section is in front already; the query reaches App Manager only
+    // through intents_module.
+    askInstallerApp(QStringLiteral("apps.search"), {{QStringLiteral("query"), query}}, []() {});
+}
+
+void MainUIBackend::askInstallerApp(const QString& intent, const QVariantMap& params,
+                                    std::function<void()> orElse)
+{
+    const QString subject =
+        params.value(QStringLiteral("name"), params.value(QStringLiteral("query"))).toString();
+    const auto fallBack = [intent, subject, orElse]() {
+        qWarning().noquote() << QStringLiteral("intents_module did not take %1 for %2; showing its section")
+                                    .arg(intent, subject);
+        orElse();
+    };
+    if (!m_intentsHost) {
+        fallBack();
+        return;
+    }
+    // Refused, nothing it knows provides it, or it is gone; a cancel is the
+    // person's answer.
+    m_intentsHost->shellRequest(
+        intent, params, /*asLink=*/false,
+        [fallBack](const QVariantMap& result) {
+            const QString error = result.value(QStringLiteral("error")).toString();
+            if (error == QLatin1String("unavailable") || error == QLatin1String("failed")) fallBack();
+        });
+}
+
+void MainUIBackend::intentChooserClosed(const QString& dispatchId)
+{
+    m_chooserQueue->closed(dispatchId);
+}
+
+void MainUIBackend::noticeBuiltInCopy(const QString& name, const QString& from, const QString& to,
+                                      bool stopped)
+{
+    if (to.isEmpty()) {
+        if (m_builtInCopiesLeft.contains(from))
+            return;
+        m_builtInCopiesLeft.insert(from);
+    }
+    const logos::builtin::SetAside copy{name, from, to, true, stopped};
+    qWarning().noquote() << logos::builtin::setAsideMessage(copy);
+    emit startupNoticeRequested(logos::builtin::setAsideTitle(copy), name,
+                                logos::builtin::setAsideMessage(copy));
 }
 
 void MainUIBackend::offerInstallForUnknownApp(const QString& appName)
@@ -862,8 +1175,9 @@ int MainUIBackend::beginAppLaunch(const QString& dispatchId,
     const bool known = m_uiPluginManager
                     && m_uiPluginManager->uiPluginMetadataSnapshot().contains(appName);
 
-    if (appName == kPackageManagerAppName) {
-        setCurrentActiveSectionIndex(ShellSection::PackageManager);
+    const int appSection = m_uiPluginManager ? m_uiPluginManager->sectionOfApp(appName) : -1;
+    if (appSection >= 0) {
+        setCurrentActiveSectionIndex(appSection);
     } else if (!appName.isEmpty() && m_intentPresenter) {
         m_intentPresenter->ensureAppLoaded(appName);
         m_intentPresenter->presentApp(appName);
@@ -880,60 +1194,39 @@ int MainUIBackend::beginAppLaunch(const QString& dispatchId,
     return 1;
 }
 
-void MainUIBackend::showPackageDetailsFallback(const QString& packageName)
+void MainUIBackend::showPackageDetailsFallback(const QString&)
 {
-    if (!m_packageCoordinator) return;
-
-    // Nothing provides packages.show — no Package Manager installed, or an
-    // older build of it. The App Manager's own detail dialog answers the same
-    // question (version, publisher, dependencies, install state), so the
-    // Details button still does something rather than silently failing.
-    //
-    // allowFastLaunch=false is the point: the user asked to LOOK, not to run.
-    m_packageCoordinator->openApp(packageName, repositoryUrlFor(packageName),
-                                  {}, /*allowFastLaunch=*/false);
+    // No Package Manager to ask: intents_module, the only way it answers, is
+    // not running. Its section still does something rather than nothing.
+    setCurrentActiveSectionIndex(ShellSection::PackageManager);
 }
 
 void MainUIBackend::beginIntentInstall(const QString& providerName)
 {
-    if (!m_packageCoordinator || providerName.isEmpty())
-        return;
-
-    // The normal install path, gate dialog and all. Being prompted by an intent
-    // buys no shortcut past the confirmation the user would see anywhere else —
-    // it is the same install, started for a different reason.
-    m_packageCoordinator->openApp(providerName, repositoryUrlFor(providerName), {},
-                                  /*allowFastLaunch=*/false);
+    // The normal install path: its installer app, then Basecamp's gate. Being
+    // prompted by an intent buys no shortcut past the confirmation the user
+    // would see anywhere else — it is the same install, started for a
+    // different reason.
+    if (m_packageCoordinator) m_packageCoordinator->openApp(providerName, {}, /*allowFastLaunch=*/false);
 }
 
 QString MainUIBackend::displayNameFor(const QString& n) const {
     return m_packageCoordinator ? m_packageCoordinator->displayNameFor(n) : n;
 }
-void MainUIBackend::uninstallUiModule(const QString& n)       { m_packageCoordinator->uninstallUiModule(n); }
-void MainUIBackend::uninstallApp(const QString& n, const QString& repositoryUrl)
-                                                             { m_packageCoordinator->uninstallApp(n, repositoryUrl); }
-void MainUIBackend::uninstallCoreModule(const QString& n)     { m_packageCoordinator->uninstallCoreModule(n); }
 void MainUIBackend::confirmUninstallCascade(const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmUninstallCascade(n, optionalNames, optionalVersionPins, trustPublishers); }
 void MainUIBackend::confirmUninstallMultiCascade(const QStringList& names) { m_packageCoordinator->confirmUninstallMultiCascade(names); }
 void MainUIBackend::cancelMultiUninstall(const QStringList& names)         { m_packageCoordinator->cancelMultiUninstall(names); }
-void MainUIBackend::cancelPendingUninstallApp(const QString& name)         { m_packageCoordinator->cancelPendingUninstallApp(name); }
-void MainUIBackend::refreshOptionalPreview(const QString& n, const QString& repo,
-                                            const QVariantMap& pins, const QVariantMap& selection,
-                                            const QVariantMap& optionalPins, bool gate)
-{ m_packageCoordinator->refreshOptionalPreview(n, repo, pins, selection, optionalPins, gate); }
+void MainUIBackend::refreshOptionalPreview(const QString& n, const QVariantMap& selection,
+                                            const QVariantMap& optionalPins)
+{ m_packageCoordinator->refreshOptionalPreview(n, selection, optionalPins); }
 void MainUIBackend::confirmInstallGate(const QString& n, const QStringList& optionalNames, const QVariantMap& optionalVersionPins, bool trustPublishers) { m_packageCoordinator->confirmInstallGate(n, optionalNames, optionalVersionPins, trustPublishers); }
 void MainUIBackend::cancelInstallGate(const QString& n)       { m_packageCoordinator->cancelInstallGate(n); }
-void MainUIBackend::openApp(const QString& name, const QString& repositoryUrl, const QVariantMap& versionPins, bool allowFastLaunch)
-{ m_packageCoordinator->openApp(name, repositoryUrl, versionPins, allowFastLaunch); }
-void MainUIBackend::confirmCatalogInstall(const QString& name, const QString& repositoryUrl,
-                                          bool trustPublishers)
-{ m_packageCoordinator->confirmCatalogInstall(name, repositoryUrl, trustPublishers); }
+void MainUIBackend::openApp(const QString& name, const QString& repositoryUrl, bool allowFastLaunch)
+{ m_packageCoordinator->openApp(name, repositoryUrl, allowFastLaunch); }
 void MainUIBackend::refreshTrustedPublishers()                  { m_packageCoordinator->refreshTrustedPublishers(); }
 void MainUIBackend::removeTrustedPublisher(const QString& keyName) { m_packageCoordinator->removeTrustedPublisher(keyName); }
 QStringList MainUIBackend::installedFromPublisher(const QString& did) const
 { return m_packageCoordinator->installedFromPublisher(did); }
-void MainUIBackend::notifyAddApplicationDialogClosed()
-{ m_packageCoordinator->notifyAddApplicationDialogClosed(); }
 
 // cancelPendingAction is the one slot that doesn't route to a single manager:
 // a pending action lives on either UIPluginManager (local unload cascade) or
@@ -988,7 +1281,7 @@ void MainUIBackend::endModulesLoading()
 }
 
 void MainUIBackend::refreshRepositories()                                  { m_packageCoordinator->refreshRepositories(); }
-void MainUIBackend::refreshAppCatalog()                                    { m_packageCoordinator->remoteRefresh(); }
+void MainUIBackend::refreshCatalogs()                                      { m_packageCoordinator->refreshCatalogs(); }
 void MainUIBackend::requestCatalog()                                       { m_packageCoordinator->requestCatalog(); }
 void MainUIBackend::addRepository(const QString& url)                      { m_packageCoordinator->addRepository(url); }
 void MainUIBackend::removeRepository(const QString& url)                   { m_packageCoordinator->removeRepository(url); }
@@ -1011,7 +1304,8 @@ QString MainUIBackend::getCoreModuleMethods(const QString& n)       { return m_c
 QString MainUIBackend::getCoreModuleEvents(const QString& n)        { return m_coreModuleManager->getEvents(n); }
 QString MainUIBackend::callCoreModuleMethod(const QString& n,
                                              const QString& m,
-                                             const QString& a)      { return m_coreModuleManager->callMethod(n, m, a); }
+                                             const QString& p,
+                                             const QString& a)      { return m_coreModuleManager->callMethod(n, m, p, a); }
 
 // --- Build info -----------------------------------------------------------
 //
@@ -1031,12 +1325,34 @@ QVariantList MainUIBackend::availableSections() const
     return sections;
 }
 
+QVariantMap MainUIBackend::sectionApps() const
+{
+    QVariantMap apps;
+    for (const QString& app : logos::defaultapps::apps()) {
+        const int section = m_hostProfile.sectionOfApp(app);
+        if (section >= 0) apps.insert(QString::number(section), app);
+    }
+    return apps;
+}
+
 // Read the environment rather than a compile-time flag.
 bool         MainUIBackend::isMockBackend() const
 {
     return qEnvironmentVariableIsSet("LOGOS_MOCK_FIXTURE");
 }
 QVariantList MainUIBackend::buildCommits() const    { return LogosBasecampBuildInfo::commits(); }
+
+QString MainUIBackend::userDirectory() const
+{
+    return QDir::toNativeSeparators(LogosBasecampPaths::baseDirectory());
+}
+
+bool MainUIBackend::openUserDirectory() const
+{
+    return LogosBasecamp::revealInFileManager(LogosBasecampPaths::baseDirectory(),
+                                              LogosBasecamp::currentFileManagerPlatform(),
+                                              LogosBasecamp::systemFileManagerLauncher());
+}
 
 
 void MainUIBackend::setLinkRaiseHandler(std::function<void()> raise)

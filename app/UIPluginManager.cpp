@@ -8,8 +8,10 @@
 #include "PackageCoordinator.h"
 #include "PluginLoader.h"
 #include "QmlHotReload.h"
+#include "utils/BuiltInApps.h"
 #include "utils/DependencyBlocker.h"
 #include "utils/LogosBasecampPaths.h"
+#include "utils/ManifestFile.h"
 
 #include <QDebug>
 #include <QDir>
@@ -295,8 +297,7 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
     // asked yet", and the tiles are published before the dependency fan-out
     // runs (PackageCoordinator.cpp: uiPluginsFetched precedes
     // refreshDependencyInfo). Reading through that window fails OPEN, so park
-    // the load until the data exists. Same shape as
-    // PackageCoordinator::uninstallApp; last click wins.
+    // the load until the data exists; last click wins.
     if (m_packageCoordinator && !m_packageCoordinator->dependencyDataReady()) {
         qDebug() << "UI module" << moduleName
                  << "deferred: dependency data not ready";
@@ -312,6 +313,19 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
                 QObject::disconnect(self->m_pendingGatedLoadConn);
                 self->loadUiModule(moduleName);
             });
+        return;
+    }
+
+    // Basecamp's own apps run only from its bundle (utils/BuiltInApps.h): one
+    // still listed from anywhere else could not be moved aside.
+    if (logos::builtin::isBuiltIn(moduleName) && m_uiPluginMetadata.contains(moduleName)
+        && m_uiPluginMetadata.value(moduleName).value("installType").toString() != QLatin1String("embedded")) {
+        const QString dir = QDir::toNativeSeparators(
+            m_uiPluginMetadata.value(moduleName).value("installDir").toString());
+        qWarning() << "Refusing to load" << moduleName << "from" << dir << "- not the copy that came with Basecamp";
+        emit pluginLoadFailedNotice(moduleName,
+            QStringLiteral("It was not started because it comes with Basecamp, and this copy is "
+                           "not the one that did. Remove %1, then restart Basecamp.").arg(dir));
         return;
     }
 
@@ -405,7 +419,20 @@ void UIPluginManager::onPluginLoaded(const QString& name, QWidget* widget,
                 qw->rootContext()->contextProperty(QStringLiteral("logos"))
                     .value<QObject*>());
             if (bridge) {
-                if (name == QStringLiteral("package_manager_ui")) {
+                const auto* defaultApp = logos::defaultapps::appNamed(name);
+                // An installer app (basecamp-installer-common) says when each
+                // change Basecamp approved ends.
+                QObject* installer = defaultApp && defaultApp->app == name
+                        && !defaultApp->mayAsk.isEmpty()
+                    ? bridge->module(name) : nullptr;
+                if (installer
+                    && !connect(installer, SIGNAL(changeEnded(QString)),
+                                this, SIGNAL(installerChangeEnded(QString)))) {
+                    qCritical() << name << "replica signal changeEnded(QString) not found"
+                                << "- its confirmations' changes end only once on disk, or by their timeout.";
+                }
+                if (defaultApp && defaultApp->app == name
+                    && defaultApp->slot == logos::defaultapps::Slot::Packages) {
                     QObject* replica = bridge->module(name);
                     if (replica) {
                         // String-based connects resolve against the replica's
@@ -618,9 +645,36 @@ void UIPluginManager::setIntentAdapter(IntentBridgeAdapter* adapter)
     if (m_pluginLoader) m_pluginLoader->setIntentAdapter(adapter);
 }
 
+void UIPluginManager::setIntentsModuleHost(IntentsModuleHost* host)
+{
+    if (m_pluginLoader) m_pluginLoader->setIntentsModuleHost(host);
+}
+
 QMap<QString, QVariantMap> UIPluginManager::uiPluginMetadataSnapshot() const
 {
     return m_uiPluginMetadata;
+}
+
+QString UIPluginManager::appOfBackend(const QString& module) const
+{
+    const QString suffix = QStringLiteral("_backend");
+    if (!module.endsWith(suffix)) return {};
+    const QString app = module.chopped(suffix.size());
+    if (backendOfApp(app) != module) return {};
+    // A module installed on its own under that name is not the app's, and is
+    // never shown as it: the core knows the app's only once it registered it.
+    if (m_coreModuleManager && m_coreModuleManager->knownModules().contains(module)
+        && !isAppBackend(module))
+        return {};
+    return app;
+}
+
+QString UIPluginManager::backendOfApp(const QString& app) const
+{
+    const auto it = m_uiPluginMetadata.constFind(app);
+    if (it == m_uiPluginMetadata.cend()) return {};
+    const QString backend = backendModuleOf(it.value());
+    return isBackendNameFor(app, backend) ? backend : QString();
 }
 
 bool UIPluginManager::isUiAppLoaded(const QString& moduleName) const
@@ -753,8 +807,7 @@ void UIPluginManager::refreshUiModules()
 bool UIPluginManager::isShellInternalApp(const QString& name) const
 {
     if (name == "main_ui") return true;
-    if (name == "package_manager_ui") return m_hostProfile.packageManagerUiIsSection();
-    return false;
+    return m_hostProfile.isSectionApp(name);
 }
 
 // One row shape, built once. launcherApps() and recentlyClosedApps() both use
@@ -1268,12 +1321,10 @@ bool UIPluginManager::isAppBackend(const QString& moduleName) const
 QString UIPluginManager::backendModuleOf(const QVariantMap& meta) const
 {
     QString backend = meta.value("backend").toString();
-    if (backend.isEmpty()) {
-        QFile file(QDir(meta.value("installDir").toString()).filePath("metadata.json"));
-        if (file.open(QIODevice::ReadOnly))
-            backend = QJsonDocument::fromJson(file.readAll()).object()
-                          .value(QStringLiteral("backend")).toString();
-    }
+    QByteArray bytes;
+    if (backend.isEmpty()
+        && logos::manifest::read(meta.value("installDir").toString(), &bytes) == logos::manifest::Read::Ok)
+        backend = QJsonDocument::fromJson(bytes).object().value(QStringLiteral("backend")).toString();
     return backend;
 }
 

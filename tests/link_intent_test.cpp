@@ -1,4 +1,4 @@
-// srcdeps: links/LinkRequestCoordinator.cpp links/LinkUrl.cpp links/LinkUrlInbox.cpp IntentBroker.cpp IntentRegistry.cpp ShellIntents.cpp
+// srcdeps: links/LinkRequestCoordinator.cpp links/LinkUrl.cpp links/LinkUrlInbox.cpp IntentBroker.cpp IntentRegistry.cpp ShellIntents.cpp utils/ManifestFile.cpp
 //
 // A clicked `basecamp://` URL, from the inbox through to the broker, against
 // the real registry and broker with the same fakes intent_broker_test uses.
@@ -17,6 +17,7 @@
 
 #include "IntentBroker.h"
 #include "IntentRegistry.h"
+#include "DefaultApps.h"
 #include "ShellIntents.h"
 #include "ShellIntentEndpoint.h"
 #include "links/LinkRequestCoordinator.h"
@@ -126,6 +127,7 @@ private slots:
     void testUrlIsParkedUntilTheRegistryIsReady();
     void testParkedUrlFailsAfterTheDeadline();
     void testOnlyOneLinkRequestInFlight();
+    void testWithASubmitterALinkGoesThereOneAtATime();
     void testBareUrlRaisesWithoutSubmitting();
     void testSurvivesTheBrokerBeingDestroyedFirst();
     void testCatalogWebOptInReachesTheInstallOffer();
@@ -307,9 +309,9 @@ void TestLinkIntent::testRestrictedIntentsDenyTheLinkRequester()
 
     // Belt as well as braces: even if one of these were ever added to the
     // web-reachable set by mistake, the requester allow-list still refuses it
-    // because the link requester is not package_manager_ui.
+    // because the link requester holds no default-app slot.
     const QString link = LinkRequestCoordinator::requesterName();
-    for (const QString& restricted : ShellIntents::kRestrictedToPackageManagerUi)
+    for (const QString& restricted : logos::defaultapps::restrictedIntents())
         QVERIFY2(!registry->requesterAllowed(restricted, link), qPrintable(restricted));
 }
 
@@ -415,6 +417,49 @@ void TestLinkIntent::testOnlyOneLinkRequestInFlight()
 
     QCOMPARE(chooser.presented.size(), 1);
     QVERIFY2(failures.count() >= 1, "the dropped links were dropped silently");
+}
+
+// With intents_module a link goes there instead of the broker, still one at a
+// time: the next is taken only once the result of the last came back.
+void TestLinkIntent::testWithASubmitterALinkGoesThereOneAtATime()
+{
+    QObject owner;
+    QTemporaryDir root;
+    const QString dir = makeApp(root, QStringLiteral("wallet"),
+        R"({"provides":[{"intent":"wallet.send","web":true}]})");
+    IntentRegistry* registry = wired(&owner);
+    registry->rebuild({ { QStringLiteral("wallet_ui"), plugin(dir) } }, nullptr, nullptr);
+
+    FakePresenter presenter;
+    FakeChooser chooser;
+    IntentBroker broker(registry, &presenter, &owner);
+    broker.setChooser(&chooser);
+
+    LinkRequestCoordinator coordinator(&broker, registry, &owner);
+    QStringList submitted;
+    QString lastId;
+    coordinator.setSubmitter([&](const QString& id, const QString& intent, const QVariantMap&) {
+        submitted << intent;
+        lastId = id;
+        return true;
+    });
+    coordinator.onRegistryReady();
+    QSignalSpy failures(&coordinator, &LinkRequestCoordinator::linkFailed);
+
+    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
+    spin(200);
+    QCOMPARE(submitted, QStringList{QStringLiteral("wallet.send")});
+    QCOMPARE(chooser.presented.size(), 0);   // not through the broker
+
+    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
+    spin(200);
+    QCOMPARE(submitted.size(), 1);
+    QCOMPARE(failures.count(), 1);
+
+    coordinator.resultArrived(lastId, {{QStringLiteral("ok"), true}});
+    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
+    spin(200);
+    QCOMPARE(submitted.size(), 2);
 }
 
 void TestLinkIntent::testBareUrlRaisesWithoutSubmitting()

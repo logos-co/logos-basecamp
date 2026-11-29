@@ -23,8 +23,12 @@ ColumnLayout {
         readonly property bool needsPrompt: root.trust.needsPrompt === true
         readonly property var publishers: root.trust.publishers || []
         readonly property var packages: root.trust.packages || []
-        readonly property string invalidNames: d.names(p => p.status === "invalid" && !p.reserved)
+        readonly property string invalidNames: d.names(p => p.status === "invalid" && !p.reserved && !p.builtIn
+                                                            && !p.backendTaken && !p.checkFailed)
+        readonly property string checkFailedNames: d.names(p => p.checkFailed === true)
+        readonly property string builtInNames: d.names(p => p.builtIn === true)
         readonly property string reservedNames: d.names(p => p.reserved === true)
+        readonly property string backendTakenNames: d.names(p => p.backendTaken === true)
         // Signed by someone else than the copy they replace, or replacing one
         // nobody signed.
         readonly property var replaced: d.packages.filter(p => !!p.replaces || p.replacesUnverified === true)
@@ -85,8 +89,16 @@ ColumnLayout {
                                     [d.replaced[i].name, d.replaced[i].replaces])
                            : d.fill(qsTr("%1: the version you have isn't signed, so this may not be from the same publisher."),
                                     [d.replaced[i].name]))
+            if (d.builtInNames.length > 0)
+                lines.push(d.fill(qsTr("Comes with Basecamp and updates only with it: %1"), [d.builtInNames]))
             if (d.reservedNames.length > 0)
                 lines.push(d.fill(qsTr("Comes with Basecamp, so only Logos can update it: %1"), [d.reservedNames]))
+            if (d.backendTakenNames.length > 0)
+                lines.push(d.fill(qsTr("Another installed package has the name its backend needs: %1"),
+                                  [d.backendTakenNames]))
+            if (d.checkFailedNames.length > 0)
+                lines.push(d.fill(qsTr("Couldn't check who signed it, so it can't be installed. Try again: %1"),
+                                  [d.checkFailedNames]))
             if (d.invalidNames.length > 0)
                 lines.push(d.fill(qsTr("Damaged, or the signature doesn't hold: %1"), [d.invalidNames]))
             return lines.join("\n")
