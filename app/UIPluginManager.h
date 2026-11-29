@@ -24,6 +24,7 @@ class ViewModuleHost;
 class CoreModuleManager;
 class PackageCoordinator;
 class IntentBridgeAdapter;
+class IntentsModuleHost;
 enum class UIPluginType;
 
 // UIPluginManager — owns UI plugin widget lifecycle in this process.
@@ -80,6 +81,7 @@ public:
     // Forwarded to PluginLoader, which attaches each ui_qml app's bridge as it
     // loads. Pass-through, so this class never has to know what an intent is.
     void setIntentAdapter(IntentBridgeAdapter* adapter);
+    void setIntentsModuleHost(IntentsModuleHost* host);
 
     // Unmounts every in-process UI plugin widget. Must run WHILE the shell's
     // widget tree is still alive — the widgets are docked inside it — which is
@@ -129,13 +131,21 @@ public:
     // icon gate on both the sidebar and App Manager paths.
     QString pluginManifestVersion(const QString& moduleName) const;
 
-    // main_ui, and package_manager_ui where it is the Package Manager section
-    // (HostProfile::packageManagerUiIsSection) — shell furniture, not apps.
+    // main_ui, and a default app where it is a section
+    // (HostProfile::sectionOfApp) — shell furniture, not apps.
     bool isShellInternalApp(const QString& name) const;
+    // The section `name` is shown as here, or -1 (HostProfile::sectionOfApp).
+    int sectionOfApp(const QString& name) const { return m_hostProfile.sectionOfApp(name); }
 
     // By value, not by reference: the registry rebuilds by clear-and-refill, so
     // a reference held across a refresh is a use-after-free waiting to happen.
     QMap<QString, QVariantMap> uiPluginMetadataSnapshot() const;
+    // The app `module` is the backend of: the builder's `<app>_backend`, of an
+    // app installed with that backend, and registered from that app's package.
+    // Empty for any other module, one installed on its own by that name too.
+    QString appOfBackend(const QString& module) const;
+    // The other way round: `<app>_backend` for an app installed with that backend.
+    QString backendOfApp(const QString& app) const;
 
     // Mounted in-process right now — distinct from "installed" and from "its
     // core module is loaded". An intent provider needs a live view.
@@ -209,6 +219,9 @@ signals:
 
     // Failures filtered out of package_manager_ui's installationProgressUpdated.
     void packageInstallFailedNotice(const QString& packageName, const QString& errorMessage);
+    // An installer app (a default app that may ask for package changes) says
+    // the change Basecamp approved as `change` ended, however it ended.
+    void installerChangeEnded(const QString& change);
 
     // Plugin-window coordination — consumed by WorkspaceArea via
     // MainUIBackend's forwarders.
@@ -343,8 +356,8 @@ private:
     static bool isBackendNameFor(const QString& appName, const QString& backend);
     PackageCoordinator*    m_packageCoordinator;    // not owned (sibling Qt child); nullable until setPackageCoordinator
 
-    // Load parked on dependencyDataReadyChanged; empty when idle. Mirrors
-    // PackageCoordinator::uninstallApp's deferral — last click wins.
+    // Load parked on dependencyDataReadyChanged; empty when idle. Last click
+    // wins.
     QString                 m_pendingGatedLoadName;
     QMetaObject::Connection m_pendingGatedLoadConn;
     bool                    m_startupAppsOpened = false;
