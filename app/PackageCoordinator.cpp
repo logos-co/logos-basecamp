@@ -626,6 +626,12 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName, cons
     const QVariantMap answer = gateAnswer(moduleName, optionalNames, optionalVersionPins);
     const QString requestId = m_pendingAction.intentRequestId;
     if (!m_pendingAction.isUpgrade) {
+        const QString ticket = approveUninstallForLater(requestId, {moduleName});
+        if (!ticket.isEmpty()) {
+            m_pendingAction = {};
+            finishIntent(requestId, true, QString(), QVariantMap{{QStringLiteral("ticket"), ticket}});
+            return;
+        }
         runUninstallCascade(moduleName, answer);
         return;
     }
@@ -665,9 +671,16 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
     QMetaObject::invokeMethod(this, [this, selfDefer, moduleName, requestId, isUpgrade, approved]() {
         if (!selfDefer) return;
 
-        cascadeUnloadForPackage(moduleName);
-        // An upgrade swaps what its plan replaces too.
-        if (isUpgrade) unloadReplaced(moduleName, approved);
+        if (isUpgrade) {
+            // An upgrade swaps what its plan replaces too, and what it stops
+            // starts again once the change is over.
+            stopForUpdate(requestId, [this, moduleName, approved]() {
+                cascadeUnloadForPackage(moduleName);
+                unloadReplaced(moduleName, approved);
+            });
+        } else {
+            cascadeUnloadForPackage(moduleName);
+        }
 
         // Answering is what tells the requester it may now remove files. If
         // nobody heard — no intent, or a dispatch that already ended, including
@@ -679,8 +692,13 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
         // version and install the new one; doing only the removal ourselves
         // would delete the package outright. Leave it installed (unloaded) —
         // the requester has already told the user the action failed.
-        finishIntent(requestId, true, QString(), approved, [selfDefer, moduleName, isUpgrade](bool heard) {
-            if (selfDefer && !heard && !isUpgrade) selfDefer->performLocalRemoval({moduleName});
+        finishIntent(requestId, true, QString(), approved,
+                     [selfDefer, moduleName, requestId, isUpgrade](bool heard) {
+            if (!selfDefer || heard) return;
+            // An answer can land after its timeout, and the swap go on: what
+            // the upgrade stopped stays off, as before.
+            selfDefer->m_stoppedByChange.remove(requestId);
+            if (!isUpgrade) selfDefer->performLocalRemoval({moduleName});
         });
 
         emit coreModulesChanged();
@@ -935,9 +953,10 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
 
     const bool installOrUpgrade = intent == QLatin1String("basecamp.packages.confirm_install")
                                || intent == QLatin1String("basecamp.packages.confirm_upgrade");
+    const bool uninstall = intent == QLatin1String("basecamp.packages.confirm_uninstall");
     // Approved earlier, for its turn: it goes ahead, or the person is asked
     // again.
-    if (installOrUpgrade && !params.value(QStringLiteral("ticket")).toString().isEmpty()) {
+    if ((installOrUpgrade || uninstall) && !params.value(QStringLiteral("ticket")).toString().isEmpty()) {
         goAhead(dispatchId, intent, params, requesterName);
         return;
     }
@@ -947,7 +966,8 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
     m_pendingOptionalPackages.clear();
     m_pendingPreviewName.clear();
     ++m_gatePreviewEpoch;
-    if (installOrUpgrade) {
+    if (installOrUpgrade || uninstall) {
+        m_gateRequestId = dispatchId;
         m_gateRequester = requesterName;
         m_gateIntent = intent;
         m_gateParams = params;
@@ -1117,6 +1137,7 @@ void PackageCoordinator::planUninstall(const QString& dispatchId, const QStringL
     m_pendingAction = multi
         ? PendingAction{PendingOp::MultiUninstallCascade, {}, batch, dispatchId}
         : PendingAction{PendingOp::UninstallCascade, batch.first(), {}, dispatchId};
+    snapshotGateBasis();
     plan.insert(QStringLiteral("requestId"), dispatchId);
     emit uninstallPlanRequested(plan);
 }
@@ -1152,8 +1173,11 @@ void PackageCoordinator::confirmInstallGate(const QString& name, const QStringLi
         // swaps the files under it once it hears.
         QMetaObject::invokeMethod(self, [self, name, requestId, answer]() {
             if (!self) return;
-            self->unloadReplaced(name, answer);
-            self->finishIntent(requestId, true, QString(), answer);
+            self->stopForUpdate(requestId, [self, name, answer]() { self->unloadReplaced(name, answer); });
+            self->finishIntent(requestId, true, QString(), answer, [self, requestId](bool heard) {
+                // An answer can land after its timeout: what it stopped stays off.
+                if (self && !heard) self->m_stoppedByChange.remove(requestId);
+            });
         }, Qt::QueuedConnection);
     });
 }
@@ -1202,6 +1226,11 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleN
     }
     const QString requestId = m_pendingAction.intentRequestId;
     m_pendingAction = {};
+    const QString ticket = approveUninstallForLater(requestId, moduleNames);
+    if (!ticket.isEmpty()) {
+        finishIntent(requestId, true, QString(), QVariantMap{{QStringLiteral("ticket"), ticket}});
+        return;
+    }
 
     // Mirror of confirmUninstallCascade's cascade-unload, looped over each
     // batch member. Snapshot loaded UI dependents per name BEFORE the core
@@ -2449,6 +2478,79 @@ void PackageCoordinator::unloadReplaced(const QString& name, const QVariantMap& 
     for (const QString& r : replaced) cascadeUnloadForPackage(r);
 }
 
+void PackageCoordinator::stopForUpdate(const QString& change, const std::function<void()>& unload)
+{
+    const QStringList before = m_coreModuleManager ? m_coreModuleManager->loadedModules() : QStringList{};
+    unload();
+    if (change.isEmpty() || !m_coreModuleManager) return;
+    const QStringList after = m_coreModuleManager->loadedModules();
+    for (const QString& name : before)
+        if (!after.contains(name)) m_stoppedByChange[change] << name;
+}
+
+void PackageCoordinator::restoreAfterChange(const QString& change, bool made,
+                                            std::function<void()> settled, std::function<void()> moving)
+{
+    QStringList stopped = m_stoppedByChange.take(change);
+    stopped.removeDuplicates();
+    // Not said to be done, its files may still be changing: what it stopped
+    // stays off, as before.
+    if (!made && !stopped.isEmpty())
+        qInfo().noquote() << "PackageCoordinator: leaving" << stopped.join(QStringLiteral(", "))
+                          << "off: the change didn't say it ended";
+    if (!made || stopped.isEmpty() || !m_coreModuleManager || !m_uiPluginManager) {
+        settled();
+        return;
+    }
+    QPointer<PackageCoordinator> self(this);
+    // Off this stack, as UIPluginManager::loadCoreModule: loading spins a
+    // nested event loop. The core reads its module folders again first: the
+    // change can end before it did, and a bundled module's update is a copy
+    // in the user's folder it doesn't know yet.
+    QMetaObject::invokeMethod(this, [self, stopped, settled, moving]() {
+        if (!self) return settled();
+        self->m_coreModuleManager->refresh();
+        self->startAgain(stopped, stopped.contains(QStringLiteral("storage_module")), settled, moving);
+    }, Qt::QueuedConnection);
+}
+
+void PackageCoordinator::startAgain(QStringList left, bool storage, std::function<void()> settled,
+                                    std::function<void()> moving)
+{
+    const QStringList running = m_coreModuleManager->loadedModules();
+    // Running again already, uninstalled meanwhile, or an app's backend,
+    // which starts with its app.
+    while (!left.isEmpty()
+           && (running.contains(left.first()) || !m_installedNameSet.contains(left.first())
+               || !m_uiPluginManager->appOfBackend(left.first()).isEmpty()))
+        left.removeFirst();
+    if (left.isEmpty()) {
+        // GitHub only: Storage back with nothing using it goes again, as when
+        // downloads were set so.
+        if (storage && m_downloadSource == QLatin1String("http")) releaseStorageIfUnused();
+        settled();
+        return;
+    }
+    const QString name = left.takeFirst();
+    qInfo().noquote() << "PackageCoordinator: starting" << name << "again, as before the update";
+    moving();
+    QPointer<PackageCoordinator> self(this);
+    m_coreModuleManager->loadModuleInBackground(name, [self, name, left, storage, settled, moving](bool ok) {
+        if (!self) return settled();
+        emit self->coreModulesChanged();
+        // Off, as before: logged only. Where Storage matters, Package Manager
+        // says it isn't running.
+        if (!ok && !self->m_coreModuleManager->loadedModules().contains(name))
+            qWarning().noquote() << "PackageCoordinator:" << name << "didn't start again after the update";
+        // The next once this load has unwound: the core refuses a load begun
+        // inside another's.
+        QMetaObject::invokeMethod(self, [self, left, storage, settled, moving]() {
+            if (!self) return settled();
+            self->startAgain(left, storage, settled, moving);
+        }, Qt::QueuedConnection);
+    });
+}
+
 void PackageCoordinator::refreshOptionalPreview(const QString& name,
                                                  const QVariantMap& optionalSelection,
                                                  const QVariantMap& optionalVersionPins)
@@ -2674,6 +2776,35 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
         if (!installed.isEmpty() && installed != planned)
             ticket.basis.dependents.insert(n, m_gateDependents.value(n));
     }
+    qInfo().noquote() << "PackageCoordinator:" << name << "approved for later, after the change being made";
+    return holdTicket(ticket);
+}
+
+QString PackageCoordinator::approveUninstallForLater(const QString& requestId, const QStringList& batch)
+{
+    if (requestId.isEmpty() || requestId != m_gateRequestId
+        || m_gateIntent != QLatin1String("basecamp.packages.confirm_uninstall")
+        || !m_gateParams.value(QStringLiteral("waits")).toBool())
+        return {};
+    if (!m_gateDuringChange && !(m_changeInFlight && m_changeInFlight())) return {};
+    Ticket ticket;
+    ticket.requester = m_gateRequester;
+    ticket.intent = m_gateIntent;
+    ticket.request.insert(QStringLiteral("names"), m_gateParams.value(QStringLiteral("names")).toStringList());
+    ticket.answer.insert(QStringLiteral("names"), batch);
+    // Each goes, and what runs on it was told it closes.
+    for (const QString& n : batch) {
+        ticket.basis.releases.insert(n, releaseOf(m_gateInstalled, n));
+        ticket.basis.dependents.insert(n, m_gateDependents.value(n));
+    }
+    qInfo().noquote() << "PackageCoordinator: removing" << batch.join(QStringLiteral(", "))
+                      << "approved for later, after the change being made";
+    return holdTicket(ticket);
+}
+
+QString PackageCoordinator::holdTicket(const Ticket& held)
+{
+    Ticket ticket = held;
     const QDateTime now = QDateTime::currentDateTimeUtc();
     ticket.expires = now.addSecs(kTicketLifetimeSecs);
     // Those never handed back go.
@@ -2681,7 +2812,6 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
         it = it->expires < now ? m_tickets.erase(it) : std::next(it);
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_tickets.insert(id, ticket);
-    qInfo().noquote() << "PackageCoordinator:" << name << "approved for later, after the change being made";
     return id;
 }
 
@@ -2691,28 +2821,39 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
     const Ticket held = m_tickets.take(params.value(QStringLiteral("ticket")).toString());
     QVariantMap again = params;
     again.remove(QStringLiteral("ticket"));
-    const QString name = again.value(QStringLiteral("name")).toString();
+    const bool uninstall = intent == QLatin1String("basecamp.packages.confirm_uninstall");
+    const QStringList names = again.value(QStringLiteral("names")).toStringList();
+    const QString name = uninstall ? names.value(0) : again.value(QStringLiteral("name")).toString();
     const auto same = [&held, &again](const char* key) {
         return held.request.value(QLatin1String(key)) == again.value(QLatin1String(key));
     };
+    const bool sameRequest = uninstall
+        ? held.request.value(QStringLiteral("names")).toStringList() == names
+        : same("name") && same("version") && same("repositoryUrl") && same("mode");
     // Not this request's approval, or one too old: asked again, as any request.
     if (held.requester.isEmpty() || held.requester != requesterName || held.intent != intent
-        || !same("name") || !same("version") || !same("repositoryUrl") || !same("mode")
-        || held.expires < QDateTime::currentDateTimeUtc()) {
+        || !sameRequest || held.expires < QDateTime::currentDateTimeUtc()) {
         qInfo().noquote() << "PackageCoordinator: no approval to go ahead with for" << name << "; asking";
         beginPackageConfirmation(dispatchId, intent, again, requesterName);
         return;
     }
     const bool install = intent == QLatin1String("basecamp.packages.confirm_install");
+    // What an uninstall was approved to remove.
+    const QStringList batch = held.answer.value(QStringLiteral("names")).toStringList();
     // Held at once, as a dialog's request is: a withdrawal finds it.
     if (install) {
         m_pendingInstallRequestId = dispatchId;
         m_pendingInstallName = name;
+    } else if (uninstall) {
+        m_pendingAction = batch.size() > 1
+            ? PendingAction{PendingOp::MultiUninstallCascade, {}, batch, dispatchId}
+            : PendingAction{PendingOp::UninstallCascade, batch.value(0), {}, dispatchId};
     } else {
         m_pendingAction = {PendingOp::UninstallCascade, name, {}, dispatchId, /*isUpgrade=*/true};
     }
     QPointer<PackageCoordinator> self(this);
-    afterFreshRead([self, dispatchId, intent, again, requesterName, held, name, install](bool read) {
+    afterFreshRead([self, dispatchId, intent, again, requesterName, held, name, install, uninstall,
+                    batch](bool read) {
         if (!self) return;
         if (install ? self->m_pendingInstallRequestId != dispatchId
                     : self->m_pendingAction.intentRequestId != dispatchId)
@@ -2743,6 +2884,11 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
             self->beginPackageConfirmation(dispatchId, intent, again, requesterName);
             return;
         }
+        if (uninstall) {
+            if (batch.size() > 1) self->confirmUninstallMultiCascade(batch);
+            else self->runUninstallCascade(batch.value(0), {});
+            return;
+        }
         if (!install) {
             self->runUninstallCascade(name, held.answer);
             return;
@@ -2752,8 +2898,10 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
         // What it replaces stops first, as at once.
         QMetaObject::invokeMethod(self, [self, name, dispatchId, answer = held.answer]() {
             if (!self) return;
-            self->unloadReplaced(name, answer);
-            self->finishIntent(dispatchId, true, QString(), answer);
+            self->stopForUpdate(dispatchId, [self, name, answer]() { self->unloadReplaced(name, answer); });
+            self->finishIntent(dispatchId, true, QString(), answer, [self, dispatchId](bool heard) {
+                if (self && !heard) self->m_stoppedByChange.remove(dispatchId);
+            });
         }, Qt::QueuedConnection);
     });
 }

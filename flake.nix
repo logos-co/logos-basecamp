@@ -37,7 +37,7 @@
     # installed: one scan for both, or the list names a copy that does not run.
     logos-package-manager-module.inputs.logos-package-manager.follows = "logos-package-manager";
     logos-package-downloader-module.url = "github:logos-co/logos-package-downloader-module";
-    logos-storage-module.url = "github:logos-co/logos-storage-module/v3.0.2";
+    logos-storage-module.url = "github:logos-co/logos-storage-module/v3.1.0";
     logos-package-downloader-module.inputs.storage_module.follows = "logos-storage-module";
     logos-capability-module.url = "github:logos-co/logos-capability-module";
     logos-intents-module.url = "github:logos-co/logos-intents-module";

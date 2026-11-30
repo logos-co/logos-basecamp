@@ -20,7 +20,9 @@ var InstallStage = {
     Installing: 3,
     Installed: 4,
     Failed: 5,
-    Downloaded: 6
+    Downloaded: 6,
+    UninstallQueued: 7,
+    Uninstalling: 8
 }
 
 var RowAction = {

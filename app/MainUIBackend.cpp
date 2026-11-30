@@ -154,6 +154,11 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             m_confirmations, &ConfirmationQueue::activity);
     connect(m_uiPluginManager, &UIPluginManager::installerChangeEnded,
             m_confirmations, &ConfirmationQueue::changeEnded);
+    // A change is over once what its update stopped is running again (#596).
+    m_confirmations->setSettle([this](const QString& id, bool made, std::function<void()> settled,
+                                      std::function<void()> moving) {
+        m_packageCoordinator->restoreAfterChange(id, made, std::move(settled), std::move(moving));
+    });
     // The app making a change closed: nothing is making it any more.
     connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged, this, [this]() {
         const QString changing = m_confirmations->changing();

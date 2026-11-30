@@ -34,7 +34,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   assertResponsive,
@@ -48,7 +48,7 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeLgx, makeLifecycleFixtures, makeSigningKey, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { makeLgx, makeLifecycleFixtures, makeSigningKey, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
 import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -1256,6 +1256,13 @@ if (packageRow.repo) await packageRow.repo.close();
 // asks for `second` while the first downloads, approving each gate (with
 // Trust & install where offered). The tile's badge, by app.
 async function secondWhileTheFirstDownloads(app, repo, { held, first = "first_app", second = "second_app" }) {
+  const { gate, openGate, approve } = await firstOnItsWay(app, repo, { held, first });
+  await openGate(second);
+  return { gate, approve };
+}
+
+// `first`'s install approved and on its way, its `held` file not served yet.
+async function firstOnItsWay(app, repo, { held, first = "first_app" }) {
   const greeting = await app.requireObject("welcomePage.greeting");
   await app.evalOn(greeting, `backend.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
@@ -1285,9 +1292,45 @@ async function secondWhileTheFirstDownloads(app, repo, { held, first = "first_ap
   await app.waitFor(async () => {
     assertEq(repo.requests.includes(held), true, `${held} asked for`);
   }, { timeout: 30000, interval: 300, description: "the first's download to start" });
-  await openGate(second);
-  return { gate, approve };
+  return { gate, openGate, approve };
 }
+
+// Asks App Manager to uninstall `name` from its details; returns Basecamp's
+// dialog once it shows the plan.
+async function askToUninstall(app, name) {
+  const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+  await app.evalOn(tile, "detailsRequested(appData.name, appData.repositoryUrl)");
+  const uninstall = await app.requireObject("appManager.details.uninstall", 30000);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(uninstall, "visible"), true, "the details page's Uninstall");
+  }, { timeout: 30000, interval: 300, description: "the details page to offer Uninstall" });
+  await app.send("callMethod", { objectId: uninstall.id, method: "clicked" });
+  return uninstallPlanShown(app, 30000);
+}
+
+// Basecamp's uninstall dialog, once it shows a plan read off the disk.
+async function uninstallPlanShown(app, timeout) {
+  const dialog = await app.requireObject("uninstallDialog");
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), true, "uninstallDialog visible");
+    assertEq(await app.evalOn(dialog, "plan.loading === true"), false, "the plan, read");
+  }, { timeout, interval: 300, description: "the uninstall confirmation to open" });
+  return dialog;
+}
+
+async function confirmUninstall(app, dialog) {
+  const remove = await app.requireObject("uninstallDialog.confirmButton");
+  await app.send("callMethod", { objectId: remove.id, method: "clicked" });
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), false, "uninstallDialog visible");
+  }, { timeout: 15000, interval: 300, description: "the uninstall confirmation to close" });
+}
+
+const leavingApp = (userDir) => {
+  writeInstalledPlugin(userDir, { name: "leaving_dep" });
+  writeInstalledPlugin(userDir, { name: "leaving_app", dependencies: ["leaving_dep"] });
+};
+const hasPlugin = (userDir, name) => existsSync(join(userDir, "plugins", name));
 
 // The visible badge of an app's tile, or "".
 async function badgeOf(app, name) {
@@ -1800,6 +1843,578 @@ results.push(await runTest("refresh: Settings' Refresh fetches the indexes again
     }, { timeout: 60000, interval: 500, description: "the newer release to show as Upgrade" });
   }, refreshed.skip ? { skip: refreshed.skip } : { env: refreshed.repo.env }));
 if (refreshed.repo) await refreshed.repo.close();
+
+// B25. basecamp#593: an Uninstall while an install is on its way is asked
+// about at once, as an install is: Basecamp's dialog shows while the first
+// app downloads, and nothing goes until that install is in. It used to wait,
+// unseen, until then, so the click seemed to do nothing; and once approved,
+// its tile said nothing either. Now it says "Uninstall queued". At its turn it
+// goes without asking again, as nothing it was planned over changed.
+let uninstallQueued;
+try {
+  uninstallQueued = { repo: await heldFirstRepo("uninstall-queued") };
+} catch (e) {
+  uninstallQueued = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("queued uninstall: asked about at once, removed at its turn",
+  async ({ app, userDir }) => {
+    const { repo } = uninstallQueued;
+    await firstOnItsWay(app, repo, { held: "/first_module-1.0.0.lgx" });
+
+    // Asked while first_app downloads.
+    const dialog = await askToUninstall(app, "leaving_app");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"),
+             JSON.stringify(["leaving_app", "leaving_dep"]), "what it removes");
+    await confirmUninstall(app, dialog);
+    assertEq(hasPlugin(userDir, "leaving_app"), true, "leaving_app installed before its turn");
+    // Its tile says so till then: nothing did, and the click seemed lost.
+    await app.waitFor(async () => {
+      assertEq(await badgeOf(app, "leaving_app"), "Uninstall queued", "leaving_app's tile");
+    }, { timeout: 10000, interval: 200, description: "leaving_app to say its uninstall is queued" });
+
+    // Its turn: gone, with nothing asked again.
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    let askedAgain = false;
+    await app.waitFor(async () => {
+      askedAgain = askedAgain || await app.evalOn(dialog, "visible");
+      assertEq(hasPlugin(userDir, "leaving_app") || hasPlugin(userDir, "leaving_dep"), false,
+               "leaving_app or leaving_dep installed");
+    }, { timeout: 60000, interval: 250, description: "leaving_app and leaving_dep to be removed" });
+    assertEq(askedAgain, false, "Basecamp asking again at its turn");
+  }, uninstallQueued.skip ? { skip: uninstallQueued.skip }
+     : { env: uninstallQueued.repo.env, seed: leavingApp }));
+if (uninstallQueued.repo) await uninstallQueued.repo.close();
+
+// B26. The same, but something that runs on a package it removes turns up
+// meanwhile: other_app, on leaving_dep. The person was told leaving_dep goes
+// and nothing else closes, so at its turn Basecamp asks again, with the plan
+// read now: leaving_dep stays, as other_app needs it.
+let uninstallChanged;
+try {
+  uninstallChanged = { repo: await heldFirstRepo("uninstall-changed") };
+} catch (e) {
+  uninstallChanged = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("queued uninstall: asked again once something new runs on its plan",
+  async ({ app, userDir, log }) => {
+    const { repo } = uninstallChanged;
+    await firstOnItsWay(app, repo, { held: "/first_module-1.0.0.lgx" });
+    const dialog = await askToUninstall(app, "leaving_app");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"),
+             JSON.stringify(["leaving_app", "leaving_dep"]), "what it removes");
+    await confirmUninstall(app, dialog);
+    writeInstalledPlugin(userDir, { name: "other_app", dependencies: ["leaving_dep"] });
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    await uninstallPlanShown(app, 60000);
+    assertEq(/changed since leaving_app was approved; asking again/.test(log()), true, "asked again");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"), JSON.stringify(["leaving_app"]),
+             "what it removes now");
+    assertEq(hasPlugin(userDir, "leaving_app"), true, "leaving_app installed before the answer");
+    await confirmUninstall(app, dialog);
+    await app.waitFor(async () => {
+      assertEq(hasPlugin(userDir, "leaving_app"), false, "leaving_app installed");
+    }, { timeout: 60000, interval: 300, description: "leaving_app to be removed" });
+    assertEq(hasPlugin(userDir, "leaving_dep"), true, "leaving_dep installed");
+  }, uninstallChanged.skip ? { skip: uninstallChanged.skip }
+     : { env: uninstallChanged.repo.env, seed: leavingApp }));
+if (uninstallChanged.repo) await uninstallChanged.repo.close();
+
+// ---------------------------------------------------------------------------
+// State matrix: each way App Manager and Package Manager change what is
+// installed, and what each screen shows before, while its download is on its
+// way, and after. mx_app (1.0.0, 2.0.0) runs on mx_module (1.0.0, 1.1.0).
+
+async function matrixRepo(prefix, hold = []) {
+  const dir = mkdtempSync(join(tmpdir(), `basecamp-matrix-${prefix}-`));
+  const lgx = (name, version, extra = {}) => makeLgx({
+    outFile: join(dir, `${name}-${version}.lgx`), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const files = {
+    app1: lgx("mx_app", "1.0.0", { displayName: "Matrix App", dependencies: ["mx_module"] }),
+    app2: lgx("mx_app", "2.0.0", { displayName: "Matrix App", dependencies: ["mx_module"] }),
+    mod1: lgx("mx_module", "1.0.0", { type: "core" }),
+    mod2: lgx("mx_module", "1.1.0", { type: "core" }),
+  };
+  const repo = await serveRepository(dir, Object.values(files),
+                                     { name: `${prefix}-repo`, displayName: "Matrix Repo", hold });
+  return { dir, repo, files };
+}
+
+// A finder for a descendant by objectName, inside evalOn.
+const FIND_CHILD = `const findChild = (node, name) => {
+  if (!node) return null;
+  if (node.objectName === name) return node;
+  const kids = node.children;
+  for (let i = 0; kids && i < kids.length; i += 1) { const f = findChild(kids[i], name); if (f) return f; }
+  return null; };`;
+
+async function shownText(app, objectName, expr = "text") {
+  const item = await app.findByObjectName(objectName);
+  if (!item) return "(none)";
+  return app.evalOn(item, `visible ? ${expr} : "(hidden)"`);
+}
+
+// What App Manager shows of `name`: its tile, and its open details' action,
+// footer, buttons and each package row's state.
+async function appManagerShows(app, name, packages) {
+  const shown = { tile: await badgeOf(app, name) || "(no badge)" };
+  shown.action = await shownText(app, "appManager.details.action", "text + (enabled ? '' : ' [off]')");
+  shown.footer = await shownText(app, "appManager.details.footer");
+  shown.banner = await shownText(app, "appManager.details.resolutionBanner");
+  shown.open = await shownText(app, "appManager.details.open", "enabled ? 'Open' : 'Open [off]'");
+  shown.uninstall = await shownText(app, "appManager.details.uninstall", "'Uninstall'");
+  for (const pkg of packages) {
+    const row = await app.findByObjectName(`appManager.details.package.${pkg}`);
+    shown[pkg] = row ? await app.evalOn(row, `(() => { ${FIND_CHILD}
+      const state = findChild(this, "packageRow.state");
+      return state && state.visible ? state.text : "(no state)"; })()`) : "(no row)";
+  }
+  return shown;
+}
+
+// What Package Manager's table shows of `name`: its row's action pill.
+async function packageManagerShows(app, name) {
+  const list = await app.requireObject("pmui.packageList", PMUI_WAIT_MS);
+  return { pill: await app.evalOn(list, `(() => {
+    const walk = (n) => {
+      if (!n) return null;
+      if (n.objectName === "pmui.ActionPill" && n.modelData && n.modelData.name === ${JSON.stringify(name)})
+        return n;
+      const kids = n.children;
+      for (let i = 0; kids && i < kids.length; i += 1) { const f = walk(kids[i]); if (f) return f; }
+      return null; };
+    const pill = walk(this);
+    return pill ? pill.contentItem.text + (pill.runnable ? "" : " [off]") : "(no pill)"; })()`) };
+}
+
+// Selects `name` in Package Manager, as a click on its row does.
+async function selectInPackageManager(app, name) {
+  const store = await app.requireObject("pmui.BackendStore", PMUI_WAIT_MS);
+  await app.waitFor(async () => {
+    await app.evalOn(store, `showDetailsForName(${JSON.stringify(name)})`);
+    assertEq(await app.evalOn(store, `selectedRow ? selectedRow.name : ""`), name, "the open package");
+  }, { timeout: 30000, interval: 300, description: `Package Manager to select ${name}` });
+  return store;
+}
+
+async function openMatrixAppManager(app, repo, name) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+  // The repository's row: a copy that is none of its releases is listed
+  // under "local" too.
+  await app.evalOn(tile, `detailsRequested(${JSON.stringify(name)}, ${JSON.stringify(repo.url)})`);
+  await app.requireObject("appManager.details.action", 30000);
+  // The catalogue's rows and what is on disk settle first.
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+async function openMatrixPackageManager(app, repo) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+  await openPackageManager(app);
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+// Clicks `objectName` once it is visible and enabled.
+async function clickWhenReady(app, objectName) {
+  const button = await app.requireObject(objectName, 30000);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(button, "visible && enabled"), true, `${objectName} ready`);
+  }, { timeout: 30000, interval: 300, description: `${objectName} to be ready` });
+  await app.send("callMethod", { objectId: button.id, method: "clicked" });
+}
+
+// Approves Basecamp's install or upgrade dialog, whichever opened.
+async function approveChange(app) {
+  let mode = "";
+  await app.waitFor(async () => {
+    for (const m of ["installGate", "upgradeCascade"]) {
+      const d = await app.findByObjectName(`confirmationDialog.${m}`);
+      if (d && await app.evalOn(d, "visible")) { mode = m; return; }
+    }
+    throw new Error("no install or upgrade dialog");
+  }, { timeout: 30000, interval: 300, description: "Basecamp's install or upgrade dialog" });
+  const confirm = await app.requireObject(`confirmationDialog.${mode}.confirm`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(confirm, "enabled"), true, "the dialog's confirm enabled");
+  }, { timeout: 30000, interval: 300, description: "the dialog's checks" });
+  const trust = await app.findByObjectName(`confirmationDialog.${mode}.trustAndConfirm`);
+  const button = trust && await app.evalOn(trust, "visible && enabled") ? trust : confirm;
+  await app.send("callMethod", { objectId: button.id, method: "clicked" });
+  const dialog = await app.requireObject(`confirmationDialog.${mode}`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), false, "the dialog visible");
+  }, { timeout: 15000, interval: 300, description: "the dialog to close" });
+  return mode;
+}
+
+const onDiskVersion = (userDir, name) => {
+  for (const where of ["plugins", "modules"]) {
+    const path = join(userDir, where, name, "manifest.json");
+    if (existsSync(path)) return JSON.parse(readFileSync(path, "utf-8")).version;
+  }
+  return "";
+};
+
+// Approves Basecamp's uninstall dialog.
+async function approveUninstall(app) {
+  const dialog = await uninstallPlanShown(app, 30000);
+  await confirmUninstall(app, dialog);
+  return "uninstallDialog";
+}
+
+// Every screen `expected` names shows what it says, or the error lists each
+// that doesn't.
+function assertShown(step, shown, expected) {
+  if (!expected) return;
+  const wrong = Object.entries(expected)
+    .filter(([screen, want]) => shown[screen] !== want)
+    .map(([screen, want]) => `${screen}: ${JSON.stringify(shown[screen])}, want ${JSON.stringify(want)}`);
+  if (wrong.length) throw new Error(`${step}: ${wrong.join("; ")}`);
+}
+
+// Runs a change: `before`, `act` (it asks Basecamp, and `approve` says yes),
+// then while `held` is on its way, then once `expect` ({name: version, "" for
+// gone}) is on disk, or `done()` stops throwing. `look()` says what the
+// screens show at each.
+async function observeChange({ app, repo, userDir, note, look, act, held, expect = {},
+                               approve = approveChange, done = null, shows = {} }) {
+  const seen = {};
+  const record = async (step, shown) => {
+    seen[step] = shown;
+    note(`${step}: ${JSON.stringify(shown)}`);
+    if (typeof shown === "object") assertShown(step, shown, shows[step]);
+  };
+  await record("before", await look());
+  await act();
+  await record("dialog", await approve(app));
+  if (held) {
+    await app.waitFor(async () => {
+      assertEq(repo.requests.includes(held), true, `${held} asked for`);
+    }, { timeout: 30000, interval: 200, description: `${held} to be asked for` });
+    await new Promise((r) => setTimeout(r, 1500));
+    await record("onItsWay", await look());
+    repo.release(held);
+  }
+  await app.waitFor(done || (async () => {
+    for (const [name, version] of Object.entries(expect))
+      assertEq(onDiskVersion(userDir, name), version, `${name} on disk`);
+  }), { timeout: 60000, interval: 300, description: "the change to end" });
+  await new Promise((r) => setTimeout(r, 3000));
+  await record("after", await look());
+  return seen;
+}
+
+const MATRIX_PACKAGES = ["mx_app", "mx_module"];
+// What App Manager shows of an app on disk with nothing to change; of one
+// not installed; and while what it brings is on its way.
+const AM_CURRENT = { tile: "(no badge)", action: "(hidden)", footer: "(hidden)", open: "Open",
+                     uninstall: "Uninstall", mx_app: "Installed", mx_module: "Installed" };
+const AM_ABSENT = { tile: "(no badge)", action: "Install", open: "(hidden)", uninstall: "(hidden)",
+                    mx_app: "Install", mx_module: "Install" };
+const amOnItsWay = (packages, rows) => ({
+  tile: "Downloading…", action: "Downloading… [off]",
+  footer: `Downloading… ${packages} package${packages === 1 ? "" : "s"}…`,
+  open: "(hidden)", uninstall: "(hidden)", ...rows });
+const matrixCases = [
+  { title: "install", hold: "/mx_module-1.1.0.lgx", seed: () => {},
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: AM_ABSENT,
+             onItsWay: amOnItsWay(2, { mx_app: "Queued", mx_module: "Downloading…" }),
+             after: AM_CURRENT } },
+  { title: "upgrade an app", hold: "/mx_app-2.0.0.lgx",
+    seed: (u, f) => { seedRelease(u, f.app1); seedRelease(u, f.mod2); },
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: { ...AM_CURRENT, tile: "Upgrade", action: "Upgrade", mx_app: "Upgrade",
+                       footer: "Matrix App will be upgraded from 1.0.0 to 2.0.0." },
+             onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
+             after: AM_CURRENT } },
+  { title: "upgrade through a dependency", hold: "/mx_module-1.1.0.lgx",
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod1); },
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: { ...AM_CURRENT, tile: "Upgrade", action: "Upgrade", mx_module: "Upgrade",
+                       footer: "1 out of 1 required package dependencies have become outdated, please "
+                             + "update your dependencies to be able to use the Matrix App application." },
+             onItsWay: amOnItsWay(1, { mx_app: "Installed", mx_module: "Downloading…" }),
+             after: AM_CURRENT } },
+  { title: "downgrade", hold: "/mx_app-1.0.0.lgx", pick: "1.0.0",
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod2); },
+    expect: { mx_app: "1.0.0", mx_module: "1.1.0" },
+    shows: { before: AM_CURRENT,
+             picked: { ...AM_CURRENT, action: "Downgrade", mx_app: "Downgrade",
+                       footer: "Matrix App will be downgraded from 2.0.0 to 1.0.0." },
+             onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
+             // 1.0.0 still picked, and on disk: nothing to change there; the
+             // tile offers the newest.
+             after: { ...AM_CURRENT, tile: "Upgrade" } } },
+  { title: "reinstall", hold: "/mx_app-2.0.0.lgx",
+    // The same version, another build: what a repository republishing it serves.
+    seed: (u, f) => { writeInstalledPlugin(u, { name: "mx_app", version: "2.0.0", displayName: "Matrix App",
+                                                dependencies: ["mx_module"], description: "another build" });
+                      seedRelease(u, f.mod2); },
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: { ...AM_CURRENT, tile: "Reinstall", action: "Reinstall", mx_app: "Reinstall",
+                       footer: "Matrix App will be reinstalled." },
+             onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
+             after: AM_CURRENT } },
+  { title: "uninstall", click: "appManager.details.uninstall", approve: approveUninstall,
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod2); },
+    expect: { mx_app: "", mx_module: "" },
+    shows: { before: AM_CURRENT, after: AM_ABSENT } },
+  { title: "failed download", missing: "mx_module-1.1.0.lgx", seed: () => {},
+    done: (app) => async () => assertEq(await badgeOf(app, "mx_app"), "Failed", "mx_app's tile"),
+    // The package that didn't come says so too.
+    shows: { before: AM_ABSENT,
+             after: { tile: "Failed", action: "Retry", open: "(hidden)", uninstall: "(hidden)",
+                      mx_app: "Retry", mx_module: "Retry" } } },
+];
+for (const c of matrixCases) {
+  let ctx;
+  try {
+    ctx = await matrixRepo(c.title.replace(/\W+/g, "-"), c.hold ? [c.hold] : []);
+    if (c.missing) rmSync(join(ctx.dir, "www", c.missing));
+  } catch (e) {
+    ctx = { skip: `no local HTTPS repository: ${e.message}` };
+  }
+  results.push(await runTest(`matrix: App Manager ${c.title}`, async ({ app, userDir, note }) => {
+    await openMatrixAppManager(app, ctx.repo, "mx_app");
+    const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    await observeChange({ app, repo: ctx.repo, userDir, note, look, held: c.hold, expect: c.expect,
+      approve: c.approve, done: c.done && c.done(app), shows: c.shows,
+      act: async () => {
+        if (c.pick) {
+          await pickVersion(app, await app.requireObject("appManager.details.package.mx_app"), c.pick);
+          await new Promise((r) => setTimeout(r, 1000));
+          const picked = await look();
+          note(`picked: ${JSON.stringify(picked)}`);
+          assertShown("picked", picked, c.shows.picked);
+        }
+        await clickWhenReady(app, c.click || "appManager.details.action");
+      } });
+  }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
+  if (ctx.repo) await ctx.repo.close();
+}
+
+// basecamp#595: Matrix App 2.0.0 needs an mx_module no repository has yet.
+// Its tile offers no upgrade it can't make, and the details say why: the
+// tile offered Upgrade, and the details only that something couldn't be
+// resolved.
+let blocked;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-matrix-blocked-"));
+  const lgx = (name, version, extra = {}) => makeLgx({
+    outFile: join(dir, `${name}-${version}.lgx`), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const files = {
+    app1: lgx("mx_app", "1.0.0", { displayName: "Matrix App", dependencies: ["mx_module"] }),
+    app2: lgx("mx_app", "2.0.0", { displayName: "Matrix App",
+                                   dependencies: [{ name: "mx_module", version: ">=2.0.0" }] }),
+    mod: lgx("mx_module", "1.1.0", { type: "core" }),
+  };
+  blocked = { files, repo: await serveRepository(dir, Object.values(files),
+                                                 { name: "blocked-repo", displayName: "Matrix Repo" }) };
+} catch (e) {
+  blocked = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("matrix: App Manager upgrade a dependency can't meet says why",
+  async ({ app, note }) => {
+    await openMatrixAppManager(app, blocked.repo, "mx_app");
+    const shown = await appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    note(`shown: ${JSON.stringify(shown)}`);
+    assertShown("shown", shown, {
+      tile: "(no badge)", action: "Upgrade [off]", mx_app: "Upgrade", mx_module: "Conflict",
+      banner: "Matrix App 2.0.0 needs mx_module 2.0.0 or newer. The newest in Matrix Repo is 1.1.0.",
+    });
+  }, blocked.skip ? { skip: blocked.skip }
+     : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
+if (blocked.repo) await blocked.repo.close();
+
+const pmCases = [
+  { title: "install", hold: "/mx_module-1.1.0.lgx", seed: () => {}, expect: { mx_module: "1.1.0" },
+    shows: { before: { pill: "Install" }, onItsWay: { pill: "Downloading… [off]" },
+             after: { pill: "Installed [off]" } } },
+  { title: "upgrade", hold: "/mx_module-1.1.0.lgx", seed: (u, f) => seedRelease(u, f.mod1),
+    expect: { mx_module: "1.1.0" },
+    shows: { before: { pill: "Upgrade" }, onItsWay: { pill: "Downloading… [off]" },
+             after: { pill: "Installed [off]" } } },
+  { title: "downgrade", hold: "/mx_module-1.0.0.lgx", pickIndex: 1, seed: (u, f) => seedRelease(u, f.mod2),
+    expect: { mx_module: "1.0.0" },
+    shows: { before: { pill: "Installed [off]" }, picked: { pill: "Downgrade" },
+             onItsWay: { pill: "Downloading… [off]" }, after: { pill: "Installed [off]" } } },
+  { title: "uninstall", uninstall: true, approve: approveUninstall, seed: (u, f) => seedRelease(u, f.mod2),
+    expect: { mx_module: "" },
+    shows: { before: { pill: "Installed [off]" }, after: { pill: "Install" } } },
+  { title: "failed download", missing: "mx_module-1.1.0.lgx", seed: () => {},
+    done: (app) => async () => assertEq((await packageManagerShows(app, "mx_module")).pill, "Retry",
+                                        "mx_module's pill"),
+    shows: { before: { pill: "Install" }, after: { pill: "Retry" } } },
+];
+for (const c of pmCases) {
+  let ctx;
+  try {
+    ctx = await matrixRepo(`pm-${c.title.replace(/\W+/g, "-")}`, c.hold ? [c.hold] : []);
+    if (c.missing) rmSync(join(ctx.dir, "www", c.missing));
+  } catch (e) {
+    ctx = { skip: `no local HTTPS repository: ${e.message}` };
+  }
+  results.push(await runTest(`matrix: Package Manager ${c.title}`, async ({ app, userDir, note }) => {
+    await openMatrixPackageManager(app, ctx.repo);
+    const look = () => packageManagerShows(app, "mx_module");
+    await observeChange({ app, repo: ctx.repo, userDir, note, look, held: c.hold, expect: c.expect,
+      approve: c.approve, done: c.done && c.done(app), shows: c.shows,
+      act: async () => {
+        const store = await selectInPackageManager(app, "mx_module");
+        if (c.pickIndex !== undefined) {
+          await app.evalOn(store, `(setSelectedVersion(${c.pickIndex}), "sent")`);
+          await new Promise((r) => setTimeout(r, 1000));
+          const picked = await look();
+          note(`picked: ${JSON.stringify(picked)}`);
+          assertShown("picked", picked, c.shows.picked);
+        }
+        await app.evalOn(store, c.uninstall ? "(uninstallSelected(), 'sent')"
+                                            : "(runSelectedAction(selectedRow.rowAction), 'sent')");
+      } });
+  }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
+  if (ctx.repo) await ctx.repo.close();
+}
+
+// B27. An update stops what runs on a package to swap its files; once the
+// change is over, what was running starts again, as the person had it
+// (#596). Storage, updated while it ran, stayed off: downloads went to
+// GitHub until Basecamp restarted. What wasn't running stays off. The
+// update is the bundled storage_module's own files under a newer version.
+let restore = null;
+try {
+  const bundled = join(dirname(dirname(resolve(APP_BIN))), "modules", "storage_module");
+  if (!existsSync(join(bundled, "storage_module_plugin.so")))
+    throw new Error(`no bundled storage_module in ${bundled}`);
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-restore-"));
+  mkdirSync(join(dir, "lgx"));
+  restore = { repo: await serveRepository(join(dir, "repo"), [makeLgx({
+    outFile: join(dir, "lgx", "storage_module-99.0.0.lgx"), name: "storage_module", version: "99.0.0",
+    type: "core", displayName: "Storage Module", variant: process.env.LGX_VARIANT, filesFrom: bundled })]) };
+} catch (e) {
+  restore = { skip: `no storage_module update: ${e.message}` };
+}
+
+// Whether some process has `path` mapped: a module runs from that copy.
+function mapped(path) {
+  for (const pid of readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      if (readFileSync(`/proc/${pid}/maps`, "utf-8").includes(path)) return true;
+    } catch { /* gone, or not ours */ }
+  }
+  return false;
+}
+
+// A core module as Basecamp's module list has it: whether it runs.
+async function coreModuleRunning(app, name) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return app.evalOn(greeting, `(() => {
+    const m = backend.coreModulesModel;
+    for (let i = 0; i < m.rowCount(); i += 1)
+      if (m.data(m.index(i, 0), Qt.UserRole + 1) === ${JSON.stringify(name)})
+        return m.data(m.index(i, 0), Qt.UserRole + 9) === true;
+    return false;
+  })()`);
+}
+
+// Package Manager, on the test's repository only: another (the official
+// one, where it's reached) lists storage_module too. Downloads stay as
+// Basecamp starts them, with Storage: GitHub only unloads it on purpose.
+async function openRestorePackageManager(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  const url = JSON.stringify(restore.repo.url);
+  await app.evalOn(greeting, `backend.addRepository(${url})`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(greeting, `backend.repositories.some(r => r.url === ${url})`), true,
+             "the test's repository");
+  }, { timeout: 30000, interval: 300, description: "the test's repository to be added" });
+  await app.evalOn(greeting, `(() => {
+    for (const r of backend.repositories)
+      if (r.url !== ${url} && r.enabled) backend.setRepositoryEnabled(r.url, false);
+    return "sent"; })()`);
+  await openPackageManager(app);
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+// Package Manager updates storage_module to 99.0.0, and the change is over.
+async function updateStorage(app, userDir, note) {
+  const store = await selectInPackageManager(app, "storage_module");
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(store, "selectedRow.repositoryUrl"), restore.repo.url, "the row's repository");
+  }, { timeout: 30000, interval: 500, description: "the test's storage_module row" });
+  note(`row: ${await app.evalOn(store, `JSON.stringify({ action: selectedRow.rowAction,
+    version: selectedRow.version, installed: selectedRow.installedVersion })`)}`);
+  await app.evalOn(store, "(runSelectedAction(selectedRow.rowAction), 'sent')");
+  await approveChange(app);
+  await app.waitFor(async () => {
+    assertEq(onDiskVersion(userDir, "storage_module"), "99.0.0", "storage_module on disk");
+    assertEq((await packageManagerShows(app, "storage_module")).pill, "Installed [off]", "its pill");
+  }, { timeout: 60000, interval: 500, description: "storage_module 99.0.0 to be installed" });
+}
+
+async function storageState(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return app.evalOn(greeting, "backend.storageState");
+}
+
+const RESTARTED = "PackageCoordinator: starting storage_module again";
+
+// The #596 report: Storage running, updated, and running again, so downloads
+// go to it again.
+results.push(await runTest("restore: a module running before its update runs again after it",
+  async ({ app, userDir, log, note }) => {
+    await openRestorePackageManager(app);
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, '(backend.loadCoreModule("storage_module"), "sent")');
+    await app.waitFor(async () => {
+      assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running");
+      assertEq(await storageState(app), "running", "Storage");
+    }, { timeout: 90000, interval: 500, description: "Storage to run" });
+    const before = log().length;
+    await updateStorage(app, userDir, note);
+    await app.waitFor(async () => {
+      assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running again");
+      assertEq(await storageState(app), "running", "Storage");
+    }, { timeout: 90000, interval: 500, description: "Storage to run again" });
+    // The update's copy, not the bundled one: the core read its folders again.
+    if (existsSync("/proc")) {
+      const plugin = join(realpathSync(userDir), "modules", "storage_module", "storage_module_plugin.so");
+      assertEq(mapped(plugin), true, "the updated copy running");
+    }
+    // Stopped for the swap, then started again.
+    const after = log().slice(before);
+    const stopped = after.indexOf("Module unloaded: storage_module");
+    const started = after.indexOf(RESTARTED);
+    if (stopped < 0 || started < stopped)
+      throw new Error(`storage_module stopped at ${stopped}, started again at ${started}`);
+  }, restore.skip ? { skip: restore.skip } : { env: restore.repo.env }));
+
+results.push(await runTest("restore: a module not running before its update stays off after it",
+  async ({ app, userDir, log, note }) => {
+    await openRestorePackageManager(app);
+    if (await coreModuleRunning(app, "storage_module")) {
+      const greeting = await app.requireObject("welcomePage.greeting");
+      await app.evalOn(greeting, '(backend.unloadCoreModule("storage_module"), "sent")');
+      await app.evalOn(greeting, '(backend.confirmUnloadCascade("storage_module"), "sent")');
+      await app.waitFor(async () => {
+        assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
+      }, { timeout: 30000, interval: 300, description: "storage_module to stop" });
+    }
+    await updateStorage(app, userDir, note);
+    // Long enough for a restart to have come.
+    await new Promise((r) => setTimeout(r, 3000));
+    assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
+    if (log().includes(RESTARTED)) throw new Error("started storage_module, which wasn't running");
+  }, restore.skip ? { skip: restore.skip } : { env: restore.repo.env }));
+if (restore.repo) await restore.repo.close();
 
 const ran = results.filter((r) => r !== null);
 const passed = ran.filter((r) => r === "pass").length;

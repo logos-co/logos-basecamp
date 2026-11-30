@@ -22,8 +22,15 @@ function stageWord(stage) {
     case T.InstallStage.Installing:  return qsTr("Installing…")
     case T.InstallStage.Installed:   return qsTr("Installed")
     case T.InstallStage.Failed:      return qsTr("Failed")
+    case T.InstallStage.UninstallQueued: return qsTr("Uninstall queued")
+    case T.InstallStage.Uninstalling:    return qsTr("Uninstalling…")
     }
     return ""
+}
+
+// An uninstall approved, waiting its turn or being removed.
+function removing(stage) {
+    return stage === T.InstallStage.UninstallQueued || stage === T.InstallStage.Uninstalling
 }
 
 // Logos Storage with no byte yet: still finding peers that have the package.
