@@ -671,9 +671,16 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
     QMetaObject::invokeMethod(this, [this, selfDefer, moduleName, requestId, isUpgrade, approved]() {
         if (!selfDefer) return;
 
-        cascadeUnloadForPackage(moduleName);
-        // An upgrade swaps what its plan replaces too.
-        if (isUpgrade) unloadReplaced(moduleName, approved);
+        if (isUpgrade) {
+            // An upgrade swaps what its plan replaces too, and what it stops
+            // starts again once the change is over.
+            stopForUpdate(requestId, [this, moduleName, approved]() {
+                cascadeUnloadForPackage(moduleName);
+                unloadReplaced(moduleName, approved);
+            });
+        } else {
+            cascadeUnloadForPackage(moduleName);
+        }
 
         // Answering is what tells the requester it may now remove files. If
         // nobody heard — no intent, or a dispatch that already ended, including
@@ -685,8 +692,13 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
         // version and install the new one; doing only the removal ourselves
         // would delete the package outright. Leave it installed (unloaded) —
         // the requester has already told the user the action failed.
-        finishIntent(requestId, true, QString(), approved, [selfDefer, moduleName, isUpgrade](bool heard) {
-            if (selfDefer && !heard && !isUpgrade) selfDefer->performLocalRemoval({moduleName});
+        finishIntent(requestId, true, QString(), approved,
+                     [selfDefer, moduleName, requestId, isUpgrade](bool heard) {
+            if (!selfDefer || heard) return;
+            // An answer can land after its timeout, and the swap go on: what
+            // the upgrade stopped stays off, as before.
+            selfDefer->m_stoppedByChange.remove(requestId);
+            if (!isUpgrade) selfDefer->performLocalRemoval({moduleName});
         });
 
         emit coreModulesChanged();
@@ -1161,8 +1173,11 @@ void PackageCoordinator::confirmInstallGate(const QString& name, const QStringLi
         // swaps the files under it once it hears.
         QMetaObject::invokeMethod(self, [self, name, requestId, answer]() {
             if (!self) return;
-            self->unloadReplaced(name, answer);
-            self->finishIntent(requestId, true, QString(), answer);
+            self->stopForUpdate(requestId, [self, name, answer]() { self->unloadReplaced(name, answer); });
+            self->finishIntent(requestId, true, QString(), answer, [self, requestId](bool heard) {
+                // An answer can land after its timeout: what it stopped stays off.
+                if (self && !heard) self->m_stoppedByChange.remove(requestId);
+            });
         }, Qt::QueuedConnection);
     });
 }
@@ -2463,6 +2478,79 @@ void PackageCoordinator::unloadReplaced(const QString& name, const QVariantMap& 
     for (const QString& r : replaced) cascadeUnloadForPackage(r);
 }
 
+void PackageCoordinator::stopForUpdate(const QString& change, const std::function<void()>& unload)
+{
+    const QStringList before = m_coreModuleManager ? m_coreModuleManager->loadedModules() : QStringList{};
+    unload();
+    if (change.isEmpty() || !m_coreModuleManager) return;
+    const QStringList after = m_coreModuleManager->loadedModules();
+    for (const QString& name : before)
+        if (!after.contains(name)) m_stoppedByChange[change] << name;
+}
+
+void PackageCoordinator::restoreAfterChange(const QString& change, bool made,
+                                            std::function<void()> settled, std::function<void()> moving)
+{
+    QStringList stopped = m_stoppedByChange.take(change);
+    stopped.removeDuplicates();
+    // Not said to be done, its files may still be changing: what it stopped
+    // stays off, as before.
+    if (!made && !stopped.isEmpty())
+        qInfo().noquote() << "PackageCoordinator: leaving" << stopped.join(QStringLiteral(", "))
+                          << "off: the change didn't say it ended";
+    if (!made || stopped.isEmpty() || !m_coreModuleManager || !m_uiPluginManager) {
+        settled();
+        return;
+    }
+    QPointer<PackageCoordinator> self(this);
+    // Off this stack, as UIPluginManager::loadCoreModule: loading spins a
+    // nested event loop. The core reads its module folders again first: the
+    // change can end before it did, and a bundled module's update is a copy
+    // in the user's folder it doesn't know yet.
+    QMetaObject::invokeMethod(this, [self, stopped, settled, moving]() {
+        if (!self) return settled();
+        self->m_coreModuleManager->refresh();
+        self->startAgain(stopped, stopped.contains(QStringLiteral("storage_module")), settled, moving);
+    }, Qt::QueuedConnection);
+}
+
+void PackageCoordinator::startAgain(QStringList left, bool storage, std::function<void()> settled,
+                                    std::function<void()> moving)
+{
+    const QStringList running = m_coreModuleManager->loadedModules();
+    // Running again already, uninstalled meanwhile, or an app's backend,
+    // which starts with its app.
+    while (!left.isEmpty()
+           && (running.contains(left.first()) || !m_installedNameSet.contains(left.first())
+               || !m_uiPluginManager->appOfBackend(left.first()).isEmpty()))
+        left.removeFirst();
+    if (left.isEmpty()) {
+        // GitHub only: Storage back with nothing using it goes again, as when
+        // downloads were set so.
+        if (storage && m_downloadSource == QLatin1String("http")) releaseStorageIfUnused();
+        settled();
+        return;
+    }
+    const QString name = left.takeFirst();
+    qInfo().noquote() << "PackageCoordinator: starting" << name << "again, as before the update";
+    moving();
+    QPointer<PackageCoordinator> self(this);
+    m_coreModuleManager->loadModuleInBackground(name, [self, name, left, storage, settled, moving](bool ok) {
+        if (!self) return settled();
+        emit self->coreModulesChanged();
+        // Off, as before: logged only. Where Storage matters, Package Manager
+        // says it isn't running.
+        if (!ok && !self->m_coreModuleManager->loadedModules().contains(name))
+            qWarning().noquote() << "PackageCoordinator:" << name << "didn't start again after the update";
+        // The next once this load has unwound: the core refuses a load begun
+        // inside another's.
+        QMetaObject::invokeMethod(self, [self, left, storage, settled, moving]() {
+            if (!self) return settled();
+            self->startAgain(left, storage, settled, moving);
+        }, Qt::QueuedConnection);
+    });
+}
+
 void PackageCoordinator::refreshOptionalPreview(const QString& name,
                                                  const QVariantMap& optionalSelection,
                                                  const QVariantMap& optionalVersionPins)
@@ -2810,8 +2898,10 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
         // What it replaces stops first, as at once.
         QMetaObject::invokeMethod(self, [self, name, dispatchId, answer = held.answer]() {
             if (!self) return;
-            self->unloadReplaced(name, answer);
-            self->finishIntent(dispatchId, true, QString(), answer);
+            self->stopForUpdate(dispatchId, [self, name, answer]() { self->unloadReplaced(name, answer); });
+            self->finishIntent(dispatchId, true, QString(), answer, [self, dispatchId](bool heard) {
+                if (self && !heard) self->m_stoppedByChange.remove(dispatchId);
+            });
         }, Qt::QueuedConnection);
     });
 }

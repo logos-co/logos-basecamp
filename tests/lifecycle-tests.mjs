@@ -34,7 +34,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   assertResponsive,
@@ -2282,6 +2282,139 @@ for (const c of pmCases) {
   }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
   if (ctx.repo) await ctx.repo.close();
 }
+
+// B27. An update stops what runs on a package to swap its files; once the
+// change is over, what was running starts again, as the person had it
+// (#596). Storage, updated while it ran, stayed off: downloads went to
+// GitHub until Basecamp restarted. What wasn't running stays off. The
+// update is the bundled storage_module's own files under a newer version.
+let restore = null;
+try {
+  const bundled = join(dirname(dirname(resolve(APP_BIN))), "modules", "storage_module");
+  if (!existsSync(join(bundled, "storage_module_plugin.so")))
+    throw new Error(`no bundled storage_module in ${bundled}`);
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-restore-"));
+  mkdirSync(join(dir, "lgx"));
+  restore = { repo: await serveRepository(join(dir, "repo"), [makeLgx({
+    outFile: join(dir, "lgx", "storage_module-99.0.0.lgx"), name: "storage_module", version: "99.0.0",
+    type: "core", displayName: "Storage Module", variant: process.env.LGX_VARIANT, filesFrom: bundled })]) };
+} catch (e) {
+  restore = { skip: `no storage_module update: ${e.message}` };
+}
+
+// Whether some process has `path` mapped: a module runs from that copy.
+function mapped(path) {
+  for (const pid of readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      if (readFileSync(`/proc/${pid}/maps`, "utf-8").includes(path)) return true;
+    } catch { /* gone, or not ours */ }
+  }
+  return false;
+}
+
+// A core module as Basecamp's module list has it: whether it runs.
+async function coreModuleRunning(app, name) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return app.evalOn(greeting, `(() => {
+    const m = backend.coreModulesModel;
+    for (let i = 0; i < m.rowCount(); i += 1)
+      if (m.data(m.index(i, 0), Qt.UserRole + 1) === ${JSON.stringify(name)})
+        return m.data(m.index(i, 0), Qt.UserRole + 9) === true;
+    return false;
+  })()`);
+}
+
+// Package Manager, on the test's repository only: another (the official
+// one, where it's reached) lists storage_module too. Downloads stay as
+// Basecamp starts them, with Storage: GitHub only unloads it on purpose.
+async function openRestorePackageManager(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  const url = JSON.stringify(restore.repo.url);
+  await app.evalOn(greeting, `backend.addRepository(${url})`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(greeting, `backend.repositories.some(r => r.url === ${url})`), true,
+             "the test's repository");
+  }, { timeout: 30000, interval: 300, description: "the test's repository to be added" });
+  await app.evalOn(greeting, `(() => {
+    for (const r of backend.repositories)
+      if (r.url !== ${url} && r.enabled) backend.setRepositoryEnabled(r.url, false);
+    return "sent"; })()`);
+  await openPackageManager(app);
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+// Package Manager updates storage_module to 99.0.0, and the change is over.
+async function updateStorage(app, userDir, note) {
+  const store = await selectInPackageManager(app, "storage_module");
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(store, "selectedRow.repositoryUrl"), restore.repo.url, "the row's repository");
+  }, { timeout: 30000, interval: 500, description: "the test's storage_module row" });
+  note(`row: ${await app.evalOn(store, `JSON.stringify({ action: selectedRow.rowAction,
+    version: selectedRow.version, installed: selectedRow.installedVersion })`)}`);
+  await app.evalOn(store, "(runSelectedAction(selectedRow.rowAction), 'sent')");
+  await approveChange(app);
+  await app.waitFor(async () => {
+    assertEq(onDiskVersion(userDir, "storage_module"), "99.0.0", "storage_module on disk");
+    assertEq((await packageManagerShows(app, "storage_module")).pill, "Installed [off]", "its pill");
+  }, { timeout: 60000, interval: 500, description: "storage_module 99.0.0 to be installed" });
+}
+
+async function storageState(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return app.evalOn(greeting, "backend.storageState");
+}
+
+const RESTARTED = "PackageCoordinator: starting storage_module again";
+
+// The #596 report: Storage running, updated, and running again, so downloads
+// go to it again.
+results.push(await runTest("restore: a module running before its update runs again after it",
+  async ({ app, userDir, log, note }) => {
+    await openRestorePackageManager(app);
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, '(backend.loadCoreModule("storage_module"), "sent")');
+    await app.waitFor(async () => {
+      assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running");
+      assertEq(await storageState(app), "running", "Storage");
+    }, { timeout: 90000, interval: 500, description: "Storage to run" });
+    const before = log().length;
+    await updateStorage(app, userDir, note);
+    await app.waitFor(async () => {
+      assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running again");
+      assertEq(await storageState(app), "running", "Storage");
+    }, { timeout: 90000, interval: 500, description: "Storage to run again" });
+    // The update's copy, not the bundled one: the core read its folders again.
+    if (existsSync("/proc")) {
+      const plugin = join(realpathSync(userDir), "modules", "storage_module", "storage_module_plugin.so");
+      assertEq(mapped(plugin), true, "the updated copy running");
+    }
+    // Stopped for the swap, then started again.
+    const after = log().slice(before);
+    const stopped = after.indexOf("Module unloaded: storage_module");
+    const started = after.indexOf(RESTARTED);
+    if (stopped < 0 || started < stopped)
+      throw new Error(`storage_module stopped at ${stopped}, started again at ${started}`);
+  }, restore.skip ? { skip: restore.skip } : { env: restore.repo.env }));
+
+results.push(await runTest("restore: a module not running before its update stays off after it",
+  async ({ app, userDir, log, note }) => {
+    await openRestorePackageManager(app);
+    if (await coreModuleRunning(app, "storage_module")) {
+      const greeting = await app.requireObject("welcomePage.greeting");
+      await app.evalOn(greeting, '(backend.unloadCoreModule("storage_module"), "sent")');
+      await app.evalOn(greeting, '(backend.confirmUnloadCascade("storage_module"), "sent")');
+      await app.waitFor(async () => {
+        assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
+      }, { timeout: 30000, interval: 300, description: "storage_module to stop" });
+    }
+    await updateStorage(app, userDir, note);
+    // Long enough for a restart to have come.
+    await new Promise((r) => setTimeout(r, 3000));
+    assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
+    if (log().includes(RESTARTED)) throw new Error("started storage_module, which wasn't running");
+  }, restore.skip ? { skip: restore.skip } : { env: restore.repo.env }));
+if (restore.repo) await restore.repo.close();
 
 const ran = results.filter((r) => r !== null);
 const passed = ran.filter((r) => r === "pass").length;

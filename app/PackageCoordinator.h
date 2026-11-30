@@ -129,6 +129,12 @@ public:
     // Whether an approved change is being made now (ConfirmationQueue): one
     // approved meanwhile is approved for later.
     void setChangeInFlight(std::function<bool()> inFlight) { m_changeInFlight = std::move(inFlight); }
+    // The approved change `change` is over (ConfirmationQueue's settle): once
+    // it is `made`, the core modules its update stopped start again, one at
+    // a time (stopForUpdate()), `moving` as each starts; `settled` once they
+    // did.
+    void restoreAfterChange(const QString& change, bool made, std::function<void()> settled,
+                            std::function<void()> moving);
 
     // Entry point for the three `basecamp.packages.confirm_*` intents. Opens the
     // matching dialog, or answers at once when it can't (another is open, the
@@ -365,6 +371,14 @@ private:
     // Unloads what an approved install or upgrade of `name` replaces, and
     // what runs on it, before the answer lets the installer swap the files.
     void unloadReplaced(const QString& name, const QVariantMap& answer);
+    // Runs `unload`, what the update `change` approves stops to swap files,
+    // and keeps the core modules it stopped, to start again once that change
+    // is over (restoreAfterChange()).
+    void stopForUpdate(const QString& change, const std::function<void()>& unload);
+    // Starts `left` again, each once the one before is up; `storage`: one of
+    // them is storage_module.
+    void startAgain(QStringList left, bool storage, std::function<void()> settled,
+                    std::function<void()> moving);
     QVariantList optionalRowsWithChildren(const QVariantList& offerRows, const QVariantList& changes) const;
 
     IntentResponder m_intentResponder;
@@ -648,6 +662,8 @@ private:
     };
     QHash<QString, Ticket> m_tickets;
     std::function<bool()> m_changeInFlight;
+    // What each update being made stopped, by the request approving it.
+    QHash<QString, QStringList> m_stoppedByChange;
     // The install, upgrade or uninstall on screen: its request, who asked,
     // what, what was installed and what depended on what when it was planned,
     // and whether a change was being made then.
