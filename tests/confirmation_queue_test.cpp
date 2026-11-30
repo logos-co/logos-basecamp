@@ -459,6 +459,163 @@ private slots:
         QCOMPARE(shown, (QStringList{"x", "y", "a", "b", "c"}));
         QCOMPARE(q.onScreen(), QStringLiteral("c"));
     }
+
+    // However a change ends, it settles once, by the request approving it:
+    // made when it is on disk, its app says so or asks again; not when its
+    // app went or nothing of it moved. Until settled it holds the next, and
+    // is still the change, so an approval meanwhile is for later (#596: what
+    // it stopped starts again first).
+    void aChangeSettlesOnceHoweverItEnds_data()
+    {
+        QTest::addColumn<int>("how");
+        QTest::addColumn<bool>("made");
+        QTest::newRow("on disk") << 0 << true;
+        QTest::newRow("its app says so") << 1 << true;
+        QTest::newRow("its app asks again") << 2 << true;
+        QTest::newRow("its app goes") << 3 << false;
+        QTest::newRow("nothing moves") << 4 << false;
+    }
+
+    void aChangeSettlesOnceHoweverItEnds()
+    {
+        QFETCH(int, how);
+        QFETCH(bool, made);
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        if (how == 4) q.setChangeTimeout(20);
+        QStringList settles;
+        std::function<void()> settle;
+        q.setSettle([&](const QString& id, bool m, std::function<void()> settled, std::function<void()>) {
+            settles << id + (m ? ":made" : ":not made");
+            settle = std::move(settled);
+        });
+        q.submit(install("a", kAppManager, "wallet"));
+        q.answered("a", true, plan("wallet", "1.0.0"));
+        q.submit(install("b", kPackageManager, "chat"));
+        switch (how) {
+        case 0: q.installedChanged(installed("wallet", "1.0.0")); break;
+        case 1: q.changeEnded(QStringLiteral("a")); break;
+        case 2: q.submit(install("c", kAppManager, "notes")); break;
+        case 3: q.requesterGone(kAppManager); break;
+        case 4: QTRY_VERIFY_WITH_TIMEOUT(!settles.isEmpty(), 1000); break;
+        }
+        q.installedChanged(installed("wallet", "1.0.0"));
+        q.changeEnded(QStringLiteral("a"));
+        QCOMPARE(settles, QStringList{QStringLiteral("a") + (made ? ":made" : ":not made")});
+        QCOMPARE(shown.ids, QStringList{"a"});
+        QCOMPARE(q.changing(), kAppManager);
+        settle();
+        QCOMPARE(shown.ids, (QStringList{"a", "b"}));
+        QVERIFY(q.changing().isEmpty());
+    }
+
+    // Nothing to start again: the next goes at once.
+    void aSettleAnsweredAtOnceHoldsNothing()
+    {
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        q.setSettle([](const QString&, bool, std::function<void()> settled, std::function<void()>) {
+            settled();
+        });
+        q.submit(install("a", kAppManager, "wallet"));
+        q.answered("a", true, plan("wallet", "1.0.0"));
+        q.submit(install("b", kPackageManager, "chat"));
+        q.installedChanged(installed("wallet", "1.0.0"));
+        QCOMPARE(shown.ids, (QStringList{"a", "b"}));
+    }
+
+    // A settle that never comes holds the next only so long.
+    void aSettleThatNeverComesTimesOut()
+    {
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        q.setSettleTimeout(20);
+        q.setSettle([](const QString&, bool, std::function<void()>, std::function<void()>) {});
+        q.submit(install("a", kAppManager, "wallet"));
+        q.answered("a", true, plan("wallet", "1.0.0"));
+        q.submit(install("b", kPackageManager, "chat"));
+        q.installedChanged(installed("wallet", "1.0.0"));
+        QCOMPARE(shown.ids, QStringList{"a"});
+        QTRY_COMPARE_WITH_TIMEOUT(shown.ids, (QStringList{"a", "b"}), 1000);
+        QVERIFY(q.changing().isEmpty());
+    }
+
+    // A settle that keeps moving, one module after another, holds the next
+    // until it is done: the timeout is for each step.
+    void aSettleThatKeepsMovingHoldsTheNext()
+    {
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        q.setSettleTimeout(100);
+        std::function<void()> settle, moving;
+        q.setSettle([&](const QString&, bool, std::function<void()> settled, std::function<void()> m) {
+            settle = std::move(settled);
+            moving = std::move(m);
+        });
+        q.submit(install("a", kAppManager, "wallet"));
+        q.answered("a", true, plan("wallet", "1.0.0"));
+        q.submit(install("b", kPackageManager, "chat"));
+        q.installedChanged(installed("wallet", "1.0.0"));
+        for (int step = 0; step < 4; ++step) {
+            QTest::qWait(60);
+            moving();
+        }
+        QCOMPARE(shown.ids, QStringList{"a"});
+        settle();
+        QCOMPARE(shown.ids, (QStringList{"a", "b"}));
+    }
+
+    // One approved while another settles is its own change: that settle's
+    // timeout, or its late end, doesn't end it.
+    void aChangeApprovedWhileSettlingIsItsOwn()
+    {
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        q.setSettleTimeout(50);
+        std::function<void()> settle;
+        q.setSettle([&](const QString&, bool, std::function<void()> settled, std::function<void()>) {
+            settle = std::move(settled);
+        });
+        q.submit(install("a", kAppManager, "wallet"));
+        q.answered("a", true, plan("wallet", "1.0.0"));
+        q.submit(canWait("b", kPackageManager, "chat"));
+        q.submit(install("c", QStringLiteral("other_ui"), "notes"));
+        QCOMPARE(shown.ids, (QStringList{"a", "b"}));
+        q.changeEnded(QStringLiteral("a"));
+        q.answered("b", true, plan("chat", "1.0.0"));
+        QTest::qWait(100);
+        QCOMPARE(q.changing(), kPackageManager);
+        settle();
+        QCOMPARE(q.changing(), kPackageManager);
+        QCOMPARE(shown.ids, (QStringList{"a", "b"}));
+    }
+
+    // Approved for later, refused or withdrawn: no change, so none settles.
+    void noChangeSettlesNothing()
+    {
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        int settles = 0;
+        q.setSettle([&](const QString&, bool, std::function<void()> settled, std::function<void()>) {
+            ++settles;
+            settled();
+        });
+        q.submit(canWait("a", kAppManager, "wallet"));
+        q.answered("a", true, QVariantMap{{QStringLiteral("ticket"), QStringLiteral("t1")}});
+        q.submit(install("b", kAppManager, "chat"));
+        q.answered("b", false, {});
+        q.submit(install("c", kPackageManager, "notes"));
+        q.withdrawn("c");
+        q.installedChanged(installed("wallet", "1.0.0"));
+        q.requesterGone(kAppManager);
+        QCOMPARE(settles, 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestConfirmationQueue)

@@ -1,6 +1,7 @@
 // LGX fixture generator: an .lgx is a gzipped ustar tar (manifest.json + payload
 // under variants/<platform>/); the lgx CLI (LGX_CLI) stamps the required content
-// hashes. Core-module fixtures are manifest-level only, not loadable binaries.
+// hashes. Core-module fixtures are manifest-level only, not loadable binaries,
+// unless made from a real module's files (`filesFrom`).
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, mkdtempSync, cpSync, chmodSync, readdirSync, statSync } from "node:fs";
@@ -86,6 +87,14 @@ export function writePayload(payloadDir, spec) {
     writeFileSync(join(payloadDir, "Main.qml"), qmlViewFor(spec));
     writeFileSync(join(payloadDir, "qmldir"),
       `module com.logos.module.${spec.name}\n`);
+  } else if (spec.filesFrom) {
+    // A module as a bundle has it, loadable: not its install's own manifest
+    // and variant.
+    for (const entry of readdirSync(spec.filesFrom)) {
+      if (entry === "manifest.json" || entry === "variant") continue;
+      cpSync(join(spec.filesFrom, entry), join(payloadDir, entry), { recursive: true });
+    }
+    makeWritable(payloadDir);
   } else {
     // What lgx names as its main; nothing loads it.
     writeFileSync(join(payloadDir, mainFileOf(spec)), "placeholder\n");
@@ -110,6 +119,7 @@ export function makeLgx(opts) {
     lgx = LGX_CLI,
     variant = platformVariant(),
     verify = true,
+    filesFrom,
   } = opts;
   if (!outFile || !name) throw new Error("makeLgx: outFile and name are required");
   if (!existsSync(lgx)) {
@@ -118,7 +128,8 @@ export function makeLgx(opts) {
       `"nix build 'github:logos-co/logos-package#lgx' -o result-lgx" ` +
       `or set LGX_CLI`);
   }
-  const spec = { name, displayName, version, type, dependencies, optionalDependencies, description };
+  const spec = { name, displayName, version, type, dependencies, optionalDependencies, description,
+                 filesFrom };
 
   const work = join(tmpdir(), `lgx-build-${process.pid}-${name}-${version}`);
   const seed = join(work, "seed");

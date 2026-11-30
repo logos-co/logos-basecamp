@@ -2,6 +2,7 @@
 
 #include <QDebug>
 #include <QHash>
+#include <QPointer>
 #include <QTimer>
 
 namespace {
@@ -25,13 +26,20 @@ bool canWait(const ConfirmationQueue::Request& request)
 ConfirmationQueue::ConfirmationQueue(QObject* parent)
     : QObject(parent)
     , m_changeTimer(new QTimer(this))
+    , m_settleTimer(new QTimer(this))
 {
     m_changeTimer->setSingleShot(true);
     connect(m_changeTimer, &QTimer::timeout, this, [this]() {
         qWarning().noquote() << "ConfirmationQueue: nothing of the change" << m_change.requester
                              << "was approved for is moving; showing the next anyway";
-        endChange();
+        endChange(false);
         next();
+    });
+    m_settleTimer->setSingleShot(true);
+    connect(m_settleTimer, &QTimer::timeout, this, [this]() {
+        qWarning().noquote() << "ConfirmationQueue: the change" << m_settling
+                             << "didn't settle; showing the next anyway";
+        settled(m_settling);
     });
 }
 
@@ -40,7 +48,7 @@ void ConfirmationQueue::submit(const Request& request)
     // An installer app asks again only once its last change has ended, but
     // for a request that can wait.
     if (!m_change.requester.isEmpty() && m_change.requester == request.requester && !canWait(request))
-        endChange();
+        endChange(true);
     m_waiting.append(request);
     next();
 }
@@ -105,13 +113,13 @@ void ConfirmationQueue::withdrawn(const QString& id)
 void ConfirmationQueue::installedChanged(const QVariantList& installed)
 {
     if (m_change.requester.isEmpty() || !madeOn(installed)) return;
-    endChange();
+    endChange(true);
     next();
 }
 
 void ConfirmationQueue::progressed(const QString& name)
 {
-    if (m_change.requester.isEmpty()
+    if (!m_settling.isEmpty() || m_change.requester.isEmpty()
         || !(m_change.installs.contains(name) || m_change.removes.contains(name)))
         return;
     m_changeTimer->start(m_changeTimeoutMs);
@@ -119,20 +127,20 @@ void ConfirmationQueue::progressed(const QString& name)
 
 void ConfirmationQueue::activity()
 {
-    if (!m_change.requester.isEmpty()) m_changeTimer->start(m_changeTimeoutMs);
+    if (m_settling.isEmpty() && !m_change.requester.isEmpty()) m_changeTimer->start(m_changeTimeoutMs);
 }
 
 void ConfirmationQueue::changeEnded(const QString& change)
 {
     if (change.isEmpty() || change != m_change.id) return;
-    endChange();
+    endChange(true);
     next();
 }
 
 void ConfirmationQueue::requesterGone(const QString& requester)
 {
     if (requester.isEmpty() || requester != m_change.requester) return;
-    endChange();
+    endChange(false);
     next();
 }
 
@@ -160,14 +168,44 @@ bool ConfirmationQueue::madeOn(const QVariantList& installed) const
     return true;
 }
 
-void ConfirmationQueue::endChange()
+void ConfirmationQueue::endChange(bool made)
 {
-    m_change = {};
+    if (!m_settling.isEmpty()) return;
     m_changeTimer->stop();
+    const QString id = m_change.id;
+    if (id.isEmpty() || !m_settle) {
+        m_change = {};
+        return;
+    }
+    // Over once it settles: until then it holds the next, and an approval
+    // meanwhile is for later, as while it was made.
+    m_settling = id;
+    m_settleTimer->start(m_settleTimeoutMs);
+    QPointer<ConfirmationQueue> self(this);
+    m_settle(id, made,
+             [self, id]() {
+                 if (self) self->settled(id);
+             },
+             [self, id]() {
+                 if (self && self->m_settling == id) self->m_settleTimer->start(self->m_settleTimeoutMs);
+             });
+}
+
+void ConfirmationQueue::settled(const QString& id)
+{
+    if (id.isEmpty() || id != m_settling) return;
+    // A copy: the timeout's `id` is m_settling itself.
+    const QString over = id;
+    m_settling.clear();
+    m_settleTimer->stop();
+    // Another approved meanwhile is its own change.
+    if (m_change.id == over) m_change = {};
+    next();
 }
 
 void ConfirmationQueue::next()
 {
+    if (!m_settling.isEmpty()) return;
     while (m_onScreen.id.isEmpty()) {
         // The first that may be shown: any once nothing is being made, one
         // that can wait whatever is.
