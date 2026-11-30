@@ -144,8 +144,9 @@ private slots:
         QCOMPARE(shown.ids, (QStringList{"a", "b"}));
     }
 
-    // Only an install or upgrade that says it can wait: an uninstall waits.
-    void onlyAnInstallThatCanWaitIsShownWhileAChangeIsMade()
+    // Only a request that says it can wait, an uninstall too (basecamp#593):
+    // it used to wait unseen until the change before it was made.
+    void onlyARequestThatCanWaitIsShownWhileAChangeIsMade()
     {
         ConfirmationQueue q;
         Shown shown;
@@ -155,9 +156,30 @@ private slots:
         q.submit(install("b", kPackageManager, "chat"));
         q.submit({QStringLiteral("c"), kUninstall,
                   {{QStringLiteral("names"), QStringList{"old"}}, {QStringLiteral("waits"), true}},
+                  kAppManager});
+        q.submit({QStringLiteral("d"), kUninstall, {{QStringLiteral("names"), QStringList{"other"}}},
                   kPackageManager});
-        QCOMPARE(shown.ids, QStringList{"a"});
+        QCOMPARE(shown.ids, (QStringList{"a", "c"}));
         QCOMPARE(q.waiting(), 2);
+    }
+
+    // An uninstall approved for later makes no change yet: the change being
+    // made is still the one that holds the rest.
+    void anUninstallApprovedForLaterMakesNoChange()
+    {
+        ConfirmationQueue q;
+        Shown shown;
+        q.setBegin(shown.begin());
+        q.submit(install("a", kAppManager, "wallet"));
+        q.answered("a", true, plan("wallet", "1.0.0"));
+        q.submit({QStringLiteral("b"), kUninstall,
+                  {{QStringLiteral("names"), QStringList{"old"}}, {QStringLiteral("waits"), true}},
+                  kAppManager});
+        q.answered("b", true, QVariantMap{{QStringLiteral("ticket"), QStringLiteral("t1")}});
+        q.submit(install("c", kPackageManager, "chat"));
+        QCOMPARE(shown.ids, (QStringList{"a", "b"}));
+        q.installedChanged(installed("wallet", "1.0.0"));
+        QCOMPARE(shown.ids, (QStringList{"a", "b", "c"}));
     }
 
     // It never takes the place of a dialog on screen, but it goes ahead of one

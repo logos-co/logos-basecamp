@@ -14,7 +14,8 @@ const QString kConfirmUninstall = QStringLiteral("basecamp.packages.confirm_unin
 // until its turn.
 bool canWait(const ConfirmationQueue::Request& request)
 {
-    return (request.intent == kConfirmInstall || request.intent == kConfirmUpgrade)
+    return (request.intent == kConfirmInstall || request.intent == kConfirmUpgrade
+            || request.intent == kConfirmUninstall)
         && request.params.value(QStringLiteral("waits")).toBool()
         && !request.params.contains(QStringLiteral("ticket"));
 }

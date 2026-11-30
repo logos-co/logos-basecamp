@@ -631,25 +631,27 @@ private:
     QVariantMap installedRecord(const QString& name) const;
 
     // ── Approved for later ──────────────────────────────────────────────
-    // An install or upgrade whose app can hold an approval until its turn
-    // (`waits`), approved while another change is being made, or shown while
-    // one was, is answered {ticket}, and nothing is unloaded. Handed back at
-    // its turn (`ticket`), it is answered with what was approved, on a fresh
-    // read, once every package it was planned over is still installed as it
-    // was and nothing new depends on one; otherwise the person is asked again.
+    // An install, upgrade or uninstall whose app can hold an approval until
+    // its turn (`waits`), approved while another change is being made, or
+    // shown while one was, is answered {ticket}, and nothing is unloaded.
+    // Handed back at its turn (`ticket`), it is answered with what was
+    // approved, on a fresh read, once every package it was planned over is
+    // still installed as it was and nothing new depends on one; otherwise the
+    // person is asked again.
     struct Ticket {
         QString requester;
         QString intent;
-        QVariantMap request;               // name, version, repositoryUrl, mode
+        QVariantMap request;               // name, version, repositoryUrl, mode; an uninstall's names
         QVariantMap answer;                // as approved
         logos::planbasis::Basis basis;     // releaseOf() each, as it was planned
         QDateTime expires;
     };
     QHash<QString, Ticket> m_tickets;
     std::function<bool()> m_changeInFlight;
-    // The install or upgrade on screen: who asked, what, what was installed
-    // and what depended on what when it was planned, and whether a change was
-    // being made then.
+    // The install, upgrade or uninstall on screen: its request, who asked,
+    // what, what was installed and what depended on what when it was planned,
+    // and whether a change was being made then.
+    QString m_gateRequestId;
     QString m_gateRequester;
     QString m_gateIntent;
     QVariantMap m_gateParams;
@@ -662,6 +664,10 @@ private:
     // A ticket for the install or upgrade on screen, approved now with
     // `answer`; "" when it is to go ahead now.
     QString approveForLater(const QString& name, const QVariantMap& answer);
+    // The same for the uninstall `requestId` on screen, approved to remove
+    // `batch`.
+    QString approveUninstallForLater(const QString& requestId, const QStringList& batch);
+    QString holdTicket(const Ticket& ticket);
     void goAhead(const QString& dispatchId, const QString& intent, const QVariantMap& params,
                  const QString& requesterName);
     // The names only Logos may install under (reservedNames()).
