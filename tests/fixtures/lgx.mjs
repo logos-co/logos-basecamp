@@ -318,19 +318,37 @@ export function installFixture(userDir, manifest, payloadDir, opts = {}) {
       || (manifest.type === "ui_qml" ? "" : mainFileOf(manifest));
     if (main) add.push("--main", main);
     execFileSync(lgx, add);
-    execFileSync(lgx, ["extract", pkg, "-v", variant, "-o", out]);
-
-    const dest = join(userDir, manifest.type === "core" ? "modules" : "plugins", manifest.name);
-    rmSync(dest, { recursive: true, force: true });
-    mkdirSync(dirname(dest), { recursive: true });
-    cpSync(join(out, variant), dest, { recursive: true });
-    makeWritable(dest);
-    writeFileSync(join(dest, "manifest.json"), execFileSync("tar", ["-xzOf", pkg, "manifest.json"]));
-    writeFileSync(join(dest, "variant"), variant);
-    return dest;
+    return placePackage(userDir, pkg, manifest, variant, out, lgx);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+// Installs the .lgx at `lgxPath` into a --user-dir as lgpm lays it out, so
+// the copy on disk is that very release, root hash included: the one a
+// repository serving the same file lists. `variant` as installFixture's.
+export function seedRelease(userDir, lgxPath, opts = {}) {
+  const { lgx = LGX_CLI, variant = process.env.LGX_VARIANT || platformVariant() } = opts;
+  const work = mkdtempSync(join(tmpdir(), "lgx-seed-"));
+  try {
+    return placePackage(userDir, lgxPath, readLgxManifest(lgxPath), variant, join(work, "out"), lgx);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+// `pkg`'s `variant`, extracted to `out`, put where package_manager keeps
+// `manifest`'s package, with the package's manifest.json and a `variant` file.
+function placePackage(userDir, pkg, manifest, variant, out, lgx) {
+  execFileSync(lgx, ["extract", pkg, "-v", variant, "-o", out]);
+  const dest = join(userDir, manifest.type === "core" ? "modules" : "plugins", manifest.name);
+  rmSync(dest, { recursive: true, force: true });
+  mkdirSync(dirname(dest), { recursive: true });
+  cpSync(join(out, variant), dest, { recursive: true });
+  makeWritable(dest);
+  writeFileSync(join(dest, "manifest.json"), execFileSync("tar", ["-xzOf", pkg, "manifest.json"]));
+  writeFileSync(join(dest, "variant"), variant);
+  return dest;
 }
 
 // Local file:// repo: logos-repo.json + index listing the given .lgx files.

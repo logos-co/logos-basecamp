@@ -13,11 +13,11 @@ class QTimer;
 
 // One approved package change at a time, whichever app asks: a
 // basecamp.packages.confirm_* waits while another's dialog is on screen, and
-// once approved, while that change is still being made. An install or
-// upgrade whose app can hold an approval until its turn (`waits`) is shown
-// while a change is made, and approved for later: an answer with a `ticket`
-// starts no change; the request handing it back goes ahead once the change
-// before it is made. The change is made once package_manager shows all of it
+// once approved, while that change is still being made. An install,
+// upgrade or uninstall whose app can hold an approval until its turn
+// (`waits`) is shown while a change is made, and approved for later: an
+// answer with a `ticket` starts no change; the request handing it back goes
+// ahead once the change before it is made. The change is made once package_manager shows all of it
 // on disk, the app that made it says that change ended (by the request's id,
 // which the answer carries as `change`), asks again (an installer app asks
 // only after its last change ended, but for one that can wait), closes or

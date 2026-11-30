@@ -626,6 +626,12 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName, cons
     const QVariantMap answer = gateAnswer(moduleName, optionalNames, optionalVersionPins);
     const QString requestId = m_pendingAction.intentRequestId;
     if (!m_pendingAction.isUpgrade) {
+        const QString ticket = approveUninstallForLater(requestId, {moduleName});
+        if (!ticket.isEmpty()) {
+            m_pendingAction = {};
+            finishIntent(requestId, true, QString(), QVariantMap{{QStringLiteral("ticket"), ticket}});
+            return;
+        }
         runUninstallCascade(moduleName, answer);
         return;
     }
@@ -935,9 +941,10 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
 
     const bool installOrUpgrade = intent == QLatin1String("basecamp.packages.confirm_install")
                                || intent == QLatin1String("basecamp.packages.confirm_upgrade");
+    const bool uninstall = intent == QLatin1String("basecamp.packages.confirm_uninstall");
     // Approved earlier, for its turn: it goes ahead, or the person is asked
     // again.
-    if (installOrUpgrade && !params.value(QStringLiteral("ticket")).toString().isEmpty()) {
+    if ((installOrUpgrade || uninstall) && !params.value(QStringLiteral("ticket")).toString().isEmpty()) {
         goAhead(dispatchId, intent, params, requesterName);
         return;
     }
@@ -947,7 +954,8 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
     m_pendingOptionalPackages.clear();
     m_pendingPreviewName.clear();
     ++m_gatePreviewEpoch;
-    if (installOrUpgrade) {
+    if (installOrUpgrade || uninstall) {
+        m_gateRequestId = dispatchId;
         m_gateRequester = requesterName;
         m_gateIntent = intent;
         m_gateParams = params;
@@ -1117,6 +1125,7 @@ void PackageCoordinator::planUninstall(const QString& dispatchId, const QStringL
     m_pendingAction = multi
         ? PendingAction{PendingOp::MultiUninstallCascade, {}, batch, dispatchId}
         : PendingAction{PendingOp::UninstallCascade, batch.first(), {}, dispatchId};
+    snapshotGateBasis();
     plan.insert(QStringLiteral("requestId"), dispatchId);
     emit uninstallPlanRequested(plan);
 }
@@ -1202,6 +1211,11 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleN
     }
     const QString requestId = m_pendingAction.intentRequestId;
     m_pendingAction = {};
+    const QString ticket = approveUninstallForLater(requestId, moduleNames);
+    if (!ticket.isEmpty()) {
+        finishIntent(requestId, true, QString(), QVariantMap{{QStringLiteral("ticket"), ticket}});
+        return;
+    }
 
     // Mirror of confirmUninstallCascade's cascade-unload, looped over each
     // batch member. Snapshot loaded UI dependents per name BEFORE the core
@@ -2674,6 +2688,35 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
         if (!installed.isEmpty() && installed != planned)
             ticket.basis.dependents.insert(n, m_gateDependents.value(n));
     }
+    qInfo().noquote() << "PackageCoordinator:" << name << "approved for later, after the change being made";
+    return holdTicket(ticket);
+}
+
+QString PackageCoordinator::approveUninstallForLater(const QString& requestId, const QStringList& batch)
+{
+    if (requestId.isEmpty() || requestId != m_gateRequestId
+        || m_gateIntent != QLatin1String("basecamp.packages.confirm_uninstall")
+        || !m_gateParams.value(QStringLiteral("waits")).toBool())
+        return {};
+    if (!m_gateDuringChange && !(m_changeInFlight && m_changeInFlight())) return {};
+    Ticket ticket;
+    ticket.requester = m_gateRequester;
+    ticket.intent = m_gateIntent;
+    ticket.request.insert(QStringLiteral("names"), m_gateParams.value(QStringLiteral("names")).toStringList());
+    ticket.answer.insert(QStringLiteral("names"), batch);
+    // Each goes, and what runs on it was told it closes.
+    for (const QString& n : batch) {
+        ticket.basis.releases.insert(n, releaseOf(m_gateInstalled, n));
+        ticket.basis.dependents.insert(n, m_gateDependents.value(n));
+    }
+    qInfo().noquote() << "PackageCoordinator: removing" << batch.join(QStringLiteral(", "))
+                      << "approved for later, after the change being made";
+    return holdTicket(ticket);
+}
+
+QString PackageCoordinator::holdTicket(const Ticket& held)
+{
+    Ticket ticket = held;
     const QDateTime now = QDateTime::currentDateTimeUtc();
     ticket.expires = now.addSecs(kTicketLifetimeSecs);
     // Those never handed back go.
@@ -2681,7 +2724,6 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
         it = it->expires < now ? m_tickets.erase(it) : std::next(it);
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_tickets.insert(id, ticket);
-    qInfo().noquote() << "PackageCoordinator:" << name << "approved for later, after the change being made";
     return id;
 }
 
@@ -2691,28 +2733,39 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
     const Ticket held = m_tickets.take(params.value(QStringLiteral("ticket")).toString());
     QVariantMap again = params;
     again.remove(QStringLiteral("ticket"));
-    const QString name = again.value(QStringLiteral("name")).toString();
+    const bool uninstall = intent == QLatin1String("basecamp.packages.confirm_uninstall");
+    const QStringList names = again.value(QStringLiteral("names")).toStringList();
+    const QString name = uninstall ? names.value(0) : again.value(QStringLiteral("name")).toString();
     const auto same = [&held, &again](const char* key) {
         return held.request.value(QLatin1String(key)) == again.value(QLatin1String(key));
     };
+    const bool sameRequest = uninstall
+        ? held.request.value(QStringLiteral("names")).toStringList() == names
+        : same("name") && same("version") && same("repositoryUrl") && same("mode");
     // Not this request's approval, or one too old: asked again, as any request.
     if (held.requester.isEmpty() || held.requester != requesterName || held.intent != intent
-        || !same("name") || !same("version") || !same("repositoryUrl") || !same("mode")
-        || held.expires < QDateTime::currentDateTimeUtc()) {
+        || !sameRequest || held.expires < QDateTime::currentDateTimeUtc()) {
         qInfo().noquote() << "PackageCoordinator: no approval to go ahead with for" << name << "; asking";
         beginPackageConfirmation(dispatchId, intent, again, requesterName);
         return;
     }
     const bool install = intent == QLatin1String("basecamp.packages.confirm_install");
+    // What an uninstall was approved to remove.
+    const QStringList batch = held.answer.value(QStringLiteral("names")).toStringList();
     // Held at once, as a dialog's request is: a withdrawal finds it.
     if (install) {
         m_pendingInstallRequestId = dispatchId;
         m_pendingInstallName = name;
+    } else if (uninstall) {
+        m_pendingAction = batch.size() > 1
+            ? PendingAction{PendingOp::MultiUninstallCascade, {}, batch, dispatchId}
+            : PendingAction{PendingOp::UninstallCascade, batch.value(0), {}, dispatchId};
     } else {
         m_pendingAction = {PendingOp::UninstallCascade, name, {}, dispatchId, /*isUpgrade=*/true};
     }
     QPointer<PackageCoordinator> self(this);
-    afterFreshRead([self, dispatchId, intent, again, requesterName, held, name, install](bool read) {
+    afterFreshRead([self, dispatchId, intent, again, requesterName, held, name, install, uninstall,
+                    batch](bool read) {
         if (!self) return;
         if (install ? self->m_pendingInstallRequestId != dispatchId
                     : self->m_pendingAction.intentRequestId != dispatchId)
@@ -2741,6 +2794,11 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
                               << "was approved; asking again";
             letGo();
             self->beginPackageConfirmation(dispatchId, intent, again, requesterName);
+            return;
+        }
+        if (uninstall) {
+            if (batch.size() > 1) self->confirmUninstallMultiCascade(batch);
+            else self->runUninstallCascade(batch.value(0), {});
             return;
         }
         if (!install) {
