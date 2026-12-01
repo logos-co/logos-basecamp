@@ -56,6 +56,9 @@ struct AppsModelRoles {
                                  //   when the row is shown anyway.
         WebProvidesRole,         // QStringList — the provides entries that set
                                  //   "web": true (reachable from a basecamp:// link)
+        BlockedRole,             // bool — its newest release can't be planned, as
+                                 //   App Manager judges it (basecamp-installer-
+                                 //   common's PackageModel; #595)
     };
 };
 

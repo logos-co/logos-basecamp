@@ -15,11 +15,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796061589,
-        "narHash": "sha256-TqBq6YRlnV3RgeV+a37aOzasWe3FhlERlJ5C1wx1/r4=",
+        "lastModified": 1796141717,
+        "narHash": "sha256-Ix+ZwQJSCokCp35WMhnnbRnG6n/B+CwMqdhbj5/SpDc=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "bd00a22e549a1bac940ee5e3c3b4830f1ad09774",
+        "rev": "51836f41a228d71437cdd2d165e2ace7323d63a0",
         "type": "github"
       },
       "original": {
@@ -112,11 +112,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796062353,
-        "narHash": "sha256-FhQ3BrFbDuV02KoXg4uHLpyIBHt7oYmfcs4tTnJJPcQ=",
+        "lastModified": 1796142341,
+        "narHash": "sha256-0s3Ws1+ncBiqFCBFJcOW1VBqeI9CfJeEgSI8bzHaYEM=",
         "owner": "logos-co",
         "repo": "logos-app-manager-ui",
-        "rev": "ae5a7c0d01a92fec217f1f76d0a28e77cb180f74",
+        "rev": "84d5546c8b8f34ba37e1d4087e6373e81450154e",
         "type": "github"
       },
       "original": {
@@ -11285,11 +11285,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796062363,
-        "narHash": "sha256-CvSJr1I8KnMTQ+KdhoqWHCKGVlQ7N8iTMCis81o9fcM=",
+        "lastModified": 1796142752,
+        "narHash": "sha256-VwIBFvXKTT9jCwLQqnZrXjxqxIHOtzGy3ndWruLz7NQ=",
         "owner": "logos-co",
         "repo": "logos-package-manager-ui",
-        "rev": "6a84d7f6c104e4b48c4947e2365badcbb200f6d2",
+        "rev": "ce1e3c611c7f95dcaf30b9a63e75bfc811975d17",
         "type": "github"
       },
       "original": {

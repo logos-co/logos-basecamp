@@ -1,4 +1,5 @@
 // srcdeps: AppsModel.cpp AppsFilterProxy.cpp InstallEnums.cpp
+// libdeps: basecamp_installer_model
 //
 // Unit tests for AppsFilterProxy's filter chain, the welcome page's search.
 // Lives in this test target alongside apps_model_test.cpp; both link the same

@@ -44,6 +44,12 @@ ItemDelegate {
             !root.appData
             || root.appData.hasInstallableVersion !== false
             || d.isInstalled
+        // Its newest release can't be planned (#595): not installed, it isn't
+        // available; on disk, it can't move to it.
+        readonly property bool blocked: !!root.appData && root.appData.blocked === true
+        readonly property bool saysNotAvailable: !d.isAvailable || (d.blocked && !d.isInstalled)
+        readonly property bool saysCannot:
+            d.blocked && d.isInstalled && d.installStatus !== InstallStatus.Installed
 
         readonly property real tileOpacity:
             !d.isAvailable            ? 0.35
@@ -93,12 +99,13 @@ ItemDelegate {
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottomMargin: Theme.spacing.tiny
-                    visible: !d.isAvailable
+                    visible: d.saysNotAvailable || d.saysCannot
                              || (d.installStatus !== InstallStatus.Installed
                                  && (d.isInstalled || root.hovered))
-                    text: !d.isAvailable ? Stages.actionWord(Types.RowAction.NotAvailable)
-                                         : Stages.actionWord(d.statusAction)
-                    color: !d.isAvailable                                      ? Theme.palette.textTertiary
+                    text: d.saysNotAvailable ? Stages.actionWord(Types.RowAction.NotAvailable)
+                        : d.saysCannot       ? Stages.blockedWord(d.statusAction)
+                                             : Stages.actionWord(d.statusAction)
+                    color: d.saysNotAvailable || d.saysCannot                      ? Theme.palette.textTertiary
                          : d.installStatus === InstallStatus.UpgradeAvailable      ? Theme.palette.info
                          : d.installStatus === InstallStatus.DowngradeAvailable    ? Theme.palette.info
                          : d.installStatus === InstallStatus.DifferentHash         ? Theme.palette.info

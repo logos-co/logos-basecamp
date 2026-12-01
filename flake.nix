@@ -885,7 +885,7 @@
 
           # QML component tests (Qt Quick Test)
           qml-tests = import ./nix/qml-tests.nix {
-            inherit pkgs src logosPackageHeaders logosDesignSystem;
+            inherit pkgs src basecampInstallerCommon logosPackageHeaders logosDesignSystem;
           };
 
           # Coverage report for the unit-test suite: same targets as
