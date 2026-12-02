@@ -86,6 +86,7 @@ private:
     void syncWelcomeVisibility();
     void clearWelcomeSearch();
     QString moduleNameForTabText(const QString& tabText) const;
+    bool isWelcomeTab(const QTabBar* tabBar, int index) const;
 
     void placeDockInGrid(QDockWidget* dock, int gridIndex);
 
@@ -101,6 +102,5 @@ private:
     QDockWidget*                m_welcomeDock = nullptr;
     QDockWidget*                m_tabBarSpacer = nullptr;
     bool                        m_sideBySide = false;
-    bool                        m_pressedWelcomeTab = false;
     QQuickWidget*               m_welcomeWidget = nullptr;
 };
