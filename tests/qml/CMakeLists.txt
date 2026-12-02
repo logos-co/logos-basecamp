@@ -25,9 +25,16 @@ if(DEFINED LOGOS_PACKAGE_HEADERS)
     set(LOGOS_PACKAGE_HEADERS_INCLUDE "${LOGOS_PACKAGE_HEADERS}")
 endif()
 
+# AppsModel reads basecamp-installer-common's package list (PackageModel.h).
+if(NOT BASECAMP_INSTALLER_COMMON_DIR)
+    message(FATAL_ERROR "Set BASECAMP_INSTALLER_COMMON_DIR to basecamp-installer-common's source.")
+endif()
+include(${BASECAMP_INSTALLER_COMMON_DIR}/cmake/BasecampInstallerCommon.cmake)
+
 add_executable(qml_tests
     main.cpp
     ${BASECAMP_SRC}/AppsModel.cpp
+    ${BASECAMP_INSTALLER_COMMON_MODEL_SOURCES}
     ${BASECAMP_SHELL}/AppsFilterProxy.cpp
     ${BASECAMP_SHELL}/ModulesFilterProxy.cpp   # the Settings inspectors' tables
     ${BASECAMP_SHELL}/InstallEnums.cpp
@@ -42,6 +49,7 @@ target_include_directories(qml_tests PRIVATE
     ${BASECAMP_SRC}/interfaces
     ${BASECAMP_SHELL}
     ${LOGOS_PACKAGE_HEADERS_INCLUDE}
+    ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS}
 )
 # The shared installer files (Basecamp.Installer): plain JavaScript the shell
 # and the enum contract tests import, so built with or without the design system.

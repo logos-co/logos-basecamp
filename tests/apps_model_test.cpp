@@ -1,4 +1,5 @@
 // srcdeps: AppsModel.cpp InstallEnums.cpp
+// libdeps: basecamp_installer_model
 //
 // Unit tests for AppsModel's per-row install-status compute. Built and
 // driven the same way the sandbox-test is — plain QtTest, standalone
@@ -119,6 +120,30 @@ void setManifestType(QVariantMap& row, const QString& type)
     entry.insert(QStringLiteral("manifest"), manifest);
     versions[0] = entry;
     row.insert(QStringLiteral("versions"), versions);
+}
+
+// `row` with an older release after its newest.
+void appendRelease(QVariantMap& row, const QString& version, const QVariantList& deps = {})
+{
+    QVariantMap manifest{{QStringLiteral("version"), version}, {QStringLiteral("dependencies"), deps}};
+    QVariantList versions = row.value(QStringLiteral("versions")).toList();
+    versions.append(QVariantMap{{QStringLiteral("rootHash"), QStringLiteral("H_") + version},
+                                {QStringLiteral("manifest"), manifest}});
+    row.insert(QStringLiteral("versions"), versions);
+}
+
+// A module Basecamp ships, as getInstalledPackages() lists it.
+QVariantMap embedded(const QString& name)
+{
+    return makeInstalledPackage(name, "1.0.0", "H_" + name, {}, QStringLiteral("embedded"));
+}
+
+// Whether a dataChanged a spy caught named `role`.
+bool toldOf(const QSignalSpy& spy, int role)
+{
+    for (const QList<QVariant>& args : spy)
+        if (args.value(2).value<QList<int>>().contains(role)) return true;
+    return false;
 }
 
 // Read an availability role for `name` through the public role API.
@@ -1622,6 +1647,111 @@ private slots:
         model.replaceCatalog({row});
 
         QVERIFY(!availableOf(model, "a"));
+    }
+
+    // ── Blocked: its newest release can't be planned (#595) ─────────────
+    // Read from basecamp-installer-common's own list, so the welcome page
+    // says what App Manager does. Installed lists below carry an embedded
+    // module, as every real one does.
+
+    // Chat 0.4.0 needs Delivery 0.4.0 or newer, and the newest is 0.3.3.
+    void blockedWhenNoReleaseFitsWhatItNeeds()
+    {
+        AppsModel model;
+        model.replaceCatalog({
+            makeCatalogRow("repo1", "chat_ui", "0.4.0", "C4", {makeDep("delivery_module", ">=0.4.0")}),
+            makeCatalogRow("repo1", "delivery_module", "0.3.3", "D33"),
+            makeCatalogRow("repo1", "maps_ui", "1.0.0", "M1", {makeDep("delivery_module", ">=0.3.0")}),
+        });
+        model.mergeLocalOnlyInstalled({makeInstalledPackage("chat_ui", "0.3.0", "C3"), embedded("capability_module")});
+        model.markInstalled("chat_ui", "0.3.0", "C3");
+        QVERIFY(availabilityRole(model, "chat_ui", "blocked").toBool());
+        QCOMPARE(statusOf(model, "chat_ui", "repo1"), InstallStatus::UpgradeAvailable);
+        QVERIFY(!availabilityRole(model, "maps_ui", "blocked").toBool());
+    }
+
+    // What it needs needs what no release fits: Chat UI → Chat Module → Delivery.
+    void blockedThroughWhatItsDependenciesNeed()
+    {
+        AppsModel model;
+        model.replaceCatalog({
+            makeCatalogRow("repo1", "chat_ui", "0.4.0", "C4", {makeDep("chat_module", ">=0.4.0")}),
+            makeCatalogRow("repo1", "chat_module", "0.4.0", "CM4", {makeDep("delivery_module", ">=0.4.0")}),
+            makeCatalogRow("repo1", "delivery_module", "0.3.3", "D33"),
+        });
+        model.mergeLocalOnlyInstalled({embedded("capability_module")});
+        QVERIFY(availabilityRole(model, "chat_ui", "blocked").toBool());
+    }
+
+    // Two packages ask ranges no one release fits.
+    void blockedWhenNoReleaseFitsEveryRangeAsked()
+    {
+        AppsModel model;
+        QVariantMap shared = makeCatalogRow("repo1", "shared", "2.0.0", "S2");
+        appendRelease(shared, "1.0.0");
+        model.replaceCatalog({
+            makeCatalogRow("repo1", "app_ui", "1.0.0", "A1",
+                           {makeDep("shared", ">=2.0.0"), makeDep("helper")}),
+            makeCatalogRow("repo1", "helper", "1.0.0", "H1", {makeDep("shared", "<2.0.0")}),
+            shared,
+        });
+        model.mergeLocalOnlyInstalled({embedded("capability_module")});
+        QVERIFY(availabilityRole(model, "app_ui", "blocked").toBool());
+    }
+
+    // A range asked later moves what is picked: Lib 2.0.0 needs what no
+    // repository has, but Helper asks for Lib 1, which needs nothing. App
+    // Manager plans that; a single pass said blocked.
+    void aLaterRangeCanPickAReleaseThatFits()
+    {
+        AppsModel model;
+        QVariantMap lib = makeCatalogRow("repo1", "lib", "2.0.0", "L2", {makeDep("ghost")});
+        appendRelease(lib, "1.0.0");
+        model.replaceCatalog({
+            makeCatalogRow("repo1", "app_ui", "1.0.0", "A1", {makeDep("lib"), makeDep("helper")}),
+            makeCatalogRow("repo1", "helper", "1.0.0", "H1", {makeDep("lib", "<2.0.0")}),
+            lib,
+        });
+        model.mergeLocalOnlyInstalled({embedded("capability_module")});
+        QVERIFY(!availabilityRole(model, "app_ui", "blocked").toBool());
+    }
+
+    // Listed nowhere: blocked unless installed, a module Basecamp ships
+    // included; it says so when that changes. Until what is installed is
+    // known, nothing is: a shipped module would read as missing.
+    void aPackageListedNowhereBlocksUnlessInstalled()
+    {
+        AppsModel model;
+        model.replaceCatalog({
+            makeCatalogRow("repo1", "notes_ui", "1.0.0", "N1", {makeDep("capability_module")}),
+        });
+        QVERIFY(!availabilityRole(model, "notes_ui", "blocked").toBool());
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        model.mergeLocalOnlyInstalled({embedded("logos_core")});
+        QVERIFY(availabilityRole(model, "notes_ui", "blocked").toBool());
+        QVERIFY(toldOf(changed, AppsModel::BlockedRole));
+        changed.clear();
+        model.mergeLocalOnlyInstalled({embedded("logos_core"), embedded("capability_module")});
+        QVERIFY(!availabilityRole(model, "notes_ui", "blocked").toBool());
+        QVERIFY(toldOf(changed, AppsModel::BlockedRole));
+    }
+
+    // The catalog catching up unblocks it, and says so; a refresh that
+    // changes nothing says nothing.
+    void theCatalogCatchingUpUnblocksIt()
+    {
+        AppsModel model;
+        const QVariantMap chat =
+            makeCatalogRow("repo1", "chat_ui", "0.4.0", "C4", {makeDep("delivery_module", ">=0.4.0")});
+        model.mergeLocalOnlyInstalled({embedded("capability_module")});
+        model.replaceCatalog({chat, makeCatalogRow("repo1", "delivery_module", "0.3.3", "D33")});
+        QVERIFY(availabilityRole(model, "chat_ui", "blocked").toBool());
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        model.replaceCatalog({chat, makeCatalogRow("repo1", "delivery_module", "0.3.3", "D33")});
+        QVERIFY(!toldOf(changed, AppsModel::BlockedRole));
+        model.replaceCatalog({chat, makeCatalogRow("repo1", "delivery_module", "0.4.0", "D40")});
+        QVERIFY(!availabilityRole(model, "chat_ui", "blocked").toBool());
+        QVERIFY(toldOf(changed, AppsModel::BlockedRole));
     }
 };
 

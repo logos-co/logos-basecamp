@@ -139,7 +139,10 @@ QString AppsModel::key(const QString& repo, const QString& name)
     return repo + kSep + name;
 }
 
-AppsModel::AppsModel(QObject* parent) : QAbstractListModel(parent) {}
+AppsModel::AppsModel(QObject* parent) : QAbstractListModel(parent)
+{
+    m_plans.setStatusIncludesDependencies(true);
+}
 
 // ── QAbstractListModel ─────────────────────────────────────────────────────
 
@@ -179,6 +182,7 @@ QVariant AppsModel::data(const QModelIndex& index, int role) const
     case InstallTypeRole:      return r.installType;
     case HasInstallableVersionRole: return r.hasInstallableVersion;
     case NotAvailableReasonRole:    return r.notAvailableReason;
+    case BlockedRole:          return r.blocked;
     }
     return {};
 }
@@ -207,6 +211,7 @@ QHash<int, QByteArray> AppsModel::roleNames() const
         {InstallTypeRole,      "installType"},
         {HasInstallableVersionRole, "hasInstallableVersion"},
         {NotAvailableReasonRole,    "notAvailableReason"},
+        {BlockedRole,          "blocked"},
     };
 }
 
@@ -376,6 +381,7 @@ void AppsModel::setValidVariants(const QStringList& variants)
 {
     if (variants == m_validVariants) return;
     m_validVariants = variants;
+    m_plans.setValidVariants(variants);
     if (m_rows.isEmpty()) return;
 
     for (int i = 0; i < m_rows.size(); ++i) {
@@ -394,6 +400,7 @@ void AppsModel::setValidVariants(const QStringList& variants)
             emit dataChanged(mi, mi, {HasInstallableVersionRole, NotAvailableReasonRole});
         }
     }
+    refreshBlocked();
 }
 
 // ── Mutation: bulk replace from catalog ────────────────────────────────────
@@ -492,6 +499,8 @@ void AppsModel::replaceCatalog(const QVariantList& catalogRows)
             });
         }
     }
+    m_plans.setCatalog(catalogRows);
+    refreshBlocked();
 }
 
 // ── Mutation: local-only installed rows ────────────────────────────────────
@@ -569,6 +578,13 @@ void AppsModel::mergeLocalOnlyInstalled(const QVariantList& installedPackages)
         m_indicesByName.insert(name, idx);
         endInsertRows();
     }
+
+    // Everything installed, the modules Basecamp ships included.
+    if (!installedPackages.isEmpty()) {
+        m_installedKnown = true;
+        m_plans.setInstalled(installedPackages);
+    }
+    refreshBlocked();
 }
 
 // ── Mutation: on-disk state ────────────────────────────────────────────────
@@ -693,6 +709,20 @@ void AppsModel::setMissingDeps(const QString& name, const QStringList& missing)
 }
 
 // ── Lookup ─────────────────────────────────────────────────────────────────
+
+void AppsModel::refreshBlocked()
+{
+    using logos::installer::PackageModel;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        Row& r = m_rows[i];
+        const int at = m_installedKnown ? m_plans.rowOf(r.name, r.repositoryUrl) : -1;
+        const bool blocked = at >= 0 && m_plans.data(m_plans.index(at), PackageModel::BlockedRole).toBool();
+        if (blocked == r.blocked) continue;
+        r.blocked = blocked;
+        const QModelIndex mi = index(i);
+        emit dataChanged(mi, mi, {BlockedRole});
+    }
+}
 
 int AppsModel::rowOf(const QString& name, const QString& repositoryUrl) const
 {

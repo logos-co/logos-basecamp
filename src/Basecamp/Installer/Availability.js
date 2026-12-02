@@ -160,3 +160,18 @@ function conflictText(p) {
     }
     return ""
 }
+
+// Why a plan can't be made, from the packages keeping it (a row's
+// `blockedBy`, or the details' required packages that aren't found or
+// conflict): who asks which version of what, a line each; "" for none. One
+// with nothing more to say is still named.
+function blockedText(blocking) {
+    if (!blocking || blocking.length === 0) return ""
+    const why = blocking.map(p => conflictText(p))
+    if (why.every(t => t.length === 0))
+        return qsTr("Some required packages could not be resolved. "
+                    + "Adjust versions or check your repositories.")
+    return blocking.map((p, i) => why[i]
+                        || Stages.fill(qsTr("%1 couldn't be resolved."), p.displayName || p.name))
+                   .join("\n")
+}

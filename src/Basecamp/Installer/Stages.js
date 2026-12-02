@@ -66,6 +66,17 @@ function actionWord(action) {
     return qsTr("Installed")
 }
 
+// A RowAction whose version can't be planned (a package it needs can't be
+// had), in words: the action it can't take.
+function blockedWord(action) {
+    switch (action) {
+    case T.RowAction.Upgrade:   return qsTr("Can't upgrade")
+    case T.RowAction.Downgrade: return qsTr("Can't downgrade")
+    case T.RowAction.Reinstall: return qsTr("Can't reinstall")
+    }
+    return actionWord(T.RowAction.NotAvailable)
+}
+
 // What the action changes, in versions: on disk now → selected.
 function transitionText(installedVersion, selectedVersion) {
     const from = installedVersion ? String(installedVersion) : ""

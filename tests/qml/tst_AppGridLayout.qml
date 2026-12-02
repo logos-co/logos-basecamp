@@ -169,4 +169,33 @@ TestCase {
         waitForRendering(tile);
         clickBadge(tile, "appGridStateBadge");
     }
+
+    // Its newest release can't be planned (#595): on disk it says it can't
+    // move to it, muted, as App Manager does; not installed, it isn't
+    // available. It offered an Upgrade that Basecamp then refused.
+    function test_a_blocked_app_says_what_it_cannot_do() {
+        var data = updatable();
+        data.blocked = true;
+        var badge = findByObjectName(createTemporaryObject(gridDelegateComp,
+            testCase.Window.window.contentItem, { width: 200, height: 162, appData: data }),
+            "appGridStateBadge");
+        verify(badge.visible);
+        compare(badge.text, "Can't upgrade");
+        verify(Qt.colorEqual(badge.color, Theme.palette.textTertiary), badge.color);
+        var absent = appData("wallet", "Wallet");
+        absent.isInstalled = false;
+        absent.installStatus = InstallStatus.NotInstalled;
+        absent.blocked = true;
+        badge = findByObjectName(createTemporaryObject(gridDelegateComp,
+            testCase.Window.window.contentItem, { width: 200, height: 162, appData: absent }),
+            "appGridStateBadge");
+        verify(badge.visible, "without a hover");
+        compare(badge.text, "Not available");
+        // Current, it has nothing to move to.
+        var current = appData("wallet", "Wallet");
+        current.blocked = true;
+        compare(findByObjectName(createTemporaryObject(gridDelegateComp,
+            testCase.Window.window.contentItem, { width: 200, height: 162, appData: current }),
+            "appGridStateBadge").visible, false);
+    }
 }

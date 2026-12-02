@@ -3,6 +3,8 @@
 #include "BasecampModelRoles.h"
 #include "InstallEnums.h"
 
+#include <logos/installer/PackageModel.h>
+
 #include <QAbstractListModel>
 #include <QHash>
 #include <QString>
@@ -97,6 +99,7 @@ private:
         QString installType;
         QStringList missingDeps;
         InstallStatus::Value installStatus = InstallStatus::NotInstalled;
+        bool blocked = false;   // refreshBlocked()
     };
 
     static QString key(const QString& repo, const QString& name);
@@ -104,10 +107,17 @@ private:
 
     void recomputeVersionDerivedFields(Row& r);
     void recomputeInstallStatus(Row& r);
+    void refreshBlocked();
 
     QStringList         m_validVariants;
     QList<Row>          m_rows;
     QHash<QString, int> m_indexByKey;     // (repo + "\n" + name) → row index
     QMultiHash<QString, int> m_indicesByName;
     bool m_inBulkInstalledUpdate = false;
+    // App Manager's own list, read for whether an app's newest release can be
+    // planned, so the welcome page says what App Manager does (#595).
+    logos::installer::PackageModel m_plans;
+    // Until what is installed is known, nothing reads as blocked: the
+    // modules Basecamp ships are in no catalogue.
+    bool m_installedKnown = false;
 };

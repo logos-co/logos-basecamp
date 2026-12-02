@@ -1962,7 +1962,7 @@ async function appManagerShows(app, name, packages) {
   const shown = { tile: await badgeOf(app, name) || "(no badge)" };
   shown.action = await shownText(app, "appManager.details.action", "text + (enabled ? '' : ' [off]')");
   shown.footer = await shownText(app, "appManager.details.footer");
-  shown.banner = await shownText(app, "appManager.details.resolutionBanner");
+  shown.banner = await shownText(app, "appManager.details.resolutionBanner", "message");
   shown.open = await shownText(app, "appManager.details.open", "enabled ? 'Open' : 'Open [off]'");
   shown.uninstall = await shownText(app, "appManager.details.uninstall", "'Uninstall'");
   for (const pkg of packages) {
@@ -1977,7 +1977,7 @@ async function appManagerShows(app, name, packages) {
 // What Package Manager's table shows of `name`: its row's action pill.
 async function packageManagerShows(app, name) {
   const list = await app.requireObject("pmui.packageList", PMUI_WAIT_MS);
-  return { pill: await app.evalOn(list, `(() => {
+  const read = () => app.evalOn(list, `(() => {
     const walk = (n) => {
       if (!n) return null;
       if (n.objectName === "pmui.ActionPill" && n.modelData && n.modelData.name === ${JSON.stringify(name)})
@@ -1986,7 +1986,12 @@ async function packageManagerShows(app, name) {
       for (let i = 0; kids && i < kids.length; i += 1) { const f = walk(kids[i]); if (f) return f; }
       return null; };
     const pill = walk(this);
-    return pill ? pill.contentItem.text + (pill.runnable ? "" : " [off]") : "(no pill)"; })()`) };
+    return pill ? pill.contentItem.text + (pill.runnable ? "" : " [off]") : "(no pill)"; })()`);
+  // The row comes once the catalog is read: a look before then found none.
+  let pill = await read();
+  for (const end = Date.now() + 15000; pill === "(no pill)" && Date.now() < end; pill = await read())
+    await new Promise((r) => setTimeout(r, 300));
+  return { pill };
 }
 
 // Selects `name` in Package Manager, as a click on its row does.
@@ -2227,9 +2232,67 @@ results.push(await runTest("matrix: App Manager upgrade a dependency can't meet 
     const shown = await appManagerShows(app, "mx_app", MATRIX_PACKAGES);
     note(`shown: ${JSON.stringify(shown)}`);
     assertShown("shown", shown, {
-      tile: "(no badge)", action: "Upgrade [off]", mx_app: "Upgrade", mx_module: "Conflict",
+      tile: "Can't upgrade", action: "Upgrade [off]", mx_app: "Upgrade", mx_module: "Conflict",
       banner: "Matrix App 2.0.0 needs mx_module 2.0.0 or newer. The newest in Matrix Repo is 1.1.0.",
     });
+  }, blocked.skip ? { skip: blocked.skip }
+     : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
+// Package Manager's row says the same, and offers nothing: it offered an
+// Upgrade that Basecamp's dialog then refused unexplained.
+results.push(await runTest("matrix: Package Manager upgrade a dependency can't meet says so",
+  async ({ app, note }) => {
+    await openMatrixPackageManager(app, blocked.repo);
+    const shown = await packageManagerShows(app, "mx_app");
+    note(`shown: ${JSON.stringify(shown)}`);
+    assertShown("shown", shown, { pill: "Can't upgrade [off]" });
+  }, blocked.skip ? { skip: blocked.skip }
+     : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
+// Not installed, its newest can't be planned: the release picked in its
+// details that can be is what installs, and then the tile says it can't
+// upgrade.
+results.push(await runTest("matrix: App Manager installs the release that can be planned, then can't upgrade",
+  async ({ app, userDir, note }) => {
+    await openMatrixAppManager(app, blocked.repo, "mx_app");
+    const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    const before = await look();
+    note(`before: ${JSON.stringify(before)}`);
+    assertShown("before", before, { tile: "Not available", action: "Install [off]" });
+    await pickVersion(app, await app.requireObject("appManager.details.package.mx_app"), "1.0.0");
+    await new Promise((r) => setTimeout(r, 1000));
+    const picked = await look();
+    note(`picked: ${JSON.stringify(picked)}`);
+    assertShown("picked", picked, { action: "Install", banner: "(hidden)", mx_app: "Install", mx_module: "Install" });
+    await clickWhenReady(app, "appManager.details.action");
+    note(`dialog: ${await approveChange(app)}`);
+    await app.waitFor(async () => {
+      assertEq(onDiskVersion(userDir, "mx_app"), "1.0.0", "mx_app on disk");
+      assertEq(onDiskVersion(userDir, "mx_module"), "1.1.0", "mx_module on disk");
+    }, { timeout: 60000, interval: 300, description: "the install to end" });
+    await new Promise((r) => setTimeout(r, 3000));
+    const after = await look();
+    note(`after: ${JSON.stringify(after)}`);
+    assertShown("after", after, { tile: "Can't upgrade" });
+  }, blocked.skip ? { skip: blocked.skip } : { env: blocked.repo.env }));
+// The Welcome page's search says of it what App Manager's tile does.
+results.push(await runTest("matrix: the Welcome page's search says an upgrade a dependency can't meet can't be made",
+  async ({ app, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(blocked.repo.url)})`);
+    await app.evalOn(await app.requireObject("welcomePage.search"), `(text = "Matrix", "set")`);
+    const found = await app.requireObject("welcomePage.results.apps", 30000);
+    let badge = "";
+    await app.waitFor(async () => {
+      badge = await app.evalOn(found, `(() => {
+        const walk = (n, test) => { if (!n) return null; if (test(n)) return n;
+          for (let i = 0; n.children && i < n.children.length; ++i) { const f = walk(n.children[i], test); if (f) return f; }
+          return null; };
+        const tile = walk(this, (n) => n.appData && n.appData.name === "mx_app");
+        const b = tile && walk(tile, (n) => n.objectName === "appGridStateBadge");
+        return b && b.visible ? b.text : "(no badge)"; })()`);
+      assertEq(badge, "Can't upgrade", "mx_app's tile");
+    }, { timeout: 30000, interval: 300, description: "the Welcome page's tile for mx_app" });
+    note(`badge: ${badge}`);
   }, blocked.skip ? { skip: blocked.skip }
      : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
 if (blocked.repo) await blocked.repo.close();

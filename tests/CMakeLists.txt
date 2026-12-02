@@ -33,11 +33,19 @@ find_package(ICU QUIET COMPONENTS uc i18n)
 
 # basecamp-installer-common's trust judge (Trust.h), as the
 # `basecamp_installer_trust` libdep: Basecamp's install trust builds on it.
-if(DEFINED BASECAMP_INSTALLER_COMMON_DIR AND TARGET ICU::uc AND TARGET ICU::i18n)
+# Its package list (PackageModel.h), as the `basecamp_installer_model` libdep:
+# AppsModel reads from it whether an app can be planned.
+if(DEFINED BASECAMP_INSTALLER_COMMON_DIR)
     include("${BASECAMP_INSTALLER_COMMON_DIR}/cmake/BasecampInstallerCommon.cmake")
-    add_library(basecamp_installer_trust STATIC ${BASECAMP_INSTALLER_COMMON_TRUST_SOURCES})
-    target_include_directories(basecamp_installer_trust PUBLIC ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS})
-    target_link_libraries(basecamp_installer_trust PUBLIC Qt6::Core ICU::i18n ICU::uc)
+    add_library(basecamp_installer_model STATIC ${BASECAMP_INSTALLER_COMMON_MODEL_SOURCES})
+    target_include_directories(basecamp_installer_model PUBLIC
+        ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS} ${LOGOS_PACKAGE_HEADERS_INCLUDE})
+    target_link_libraries(basecamp_installer_model PUBLIC Qt6::Core)
+    if(TARGET ICU::uc AND TARGET ICU::i18n)
+        add_library(basecamp_installer_trust STATIC ${BASECAMP_INSTALLER_COMMON_TRUST_SOURCES})
+        target_include_directories(basecamp_installer_trust PUBLIC ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS})
+        target_link_libraries(basecamp_installer_trust PUBLIC Qt6::Core ICU::i18n ICU::uc)
+    endif()
 endif()
 
 # liblgx, as the `lgx` libdep: the integrity check's tests build and verify
