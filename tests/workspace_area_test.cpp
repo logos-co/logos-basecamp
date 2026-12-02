@@ -21,7 +21,9 @@
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QTabBar>
+#include <QTabWidget>
 #include <QToolButton>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 #include <QScopeGuard>
 #include <QTemporaryDir>
@@ -100,6 +102,34 @@ void toggleLayoutMode(WorkspaceArea& ws)
 {
     QTest::keyClick(&ws, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
     for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
+}
+
+// The tabs as a person sees them: Welcome as "W", hidden ones left out.
+QString shownOrder(QTabBar* bar)
+{
+    QStringList out;
+    for (int i = 0; i < bar->count(); ++i) {
+        if (!bar->isTabVisible(i)) continue;
+        out << (bar->tabText(i) == QLatin1String("Welcome") ? QStringLiteral("W") : bar->tabText(i));
+    }
+    return out.join(QLatin1Char(' '));
+}
+
+// Drags `text`'s tab to `to` a step at a time, the event loop running between
+// steps as for a person's mouse; `eachStep` looks at the bar after each.
+void dragTab(QTabBar* bar, const QString& text, QPoint to,
+             const std::function<void()>& eachStep = {})
+{
+    const QPoint from = bar->tabRect(tabIndexFor(bar, text)).center();
+    QTest::mousePress(bar, Qt::LeftButton, {}, from);
+    const int steps = 24;
+    for (int s = 1; s <= steps; ++s) {
+        QTest::mouseMove(bar, from + (to - from) * s / steps);
+        processDeferred();
+        if (eachStep) eachStep();
+    }
+    QTest::mouseRelease(bar, Qt::LeftButton, {}, to);
+    processDeferred();
 }
 
 } // namespace
@@ -485,6 +515,166 @@ private slots:
         QCOMPARE(ws.contentsMargins(), QMargins(0, 0, 0, 0));
     }
 
+    // --- Dragging tabs --------------------------------------------------------
+    //
+    // As a person drags: the window shown, the welcome tab first, four apps.
+
+    // A tab lands where it is dropped, either way. It jumped back, or past
+    // where it was dropped: Qt measures the tabs again on every swap, labelling
+    // the dragged tab's neighbours first/last, and the welcome tab was sized by
+    // a `:first` rule, which then shrank the neighbour.
+    void aDraggedTabLandsWhereItIsDropped()
+    {
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.resize(1100, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        for (const char* n : {"Alpha", "Bravo", "Charlie", "Delta"})
+            ws.addPluginDock(makePluginWidget(n), n);
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        QCOMPARE(shownOrder(bar), QStringLiteral("W Alpha Bravo Charlie Delta"));
+        bar->setCurrentIndex(tabIndexFor(bar, "Alpha"));
+        processDeferred();
+
+        dragTab(bar, "Delta", bar->tabRect(tabIndexFor(bar, "Bravo")).center());
+        QCOMPARE(shownOrder(bar), QStringLiteral("W Alpha Delta Bravo Charlie"));
+        QCOMPARE(bar->tabText(bar->currentIndex()), QStringLiteral("Delta"));
+
+        dragTab(bar, "Alpha", bar->tabRect(tabIndexFor(bar, "Charlie")).center());
+        QCOMPARE(shownOrder(bar), QStringLiteral("W Delta Bravo Charlie Alpha"));
+        QCOMPARE(bar->tabText(bar->currentIndex()), QStringLiteral("Alpha"));
+    }
+
+    // No tab changes width under a drag: none is sized by where it is.
+    void noTabChangesWidthWhileOneIsDragged()
+    {
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.resize(1100, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        for (const char* n : {"Alpha", "Bravo", "Charlie", "Delta"})
+            ws.addPluginDock(makePluginWidget(n), n);
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        QHash<QString, int> widths;
+        for (int i = 0; i < bar->count(); ++i)
+            if (bar->isTabVisible(i)) widths.insert(bar->tabText(i), bar->tabRect(i).width());
+
+        QStringList changed;
+        dragTab(bar, "Delta", bar->tabRect(tabIndexFor(bar, "Alpha")).center(), [&] {
+            for (int i = 0; i < bar->count(); ++i) {
+                const QString text = bar->tabText(i);
+                if (bar->isTabVisible(i) && text != "Delta" && bar->tabRect(i).width() != widths.value(text))
+                    changed << QStringLiteral("%1 %2 -> %3").arg(text)
+                                   .arg(widths.value(text)).arg(bar->tabRect(i).width());
+            }
+        });
+        QVERIFY2(changed.isEmpty(), qPrintable(changed.join(", ")));
+        QCOMPARE(shownOrder(bar), QStringLiteral("W Delta Alpha Bravo Charlie"));
+    }
+
+    // Welcome moves like any tab: dragged, it goes where it is dropped and
+    // stays there; real mouse events, so QTabBar's own drag moves it.
+    void theWelcomeTabCanBeDragged()
+    {
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.resize(1100, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        for (const char* n : {"Alpha", "Bravo", "Charlie"})
+            ws.addPluginDock(makePluginWidget(n), n);
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        QCOMPARE(shownOrder(bar), QStringLiteral("W Alpha Bravo Charlie"));
+
+        dragTab(bar, "Welcome", bar->tabRect(tabIndexFor(bar, "Charlie")).center());
+        QCOMPARE(shownOrder(bar), QStringLiteral("Alpha Bravo Charlie W"));
+        QCOMPARE(bar->tabText(bar->currentIndex()), QStringLiteral("Welcome"));
+        QVERIFY(ws.welcomePageWidget()->isVisible());
+
+        // An app dragged onto it takes its place, and nothing puts it back.
+        dragTab(bar, "Alpha", bar->tabRect(tabIndexFor(bar, "Welcome")).center());
+        QCOMPARE(shownOrder(bar), QStringLiteral("Bravo Charlie W Alpha"));
+        QVERIFY(!ws.welcomePageWidget()->isVisible());
+    }
+
+    // The bar sits 24 px in from both sides, so the tabs end short of the
+    // window's edge, titles too long to fit included.
+    void theTabBarIsInsetOnBothSides_data()
+    {
+        QTest::addColumn<Qt::LayoutDirection>("direction");
+        QTest::newRow("left to right") << Qt::LeftToRight;
+        QTest::newRow("right to left") << Qt::RightToLeft;
+    }
+
+    void theTabBarIsInsetOnBothSides()
+    {
+        QFETCH(Qt::LayoutDirection, direction);
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.setLayoutDirection(direction);
+        ws.resize(520, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        for (const char* n : {"Package Manager With A Long Name", "Applications With A Long Name"})
+            ws.addPluginDock(makePluginWidget(n), n);
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+
+        for (const int width : {520, 900, 500}) {
+            ws.resize(width, 600);
+            processDeferred();
+            QCOMPARE(ws.width(), width);
+            QCOMPARE(bar->geometry(), QRect(24, bar->y(), width - 48, bar->height()));
+            int tabsWidth = 0;
+            for (int i = 0; i < bar->count(); ++i) {
+                if (!bar->isTabVisible(i)) continue;
+                const QRect tab = bar->tabRect(i).translated(bar->pos());
+                QVERIFY2(tab.left() >= 24 && tab.right() < width - 24,
+                         qPrintable(QStringLiteral("tab %1 at %2..%3 in a workspace %4 wide")
+                                        .arg(i).arg(tab.left()).arg(tab.right()).arg(width)));
+                tabsWidth += tab.width();
+            }
+            // The titles are cut short: the tabs fill the bar.
+            if (width < 700) QCOMPARE(tabsWidth, bar->width());
+        }
+    }
+
+    // Only the docks' tab bar is Basecamp's to style and place: an app's own
+    // tab bar keeps its look and place.
+    void anAppsOwnTabBarIsLeftAlone()
+    {
+        QObject backend;
+        WorkspaceArea ws(&backend);
+        ws.resize(1100, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        auto* app = new QWidget;
+        auto* tabs = new QTabWidget(app);
+        tabs->addTab(new QLabel("one"), "One");
+        tabs->addTab(new QLabel("two"), "Two");
+        (new QVBoxLayout(app))->addWidget(tabs);
+        ws.addPluginDock(app, "Tabs");
+        ws.addPluginDock(makePluginWidget("Alpha"), "Alpha");
+        processDeferred();
+
+        QTabBar* docks = nullptr;
+        for (QTabBar* bar : ws.findChildren<QTabBar*>(Qt::FindDirectChildrenOnly))
+            if (tabIndexFor(bar, "Alpha") >= 0) docks = bar;
+        QVERIFY(docks);
+        QVERIFY(!docks->styleSheet().isEmpty());
+        QVERIFY(tabs->tabBar()->styleSheet().isEmpty());
+        QCOMPARE(tabs->tabBar()->maximumWidth(), QWIDGETSIZE_MAX);
+    }
+
     // The window narrows to a phone's width (360, beside the 80 px sidebar),
     // so nothing in the workspace may hold it wider: a 300 px minimum on the
     // welcome page once did.
@@ -689,10 +879,9 @@ private slots:
             "Welcome tab must not be closeable");
     }
 
-    // Its tab carries no text — that emptiness is what keeps it out of the
-    // close-button, close-request and active-app paths, so it is worth pinning
-    // down rather than leaving as an implementation detail.
-    void welcomeTabHasNoTitleAndNoCloseButton()
+    // A standard tab titled Welcome, and still not closable: no close button,
+    // and a close request for it closes nothing.
+    void welcomeTabIsTitledAndCannotBeClosed()
     {
         QObject stubBackend;
         WorkspaceArea ws(&stubBackend);
@@ -701,16 +890,60 @@ private slots:
 
         auto* dock = ws.findChild<QDockWidget*>(QStringLiteral("__welcome_tab__"));
         QVERIFY(dock != nullptr);
-        QVERIFY2(dock->windowTitle().isEmpty(),
-            "Welcome tab must stay icon-only");
+        QCOMPARE(dock->windowTitle(), QStringLiteral("Welcome"));
 
-        for (QTabBar* bar : ws.findChildren<QTabBar*>()) {
-            for (int i = 0; i < bar->count(); ++i) {
-                if (!bar->tabText(i).isEmpty()) continue;
-                QVERIFY2(bar->tabButton(i, QTabBar::LeftSide) == nullptr,
-                    "Welcome tab must not carry a close button");
-            }
-        }
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar != nullptr);
+        const int welcome = tabIndexFor(bar, "Welcome");
+        QVERIFY(welcome >= 0);
+        QVERIFY2(bar->tabButton(welcome, QTabBar::LeftSide) == nullptr,
+                 "Welcome tab must not carry a close button");
+        QSignalSpy closed(&ws, &WorkspaceArea::pluginClosed);
+        emit bar->tabCloseRequested(welcome);
+        QCOMPARE(closed.count(), 0);
+    }
+
+    // Welcome is found by its dock, not its title: an app titled Welcome is
+    // still an app, closable and reported as the app that is open.
+    void anAppTitledWelcomeIsStillAnApp()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        ws.resize(1200, 700);
+        ws.show();
+        ws.addPluginDock(makePluginWidget("W"), "welcome_app", "Welcome");
+        for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
+
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar != nullptr);
+        QList<int> titled;
+        for (int i = 0; i < bar->count(); ++i)
+            if (bar->tabText(i) == "Welcome") titled << i;
+        QCOMPARE(titled.size(), 2);
+        const int shell = titled.at(0), app = titled.at(1);   // Basecamp's starts first
+        QCOMPARE(bar->currentIndex(), app);
+        QVERIFY(!ws.welcomePageWidget()->isVisible());
+        QVERIFY2(bar->tabButton(shell, QTabBar::LeftSide) == nullptr,
+                 "Basecamp's Welcome tab must not carry a close button");
+        QVERIFY2(bar->tabButton(app, QTabBar::LeftSide) != nullptr,
+                 "the app titled Welcome lost its close button");
+
+        QSignalSpy active(&ws, &WorkspaceArea::activeAppChanged);
+        bar->setCurrentIndex(shell);
+        for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
+        QVERIFY(ws.welcomePageWidget()->isVisible());
+        QVERIFY(!active.isEmpty());
+        QCOMPARE(active.last().at(0).toString(), QString());
+
+        bar->setCurrentIndex(app);
+        for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
+        QVERIFY(!ws.welcomePageWidget()->isVisible());
+        QCOMPARE(active.last().at(0).toString(), QStringLiteral("welcome_app"));
+
+        QSignalSpy closed(&ws, &WorkspaceArea::pluginClosed);
+        emit bar->tabCloseRequested(app);
+        QCOMPARE(closed.count(), 1);
+        QCOMPARE(closed.first().at(0).toString(), QStringLiteral("welcome_app"));
     }
 
     // ── Welcome tab regressions ──────────────────────────────────────────
@@ -735,7 +968,7 @@ private slots:
         int appTabs = 0;
         for (int i = 0; i < bar->count(); ++i) {
             const QString text = bar->tabText(i);
-            if (text.isEmpty() || text.startsWith("__")) continue;   // furniture
+            if (text == "Welcome" || text.startsWith("__")) continue;   // furniture
             ++appTabs;
             QVERIFY2(bar->tabButton(i, QTabBar::LeftSide) != nullptr,
                      qPrintable(QString("app tab '%1' lost its close button")
@@ -770,74 +1003,13 @@ private slots:
         int appTabs = 0;
         for (int i = 0; i < bar->count(); ++i) {
             const QString text = bar->tabText(i);
-            if (text.isEmpty() || text.startsWith("__")) continue;
+            if (text == "Welcome" || text.startsWith("__")) continue;
             ++appTabs;
             QVERIFY2(bar->tabButton(i, QTabBar::LeftSide) != nullptr,
                      qPrintable(QString("tab '%1' lost its close button")
                                     .arg(text)));
         }
         QCOMPARE(appTabs, 1);
-    }
-
-    // The welcome tab's icon must sit centred in its plate. Qt LEFT-aligns an
-    // icon inside a content box wider than the icon, so any slack in the
-    // stylesheet's min/max-width lands entirely on the right and the icon hugs
-    // the left edge. Asserted by rendering: the tab's own geometry says nothing
-    // about where the icon was actually painted.
-    void welcomeTabIconIsCentred()
-    {
-        QObject stubBackend;
-        WorkspaceArea ws(&stubBackend);
-        ws.resize(1200, 700);
-        ws.show();
-        for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
-
-        QTabBar* bar = tabBarOf(ws);
-        QVERIFY(bar != nullptr);
-        QVERIFY(bar->tabText(0).isEmpty());
-
-        // The real icon lives in the main_ui plugin's qrc, which a unit test
-        // does not link — so paint a recognisable stand-in. styleAllTabBars()
-        // only assigns when its own lookup succeeds, so this survives.
-        QPixmap pm(bar->iconSize());
-        pm.fill(QColor(255, 0, 255));
-        bar->setTabIcon(0, QIcon(pm));
-        for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
-
-        const QImage shot = bar->grab().toImage();
-        int iconL = INT_MAX, iconR = -1, row = -1;
-        for (int y = 0; y < shot.height() && iconR < 0; ++y) {
-            for (int x = 0; x < shot.width(); ++x) {
-                const QColor c = shot.pixelColor(x, y);
-                if (c.red() > 200 && c.blue() > 200 && c.green() < 80) {
-                    iconL = std::min(iconL, x);
-                    iconR = std::max(iconR, x);
-                    row = y;
-                }
-            }
-            if (iconR >= 0) break;
-        }
-        QVERIFY2(iconR >= 0, "the welcome tab painted no icon at all");
-
-        // Find the painted plate on the icon's row: the tab background is
-        // lighter than the bar behind it. Using the paint rather than
-        // tabRect() keeps the assertion independent of the margin.
-        const QRect tr = bar->tabRect(0);
-        int plateL = -1, plateR = -1;
-        for (int x = tr.left(); x <= tr.right() && x < shot.width(); ++x) {
-            const QColor c = shot.pixelColor(x, row);
-            const bool plate = (c.red() + c.green() + c.blue()) / 3 > 30;
-            if (plate) { if (plateL < 0) plateL = x; plateR = x; }
-        }
-        QVERIFY2(plateL >= 0 && plateR > plateL, "could not find the tab plate");
-
-        const int leftGap  = iconL - plateL;
-        const int rightGap = plateR - iconR;
-        QVERIFY2(qAbs(leftGap - rightGap) <= 1,
-                 qPrintable(QString("icon not centred: %1px left vs %2px right "
-                                    "(plate %3..%4, icon %5..%6)")
-                                .arg(leftGap).arg(rightGap)
-                                .arg(plateL).arg(plateR).arg(iconL).arg(iconR)));
     }
 
     // The welcome page must yield the view to an open app and take it back
@@ -917,14 +1089,10 @@ private slots:
                                 .arg(before)));
     }
 
-    // The welcome tab must stay narrow — it is icon-only. Its width comes from
-    // a POSITIONAL stylesheet rule, and that rule failed to apply three
-    // separate times (once because the bar was never styled at launch, once
-    // because the hidden spacer took index 0, once because a single visible tab
-    // matches :only-one rather than :first). Each time it showed up as a tab
-    // several times too wide. welcomeTabIconIsCentred does catch it, but
-    // reports "icon not centred", which sends you looking in the wrong place.
-    void welcomeTabStaysNarrowerThanAppTabs()
+    // Welcome is sized like an app tab, alone too: no tab may be sized by where
+    // it is, as Qt labels a dragged tab's neighbours first/last mid-drag. A
+    // `:first`/`:only-one` rule once made Welcome icon-only, and drags jumped.
+    void theWelcomeTabIsSizedLikeAnAppTab()
     {
         QObject stubBackend;
         WorkspaceArea ws(&stubBackend);
@@ -934,29 +1102,14 @@ private slots:
 
         QTabBar* bar = tabBarOf(ws);
         QVERIFY(bar != nullptr);
-
-        // At launch the welcome tab is the ONLY visible one — the :only-one
-        // case, which is exactly where this last regressed.
-        const int soloWidth = bar->tabRect(0).width();
-        QVERIFY2(soloWidth > 0 && soloWidth < 60,
-                 qPrintable(QString("welcome tab is %1px wide at launch; the "
-                                    "icon-only rule is not applying")
-                                .arg(soloWidth)));
+        const int alone = bar->tabRect(tabIndexFor(bar, "Welcome")).width();
 
         ws.addPluginDock(makePluginWidget("A"), "A", "App A");
         for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
-
-        int welcomeW = -1, appW = -1;
-        for (int i = 0; i < bar->count(); ++i) {
-            const QString t = bar->tabText(i);
-            if (t.isEmpty()) welcomeW = bar->tabRect(i).width();
-            else if (t == "App A") appW = bar->tabRect(i).width();
-        }
-        QVERIFY(welcomeW > 0 && appW > 0);
-        QVERIFY2(welcomeW * 2 < appW,
-                 qPrintable(QString("welcome tab (%1px) should be far narrower "
-                                    "than an app tab (%2px)")
-                                .arg(welcomeW).arg(appW)));
+        const int app = bar->tabRect(tabIndexFor(bar, "App A")).width();
+        QVERIFY(app > 0);
+        QCOMPARE(alone, app);
+        QCOMPARE(bar->tabRect(tabIndexFor(bar, "Welcome")).width(), app);
     }
 
     // The whole point of the tab: with an app open, clicking it returns you to
@@ -980,7 +1133,7 @@ private slots:
         QVERIFY(bar != nullptr);
         int welcomeTab = -1, appTab = -1;
         for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i).isEmpty()) welcomeTab = i;
+            if (bar->tabText(i) == "Welcome") welcomeTab = i;
             else if (bar->tabText(i) == "App A") appTab = i;
         }
         QVERIFY(welcomeTab >= 0 && appTab >= 0);
@@ -996,13 +1149,9 @@ private slots:
                  "clicking back to the app must hide the welcome page again");
     }
 
-    // Dragging the welcome tab is refused, but an APP tab could still be
-    // dropped in front of it. That matters because the welcome tab's width
-    // comes from a positional rule (:first) — with an app tab at index 0 the
-    // app wears the icon-only 15px styling and the welcome tab wears the 120px
-    // app styling. Asserts the order is restored AND that the close buttons
-    // survive it, since the restoring moveTab destroys them.
-    void appTabDraggedBeforeWelcomeIsPutBack()
+    // Nothing puts Welcome back first: an app tab moved in front of it stays
+    // there with every close button, and Welcome still brings its page back.
+    void anAppTabMovedBeforeTheWelcomeTabStaysThere()
     {
         QObject stubBackend;
         WorkspaceArea ws(&stubBackend);
@@ -1014,29 +1163,22 @@ private slots:
 
         QTabBar* bar = tabBarOf(ws);
         QVERIFY(bar != nullptr);
-        QVERIFY2(bar->tabText(0).isEmpty(), "welcome tab should start at index 0");
+        QCOMPARE(shownOrder(bar), QStringLiteral("W App A App B"));
 
-        int appTab = -1;
-        for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i) == "App A") { appTab = i; break; }
-        }
-        QVERIFY(appTab > 0);
-
-        // Straight to the front — what a user dragging leftwards produces.
-        bar->moveTab(appTab, 0);
+        bar->moveTab(tabIndexFor(bar, "App A"), 0);
         for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
-
-        QVERIFY2(bar->tabText(0).isEmpty(),
-                 qPrintable(QString("welcome tab must be restored to index 0, "
-                                    "found '%1'").arg(bar->tabText(0))));
+        QCOMPARE(shownOrder(bar), QStringLiteral("App A W App B"));
 
         for (int i = 0; i < bar->count(); ++i) {
             const QString t = bar->tabText(i);
-            if (t.isEmpty() || t.startsWith("__")) continue;
+            if (t == "Welcome" || t.startsWith("__")) continue;
             QVERIFY2(bar->tabButton(i, QTabBar::LeftSide) != nullptr,
-                     qPrintable(QString("tab '%1' lost its close button when the "
-                                        "order was restored").arg(t)));
+                     qPrintable(QString("tab '%1' lost its close button in the move").arg(t)));
         }
+
+        bar->setCurrentIndex(tabIndexFor(bar, "Welcome"));
+        for (int i = 0; i < 10; ++i) QCoreApplication::processEvents();
+        QVERIFY(ws.welcomePageWidget()->isVisible());
     }
 
     // Invariant: once the dust settles, the last thing activeAppChanged
@@ -1065,7 +1207,7 @@ private slots:
         int appTab = -1, welcomeTab = -1;
         for (int i = 0; i < bar->count(); ++i) {
             if (bar->tabText(i) == "App A") appTab = i;
-            else if (bar->tabText(i).isEmpty()) welcomeTab = i;
+            else if (bar->tabText(i) == "Welcome") welcomeTab = i;
         }
         QVERIFY(appTab >= 0 && welcomeTab >= 0);
 
@@ -1113,10 +1255,8 @@ private slots:
         QCOMPARE(spacerIndexAfter, spacerIndexBefore);
     }
 
-    // The welcome tab's width comes from a POSITIONAL stylesheet rule, so its
-    // index is load-bearing: if the hidden spacer takes index 0 the rule lands
-    // on a tab nobody sees and the welcome tab renders at the default width.
-    void welcomeTabIsFirstAndSpacerIsLast()
+    // Welcome starts first, and the spacer's tab is hidden.
+    void welcomeTabStartsFirstAndSpacerIsHidden()
     {
         QObject stubBackend;
         WorkspaceArea ws(&stubBackend);
@@ -1125,8 +1265,7 @@ private slots:
 
         QTabBar* bar = tabBarOf(ws);
         QVERIFY(bar != nullptr);
-        QVERIFY2(bar->tabText(0).isEmpty(),
-                 "the title-less welcome tab must hold index 0");
+        QCOMPARE(bar->tabText(0), QStringLiteral("Welcome"));
         bool spacerHidden = false;
         for (int i = 0; i < bar->count(); ++i) {
             if (!bar->isTabVisible(i)) { spacerHidden = true; break; }
@@ -1157,45 +1296,8 @@ private slots:
         QCOMPARE(visible, 1);   // just the welcome tab
     }
 
-    // Dragging the welcome tab must be refused outright, not corrected after
-    // the fact. Drives real mouse events rather than moveTab() so it exercises
-    // QTabBar's own move machinery — the thing being suppressed.
-    void welcomeTabCannotBeDraggedAway()
-    {
-        QObject stubBackend;
-        WorkspaceArea ws(&stubBackend);
-        ws.addPluginDock(makePluginWidget("A"), "A");
-        ws.addPluginDock(makePluginWidget("B"), "B");
-        processDeferred();
-
-        QTabBar* bar = tabBarOf(ws);
-        QVERIFY(bar != nullptr);
-        QVERIFY2(bar->tabText(0).isEmpty(), "welcome tab should start at index 0");
-
-        const QPoint from = bar->tabRect(0).center();
-        const QPoint to   = bar->tabRect(bar->count() - 1).center();
-
-        // Asserting on tabMoved, not on the final index: the pin-back handler
-        // restores index 0 either way, so a position check passes even with
-        // the refusal removed and proves nothing. The move must never START.
-        QSignalSpy moved(bar, &QTabBar::tabMoved);
-
-        QTest::mousePress(bar, Qt::LeftButton, Qt::NoModifier, from);
-        // Several steps: one jump can fall short of the drag threshold.
-        for (int i = 1; i <= 4; ++i) {
-            QTest::mouseMove(bar, from + (to - from) * i / 4);
-        }
-        QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, to);
-        processDeferred();
-
-        QCOMPARE(moved.count(), 0);
-        QVERIFY2(bar->tabText(0).isEmpty(),
-                 "welcome tab must still be at index 0 after a drag attempt");
-    }
-
-    // The counterpart: the same synthetic drag DOES move an app tab. Without
-    // this, the test above could pass simply because the synthetic events never
-    // reach QTabBar's drag machinery in an offscreen window.
+    // The synthetic drag reaches QTabBar's drag machinery in an offscreen
+    // window, so the drag tests here are not vacuous.
     void appTabDragActuallyMoves()
     {
         QObject stubBackend;
@@ -1214,7 +1316,7 @@ private slots:
         QList<int> appTabs;
         for (int i = 0; i < bar->count(); ++i) {
             const QString t = bar->tabText(i);
-            if (!t.isEmpty() && !t.startsWith("__") && bar->isTabVisible(i))
+            if (t != "Welcome" && !t.startsWith("__") && bar->isTabVisible(i))
                 appTabs << i;
         }
         QVERIFY2(appTabs.size() >= 2, "need two app tabs to drag between");
@@ -1230,12 +1332,11 @@ private slots:
         QTest::mouseRelease(bar, Qt::LeftButton, Qt::NoModifier, to);
 
         QVERIFY2(moved.count() > 0,
-                 "an app tab drag must reach QTabBar — otherwise the welcome "
-                 "tab's drag test is vacuous");
+                 "an app tab drag must reach QTabBar — otherwise the drag tests "
+                 "are vacuous");
     }
 
-    // The app tabs keep their reordering — the refusal above must be scoped to
-    // the welcome tab, not implemented by turning movable off for the bar.
+    // Every tab can be reordered: the bar is movable.
     void appTabsRemainDraggable()
     {
         QObject stubBackend;
@@ -1321,7 +1422,7 @@ private slots:
         for (QTabBar* b : ws.findChildren<QTabBar*>())
             if (tabIndexFor(b, "App A") >= 0) bar = b;
         QVERIFY(bar != nullptr);
-        QVERIFY2(bar->tabText(0).isEmpty(), "the welcome tab must be first again");
+        QCOMPARE(bar->tabText(0), QStringLiteral("Welcome"));   // first again
         QVERIFY(tabIndexFor(bar, "App B") >= 0);
 
         bar->setCurrentIndex(0);

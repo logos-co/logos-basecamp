@@ -260,7 +260,7 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
 
         m_welcomeDock = new QDockWidget(this);
         m_welcomeDock->setObjectName(QStringLiteral("__welcome_tab__"));
-        m_welcomeDock->setWindowTitle(QString());
+        m_welcomeDock->setWindowTitle(tr("Welcome"));
         m_welcomeDock->setWindowIcon(welcomeTabIcon());
         m_welcomeDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
         m_welcomeDock->setTitleBarWidget(new ZeroTitleWidget(m_welcomeDock));
@@ -540,7 +540,7 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     const QString tabText = dock->windowTitle();
     for (QTabBar* bar : findChildren<QTabBar*>()) {
         for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i) == tabText) {
+            if (bar->tabText(i) == tabText && !isWelcomeTab(bar, i)) {
                 bar->setCurrentIndex(i);
                 break;
             }
@@ -556,6 +556,14 @@ QString WorkspaceArea::moduleNameForTabText(const QString& tabText) const
         if (it.value() && it.value()->windowTitle() == tabText) return it.key();
     }
     return {};
+}
+
+// By its dock, as an app may be titled "Welcome" too: Qt keeps each tab's dock
+// in its data (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
+bool WorkspaceArea::isWelcomeTab(const QTabBar* tabBar, int index) const
+{
+    return m_welcomeDock && tabBar
+        && qvariant_cast<quintptr>(tabBar->tabData(index)) == reinterpret_cast<quintptr>(m_welcomeDock);
 }
 
 QString WorkspaceArea::nameForWidget(QWidget* w) const
@@ -653,20 +661,6 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                 min-width: 120px;
             }
 
-            /* Welcome tab: icon only, same height as the app tabs.
-               The CONTENT box is exactly the icon (15px, see setIconSize below),
-               because Qt left-aligns an icon inside a content box wider than it —
-               any slack here lands entirely on the right and the icon looks
-               left-hugging. Symmetric padding does the centring instead, and sets
-               the visible plate at 5+15+5 = 25px, which is the design's ~1.2x of
-               the 20px tab height. */
-            QTabBar::tab:first, QTabBar::tab:only-one {
-                min-width: 15px;
-                max-width: 15px;
-                height: 20px;
-                padding: 0px 5px 0px 5px;
-            }
-
             QTabBar::tab:!selected {
                 background: %4;
                 color: %5;
@@ -689,18 +683,13 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
         Q_UNUSED(to)
         QPointer<QTabBar> guard(tabBar);
         QTimer::singleShot(0, this, [this, guard]() {
-            if (!guard) return;
-            for (int i = 0; i < guard->count(); ++i) {
-                if (!guard->tabText(i).isEmpty()) continue;
-                if (i != 0) guard->moveTab(i, 0);
-                break;
-            }
-            installTabBarCloseButtons(guard);
+            if (guard) installTabBarCloseButtons(guard);
         });
     });
 
     connect(tabBar, &QTabBar::tabCloseRequested, this,
             [this, tabBar](int index) {
+                if (isWelcomeTab(tabBar, index)) return;
                 const QString moduleName = moduleNameForTabText(tabBar->tabText(index));
                 if (moduleName.isEmpty()) return;
                 emit pluginClosed(moduleName);
@@ -719,7 +708,8 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                     const int idx = guard->currentIndex();
                     if (idx < 0) return;
                     if (guard->tabText(idx) == kTabBarSpacerName) return;
-                    emit activeAppChanged(moduleNameForTabText(guard->tabText(idx)));
+                    emit activeAppChanged(isWelcomeTab(guard, idx)
+                                              ? QString() : moduleNameForTabText(guard->tabText(idx)));
                 });
             });
 }
@@ -729,7 +719,7 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
     if (!tabBar) return;
     const QTabBar::ButtonPosition closeSide = QTabBar::LeftSide;
     for (int i = 0; i < tabBar->count(); ++i) {
-        if (tabBar->tabText(i).isEmpty()
+        if (isWelcomeTab(tabBar, i)
             || tabBar->tabText(i) == kTabBarSpacerName) {
             continue;
         }
@@ -787,7 +777,9 @@ void WorkspaceArea::insetTabBarGeometry(QTabBar* tabBar, int insetPx)
 void WorkspaceArea::styleAllTabBars()
 {
     static const char* kStyledMarker = "logosStyled";
-    for (auto* tabBar : findChildren<QTabBar*>()) {
+    // The docks' tab bars only, which Qt makes this window's children; an
+    // app's own tab bars are left as the app made them.
+    for (auto* tabBar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly)) {
         if (!tabBar->property(kStyledMarker).toBool()) {
             tabBar->setProperty(kStyledMarker, true);
             customizeTabBarStyle(tabBar);
@@ -799,7 +791,7 @@ void WorkspaceArea::styleAllTabBars()
         for (int i = 0; i < tabBar->count(); ++i) {
             const QString tabText = tabBar->tabText(i);
             if (tabText == kTabBarSpacerName) continue;
-            if (tabText.isEmpty()) {
+            if (isWelcomeTab(tabBar, i)) {
                 static const QIcon welcomeIcon = welcomeTabIcon();
                 if (!welcomeIcon.isNull()) tabBar->setTabIcon(i, welcomeIcon);
                 continue;
@@ -828,8 +820,7 @@ void WorkspaceArea::syncWelcomeVisibility()
     for (QTabBar* bar : m_sideBySide ? QList<QTabBar*>{} : findChildren<QTabBar*>()) {
         const int idx = bar->currentIndex();
         if (idx < 0) continue;
-        const QString current = bar->tabText(idx);
-        welcomeIsCurrent = current.isEmpty() || current == kTabBarSpacerName;
+        welcomeIsCurrent = isWelcomeTab(bar, idx) || bar->tabText(idx) == kTabBarSpacerName;
         break;
     }
 
@@ -912,21 +903,7 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                 insetTabBarGeometry(tabBar, kTabBarInsetPx);
             break;
         }
-        case QEvent::MouseButtonPress: {
-            const QPoint pos = static_cast<QMouseEvent*>(event)->position().toPoint();
-            const int idx = tabBar->tabAt(pos);
-            m_pressedWelcomeTab = idx >= 0 && tabBar->tabText(idx).isEmpty();
-            break;
-        }
-        case QEvent::MouseButtonRelease: {
-            m_pressedWelcomeTab = false;
-            break;
-        }
         case QEvent::MouseMove: {
-            if (m_pressedWelcomeTab
-                && (static_cast<QMouseEvent*>(event)->buttons() & Qt::LeftButton)) {
-                return true;
-            }
             const QPoint pos = static_cast<QMouseEvent*>(event)->position().toPoint();
             for (int i = 0; i < tabBar->count(); ++i) {
                 QWidget* closeBtn = tabBar->tabButton(i, QTabBar::LeftSide);
@@ -1007,7 +984,8 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                 const QString& name = it.key();
                 for (QTabBar* tabBar : findChildren<QTabBar*>()) {
                     for (int i = 0; i < tabBar->count(); ++i) {
-                        if (moduleNameForTabText(tabBar->tabText(i)) == name)
+                        if (!isWelcomeTab(tabBar, i)
+                            && moduleNameForTabText(tabBar->tabText(i)) == name)
                             tabBar->setTabIcon(i, icon);
                     }
                 }
