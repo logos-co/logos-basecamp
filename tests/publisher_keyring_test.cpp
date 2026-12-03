@@ -231,7 +231,7 @@ private slots:
             keyring.configure(fake.folder);
             QCOMPARE(fake.calls, (QStringList{QStringLiteral("add:") + logosKeyName(),
                                               QStringLiteral("list")}));
-            QCOMPARE(trustedDids(keyring.keys()), QStringList{logosDid()});
+            QCOMPARE(trustedDids(keyring.keys()), logosKeys().dids);
             keyring.remove(logosKeyName());
             QVERIFY(keyring.keys().isEmpty());
         }
@@ -259,7 +259,7 @@ private slots:
 
         fake.failing.clear();
         keyring.refresh();
-        QCOMPARE(trustedDids(keyring.keys()), QStringList{logosDid()});
+        QCOMPARE(trustedDids(keyring.keys()), logosKeys().dids);
 
         keyring.remove(logosKeyName());
         fake.calls.clear();
