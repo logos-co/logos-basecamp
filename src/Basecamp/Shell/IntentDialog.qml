@@ -6,7 +6,7 @@ import Logos.Theme
 // Shared chrome for the two intent consent prompts.
 //
 // Exists because both were carrying an identical header override and the same
-// three geometry lines. The header is the reason: LogosDialog titles at 14px
+// geometry. The header is the reason: LogosDialog titles at 14px
 // bold, which is right for an incidental dialog and reads as an afterthought on
 // a prompt asking the user to hand one app a capability. ConfirmationDialog —
 // the shell's other "are you sure" surface — titles at panelTitleText bold, and
@@ -29,7 +29,11 @@ LogosDialog {
         visible: root.title.length > 0
     }
 
-    anchors.centerIn: parent
-    width: 480
+    // Placed by LogosDialog, not centred by hand: a dialog that places itself
+    // is capped to its parent's height and scrolls its body between a fixed
+    // title and footer. One with anchors.centerIn keeps its full height, so in
+    // a short window it ran off the bottom, actions and all, with nothing to
+    // scroll.
+    preferredWidth: 480
     closePolicy: Popup.CloseOnEscape
 }
