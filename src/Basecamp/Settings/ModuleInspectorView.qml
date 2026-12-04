@@ -52,13 +52,9 @@ Item {
     property string selectedPlugin: ""
     property bool showingInterface: false
 
-    // Core modules Basecamp itself runs on: the package pipeline
-    // (package_manager, package_downloader), the auth-token registry
-    // (capability_module) and the intent broker (intents_module). Their
-    // Load/Unload toggle renders disabled — unloading
-    // any of them from the inspector would take the app's own plumbing down.
-    readonly property var protectedModules: ["package_manager", "package_downloader", "capability_module",
-                                             "intents_module"]
+    // Core modules Basecamp itself runs on (backend.settings.protectedModules),
+    // which it won't load or unload from here: their toggle renders disabled.
+    property var protectedModules: []
 
     // Open a specific module's Interface screen (methods + events) by name.
     // Equivalent to clicking that module's "Interface" button — exposed for UI

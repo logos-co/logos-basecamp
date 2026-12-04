@@ -12,10 +12,10 @@ Rectangle {
     property var    repositories:        []
     property bool   repositoriesLoading: false
     property string downloadSource:      ""
-    // Real Qt models (ModuleInstanceModel), owned by MainUIBackend and
-    // populated on every uiModulesChanged/coreModulesChanged tick.
+    // Real Qt models (ModuleInstanceModel), backend.settings' apps and modules.
     property var    uiModulesModel:      null
     property var    coreModulesModel:    null
+    property var    protectedModules:    []
     property bool   modulesLoading:      false
     // False where the host manages no package repositories.
     property bool   repositoriesAvailable: true
@@ -165,6 +165,7 @@ Rectangle {
             ModuleInspectorView {
                 id: moduleInspector
                 sourceModel: root.coreModulesModel
+                protectedModules: root.protectedModules
                 loading:     root.modulesLoading
                 searchText:  settingsSections.searchText
 
