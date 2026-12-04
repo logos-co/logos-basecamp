@@ -17,16 +17,13 @@ let
   # cross-evaluate to mingw: the failure surfaces as "Refusing to evaluate
   # package 'cups-2.4.19'", three levels away from the actual cause.
   #
-  # Nothing uses it: no C++ include of QtWebView/QWebView, no `import QtWebView`
-  # in any QML, and app/CMakeLists.txt's `find_package(Qt6 COMPONENTS ...)` list
-  # omits WebView entirely. The only surviving mention is a stale line in
-  # docs/project.md.
-  #
-  # Guarded rather than deleted so this stays a Windows-only change. Dropping it
-  # on Unix as well would shrink every bundle and is worth doing separately.
+  # Basecamp itself does not use it, but ui_qml apps may `import QtWebView`.
+  # On Linux its webengine backend imports QtWebEngine at runtime, so that QML
+  # dir must be on the import path too, or the first WebView segfaults.
   qtWebview = pkgs.lib.optional (!pkgs.stdenv.hostPlatform.isWindows) pkgs.qt6.qtwebview;
   qtWebviewQml = pkgs.lib.optional (!pkgs.stdenv.hostPlatform.isWindows)
-    "${pkgs.qt6.qtwebview}/lib/qt-6/qml";
+    "${pkgs.qt6.qtwebview}/lib/qt-6/qml"
+    ++ pkgs.lib.optional pkgs.stdenv.isLinux "${pkgs.qt6.qtwebengine}/lib/qt-6/qml";
 
   # DLLs Windows itself provides. An import of one of these is satisfied out of
   # %SystemRoot%, never by us; everything NOT on this list has to ship with the
