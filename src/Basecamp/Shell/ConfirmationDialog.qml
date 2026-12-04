@@ -270,8 +270,12 @@ LogosWarningDialog {
         }
     }
 
-    width: 560
-    anchors.centerIn: parent
+    // Placed by LogosDialog, not centred by hand: a dialog that places itself
+    // is capped to its parent's height and scrolls its body between a fixed
+    // title and footer. One with anchors.centerIn keeps its full height, so in
+    // a short window it ran off the bottom, actions and all, with nothing to
+    // scroll.
+    preferredWidth: 560
     closePolicy: Popup.CloseOnEscape
     // A neutral frame, the warning in red.
     accentColor: Theme.palette.error
