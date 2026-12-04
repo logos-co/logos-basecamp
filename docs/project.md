@@ -210,9 +210,9 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, eight named opera
 |--------|-------------|
 | `loadUiModule(name)` | Load a UI App (QML or C++ plugin) — resolve Logos Module dependencies via `logos_core_load_module(name, LOGOS_LOAD_REQUIRED_AND_OPTIONAL)`, then load the Qt plugin and create a tab in MDI |
 | `unloadUiModule(name)` | Remove tab from MDI, destroy widget, clean up tracking state. Logos Module dependencies are left running. |
-| `loadCoreModule(name)` | Load a Logos Module via `logos_core_load_module(name, LOGOS_LOAD_REQUIRED_AND_OPTIONAL)`, spawning a `logos_host` process |
-| `unloadCoreModule(name)` | Unload a Logos Module via `logos_core_unload_module(name, false)`, terminating its host process |
-| `refreshCoreModules()` | Call `logos_core_refresh_modules()` then `logos_core_get_known_modules()` to refresh the Logos Module list |
+| `settings.loadModule(name)` | Load a Logos Module via `logos_core_load_module(name, LOGOS_LOAD_REQUIRED_AND_OPTIONAL)`, spawning a `logos_host` process (`SettingsService`, through `UIPluginManager::loadCoreModule`) |
+| `settings.unloadModule(name)` | Unload a Logos Module via `logos_core_unload_module(name, false)`, terminating its host process. Both refuse `settings.protectedModules` and app backends |
+| `settings.refreshModules()` | Call `logos_core_refresh_modules()` then `logos_core_get_known_modules()` to refresh the Logos Module list |
 | `updateModuleStats()` | Call `logos_core_get_module_stats()`, parse JSON, update `m_moduleStats` map for Logos Modules |
 | `subscribeToPackageInstallationEvents()` | Register event listeners on `package_manager` Logos Module for `corePluginFileInstalled` and `uiPluginFileInstalled` events |
 | `fetchUiPluginMetadata()` | Async call to `package_manager.getInstalledUiPluginsAsync()` to populate UI App metadata cache |
@@ -309,7 +309,7 @@ main()
  │       ├─ MainUIBackend(logosAPI)
  │       │   ├─ initializeSections()                   # Dashboard, Modules, Settings + app sections
  │       │   ├─ m_statsTimer.start(2000)               # Poll module stats every 2s
- │       │   ├─ refreshCoreModules()
+ │       │   ├─ CoreModuleManager::refresh()
  │       │   │   └─ logos_core_refresh_modules()
  │       │   ├─ subscribeToPackageInstallationEvents()
  │       │   │   ├─ logos.package_manager.setUserModulesDirectory(...)
@@ -375,12 +375,13 @@ User clicks close on tab or "Unload" in UI Apps tab
 
 ```
 User clicks "Load" in Logos Modules tab
- └─ MainUIBackend::loadCoreModule(name)
+ └─ SettingsService::loadModule(name) → UIPluginManager::loadCoreModule(name)
+     │   (false, and nothing done, for a protected module or an app backend)
      ├─ logos_core_load_module(name, REQUIRED_AND_OPTIONAL)   # liblogos spawns logos_host process
      └─ emit coreModulesChanged()
 
 User clicks "Unload" in Logos Modules tab
- └─ MainUIBackend::unloadCoreModule(name)
+ └─ SettingsService::unloadModule(name) → UIPluginManager::unloadCoreModule(name)
      ├─ logos_core_unload_module(name, false)  # liblogos terminates logos_host process
      └─ emit coreModulesChanged()
 ```
@@ -406,7 +407,7 @@ package_manager_ui → package_manager.requestInstall(name, version, repoUrl, de
                          └─ Event emitted: "corePluginFileInstalled" or
                             "uiPluginFileInstalled"
                              └─ PackageCoordinator event handler:
-                                 ├─ refreshCoreModules()
+                                 ├─ CoreModuleManager::refresh()
                                  │   └─ logos_core_refresh_modules()
                                  └─ fetchUiPluginMetadata()
 ```

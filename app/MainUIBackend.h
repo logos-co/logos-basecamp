@@ -3,8 +3,6 @@
 #include <functional>
 #include <memory>
 
-#include "ModuleInstanceModel.h"
-
 #include <QAbstractItemModel>
 #include "ICoreRuntime.h"
 #include "utils/HostProfile.h"
@@ -32,6 +30,7 @@ class ConfirmationQueue;
 class ShellIntentEndpoint;
 class ShellIntentChooser;
 class ShellIntentInstaller;
+class SettingsService;
 
 
 
@@ -52,43 +51,29 @@ class ShellIntentInstaller;
 // ctor takes it (for cascade cooperation — checking loaded state, tearing
 // down UI widgets). PackageCoordinator is then injected into UIPluginManager via
 // setPackageCoordinator so UIPluginManager can query installType / missing-deps
-// for its uiModules() / launcherApps() builders. Qt's reverse-order child
-// destruction tears PackageCoordinator → UIPluginManager → CoreModuleManager,
-// which matches the data-flow dependencies (PackageCoordinator stops emitting
-// before UIPluginManager tears down its widgets, which stop before the C
-// API handle goes away).
+// for its uiModules() / launcherApps() builders. Qt deletes children in the
+// order they were made, so the destructor deletes SettingsService first: its
+// host reads all three, and they still emit as they go.
 //
-// Everything the QML layer calls (`backend.loadUiModule(...)`, etc.) is a
+// Everything the QML layer calls (`backend.refreshCatalogs()`, etc.) is a
 // one-line delegation into one of the three managers. Signals from the
 // managers that QML cares about (`launcherAppsChanged`,
 // `uninstallPlanRequested`, …) are re-emitted here via signal-to-signal
-// connects; the two module inspectors instead consume `uiModulesModel` /
-// `coreModulesModel` and read change notifications off those model
-// pointers directly. Navigation is the only behavior that lives on this
-// class itself.
+// connects. Settings' part lives on `settings` (SettingsService). Navigation
+// is the only behavior that lives on this class itself.
 class MainUIBackend : public QObject {
     Q_OBJECT
 
     // Navigation
     Q_PROPERTY(int currentActiveSectionIndex READ currentActiveSectionIndex WRITE setCurrentActiveSectionIndex NOTIFY currentActiveSectionIndexChanged)
 
-    // UI plugins + core modules — exposed to QML exclusively as real Qt
-    // models so the Settings inspectors can bind directly through a
-    // ModulesFilterProxy. The QVariantList uiModules()/coreModules() shape
-    // used to be a Q_PROPERTY too; it now lives on this class only as a
-    // private helper feeding the models on each *Changed tick.
-    //
-    // Declared as QAbstractItemModel*, not ModuleInstanceModel*. The shell's
-    // QML only ever uses them as models, and typing them as the Qt base is
-    // what keeps the concrete class from having to be nameable — and
-    // therefore present — on the shell's side of the boundary.
-    Q_PROPERTY(QAbstractItemModel* uiModulesModel   READ uiModulesModel   CONSTANT)
-    Q_PROPERTY(QAbstractItemModel* coreModulesModel READ coreModulesModel CONSTANT)
     // AppsModel — catalog rows + installed state. QML views bind directly.
     // Lifetime is tied to MainUIBackend; the pointer is stable across the
-    // app's life. Same reasoning as the two above: crosses as
-    // QAbstractItemModel*.
+    // app's life. QAbstractItemModel*, so the shell needn't name AppsModel.
     Q_PROPERTY(QAbstractItemModel* appsModel READ appsModel CONSTANT)
+
+    // Settings' part of Basecamp's API (SettingsService).
+    Q_PROPERTY(QObject* settings READ settings CONSTANT)
 
     // App Launcher
     Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
@@ -99,17 +84,15 @@ class MainUIBackend : public QObject {
     // Open apps whose backend module stopped on its own.
     Q_PROPERTY(QStringList stoppedApps READ stoppedApps NOTIFY stoppedAppsChanged)
 
-    // Build info (baked in at nix build time). See Dashboard view.
+    // Build info (baked in at nix build time), for the sidebar's badge.
     //   * buildVersion: VERSION file contents (empty when not baked in).
     //   * isPortableBuild: true for distributed/release builds, false for dev.
-    //   * buildCommits: list of { name, commit } for basecamp + each flake input.
     Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
     Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
     Q_PROPERTY(QVariantList availableSections READ availableSections CONSTANT)
     // Section index -> the default app shown as that section, where offered.
     Q_PROPERTY(QVariantMap sectionApps READ sectionApps CONSTANT)
     Q_PROPERTY(bool packageCatalog READ packageCatalog CONSTANT)
-    Q_PROPERTY(bool repositoryManagement READ repositoryManagement CONSTANT)
     Q_PROPERTY(bool devHost READ devHost CONSTANT)
 
     //   * isMockBackend: this Basecamp is serving FIXTURE DATA. No module is
@@ -123,15 +106,11 @@ class MainUIBackend : public QObject {
     // filing a bug, or shipping a screenshot, from a build that was never
     // talking to anything.
     Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
-    Q_PROPERTY(QVariantList buildCommits READ buildCommits CONSTANT)
-    // The user dir this instance uses (default or --user-dir). See Dashboard view.
-    Q_PROPERTY(QString userDirectory READ userDirectory CONSTANT)
 
     // Package repositories
     Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
     Q_PROPERTY(QVariantList trustedPublishers READ trustedPublishers NOTIFY trustedPublishersChanged)
     Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
-    Q_PROPERTY(QString downloadSource READ downloadSource NOTIFY downloadSourceChanged)
     Q_PROPERTY(bool onboardingRequired READ onboardingRequired NOTIFY onboardingRequiredChanged)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
     Q_PROPERTY(QString storageState READ storageState NOTIFY storageStateChanged)
@@ -144,10 +123,6 @@ class MainUIBackend : public QObject {
     // populated once — see PackageCoordinator::dependencyDataReady.
     Q_PROPERTY(bool dependencyDataReady READ dependencyDataReady
                NOTIFY dependencyDataReadyChanged)
-
-    // Settings → Modules Reload overlay. Ref-counted so UI + Core refreshes
-    // kicked together (e.g. on tab show) share one spinner.
-    Q_PROPERTY(bool modulesLoading READ modulesLoading NOTIFY modulesLoadingChanged)
 
 public:
     // `intentsHost`: intents_module's presenter, already claimed; this takes it.
@@ -179,23 +154,18 @@ public:
     QVariantList availableSections() const;
     QVariantMap sectionApps() const;
     bool packageCatalog() const;
-    bool repositoryManagement() const;
     bool devHost() const;
     bool isMockBackend() const;
-    QVariantList buildCommits() const;
-    QString userDirectory() const;
 
     QVariantList repositories() const;
     QVariantList trustedPublishers() const;
     bool repositoriesLoading() const;
-    QString downloadSource() const;
     bool onboardingRequired() const;
     bool online() const;
     QString storageState() const;
     QString storageError() const;
     bool appsLoading() const;
     bool dependencyDataReady() const;
-    bool modulesLoading() const;
 
     // Accessors for C++ coordination code (WorkspaceArea etc.) that needs
     // a handle to the managers directly. QML goes through the delegating
@@ -210,8 +180,7 @@ public:
     // derived-to-base conversion needs the definition, and pulling AppsModel.h
     // into this header would push it into every TU that includes it.
     QAbstractItemModel* appsModel() const;
-    QAbstractItemModel* uiModulesModel()   const { return m_uiModulesModel; }
-    QAbstractItemModel* coreModulesModel() const { return m_coreModulesModel; }
+    QObject* settings() const;
 
 public slots:
     // Navigation
@@ -225,8 +194,6 @@ public slots:
 
     // Friendly module label, resolved from the catalog with fallback to `name`.
     Q_INVOKABLE QString displayNameFor(const QString& moduleName) const;
-    // Shows userDirectory in the system file manager; false if it couldn't.
-    Q_INVOKABLE bool openUserDirectory() const;
 
     // ── Intents ─────────────────────────────────────────────────────────
     //
@@ -309,23 +276,13 @@ public slots:
     Q_INVOKABLE void removeTrustedPublisher(const QString& keyName);
     Q_INVOKABLE QStringList installedFromPublisher(const QString& did) const;
 
-    // Core Module operations — routing rule: cascade-aware (load/unload)
-    // goes through UIPluginManager so it can run the pre-flight dependent
-    // check. Pure introspection (refresh, getMethods, callMethod) goes
-    // directly to CoreModuleManager.
-    void loadCoreModule(const QString& moduleName);
-    void unloadCoreModule(const QString& moduleName);
-    Q_INVOKABLE void refreshCoreModules();
+    // The Module Inspector's introspection, straight to CoreModuleManager.
     Q_INVOKABLE QString getCoreModuleMethods(const QString& moduleName);
     Q_INVOKABLE QString getCoreModuleEvents(const QString& moduleName);
     // `parametersJson` is the method's parameter list from getCoreModuleMethods;
     // `argsJson` a JSON array of what was typed for each, read as its type.
     Q_INVOKABLE QString callCoreModuleMethod(const QString& moduleName, const QString& methodName,
                                              const QString& parametersJson, const QString& argsJson);
-
-    // UI Modules refresh — forwarded to UIPluginManager which in turn asks
-    // PackageCoordinator to rescan the catalog (PackageCoordinator owns the IPC).
-    Q_INVOKABLE void refreshUiModules();
 
     // App Launcher operations — delegated to UIPluginManager.
     void onAppLauncherClicked(const QString& appName);
@@ -345,8 +302,6 @@ public slots:
     Q_INVOKABLE void addRepository(const QString& url);
     Q_INVOKABLE void removeRepository(const QString& url);
     Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
-    Q_INVOKABLE void refreshDownloadSource();
-    Q_INVOKABLE void setDownloadSource(const QString& source);
     Q_INVOKABLE void chooseOnboardingSource(const QString& source);
     Q_INVOKABLE void completeOnboarding();
     Q_INVOKABLE void retryStorage();
@@ -469,12 +424,10 @@ signals:
     // A change to a trusted publisher that failed; it is as it was.
     void trustedPublisherChangeFailed(const QString& keyName, const QString& message);
     void repositoriesLoadingChanged();
-    void downloadSourceChanged();
     void onboardingRequiredChanged();
     void onlineChanged();
     void storageStateChanged();
     void appsLoadingChanged();
-    void modulesLoadingChanged();
     void repositoryOperationCompleted(const QString& operation,
                                       const QString& url,
                                       bool success,
@@ -530,25 +483,7 @@ private:
     // place once (m_builtInCopiesLeft).
     void noticeBuiltInCopy(const QString& name, const QString& from, const QString& to, bool stopped);
 
-private slots:
-    // Rebuild the inspectors' models from the current manager state. Each
-    // is wired to the corresponding *Changed signal on the underlying
-    // managers (see ctor) — so a load/unload/stats-tick on
-    // CoreModuleManager fans out to refreshCoreModulesModel(), which
-    // repopulates m_coreModulesModel in one shot.
-    void refreshUiModulesModel();
-    void refreshCoreModulesModel();
-
 private:
-    void beginModulesLoading();
-    void endModulesLoading();
-
-    // Snapshot builders — QVariantList so the composition code (which
-    // pulls from three managers) doesn't have to know the model's row
-    // layout. Consumed only by the refresh slots above.
-    QVariantList buildUiModulesSnapshot() const;
-    QVariantList buildCoreModulesSnapshot() const;
-
     const LogosBasecamp::HostProfile m_hostProfile;
     QSet<QString> m_builtInCopiesLeft;
 
@@ -591,10 +526,5 @@ private:
     CoreModuleManager* m_coreModuleManager;
     UIPluginManager*   m_uiPluginManager;
     PackageCoordinator*    m_packageCoordinator;
-    ModuleInstanceModel* m_uiModulesModel;
-    ModuleInstanceModel* m_coreModulesModel;
-
-    // Settings → Modules Reload overlay (see modulesLoading Q_PROPERTY).
-    int  m_modulesLoadingCount = 0;
-    bool m_pendingUiModulesRefresh = false;
+    SettingsService* m_settings = nullptr;
 };

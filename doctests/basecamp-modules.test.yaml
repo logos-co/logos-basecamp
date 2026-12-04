@@ -251,7 +251,7 @@ sections:
               screenshot: "basecamp-apps-inspector-list.png"
 
             # Switch to Module Inspector — the background modules loaded into
-            # the runtime. Selecting this section triggers backend.refreshCoreModules().
+            # the runtime. Selecting this section triggers backend.settings.refreshModules().
             - name: "Open Settings → Module Inspector"
               action: click
               target: "Module Inspector"

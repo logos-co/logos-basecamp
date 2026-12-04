@@ -849,7 +849,7 @@ async function snapshotModuleSearchRows(app, tableId, count) {
 }
 
 // Evaluate-side expression for `name`'s row in `modelExpr` — a source model
-// (backend.uiModulesModel, backend.coreModulesModel) or a table's proxy
+// (backend.settings.apps, backend.settings.modules) or a table's proxy
 // (`model`) — as { isLoaded, statusText }, or null when absent.
 const moduleRowExpr = (modelExpr, name) => `(() => {
     const m = ${modelExpr};
@@ -872,16 +872,16 @@ async function moduleModelRow(app, objectId, modelExpr, name) {
     await evalOn(app, objectId, `JSON.stringify(${moduleRowExpr(modelExpr, name)})`));
 }
 
-// One gate bundle per state on backend.uiModulesModel, read on the welcome
+// One gate bundle per state on backend.settings.apps, read on the welcome
 // anchor (`backend` in scope there, whatever section is current): badge text
 // (StatusTextRole, what the row's ModuleStatusBadge renders) and isLoaded.
 // `also` runs inside the same retry for the extra checks a test bundles in.
 async function expectUiModuleRow(app, welcomeId, name, loaded, when, also = null) {
   await app.waitFor(async () => {
-    const row = await moduleModelRow(app, welcomeId, "backend.uiModulesModel", name);
-    if (row === null) throw new Error(`${name} not in backend.uiModulesModel`);
+    const row = await moduleModelRow(app, welcomeId, "backend.settings.apps", name);
+    if (row === null) throw new Error(`${name} not in backend.settings.apps`);
     assertEq(row.statusText, loaded ? "Loaded" : "Not loaded", `status badge text ${when}`);
-    assertEq(row.isLoaded, loaded, `uiModulesModel isLoaded ${when}`);
+    assertEq(row.isLoaded, loaded, `settings.apps isLoaded ${when}`);
     if (also) await also();
   }, { timeout: 10000, interval: 500,
        description: `row to read ${loaded ? '"Loaded"' : '"Not loaded"'} ${when}` });
@@ -970,16 +970,16 @@ test("settings: Dashboard shows version, build type and commit list", async (app
   // An empty buildVersion is valid (dirty local builds bake "").
   const buildVersion = assertType(await evalOn(app, dashboard.id, "backend.buildVersion"),
                                   "string", "backend.buildVersion");
-  const commitCount = await evalOn(app, dashboard.id, "backend.buildCommits.length");
+  const commitCount = await evalOn(app, dashboard.id, "backend.settings.buildCommits.length");
   if (typeof commitCount !== "number" || commitCount < 1) {
-    throw new Error(`backend.buildCommits.length=${JSON.stringify(commitCount)} (expected ≥ 1)`);
+    throw new Error(`backend.settings.buildCommits.length=${JSON.stringify(commitCount)} (expected ≥ 1)`);
   }
-  const firstName = await evalOn(app, dashboard.id, "backend.buildCommits[0].name");
-  const firstCommit = await evalOn(app, dashboard.id, "backend.buildCommits[0].commit");
+  const firstName = await evalOn(app, dashboard.id, "backend.settings.buildCommits[0].name");
+  const firstCommit = await evalOn(app, dashboard.id, "backend.settings.buildCommits[0].commit");
   if (typeof firstName !== "string" || firstName.length === 0 ||
       typeof firstCommit !== "string" || firstCommit.length === 0) {
     throw new Error(
-      `backend.buildCommits[0] name=${JSON.stringify(firstName)} ` +
+      `backend.settings.buildCommits[0] name=${JSON.stringify(firstName)} ` +
       `commit=${JSON.stringify(firstCommit)} (expected non-empty strings)`);
   }
   const isPortable = assertType(await evalOn(app, dashboard.id, "backend.isPortableBuild"),
@@ -1026,7 +1026,7 @@ test("settings: Dashboard shows version, build type and commit list", async (app
     if (!Array.isArray(snap.rows) || snap.rows.length !== commitCount) {
       throw new Error(
         `${Array.isArray(snap.rows) ? snap.rows.length : "no"} commit rows rendered ` +
-        `(expected backend.buildCommits.length=${commitCount})`);
+        `(expected backend.settings.buildCommits.length=${commitCount})`);
     }
     if (snap.rows[0].name !== firstName || snap.rows[0].commit !== firstCommit) {
       throw new Error(
@@ -1051,9 +1051,9 @@ test("settings: Dashboard shows version, build type and commit list", async (app
 test("settings: Dashboard shows the user directory and its Open button", async (app) => {
   await openSettingsEntry(app, "Dashboard");
   const path = await requireObject(app, "dashboard.userDirectory");
-  const expected = assertType(await evalOn(app, path.id, "backend.userDirectory"),
-                              "string", "backend.userDirectory");
-  if (expected.length === 0) throw new Error("backend.userDirectory is empty");
+  const expected = assertType(await evalOn(app, path.id, "backend.settings.userDirectory"),
+                              "string", "backend.settings.userDirectory");
+  if (expected.length === 0) throw new Error("backend.settings.userDirectory is empty");
   await app.waitFor(async () => {
     assertEq(await evalOn(app, path.id, "text"), expected, "dashboard.userDirectory text");
     assertEq(await evalOn(app, path.id, "visible"), true, "dashboard.userDirectory visible");
@@ -1149,7 +1149,7 @@ test("apps inspector: search filters the table", async (app) => {
 // dock sits behind it. The reload is not silent either — loading reopens the
 // dock and flips the shell to the workspace section
 // (MainContainer::onPluginWindowRequested / onNavigateToApps) — so every
-// read goes through backend.uiModulesModel and the row's toggle, which stay
+// read goes through backend.settings.apps and the row's toggle, which stay
 // instantiated whatever section is current, never through what is on screen.
 
 test("apps inspector: unload/reload of a non-visible UI plugin", async (app) => {
@@ -1162,7 +1162,7 @@ test("apps inspector: unload/reload of a non-visible UI plugin", async (app) => 
 
   // Fixture A's row in the source model, read on the welcome anchor
   // (`backend` in scope there).
-  const modelRow = () => moduleModelRow(app, welcome.id, "backend.uiModulesModel", FIXTURE_A.name);
+  const modelRow = () => moduleModelRow(app, welcome.id, "backend.settings.apps", FIXTURE_A.name);
 
   // The tile moves between the loaded/unloaded Repeaters on every flip (same
   // objectName, new object), so presence is a retried re-find.
@@ -1401,8 +1401,8 @@ test("settings: clicking Dashboard renders the Dashboard view", async (app) => {
 //
 // Regression test: navigating to Module Inspector must show auto-loaded core
 // modules (package_manager, capability_module) with a "Loaded" status badge,
-// not "Not loaded". The bug we hit was that
-// MainUIBackend::refreshCoreModules() called logos_core_refresh_modules(),
+// not "Not loaded". The bug we hit was that the core-modules refresh (now
+// SettingsService::refreshModules()) called logos_core_refresh_modules(),
 // which re-ran ModuleRegistry::discoverInstalledModules() and wiped the
 // `loaded` flag of every module via `m_modules.insert(qName, freshInfo)`.
 // The whole list then rendered as Not loaded with no CPU/Mem stats.
@@ -1479,7 +1479,7 @@ test("module inspector: leaving and returning preserves loaded state", async (ap
 // can match "package" through its description, and the expected count is
 // derived from a snapshot of those five roles, never hard-coded. It must be
 // ≥ 2: package_manager and package_downloader are always present (they are
-// among ModuleInspectorView's protectedModules). LogosTable's emptyText
+// in backend.settings.protectedModules). LogosTable's emptyText
 // rendering is external to this repo and its text item may exist while
 // hidden, so the "zzz" bullet checks *visible* text, with an empty-search
 // control first proving the walk can tell shown from hidden.
@@ -1551,7 +1551,7 @@ let noMatchSearch = "zzz";
 // depsvc (tests/fixtures/depsvc/, "Dep Service") — installed but NOT loaded
 // at boot (nix/integration-test.nix), and the one kind of Module Inspector
 // row whose toggle is not locked: the three bundled modules in
-// ModuleInspectorView's protectedModules render theirs disabled, which is why
+// backend.settings.protectedModules render theirs disabled, which is why
 // this test cannot target them and instead asserts the lock at every
 // checkpoint. depsvc declares no dependencies, so its unload takes
 // UIPluginManager::unloadCoreModule's fast path: the cascade confirmation
@@ -1596,7 +1596,7 @@ test("module inspector: unloading a leaf module and reloading it", async (app) =
     if (!b) throw new Error(`${DEPSVC_STATUS} not in the QML tree`);
     return evalFields(app, b.id, {
       status: "text",
-      row: moduleRowExpr("backend.coreModulesModel", DEPSVC_NAME),
+      row: moduleRowExpr("backend.settings.modules", DEPSVC_NAME),
     });
   };
 
@@ -1656,8 +1656,8 @@ test("module inspector: unloading a leaf module and reloading it", async (app) =
     await app.waitFor(async () => {
       const { status, row } = await badgeState();
       assertEq(status, loaded ? "Loaded" : "Not loaded", `depsvc status badge ${when}`);
-      if (row === null) throw new Error(`${DEPSVC_NAME} not in backend.coreModulesModel`);
-      assertEq(row.isLoaded, loaded, `coreModulesModel isLoaded ${when}`);
+      if (row === null) throw new Error(`${DEPSVC_NAME} not in backend.settings.modules`);
+      assertEq(row.isLoaded, loaded, `settings.modules isLoaded ${when}`);
       assertEq((await loadToggleState(app, DEPSVC_NAME)).text, loaded ? "Unload" : "Load",
                `toggle text ${when}`);
     }, { timeout, interval: 500,
@@ -1847,7 +1847,7 @@ test("module inspector: interface view lists methods/events and calls a method",
 // "Methods" header and no Call buttons. The plan keeps method-less fixtures
 // out of the PR gate (skip-if-absent), so the module is found among what the
 // shared instance already runs: ONLY the three boot-loaded core modules
-// (ModuleInspectorView's protectedModules) are probed, in order. Nothing
+// (backend.settings.protectedModules) are probed, in order. Nothing
 // else is safe to touch — the backend call is unguarded, and against an
 // unloaded module QtRO still reports connected and the remote call blocks
 // the GUI thread ~20 s per attempt (PackageCoordinator.cpp documents this);
@@ -1858,8 +1858,7 @@ test("module inspector: interface view lists methods/events and calls a method",
 // the view's descendants and asserts found/shown, never bare text presence.
 
 test("module inspector: interface view for a method-less module", async (app) => {
-  // Boot-loaded core modules, in probe order (ModuleInspectorView.qml's
-  // protectedModules).
+  // Boot-loaded core modules, in probe order (backend.settings.protectedModules).
   const CANDIDATES = ["package_manager", "package_downloader", "capability_module"];
 
   await openModuleInspector(app);
@@ -2157,10 +2156,10 @@ test("repositories: the download source round-trips through the downloader", asy
   const selector = await requireObject(app, "repositories.downloadSource");
 
   const expectSource = (expected, index, description) => app.waitFor(async () => {
-    const actual = await evalOn(app, anchorId, "backend.downloadSource");
+    const actual = await evalOn(app, anchorId, "backend.settings.downloadSource");
     const shown = await evalOn(app, selector.id, "currentIndex");
     if (actual !== expected || shown !== index)
-      throw new Error(`backend.downloadSource=${actual}, selector index ${shown} `
+      throw new Error(`backend.settings.downloadSource=${actual}, selector index ${shown} `
         + `(expected ${expected}, ${index})`);
   }, { timeout: 5000, interval: 250, description });
 

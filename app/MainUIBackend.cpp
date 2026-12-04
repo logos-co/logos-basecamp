@@ -20,9 +20,9 @@
 #include "BasecampModelRoles.h"
 #include "ShellSections.h"
 #include "CoreModuleManager.h"
-#include "ModuleInstanceModel.h"
 #include "UIPluginManager.h"
 #include "PackageCoordinator.h"
+#include "SettingsService.h"
 #include "BuildInfo.h"
 #include "utils/BuiltInApps.h"
 #include "utils/InstalledPlacement.h"
@@ -60,17 +60,70 @@ template <typename> struct SignalArgs;
 template <typename Class, typename... Args>
 struct SignalArgs<void (Class::*)(Args...)> { using type = std::tuple<std::decay_t<Args>...>; };
 
-// Re-emits `signal` as the backend's `reemitted`. connect() accepts a re-emit
+// Re-emits `signal` as the receiver's `reemitted`. connect() accepts a re-emit
 // that declares fewer arguments and drops the rest without a word, so it must
 // declare every one.
-template <typename Sender, typename Signal, typename Reemitted>
-void reemit(Sender* sender, Signal signal, MainUIBackend* backend, Reemitted reemitted)
+template <typename Sender, typename Signal, typename Receiver, typename Reemitted>
+void reemit(Sender* sender, Signal signal, Receiver* receiver, Reemitted reemitted)
 {
     static_assert(std::is_same_v<typename SignalArgs<Signal>::type,
                                  typename SignalArgs<Reemitted>::type>,
                   "a re-emitted signal must declare every argument of the one it re-emits");
-    QObject::connect(sender, signal, backend, reemitted);
+    QObject::connect(sender, signal, receiver, reemitted);
 }
+
+// Settings' service on Basecamp's managers.
+class ManagerSettingsHost final : public SettingsHost {
+public:
+    ManagerSettingsHost(CoreModuleManager* core, UIPluginManager* ui, PackageCoordinator* packages)
+        : m_core(core), m_ui(ui), m_packages(packages) {}
+
+    QVariantList apps() const override { return m_ui->uiModules(); }
+    bool isAppBackend(const QString& name) const override { return m_ui->isAppBackend(name); }
+
+    // Known, loaded and stats from CoreModuleManager; the name shown and the
+    // install type from PackageCoordinator. App backends are their apps'.
+    QVariantList coreModules() const override
+    {
+        QVariantList modules;
+        const QStringList loaded = m_core->loadedModules();
+        for (const QString& name : m_core->knownModules()) {
+            if (m_ui->isAppBackend(name)) continue;
+            QVariantMap module;
+            module["name"] = name;
+            module["displayName"] = m_packages->displayNameFor(name);
+            module["isLoaded"] = loaded.contains(name);
+            module["installType"] = m_packages->installType(name);
+            const QVariantMap stats = m_core->moduleStats(name);
+            module["cpu"] = stats.isEmpty() ? QVariant(QStringLiteral("0.0")) : stats["cpu"];
+            module["memory"] = stats.isEmpty() ? QVariant(QStringLiteral("0.0")) : stats["memory"];
+            modules.append(module);
+        }
+        return modules;
+    }
+
+    // Load and unload go through UIPluginManager, for its dependents check.
+    void loadApp(const QString& name) override { m_ui->loadUiModule(name); }
+    void unloadApp(const QString& name) override { m_ui->unloadUiModule(name); }
+    void loadModule(const QString& name) override { m_ui->loadCoreModule(name); }
+    void unloadModule(const QString& name) override { m_ui->unloadCoreModule(name); }
+    void refreshApps() override { m_ui->refreshUiModules(); }
+    void refreshModules() override { m_core->refresh(); }
+    QString downloadSource() const override { return m_packages->downloadSource(); }
+    void refreshDownloadSource() override { m_packages->refreshDownloadSource(); }
+    void setDownloadSource(const QString& source) override { m_packages->setDownloadSource(source); }
+    bool openUserDirectory() override
+    {
+        return LogosBasecamp::revealInFileManager(LogosBasecampPaths::baseDirectory(),
+                                                  LogosBasecamp::currentFileManagerPlatform(),
+                                                  LogosBasecamp::systemFileManagerLauncher());
+    }
+
+private:
+    CoreModuleManager* m_core;
+    UIPluginManager* m_ui;
+    PackageCoordinator* m_packages;
+};
 
 } // namespace
 
@@ -86,8 +139,6 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     , m_coreModuleManager(nullptr)
     , m_uiPluginManager(nullptr)
     , m_packageCoordinator(nullptr)
-    , m_uiModulesModel(new ModuleInstanceModel(this))
-    , m_coreModulesModel(new ModuleInstanceModel(this))
 {
     if (!m_logosAPI) {
         m_logosAPI = new LogosAPI("core", this);
@@ -181,6 +232,33 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     // connections it sets up internally.
     m_uiPluginManager->setPackageCoordinator(m_packageCoordinator);
 
+    SettingsService::Facts facts;
+    facts.buildVersion = LogosBasecampBuildInfo::version();
+    facts.portableBuild = LogosBasecampBuildInfo::isPortableBuild();
+    facts.buildCommits = LogosBasecampBuildInfo::commits();
+    facts.userDirectory = QDir::toNativeSeparators(LogosBasecampPaths::baseDirectory());
+    facts.repositoryManagement = m_hostProfile.repositoryManagement;
+    m_settings = new SettingsService(
+        std::move(facts),
+        std::make_unique<ManagerSettingsHost>(m_coreModuleManager, m_uiPluginManager,
+                                              m_packageCoordinator),
+        this);
+    connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
+            m_settings, &SettingsService::onAppsChanged);
+    // Both managers can change the core modules; Qt coalesces the repaints.
+    connect(m_uiPluginManager, &UIPluginManager::coreModulesChanged,
+            m_settings, &SettingsService::onModulesChanged);
+    connect(m_coreModuleManager, &CoreModuleManager::coreModulesChanged,
+            m_settings, &SettingsService::onModulesChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::downloadSourceChanged,
+           m_settings,           &SettingsService::downloadSourceChanged);
+    connect(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted, m_settings,
+            [settings = m_settings](const QString& operation, const QString& source,
+                                    bool success, const QString& error) {
+                if (operation == QLatin1String("setDownloadSource"))
+                    settings->onDownloadSourceAnswered(source, success, error);
+            });
+
     // Bridges become intent-capable from here on. PluginLoader attaches each
     // ui_qml app's bridge as it loads, before its QML runs.
     m_uiPluginManager->setIntentAdapter(m_intentAdapter);
@@ -197,23 +275,6 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     // Forward manager signals into our own signals of the same name. QML
     // binds to these; by funneling through the facade we keep a stable
     // surface regardless of which manager emitted them.
-    //
-    // UIPluginManager drives uiModulesChanged/launcherAppsChanged on load/
-    // unload events; PackageCoordinator's own uiModulesChanged/launcherAppsChanged
-    // already flow through UIPluginManager (wired in setPackageCoordinator) so
-    // we only need to listen to UIPluginManager here. The refresh slot
-    // repopulates m_uiModulesModel in one shot; QML consumers listen to the
-    // model's own dataChanged/modelReset signals rather than any signal here.
-    connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
-            this,              &MainUIBackend::refreshUiModulesModel);
-    // Clear the Modules Reload overlay once the user-initiated UI refresh
-    // lands its first uiModulesChanged (list is already updated by then).
-    connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
-            this, [this]() {
-                if (!m_pendingUiModulesRefresh) return;
-                m_pendingUiModulesRefresh = false;
-                endModulesLoading();
-            });
     reemit(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
            this,              &MainUIBackend::launcherAppsChanged);
     reemit(m_uiPluginManager, &UIPluginManager::recentlyClosedAppsChanged,
@@ -291,8 +352,6 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             this,             &MainUIBackend::noticeBuiltInCopy);
     reemit(m_packageCoordinator, &PackageCoordinator::repositoriesLoadingChanged,
            this,             &MainUIBackend::repositoriesLoadingChanged);
-    reemit(m_packageCoordinator, &PackageCoordinator::downloadSourceChanged,
-           this,             &MainUIBackend::downloadSourceChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::onboardingRequiredChanged,
            this,             &MainUIBackend::onboardingRequiredChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::storageStateChanged,
@@ -301,18 +360,6 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
            this,             &MainUIBackend::appsLoadingChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted,
            this,             &MainUIBackend::repositoryOperationCompleted);
-
-    // Any of the three managers can trigger coreModulesChanged:
-    //   * CoreModuleManager on stats-tick / refresh
-    //   * UIPluginManager on cascade-induced state changes (re-emits
-    //     PackageCoordinator's coreModulesChanged as part of that wiring)
-    // Both fan into the same refresh slot. Qt coalesces redundant dataChanged
-    // notifies within a frame, so the two-connect layout doesn't cause
-    // visible flicker.
-    connect(m_uiPluginManager,   &UIPluginManager::coreModulesChanged,
-            this, &MainUIBackend::refreshCoreModulesModel);
-    connect(m_coreModuleManager, &CoreModuleManager::coreModulesChanged,
-            this, &MainUIBackend::refreshCoreModulesModel);
 
     // Kick the first catalog scan now that all wiring is in place. We do
     // this AFTER setPackageCoordinator (and its signal connections) so the
@@ -344,7 +391,11 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     qDebug() << "MainUIBackend created";
 }
 
-MainUIBackend::~MainUIBackend() = default;
+// Settings first: its host reads the managers, which emit as they go.
+MainUIBackend::~MainUIBackend()
+{
+    delete m_settings;
+}
 
 QAbstractItemModel* MainUIBackend::appsModel() const
 {
@@ -376,68 +427,11 @@ void MainUIBackend::setCurrentActiveSectionIndex(int index)
     }
 }
 
-// --- coreModules() composer ------------------------------------------------
-//
-// coreModules is the one QML-visible property that spans multiple managers.
-// Known + loaded + stats come from CoreModuleManager (raw liblogos state);
-// installType comes from PackageCoordinator (populated during its dep-info
-// refresh). We compose here so neither manager has to know about the other's
-// schema.
-QVariantList MainUIBackend::buildCoreModulesSnapshot() const
-{
-    QVariantList modules;
-    if (!m_coreModuleManager) return modules;
-
-    const QStringList known  = m_coreModuleManager->knownModules();
-    const QStringList loaded = m_coreModuleManager->loadedModules();
-
-    for (const QString& name : known) {
-        if (m_uiPluginManager && m_uiPluginManager->isAppBackend(name)) continue;
-        QVariantMap module;
-        module["name"] = name;
-        module["displayName"] = m_packageCoordinator ? m_packageCoordinator->displayNameFor(name) : name;
-        module["isLoaded"] = loaded.contains(name);
-        // installType populated lazily by refreshDependencyInfo's full-scan
-        // pass on PackageCoordinator. Empty means "not known yet" — QML treats
-        // that as a non-user module and hides Uninstall, which is the safe
-        // default.
-        module["installType"] = m_packageCoordinator ? m_packageCoordinator->installType(name) : QString();
-
-        const QVariantMap stats = m_coreModuleManager->moduleStats(name);
-        if (!stats.isEmpty()) {
-            module["cpu"] = stats["cpu"];
-            module["memory"] = stats["memory"];
-        } else {
-            module["cpu"] = "0.0";
-            module["memory"] = "0.0";
-        }
-
-        modules.append(module);
-    }
-
-    return modules;
-}
+QObject* MainUIBackend::settings() const { return m_settings; }
 
 // --- Manager delegations ---------------------------------------------------
 //
-// Each slot is a one-liner routing to the right manager. These stay on
-// MainUIBackend so the QML `backend.foo(...)` contract is untouched by the
-// refactor (QML still sees one receiver).
-
-QVariantList MainUIBackend::buildUiModulesSnapshot() const { return m_uiPluginManager->uiModules(); }
-
-// Refresh slots — fold "compute snapshot + push into model" into one call
-// so the ctor can wire signal→slot directly rather than routing through a
-// lambda for each source of change.
-void MainUIBackend::refreshUiModulesModel()
-{
-    m_uiModulesModel->replaceRows(buildUiModulesSnapshot());
-}
-
-void MainUIBackend::refreshCoreModulesModel()
-{
-    m_coreModulesModel->replaceRows(buildCoreModulesSnapshot());
-}
+// Each slot is a one-liner routing to the right manager.
 
 QVariantList MainUIBackend::launcherApps() const     { return m_uiPluginManager->launcherApps(); }
 QVariantList MainUIBackend::recentlyClosedApps() const { return m_uiPluginManager->recentlyClosedApps(); }
@@ -451,16 +445,6 @@ void MainUIBackend::unloadUiModule(const QString& n)          { m_uiPluginManage
 void MainUIBackend::restartUiModule(const QString& n)         { m_uiPluginManager->restartUiModule(n); }
 void MainUIBackend::activateApp(const QString& n)             { m_uiPluginManager->activateApp(n); }
 void MainUIBackend::confirmUnloadCascade(const QString& n)    { m_uiPluginManager->confirmUnloadCascade(n); }
-void MainUIBackend::loadCoreModule(const QString& n)          { m_uiPluginManager->loadCoreModule(n); }
-void MainUIBackend::unloadCoreModule(const QString& n)        { m_uiPluginManager->unloadCoreModule(n); }
-void MainUIBackend::refreshUiModules()
-{
-    if (!m_pendingUiModulesRefresh) {
-        beginModulesLoading();
-        m_pendingUiModulesRefresh = true;
-    }
-    m_uiPluginManager->refreshUiModules();
-}
 void MainUIBackend::onAppLauncherClicked(const QString& n)    { m_uiPluginManager->onAppLauncherClicked(n); }
 void MainUIBackend::setCurrentVisibleApp(const QString& n)    { m_uiPluginManager->setCurrentVisibleApp(n); }
 void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive = active; }
@@ -1247,7 +1231,6 @@ void MainUIBackend::cancelPendingAction(const QString& n) {
 QVariantList MainUIBackend::repositories() const        { return m_packageCoordinator->repositories(); }
 QVariantList MainUIBackend::trustedPublishers() const   { return m_packageCoordinator->trustedPublishers(); }
 bool         MainUIBackend::repositoriesLoading() const { return m_packageCoordinator->repositoriesLoading(); }
-QString      MainUIBackend::downloadSource() const      { return m_packageCoordinator->downloadSource(); }
 bool         MainUIBackend::onboardingRequired() const  { return m_packageCoordinator->onboardingRequired(); }
 QString      MainUIBackend::storageState() const        { return m_packageCoordinator->storageState(); }
 QString      MainUIBackend::storageError() const        { return m_packageCoordinator->storageError(); }
@@ -1269,42 +1252,18 @@ bool MainUIBackend::appsLoading() const
 bool MainUIBackend::dependencyDataReady() const
 { return m_packageCoordinator && m_packageCoordinator->dependencyDataReady(); }
 
-bool MainUIBackend::modulesLoading() const
-{ return m_modulesLoadingCount > 0; }
-
-void MainUIBackend::beginModulesLoading()
-{
-    if (++m_modulesLoadingCount == 1)
-        emit modulesLoadingChanged();
-}
-
-void MainUIBackend::endModulesLoading()
-{
-    if (m_modulesLoadingCount <= 0) return;
-    if (--m_modulesLoadingCount == 0)
-        emit modulesLoadingChanged();
-}
-
 void MainUIBackend::refreshRepositories()                                  { m_packageCoordinator->refreshRepositories(); }
 void MainUIBackend::refreshCatalogs()                                      { m_packageCoordinator->refreshCatalogs(); }
 void MainUIBackend::requestCatalog()                                       { m_packageCoordinator->requestCatalog(); }
 void MainUIBackend::addRepository(const QString& url)                      { m_packageCoordinator->addRepository(url); }
 void MainUIBackend::removeRepository(const QString& url)                   { m_packageCoordinator->removeRepository(url); }
 void MainUIBackend::setRepositoryEnabled(const QString& url, bool enabled) { m_packageCoordinator->setRepositoryEnabled(url, enabled); }
-void MainUIBackend::refreshDownloadSource()                                { m_packageCoordinator->refreshDownloadSource(); }
-void MainUIBackend::setDownloadSource(const QString& source)               { m_packageCoordinator->setDownloadSource(source); }
 void MainUIBackend::chooseOnboardingSource(const QString& source)          { m_packageCoordinator->chooseOnboardingSource(source); }
 void MainUIBackend::completeOnboarding()                                    { m_packageCoordinator->completeOnboarding(); }
 void MainUIBackend::retryStorage()                                         { m_packageCoordinator->retryStorage(); }
 
 // --- CoreModuleManager delegations ----------------------------------------
 
-void MainUIBackend::refreshCoreModules()
-{
-    beginModulesLoading();
-    m_coreModuleManager->refresh();
-    QTimer::singleShot(0, this, [this]() { endModulesLoading(); });
-}
 QString MainUIBackend::getCoreModuleMethods(const QString& n)       { return m_coreModuleManager->getMethods(n); }
 QString MainUIBackend::getCoreModuleEvents(const QString& n)        { return m_coreModuleManager->getEvents(n); }
 QString MainUIBackend::callCoreModuleMethod(const QString& n,
@@ -1320,7 +1279,6 @@ QString MainUIBackend::callCoreModuleMethod(const QString& n,
 QString      MainUIBackend::buildVersion() const    { return LogosBasecampBuildInfo::version(); }
 bool         MainUIBackend::isPortableBuild() const { return LogosBasecampBuildInfo::isPortableBuild(); }
 bool         MainUIBackend::packageCatalog() const { return m_hostProfile.packageCatalog; }
-bool         MainUIBackend::repositoryManagement() const { return m_hostProfile.repositoryManagement; }
 bool         MainUIBackend::devHost() const { return m_hostProfile.devHost; }
 
 QVariantList MainUIBackend::availableSections() const
@@ -1344,19 +1302,6 @@ QVariantMap MainUIBackend::sectionApps() const
 bool         MainUIBackend::isMockBackend() const
 {
     return qEnvironmentVariableIsSet("LOGOS_MOCK_FIXTURE");
-}
-QVariantList MainUIBackend::buildCommits() const    { return LogosBasecampBuildInfo::commits(); }
-
-QString MainUIBackend::userDirectory() const
-{
-    return QDir::toNativeSeparators(LogosBasecampPaths::baseDirectory());
-}
-
-bool MainUIBackend::openUserDirectory() const
-{
-    return LogosBasecamp::revealInFileManager(LogosBasecampPaths::baseDirectory(),
-                                              LogosBasecamp::currentFileManagerPlatform(),
-                                              LogosBasecamp::systemFileManagerLauncher());
 }
 
 

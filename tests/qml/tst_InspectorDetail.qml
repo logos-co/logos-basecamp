@@ -33,7 +33,10 @@ TestCase {
     ListModel { id: modules }
     ListModel { id: modulesAgain }
 
-    Component { id: moduleInspectorComp; ModuleInspectorView { sourceModel: modules } }
+    Component {
+        id: moduleInspectorComp
+        ModuleInspectorView { sourceModel: modules; protectedModules: ["package_manager"] }
+    }
     Component { id: appsInspectorComp; AppsInspectorView { sourceModel: modules } }
 
     SignalSpy { id: loadSpy; signalName: "loadRequested" }

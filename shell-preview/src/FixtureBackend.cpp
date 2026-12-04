@@ -3,35 +3,74 @@
 #include <QDebug>
 #include <QJsonArray>
 
+FixtureSettings::FixtureSettings(const QJsonObject& fixture, QObject* parent)
+    : QObject(parent)
+    , m_fixture(fixture)
+    , m_apps(moduleInstanceRoleNames(), this)
+    , m_modules(moduleInstanceRoleNames(), this)
+{
+    m_apps.setRows(m_fixture.value("uiModules").toArray().toVariantList());
+    m_modules.setRows(m_fixture.value("coreModules").toArray().toVariantList());
+}
+
+QString FixtureSettings::buildVersion() const { return m_fixture.value("buildVersion").toString(); }
+bool FixtureSettings::portableBuild() const { return m_fixture.value("isPortableBuild").toBool(); }
+QVariantList FixtureSettings::buildCommits() const { return m_fixture.value("buildCommits").toArray().toVariantList(); }
+QString FixtureSettings::userDirectory() const { return m_fixture.value("userDirectory").toString(); }
+QAbstractItemModel* FixtureSettings::apps() const { return const_cast<FixtureListModel*>(&m_apps); }
+QAbstractItemModel* FixtureSettings::modules() const { return const_cast<FixtureListModel*>(&m_modules); }
+bool FixtureSettings::loading() const { return m_fixture.value("modulesLoading").toBool(); }
+QString FixtureSettings::downloadSource() const { return m_fixture.value("downloadSource").toString(QStringLiteral("any")); }
+
+QStringList FixtureSettings::protectedModules() const
+{
+    return {QStringLiteral("package_manager"), QStringLiteral("package_downloader"),
+            QStringLiteral("capability_module"), QStringLiteral("intents_module")};
+}
+
+bool FixtureSettings::openUserDirectory()
+{
+    qInfo() << "FixtureSettings: openUserDirectory — fixture build, no effect";
+    return false;
+}
+
+// Actions: logged, not taken.
+bool FixtureSettings::loadApp(const QString& name) { return noEffect("loadApp", name); }
+bool FixtureSettings::unloadApp(const QString& name) { return noEffect("unloadApp", name); }
+bool FixtureSettings::refreshApps() { return noEffect("refreshApps"); }
+bool FixtureSettings::loadModule(const QString& name) { return noEffect("loadModule", name); }
+bool FixtureSettings::unloadModule(const QString& name) { return noEffect("unloadModule", name); }
+bool FixtureSettings::refreshModules() { return noEffect("refreshModules"); }
+bool FixtureSettings::refreshDownloadSource() { return noEffect("refreshDownloadSource"); }
+bool FixtureSettings::setDownloadSource(const QString& source) { return noEffect("setDownloadSource", source); }
+
+bool FixtureSettings::noEffect(const char* action, const QString& argument)
+{
+    qInfo() << "FixtureSettings:" << action << argument << "— fixture build, no effect";
+    return false;
+}
+
 FixtureBackend::FixtureBackend(const QJsonObject& fixture, QObject* parent)
     : QObject(parent)
     , m_fixture(fixture)
-    , m_uiModules(moduleInstanceRoleNames(), this)
-    , m_coreModules(moduleInstanceRoleNames(), this)
     , m_apps(appsRoleNames(), this)
+    , m_settings(fixture, this)
 {
-    m_uiModules.setRows(m_fixture.value("uiModules").toArray().toVariantList());
-    m_coreModules.setRows(m_fixture.value("coreModules").toArray().toVariantList());
     m_apps.setRows(m_fixture.value("apps").toArray().toVariantList());
 }
 
 int FixtureBackend::currentActiveSectionIndex() const { return m_sectionIndex; }
-QAbstractItemModel* FixtureBackend::uiModulesModel() const { return const_cast<FixtureListModel*>(&m_uiModules); }
-QAbstractItemModel* FixtureBackend::coreModulesModel() const { return const_cast<FixtureListModel*>(&m_coreModules); }
 QAbstractItemModel* FixtureBackend::appsModel() const { return const_cast<FixtureListModel*>(&m_apps); }
+QObject* FixtureBackend::settings() const { return const_cast<FixtureSettings*>(&m_settings); }
 QVariantList FixtureBackend::launcherApps() const { return m_fixture.value("launcherApps").toArray().toVariantList(); }
 QString FixtureBackend::currentVisibleApp() const { return m_currentVisibleApp; }
 QStringList FixtureBackend::loadingModules() const { QStringList o; for (const auto& v : m_fixture.value("loadingModules").toArray()) o << v.toString(); return o; }
 QString FixtureBackend::buildVersion() const { return m_fixture.value("buildVersion").toString(); }
 bool FixtureBackend::isPortableBuild() const { return m_fixture.value("isPortableBuild").toBool(); }
 bool FixtureBackend::isMockBackend() const { return m_fixture.value("isMockBackend").toBool(); }
-QVariantList FixtureBackend::buildCommits() const { return m_fixture.value("buildCommits").toArray().toVariantList(); }
-QString FixtureBackend::userDirectory() const { return m_fixture.value("userDirectory").toString(); }
 QVariantList FixtureBackend::repositories() const { return m_fixture.value("repositories").toArray().toVariantList(); }
 bool FixtureBackend::repositoriesLoading() const { return m_fixture.value("repositoriesLoading").toBool(); }
-QString FixtureBackend::downloadSource() const { return m_fixture.value("downloadSource").toString(QStringLiteral("any")); }
 bool FixtureBackend::appsLoading() const { return m_fixture.value("appsLoading").toBool(); }
-bool FixtureBackend::modulesLoading() const { return m_fixture.value("modulesLoading").toBool(); }
 
 QString FixtureBackend::displayNameFor(const QString& moduleName) const
 {
@@ -91,11 +130,6 @@ void FixtureBackend::openApp(const QString& name, const QString& repositoryUrl, 
     qInfo() << "FixtureBackend: openApp — fixture build, no effect";
 }
 
-void FixtureBackend::refreshCoreModules()
-{
-    qInfo() << "FixtureBackend: refreshCoreModules — fixture build, no effect";
-}
-
 QString FixtureBackend::getCoreModuleMethods(const QString& moduleName)
 {
     Q_UNUSED(moduleName);
@@ -115,11 +149,6 @@ QString FixtureBackend::callCoreModuleMethod(const QString& moduleName, const QS
     Q_UNUSED(moduleName); Q_UNUSED(methodName); Q_UNUSED(parametersJson); Q_UNUSED(argsJson);
     qInfo() << "FixtureBackend: callCoreModuleMethod — fixture build, no effect";
     return {};
-}
-
-void FixtureBackend::refreshUiModules()
-{
-    qInfo() << "FixtureBackend: refreshUiModules — fixture build, no effect";
 }
 
 void FixtureBackend::refreshRepositories()
@@ -153,17 +182,6 @@ void FixtureBackend::setRepositoryEnabled(const QString& url, bool enabled)
     qInfo() << "FixtureBackend: setRepositoryEnabled — fixture build, no effect";
 }
 
-void FixtureBackend::refreshDownloadSource()
-{
-    qInfo() << "FixtureBackend: refreshDownloadSource — fixture build, no effect";
-}
-
-void FixtureBackend::setDownloadSource(const QString& source)
-{
-    Q_UNUSED(source);
-    qInfo() << "FixtureBackend: setDownloadSource — fixture build, no effect";
-}
-
 void FixtureBackend::setCurrentVisibleApp(const QString& name)
 {
     if (m_currentVisibleApp == name) return;
@@ -178,38 +196,9 @@ void FixtureBackend::setCurrentActiveSectionIndex(int index)
     emit currentActiveSectionIndexChanged();
 }
 
-void FixtureBackend::loadUiModule(const QString& moduleName)
-{
-    Q_UNUSED(moduleName);
-    qInfo() << "FixtureBackend: loadUiModule — fixture build, no effect";
-}
-
-void FixtureBackend::unloadUiModule(const QString& moduleName)
-{
-    Q_UNUSED(moduleName);
-    qInfo() << "FixtureBackend: unloadUiModule — fixture build, no effect";
-}
-
-void FixtureBackend::loadCoreModule(const QString& moduleName)
-{
-    Q_UNUSED(moduleName);
-    qInfo() << "FixtureBackend: loadCoreModule — fixture build, no effect";
-}
-
-void FixtureBackend::unloadCoreModule(const QString& moduleName)
-{
-    Q_UNUSED(moduleName);
-    qInfo() << "FixtureBackend: unloadCoreModule — fixture build, no effect";
-}
-
 void FixtureBackend::onAppLauncherClicked(const QString& appName)
 {
     Q_UNUSED(appName);
     qInfo() << "FixtureBackend: onAppLauncherClicked — fixture build, no effect";
 }
 
-bool FixtureBackend::openUserDirectory() const
-{
-    qInfo() << "FixtureBackend: openUserDirectory — fixture build, no effect";
-    return false;
-}

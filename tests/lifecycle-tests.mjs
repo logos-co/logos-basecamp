@@ -487,10 +487,10 @@ results.push(await runTest("install: cancelling the install gate leaves nothing 
   async ({ app, userDir, note }) => {
     await openPackageManager(app);
     const greeting = await app.requireObject("welcomePage.greeting");
-    const rowCount = () => app.evalOn(greeting, "backend.uiModulesModel.rowCount()");
+    const rowCount = () => app.evalOn(greeting, "backend.settings.apps.rowCount()");
     const rowsBefore = await rowCount();
     if (typeof rowsBefore !== "number") {
-      throw new Error(`uiModulesModel.rowCount() read as ${JSON.stringify(rowsBefore)}`);
+      throw new Error(`settings.apps.rowCount() read as ${JSON.stringify(rowsBefore)}`);
     }
     const pluginDir = join(userDir, "plugins", "test_qml_only");
     const gate = await app.requireObject(INSTALL_GATE);
@@ -520,7 +520,7 @@ results.push(await runTest("install: cancelling the install gate leaves nothing 
 
     await expectAbsent(app, "sidebar.app.test_qml_only", 10000);
     if (existsSync(pluginDir)) throw new Error(`${pluginDir} exists after cancel`);
-    assertEq(await rowCount(), rowsBefore, "uiModulesModel.rowCount() after cancel");
+    assertEq(await rowCount(), rowsBefore, "settings.apps.rowCount() after cancel");
 
     // A second request opens a NEW gate: the first cancel released the
     // pending slot, or this one would be refused as "confirmation in flight".
@@ -535,7 +535,7 @@ results.push(await runTest("install: cancelling the install gate leaves nothing 
     await waitGateHidden(app, 5000);
     await expectAbsent(app, "sidebar.app.test_qml_only", 3000);
     if (existsSync(pluginDir)) throw new Error(`${pluginDir} exists after the second cancel`);
-    assertEq(await rowCount(), rowsBefore, "uiModulesModel.rowCount() after the second cancel");
+    assertEq(await rowCount(), rowsBefore, "settings.apps.rowCount() after the second cancel");
   }));
 
 // L2. Two local installs asked for back-to-back. Only one dialog may own the
@@ -1671,7 +1671,7 @@ try {
 results.push(await runTest("install and uninstall: App Manager asks, Basecamp's gate approves, App Manager does it",
   async ({ app, userDir, note }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -1792,7 +1792,7 @@ results.push(await runTest("reinstall: a dependency that drifted is all App Mana
     const { repo, republished } = drift;
     const fetched = () => repo.requests.filter((path) => path.endsWith(".lgx"));
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -1858,7 +1858,7 @@ results.push(await runTest("pick: the version picked in App Manager for what an 
     const { repo } = pinned;
     const fetched = () => repo.requests.filter((p) => p.endsWith(".lgx"));
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -1943,7 +1943,7 @@ try {
 results.push(await runTest("own request: Basecamp's Install shows the app in App Manager, which asks the gate",
   async ({ app, userDir }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(own.repo.url)})`);
     // App Manager has the app in its catalogue before it is asked.
     await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)");
@@ -1993,7 +1993,7 @@ results.push(await runTest("pick an optional: the version picked in App Manager 
     const { repo } = optional;
     const fetched = () => repo.requests.filter((p) => p.endsWith(".lgx"));
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -2053,7 +2053,7 @@ results.push(await runTest("fresh plan: a removal let through after an install i
   async ({ app }) => {
     const { repo } = fresh;
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -2140,7 +2140,7 @@ results.push(await runTest("swap: an install that replaces an open package unloa
       }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
       await app.send("callMethod", { objectId: button.id, method: "clicked" });
     };
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -2223,7 +2223,7 @@ results.push(await runTest("two repositories: an app picked from the second inst
     const { first, second } = twoRepos;
     const fetched = (repo) => repo.requests.filter((p) => p.endsWith(".lgx"));
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(first.url)})`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(second.url)})`);
     const urls = JSON.stringify([first.url, second.url]);
@@ -2265,7 +2265,7 @@ if (twoRepos.first) {
 // `keep`.
 async function endedChangeLetsTheNextThrough(app, userDir, { repo, keep, then, afterApproval = async () => {} }) {
   const greeting = await app.requireObject("welcomePage.greeting");
-  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
   await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
   const gate = await app.requireObject(INSTALL_GATE);
@@ -2371,7 +2371,7 @@ try {
 results.push(await runTest("package row: Package Manager shows a package from the Welcome page",
   async ({ app }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(packageRow.repo.url)})`);
 
     // What the row does for a package that isn't installed.
@@ -2388,7 +2388,7 @@ results.push(await runTest("package row: Package Manager shows a package from th
 results.push(await runTest("install offer: Package Manager shows a package an offer names",
   async ({ app }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(packageRow.repo.url)})`);
     // Something else in its search first, so the offer is what fills it.
     await openPackageManager(app);
@@ -2416,7 +2416,7 @@ async function secondWhileTheFirstDownloads(app, repo, { held, first = "first_ap
 // `first`'s install approved and on its way, its `held` file not served yet.
 async function firstOnItsWay(app, repo, { held, first = "first_app" }) {
   const greeting = await app.requireObject("welcomePage.greeting");
-  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
   await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
   const gate = await app.requireObject(INSTALL_GATE);
@@ -2584,7 +2584,7 @@ try {
 results.push(await runTest("two publishers: trusting one, the gate still asks about the other",
   async ({ app, userDir, note }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(twoPublishers.repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
     const fetched = (name) =>
@@ -2737,7 +2737,7 @@ results.push(await runTest("Package Manager queued: a second Install is asked ab
     const { repo } = pmQueued;
     const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await openPackageManager(app);
     const gate = await app.requireObject(INSTALL_GATE);
@@ -2779,7 +2779,7 @@ results.push(await runTest("across apps: Package Manager's Install waits for App
     const { repo } = acrossApps;
     const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
     const gate = await app.requireObject(INSTALL_GATE);
@@ -2873,7 +2873,7 @@ results.push(await runTest("done while open: an approval made after the change b
   async ({ app, log }) => {
     const { repo } = doneWhileOpen;
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
     const gate = await app.requireObject(INSTALL_GATE);
@@ -2963,7 +2963,7 @@ results.push(await runTest("refresh: Settings' Refresh fetches the indexes again
     const { repo, newer } = refreshed;
     const indexReads = () => repo.requests.filter((path) => path === "/index.json").length;
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
 
@@ -3158,7 +3158,7 @@ async function selectInPackageManager(app, name) {
 
 async function openMatrixAppManager(app, repo, name) {
   const greeting = await app.requireObject("welcomePage.greeting");
-  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
   await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
   const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
@@ -3172,7 +3172,7 @@ async function openMatrixAppManager(app, repo, name) {
 
 async function openMatrixPackageManager(app, repo) {
   const greeting = await app.requireObject("welcomePage.greeting");
-  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
   await openPackageManager(app);
   await new Promise((r) => setTimeout(r, 1500));
@@ -3429,7 +3429,7 @@ results.push(await runTest("matrix: App Manager installs the release that can be
 results.push(await runTest("matrix: the Welcome page's search says an upgrade a dependency can't meet can't be made",
   async ({ app, note }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(blocked.repo.url)})`);
     await app.evalOn(await app.requireObject("welcomePage.search"), `(text = "Matrix", "set")`);
     const found = await app.requireObject("welcomePage.results.apps", 30000);
@@ -3532,7 +3532,7 @@ function mapped(path) {
 async function coreModuleRunning(app, name) {
   const greeting = await app.requireObject("welcomePage.greeting");
   return app.evalOn(greeting, `(() => {
-    const m = backend.coreModulesModel;
+    const m = backend.settings.modules;
     for (let i = 0; i < m.rowCount(); i += 1)
       if (m.data(m.index(i, 0), Qt.UserRole + 1) === ${JSON.stringify(name)})
         return m.data(m.index(i, 0), Qt.UserRole + 9) === true;
@@ -3588,7 +3588,7 @@ results.push(await runTest("restore: a module running before its update runs aga
   async ({ app, userDir, log, note }) => {
     await openRestorePackageManager(app);
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, '(backend.loadCoreModule("storage_module"), "sent")');
+    await app.evalOn(greeting, '(backend.settings.loadModule("storage_module"), "sent")');
     await app.waitFor(async () => {
       assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running");
       assertEq(await storageState(app), "running", "Storage");
@@ -3617,7 +3617,7 @@ results.push(await runTest("restore: a module not running before its update stay
     await openRestorePackageManager(app);
     if (await coreModuleRunning(app, "storage_module")) {
       const greeting = await app.requireObject("welcomePage.greeting");
-      await app.evalOn(greeting, '(backend.unloadCoreModule("storage_module"), "sent")');
+      await app.evalOn(greeting, '(backend.settings.unloadModule("storage_module"), "sent")');
       await app.evalOn(greeting, '(backend.confirmUnloadCascade("storage_module"), "sent")');
       await app.waitFor(async () => {
         assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
