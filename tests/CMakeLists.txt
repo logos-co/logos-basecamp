@@ -31,6 +31,23 @@ endif()
 # names by Unicode's lookalike skeletons.
 find_package(ICU QUIET COMPONENTS uc i18n)
 
+# basecamp-installer-common's trust judge (Trust.h), as the
+# `basecamp_installer_trust` libdep: Basecamp's install trust builds on it.
+# Its package list (PackageModel.h), as the `basecamp_installer_model` libdep:
+# AppsModel reads from it whether an app can be planned.
+if(DEFINED BASECAMP_INSTALLER_COMMON_DIR)
+    include("${BASECAMP_INSTALLER_COMMON_DIR}/cmake/BasecampInstallerCommon.cmake")
+    add_library(basecamp_installer_model STATIC ${BASECAMP_INSTALLER_COMMON_MODEL_SOURCES})
+    target_include_directories(basecamp_installer_model PUBLIC
+        ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS} ${LOGOS_PACKAGE_HEADERS_INCLUDE})
+    target_link_libraries(basecamp_installer_model PUBLIC Qt6::Core)
+    if(TARGET ICU::uc AND TARGET ICU::i18n)
+        add_library(basecamp_installer_trust STATIC ${BASECAMP_INSTALLER_COMMON_TRUST_SOURCES})
+        target_include_directories(basecamp_installer_trust PUBLIC ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS})
+        target_link_libraries(basecamp_installer_trust PUBLIC Qt6::Core ICU::i18n ICU::uc)
+    endif()
+endif()
+
 # liblgx, as the `lgx` libdep: the integrity check's tests build and verify
 # real packages with it. Optional, like every libdep.
 if(DEFINED LGX_ROOT)
@@ -40,6 +57,19 @@ if(DEFINED LGX_ROOT)
         set_target_properties(lgx PROPERTIES
             IMPORTED_LOCATION "${LGX_TEST_LIBRARY}"
             INTERFACE_INCLUDE_DIRECTORIES "${LGX_ROOT}/include")
+    endif()
+endif()
+
+# libpackage_manager_lib, as the `package_manager_lib` libdep: the scan liblogos
+# runs to pick which copy of a module it loads.
+if(DEFINED LOGOS_PACKAGE_MANAGER_ROOT)
+    find_library(PACKAGE_MANAGER_TEST_LIBRARY NAMES package_manager_lib
+                 PATHS "${LOGOS_PACKAGE_MANAGER_ROOT}/lib" NO_DEFAULT_PATH)
+    if(PACKAGE_MANAGER_TEST_LIBRARY)
+        add_library(package_manager_lib SHARED IMPORTED)
+        set_target_properties(package_manager_lib PROPERTIES
+            IMPORTED_LOCATION "${PACKAGE_MANAGER_TEST_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${LOGOS_PACKAGE_MANAGER_ROOT}/include")
     endif()
 endif()
 
@@ -113,7 +143,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
     # AUTOMOC pairs a header with a .cpp of the same basename in the SAME
     # directory, and InstallEnums.cpp (src/) and its header (app/interfaces/)
     # are in different ones -- so the header rides along on every target to get
-    # InstallStage/InstallStatus' staticMetaObject. Elsewhere: a spare moc TU.
+    # InstallStatus' staticMetaObject. Elsewhere: a spare moc TU.
     add_executable(${test_name} ${test_src} ${_extra_srcs}
         ${BASECAMP_SRC}/interfaces/InstallEnums.h)
     target_include_directories(${test_name} PRIVATE
@@ -132,5 +162,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
         Qt6::Test
         ${_extra_libs}
     )
+    # For a test that reads the app's own sources.
+    target_compile_definitions(${test_name} PRIVATE BASECAMP_SRC_DIR="${BASECAMP_SRC}")
     add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()

@@ -3,30 +3,10 @@
 # producing a Basecamp that serves fixture data and contains no Logos runtime.
 # Exposed only via the .#app-mock output — never from a release target.
 # See mock/README.md.
-{ pkgs, common, src, logosModule, logosLiblogos, logosSdk, logosSdkBuild ? logosSdk, logosProtocolPkg, logosQtHost, logosQtSdk, logosDesignSystem, logosViewModuleRuntime, logosPackageManagerModule, logosPackageDownloaderModule, logosPackageHeaders, buildInfo, logosQtMcp ? null, mainUIPlugin, installedModules ? [], portable ? false, enableInspector ? true , useMockBackend ? false }:
+{ pkgs, common, src, basecampInstallerCommon, logosModule, logosLiblogos, logosSdk, logosSdkBuild ? logosSdk, logosProtocolPkg, logosQtHost, logosQtSdk, logosDesignSystem, logosViewModuleRuntime, logosPackageManagerModule, logosPackageDownloaderModule, logosPackageHeaders, buildInfo, logosQtMcp ? null, mainUIPlugin, installedModules ? [], portable ? false, enableInspector ? true , useMockBackend ? false }:
 
 let
-  # webkitgtk became ABI-versioned; pick the newest available while staying
-  # compatible with older nixpkgs where the unversioned attribute still exists.
-  webkitgtk = pkgs.webkitgtk_4_1 or pkgs.webkitgtk_4_0 or pkgs.webkitgtk;
-
   buildInfoHeader = import ./build-info.nix { inherit pkgs buildInfo; };
-  # qtwebview is dead weight that becomes a hard blocker under cross.
-  #
-  # It propagates qtwebengine -- a full Chromium -- and that does not
-  # cross-evaluate to mingw: the failure surfaces as "Refusing to evaluate
-  # package 'cups-2.4.19'", three levels away from the actual cause.
-  #
-  # Nothing uses it: no C++ include of QtWebView/QWebView, no `import QtWebView`
-  # in any QML, and app/CMakeLists.txt's `find_package(Qt6 COMPONENTS ...)` list
-  # omits WebView entirely. The only surviving mention is a stale line in
-  # docs/project.md.
-  #
-  # Guarded rather than deleted so this stays a Windows-only change. Dropping it
-  # on Unix as well would shrink every bundle and is worth doing separately.
-  qtWebview = pkgs.lib.optional (!pkgs.stdenv.hostPlatform.isWindows) pkgs.qt6.qtwebview;
-  qtWebviewQml = pkgs.lib.optional (!pkgs.stdenv.hostPlatform.isWindows)
-    "${pkgs.qt6.qtwebview}/lib/qt-6/qml";
 
   # DLLs Windows itself provides. An import of one of these is satisfied out of
   # %SystemRoot%, never by us; everything NOT on this list has to ship with the
@@ -83,8 +63,9 @@ pkgs.stdenv.mkDerivation rec {
   version = common.version;
 
   inherit src;
-  # Platform-specific build inputs for system webviews
-  buildInputs = common.buildInputs ++ qtWebview ++ [
+  # No qtwebview / qtwebengine / webkitgtk: apps may not embed a web engine
+  # (QmlSandbox's Qt module allowlist), and nothing else here uses one.
+  buildInputs = common.buildInputs ++ [
     pkgs.qt6.qtdeclarative
     # Qt host split: the app links logos-qt-host::logos_qt_host, which carries
     # the logos-protocol link interface (OpenSSL, Boost::system, nlohmann_json).
@@ -100,8 +81,8 @@ pkgs.stdenv.mkDerivation rec {
     pkgs.yaml-cpp
   ] ++ (
     if pkgs.stdenv.isLinux then
-      # Linux: WebKitGTK as backend + Wayland platform plugin
-      [ webkitgtk pkgs.qt6.qtwayland ]
+      # Linux: Wayland platform plugin
+      [ pkgs.qt6.qtwayland ]
     else
       []
   );
@@ -165,15 +146,12 @@ pkgs.stdenv.mkDerivation rec {
     "${pkgs.qt6.qtbase}/lib/qt-6/plugins"
     "${pkgs.qt6.qtsvg}/lib/qt-6/plugins"
   ]
-  ++ pkgs.lib.optional (!pkgs.stdenv.hostPlatform.isWindows)
-    "${pkgs.qt6.qtwebview}/lib/qt-6/plugins"
   ++ pkgs.lib.optionals pkgs.stdenv.isLinux [
     "${pkgs.qt6.qtwayland}/lib/qt-6/plugins"
   ]);
   qmlImportPath = pkgs.lib.concatStringsSep ":" ([
     "${placeholder "out"}/lib"
     "${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
-  ] ++ qtWebviewQml ++ [
     "${pkgs.qt6.qtsvg}/lib/qt-6/qml"
   ]);
 
@@ -258,7 +236,7 @@ pkgs.stdenv.mkDerivation rec {
   # (they're used by portable-bundled plugins whose nix-store refs are stripped).
   passthru = {
     extraDirs = [ "modules" "plugins" ];
-    extraClosurePaths = qtWebview ++ [ pkgs.qt6.qtsvg ]
+    extraClosurePaths = [ pkgs.qt6.qtsvg ]
       ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.qt6.qtwayland ]
       # Windows ONLY, and NOT because Windows needs extra Qt features -- it
       # needs the same ones, DECLARED differently.
@@ -319,11 +297,10 @@ pkgs.stdenv.mkDerivation rec {
 
     # Set up Qt environment variables
     export QT_PLUGIN_PATH="${qtPluginPath}"
-    export QML2_IMPORT_PATH="${pkgs.lib.concatStringsSep ":" ([
+    export QML2_IMPORT_PATH="${pkgs.lib.concatStringsSep ":" [
       "${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
-    ] ++ qtWebviewQml ++ [
       "${pkgs.qt6.qtsvg}/lib/qt-6/qml"
-    ])}"
+    ]}"
 
     # Remove any remaining references to /build/ in binaries and set proper RPATH
     find $out -type f -executable -exec sh -c '
@@ -647,6 +624,7 @@ pkgs.stdenv.mkDerivation rec {
       -DLOGOS_QT_SDK_ROOT=${logosQtSdk} \
       -DLOGOS_PROTOCOL_ROOT=${logosProtocolPkg} \
       -DLOGOS_VIEW_MODULE_RUNTIME_ROOT=${logosViewModuleRuntime} \
+      -DBASECAMP_INSTALLER_COMMON_DIR=${basecampInstallerCommon} \
       -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
       -DLOGOS_DISTRIBUTED_BUILD=${if portable then "ON" else "OFF"} \
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \

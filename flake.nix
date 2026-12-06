@@ -33,20 +33,45 @@
     # newer copy can never win on macOS, and package_manager crashes.
     logos-liblogos.inputs.logos-package-manager.follows = "logos-package-manager";
     logos-package-manager-module.url = "github:logos-co/logos-package-manager-module";
+    # The core picks which copy of a module runs, package_manager lists what is
+    # installed: one scan for both, or the list names a copy that does not run.
+    logos-package-manager-module.inputs.logos-package-manager.follows = "logos-package-manager";
     logos-package-downloader-module.url = "github:logos-co/logos-package-downloader-module";
-    logos-storage-module.url = "github:logos-co/logos-storage-module/v3.0.2";
+    logos-storage-module.url = "github:logos-co/logos-storage-module/v3.1.0";
     logos-package-downloader-module.inputs.storage_module.follows = "logos-storage-module";
     logos-capability-module.url = "github:logos-co/logos-capability-module";
+    logos-intents-module.url = "github:logos-co/logos-intents-module";
     logos-modules-state-module.url = "github:logos-co/logos-modules-state-module";
     logos-package.url = "github:logos-co/logos-package";
     logos-package-manager-ui.url = "github:logos-co/logos-package-manager-ui";
     # The UI otherwise brings its own package_manager and package_downloader,
     # so the closure carries two of each and the UI that drives installs sits
     # on the older one — the one with no VersionMismatch, and without the
-    # signer-binding fix.
+    # signer-binding fix. Its shared library is the shell's revision too.
     logos-package-manager-ui.inputs.package_manager.follows = "logos-package-manager-module";
     logos-package-manager-ui.inputs.package_downloader.follows = "logos-package-downloader-module";
+    logos-package-manager-ui.inputs.logos-intents-module.follows = "logos-intents-module";
+    logos-package-manager-ui.inputs.logos-package.follows = "logos-package";
+    logos-package-manager-ui.inputs.basecamp-installer-common.follows = "basecamp-installer-common";
+    # App Manager, the Applications section, built in as the Package Manager
+    # is, on the same modules and the same revision of their shared library.
+    logos-app-manager-ui = {
+      url = "github:logos-co/logos-app-manager-ui";
+      inputs.package_manager.follows = "logos-package-manager-module";
+      inputs.package_downloader.follows = "logos-package-downloader-module";
+      inputs.logos-intents-module.follows = "logos-intents-module";
+      inputs.logos-package.follows = "logos-package";
+      inputs.basecamp-installer-common.follows = "basecamp-installer-common";
+    };
     logos-design-system.url = "github:logos-co/logos-design-system";
+    # The words and rules the two installer apps share. src/Basecamp/Installer
+    # holds a copy of its JavaScript; the shared-installer-words check keeps it
+    # this revision.
+    basecamp-installer-common = {
+      url = "github:logos-co/basecamp-installer-common";
+      inputs.logos-nix.follows = "logos-nix";
+      inputs.logos-package.follows = "logos-package";
+    };
     logos-view-module-runtime.url = "github:logos-co/logos-view-module-runtime";
     # ui-host links the same qt-host and protocol the app does.
     logos-view-module-runtime.inputs.logos-protocol.follows = "logos-protocol";
@@ -65,10 +90,10 @@
 
   nixConfig = {
     extra-substituters = [ "https://cache.nix.logos.co/public" ];
-    extra-trusted-public-keys = [ "public:l4HrXgL4nw246+LBh2SOJyhz64BoGegOYLheT/iIAPU=" ];
+    extra-trusted-public-keys = [ "public:zaDAOkd+E3cQyFm9J7qejQYd9HoLJc1SJvnk68hNWeI=" ];
   };
 
-  outputs = { self, nixpkgs, logos-nix, logos-cpp-sdk, logos-protocol, logos-plugin-qt, logos-qt-sdk, logos-module, logos-module-loader-qt, logos-liblogos, logos-package-manager, logos-package-manager-module, logos-package-downloader-module, logos-storage-module, logos-capability-module, logos-modules-state-module, logos-package, logos-package-manager-ui, logos-design-system, logos-view-module-runtime, logos-qt-mcp, nix-bundle-logos-module-install, nix-bundle-dir, nix-bundle-appimage, nix-bundle-macos-app }:
+  outputs = { self, nixpkgs, logos-nix, logos-cpp-sdk, logos-protocol, logos-plugin-qt, logos-qt-sdk, logos-module, logos-module-loader-qt, logos-liblogos, logos-package-manager, logos-package-manager-module, logos-package-downloader-module, logos-storage-module, logos-capability-module, logos-intents-module, logos-modules-state-module, logos-package, logos-package-manager-ui, logos-app-manager-ui, logos-design-system, basecamp-installer-common, logos-view-module-runtime, logos-qt-mcp, nix-bundle-logos-module-install, nix-bundle-dir, nix-bundle-appimage, nix-bundle-macos-app }:
     let
       systems = [ "aarch64-darwin" "x86_64-darwin" "aarch64-linux" "x86_64-linux" ];
       # Build info (version + commit hashes) baked into the app binary so
@@ -99,7 +124,9 @@
           { name = "logos-modules-state-module"; commit = revOf logos-modules-state-module; }
           { name = "logos-package"; commit = revOf logos-package; }
           { name = "logos-package-manager-ui"; commit = revOf logos-package-manager-ui; }
+          { name = "logos-app-manager-ui"; commit = revOf logos-app-manager-ui; }
           { name = "logos-design-system"; commit = revOf logos-design-system; }
+          { name = "basecamp-installer-common"; commit = revOf basecamp-installer-common; }
           { name = "logos-view-module-runtime"; commit = revOf logos-view-module-runtime; }
           { name = "logos-qt-mcp"; commit = revOf logos-qt-mcp; }
           { name = "nix-bundle-logos-module-install"; commit = revOf nix-bundle-logos-module-install; }
@@ -149,6 +176,7 @@
         logosLiblogosPortable = logos-liblogos.packages.${system}.portable;
         logosPackageManagerModuleLibPortable = logos-package-manager-module.packages.${system}.lib-portable;
         logosCapabilityModule = logos-capability-module.packages.${system}.default;
+        logosIntentsModule = logos-intents-module.packages.${system}.default;
         logosModulesStateModule = logos-modules-state-module.packages.${system}.default;
         logosPackageLib = logos-package.packages.${system}.lib;
         # Headers-only output (include/ with logos/semver.hpp + semver/, no
@@ -157,7 +185,10 @@
         # the app entirely.
         logosPackageHeaders = logos-package.packages.${system}.headers;
         logosPackageManagerUI = logos-package-manager-ui.packages.${system}.default;
+        logosAppManagerUI = logos-app-manager-ui.packages.${system}.default;
         logosDesignSystem = logos-design-system.packages.${system}.default;
+        # Its source: the shared JavaScript, and the trust judge the app compiles in.
+        basecampInstallerCommon = basecamp-installer-common.packages.${buildSystem}.default;
         logosViewModuleRuntime = logos-view-module-runtime.packages.${system}.default;
         # logos-qt-mcp is the QML inspector used by the UI test harness: source
         # plus a JS test framework, so Windows takes the build system's copy and
@@ -188,7 +219,7 @@
       });
     in
     {
-      packages = forAllSystems ({ pkgs, system, logosSdk, logosSdkBuild, logosProtocolPkg, logosQtHost, logosQtSdk, logosModule, logosLiblogos, logosLiblogosPortable, logosPackageManagerLibrary, logosPackageManagerModule, logosPackageManagerModuleLib, logosPackageManagerModuleLibPortable, logosPackageDownloaderModule, logosPackageDownloaderModuleLib, logosStorageModuleLib, logosPackageLib, logosPackageHeaders, logosPackageManagerUI, logosCapabilityModule, logosModulesStateModule, logosDesignSystem, logosViewModuleRuntime, logosQtMcp, installDev, installPortable, dirBundler, buildPkgs, ... }:
+      packages = forAllSystems ({ pkgs, system, logosSdk, logosSdkBuild, logosProtocolPkg, logosQtHost, logosQtSdk, logosModule, logosLiblogos, logosLiblogosPortable, logosPackageManagerLibrary, logosPackageManagerModule, logosPackageManagerModuleLib, logosPackageManagerModuleLibPortable, logosPackageDownloaderModule, logosPackageDownloaderModuleLib, logosStorageModuleLib, logosPackageLib, logosPackageHeaders, logosPackageManagerUI, logosAppManagerUI, logosCapabilityModule, logosIntentsModule, logosModulesStateModule, logosDesignSystem, basecampInstallerCommon, logosViewModuleRuntime, logosQtMcp, installDev, installPortable, dirBundler, buildPkgs, ... }:
         let
           # Common configuration
           common = import ./nix/default.nix {
@@ -206,6 +237,7 @@
           };
 
           packageManagerUIPlugin = logosPackageManagerUI;
+          appManagerUIPlugin = logosAppManagerUI;
 
           # Pre-installed modules/plugins (bundle + lgpm install in one step).
           # Dev build: raw derivation (depends on /nix/store at runtime).
@@ -221,26 +253,32 @@
             logosPackageManagerModuleLib
             logosPackageDownloaderModuleLib
             logosCapabilityModule
+            # The intent broker for app backends and core modules; Basecamp is
+            # its presenter (app/intents/).
+            logosIntentsModule
             # The module lifecycle registry. liblogos feeds it load/unload/crash
             # as sequenced facts, which is what lets a consumer stop polling --
             # PackageCoordinator's settle-timer inference is what this replaces.
             # Optional by construction: absent, the feed never arms.
             logosModulesStateModule
             packageManagerUIPlugin
+            appManagerUIPlugin
             logosStorageModuleLib
           ];
           installedDistributed = map installPortable [
             logosPackageManagerModuleLibPortable
             logosPackageDownloaderModuleLib
             logosCapabilityModule
+            logosIntentsModule
             logosModulesStateModule
             packageManagerUIPlugin
+            appManagerUIPlugin
             logosStorageModuleLib
           ];
 
           # App package (development build)
           app = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosLiblogos logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosLiblogos logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit logosQtMcp mainUIPlugin;
             installedModules = installedDev;
           };
@@ -249,11 +287,12 @@
           # so a module developer without the binary cache does not build the
           # downloader, storage or the package-manager UI.
           appStandalone = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosLiblogos logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosLiblogos logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit logosQtMcp mainUIPlugin;
             installedModules = map installDev [
               logosPackageManagerModuleLib
               logosCapabilityModule
+              logosIntentsModule
               logosModulesStateModule
             ];
           };
@@ -271,7 +310,7 @@
             inherit pkgs common src mainUIPlugin;
           };
           appMock = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosLiblogos logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosLiblogos logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit mainUIPlugin;
             # The SAME plugins the real dev build stages. PMUI is real code
             # loaded from disk here — only the modules it talks to are faked —
@@ -284,7 +323,7 @@
           # App package (distributed build for DMG/AppImage)
           # Uses portable-compiled liblogos for portable variant selection
           appDistributed = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit mainUIPlugin;
             logosLiblogos = logosLiblogosPortable;
             installedModules = installedDistributed;
@@ -296,7 +335,7 @@
           # shipped bundles are (portable liblogos, portable module variants,
           # no /nix/store references after bundling).
           appMockPortable = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit mainUIPlugin;
             logosLiblogos = logosLiblogosPortable;
             installedModules = installedDistributed;
@@ -307,7 +346,7 @@
 
           # Distributed build with inspector enabled (for macOS integration tests)
           appDistributedWithInspector = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit logosQtMcp mainUIPlugin;
             logosLiblogos = logosLiblogosPortable;
             installedModules = installedDistributed;
@@ -319,12 +358,13 @@
           # loads, portable variants, inspector on (developers and UI tests
           # drive it). Bundled below as app-standalone-portable.
           appStandalonePortable = import ./nix/app.nix {
-            inherit pkgs common src logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit pkgs common src basecampInstallerCommon logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
             inherit logosQtMcp mainUIPlugin;
             logosLiblogos = logosLiblogosPortable;
             installedModules = map installPortable [
               logosPackageManagerModuleLibPortable
               logosCapabilityModule
+              logosIntentsModule
               logosModulesStateModule
             ];
             portable = true;
@@ -528,6 +568,7 @@
           # Individual outputs.
           main-ui-plugin = mainUIPlugin;
           package-manager-ui-plugin = packageManagerUIPlugin;
+          app-manager-ui-plugin = appManagerUIPlugin;
           app = app;
 
           # Dev host for one app: nix run .#app-standalone -- --module <path>
@@ -704,6 +745,10 @@
               # <app>_backend but ships a plugin that calls itself depsvc.
               cp -r ${depsvcInstalledDev}/modules/. $out/modules/
               chmod -R u+w $out/modules
+              # The intruder's dependency, so the access rule, not a missing
+              # module, is what refuses its package_downloader call.
+              cp -r ${installDev logosPackageDownloaderModuleLib}/modules/. $out/modules/
+              chmod -R u+w $out/modules
               so=$(find ${depsvcInstalledDev}/modules -name 'depsvc_plugin.*' | head -1)
               [ -n "$so" ] || { echo "no depsvc plugin"; exit 1; }
               ext="''${so##*.}"
@@ -733,6 +778,44 @@
             name = "standalone-module-backend-test";
             installPkg = self.packages.${system}.standalone-module-backend-fixture;
             testFiles = [ ./tests/standalone-module-backend-tests.mjs ];
+          };
+          # intents_module end to end. The requester is opened (--module); the
+          # providers, a core module and an app, are only available
+          # (--modules-dir), so picking one is what starts it. All built with
+          # the builder intents_module itself uses, and bind it by its contract.
+          intents-module-fixture =
+            let builder = logos-intents-module.inputs.logos-module-builder;
+            in (builder.lib.mkLogosQmlModule {
+              src = ./tests/fixtures/intents-module/intent_module_requester;
+              configFile = ./tests/fixtures/intents-module/intent_module_requester/metadata.json;
+              flakeInputs = { logos-module-builder = builder; inherit logos-intents-module; };
+            }).packages.${system}.install;
+          intents-module-providers =
+            let
+              builder = logos-intents-module.inputs.logos-module-builder;
+              echo = installDev (builder.lib.mkLogosModule {
+                src = ./tests/fixtures/intents-module/intent_echo_provider;
+                configFile = ./tests/fixtures/intents-module/intent_echo_provider/metadata.json;
+                flakeInputs = { logos-module-builder = builder; inherit logos-intents-module; };
+              }).packages.${system}.default;
+              app = (builder.lib.mkLogosQmlModule {
+                src = ./tests/fixtures/intents-module/intent_app_provider;
+                configFile = ./tests/fixtures/intents-module/intent_app_provider/metadata.json;
+                flakeInputs = { logos-module-builder = builder; inherit logos-intents-module; };
+              }).packages.${system}.install;
+            in buildPkgs.runCommandLocal "intents-module-providers" { } ''
+              mkdir -p $out
+              cp -r ${app}/. $out/
+              chmod -R u+w $out
+              cp -r ${echo}/modules/. $out/modules/
+            '';
+          intents-module-test = mkPluginTest {
+            inherit pkgs;
+            name = "intents-module-test";
+            installPkg = self.packages.${system}.intents-module-fixture;
+            modulesDir = self.packages.${system}.intents-module-providers;
+            testFiles = [ ./tests/intents-module-tests.mjs ];
+            extraArgs = "--intents-attention interactive";
           };
           # A single module dir is refused, so its siblings never reach the
           # scanners or dependency resolution.
@@ -796,13 +879,13 @@
           # shape as sandbox-test — standalone QtTest project, no app launch,
           # no IPC. Build: nix build .#unit-tests
           unit-tests = import ./nix/unit-tests.nix {
-            inherit pkgs src logosPackageHeaders logosPackageLib logosDesignSystem;
+            inherit pkgs src basecampInstallerCommon logosPackageHeaders logosPackageLib logosPackageManagerLibrary logosDesignSystem;
             logosViewModuleRuntimeSrc = logos-view-module-runtime;
           };
 
           # QML component tests (Qt Quick Test)
           qml-tests = import ./nix/qml-tests.nix {
-            inherit pkgs src logosPackageHeaders logosDesignSystem;
+            inherit pkgs src basecampInstallerCommon logosPackageHeaders logosDesignSystem;
           };
 
           # Coverage report for the unit-test suite: same targets as
@@ -811,7 +894,7 @@
           # the test plan phases land to make it a gate.
           # Build: nix build .#coverage -L && open result/coverage.html
           coverage = import ./nix/coverage.nix {
-            inherit pkgs src logosPackageHeaders logosDesignSystem;
+            inherit pkgs src basecampInstallerCommon logosPackageHeaders logosPackageLib logosPackageManagerLibrary logosDesignSystem;
             logosViewModuleRuntimeSrc = logos-view-module-runtime;
             failUnderLine = 0;
           };
@@ -827,6 +910,13 @@
           # nix/host-services-test.nix and tests/host-services-assert.mjs.
           # Build: nix build .#host-services-test
           host-services-test = import ./nix/host-services-test.nix {
+            inherit pkgs src logosQtMcp; appPkg = app;
+          };
+
+          # Copies of Package Manager in the user's dirs are moved aside or
+          # refused, against the real core and package manager.
+          # Build: nix build .#builtin-apps-test
+          builtin-apps-test = import ./nix/builtin-apps-test.nix {
             inherit pkgs src logosQtMcp; appPkg = app;
           };
 
@@ -943,6 +1033,29 @@
       });
 
       checks = forAllSystems ({ pkgs, system, ... }: {
+        # The copy of the shared installer JavaScript is the pinned revision's,
+        # and no shell QML writes one of its phrases again.
+        shared-installer-words = let
+          common = basecamp-installer-common.packages.${buildSystemFor system}.default;
+        in pkgs.runCommand "logos-basecamp-shared-installer-words" {
+          nativeBuildInputs = [ pkgs.python3 ];
+        } ''
+          cd ${./.}
+          diff -r ${common}/qml/Installer src/Basecamp/Installer \
+            || { echo "src/Basecamp/Installer is not the pinned basecamp-installer-common: run scripts/sync-installer-common.sh"; exit 1; }
+          python3 ${common}/tools/shared-words-check ${common}/qml/Installer src \
+            --skip src/Basecamp/Installer --allow tests/shared-words-allow.txt
+          touch $out
+        '';
+        # The shell's QML takes colours and sizes from the design system's
+        # Theme; the few with no token are in tests/theme-literals-allow.txt.
+        theme-literals = pkgs.runCommand "logos-basecamp-theme-literals" {
+          nativeBuildInputs = [ pkgs.python3 ];
+        } ''
+          cd ${./.}
+          python3 tests/theme-literals-check src/Basecamp --allow tests/theme-literals-allow.txt
+          touch $out
+        '';
         smoke-test = self.packages.${system}.smoke-test;
         sandbox-test = self.packages.${system}.sandbox-test;
         unit-tests = self.packages.${system}.unit-tests;
@@ -951,6 +1064,7 @@
         shutdown-test = self.packages.${system}.shutdown-test;
         download-source-test = self.packages.${system}.download-source-test;
         host-services-test = self.packages.${system}.host-services-test;
+        builtin-apps-test = self.packages.${system}.builtin-apps-test;
         symbol-gate = self.packages.${system}.symbol-gate;
         symbol-gate-negative = self.packages.${system}.symbol-gate-negative;
         mock-tests = self.packages.${system}.mock-tests;
