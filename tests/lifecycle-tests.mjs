@@ -371,6 +371,15 @@ async function openPackageManager(app) {
 // The dialog instances are always in the tree (OverlayDialogs.qml) and only
 // `visible` flips; a closed one keeps the texts it last rendered.
 const INSTALL_GATE = "confirmationDialog.installGate";
+const INSTALL_ERROR = "confirmationDialog.installError";
+
+// What PackageCoordinator::beginPackageConfirmation logs when it refuses a
+// confirm_* intent because a dialog already owns the screen. The queue
+// (ConfirmationQueue) shows one at a time, so a waiting request never gets it.
+const REFUSAL_LOG = "confirmation in flight, refusing";
+// What UIPluginManager::onPmuiInstallProgress logs when PMUI reports a failed
+// install over its progress signal (the same report opens INSTALL_ERROR).
+const PMUI_FAILURE_LOG = "package_manager_ui install failure for";
 
 async function waitGateHidden(app, timeout = 5000) {
   const gate = await app.requireObject(INSTALL_GATE);
@@ -399,6 +408,14 @@ async function gateTexts(app, gate) {
   const body = nodes.find((n) => n.objectName === "confirmationDialog.body");
   const title = await app.evalOn(gate, "title");
   return { title: typeof title === "string" ? title : "", body: body ? body.text : "", texts: nodes.map((n) => n.text) };
+}
+
+// PMU's installLocalPackage with nothing waited on: for a test that fires
+// more than one, or expects the gate to stay open.
+async function installLocalPackage(app, store, lgxPath) {
+  await app.send("callMethod", {
+    objectId: store.id, method: "installLocalPackage", args: [`file://${resolve(lgxPath)}`],
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -464,6 +481,128 @@ results.push(await runTest("install: cancelling the install gate leaves nothing 
     await expectAbsent(app, "sidebar.app.test_qml_only", 3000);
     if (existsSync(pluginDir)) throw new Error(`${pluginDir} exists after the second cancel`);
     assertEq(await rowCount(), rowsBefore, "uiModulesModel.rowCount() after the second cancel");
+  }));
+
+// B2. Two local installs asked for back-to-back. Only one dialog may own the
+// screen, and each is the person's to answer, so the second waits its turn:
+// Package Manager holds a local file behind the one before it and asks
+// Basecamp only once that one is through. Nothing is refused (before the
+// queue, a second confirmation was answered errFailed, "confirmation in
+// flight, refusing"), the open gate is never repointed at the newcomer (the
+// person would be consenting to a package they never read about), and the
+// second is not dropped: its own gate opens, unasked, once the first is
+// installed, and confirming it installs it.
+results.push(await runTest("install: two local installs back-to-back — the second waits its turn, never refused, clobbered or dropped",
+  async ({ app, userDir, log, note }) => {
+    await openPackageManager(app);
+    const store = await app.requireObject("pmui.BackendStore");
+    const gate = await app.requireObject(INSTALL_GATE);
+    assertEq(await app.evalOn(gate, "visible"), false, `${INSTALL_GATE} visible before any install`);
+    const pluginDirA = join(userDir, "plugins", "test_qml_only");
+    const pluginDirB = join(userDir, "plugins", "test_qml_only_b");
+    const B_NAMED = /test_qml_only_b|Test QML Only B/;
+    const gateNames = async () => ({
+      name: await app.evalOn(gate, "moduleName"),
+      ...(await gateTexts(app, gate)),
+    });
+    const assertNothingRefused = async (when) => {
+      for (const line of [REFUSAL_LOG, PMUI_FAILURE_LOG]) {
+        if (log().includes(line)) throw new Error(`app log has "${line}" ${when}`);
+      }
+      const failure = await app.findByObjectName(INSTALL_ERROR);
+      if (failure && (await app.evalOn(failure, "visible")) === true) {
+        throw new Error(`"Install Failed" is shown ${when}: ` +
+                        `${await app.evalOn(failure, "moduleName")}: ${await app.evalOn(failure, "errorMessage")}`);
+      }
+    };
+
+    // Two raw requests, A then B, back-to-back: installViaPmu cannot fire the
+    // second, it blocks on the gate the first one opens.
+    await installLocalPackage(app, store, FIXTURES.A_0_1_1);
+    await installLocalPackage(app, store, FIXTURES.B_0_1_1);
+
+    // Exactly one gate, and it is A's: moduleName (what confirm answers for)
+    // and the body (what the person reads) agree on test_qml_only.
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+    }, { timeout: 30000, interval: 200, description: "the install gate to open" });
+    const A_BODY_RE = /^Install '(Test QML Only|test_qml_only)' v0\.1\.1\b/;
+    const assertGateIsA = async (when) => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible ${when}`);
+      const { name, title, body } = await gateNames();
+      assertEq(title, "Install Package?", `install gate title ${when}`);
+      assertEq(name, "test_qml_only", `install gate moduleName ${when}`);
+      if (!A_BODY_RE.test(body) || B_NAMED.test(body)) {
+        throw new Error(`install gate body ${when} does not name A alone: ${JSON.stringify(body)}`);
+      }
+      return body;
+    };
+    note(`gate body: ${await assertGateIsA("on open")}`);
+    const visibleGates = [];
+    for (const m of await app.findByProperty("objectName", INSTALL_GATE)) {
+      if ((await app.evalOn(m, "visible")) === true) visibleGates.push(m);
+    }
+    assertEq(visibleGates.length, 1, "visible install gates");
+    const upgradeGate = await app.requireObject("confirmationDialog.upgradeCascade");
+    assertEq(await app.evalOn(upgradeGate, "visible"), false, "confirmationDialog.upgradeCascade visible");
+
+    // While A's gate is unanswered, B waits: 5 s in which the gate stays A's,
+    // nothing is refused or reported failed, and nothing of either is on disk.
+    const waitEnd = Date.now() + 5000;
+    while (Date.now() < waitEnd) {
+      await assertGateIsA("while B waits");
+      await assertNothingRefused("while B waits");
+      for (const dir of [pluginDirA, pluginDirB]) {
+        if (existsSync(dir)) throw new Error(`${dir} exists before A's gate is answered`);
+      }
+      await sleep(400);
+    }
+
+    // Confirm A's gate — once the signer check has enabled the button — and
+    // look one last time at what is being answered.
+    const confirmButton = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirmButton, "enabled"), true, `${INSTALL_GATE}.confirm enabled`);
+    }, { timeout: 30000, interval: 300, description: "the install gate's confirm to enable" });
+    await assertGateIsA("when confirmed");
+    await app.send("callMethod", { objectId: confirmButton.id, method: "clicked" });
+
+    // B's turn comes with no new request: the same gate opens again, for B.
+    // It is asked about only once A is through, so A is on disk by then and
+    // nothing of B is.
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "test_qml_only_b", "the install gate");
+    }, { timeout: 60000, interval: 200, description: "the install gate to open for B at its turn" });
+    if (!existsSync(join(pluginDirA, "manifest.json"))) {
+      throw new Error(`${pluginDirA}/manifest.json missing when B is asked about`);
+    }
+    if (existsSync(pluginDirB)) throw new Error(`${pluginDirB} exists before B's gate is answered`);
+    const B_BODY_RE = /^Install '(Test QML Only B|test_qml_only_b)' v0\.1\.1\b/;
+    const { title: titleB, body: bodyB } = await gateNames();
+    assertEq(titleB, "Install Package?", "install gate title for B");
+    if (!B_BODY_RE.test(bodyB)) {
+      throw new Error(`install gate body for B ${JSON.stringify(bodyB)} does not start ` +
+                      `"Install 'test_qml_only_b' v0.1.1"`);
+    }
+    note(`B's gate body: ${bodyB}`);
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+    await assertNothingRefused("when B is asked about");
+
+    // Confirming B's gate installs B, beside A.
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirmButton, "enabled"), true, `${INSTALL_GATE}.confirm enabled`);
+    }, { timeout: 30000, interval: 300, description: "B's gate's confirm to enable" });
+    assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "test_qml_only_b", "the install gate when confirmed");
+    await app.send("callMethod", { objectId: confirmButton.id, method: "clicked" });
+    await waitGateHidden(app, 15000);
+    await app.requireObject("sidebar.app.test_qml_only_b", 60000);
+    if (!existsSync(join(pluginDirB, "manifest.json"))) {
+      throw new Error(`${pluginDirB}/manifest.json missing after confirming B`);
+    }
+    if (!(await app.findByObjectName("sidebar.app.test_qml_only"))) {
+      throw new Error("sidebar.app.test_qml_only vanished while B installed");
+    }
+    await assertNothingRefused("after both installed");
   }));
 
 // A click on an app that isn't installed shows its details beside the list;
