@@ -1,6 +1,5 @@
 import QtQuick
 import QtTest
-import Basecamp.Backend
 
 // Directory import, not `import Basecamp.Settings` — see tst_IntentInstallDialog.
 import "../../src/Basecamp/Settings"
@@ -12,30 +11,6 @@ TestCase {
     visible: true
     width: 900
     height: 700
-
-    function test_AppsFilterProxy_requiredPackages_preserves_insertion_order() {
-        var proxy = filterProxyComp.createObject(testCase);
-        proxy.setRequiredPackages([
-            { name: "wallet_ui",     repositoryUrl: "https://repo1/" },
-            { name: "wallet_module", repositoryUrl: "https://repo2/" },
-            { name: "extras",        repositoryUrl: "" },
-        ]);
-        compare(proxy.requiredPackages.length, 3);
-        compare(proxy.requiredPackages[0], "wallet_ui");
-        compare(proxy.requiredPackages[1], "wallet_module");
-        compare(proxy.requiredPackages[2], "extras");
-    }
-
-    function test_AppsFilterProxy_filters_chain_through() {
-        var outer = filterProxyComp.createObject(testCase);
-        var inner = filterProxyComp.createObject(testCase, {
-            sourceModel: outer,
-            repositoryUrlFilter: "https://example/repo.json",
-        });
-        compare(outer.visibleCount, 0, "outer empty without source");
-        compare(inner.visibleCount, 0, "chained inner empty too");
-        compare(inner.repositoryUrlFilter, "https://example/repo.json");
-    }
 
     // A row's switch and trash button share its top line. The trash button
     // removes a repository at once, but asks first for the default one.
@@ -66,9 +41,65 @@ TestCase {
         compare(removeSpy.count, 1)
     }
 
-    Component { id: filterProxyComp; AppsFilterProxy {} }
+    // A read that failed leaves the rows shown and says why; the next read
+    // that works clears it, but not a change the downloader refused.
+    function test_a_failed_read_keeps_the_rows_and_says_why() {
+        var view = createTemporaryObject(viewComp, testCase, { repositories: [
+            { url: "https://added/", displayName: "Added", enabled: true }] })
+        var banner = findChild(view, "repositories.errorBanner")
+        var why = "Couldn't read the repositories: package_downloader did not answer within 30 s."
+
+        view.reportOperationResult("list", "", false, why)
+        compare(banner.message, why)
+        verify(banner.shown)
+        verify(!!findChild(view, "repositories.remove.https://added/"), "the row stays")
+
+        view.reportOperationResult("list", "", true, "")
+        compare(banner.message, "")
+
+        view.reportOperationResult("add", "https://bad/", false, "Not a repository")
+        view.reportOperationResult("list", "", true, "")
+        compare(banner.message, "Not a repository")
+    }
+
+    // basecamp#534: Refresh says it is running until it answers, then when it
+    // answered, or which repositories failed.
+    function test_refresh_says_how_it_went() {
+        var view = createTemporaryObject(viewComp, testCase, { repositories: [
+            { url: "https://default/", displayName: "Logos", isDefault: true, enabled: true }] })
+        refreshSpy.target = view
+        refreshSpy.clear()
+        var button = findChild(view, "repositories.refreshButton")
+        var refreshedAt = findChild(view, "repositories.refreshedAt")
+        var banner = findChild(view, "repositories.errorBanner")
+        tryVerify(function() { return button.visible })
+        waitForRendering(view)
+        mouseClick(button)
+        compare(refreshSpy.count, 1)
+
+        view.loading = true
+        compare(button.text, "Refreshing…")
+        compare(button.enabled, false)
+        verify(!refreshedAt.visible)
+
+        view.reportOperationResult("refresh", "", true, "")
+        view.loading = false
+        verify(refreshedAt.visible)
+        verify(refreshedAt.text.indexOf("Refreshed at ") === 0, refreshedAt.text)
+        verify(!banner.shown)
+
+        view.reportOperationResult("refresh", "", false, "https://added/logos-repo.json: index unavailable")
+        verify(banner.shown)
+        compare(banner.message.split("\n"), ["Some repositories couldn't be refreshed:",
+                                              "https://added/logos-repo.json: index unavailable"])
+        // The list read that follows a refresh leaves its error up.
+        view.reportOperationResult("list", "", true, "")
+        verify(banner.message.indexOf("Some repositories couldn't be refreshed:") === 0, banner.message)
+    }
+
     Component { id: viewComp; RepositoriesView { width: 760; height: 600 } }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
+    SignalSpy { id: refreshSpy; signalName: "refreshRequested" }
 
     property var testCase: this
 }

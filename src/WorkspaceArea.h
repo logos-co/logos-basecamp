@@ -43,6 +43,7 @@ public:
     void removePluginDock(QWidget* pluginWidget);
     void activatePluginDock(QWidget* pluginWidget);
     bool showStoppedPanel(QWidget* pluginWidget, QWidget* panel);
+    void followAppViewWidth(QWidget* appView);
 
     QDockWidget* dockFor(const QString& moduleName) const { return m_docks.value(moduleName); }
     QString nameForWidget(QWidget* w) const;
@@ -71,6 +72,9 @@ protected:
     void hideEvent(QHideEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
+private slots:
+    void followQuickWidgetWidth(QQuickWidget* view);
+
 private:
     void wireWelcomePage(QObject* root);
     void customizeTabBarStyle(QTabBar* tabBar);
@@ -82,6 +86,7 @@ private:
     void syncWelcomeVisibility();
     void clearWelcomeSearch();
     QString moduleNameForTabText(const QString& tabText) const;
+    bool isWelcomeTab(const QTabBar* tabBar, int index) const;
 
     void placeDockInGrid(QDockWidget* dock, int gridIndex);
 
@@ -97,6 +102,5 @@ private:
     QDockWidget*                m_welcomeDock = nullptr;
     QDockWidget*                m_tabBarSpacer = nullptr;
     bool                        m_sideBySide = false;
-    bool                        m_pressedWelcomeTab = false;
     QQuickWidget*               m_welcomeWidget = nullptr;
 };

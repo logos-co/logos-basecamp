@@ -1,5 +1,5 @@
 # Builds and runs basecamp's QML component tests (Qt Quick Test).
-{ pkgs, src, logosPackageHeaders, logosDesignSystem }:
+{ pkgs, src, basecampInstallerCommon, logosPackageHeaders, logosDesignSystem }:
 
 pkgs.stdenv.mkDerivation {
   pname = "logos-basecamp-qml-tests";
@@ -28,6 +28,7 @@ pkgs.stdenv.mkDerivation {
     runHook preBuild
     cmake -S tests/qml -B build-qml-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
       -DLOGOS_PACKAGE_HEADERS="${logosPackageHeaders}/include" \
+      -DBASECAMP_INSTALLER_COMMON_DIR="${basecampInstallerCommon}" \
       -DCMAKE_PREFIX_PATH="${logosDesignSystem}"
     cmake --build build-qml-tests
     runHook postBuild

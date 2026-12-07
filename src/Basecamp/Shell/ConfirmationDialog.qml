@@ -2,9 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import Logos.Controls
-import Logos.Icons
 import Logos.Theme
-import Basecamp.AppManager
 import Basecamp.Common
 
 // Reusable dialog for dependency-aware confirmation / informational prompts.
@@ -59,6 +57,9 @@ import Basecamp.Common
 // renders a resolved plan (what goes, what stays and why, what breaks) rather
 // than a pair of dependent lists.
 //
+// A LogosWarningDialog, as UninstallDialog is: centred and 560 wide, and in a
+// phone-wide window a sheet across the bottom, which must be answered.
+//
 // The dialog is controlled by calling `openWith(mode, name, items,
 // blockSummary)` for the one-list modes, `openWithUpgrade(name, version,
 // upgradeMode, installedDeps, loadedDeps, depChanges, requester)` for
@@ -66,13 +67,15 @@ import Basecamp.Common
 // requester)` for the install gate, `openWithInstallError(name, error)` /
 // `openWithLoadError(name, error)` for the error modes. Backend wiring listens for
 // continueClicked/cancelClicked and calls the appropriate slot with `name`.
-Dialog {
+LogosWarningDialog {
     id: root
 
     // "missingDeps" | "unloadCascade" | "upgradeCascade" | "installGate" | "installError"
     // | "loadFailed"
     property string mode: "missingDeps"
     property string moduleName: ""
+    // The request the dialog answers; empty for Basecamp's own.
+    property string requestId: ""
     // For "missingDeps" each entry is a map from
     // logos::dependencyBlockerToMap — {name, kind, requiredVersion,
     // installedVersion, requiredSigner, signerDid, detail}. For the other
@@ -112,27 +115,35 @@ Dialog {
         optionalPreviewRequested(moduleName, optionalSelection, optionalPickedVersions);
     }
 
+    // Whether `p` can be installed at `version`, from a source that serves it.
+    function offersVersion(p, version) {
+        return !p.error && !!version && (version === p.version
+            || (p.versions || []).some(function(v) {
+                return v && v.manifest && v.manifest.version === version && v.sourceAvailable !== false;
+            }));
+    }
+
     onOptionalPackagesChanged: {
         var picks = {};
         optionalPackages.forEach(function(p) {
-            const picked = optionalPickedVersions[p.name];
-            if (!p.error && picked && (picked === p.version
-                || (p.versions || []).some(function(v) {
-                    return v && v.manifest && v.manifest.version === picked;
-                }))) picks[p.name] = picked;
+            if (offersVersion(p, optionalPickedVersions[p.name])) picks[p.name] = optionalPickedVersions[p.name];
         });
         optionalPickedVersions = picks;
     }
 
+    // Each optional as the requester asked: ticked or not, and at the version
+    // it picked (`requestedVersion`), which is what the plan resolved with.
     function resetOptionalSelection() {
         var selected = {};
+        var picks = {};
         for (var i = 0; i < optionalPackages.length; ++i) {
             var offer = optionalPackages[i];
             if (!offer.error && !offer.requiredFor) selected[offer.name] = offer.selected !== false;
+            if (offersVersion(offer, offer.requestedVersion)) picks[offer.name] = offer.requestedVersion;
         }
         resolutionPending = false;
         optionalSelection = selected;
-        optionalPickedVersions = ({});
+        optionalPickedVersions = picks;
     }
 
     // The backend's default (`selected`) until the user toggles the row.
@@ -166,6 +177,12 @@ Dialog {
     // merely attributes; a warning on every ordinary operation is noise that
     // teaches the user to skip the one that matters.
     property bool requesterBundled: false
+    // App Manager, the Apps slot's app (DefaultApps.h): its requests are the
+    // person's own clicks there, so the dialog speaks of an app and says
+    // nothing of who asked.
+    property string appsApp: ""
+    readonly property bool appWording: root.requesterName.length > 0
+                                       && root.requesterName === root.appsApp
 
     property var displayNameLookup: function(name) { return name; }
 
@@ -186,6 +203,24 @@ Dialog {
         id: d
 
         readonly property bool trustApplies: root.mode === "installGate" || root.mode === "upgradeCascade"
+        // What the change stops while it swaps files: what runs on the package
+        // it upgrades (loadedItems), and what each package it replaces stops
+        // (a row's `closes`), for the rows that install: an optional one when
+        // ticked, or when one that needs it is.
+        readonly property var running: {
+            const names = (root.loadedItems || []).slice()
+            const add = function(c) {
+                (c.closes || []).forEach(function(n) { if (names.indexOf(n) < 0) names.push(n) })
+            }
+            root.mandatoryChanges.forEach(add)
+            const ticked = root.selectedOptionalNames()
+            root.optionalPackages.forEach(function(p) {
+                if (ticked.indexOf(p.name) >= 0
+                    || (p.requiredFor || []).some(function(n) { return ticked.indexOf(n) >= 0 }))
+                    add(p)
+            })
+            return names
+        }
         readonly property bool trustHolds: d.trustApplies
                                            && (root.trust.pending === true || root.trust.blocked === true)
         readonly property bool trustAsks: d.trustApplies && !d.trustHolds && root.trust.needsPrompt === true
@@ -207,8 +242,14 @@ Dialog {
         function trustClause() {
             const v = d.verdictFor(root.moduleName);
             if (!v) return "";
+            if (v.builtIn)
+                return ", which comes with Basecamp and updates only with it";
             if (v.reserved)
                 return ", which comes with Basecamp, so only Logos can update it";
+            if (v.backendTaken)
+                return ", whose backend's name another installed package already has";
+            if (v.checkFailed)
+                return ", whose signature couldn't be checked. Try again";
             if (v.replaces)
                 return ", which isn't signed by " + v.replaces + ", who signed the version you have";
             if (v.replacesUnverified)
@@ -229,21 +270,114 @@ Dialog {
         }
     }
 
-    modal: true
-    anchors.centerIn: parent
     width: 560
-    padding: Theme.spacing.large
+    anchors.centerIn: parent
     closePolicy: Popup.CloseOnEscape
+    // A neutral frame, the warning in red.
+    accentColor: Theme.palette.error
+    borderColor: Theme.palette.border
+    backgroundColor: Theme.palette.surfaceRaised
+
+    title: {
+        if (root.mode === "missingDeps") {
+            if (root.blockSummary === "signer")   return "Unexpected Publisher";
+            if (root.blockSummary === "mismatch") return "Incompatible Dependencies";
+            return "Missing Dependencies";
+        }
+        if (root.mode === "unloadCascade")
+            return "Unload Dependent Modules?";
+        if (root.mode === "upgradeCascade") {
+            if (root.upgradeModeKind === 1) return root.appWording ? "Downgrade App?" : "Downgrade Package?";
+            if (root.upgradeModeKind === 2) return root.appWording ? "Reinstall App?" : "Reinstall Package?";
+            return root.appWording ? "Upgrade App?" : "Upgrade Package?";
+        }
+        if (root.mode === "installGate")
+            return root.appWording ? "Install App?" : "Install Package?";
+        if (root.mode === "installError")
+            return "Install Failed";
+        if (root.mode === "loadFailed")
+            return root.loadFailedTitle || "Couldn't Load App";
+        return "";
+    }
+
+    rightActions: [
+        LogosButton {
+            objectName: "confirmationDialog." + root.mode + ".cancel"
+            text: "Cancel"
+            visible: root.mode !== "missingDeps" && root.mode !== "installError"
+                     && root.mode !== "loadFailed"
+            onClicked: {
+                root._explicitClose = true;
+                root.cancelClicked(root.moduleName);
+                root.close();
+            }
+        },
+
+        LogosButton {
+            objectName: "confirmationDialog." + root.mode + ".confirm"
+            text: {
+                if (root.mode === "missingDeps") return "OK";
+                if (root.mode === "unloadCascade") return "Unload All";
+                if (root.mode === "upgradeCascade") {
+                    if (root.upgradeModeKind === 1) return "Downgrade" + d.anyway;
+                    if (root.upgradeModeKind === 2) return "Reinstall" + d.anyway;
+                    return "Upgrade" + d.anyway;
+                }
+                if (root.mode === "installGate") return "Install" + d.anyway;
+                return "OK";
+            }
+            variant: d.canTrustPublishers ? LogosButton.Variant.Secondary
+                                              : LogosButton.Variant.Primary
+            enabled: !root.resolutionPending && !d.trustHolds
+                     && !root.mandatoryChanges.some(function(c) { return !!c.error; })
+            onClicked: {
+                root._explicitClose = true;
+                root.continueClicked(root.moduleName);
+                root.close();
+            }
+        },
+
+        LogosButton {
+            objectName: "confirmationDialog." + root.mode + ".trustAndConfirm"
+            visible: d.canTrustPublishers
+            text: {
+                if (root.mode === "upgradeCascade") {
+                    if (root.upgradeModeKind === 1) return "Trust & downgrade" + d.anyway;
+                    if (root.upgradeModeKind === 2) return "Trust & reinstall" + d.anyway;
+                    return "Trust & upgrade" + d.anyway;
+                }
+                return "Trust & install" + d.anyway;
+            }
+            variant: LogosButton.Variant.Primary
+            enabled: !root.resolutionPending && !root.mandatoryChanges.some(function(c) { return !!c.error; })
+            onClicked: {
+                root._explicitClose = true;
+                root.trustAndContinueClicked(root.moduleName);
+                root.close();
+            }
+        }
+    ]
 
     // API for parent components — simpler than setting props + open() each time.
     function openWith(mode_, name_, items_, blockSummary_) {
         root.mode = mode_;
         root.moduleName = name_ || "";
+        root.requestId = "";
         root.items = items_ || [];
         root.blockSummary = blockSummary_ || "";
         root.loadedItems = [];
         root._explicitClose = false;
         open();
+    }
+
+    // Request `requestId_` ended unanswered: the dialog showing it closes, and
+    // answers nothing. A cancel would go by name, to whatever asks about the
+    // same package next.
+    function withdraw(requestId_) {
+        if (!root.visible || !requestId_ || requestId_ !== root.requestId) return false;
+        root._explicitClose = true;
+        close();
+        return true;
     }
 
     // An `items` entry is either a blocker map or a bare module name. Read it
@@ -266,10 +400,12 @@ Dialog {
     // would — but the title + body lead with the target version and the
     // UpgradeMode so the user sees the full operation, not just
     // "Uninstall and Unload Dependents?".
-    function openWithUpgrade(name_, version_, upgradeMode_, installedDeps_, loadedDeps_, depChanges_, requester_, requesterBundled_) {
+    function openWithUpgrade(name_, version_, upgradeMode_, installedDeps_, loadedDeps_, depChanges_, requester_, requesterBundled_,
+                             requestId_) {
         root.mode = "upgradeCascade";
         root.trust = ({});
         root.moduleName = name_ || "";
+        root.requestId = requestId_ || "";
         root.upgradeTargetVersion = version_ || "";
         root.upgradeModeKind = upgradeMode_ | 0;
         root.items = installedDeps_ || [];
@@ -277,6 +413,7 @@ Dialog {
         root.depChanges = depChanges_ || [];
         root.resetOptionalSelection();
         root.requesterName = requester_ || "";
+        root.requesterBundled = !!requesterBundled_;
         root._explicitClose = false;
         open();
     }
@@ -287,9 +424,10 @@ Dialog {
     // Continue / Cancel still flow through continueClicked / cancelClicked;
     // the backend routes those to confirmInstallGate / cancelInstallGate.
     function openWithInstallGate(name_, version_, depChanges_, requester_, requesterBundled_,
-                                depChangesResolved_) {
+                                depChangesResolved_, requestId_) {
         root.mode = "installGate";
         root.trust = ({});
+        root.requestId = requestId_ || "";
         // Defaults to true so existing callers keep today's meaning.
         root.depChangesResolved = depChangesResolved_ === undefined
                                   ? true : !!depChangesResolved_;
@@ -300,6 +438,7 @@ Dialog {
         root.depChanges = depChanges_ || [];
         root.resetOptionalSelection();
         root.requesterName = requester_ || "";
+        root.requesterBundled = !!requesterBundled_;
         root._explicitClose = false;
         open();
     }
@@ -307,6 +446,7 @@ Dialog {
     function openWithInstallError(name_, errorMessage_) {
         root.mode = "installError";
         root.moduleName = name_ || "";
+        root.requestId = "";
         root.errorMessage = errorMessage_ || "";
         root.items = [];
         root.loadedItems = [];
@@ -320,6 +460,7 @@ Dialog {
     function openWithLoadError(name_, error_, title_) {
         root.mode = "loadFailed";
         root.moduleName = name_ || "";
+        root.requestId = "";
         root.errorMessage = (error_ || "").trim();
         root.loadFailedTitle = title_ || "";
         root.items = [];
@@ -329,62 +470,8 @@ Dialog {
         open();
     }
 
-    background: Rectangle {
-        color: Theme.palette.surfaceRaised
-        border.color: Theme.palette.border
-        border.width: 1
-        radius: 8
-    }
-
-    contentItem: ColumnLayout {
-        spacing: 12
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-
-            LogosIcon {
-                Layout.alignment: Qt.AlignVCenter
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 24
-                source: LogosIcons.warning
-                color: Theme.palette.error
-                brightness: 1.0
-            }
-
-            LogosText {
-                Layout.fillWidth: true
-                text: {
-                    if (root.mode === "missingDeps") {
-                        // Named, not defaulted: "Missing Dependencies" is
-                        // the fallback only for shapes where something really
-                        // is absent. Any other shape would inherit a title
-                        // contradicting its own body text.
-                        if (root.blockSummary === "signer")   return "Unexpected Publisher";
-                        if (root.blockSummary === "mismatch") return "Incompatible Dependencies";
-                        return "Missing Dependencies";
-                    }
-                    if (root.mode === "unloadCascade")
-                        return "Unload Dependent Modules?";
-                    if (root.mode === "upgradeCascade") {
-                        if (root.upgradeModeKind === 1) return "Downgrade Package?";
-                        if (root.upgradeModeKind === 2) return "Reinstall Package?";
-                        return "Upgrade Package?";
-                    }
-                    if (root.mode === "installGate")
-                        return "Install Package?";
-                    if (root.mode === "installError")
-                        return "Install Failed";
-                    if (root.mode === "loadFailed")
-                        return root.loadFailedTitle || "Couldn't Load App";
-                    return "";
-                }
-                font.pixelSize: Theme.typography.panelTitleText
-                font.weight: Theme.typography.weightBold
-                color: Theme.palette.text
-                wrapMode: Text.Wrap
-            }
-        }
+    body: ColumnLayout {
+        spacing: Theme.spacing.medium
 
         // Who asked. Shown for requests that crossed an app boundary — the
         // package name, never the self-declared display name, so an app cannot
@@ -392,7 +479,7 @@ Dialog {
         LogosText {
             objectName: "confirmationDialog.requester"
             Layout.fillWidth: true
-            visible: root.requesterName.length > 0
+            visible: root.requesterName.length > 0 && !root.appWording
             wrapMode: Text.Wrap
             // Payload-adjacent and attacker-influenced on the open
             // confirm_install intent: never let a name render as markup.
@@ -476,7 +563,7 @@ Dialog {
                     // pre-existing copy bug). If nothing is currently
                     // running on top of the module, the head sentence
                     // stands on its own.
-                    if (root.loadedItems.length === 0)
+                    if (d.running.length === 0)
                         return head;
                     return head + " The modules below are running on top of it and "
                                 + "will be unloaded for the swap — they keep working "
@@ -499,6 +586,11 @@ Dialog {
                             ? " Choose optional packages below."
                             : " No other packages need to change.");
                     }
+                    // What runs on a package it replaces stops for the swap.
+                    if (d.running.length > 0)
+                        return iHead + " Installing it also applies the dependency "
+                                     + "changes listed below. The modules below are running "
+                                     + "on ones it replaces and will be unloaded for the swap.";
                     return iHead + " Installing it also applies the dependency "
                                  + "changes listed below:";
                 }
@@ -517,17 +609,17 @@ Dialog {
         // report.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(220, Math.max(60, loadErrorText.implicitHeight + 16))
+            Layout.preferredHeight: Math.min(220, Math.max(60, loadErrorText.implicitHeight + 2 * Theme.spacing.small))
             color: Theme.palette.surfaceRecessed
-            radius: 4
+            radius: Theme.spacing.radiusSmall
             border.color: Theme.palette.border
-            border.width: 1
+            border.width: Theme.size.borderWidth
             visible: root.mode === "loadFailed"
 
             ScrollView {
                 id: loadErrorScroll
                 anchors.fill: parent
-                anchors.margins: 8
+                anchors.margins: Theme.spacing.small
                 clip: true
 
                 TextArea {
@@ -554,20 +646,20 @@ Dialog {
         Rectangle {
             objectName: "confirmationDialog." + root.mode + ".message"
             Layout.fillWidth: true
-            color: "#1e1e1e"
-            radius: 4
-            border.color: "#3d3d3d"
-            border.width: 1
-            implicitHeight: errorMessageText.implicitHeight + 16
+            color: Theme.palette.surfaceRecessed
+            radius: Theme.spacing.radiusSmall
+            border.color: Theme.palette.border
+            border.width: Theme.size.borderWidth
+            implicitHeight: errorMessageText.implicitHeight + 2 * Theme.spacing.small
             visible: root.mode === "installError" && root.errorMessage.length > 0
 
             LogosText {
                 id: errorMessageText
                 anchors.fill: parent
-                anchors.margins: 8
+                anchors.margins: Theme.spacing.small
                 text: root.errorMessage
-                color: "#e0e0e0"
-                font.pixelSize: 13
+                color: Theme.palette.text
+                font.pixelSize: Theme.typography.primaryText
                 wrapMode: Text.Wrap
             }
         }
@@ -575,19 +667,20 @@ Dialog {
         // Single-list block — used by missingDeps and unloadCascade.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(150, Math.max(30, root.items.length * 24))
-            color: "#1e1e1e"
-            radius: 4
-            border.color: "#3d3d3d"
-            border.width: 1
+            Layout.preferredHeight: Math.min(150, itemList.contentHeight + 2 * Theme.spacing.small)
+            color: Theme.palette.surfaceRecessed
+            radius: Theme.spacing.radiusSmall
+            border.color: Theme.palette.border
+            border.width: Theme.size.borderWidth
             visible: root.mode !== "upgradeCascade"
                      && root.mode !== "installGate"
                      && root.items.length > 0
 
             LogosListView {
                 id: itemList
+                objectName: "confirmationDialog.items"
                 anchors.fill: parent
-                anchors.margins: 8
+                anchors.margins: Theme.spacing.small
                 model: root.items
                 clip: true
                 delegate: LogosText {
@@ -596,10 +689,12 @@ Dialog {
                     // The detail clause is what makes the complaint
                     // actionable: a bare name does not say which version, or
                     // whose package, to go and get.
+                    width: ListView.view ? ListView.view.width : 0
                     text: "• " + (root.displayNameLookup(_name) || _name)
                           + (_detail.length > 0 ? " — " + _detail : "")
-                    color: "#e0e0e0"
-                    font.pixelSize: 13
+                    color: Theme.palette.text
+                    font.pixelSize: Theme.typography.primaryText
+                    wrapMode: Text.Wrap
                 }
             }
         }
@@ -612,35 +707,39 @@ Dialog {
         // story; this just names them.
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 8
-            visible: root.mode === "upgradeCascade" && root.loadedItems.length > 0
+            spacing: Theme.spacing.small
+            visible: d.trustApplies && d.running.length > 0
 
             LogosText {
                 Layout.fillWidth: true
                 text: "Currently running (will be temporarily unloaded):"
-                color: "#c0c0c0"
-                font.pixelSize: 13
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.primaryText
                 font.weight: Theme.typography.weightBold
                 wrapMode: Text.Wrap
             }
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.min(120, Math.max(30, root.loadedItems.length * 24))
-                color: "#1e1e1e"
-                radius: 4
-                border.color: "#3d3d3d"
-                border.width: 1
+                Layout.preferredHeight: Math.min(120, runningList.contentHeight + 2 * Theme.spacing.small)
+                color: Theme.palette.surfaceRecessed
+                radius: Theme.spacing.radiusSmall
+                border.color: Theme.palette.border
+                border.width: Theme.size.borderWidth
 
                 LogosListView {
+                    id: runningList
+                    objectName: "confirmationDialog.running"
                     anchors.fill: parent
-                    anchors.margins: 8
-                    model: root.loadedItems
+                    anchors.margins: Theme.spacing.small
+                    model: d.running
                     clip: true
                     delegate: LogosText {
+                        width: ListView.view ? ListView.view.width : 0
                         text: "• " + (root.displayNameLookup(modelData) || modelData)
-                        color: "#e0e0e0"
-                        font.pixelSize: 13
+                        color: Theme.palette.text
+                        font.pixelSize: Theme.typography.primaryText
+                        wrapMode: Text.Wrap
                     }
                 }
             }
@@ -659,41 +758,41 @@ Dialog {
 
             LogosText {
                 Layout.fillWidth: true
-                Layout.topMargin: 4
+                Layout.topMargin: Theme.spacing.tiny
                 text: "Dependency changes:"
-                color: "#c0c0c0"
-                font.pixelSize: 13
+                color: Theme.palette.textSecondary
+                font.pixelSize: Theme.typography.primaryText
                 font.weight: Theme.typography.weightBold
                 wrapMode: Text.Wrap
             }
 
             Rectangle {
                 Layout.fillWidth: true
-                color: "#1e1e1e"
-                radius: 4
-                border.color: "#3d3d3d"
-                border.width: 1
-                implicitHeight: depChangeList.implicitHeight + 16
+                color: Theme.palette.surfaceRecessed
+                radius: Theme.spacing.radiusSmall
+                border.color: Theme.palette.border
+                border.width: Theme.size.borderWidth
+                implicitHeight: depChangeList.implicitHeight + 2 * Theme.spacing.small
 
                 LogosListView {
                     id: depChangeList
                     anchors.fill: parent
-                    anchors.margins: 8
+                    anchors.margins: Theme.spacing.small
                     model: root.mandatoryChanges
-                    spacing: 4
+                    spacing: Theme.spacing.tiny
                     clip: true
                     interactive: contentHeight > height
                     implicitHeight: Math.min(160, Math.max(contentHeight, 0))
 
                     delegate: RowLayout {
                         width: ListView.view ? ListView.view.width : 0
-                        spacing: 8
+                        spacing: Theme.spacing.small
 
                         // Action chip — colour-keyed like the PMU row pills.
                         Rectangle {
                             Layout.preferredWidth: 76
                             Layout.preferredHeight: 20
-                            radius: 10
+                            radius: Theme.spacing.radiusPill
                             color: {
                                 switch (modelData.action) {
                                 case "install":   return Theme.colors.getColor(Theme.palette.success, 0.18);
@@ -716,7 +815,7 @@ Dialog {
                                     default:          return Theme.palette.text;
                                     }
                                 }
-                                font.pixelSize: 12
+                                font.pixelSize: Theme.typography.secondaryText
                                 font.weight: Theme.typography.weightMedium
                             }
                         }
@@ -734,8 +833,8 @@ Dialog {
                                 var head = repo ? (name + " (" + repo + ")") : name;
                                 return ver ? (head + "  " + ver) : head;
                             }
-                            color: "#e0e0e0"
-                            font.pixelSize: 13
+                            color: Theme.palette.text
+                            font.pixelSize: Theme.typography.primaryText
                             elide: Text.ElideMiddle
                             objectName: "confirmationDialog.change." + (modelData.name || "")
                             Layout.maximumWidth: Math.ceil(implicitWidth)
@@ -800,86 +899,14 @@ Dialog {
 
         InstallTrustNotice {
             Layout.fillWidth: true
-            Layout.topMargin: 8
+            Layout.topMargin: Theme.spacing.small
             trust: d.trustApplies ? root.trust : ({})
         }
 
-        RowLayout {
+        OutsideDependencyNotice {
             Layout.fillWidth: true
-            Layout.topMargin: 8
-            spacing: 8
-
-            Item { Layout.fillWidth: true }
-
-            // Cancel button — hidden in the informational modes since
-            // there's only one button to press there.
-            //
-            // Both buttons carry a mode-derived objectName so UI automation
-            // can target them exactly. Text-based clicking is ambiguous here:
-            // labels like "Uninstall" also appear on the module-row buttons,
-            // and the inspector's text search doesn't distinguish open from
-            // closed dialogs.
-            //
-            // These names are only stable because OverlayDialogs instantiates
-            // one dialog per mode and pins `mode` declaratively. Reusing a
-            // single instance across modes would silently move the handle out
-            // from under the specs that click it.
-            LogosButton {
-                objectName: "confirmationDialog." + root.mode + ".cancel"
-                text: "Cancel"
-                visible: root.mode !== "missingDeps" && root.mode !== "installError"
-                         && root.mode !== "loadFailed"
-                onClicked: {
-                    root._explicitClose = true;
-                    root.cancelClicked(root.moduleName);
-                    root.close();
-                }
-            }
-
-            LogosButton {
-                objectName: "confirmationDialog." + root.mode + ".confirm"
-                text: {
-                    if (root.mode === "missingDeps") return "OK";
-                    if (root.mode === "unloadCascade") return "Unload All";
-                    if (root.mode === "upgradeCascade") {
-                        if (root.upgradeModeKind === 1) return "Downgrade" + d.anyway;
-                        if (root.upgradeModeKind === 2) return "Reinstall" + d.anyway;
-                        return "Upgrade" + d.anyway;
-                    }
-                    if (root.mode === "installGate") return "Install" + d.anyway;
-                    return "OK";
-                }
-                variant: d.canTrustPublishers ? LogosButton.Variant.Secondary
-                                                  : LogosButton.Variant.Primary
-                enabled: !root.resolutionPending && !d.trustHolds
-                         && !root.mandatoryChanges.some(function(c) { return !!c.error; })
-                onClicked: {
-                    root._explicitClose = true;
-                    root.continueClicked(root.moduleName);
-                    root.close();
-                }
-            }
-
-            LogosButton {
-                objectName: "confirmationDialog." + root.mode + ".trustAndConfirm"
-                visible: d.canTrustPublishers
-                // "anyway" too when trusting leaves something unsigned or unchecked.
-                text: {
-                    if (root.mode === "upgradeCascade") {
-                        if (root.upgradeModeKind === 1) return "Trust & downgrade" + d.anyway;
-                        if (root.upgradeModeKind === 2) return "Trust & reinstall" + d.anyway;
-                        return "Trust & upgrade" + d.anyway;
-                    }
-                    return "Trust & install" + d.anyway;
-                }
-                variant: LogosButton.Variant.Primary
-                enabled: !root.resolutionPending && !root.mandatoryChanges.some(function(c) { return !!c.error; })
-                onClicked: {
-                    root._explicitClose = true;
-                    root.trustAndContinueClicked(root.moduleName);
-                    root.close();
-                }
-            }
+            Layout.topMargin: Theme.spacing.small
+            dependencies: d.trustApplies ? (root.trust.outsideDependencies || []) : []
         }
     }
 

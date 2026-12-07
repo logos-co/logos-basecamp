@@ -1,5 +1,7 @@
 #include "WorkspaceArea.h"
 #include "ShellDevQml.h"
+#include "ThemeColours.h"
+#include <ThemeManager.h>
 
 #include <QApplication>
 #include <QBoxLayout>
@@ -63,14 +65,13 @@ public:
 // Transparent-for-mouse so clicks pass through to the plugin.
 class CornerCutOverlay : public QWidget {
 public:
-    explicit CornerCutOverlay(QWidget* parent = nullptr,
-                              QColor cutColor = QColor("#171717"),
-                              qreal radius = 16.0)
-        : QWidget(parent), m_cutColor(cutColor), m_radius(radius)
+    explicit CornerCutOverlay(QWidget* parent = nullptr, qreal radius = 16.0)
+        : QWidget(parent), m_radius(radius)
     {
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
         setAutoFillBackground(false);
+        connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::paletteChanged, this, [this] { update(); });
     }
 
 protected:
@@ -84,11 +85,11 @@ protected:
         QPainterPath inner;
         inner.addRoundedRect(rect(), m_radius, m_radius);
 
-        p.fillPath(outer.subtracted(inner), m_cutColor);
+        p.fillPath(outer.subtracted(inner),
+                   ThemeColours::color("background"));
     }
 
 private:
-    QColor m_cutColor;
     qreal  m_radius;
 };
 
@@ -108,7 +109,7 @@ public:
         setAttribute(Qt::WA_TranslucentBackground);
 
         auto* lay = new QVBoxLayout(this);
-        lay->setContentsMargins(0, 4, 0, 0);   // 4px gap under the tab strip
+        lay->setContentsMargins(0, ThemeColours::metric("spacing.tiny"), 0, 0);   // gap under the tab strip
         lay->setSpacing(0);
         if (pluginWidget) lay->addWidget(pluginWidget);
 
@@ -237,23 +238,20 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
                    | QMainWindow::AnimatedDocks);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
 
-    setAutoFillBackground(true);
-    {
-        QPalette pal = palette();
-        pal.setColor(QPalette::Window, QColor("#171717"));
-        setPalette(pal);
-    }
+    ThemeColours::fillWithBackground(this);
     setContentsMargins(0, 0, 0, 0);
 
     if (backend) {
         m_welcomeWidget = new QQuickWidget(this);
         m_welcomeWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
-        m_welcomeWidget->setClearColor(QColor("#171717"));
-        m_welcomeWidget->setMinimumSize(300, 200);
+        ThemeColours::clearToBackground(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);
         ShellDevQml::load(m_welcomeWidget,
             QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomePage.qml")),
-            [this](QObject* root) { wireWelcomePage(root); });
+            [this](QObject* root) {
+                Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
+                wireWelcomePage(root);
+            });
 
         if (m_welcomeWidget->status() == QQuickWidget::Error) {
             qWarning() << "WorkspaceArea: WelcomePage.qml failed to load:"
@@ -262,7 +260,7 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
 
         m_welcomeDock = new QDockWidget(this);
         m_welcomeDock->setObjectName(QStringLiteral("__welcome_tab__"));
-        m_welcomeDock->setWindowTitle(QString());
+        m_welcomeDock->setWindowTitle(tr("Welcome"));
         m_welcomeDock->setWindowIcon(welcomeTabIcon());
         m_welcomeDock->setFeatures(QDockWidget::NoDockWidgetFeatures);
         m_welcomeDock->setTitleBarWidget(new ZeroTitleWidget(m_welcomeDock));
@@ -465,6 +463,7 @@ void WorkspaceArea::addPluginDock(QWidget* pluginWidget,
     }
     dock->installEventFilter(this);
     pluginWidget->installEventFilter(this);
+    followAppViewWidth(pluginWidget);
 
     const QIcon icon = pluginWidget->windowIcon();
     if (!icon.isNull()) dock->setWindowIcon(icon);
@@ -541,7 +540,7 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     const QString tabText = dock->windowTitle();
     for (QTabBar* bar : findChildren<QTabBar*>()) {
         for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i) == tabText) {
+            if (bar->tabText(i) == tabText && !isWelcomeTab(bar, i)) {
                 bar->setCurrentIndex(i);
                 break;
             }
@@ -557,6 +556,14 @@ QString WorkspaceArea::moduleNameForTabText(const QString& tabText) const
         if (it.value() && it.value()->windowTitle() == tabText) return it.key();
     }
     return {};
+}
+
+// By its dock, as an app may be titled "Welcome" too: Qt keeps each tab's dock
+// in its data (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
+bool WorkspaceArea::isWelcomeTab(const QTabBar* tabBar, int index) const
+{
+    return m_welcomeDock && tabBar
+        && qvariant_cast<quintptr>(tabBar->tabData(index)) == reinterpret_cast<quintptr>(m_welcomeDock);
 }
 
 QString WorkspaceArea::nameForWidget(QWidget* w) const
@@ -576,6 +583,21 @@ void WorkspaceArea::removePluginDock(QWidget* pluginWidget)
 {
     const QString name = nameForWidget(pluginWidget);
     if (!name.isEmpty()) removePluginDock(name);
+}
+
+void WorkspaceArea::followAppViewWidth(QWidget* appView)
+{
+    followQuickWidgetWidth(appQuickWidget(appView));
+    // The app side's hot-reload view replaces its QQuickWidget on every save.
+    if (appView && appView->metaObject()->indexOfSignal("viewReplaced(QQuickWidget*)") >= 0)
+        connect(appView, SIGNAL(viewReplaced(QQuickWidget*)),
+                this, SLOT(followQuickWidgetWidth(QQuickWidget*)), Qt::UniqueConnection);
+}
+
+void WorkspaceArea::followQuickWidgetWidth(QQuickWidget* view)
+{
+    if (auto* root = view ? qobject_cast<QQuickItem*>(view->rootObject()) : nullptr)
+        Logos::ThemeManager::followViewWidth(root);
 }
 
 bool WorkspaceArea::showStoppedPanel(QWidget* pluginWidget, QWidget* panel)
@@ -618,67 +640,56 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
     props.setScrollMetric(QScrollerProperties::ScrollingCurve, QEasingCurve::OutCubic);
     QScroller::scroller(tabBar)->setScrollerProperties(props);
 
-    tabBar->setStyleSheet(QStringLiteral(R"(
-        QTabBar {
-            background: #171717;
-            border: none;
-            qproperty-drawBase: false;
-        }
+    ThemeColours::bind(tabBar, [tabBar] {
+        tabBar->setStyleSheet(QStringLiteral(R"(
+            QTabBar {
+                background: %1;
+                border: none;
+                qproperty-drawBase: false;
+            }
 
-        QTabBar::tab {
-            background: #262626;
-            color: #A4A4A4;
+            QTabBar::tab {
+                background: %2;
+                color: %3;
 
-            padding: 0px 8px 0px 4px;
-            margin-right: 10px;
+                padding: 0px %6px 0px %7px;
+                margin-right: 10px;
 
-            border-top-left-radius: 10px;
-            border-top-right-radius: 10px;
-            height: 20px;
-            min-width: 120px;
-        }
+                border-top-left-radius: 10px;
+                border-top-right-radius: 10px;
+                height: 20px;
+                min-width: 120px;
+            }
 
-        /* Welcome tab: icon only, same height as the app tabs.
-           The CONTENT box is exactly the icon (15px, see setIconSize below),
-           because Qt left-aligns an icon inside a content box wider than it —
-           any slack here lands entirely on the right and the icon looks
-           left-hugging. Symmetric padding does the centring instead, and sets
-           the visible plate at 5+15+5 = 25px, which is the design's ~1.2x of
-           the 20px tab height. */
-        QTabBar::tab:first, QTabBar::tab:only-one {
-            min-width: 15px;
-            max-width: 15px;
-            height: 20px;
-            padding: 0px 5px 0px 5px;
-        }
+            QTabBar::tab:!selected {
+                background: %4;
+                color: %5;
+            }
 
-        QTabBar::tab:!selected {
-            background: rgba(38, 38, 38, 0.6);
-            color: #626262;
-        }
-
-        QTabBar::tab:hover {
-            background: #262626;
-        }
-    )"));
+            QTabBar::tab:hover {
+                background: %2;
+            }
+        )").arg(ThemeColours::css("background"),
+                ThemeColours::css("backgroundSecondary"),
+                ThemeColours::css("textSecondary"),
+                ThemeColours::css("backgroundSecondary", 0.6),
+                ThemeColours::css("textTertiary"))
+            .arg(ThemeColours::metric("spacing.small"))
+            .arg(ThemeColours::metric("spacing.tiny")));
+    });
 
     connect(tabBar, &QTabBar::tabMoved, this, [this, tabBar](int from, int to) {
         Q_UNUSED(from)
         Q_UNUSED(to)
         QPointer<QTabBar> guard(tabBar);
         QTimer::singleShot(0, this, [this, guard]() {
-            if (!guard) return;
-            for (int i = 0; i < guard->count(); ++i) {
-                if (!guard->tabText(i).isEmpty()) continue;
-                if (i != 0) guard->moveTab(i, 0);
-                break;
-            }
-            installTabBarCloseButtons(guard);
+            if (guard) installTabBarCloseButtons(guard);
         });
     });
 
     connect(tabBar, &QTabBar::tabCloseRequested, this,
             [this, tabBar](int index) {
+                if (isWelcomeTab(tabBar, index)) return;
                 const QString moduleName = moduleNameForTabText(tabBar->tabText(index));
                 if (moduleName.isEmpty()) return;
                 emit pluginClosed(moduleName);
@@ -697,7 +708,8 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                     const int idx = guard->currentIndex();
                     if (idx < 0) return;
                     if (guard->tabText(idx) == kTabBarSpacerName) return;
-                    emit activeAppChanged(moduleNameForTabText(guard->tabText(idx)));
+                    emit activeAppChanged(isWelcomeTab(guard, idx)
+                                              ? QString() : moduleNameForTabText(guard->tabText(idx)));
                 });
             });
 }
@@ -707,20 +719,23 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
     if (!tabBar) return;
     const QTabBar::ButtonPosition closeSide = QTabBar::LeftSide;
     for (int i = 0; i < tabBar->count(); ++i) {
-        if (tabBar->tabText(i).isEmpty()
+        if (isWelcomeTab(tabBar, i)
             || tabBar->tabText(i) == kTabBarSpacerName) {
             continue;
         }
         if (tabBar->tabButton(i, closeSide)) continue;
         auto* btn = new QToolButton(tabBar);
         btn->setIcon(qApp->style()->standardIcon(QStyle::SP_TitleBarCloseButton));
-        btn->setIconSize(QSize(12, 12));
-        btn->setFixedSize(12, 12);
+        const int closeSize = ThemeColours::metric("size.iconXSmall");
+        btn->setIconSize(QSize(closeSize, closeSize));
+        btn->setFixedSize(closeSize, closeSize);
         btn->setCursor(Qt::PointingHandCursor);
-        btn->setStyleSheet(QStringLiteral(R"(
-            QToolButton { background: transparent; border: none; }
-            QToolButton:hover { background: rgba(255,255,255,0.1); border-radius: 6px; }
-        )"));
+        ThemeColours::bind(btn, [btn, closeSize] {
+            btn->setStyleSheet(QStringLiteral(R"(
+                QToolButton { background: transparent; border: none; }
+                QToolButton:hover { background: %1; border-radius: %2px; }
+            )").arg(ThemeColours::css("text", 0.1)).arg(closeSize / 2));
+        });
         connect(btn, &QToolButton::clicked, this, [tabBar, btn, closeSide]() {
             for (int j = 0; j < tabBar->count(); ++j) {
                 if (tabBar->tabButton(j, closeSide) == btn) {
@@ -762,7 +777,9 @@ void WorkspaceArea::insetTabBarGeometry(QTabBar* tabBar, int insetPx)
 void WorkspaceArea::styleAllTabBars()
 {
     static const char* kStyledMarker = "logosStyled";
-    for (auto* tabBar : findChildren<QTabBar*>()) {
+    // The docks' tab bars only, which Qt makes this window's children; an
+    // app's own tab bars are left as the app made them.
+    for (auto* tabBar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly)) {
         if (!tabBar->property(kStyledMarker).toBool()) {
             tabBar->setProperty(kStyledMarker, true);
             customizeTabBarStyle(tabBar);
@@ -774,7 +791,7 @@ void WorkspaceArea::styleAllTabBars()
         for (int i = 0; i < tabBar->count(); ++i) {
             const QString tabText = tabBar->tabText(i);
             if (tabText == kTabBarSpacerName) continue;
-            if (tabText.isEmpty()) {
+            if (isWelcomeTab(tabBar, i)) {
                 static const QIcon welcomeIcon = welcomeTabIcon();
                 if (!welcomeIcon.isNull()) tabBar->setTabIcon(i, welcomeIcon);
                 continue;
@@ -803,8 +820,7 @@ void WorkspaceArea::syncWelcomeVisibility()
     for (QTabBar* bar : m_sideBySide ? QList<QTabBar*>{} : findChildren<QTabBar*>()) {
         const int idx = bar->currentIndex();
         if (idx < 0) continue;
-        const QString current = bar->tabText(idx);
-        welcomeIsCurrent = current.isEmpty() || current == kTabBarSpacerName;
+        welcomeIsCurrent = isWelcomeTab(bar, idx) || bar->tabText(idx) == kTabBarSpacerName;
         break;
     }
 
@@ -887,21 +903,7 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                 insetTabBarGeometry(tabBar, kTabBarInsetPx);
             break;
         }
-        case QEvent::MouseButtonPress: {
-            const QPoint pos = static_cast<QMouseEvent*>(event)->position().toPoint();
-            const int idx = tabBar->tabAt(pos);
-            m_pressedWelcomeTab = idx >= 0 && tabBar->tabText(idx).isEmpty();
-            break;
-        }
-        case QEvent::MouseButtonRelease: {
-            m_pressedWelcomeTab = false;
-            break;
-        }
         case QEvent::MouseMove: {
-            if (m_pressedWelcomeTab
-                && (static_cast<QMouseEvent*>(event)->buttons() & Qt::LeftButton)) {
-                return true;
-            }
             const QPoint pos = static_cast<QMouseEvent*>(event)->position().toPoint();
             for (int i = 0; i < tabBar->count(); ++i) {
                 QWidget* closeBtn = tabBar->tabButton(i, QTabBar::LeftSide);
@@ -982,7 +984,8 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                 const QString& name = it.key();
                 for (QTabBar* tabBar : findChildren<QTabBar*>()) {
                     for (int i = 0; i < tabBar->count(); ++i) {
-                        if (moduleNameForTabText(tabBar->tabText(i)) == name)
+                        if (!isWelcomeTab(tabBar, i)
+                            && moduleNameForTabText(tabBar->tabText(i)) == name)
                             tabBar->setTabIcon(i, icon);
                     }
                 }

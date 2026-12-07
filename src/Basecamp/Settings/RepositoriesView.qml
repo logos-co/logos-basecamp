@@ -4,6 +4,7 @@ import QtQuick.Layouts
 
 import Logos.Controls
 import Logos.Icons
+import Logos.Layouts
 import Logos.Theme
 
 Item {
@@ -26,18 +27,28 @@ Item {
     function reportOperationResult(operation, url, success, error) {
         // A refused source snaps the selector back to the real one.
         if (operation === "setDownloadSource" && !success) d.pendingDownloadSource = ""
+        if (operation === "refresh")
+            d.refreshedAt = new Date().toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
         if (success) {
-            d.lastError = ""
+            // A read clears only what a read raised, not a refused change.
+            if (operation !== "list" || d.lastErrorFromList) d.lastError = ""
             if (operation === "add") d.newRepoUrl = ""
             return
         }
-        d.lastError = error.length > 0 ? error : qsTr("Operation failed")
+        d.lastErrorFromList = operation === "list"
+        if (operation === "refresh" && error.length > 0)
+            d.lastError = qsTr("Some repositories couldn't be refreshed:") + "\n" + error
+        else
+            d.lastError = error.length > 0 ? error : qsTr("Operation failed")
     }
 
     QtObject {
         id: d
         property string newRepoUrl: ""
         property string lastError: ""
+        property bool lastErrorFromList: false
+        // When Refresh last answered, as the time of day.
+        property string refreshedAt: ""
         property string pendingRemoveUrl: ""
 
         readonly property var downloadSourceValues: ["any", "logos", "http"]
@@ -88,22 +99,22 @@ Item {
         id: scroll
         anchors.fill: parent
         anchors.margins: Theme.spacing.large
+        contentWidth: availableWidth
         clip: true
 
         ColumnLayout {
             width: scroll.availableWidth
             spacing: Theme.spacing.large
 
-            // Header.
-            RowLayout {
+            LogosItemLayout {
                 Layout.fillWidth: true
-                spacing: Theme.spacing.medium
 
                 ColumnLayout {
-                    Layout.fillWidth: true
                     spacing: Theme.spacing.tiny
 
                     LogosText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
                         text: qsTr("Package Repositories")
                         font.pixelSize: Theme.typography.panelTitleText
                         font.weight: Theme.typography.weightMedium
@@ -118,50 +129,36 @@ Item {
                     }
                 }
 
-                LogosButton {
+                meta: LogosButton {
                     objectName: "repositories.refreshButton"
                     text: root.loading ? qsTr("Refreshing…") : qsTr("Refresh")
                     enabled: !root.loading
                     implicitWidth: 120
-                    implicitHeight: 36
+                    implicitHeight: Theme.size.controlMedium
                     onClicked: root.refreshRequested()
                 }
             }
 
-            // Error banner — shown until the next successful op.
-            Rectangle {
-                objectName: "repositories.errorBanner"
+            LogosText {
+                objectName: "repositories.refreshedAt"
                 Layout.fillWidth: true
-                visible: d.lastError.length > 0
-                radius: Theme.spacing.radiusSmall
-                color: Theme.colors.getColor(Theme.palette.error, 0.12)
-                border.color: Theme.palette.error
-                border.width: 1
-                implicitHeight: errorRow.implicitHeight + Theme.spacing.medium * 2
+                visible: d.refreshedAt.length > 0 && !root.loading
+                wrapMode: Text.WordWrap
+                text: qsTr("Refreshed at %1.").arg(d.refreshedAt)
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSecondary
+            }
 
-                RowLayout {
-                    id: errorRow
-                    anchors.fill: parent
-                    anchors.margins: Theme.spacing.medium
-                    spacing: Theme.spacing.medium
-
-                    LogosText {
-                        Layout.fillWidth: true
-                        text: d.lastError
-                        color: Theme.palette.text
-                        font.pixelSize: Theme.typography.secondaryText
-                        wrapMode: Text.WordWrap
-                    }
-                    LogosIconButton {
-                        objectName: "repositories.errorDismiss"
-                        iconSource: LogosIcons.close
-                        size: 20
-                        iconSize: 14
-                        iconColor: Theme.palette.textTertiary
-                        background: Item {}
-                        onClicked: d.lastError = ""
-                    }
-                }
+            LogosNotice {
+                objectName: "repositories.errorBanner"
+                closeButtonItem.objectName: "repositories.errorDismiss"
+                Layout.fillWidth: true
+                severity: LogosNotice.Error
+                message: d.lastError
+                shown: false
+                closable: true
+                onMessageChanged: shown = message.length > 0
+                onDismissed: d.lastError = ""
             }
 
             // Duplicate-name warning. Derived from the current repository
@@ -201,6 +198,8 @@ Item {
                 visible: root.downloadSource.length > 0
 
                 LogosText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTr("Download source")
                     font.pixelSize: Theme.typography.subtitleText
                     font.weight: Theme.typography.weightMedium
@@ -217,8 +216,9 @@ Item {
                 LogosComboBox {
                     objectName: "repositories.downloadSource"
                     Layout.topMargin: Theme.spacing.tiny
-                    Layout.preferredWidth: 260
-                    Layout.preferredHeight: 40
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 260
+                    Layout.preferredHeight: Theme.size.controlLarge
                     model: d.downloadSourceLabels
                     currentIndex: d.downloadSourceIndex
                     onActivated: function(idx) {
@@ -238,36 +238,41 @@ Item {
                 spacing: Theme.spacing.small
 
                 LogosText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTr("Add a repository")
                     font.pixelSize: Theme.typography.subtitleText
                     font.weight: Theme.typography.weightMedium
                     color: Theme.palette.text
                 }
                 LogosText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTr("Paste the URL of a logos-repo.json index.")
                     font.pixelSize: Theme.typography.secondaryText
                     color: Theme.palette.textTertiary
                 }
 
-                RowLayout {
+                LogosItemLayout {
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.spacing.tiny
+                    minimumContentWidth: 200
                     spacing: Theme.spacing.small
 
                     LogosTextField {
                         id: urlInput
                         objectName: "repositories.urlField"
-                        Layout.fillWidth: true
                         placeholderText: qsTr("https://example.com/logos-repo.json")
                         text: d.newRepoUrl
                         onTextChanged: if (text !== d.newRepoUrl) d.newRepoUrl = text
                     }
-                    LogosButton {
+                    meta: LogosButton {
                         objectName: "repositories.addButton"
                         text: qsTr("Add")
                         enabled: d.newRepoUrl.trim().length > 0
+                        Layout.fillWidth: true
                         implicitWidth: 100
-                        implicitHeight: 40
+                        implicitHeight: Theme.size.controlLarge
                         onClicked: root.addRequested(d.newRepoUrl.trim())
                     }
                 }
@@ -277,7 +282,7 @@ Item {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.bottomMargin: Theme.spacing.medium
-                Layout.preferredHeight: 1
+                Layout.preferredHeight: Theme.size.borderWidth
                 color: Theme.palette.borderSubtle
             }
 
@@ -294,6 +299,7 @@ Item {
                     readonly property string resolveError: modelData.resolveError || ""
                     readonly property bool   isDefault:    modelData.isDefault === true
                     readonly property bool   isEnabled:    modelData.enabled !== false
+                    readonly property bool   nameReused:   d.isDuplicateName(claimedName)
 
                     objectName: "repositories.row." + url
                     Layout.fillWidth: true
@@ -301,7 +307,7 @@ Item {
                     radius: Theme.spacing.radiusLarge
                     color: Theme.palette.background
                     border.color: Theme.palette.borderSubtle
-                    border.width: 1
+                    border.width: Theme.size.borderWidth
 
                     ColumnLayout {
                         id: rowCol
@@ -309,7 +315,7 @@ Item {
                         anchors.margins: Theme.spacing.medium
                         spacing: Theme.spacing.tiny
 
-                        RowLayout {
+                        LogosItemLayout {
                             Layout.fillWidth: true
                             spacing: Theme.spacing.small
 
@@ -319,50 +325,55 @@ Item {
                                 font.weight: Theme.typography.weightMedium
                                 color: Theme.palette.text
                                 elide: Text.ElideRight
-                                Layout.fillWidth: true
                             }
-                            LogosBadge {
-                                visible: isDefault
-                                text: qsTr("Default")
-                                color: Theme.palette.accentOrange
-                            }
-                            LogosBadge {
-                                visible: !isEnabled
-                                text: qsTr("Disabled")
-                                color: Theme.palette.textTertiary
-                            }
-                            LogosBadge {
-                                objectName: "repositories.duplicateNameBadge." + url
-                                visible: d.isDuplicateName(claimedName)
-                                text: qsTr("Name reused")
-                                color: Theme.palette.warning
-                            }
-                            LogosBadge {
-                                visible: resolveError.length > 0
-                                text: qsTr("Unreachable")
-                                color: Theme.palette.error
-                            }
-                            LogosSwitch {
-                                objectName: "repositories.enableSwitch." + url
-                                checked: isEnabled
-                                onToggled: root.setEnabledRequested(url, checked)
-                            }
-                            LogosIconButton {
-                                objectName: "repositories.remove." + url
-                                size: 32
-                                iconSize: 18
-                                iconSource: LogosIcons.trash
-                                flat: true
-                                Accessible.name: qsTr("Remove")
-                                onClicked: {
-                                    if (isDefault) {
-                                        d.pendingRemoveUrl = url
-                                        removeDefaultDialog.open()
-                                    } else {
-                                        root.removeRequested(url)
+
+                            meta: [
+                                LogosBadge {
+                                    visible: isDefault
+                                    text: qsTr("Default")
+                                    color: Theme.palette.accentOrange
+                                },
+                                LogosBadge {
+                                    visible: !isEnabled
+                                    text: qsTr("Disabled")
+                                    color: Theme.palette.textTertiary
+                                },
+                                LogosBadge {
+                                    objectName: "repositories.duplicateNameBadge." + url
+                                    visible: nameReused
+                                    text: qsTr("Name reused")
+                                    color: Theme.palette.warning
+                                },
+                                LogosBadge {
+                                    visible: resolveError.length > 0
+                                    text: qsTr("Unreachable")
+                                    color: Theme.palette.error
+                                }
+                            ]
+
+                            trailing: [
+                                LogosSwitch {
+                                    objectName: "repositories.enableSwitch." + url
+                                    checked: isEnabled
+                                    onToggled: root.setEnabledRequested(url, checked)
+                                },
+                                LogosIconButton {
+                                    objectName: "repositories.remove." + url
+                                    size: Theme.size.controlSmall
+                                    iconSize: 18
+                                    iconSource: LogosIcons.trash
+                                    flat: true
+                                    Accessible.name: qsTr("Remove")
+                                    onClicked: {
+                                        if (isDefault) {
+                                            d.pendingRemoveUrl = url
+                                            removeDefaultDialog.open()
+                                        } else {
+                                            root.removeRequested(url)
+                                        }
                                     }
                                 }
-                            }
+                            ]
                         }
 
                         LogosSelectableText {
@@ -418,9 +429,8 @@ Item {
     LogosWarningDialog {
         id: removeDefaultDialog
 
-        anchors.centerIn: parent
         title: qsTr("Remove default repository?")
-        width: 420
+        preferredWidth: 420
 
         message: qsTr("The default Logos repository provides the official package catalog. "
                       + "Copy the URL first if you want to restore it later — you can re-add it "

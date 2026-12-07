@@ -34,7 +34,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import {
   assertResponsive,
@@ -49,7 +49,8 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeLifecycleFixtures } from "./fixtures/lgx.mjs";
+import { makeLgx, makeLifecycleFixtures, makeSigningKey, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, "..");
@@ -71,6 +72,8 @@ const FIRST_RUN_WAIT_MS = 30000;
 // The Package Manager spawns a ui-host and waits on its ready handshake
 // (PluginLoader gives that 30 s) before its QML compiles.
 const PMUI_WAIT_MS = 45000;
+// App Manager the same, and then its catalog.
+const APP_MANAGER_WAIT_MS = 60000;
 // Above the longest bounded teardown a single module can cost (see
 // shutdown-tests.mjs).
 const SHUTDOWN_WAIT_MS = 25000;
@@ -216,8 +219,8 @@ class App {
 async function passOnboarding(app) {
   let onboarding = false;
   await app.waitFor(async () => {
-    if (await app.findByObjectName("welcomePage.greeting")) return;
     if (await app.findByObjectName("onboardingView")) { onboarding = true; return; }
+    if (await app.findByObjectName("welcomePage.greeting")) return;
     throw new Error("neither onboardingView nor welcomePage.greeting is in the QML tree");
   }, { timeout: FIRST_RUN_WAIT_MS, interval: 500, description: "onboarding or the welcome page" });
   if (!onboarding) return;
@@ -231,7 +234,8 @@ async function passOnboarding(app) {
 
 // ---------------------------------------------------------------------------
 // Runner. Body-return protocol: throw = FAIL; return skipTest(reason) = SKIP;
-// else PASS. opts: { xfail } — loud on unexpected pass; { skip } — not run.
+// else PASS. opts: { xfail } — loud on unexpected pass; { skip } — not run;
+// { env } — for the app.
 // ---------------------------------------------------------------------------
 class SkipTest {
   constructor(reason) { this.reason = reason; }
@@ -260,7 +264,8 @@ async function runTest(name, body, opts = {}) {
   }
 
   const userDir = makeUserDir("basecamp-lifecycle");
-  const child = spawnBasecamp(APP_BIN, userDir);
+  if (opts.seed) opts.seed(userDir);
+  const child = spawnBasecamp(APP_BIN, userDir, { env: opts.env ?? {} });
   const logChunks = [];
   child.stdout.on("data", (d) => logChunks.push(d));
   child.stderr.on("data", (d) => logChunks.push(d));
@@ -369,8 +374,9 @@ async function openPackageManager(app) {
 const INSTALL_GATE = "confirmationDialog.installGate";
 const INSTALL_ERROR = "confirmationDialog.installError";
 
-// What PackageCoordinator::beginPackageConfirmation logs when a confirm_*
-// intent arrives while a dialog already owns the screen.
+// What PackageCoordinator::beginPackageConfirmation logs when it refuses a
+// confirm_* intent because a dialog already owns the screen. The queue
+// (ConfirmationQueue) shows one at a time, so a waiting request never gets it.
 const REFUSAL_LOG = "confirmation in flight, refusing";
 // What UIPluginManager::onPmuiInstallProgress logs when PMUI reports a failed
 // install over its progress signal (the same report opens INSTALL_ERROR).
@@ -383,9 +389,8 @@ async function waitGateHidden(app, timeout = 5000) {
   }, { timeout, interval: 100, description: "the install gate to close" });
 }
 
-// Title and body of an OPEN gate, read from its contentItem subtree: the
-// title is the first rendered text (the header row), the body the LogosText
-// named confirmationDialog.body.
+// Title and body of an OPEN gate: its title, and the texts its header and
+// content render, the body being the LogosText named confirmationDialog.body.
 async function gateTexts(app, gate) {
   const nodes = JSON.parse(await app.evalOn(gate, `(() => {
     const out = [];
@@ -397,17 +402,18 @@ async function gateTexts(app, gate) {
       if (!kids || typeof kids.length !== "number") return;
       for (let i = 0; i < kids.length; i += 1) walk(kids[i]);
     };
+    walk(header);
     walk(contentItem);
     return JSON.stringify(out);
   })()`));
   const body = nodes.find((n) => n.objectName === "confirmationDialog.body");
-  const title = nodes.find((n) => n.text.length > 0 && n !== body);
-  return { title: title ? title.text : "", body: body ? body.text : "", texts: nodes.map((n) => n.text) };
+  const title = await app.evalOn(gate, "title");
+  return { title: typeof title === "string" ? title : "", body: body ? body.text : "", texts: nodes.map((n) => n.text) };
 }
 
-// PMU's installLocalPackage with nothing waited on: for a test that expects
-// the gate to stay open, or another dialog, or a refusal. Returns the moment
-// the call had been made on the Qt side.
+// PMU's installLocalPackage with nothing waited on: for a test that fires
+// more than one, or expects the gate to stay open. Returns the moment the
+// call had been made on the Qt side.
 async function installLocalPackage(app, store, lgxPath) {
   await app.send("callMethod", {
     objectId: store.id, method: "installLocalPackage", args: [`file://${resolve(lgxPath)}`],
@@ -465,16 +471,6 @@ async function installFailureWitness(app, log) {
   const line = log().split("\n").find((l) => l.includes(PMUI_FAILURE_LOG));
   if (line) return { via: "app log", text: line.trim() };
   return null;
-}
-
-// Closes Basecamp's "Install Failed" notice if it is open.
-async function dismissInstallError(app) {
-  const dialog = await app.findByObjectName(INSTALL_ERROR);
-  if (!dialog || (await app.evalOn(dialog, "visible")) !== true) return;
-  await app.click(`${INSTALL_ERROR}.confirm`);
-  await app.waitFor(async () => {
-    assertEq(await app.evalOn(dialog, "visible"), false, `${INSTALL_ERROR} visible`);
-  }, { timeout: 5000, interval: 100, description: "the Install Failed notice to close" });
 }
 
 // ---------------------------------------------------------------------------
@@ -542,15 +538,16 @@ results.push(await runTest("install: cancelling the install gate leaves nothing 
     assertEq(await rowCount(), rowsBefore, "uiModulesModel.rowCount() after the second cancel");
   }));
 
-// B2. Two confirm_install requests back-to-back. Only one dialog may own the
-// screen, so PackageCoordinator::beginPackageConfirmation refuses the second
-// — with an answer (errFailed, logged as "confirmation in flight, refusing"),
-// never by repointing the open gate at the newcomer (the user would be
-// consenting to a package they never read about) and never by dropping the
-// dispatch (the requester would wait out the broker's full deadline). The
-// refusal releases nothing it did not take: the first gate still answers for
-// its own package, and a later request for the refused one opens a fresh gate.
-results.push(await runTest("install: two confirmations in flight — the second is refused with an answer, never clobbered or dropped",
+// B2. Two local installs asked for back-to-back. Only one dialog may own the
+// screen, and each is the person's to answer, so the second waits its turn:
+// Package Manager holds a local file behind the one before it and asks
+// Basecamp only once that one is through. Nothing is refused (before the
+// queue, a second confirmation was answered errFailed, "confirmation in
+// flight, refusing"), the open gate is never repointed at the newcomer (the
+// person would be consenting to a package they never read about), and the
+// second is not dropped: its own gate opens, unasked, once the first is
+// installed, and confirming it installs it.
+results.push(await runTest("install: two local installs back-to-back — the second waits its turn, never refused, clobbered or dropped",
   async ({ app, userDir, log, note }) => {
     await openPackageManager(app);
     const store = await app.requireObject("pmui.BackendStore");
@@ -558,32 +555,39 @@ results.push(await runTest("install: two confirmations in flight — the second 
     assertEq(await app.evalOn(gate, "visible"), false, `${INSTALL_GATE} visible before any install`);
     const pluginDirA = join(userDir, "plugins", "test_qml_only");
     const pluginDirB = join(userDir, "plugins", "test_qml_only_b");
+    const B_NAMED = /test_qml_only_b|Test QML Only B/;
     const gateNames = async () => ({
       name: await app.evalOn(gate, "moduleName"),
       ...(await gateTexts(app, gate)),
     });
+    const assertNothingRefused = async (when) => {
+      for (const line of [REFUSAL_LOG, PMUI_FAILURE_LOG]) {
+        if (log().includes(line)) throw new Error(`app log has "${line}" ${when}`);
+      }
+      const failure = await app.findByObjectName(INSTALL_ERROR);
+      if (failure && (await app.evalOn(failure, "visible")) === true) {
+        throw new Error(`"Install Failed" is shown ${when}: ` +
+                        `${await app.evalOn(failure, "moduleName")}: ${await app.evalOn(failure, "errorMessage")}`);
+      }
+    };
 
     // Two raw requests, A then B, back-to-back: installViaPmu cannot fire the
     // second, it blocks on the gate the first one opens.
-    const firstDone = await installLocalPackage(app, store, FIXTURES.A_0_1_1);
-    const secondDone = await installLocalPackage(app, store, FIXTURES.B_0_1_1);
-    const gapMs = secondDone - firstDone;
-    note(`second installLocalPackage made ${gapMs} ms after the first`);
-    if (gapMs > 200) {
-      throw new Error(`the two installLocalPackage calls were ${gapMs} ms apart, want under 200 ms`);
-    }
+    await installLocalPackage(app, store, FIXTURES.A_0_1_1);
+    await installLocalPackage(app, store, FIXTURES.B_0_1_1);
 
     // Exactly one gate, and it is A's: moduleName (what confirm answers for)
-    // and the body (what the user reads) agree on test_qml_only.
+    // and the body (what the person reads) agree on test_qml_only.
     await app.waitFor(async () => {
       assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
     }, { timeout: 30000, interval: 200, description: "the install gate to open" });
     const A_BODY_RE = /^Install '(Test QML Only|test_qml_only)' v0\.1\.1\b/;
     const assertGateIsA = async (when) => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible ${when}`);
       const { name, title, body } = await gateNames();
       assertEq(title, "Install Package?", `install gate title ${when}`);
       assertEq(name, "test_qml_only", `install gate moduleName ${when}`);
-      if (!A_BODY_RE.test(body) || /test_qml_only_b|Test QML Only B/.test(body)) {
+      if (!A_BODY_RE.test(body) || B_NAMED.test(body)) {
         throw new Error(`install gate body ${when} does not name A alone: ${JSON.stringify(body)}`);
       }
       return body;
@@ -597,40 +601,17 @@ results.push(await runTest("install: two confirmations in flight — the second 
     const upgradeGate = await app.requireObject("confirmationDialog.upgradeCascade");
     assertEq(await app.evalOn(upgradeGate, "visible"), false, "confirmationDialog.upgradeCascade visible");
 
-    // Before the gate is answered: B is refused, and refused with an answer.
-    await app.waitFor(async () => {
-      if (!log().includes(REFUSAL_LOG)) throw new Error(`app log has no "${REFUSAL_LOG}"`);
-    }, { timeout: 5000, interval: 100, description: "the second confirmation to be refused" });
-    let report = null;
-    await app.waitFor(async () => {
-      report = await pmuiErrorReport(app, log);
-      if (!report || report.text.length === 0) {
-        throw new Error("no error reported for B yet" + (report?.hook ? " (pmui.messageNotice is empty)" : ""));
+    // While A's gate is unanswered, B waits: 5 s in which the gate stays A's,
+    // nothing is refused or reported failed, and nothing of either is on disk.
+    const waitEnd = Date.now() + 5000;
+    while (Date.now() < waitEnd) {
+      await assertGateIsA("while B waits");
+      await assertNothingRefused("while B waits");
+      for (const dir of [pluginDirA, pluginDirB]) {
+        if (existsSync(dir)) throw new Error(`${dir} exists before A's gate is answered`);
       }
-    }, { timeout: 5000, interval: 200, description: "PMUI to report an error for B" }).catch((e) => {
-      // The hook exists and stays empty: the refusal went unreported, a
-      // failure. No hook at all: the refusal is still proven by the log line
-      // above and by no second gate ever opening (below); the missing
-      // automation hook is a finding, not something to paper over here.
-      if (report?.hook) throw e;
-      note("PMUI's error for B is not readable from the shell (no pmui.messageNotice, " +
-           "no Install Failed notice, no install-failure log line); the refusal is " +
-           "asserted through Basecamp's log line and the no-second-gate watch");
-    });
-    if (report && report.text.length > 0) {
-      note(`B refused, reported via ${report.via}: ${report.text}`);
-      // By its raw name or its display name (the fixture's "Test QML Only B"),
-      // whichever the witness renders — but it has to be about B.
-      if (!/test_qml_only_b|Test QML Only B/.test(report.text)) {
-        throw new Error(`the error reported via ${report.via} does not name test_qml_only_b: ${report.text}`);
-      }
+      await sleep(400);
     }
-    // The refusal must not have touched A's gate.
-    assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible after the refusal`);
-    await assertGateIsA("after the refusal");
-    // Basecamp's own notice, if the refusal surfaced there, must not sit over
-    // the gate when it is answered.
-    await dismissInstallError(app);
 
     // Confirm A's gate — once the signer check has enabled the button — and
     // look one last time at what is being answered.
@@ -640,47 +621,35 @@ results.push(await runTest("install: two confirmations in flight — the second 
     }, { timeout: 30000, interval: 300, description: "the install gate's confirm to enable" });
     await assertGateIsA("when confirmed");
     await app.send("callMethod", { objectId: confirmButton.id, method: "clicked" });
-    await waitGateHidden(app, 5000);
 
-    // A installs. B does not, and no gate reopens for it: 10 s in which the
-    // install gate stays hidden and B's tile never appears.
-    await app.requireObject("sidebar.app.test_qml_only", 60000);
+    // B's turn comes with no new request: the same gate opens again, for B.
+    // It is asked about only once A is through, so A is on disk by then and
+    // nothing of B is.
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "test_qml_only_b", "the install gate");
+    }, { timeout: 60000, interval: 200, description: "the install gate to open for B at its turn" });
     if (!existsSync(join(pluginDirA, "manifest.json"))) {
-      throw new Error(`${pluginDirA}/manifest.json missing after confirming A`);
+      throw new Error(`${pluginDirA}/manifest.json missing when B is asked about`);
     }
-    const watchEnd = Date.now() + 10000;
-    while (Date.now() < watchEnd) {
-      if ((await app.evalOn(gate, "visible")) === true) {
-        const { name, body } = await gateNames();
-        throw new Error(`a second install gate opened after A's was answered: ` +
-                        `moduleName=${JSON.stringify(name)} body=${JSON.stringify(body)}`);
-      }
-      if (await app.findByObjectName("sidebar.app.test_qml_only_b")) {
-        throw new Error("sidebar.app.test_qml_only_b appeared: the refused request installed B");
-      }
-      await sleep(400);
-    }
-    if (existsSync(pluginDirB)) throw new Error(`${pluginDirB} exists: the refused request installed B`);
-    // A late "Install Failed" notice for B is PMUI's report, not a gate.
-    await dismissInstallError(app);
-
-    // The slot was released with the answer: asking for B again opens a fresh
-    // gate that names B, and confirming it installs B.
+    if (existsSync(pluginDirB)) throw new Error(`${pluginDirB} exists before B's gate is answered`);
     const B_BODY_RE = /^Install '(Test QML Only B|test_qml_only_b)' v0\.1\.1\b/;
-    await installViaPmu(app, FIXTURES.B_0_1_1, {
-      confirm: true,
-      whileOpen: async (open) => {
-        const { title, body } = await gateTexts(app, open);
-        assertEq(title, "Install Package?", "install gate title for B");
-        assertEq(await app.evalOn(open, "moduleName"), "test_qml_only_b", "install gate moduleName for B");
-        if (!B_BODY_RE.test(body)) {
-          throw new Error(`install gate body for B ${JSON.stringify(body)} does not start ` +
-                          `"Install 'test_qml_only_b' v0.1.1"`);
-        }
-        note(`fresh gate body: ${body}`);
-      },
-    });
-    await waitGateHidden(app, 5000);
+    const { title: titleB, body: bodyB } = await gateNames();
+    assertEq(titleB, "Install Package?", "install gate title for B");
+    if (!B_BODY_RE.test(bodyB)) {
+      throw new Error(`install gate body for B ${JSON.stringify(bodyB)} does not start ` +
+                      `"Install 'test_qml_only_b' v0.1.1"`);
+    }
+    note(`B's gate body: ${bodyB}`);
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+    await assertNothingRefused("when B is asked about");
+
+    // Confirming B's gate installs B, beside A.
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirmButton, "enabled"), true, `${INSTALL_GATE}.confirm enabled`);
+    }, { timeout: 30000, interval: 300, description: "B's gate's confirm to enable" });
+    assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "test_qml_only_b", "the install gate when confirmed");
+    await app.send("callMethod", { objectId: confirmButton.id, method: "clicked" });
+    await waitGateHidden(app, 15000);
     await app.requireObject("sidebar.app.test_qml_only_b", 60000);
     if (!existsSync(join(pluginDirB, "manifest.json"))) {
       throw new Error(`${pluginDirB}/manifest.json missing after confirming B`);
@@ -688,6 +657,7 @@ results.push(await runTest("install: two confirmations in flight — the second 
     if (!(await app.findByObjectName("sidebar.app.test_qml_only"))) {
       throw new Error("sidebar.app.test_qml_only vanished while B installed");
     }
+    await assertNothingRefused("after both installed");
   }));
 
 // B3. An install gate nobody answers. PMUI's confirm_install is an intent the
@@ -758,6 +728,10 @@ results.push(await runTest("install: gate left unanswered stays open and still w
     await app.waitFor(async () => {
       assertEq(await app.evalOn(confirmButton, "enabled"), true, `${INSTALL_GATE}.confirm enabled`);
     }, { timeout: 5000, interval: 200, description: "the install gate's confirm to be enabled" });
+    if (existsSync(join(pluginDir, "manifest.json")) ||
+        (await app.findByObjectName("sidebar.app.test_qml_only"))) {
+      throw new Error("A installed before the unanswered gate was confirmed");
+    }
     await app.send("callMethod", { objectId: confirmButton.id, method: "clicked" });
     await waitGateHidden(app, 5000);
 
@@ -983,6 +957,2019 @@ results.push(await runTest("install: reinstalling the same version — wording a
     // Launching moves the tile between Repeaters (same name, new object): still one.
     assertEq(await tileCount(), 1, `${TILE} instances with the app open`);
   }));
+
+// A click on an app that isn't installed shows its details beside the list;
+// their Install asks Basecamp. The panel's button is there, hidden, before the
+// details come: wait until it offers Install.
+async function clickDetailsInstall(app) {
+  const install = await app.requireObject("appManager.details.action", 30000);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(install, "visible && enabled ? text : ''"), "Install",
+             "the details' Install");
+  }, { timeout: 30000, interval: 300, description: "the app's details to offer Install" });
+  await app.send("callMethod", { objectId: install.id, method: "clicked" });
+}
+
+// Picks `version` in a details row's version picker (`row`, its
+// appManager.details.package.* object), as the person does: by its place in
+// the list it shows. What the pick sends is App Manager's to say.
+async function pickVersion(app, row, version) {
+  const picked = await app.evalOn(row, `(() => {
+    const find = (node) => {
+      if (!node) return null;
+      if (node.objectName === "packageRow.versionPicker") return node;
+      const kids = node.children;
+      for (let i = 0; kids && i < kids.length; i += 1) {
+        const found = find(kids[i]);
+        if (found) return found;
+      }
+      return null;
+    };
+    let picker = null;
+    for (let i = 0; !picker && i < children.length; i += 1) picker = find(children[i]);
+    const index = picker ? Array.from(picker.model).indexOf(${JSON.stringify(version)}) : -1;
+    if (index < 0) return false;
+    picker.activated(index);
+    return true;
+  })()`);
+  if (picked !== true) throw new Error(`the row's version picker has no ${version}`);
+}
+
+// B2. The first install from App Manager, end to end: its backend asks
+// Basecamp (basecamp.packages.confirm_install, through intents_module), the
+// gate names App Manager as the asker, and on Install the backend downloads
+// exactly the approved release from the repository and installs it. Then the
+// way back: App Manager asks to uninstall it (confirm_uninstall), Basecamp
+// plans the app's removal, and the backend removes what the answer names.
+let repo = null;
+try {
+  repo = await serveRepository(mkdtempSync(join(tmpdir(), "basecamp-lifecycle-repo-")),
+                               [FIXTURES.A_0_1_1]);
+} catch (e) {
+  repo = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("install and uninstall: App Manager asks, Basecamp's gate approves, App Manager does it",
+  async ({ app, userDir, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    // A click shows what installing it brings; Install there asks Basecamp.
+    const tile = await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+
+    const gate = await app.requireObject(INSTALL_GATE);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+    }, { timeout: 30000, interval: 300, description: "the install gate to open" });
+    assertEq(await app.evalOn(gate, "requesterName"), "app_manager_ui", "the gate's requester");
+    const { title, body } = await gateTexts(app, gate);
+    assertEq(title, "Install App?", "the gate's title, in App Manager's words");
+    note(`gate body: ${body}`);
+
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+    if (!existsSync(join(userDir, "plugins", "test_qml_only")))
+      throw new Error("test_qml_only is not in the user's plugins after the install");
+    await app.waitFor(async () => {
+      const installed = await app.findByObjectName("appManager.app.test_qml_only");
+      assertEq(installed && await app.evalOn(installed, "appData.isInstalled"), true,
+               "App Manager's tile installed");
+    }, { timeout: 30000, interval: 500, description: "App Manager's tile to say installed" });
+
+    const installedTile = await app.requireObject("appManager.app.test_qml_only");
+    await app.evalOn(installedTile, "detailsRequested(appData.name, appData.repositoryUrl)");
+    const uninstall = await app.requireObject("appManager.details.uninstall", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(uninstall, "visible"), true, "the details page's Uninstall");
+    }, { timeout: 30000, interval: 300, description: "the details page to offer Uninstall" });
+    await app.send("callMethod", { objectId: uninstall.id, method: "clicked" });
+
+    const dialog = await app.requireObject("uninstallDialog");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(dialog, "visible"), true, "uninstallDialog visible");
+      assertEq(await app.evalOn(dialog, "plan.loading === true"), false, "the plan, read");
+    }, { timeout: 30000, interval: 300, description: "the uninstall confirmation to open" });
+    assertEq(await app.evalOn(dialog, "plan.kind"), "app", "the plan removes an app");
+    assertEq(await app.evalOn(dialog, "plan.requester"), "app_manager_ui", "the uninstall's requester");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"), JSON.stringify(["test_qml_only"]),
+             "what it removes");
+    const remove = await app.requireObject("uninstallDialog.confirmButton");
+    await app.send("callMethod", { objectId: remove.id, method: "clicked" });
+
+    await app.waitFor(async () => {
+      if (existsSync(join(userDir, "plugins", "test_qml_only")))
+        throw new Error("test_qml_only is still in the user's plugins");
+      if (await app.findByObjectName("sidebar.app.test_qml_only"))
+        throw new Error("test_qml_only is still in the sidebar");
+    }, { timeout: 60000, interval: 500, description: "test_qml_only to be removed" });
+  }, repo.skip ? { skip: repo.skip } : { env: repo.env }));
+if (repo.close) await repo.close();
+
+// B3. An app App Manager removes takes with it what only it needed: Basecamp
+// plans both, says so, and its answer names both, which the backend removes.
+results.push(await runTest("uninstall: App Manager removes an app and what only it needed",
+  async ({ app, userDir }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const tile = await app.requireObject("appManager.app.orphan_app", APP_MANAGER_WAIT_MS);
+    await app.evalOn(tile, "detailsRequested(appData.name, appData.repositoryUrl)");
+    const uninstall = await app.requireObject("appManager.details.uninstall", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(uninstall, "visible"), true, "the details page's Uninstall");
+    }, { timeout: 30000, interval: 300, description: "the details page to offer Uninstall" });
+    await app.send("callMethod", { objectId: uninstall.id, method: "clicked" });
+
+    const dialog = await app.requireObject("uninstallDialog");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(dialog, "visible"), true, "uninstallDialog visible");
+      assertEq(await app.evalOn(dialog, "plan.loading === true"), false, "the plan, read");
+    }, { timeout: 30000, interval: 300, description: "the uninstall confirmation to open" });
+    assertEq(await app.evalOn(dialog, "plan.kind"), "app", "the plan removes an app");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"),
+             JSON.stringify(["orphan_app", "orphan_dep"]), "what it removes");
+    const remove = await app.requireObject("uninstallDialog.confirmButton");
+    await app.send("callMethod", { objectId: remove.id, method: "clicked" });
+
+    await app.waitFor(async () => {
+      for (const name of ["orphan_app", "orphan_dep"]) {
+        if (existsSync(join(userDir, "plugins", name)))
+          throw new Error(`${name} is still in the user's plugins`);
+      }
+    }, { timeout: 60000, interval: 500, description: "the app and its dependency to be removed" });
+  }, { seed: (userDir) => {
+    writeInstalledPlugin(userDir, { name: "orphan_dep" });
+    writeInstalledPlugin(userDir, { name: "orphan_app", dependencies: ["orphan_dep"] });
+  } }));
+
+// B4. basecamp#427 through App Manager: an app whose own release is on disk,
+// under a dependency republished at the same version with other contents. Its
+// Reinstall fetches only that dependency, counted at the repository.
+let drift = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-drift-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name, file, extra = {}) => makeLgx({
+    outFile: join(lgxDir, file), name, version: "1.0.0", variant: process.env.LGX_VARIANT, ...extra });
+  const packages = [pkg("drift_dep_a", "drift_dep_a.lgx"), pkg("drift_dep_b", "drift_dep_b.lgx"),
+                    pkg("drift_app", "drift_app.lgx", { dependencies: ["drift_dep_a", "drift_dep_b"] })];
+  const republished = pkg("drift_dep_b", "drift_dep_b-2.lgx", { description: "drift_dep_b, republished" });
+  drift = { repo: await serveRepository(join(dir, "repo"), packages), republished };
+} catch (e) {
+  drift = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("reinstall: a dependency that drifted is all App Manager fetches",
+  async ({ app }) => {
+    const { repo, republished } = drift;
+    const fetched = () => repo.requests.filter((path) => path.endsWith(".lgx"));
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    const confirmGate = async () => {
+      const gate = await app.requireObject(INSTALL_GATE);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+      }, { timeout: 30000, interval: 300, description: "the install gate to open" });
+      const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+      }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+      await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+      await waitGateHidden(app, 5000);
+    };
+
+    const tile = await app.requireObject("appManager.app.drift_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    await confirmGate();
+    await app.requireObject("sidebar.app.drift_app", 60000);
+    assertEq(JSON.stringify(fetched().sort()),
+             JSON.stringify(["/drift_app.lgx", "/drift_dep_a.lgx", "/drift_dep_b.lgx"]), "the first install's downloads");
+
+    repo.republish(republished);
+    const reload = await app.requireObject("appManager.reloadButton");
+    await app.send("callMethod", { objectId: reload.id, method: "clicked" });
+    const before = fetched().length;
+    await app.evalOn(await app.requireObject("appManager.app.drift_app"), "openDetails()");
+    const action = await app.requireObject("appManager.details.action", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(action, "text"), "Reinstall", "the details page's action");
+    }, { timeout: 60000, interval: 500, description: "the drifted dependency to show as Reinstall" });
+    await app.send("callMethod", { objectId: action.id, method: "clicked" });
+    await confirmGate();
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(action, "visible"), false, "the details page's action, once reinstalled");
+    }, { timeout: 60000, interval: 500, description: "the reinstall to finish" });
+    assertEq(JSON.stringify(fetched().slice(before)), JSON.stringify(["/drift_dep_b-2.lgx"]),
+             "the reinstall's downloads");
+  }, drift.skip ? { skip: drift.skip } : { env: drift.repo.env }));
+if (drift.repo) await drift.repo.close();
+
+// B5. A version picked in App Manager's details for a package the app needs
+// goes to Basecamp with the install: its dialog shows that version, and it is
+// the one fetched.
+let pinned = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-pin-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name, file, version, extra = {}) => makeLgx({
+    outFile: join(lgxDir, file), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const packages = [pkg("pin_dep", "pin_dep-1.0.0.lgx", "1.0.0"),
+                    pkg("pin_dep", "pin_dep-1.1.0.lgx", "1.1.0"),
+                    pkg("pin_app", "pin_app.lgx", "1.0.0", { dependencies: ["pin_dep"] })];
+  pinned = { repo: await serveRepository(join(dir, "repo"), packages) };
+} catch (e) {
+  pinned = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("pick: the version picked in App Manager for what an app needs is what installs",
+  async ({ app }) => {
+    const { repo } = pinned;
+    const fetched = () => repo.requests.filter((p) => p.endsWith(".lgx"));
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    const tile = await app.requireObject("appManager.app.pin_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    // The details' rows are made again as they change: found afresh each time.
+    const pinDep = () => app.requireObject("appManager.details.package.pin_dep", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await pinDep(), "row.version"), "1.1.0", "pin_dep's newest, before a pick");
+    }, { timeout: 30000, interval: 300, description: "pin_dep in the details" });
+    await pickVersion(app, await pinDep(), "1.0.0");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await pinDep(), "row.version"), "1.0.0", "pin_dep at the version picked");
+    }, { timeout: 30000, interval: 300, description: "the pick to show in the details" });
+
+    await clickDetailsInstall(app);
+    const gate = await app.requireObject(INSTALL_GATE);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+    }, { timeout: 30000, interval: 300, description: "the install gate to open" });
+    await app.waitFor(async () => {
+      const change = await app.requireObject("confirmationDialog.change.pin_dep", 30000);
+      const text = String(await app.evalOn(change, "text"));
+      if (!text.includes("v1.0.0") || text.includes("v1.1.0"))
+        throw new Error(`the gate's pin_dep row says ${JSON.stringify(text)}`);
+    }, { timeout: 30000, interval: 300, description: "the gate to show pin_dep at 1.0.0" });
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+
+    await app.requireObject("sidebar.app.pin_app", 60000);
+    assertEq(JSON.stringify(fetched().sort()), JSON.stringify(["/pin_app.lgx", "/pin_dep-1.0.0.lgx"]),
+             "the install's downloads");
+  }, pinned.skip ? { skip: pinned.skip } : { env: pinned.repo.env }));
+if (pinned.repo) await pinned.repo.close();
+
+// B6. Leaving Applications or Package Manager for another section starts it
+// afresh next time: its details closed and its search empty. Each app sees
+// the leaving only as its view hidden behind the section Basecamp shows.
+results.push(await runTest("leave: Applications and Package Manager start afresh once left",
+  async ({ app }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    const views = [
+      { name: "Applications", prefix: "appManager",
+        open: () => app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)") },
+      { name: "Package Manager", prefix: "pmui", open: () => openPackageManager(app) },
+    ];
+    for (const view of views) {
+      await view.open();
+      const panel = await app.requireObject(`${view.prefix}.detailsPanel`, APP_MANAGER_WAIT_MS);
+      const header = await app.requireObject(`${view.prefix}.header`);
+      await app.evalOn(panel, "panelOpen = true");
+      await app.evalOn(header, "openSearch('zzz')");
+      assertEq(await app.evalOn(header, "searchText"), "zzz", `${view.name}'s search, before leaving`);
+      assertEq(await app.evalOn(panel, "panelOpen"), true, `${view.name}'s details, before leaving`);
+
+      await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+      await view.open();
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(panel, "panelOpen"), false, `${view.name}'s details`);
+        assertEq(await app.evalOn(header, "searchText"), "", `${view.name}'s search`);
+      }, { timeout: 10000, interval: 300, description: `${view.name} to start afresh` });
+    }
+  }));
+
+// B7. Basecamp's own request to install an app (a Welcome page tile,
+// openApp: apps.install) reaches App Manager through intents_module under
+// Basecamp's name, main_ui: the only requester App Manager asks the gate for
+// on the request itself. The app's details come up in Applications, and the
+// gate asks as App Manager's. Another app's request only shows the app (App
+// Manager's own tests).
+let own = null;
+try {
+  own = { repo: await serveRepository(mkdtempSync(join(tmpdir(), "basecamp-lifecycle-own-")),
+                                      [FIXTURES.A_0_1_1]) };
+} catch (e) {
+  own = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("own request: Basecamp's Install shows the app in App Manager, which asks the gate",
+  async ({ app, userDir }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(own.repo.url)})`);
+    // App Manager has the app in its catalogue before it is asked.
+    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)");
+    await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
+    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+
+    await app.evalOn(greeting, `(backend.openApp("test_qml_only", "", true), "sent")`);
+    const gate = await app.requireObject(INSTALL_GATE);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+    }, { timeout: 30000, interval: 300, description: "the install gate to open" });
+    assertEq(await app.evalOn(gate, "requesterName"), "app_manager_ui", "the gate's requester");
+    assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 1, "the section in front");
+    await app.waitFor(async () => {
+      const name = await app.requireObject("appManager.details.name", 10000);
+      assertEq(await app.evalOn(name, "text"), "Test QML Only", "the app App Manager shows");
+    }, { timeout: 30000, interval: 300, description: "App Manager to show the app" });
+
+    const cancel = await app.requireObject(`${INSTALL_GATE}.cancel`);
+    await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+    if (existsSync(join(userDir, "plugins", "test_qml_only")))
+      throw new Error("test_qml_only is in the user's plugins after the cancel");
+  }, own.skip ? { skip: own.skip } : { env: own.repo.env }));
+if (own.repo) await own.repo.close();
+
+// B8. A version picked in App Manager's details for an optional package goes
+// to Basecamp with the install: the dialog's row for it starts at that
+// version, and it is the one fetched. The row used to show the newest while
+// the plan held the pick.
+let optional = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-optional-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name, file, version, extra = {}) => makeLgx({
+    outFile: join(lgxDir, file), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const packages = [pkg("opt_dep", "opt_dep-1.0.0.lgx", "1.0.0"),
+                    pkg("opt_dep", "opt_dep-1.1.0.lgx", "1.1.0"),
+                    pkg("opt_app", "opt_app.lgx", "1.0.0", { optionalDependencies: ["opt_dep"] })];
+  optional = { repo: await serveRepository(join(dir, "repo"), packages) };
+} catch (e) {
+  optional = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("pick an optional: the version picked in App Manager for an optional package is what installs",
+  async ({ app }) => {
+    const { repo } = optional;
+    const fetched = () => repo.requests.filter((p) => p.endsWith(".lgx"));
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    const tile = await app.requireObject("appManager.app.opt_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    const optDep = () => app.requireObject("appManager.details.package.opt_dep", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await optDep(), "row.version"), "1.1.0", "opt_dep's newest, before a pick");
+      assertEq(await app.evalOn(await optDep(), "row.selected"), true, "opt_dep, ticked");
+    }, { timeout: 30000, interval: 300, description: "opt_dep in the details" });
+    await pickVersion(app, await optDep(), "1.0.0");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await optDep(), "row.version"), "1.0.0", "opt_dep at the version picked");
+    }, { timeout: 30000, interval: 300, description: "the pick to show in the details" });
+
+    await clickDetailsInstall(app);
+    const gate = await app.requireObject(INSTALL_GATE);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+    }, { timeout: 30000, interval: 300, description: "the install gate to open" });
+    await app.waitFor(async () => {
+      const picker = await app.requireObject("packageRow.version.opt_dep", 30000);
+      assertEq(await app.evalOn(picker, "displayText"), "v.1.0.0", "the gate's opt_dep version");
+    }, { timeout: 30000, interval: 300, description: "the gate to show opt_dep at 1.0.0" });
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+
+    await app.requireObject("sidebar.app.opt_app", 60000);
+    await app.waitFor(async () => {
+      assertEq(JSON.stringify(fetched().sort()), JSON.stringify(["/opt_app.lgx", "/opt_dep-1.0.0.lgx"]),
+               "the install's downloads");
+    }, { timeout: 60000, interval: 500, description: "opt_dep to be fetched" });
+  }, optional.skip ? { skip: optional.skip } : { env: optional.repo.env }));
+if (optional.repo) await optional.repo.close();
+
+// B9. A confirmation let through the queue is planned on what is installed
+// when it starts: Package Manager's request to remove a package waits behind
+// App Manager installing an app that needs it, and the removal's plan names
+// that app. It used to be planned on the graph from before the install.
+let fresh = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-fresh-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name, extra = {}) => makeLgx({
+    outFile: join(lgxDir, `${name}.lgx`), name, version: "1.0.0", variant: process.env.LGX_VARIANT, ...extra });
+  fresh = { repo: await serveRepository(join(dir, "repo"),
+                                        [pkg("dep_lib"), pkg("dep_app", { dependencies: ["dep_lib"] })]) };
+} catch (e) {
+  fresh = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("fresh plan: a removal let through after an install is planned on what it installed",
+  async ({ app }) => {
+    const { repo } = fresh;
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    const askToInstall = async (name) => {
+      const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+      await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+      await clickDetailsInstall(app);
+      const gate = await app.requireObject(INSTALL_GATE);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
+      }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
+    };
+    const confirm = async () => {
+      const button = await app.requireObject(`${INSTALL_GATE}.confirm`);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(button, "enabled"), true, "Install enabled");
+      }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+      await app.send("callMethod", { objectId: button.id, method: "clicked" });
+    };
+
+    await askToInstall("dep_lib");
+    await confirm();
+    await waitGateHidden(app, 5000);
+    await app.requireObject("sidebar.app.dep_lib", 60000);
+
+    await askToInstall("dep_app");
+    // Package Manager asks to remove dep_lib; it waits behind the install.
+    await openPackageManager(app);
+    const store = await app.requireObject("pmui.BackendStore", APP_MANAGER_WAIT_MS);
+    await app.evalOn(store, '(logos.request("basecamp.packages.confirm_uninstall", ' +
+                            '{ names: ["dep_lib"] }, function () {}), "sent")');
+    await confirm();
+
+    const dialog = await app.requireObject("uninstallDialog", 60000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(dialog, "visible"), true, "uninstallDialog visible");
+      assertEq(await app.evalOn(dialog, "plan.loading === true"), false, "the plan, read");
+    }, { timeout: 60000, interval: 300, description: "the removal's confirmation" });
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"), JSON.stringify(["dep_lib"]),
+             "what it removes");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.dependents.map(d => d.name))"),
+             JSON.stringify(["dep_app"]), "what needs it");
+    const cancel = await app.requireObject("uninstallDialog.cancelButton");
+    await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+  }, fresh.skip ? { skip: fresh.skip } : { env: fresh.repo.env }));
+if (fresh.repo) await fresh.repo.close();
+
+// B10. An install that replaces a package that is open: the gate names it
+// as running, and approving unloads it before the installer swaps the files.
+// The extracted gate used to replace the package under it. (What runs on it
+// stops too: replace_impact_test; an app here can't run on another app.)
+let swap = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-swap-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name, file, version, extra = {}) => makeLgx({
+    outFile: join(lgxDir, file), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  swap = { repo: await serveRepository(join(dir, "repo"), [
+    pkg("shared_dep", "shared_dep-1.0.0.lgx", "1.0.0"),
+    pkg("shared_dep", "shared_dep-2.0.0.lgx", "2.0.0"),
+    pkg("uses_shared", "uses_shared.lgx", "1.0.0", { dependencies: ["shared_dep"] }),
+    pkg("needs_new", "needs_new.lgx", "1.0.0",
+        { dependencies: [{ name: "shared_dep", version: ">=2.0.0" }] }),
+  ]) };
+} catch (e) {
+  swap = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("swap: an install that replaces an open package unloads it first",
+  async ({ app }) => {
+    const { repo } = swap;
+    const fetched = () => repo.requests.filter((p) => p.endsWith(".lgx"));
+    const greeting = await app.requireObject("welcomePage.greeting");
+    const isLoaded = (name) => app.evalOn(greeting,
+      `JSON.stringify(backend.launcherApps.filter(a => a.name === ${JSON.stringify(name)}).map(a => a.isLoaded))`);
+    const gate = await app.requireObject(INSTALL_GATE);
+    const confirm = async (name) => {
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
+      }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
+      const button = await app.requireObject(`${INSTALL_GATE}.confirm`);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(button, "enabled"), true, "Install enabled");
+      }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+      await app.send("callMethod", { objectId: button.id, method: "clicked" });
+    };
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    // uses_shared, on shared_dep 1.0.0 as picked in its details.
+    const usesTile = await app.requireObject("appManager.app.uses_shared", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: usesTile.id, method: "clicked" });
+    const dep = () => app.requireObject("appManager.details.package.shared_dep", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await dep(), "row.version"), "2.0.0", "shared_dep's newest, before a pick");
+    }, { timeout: 30000, interval: 300, description: "shared_dep in the details" });
+    await pickVersion(app, await dep(), "1.0.0");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await dep(), "row.version"), "1.0.0", "shared_dep at the version picked");
+    }, { timeout: 30000, interval: 300, description: "the pick to show" });
+    await clickDetailsInstall(app);
+    await confirm("uses_shared");
+    await waitGateHidden(app, 5000);
+    await app.requireObject("sidebar.app.uses_shared", 60000);
+
+    await app.evalOn(greeting, '(backend.loadUiModule("shared_dep"), "loaded")');
+    await app.waitFor(async () => {
+      assertEq(await isLoaded("shared_dep"), "[true]", "shared_dep open");
+    }, { timeout: 30000, interval: 300, description: "shared_dep to open" });
+
+    // needs_new takes shared_dep to 2.0.0 under it.
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const newTile = await app.requireObject("appManager.app.needs_new", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: newTile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "needs_new", "the install gate");
+    }, { timeout: 30000, interval: 300, description: "the install gate for needs_new" });
+    await app.waitFor(async () => {
+      // Every dialog has a list by that name: the gate's.
+      const running = await app.evalOn(gate, `(() => {
+        const find = (node) => {
+          if (!node) return null;
+          if (node.objectName === "confirmationDialog.running") return node;
+          const kids = node.children;
+          for (let i = 0; kids && i < kids.length; i += 1) {
+            const found = find(kids[i]);
+            if (found) return found;
+          }
+          return null;
+        };
+        const list = find(contentItem);
+        return JSON.stringify(list ? list.model : null);
+      })()`);
+      assertEq(running, JSON.stringify(["shared_dep"]), "what the gate says stops");
+    }, { timeout: 30000, interval: 300, description: "the gate to name shared_dep" });
+    await confirm("needs_new");
+    await waitGateHidden(app, 5000);
+    await app.requireObject("sidebar.app.needs_new", 60000);
+    assertEq(await isLoaded("shared_dep"), "[false]", "shared_dep, unloaded for the swap");
+    if (!fetched().includes("/shared_dep-2.0.0.lgx"))
+      throw new Error(`shared_dep 2.0.0 was not fetched: ${JSON.stringify(fetched())}`);
+  }, swap.skip ? { skip: swap.skip } : { env: swap.repo.env }));
+if (swap.repo) await swap.repo.close();
+
+// B11. Two repositories list the app: one picked from the second (a welcome
+// page tile's openApp, with its repository) is the second's in App Manager,
+// and installs from there. Basecamp used to drop the repository, and App
+// Manager showed the app from the first.
+let twoRepos = null;
+try {
+  const first = await serveRepository(mkdtempSync(join(tmpdir(), "basecamp-lifecycle-first-")),
+                                      [FIXTURES.A_0_1_1], { name: "first-repo", displayName: "First Repo" });
+  const second = await serveRepository(mkdtempSync(join(tmpdir(), "basecamp-lifecycle-second-")),
+                                       [FIXTURES.A_0_1_1], { name: "second-repo", displayName: "Second Repo" });
+  // One trust file for both certificates.
+  const trust = join(mkdtempSync(join(tmpdir(), "basecamp-lifecycle-trust-")), "trust.pem");
+  writeFileSync(trust, readFileSync(first.env.SSL_CERT_FILE, "utf-8") + "\n"
+                       + readFileSync(second.env.SSL_CERT_FILE, "utf-8"));
+  twoRepos = { first, second, env: { SSL_CERT_FILE: trust } };
+} catch (e) {
+  twoRepos = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("two repositories: an app picked from the second installs from it",
+  async ({ app }) => {
+    const { first, second } = twoRepos;
+    const fetched = (repo) => repo.requests.filter((p) => p.endsWith(".lgx"));
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(first.url)})`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(second.url)})`);
+    const urls = JSON.stringify([first.url, second.url]);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(greeting, `${urls}.every(u => backend.repositories.some(r => r.url === u))`),
+               true, "both repositories added");
+    }, { timeout: 30000, interval: 300, description: "both repositories" });
+    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)");
+    await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
+    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+
+    await app.evalOn(greeting, `(backend.openApp("test_qml_only", ${JSON.stringify(second.url)}, true), "sent")`);
+    const gate = await app.requireObject(INSTALL_GATE);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "test_qml_only", "the install gate");
+    }, { timeout: 30000, interval: 300, description: "the install gate for test_qml_only" });
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+    assertEq(JSON.stringify(fetched(first)), "[]", "what the first repository served");
+    assertEq(fetched(second).length, 1, `what the second repository served (${JSON.stringify(fetched(second))})`);
+  }, twoRepos.skip ? { skip: twoRepos.skip } : { env: twoRepos.env }));
+if (twoRepos.first) {
+  await twoRepos.first.close();
+  await twoRepos.second.close();
+}
+
+// B12 and B13: an approved App Manager install that ends without its change
+// on disk ends it all the same, and a Package Manager confirmation waiting
+// behind it shows at once. It used to wait two minutes of nothing.
+//
+// Each serves `keep` and `then` from one repository (shaped by `serve`),
+// installs `keep`, has App Manager install `then` (which never lands,
+// `afterApproval` doing its part), and then Package Manager asks to remove
+// `keep`.
+async function endedChangeLetsTheNextThrough(app, userDir, { repo, keep, then, afterApproval = async () => {} }) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  const gate = await app.requireObject(INSTALL_GATE);
+  const install = async (name) => {
+    const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
+    }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
+    const button = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(button, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+    await app.send("callMethod", { objectId: button.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+  };
+
+  await install(keep);
+  await app.requireObject(`sidebar.app.${keep}`, 60000);
+  await install(then);
+  await afterApproval();
+
+  await openPackageManager(app);
+  const store = await app.requireObject("pmui.BackendStore", APP_MANAGER_WAIT_MS);
+  await app.evalOn(store, '(logos.request("basecamp.packages.confirm_uninstall", ' +
+                          `{ names: [${JSON.stringify(keep)}] }, function () {}), "sent")`);
+  // Well inside the two minutes.
+  const dialog = await app.requireObject("uninstallDialog", 20000);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), true, "uninstallDialog visible");
+  }, { timeout: 20000, interval: 300, description: "the removal's confirmation" });
+  if (existsSync(join(userDir, "plugins", then)))
+    throw new Error(`${then} is installed after all`);
+  const cancel = await app.requireObject("uninstallDialog.cancelButton");
+  await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+}
+
+function twoAppsRepo(prefix, opts = {}) {
+  const dir = mkdtempSync(join(tmpdir(), `basecamp-lifecycle-${prefix}-`));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name) => makeLgx({
+    outFile: join(lgxDir, `${name}.lgx`), name, version: "1.0.0", variant: process.env.LGX_VARIANT });
+  return { dir, packages: [pkg(opts.keep), pkg(opts.then)] };
+}
+
+// B12. Its download fails: App Manager says the install ended (finished).
+let failing = null;
+try {
+  const { dir, packages } = twoAppsRepo("failing", { keep: "kept_app", then: "lost_app" });
+  failing = { repo: await serveRepository(join(dir, "repo"), packages) };
+  // Listed, but its file is gone.
+  rmSync(join(dir, "repo", "www", "lost_app.lgx"));
+} catch (e) {
+  failing = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("failed install: App Manager saying so lets the next confirmation through",
+  async ({ app, userDir }) => {
+    await endedChangeLetsTheNextThrough(app, userDir, { repo: failing.repo, keep: "kept_app", then: "lost_app" });
+  }, failing.skip ? { skip: failing.skip } : { env: failing.repo.env }));
+if (failing.repo) await failing.repo.close();
+
+// B13. Its download stays on its way, and the person closes App Manager.
+let closing = null;
+try {
+  const { dir, packages } = twoAppsRepo("closing", { keep: "kept_app", then: "slow_app" });
+  closing = { repo: await serveRepository(join(dir, "repo"), packages, { stall: ["/slow_app.lgx"] }) };
+} catch (e) {
+  closing = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("closed mid-install: closing App Manager lets the next confirmation through",
+  async ({ app, userDir }) => {
+    const { repo } = closing;
+    await endedChangeLetsTheNextThrough(app, userDir, {
+      repo, keep: "kept_app", then: "slow_app",
+      afterApproval: async () => {
+        await app.waitFor(async () => {
+          assertEq(repo.requests.includes("/slow_app.lgx"), true, "slow_app's download asked for");
+        }, { timeout: 30000, interval: 300, description: "slow_app's download" });
+        const greeting = await app.requireObject("welcomePage.greeting");
+        await app.evalOn(greeting, '(backend.unloadUiModule("app_manager_ui"), "closing")');
+      },
+    });
+  }, closing.skip ? { skip: closing.skip } : { env: closing.repo.env }));
+if (closing.repo) await closing.repo.close();
+
+// B14. A package that isn't an app, from the Welcome page's Packages row:
+// Package Manager shows it (packages.install), and the person's Install there
+// asks for the gate, as before App Manager left Basecamp. It went to App
+// Manager, which shows only apps, and nothing came up.
+let packageRow = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-package-row-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  packageRow = { repo: await serveRepository(join(dir, "repo"), [makeLgx({
+    outFile: join(lgxDir, "row_module.lgx"), name: "row_module", version: "1.0.0",
+    type: "core", variant: process.env.LGX_VARIANT })]) };
+} catch (e) {
+  packageRow = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("package row: Package Manager shows a package from the Welcome page",
+  async ({ app }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(packageRow.repo.url)})`);
+
+    // What the row does for a package that isn't installed.
+    await app.evalOn(greeting, '(root.packageInstallRequested("row_module"), "sent")');
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 2, "the section in front");
+      const header = await app.requireObject("pmui.header", 10000);
+      assertEq(await app.evalOn(header, "searchText"), "row_module", "Package Manager's search");
+    }, { timeout: 30000, interval: 300, description: "Package Manager to show row_module" });
+  }, packageRow.skip ? { skip: packageRow.skip } : { env: packageRow.repo.env }));
+
+// B15. An install offer for a package that isn't an app (beginIntentInstall,
+// which openApp routes by the package's type): Package Manager shows it too.
+results.push(await runTest("install offer: Package Manager shows a package an offer names",
+  async ({ app }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(packageRow.repo.url)})`);
+    // Something else in its search first, so the offer is what fills it.
+    await openPackageManager(app);
+    const header = await app.requireObject("pmui.header", APP_MANAGER_WAIT_MS);
+    await app.evalOn(header, "openSearch('zzz')");
+    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+
+    await app.evalOn(greeting, '(backend.beginIntentInstall("row_module"), "sent")');
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 2, "the section in front");
+      assertEq(await app.evalOn(header, "searchText"), "row_module", "Package Manager's search");
+    }, { timeout: 30000, interval: 300, description: "Package Manager to show row_module" });
+  }, packageRow.skip ? { skip: packageRow.skip } : { env: packageRow.repo.env }));
+if (packageRow.repo) await packageRow.repo.close();
+
+// Two installs, the first held on its way: App Manager installs `first`, then
+// asks for `second` while the first downloads, approving each gate (with
+// Trust & install where offered). The tile's badge, by app.
+async function secondWhileTheFirstDownloads(app, repo, { held, first = "first_app", second = "second_app" }) {
+  const { gate, openGate, approve } = await firstOnItsWay(app, repo, { held, first });
+  await openGate(second);
+  return { gate, approve };
+}
+
+// `first`'s install approved and on its way, its `held` file not served yet.
+async function firstOnItsWay(app, repo, { held, first = "first_app" }) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  const gate = await app.requireObject(INSTALL_GATE);
+  const openGate = async (name) => {
+    const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
+    }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: `${name}'s trust check` });
+  };
+  const approve = async () => {
+    const trust = await app.requireObject(`${INSTALL_GATE}.trustAndConfirm`);
+    const button = await app.evalOn(trust, "visible && enabled")
+      ? trust : await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.send("callMethod", { objectId: button.id, method: "clicked" });
+    await waitGateHidden(app, 15000);
+  };
+  await openGate(first);
+  await approve();
+  await app.waitFor(async () => {
+    assertEq(repo.requests.includes(held), true, `${held} asked for`);
+  }, { timeout: 30000, interval: 300, description: "the first's download to start" });
+  return { gate, openGate, approve };
+}
+
+// Asks App Manager to uninstall `name` from its details; returns Basecamp's
+// dialog once it shows the plan.
+async function askToUninstall(app, name) {
+  const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+  await app.evalOn(tile, "detailsRequested(appData.name, appData.repositoryUrl)");
+  const uninstall = await app.requireObject("appManager.details.uninstall", 30000);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(uninstall, "visible"), true, "the details page's Uninstall");
+  }, { timeout: 30000, interval: 300, description: "the details page to offer Uninstall" });
+  await app.send("callMethod", { objectId: uninstall.id, method: "clicked" });
+  return uninstallPlanShown(app, 30000);
+}
+
+// Basecamp's uninstall dialog, once it shows a plan read off the disk.
+async function uninstallPlanShown(app, timeout) {
+  const dialog = await app.requireObject("uninstallDialog");
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), true, "uninstallDialog visible");
+    assertEq(await app.evalOn(dialog, "plan.loading === true"), false, "the plan, read");
+  }, { timeout, interval: 300, description: "the uninstall confirmation to open" });
+  return dialog;
+}
+
+async function confirmUninstall(app, dialog) {
+  const remove = await app.requireObject("uninstallDialog.confirmButton");
+  await app.send("callMethod", { objectId: remove.id, method: "clicked" });
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), false, "uninstallDialog visible");
+  }, { timeout: 15000, interval: 300, description: "the uninstall confirmation to close" });
+}
+
+const leavingApp = (userDir) => {
+  writeInstalledPlugin(userDir, { name: "leaving_dep" });
+  writeInstalledPlugin(userDir, { name: "leaving_app", dependencies: ["leaving_dep"] });
+};
+const hasPlugin = (userDir, name) => existsSync(join(userDir, "plugins", name));
+
+// The visible badge of an app's tile, or "".
+async function badgeOf(app, name) {
+  return app.evalOn(await app.requireObject(`appManager.app.${name}`), `(() => {
+    const find = (n) => { if (!n) return null; if (n.objectName === "appGridStateBadge") return n;
+      for (let i = 0; i < n.children.length; ++i) { const f = find(n.children[i]); if (f) return f; }
+      return null; };
+    const badge = find(this);
+    return badge && badge.visible ? badge.text : ""; })()`);
+}
+
+// Waits for `name` to install, noting whether the install gate showed
+// meanwhile.
+async function installedNotingTheGate(app, gate, name, timeoutMs = 60000) {
+  let gateShown = false;
+  for (const start = Date.now(); Date.now() - start < timeoutMs;) {
+    gateShown = gateShown || await app.evalOn(gate, "visible");
+    if (await app.findByObjectName(`sidebar.app.${name}`)) return { gateShown };
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`${name} did not install within ${timeoutMs} ms`);
+}
+
+// B16. A second Install while the first is still on its way: Basecamp asks
+// about it at once, offering to trust its publisher, and approves it for its
+// turn. App Manager says it is queued meanwhile, and nothing of it is
+// fetched; once the first is in, it installs without asking again, as
+// nothing it was planned over changed. It used to say it was installing,
+// before Basecamp had asked anything.
+let queued;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-queued-"));
+  const keysDir = join(dir, "keys");
+  mkdirSync(keysDir);
+  makeSigningKey(keysDir, "xavier");
+  const lgx = (name, extra) => makeLgx({ outFile: join(dir, `${name}-1.0.0.lgx`), name, version: "1.0.0",
+                                         variant: process.env.LGX_VARIANT, ...extra });
+  queued = { repo: await serveRepository(dir, [
+    lgx("first_app", { displayName: "First App", dependencies: ["first_module"] }),
+    lgx("first_module", { type: "core" }),
+    signLgx(lgx("second_app", { displayName: "Second App" }), { keysDir, key: "xavier", signer: "Xavier" }),
+  ], { name: "queued-repo", displayName: "Queued Repo", hold: ["/first_module-1.0.0.lgx"] }) };
+} catch (e) {
+  queued = { skip: `no signed local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("queued: a second Install is asked about at once and installs in turn",
+  async ({ app, userDir }) => {
+    const { repo } = queued;
+    const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
+    const { gate, approve } = await secondWhileTheFirstDownloads(app, repo, { held: "/first_module-1.0.0.lgx" });
+
+    // Asked at once, while the first downloads: trust offered, nothing fetched.
+    const trustAndConfirm = await app.requireObject(`${INSTALL_GATE}.trustAndConfirm`);
+    assertEq(await app.evalOn(trustAndConfirm, "visible && enabled"), true, "Trust & install offered");
+    assertEq(fetched("second_app"), 0, "second_app fetched before Basecamp answered");
+    await approve();
+
+    // Approved for its turn: queued, still nothing fetched.
+    const action = await app.requireObject("appManager.details.action");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(action, "text"), "Queued", "the details' state");
+      assertEq(await badgeOf(app, "second_app"), "Queued", "second_app's tile");
+    }, { timeout: 10000, interval: 200, description: "second_app to say it is queued" });
+    assertEq(fetched("second_app"), 0, "second_app fetched while queued");
+
+    // Its turn: in, with nothing asked again.
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    const { gateShown } = await installedNotingTheGate(app, gate, "second_app");
+    assertEq(gateShown, false, "Basecamp asking again at its turn");
+    if (!existsSync(join(userDir, "plugins", "second_app"))) throw new Error("second_app is not installed");
+  }, queued.skip ? { skip: queued.skip } : { env: queued.repo.env }));
+if (queued.repo) await queued.repo.close();
+
+
+// B17. Trusting one publisher trusts only that one: after "Trust & install"
+// for Acme's app, Globex's app, which App Manager says nobody trusts yet,
+// still has Basecamp's gate ask and offer to trust Globex before anything of
+// it downloads; a cancel installs and fetches nothing. Acme's other app then
+// reads as trusted in App Manager's details.
+let twoPublishers;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-publishers-"));
+  const keysDir = join(dir, "keys");
+  mkdirSync(keysDir);
+  const signed = (name, displayName, key, signer) => {
+    if (!existsSync(join(keysDir, `${key}.jwk`))) makeSigningKey(keysDir, key);
+    return signLgx(makeLgx({ outFile: join(dir, `${name}-1.0.0.lgx`), name, version: "1.0.0", displayName,
+                             variant: process.env.LGX_VARIANT }), { keysDir, key, signer });
+  };
+  twoPublishers = { repo: await serveRepository(dir, [
+    signed("acme_app", "Acme App", "acme", "Acme"),
+    signed("acme_tool", "Acme Tool", "acme", "Acme"),
+    signed("globex_app", "Globex App", "globex", "Globex"),
+  ], { name: "publishers-repo", displayName: "Publishers Repo" }) };
+} catch (e) {
+  twoPublishers = { skip: `no signed local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("two publishers: trusting one, the gate still asks about the other",
+  async ({ app, userDir, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(twoPublishers.repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const fetched = (name) =>
+      JSON.stringify(twoPublishers.repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")));
+    const openDetails = async (name, line) => {
+      const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+      await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(await app.requireObject("appManager.details.name"), "text"),
+                 name === "acme_app" ? "Acme App" : name === "acme_tool" ? "Acme Tool" : "Globex App",
+                 "the details shown");
+        assertEq(await app.evalOn(await app.requireObject("trust.lineWords"), "text"), line,
+                 `${name}'s signer line`);
+      }, { timeout: 30000, interval: 300, description: `${name}'s details to say who signed it` });
+    };
+    const openGate = async (name) => {
+      await clickDetailsInstall(app);
+      const gate = await app.requireObject(INSTALL_GATE);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+        assertEq(await app.evalOn(gate, "moduleName"), name, "the gate's package");
+      }, { timeout: 30000, interval: 300, description: `the install gate to open for ${name}` });
+      const trustAndConfirm = await app.requireObject(`${INSTALL_GATE}.trustAndConfirm`);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(trustAndConfirm, "visible && enabled"), true, "Trust & install offered");
+      }, { timeout: 30000, interval: 300, description: `the gate's trust check for ${name}` });
+      note(`${name}: ${(await gateTexts(app, gate)).body}`);
+      return trustAndConfirm;
+    };
+
+    // Acme's app: asked, Acme trusted, installed.
+    await openDetails("acme_app", "Signed by a publisher you don't trust yet");
+    const trustAcme = await openGate("acme_app");
+    assertEq(fetched("acme_app"), "[]", "acme_app fetched before Basecamp answered");
+    await app.send("callMethod", { objectId: trustAcme.id, method: "clicked" });
+    await waitGateHidden(app, 15000);
+    await app.requireObject("sidebar.app.acme_app", 60000);
+
+    // Globex's app, nobody trusts: still asked, offered for trust, nothing fetched.
+    await openDetails("globex_app", "Signed by a publisher you don't trust yet");
+    await openGate("globex_app");
+    assertEq(fetched("globex_app"), "[]", "globex_app fetched before Basecamp answered");
+    const cancel = await app.requireObject(`${INSTALL_GATE}.cancel`);
+    await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+    await expectAbsent(app, "sidebar.app.globex_app", 3000);
+    assertEq(fetched("globex_app"), "[]", "globex_app fetched after a cancel");
+    if (existsSync(join(userDir, "plugins", "globex_app"))) throw new Error("globex_app installed after a cancel");
+
+    // Acme is trusted now, in App Manager's details too.
+    await openDetails("acme_tool", "Signed by Acme");
+  }, twoPublishers.skip ? { skip: twoPublishers.skip } : { env: twoPublishers.repo.env }));
+if (twoPublishers.repo) await twoPublishers.repo.close();
+
+// B18. Approved for its turn, but what it was planned over changed before
+// then: one of its packages turned up on disk, as another app's install
+// would put it. At its turn Basecamp asks again, and what the person
+// approves then is what installs. (App Manager itself doesn't let an app ask
+// while another install brings a package it needs.)
+let changedUnder;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-changed-"));
+  const lgx = (name, extra) => makeLgx({ outFile: join(dir, `${name}-1.0.0.lgx`), name, version: "1.0.0",
+                                         variant: process.env.LGX_VARIANT, ...extra });
+  changedUnder = { repo: await serveRepository(dir, [
+    lgx("first_app", { displayName: "First App", dependencies: ["first_module"] }),
+    lgx("first_module", { type: "core" }),
+    lgx("second_app", { displayName: "Second App", dependencies: ["second_module"] }),
+    lgx("second_module", { type: "core" }),
+  ], { name: "changed-repo", displayName: "Changed Repo", hold: ["/first_module-1.0.0.lgx"] }) };
+} catch (e) {
+  changedUnder = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("asked again: what an approval for later was planned over changed",
+  async ({ app, userDir }) => {
+    const { repo } = changedUnder;
+    const { gate, approve } = await secondWhileTheFirstDownloads(app, repo, { held: "/first_module-1.0.0.lgx" });
+    await approve();
+    writeInstalledPlugin(userDir, { name: "second_module", type: "core", version: "0.9.0" });
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "second_app", "the gate asking again");
+    }, { timeout: 30000, interval: 300, description: "Basecamp to ask about second_app again" });
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "second_app's trust check" });
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await waitGateHidden(app, 15000);
+    await app.requireObject("sidebar.app.second_app", 60000);
+  }, changedUnder.skip ? { skip: changedUnder.skip } : { env: changedUnder.repo.env }));
+if (changedUnder.repo) await changedUnder.repo.close();
+
+// Package Manager's Install for `name`: its details opened by name, then
+// their row's action, as the person's click on it.
+async function installFromPackageManager(app, name) {
+  const store = await app.requireObject("pmui.BackendStore", APP_MANAGER_WAIT_MS);
+  await app.waitFor(async () => {
+    await app.evalOn(store, `showDetailsForName(${JSON.stringify(name)})`);
+    assertEq(await app.evalOn(store, `selectedRow ? selectedRow.name : ""`), name, "the open package");
+  }, { timeout: 30000, interval: 300, description: `Package Manager to list ${name}` });
+  // 0: PackageManagerUi.Install.
+  await app.evalOn(store, "(runSelectedAction(0), 'sent')");
+  return store;
+}
+
+// Waits for the install gate to ask about `name`, then approves it.
+async function approveGate(app, gate, name) {
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
+  }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
+  const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+  }, { timeout: 30000, interval: 300, description: `${name}'s trust check` });
+  await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+  await waitGateHidden(app, 15000);
+}
+
+// first_app, its first_module held on its way, and second_app; `more`
+// ({name: {displayName, dependencies, type}}) adds packages, or replaces one.
+async function heldFirstRepo(prefix, more = {}) {
+  const dir = mkdtempSync(join(tmpdir(), `basecamp-lifecycle-${prefix}-`));
+  const lgx = (name, extra) => makeLgx({ outFile: join(dir, `${name}-1.0.0.lgx`), name, version: "1.0.0",
+                                         variant: process.env.LGX_VARIANT, ...extra });
+  const packages = {
+    first_app: { displayName: "First App", dependencies: ["first_module"] },
+    first_module: { type: "core" },
+    second_app: { displayName: "Second App" },
+    ...more,
+  };
+  return serveRepository(dir, Object.entries(packages).map(([name, extra]) => lgx(name, extra)),
+                         { name: `${prefix}-repo`, displayName: "Held Repo", hold: ["/first_module-1.0.0.lgx"] });
+}
+
+// B19. Package Manager's own queue through the same gate: a second Install
+// while its first is on its way is asked about at once, waits Queued with
+// nothing fetched, and installs at its turn without asking again. B16 is App
+// Manager's; this is Package Manager's wiring of the same library.
+let pmQueued;
+try {
+  pmQueued = { repo: await heldFirstRepo("pm-queued") };
+} catch (e) {
+  pmQueued = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("Package Manager queued: a second Install is asked about at once and installs in turn",
+  async ({ app }) => {
+    const { repo } = pmQueued;
+    const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await openPackageManager(app);
+    const gate = await app.requireObject(INSTALL_GATE);
+
+    await installFromPackageManager(app, "first_app");
+    await approveGate(app, gate, "first_app");
+    await app.waitFor(async () => {
+      assertEq(repo.requests.includes("/first_module-1.0.0.lgx"), true, "first_module asked for");
+    }, { timeout: 30000, interval: 300, description: "the first's download to start" });
+
+    const store = await installFromPackageManager(app, "second_app");
+    await approveGate(app, gate, "second_app");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(store, "selectedRow ? selectedRow.queued === true : false"), true,
+               "second_app's row queued");
+    }, { timeout: 10000, interval: 200, description: "second_app to say it is queued" });
+    assertEq(fetched("second_app"), 0, "second_app fetched while queued");
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    const { gateShown } = await installedNotingTheGate(app, gate, "second_app");
+    assertEq(gateShown, false, "Basecamp asking again at its turn");
+  }, pmQueued.skip ? { skip: pmQueued.skip } : { env: pmQueued.repo.env }));
+if (pmQueued.repo) await pmQueued.repo.close();
+
+// B20. Each installer has its own queue; Basecamp's is the one they share.
+// Package Manager's Install while App Manager's is on its way is asked about
+// at once, but approved for later: it says Queued, nothing of it is fetched
+// until App Manager's change is on disk, and then it installs without
+// asking again.
+let acrossApps;
+try {
+  acrossApps = { repo: await heldFirstRepo("across-apps") };
+} catch (e) {
+  acrossApps = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("across apps: Package Manager's Install waits for App Manager's change",
+  async ({ app, userDir }) => {
+    const { repo } = acrossApps;
+    const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const gate = await app.requireObject(INSTALL_GATE);
+    const tile = await app.requireObject("appManager.app.first_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    await approveGate(app, gate, "first_app");
+    await app.waitFor(async () => {
+      assertEq(repo.requests.includes("/first_module-1.0.0.lgx"), true, "first_module asked for");
+    }, { timeout: 30000, interval: 300, description: "App Manager's download to start" });
+
+    await openPackageManager(app);
+    const store = await installFromPackageManager(app, "second_app");
+    await approveGate(app, gate, "second_app");
+    // Waiting, it says so: its row said Install, and Install did nothing.
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(store, "selectedRow ? selectedRow.queued === true : false"), true,
+               "second_app's row queued");
+    }, { timeout: 10000, interval: 200, description: "second_app to say it is queued" });
+    for (const start = Date.now(); Date.now() - start < 5000;) {
+      assertEq(fetched("second_app"), 0, "second_app fetched during App Manager's change");
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    if (existsSync(join(userDir, "plugins", "second_app")))
+      throw new Error("second_app installed during App Manager's change");
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    const { gateShown } = await installedNotingTheGate(app, gate, "second_app");
+    assertEq(gateShown, false, "Basecamp asking again once App Manager's change was made");
+  }, acrossApps.skip ? { skip: acrossApps.skip } : { env: acrossApps.repo.env }));
+if (acrossApps.repo) await acrossApps.repo.close();
+
+// B21. Cancelling an install that waited its turn ends no change: App
+// Manager's first install still downloads, so Package Manager's Install is
+// approved for later and fetches nothing until it is in. The cancel used to
+// say App Manager's change ended, and Package Manager's install started
+// beside the first.
+let cancelQueued;
+try {
+  cancelQueued = { repo: await heldFirstRepo("cancel-queued", { third_app: { displayName: "Third App" } }) };
+} catch (e) {
+  cancelQueued = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("cancel queued: cancelling a waiting install keeps the change before it",
+  async ({ app, userDir }) => {
+    const { repo } = cancelQueued;
+    const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
+    const { gate } = await secondWhileTheFirstDownloads(app, repo, { held: "/first_module-1.0.0.lgx" });
+    const cancel = await app.requireObject(`${INSTALL_GATE}.cancel`);
+    await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+
+    await openPackageManager(app);
+    const store = await installFromPackageManager(app, "third_app");
+    await approveGate(app, gate, "third_app");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(store, "selectedRow ? selectedRow.queued === true : false"), true,
+               "third_app's row queued");
+    }, { timeout: 10000, interval: 200, description: "third_app to say it is queued" });
+    for (const start = Date.now(); Date.now() - start < 5000;) {
+      assertEq(fetched("third_app"), 0, "third_app fetched during App Manager's change");
+      await new Promise((r) => setTimeout(r, 250));
+    }
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    await app.requireObject("sidebar.app.third_app", 60000);
+    assertEq(fetched("second_app"), 0, "second_app fetched after its cancel");
+    if (existsSync(join(userDir, "plugins", "second_app"))) throw new Error("second_app installed after its cancel");
+  }, cancelQueued.skip ? { skip: cancelQueued.skip } : { env: cancelQueued.repo.env }));
+if (cancelQueued.repo) await cancelQueued.repo.close();
+
+// B22. Approved once the change before it is made, on a plan made while it
+// was: Package Manager's second_app needs shared_module, which App Manager's
+// first_app brings. Its dialog opens while that downloads, the first comes
+// in meanwhile, and the approval made after is checked again: shared_module
+// is installed now, so the person is asked again, on what is there. It used
+// to go ahead on the plan the dialog was opened with.
+let doneWhileOpen;
+try {
+  doneWhileOpen = { repo: await heldFirstRepo("done-while-open", {
+    first_app: { displayName: "First App", dependencies: ["first_module", "shared_module"] },
+    second_app: { displayName: "Second App", dependencies: ["shared_module"] },
+    shared_module: { type: "core" },
+  }) };
+} catch (e) {
+  doneWhileOpen = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("done while open: an approval made after the change before it is checked again",
+  async ({ app, log }) => {
+    const { repo } = doneWhileOpen;
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const gate = await app.requireObject(INSTALL_GATE);
+    const tile = await app.requireObject("appManager.app.first_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    await approveGate(app, gate, "first_app");
+    await app.waitFor(async () => {
+      assertEq(repo.requests.includes("/first_module-1.0.0.lgx"), true, "first_module asked for");
+    }, { timeout: 30000, interval: 300, description: "App Manager's download to start" });
+
+    await openPackageManager(app);
+    await installFromPackageManager(app, "second_app");
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "second_app", "the install gate");
+    }, { timeout: 30000, interval: 300, description: "the install gate for second_app" });
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "second_app", "second_app's dialog still open");
+    // Asked again at once, maybe before the gate is seen hidden: the log says.
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(confirm, "enabled"), true, "Install enabled");
+    }, { timeout: 30000, interval: 300, description: "second_app's trust check" });
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await app.waitFor(async () => {
+      assertEq(/changed since second_app was approved; asking again/.test(log()), true, "asked again");
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "second_app", "the gate asking again");
+    }, { timeout: 30000, interval: 300, description: "Basecamp to ask about second_app again" });
+    await approveGate(app, gate, "second_app");
+    await app.requireObject("sidebar.app.second_app", 60000);
+  }, doneWhileOpen.skip ? { skip: doneWhileOpen.skip } : { env: doneWhileOpen.repo.env }));
+if (doneWhileOpen.repo) await doneWhileOpen.repo.close();
+
+// B23. Approved for its turn, then something that depends on a package its
+// plan replaces turns up on disk: second_app's plan upgrades shared_module,
+// and other_module, installed meanwhile, runs on it. The person was never
+// told the plan closes it, or may break it, so at its turn Basecamp asks
+// again. Only the planned packages' own releases used to be compared.
+let newDependent;
+try {
+  newDependent = { repo: await heldFirstRepo("new-dependent", {
+    second_app: { displayName: "Second App", dependencies: ["shared_module"] },
+    shared_module: { type: "core" },
+  }) };
+} catch (e) {
+  newDependent = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("new dependent: an approval for later is asked again once something new runs on its plan",
+  async ({ app, userDir }) => {
+    const { repo } = newDependent;
+    const { gate, approve } = await secondWhileTheFirstDownloads(app, repo, { held: "/first_module-1.0.0.lgx" });
+    await approve();
+    writeInstalledPlugin(userDir, { name: "other_module", type: "core", version: "1.0.0",
+                                    dependencies: ["shared_module"] });
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "second_app", "the gate asking again");
+    }, { timeout: 30000, interval: 300, description: "Basecamp to ask about second_app again" });
+    await approveGate(app, gate, "second_app");
+    await app.requireObject("sidebar.app.second_app", 60000);
+  }, newDependent.skip ? { skip: newDependent.skip }
+     : { env: newDependent.repo.env,
+         seed: (userDir) => writeInstalledPlugin(userDir, { name: "shared_module", type: "core", version: "0.9.0" }) }));
+if (newDependent.repo) await newDependent.repo.close();
+
+// B24. basecamp#534: Settings → Package Repositories → Refresh fetches every
+// repository's index again. The downloader serves them from a cache until
+// asked, and Refresh used to re-read only the repository list, so a newer
+// release never showed. Now App Manager offers the Upgrade.
+let refreshed = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-refresh-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (file, version) => makeLgx({
+    outFile: join(lgxDir, file), name: "refresh_app", version, variant: process.env.LGX_VARIANT });
+  refreshed = { repo: await serveRepository(join(dir, "repo"), [pkg("refresh_app-1.0.0.lgx", "1.0.0")]),
+                newer: pkg("refresh_app-1.1.0.lgx", "1.1.0") };
+} catch (e) {
+  refreshed = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("refresh: Settings' Refresh fetches the indexes again, so a newer release shows",
+  async ({ app }) => {
+    const { repo, newer } = refreshed;
+    const indexReads = () => repo.requests.filter((path) => path === "/index.json").length;
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    const tile = await app.requireObject("appManager.app.refresh_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    const gate = await app.requireObject(INSTALL_GATE);
+    await approveGate(app, gate, "refresh_app");
+    await app.requireObject("sidebar.app.refresh_app", 60000);
+
+    repo.republish(newer);
+    const before = indexReads();
+    await app.click("Settings", sidebarSection);
+    await app.waitFor(async () => { await app.click("Package Repositories", { exact: true, type: "LogosItemDelegate" }); },
+      { timeout: 10000, interval: 500, description: "the Settings sections" });
+    const refresh = await app.requireObject("repositories.refreshButton", 10000);
+    await app.send("callMethod", { objectId: refresh.id, method: "clicked" });
+    const done = await app.requireObject("repositories.refreshedAt", 10000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(done, "visible"), true, "Refresh says when it answered");
+    }, { timeout: 60000, interval: 300, description: "the refresh to finish" });
+    if (indexReads() <= before) throw new Error("Refresh fetched no index");
+
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(await app.requireObject("appManager.app.refresh_app"), "openDetails()");
+    const action = await app.requireObject("appManager.details.action", 30000);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(action, "visible ? text : ''"), "Upgrade", "the details page's action");
+    }, { timeout: 60000, interval: 500, description: "the newer release to show as Upgrade" });
+  }, refreshed.skip ? { skip: refreshed.skip } : { env: refreshed.repo.env }));
+if (refreshed.repo) await refreshed.repo.close();
+
+// B25. basecamp#593: an Uninstall while an install is on its way is asked
+// about at once, as an install is: Basecamp's dialog shows while the first
+// app downloads, and nothing goes until that install is in. It used to wait,
+// unseen, until then, so the click seemed to do nothing; and once approved,
+// its tile said nothing either. Now it says "Uninstall queued". At its turn it
+// goes without asking again, as nothing it was planned over changed.
+let uninstallQueued;
+try {
+  uninstallQueued = { repo: await heldFirstRepo("uninstall-queued") };
+} catch (e) {
+  uninstallQueued = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("queued uninstall: asked about at once, removed at its turn",
+  async ({ app, userDir }) => {
+    const { repo } = uninstallQueued;
+    await firstOnItsWay(app, repo, { held: "/first_module-1.0.0.lgx" });
+
+    // Asked while first_app downloads.
+    const dialog = await askToUninstall(app, "leaving_app");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"),
+             JSON.stringify(["leaving_app", "leaving_dep"]), "what it removes");
+    await confirmUninstall(app, dialog);
+    assertEq(hasPlugin(userDir, "leaving_app"), true, "leaving_app installed before its turn");
+    // Its tile says so till then: nothing did, and the click seemed lost.
+    await app.waitFor(async () => {
+      assertEq(await badgeOf(app, "leaving_app"), "Uninstall queued", "leaving_app's tile");
+    }, { timeout: 10000, interval: 200, description: "leaving_app to say its uninstall is queued" });
+
+    // Its turn: gone, with nothing asked again.
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    let askedAgain = false;
+    await app.waitFor(async () => {
+      askedAgain = askedAgain || await app.evalOn(dialog, "visible");
+      assertEq(hasPlugin(userDir, "leaving_app") || hasPlugin(userDir, "leaving_dep"), false,
+               "leaving_app or leaving_dep installed");
+    }, { timeout: 60000, interval: 250, description: "leaving_app and leaving_dep to be removed" });
+    assertEq(askedAgain, false, "Basecamp asking again at its turn");
+  }, uninstallQueued.skip ? { skip: uninstallQueued.skip }
+     : { env: uninstallQueued.repo.env, seed: leavingApp }));
+if (uninstallQueued.repo) await uninstallQueued.repo.close();
+
+// B26. The same, but something that runs on a package it removes turns up
+// meanwhile: other_app, on leaving_dep. The person was told leaving_dep goes
+// and nothing else closes, so at its turn Basecamp asks again, with the plan
+// read now: leaving_dep stays, as other_app needs it.
+let uninstallChanged;
+try {
+  uninstallChanged = { repo: await heldFirstRepo("uninstall-changed") };
+} catch (e) {
+  uninstallChanged = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("queued uninstall: asked again once something new runs on its plan",
+  async ({ app, userDir, log }) => {
+    const { repo } = uninstallChanged;
+    await firstOnItsWay(app, repo, { held: "/first_module-1.0.0.lgx" });
+    const dialog = await askToUninstall(app, "leaving_app");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"),
+             JSON.stringify(["leaving_app", "leaving_dep"]), "what it removes");
+    await confirmUninstall(app, dialog);
+    writeInstalledPlugin(userDir, { name: "other_app", dependencies: ["leaving_dep"] });
+
+    repo.release("/first_module-1.0.0.lgx");
+    await app.requireObject("sidebar.app.first_app", 60000);
+    await uninstallPlanShown(app, 60000);
+    assertEq(/changed since leaving_app was approved; asking again/.test(log()), true, "asked again");
+    assertEq(await app.evalOn(dialog, "JSON.stringify(plan.batch)"), JSON.stringify(["leaving_app"]),
+             "what it removes now");
+    assertEq(hasPlugin(userDir, "leaving_app"), true, "leaving_app installed before the answer");
+    await confirmUninstall(app, dialog);
+    await app.waitFor(async () => {
+      assertEq(hasPlugin(userDir, "leaving_app"), false, "leaving_app installed");
+    }, { timeout: 60000, interval: 300, description: "leaving_app to be removed" });
+    assertEq(hasPlugin(userDir, "leaving_dep"), true, "leaving_dep installed");
+  }, uninstallChanged.skip ? { skip: uninstallChanged.skip }
+     : { env: uninstallChanged.repo.env, seed: leavingApp }));
+if (uninstallChanged.repo) await uninstallChanged.repo.close();
+
+// ---------------------------------------------------------------------------
+// State matrix: each way App Manager and Package Manager change what is
+// installed, and what each screen shows before, while its download is on its
+// way, and after. mx_app (1.0.0, 2.0.0) runs on mx_module (1.0.0, 1.1.0).
+
+async function matrixRepo(prefix, hold = []) {
+  const dir = mkdtempSync(join(tmpdir(), `basecamp-matrix-${prefix}-`));
+  const lgx = (name, version, extra = {}) => makeLgx({
+    outFile: join(dir, `${name}-${version}.lgx`), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const files = {
+    app1: lgx("mx_app", "1.0.0", { displayName: "Matrix App", dependencies: ["mx_module"] }),
+    app2: lgx("mx_app", "2.0.0", { displayName: "Matrix App", dependencies: ["mx_module"] }),
+    mod1: lgx("mx_module", "1.0.0", { type: "core" }),
+    mod2: lgx("mx_module", "1.1.0", { type: "core" }),
+  };
+  const repo = await serveRepository(dir, Object.values(files),
+                                     { name: `${prefix}-repo`, displayName: "Matrix Repo", hold });
+  return { dir, repo, files };
+}
+
+// A finder for a descendant by objectName, inside evalOn.
+const FIND_CHILD = `const findChild = (node, name) => {
+  if (!node) return null;
+  if (node.objectName === name) return node;
+  const kids = node.children;
+  for (let i = 0; kids && i < kids.length; i += 1) { const f = findChild(kids[i], name); if (f) return f; }
+  return null; };`;
+
+async function shownText(app, objectName, expr = "text") {
+  const item = await app.findByObjectName(objectName);
+  if (!item) return "(none)";
+  return app.evalOn(item, `visible ? ${expr} : "(hidden)"`);
+}
+
+// What App Manager shows of `name`: its tile, and its open details' action,
+// footer, buttons and each package row's state.
+async function appManagerShows(app, name, packages) {
+  const shown = { tile: await badgeOf(app, name) || "(no badge)" };
+  shown.action = await shownText(app, "appManager.details.action", "text + (enabled ? '' : ' [off]')");
+  shown.footer = await shownText(app, "appManager.details.footer");
+  shown.banner = await shownText(app, "appManager.details.resolutionBanner", "message");
+  shown.open = await shownText(app, "appManager.details.open", "enabled ? 'Open' : 'Open [off]'");
+  shown.uninstall = await shownText(app, "appManager.details.uninstall", "'Uninstall'");
+  for (const pkg of packages) {
+    const row = await app.findByObjectName(`appManager.details.package.${pkg}`);
+    shown[pkg] = row ? await app.evalOn(row, `(() => { ${FIND_CHILD}
+      const state = findChild(this, "packageRow.state");
+      return state && state.visible ? state.text : "(no state)"; })()`) : "(no row)";
+  }
+  return shown;
+}
+
+// What Package Manager's table shows of `name`: its row's action pill.
+async function packageManagerShows(app, name) {
+  const list = await app.requireObject("pmui.packageList", PMUI_WAIT_MS);
+  const read = () => app.evalOn(list, `(() => {
+    const walk = (n) => {
+      if (!n) return null;
+      if (n.objectName === "pmui.ActionPill" && n.modelData && n.modelData.name === ${JSON.stringify(name)})
+        return n;
+      const kids = n.children;
+      for (let i = 0; kids && i < kids.length; i += 1) { const f = walk(kids[i]); if (f) return f; }
+      return null; };
+    const pill = walk(this);
+    return pill ? pill.contentItem.text + (pill.runnable ? "" : " [off]") : "(no pill)"; })()`);
+  // The row comes once the catalog is read: a look before then found none.
+  let pill = await read();
+  for (const end = Date.now() + 15000; pill === "(no pill)" && Date.now() < end; pill = await read())
+    await new Promise((r) => setTimeout(r, 300));
+  return { pill };
+}
+
+// Selects `name` in Package Manager, as a click on its row does.
+async function selectInPackageManager(app, name) {
+  const store = await app.requireObject("pmui.BackendStore", PMUI_WAIT_MS);
+  await app.waitFor(async () => {
+    await app.evalOn(store, `showDetailsForName(${JSON.stringify(name)})`);
+    assertEq(await app.evalOn(store, `selectedRow ? selectedRow.name : ""`), name, "the open package");
+  }, { timeout: 30000, interval: 300, description: `Package Manager to select ${name}` });
+  return store;
+}
+
+async function openMatrixAppManager(app, repo, name) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
+  // The repository's row: a copy that is none of its releases is listed
+  // under "local" too.
+  await app.evalOn(tile, `detailsRequested(${JSON.stringify(name)}, ${JSON.stringify(repo.url)})`);
+  await app.requireObject("appManager.details.action", 30000);
+  // The catalogue's rows and what is on disk settle first.
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+async function openMatrixPackageManager(app, repo) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+  await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+  await openPackageManager(app);
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+// Clicks `objectName` once it is visible and enabled.
+async function clickWhenReady(app, objectName) {
+  const button = await app.requireObject(objectName, 30000);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(button, "visible && enabled"), true, `${objectName} ready`);
+  }, { timeout: 30000, interval: 300, description: `${objectName} to be ready` });
+  await app.send("callMethod", { objectId: button.id, method: "clicked" });
+}
+
+// Approves Basecamp's install or upgrade dialog, whichever opened.
+async function approveChange(app) {
+  let mode = "";
+  await app.waitFor(async () => {
+    for (const m of ["installGate", "upgradeCascade"]) {
+      const d = await app.findByObjectName(`confirmationDialog.${m}`);
+      if (d && await app.evalOn(d, "visible")) { mode = m; return; }
+    }
+    throw new Error("no install or upgrade dialog");
+  }, { timeout: 30000, interval: 300, description: "Basecamp's install or upgrade dialog" });
+  const confirm = await app.requireObject(`confirmationDialog.${mode}.confirm`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(confirm, "enabled"), true, "the dialog's confirm enabled");
+  }, { timeout: 30000, interval: 300, description: "the dialog's checks" });
+  const trust = await app.findByObjectName(`confirmationDialog.${mode}.trustAndConfirm`);
+  const button = trust && await app.evalOn(trust, "visible && enabled") ? trust : confirm;
+  await app.send("callMethod", { objectId: button.id, method: "clicked" });
+  const dialog = await app.requireObject(`confirmationDialog.${mode}`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), false, "the dialog visible");
+  }, { timeout: 15000, interval: 300, description: "the dialog to close" });
+  return mode;
+}
+
+const onDiskVersion = (userDir, name) => {
+  for (const where of ["plugins", "modules"]) {
+    const path = join(userDir, where, name, "manifest.json");
+    if (existsSync(path)) return JSON.parse(readFileSync(path, "utf-8")).version;
+  }
+  return "";
+};
+
+// Approves Basecamp's uninstall dialog.
+async function approveUninstall(app) {
+  const dialog = await uninstallPlanShown(app, 30000);
+  await confirmUninstall(app, dialog);
+  return "uninstallDialog";
+}
+
+// Every screen `expected` names shows what it says, or the error lists each
+// that doesn't.
+function assertShown(step, shown, expected) {
+  if (!expected) return;
+  const wrong = Object.entries(expected)
+    .filter(([screen, want]) => shown[screen] !== want)
+    .map(([screen, want]) => `${screen}: ${JSON.stringify(shown[screen])}, want ${JSON.stringify(want)}`);
+  if (wrong.length) throw new Error(`${step}: ${wrong.join("; ")}`);
+}
+
+// Runs a change: `before`, `act` (it asks Basecamp, and `approve` says yes),
+// then while `held` is on its way, then once `expect` ({name: version, "" for
+// gone}) is on disk, or `done()` stops throwing. `look()` says what the
+// screens show at each.
+async function observeChange({ app, repo, userDir, note, look, act, held, expect = {},
+                               approve = approveChange, done = null, shows = {} }) {
+  const seen = {};
+  const record = async (step, shown) => {
+    seen[step] = shown;
+    note(`${step}: ${JSON.stringify(shown)}`);
+    if (typeof shown === "object") assertShown(step, shown, shows[step]);
+  };
+  await record("before", await look());
+  await act();
+  await record("dialog", await approve(app));
+  if (held) {
+    await app.waitFor(async () => {
+      assertEq(repo.requests.includes(held), true, `${held} asked for`);
+    }, { timeout: 30000, interval: 200, description: `${held} to be asked for` });
+    await new Promise((r) => setTimeout(r, 1500));
+    await record("onItsWay", await look());
+    repo.release(held);
+  }
+  await app.waitFor(done || (async () => {
+    for (const [name, version] of Object.entries(expect))
+      assertEq(onDiskVersion(userDir, name), version, `${name} on disk`);
+  }), { timeout: 60000, interval: 300, description: "the change to end" });
+  await new Promise((r) => setTimeout(r, 3000));
+  await record("after", await look());
+  return seen;
+}
+
+const MATRIX_PACKAGES = ["mx_app", "mx_module"];
+// What App Manager shows of an app on disk with nothing to change; of one
+// not installed; and while what it brings is on its way.
+const AM_CURRENT = { tile: "(no badge)", action: "(hidden)", footer: "(hidden)", open: "Open",
+                     uninstall: "Uninstall", mx_app: "Installed", mx_module: "Installed" };
+const AM_ABSENT = { tile: "(no badge)", action: "Install", open: "(hidden)", uninstall: "(hidden)",
+                    mx_app: "Install", mx_module: "Install" };
+const amOnItsWay = (packages, rows) => ({
+  tile: "Downloading…", action: "Downloading… [off]",
+  footer: `Downloading… ${packages} package${packages === 1 ? "" : "s"}…`,
+  open: "(hidden)", uninstall: "(hidden)", ...rows });
+const matrixCases = [
+  { title: "install", hold: "/mx_module-1.1.0.lgx", seed: () => {},
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: AM_ABSENT,
+             onItsWay: amOnItsWay(2, { mx_app: "Queued", mx_module: "Downloading…" }),
+             after: AM_CURRENT } },
+  { title: "upgrade an app", hold: "/mx_app-2.0.0.lgx",
+    seed: (u, f) => { seedRelease(u, f.app1); seedRelease(u, f.mod2); },
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: { ...AM_CURRENT, tile: "Upgrade", action: "Upgrade", mx_app: "Upgrade",
+                       footer: "Matrix App will be upgraded from 1.0.0 to 2.0.0." },
+             onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
+             after: AM_CURRENT } },
+  { title: "upgrade through a dependency", hold: "/mx_module-1.1.0.lgx",
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod1); },
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: { ...AM_CURRENT, tile: "Upgrade", action: "Upgrade", mx_module: "Upgrade",
+                       footer: "1 out of 1 required package dependencies have become outdated, please "
+                             + "update your dependencies to be able to use the Matrix App application." },
+             onItsWay: amOnItsWay(1, { mx_app: "Installed", mx_module: "Downloading…" }),
+             after: AM_CURRENT } },
+  { title: "downgrade", hold: "/mx_app-1.0.0.lgx", pick: "1.0.0",
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod2); },
+    expect: { mx_app: "1.0.0", mx_module: "1.1.0" },
+    shows: { before: AM_CURRENT,
+             picked: { ...AM_CURRENT, action: "Downgrade", mx_app: "Downgrade",
+                       footer: "Matrix App will be downgraded from 2.0.0 to 1.0.0." },
+             onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
+             // 1.0.0 still picked, and on disk: nothing to change there; the
+             // tile offers the newest.
+             after: { ...AM_CURRENT, tile: "Upgrade" } } },
+  { title: "reinstall", hold: "/mx_app-2.0.0.lgx",
+    // The same version, another build: what a repository republishing it serves.
+    seed: (u, f) => { writeInstalledPlugin(u, { name: "mx_app", version: "2.0.0", displayName: "Matrix App",
+                                                dependencies: ["mx_module"], description: "another build" });
+                      seedRelease(u, f.mod2); },
+    expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    shows: { before: { ...AM_CURRENT, tile: "Reinstall", action: "Reinstall", mx_app: "Reinstall",
+                       footer: "Matrix App will be reinstalled." },
+             onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
+             after: AM_CURRENT } },
+  { title: "uninstall", click: "appManager.details.uninstall", approve: approveUninstall,
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod2); },
+    expect: { mx_app: "", mx_module: "" },
+    shows: { before: AM_CURRENT, after: AM_ABSENT } },
+  { title: "failed download", missing: "mx_module-1.1.0.lgx", seed: () => {},
+    done: (app) => async () => assertEq(await badgeOf(app, "mx_app"), "Failed", "mx_app's tile"),
+    // The package that didn't come says so too.
+    shows: { before: AM_ABSENT,
+             after: { tile: "Failed", action: "Retry", open: "(hidden)", uninstall: "(hidden)",
+                      mx_app: "Retry", mx_module: "Retry" } } },
+];
+for (const c of matrixCases) {
+  let ctx;
+  try {
+    ctx = await matrixRepo(c.title.replace(/\W+/g, "-"), c.hold ? [c.hold] : []);
+    if (c.missing) rmSync(join(ctx.dir, "www", c.missing));
+  } catch (e) {
+    ctx = { skip: `no local HTTPS repository: ${e.message}` };
+  }
+  results.push(await runTest(`matrix: App Manager ${c.title}`, async ({ app, userDir, note }) => {
+    await openMatrixAppManager(app, ctx.repo, "mx_app");
+    const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    await observeChange({ app, repo: ctx.repo, userDir, note, look, held: c.hold, expect: c.expect,
+      approve: c.approve, done: c.done && c.done(app), shows: c.shows,
+      act: async () => {
+        if (c.pick) {
+          await pickVersion(app, await app.requireObject("appManager.details.package.mx_app"), c.pick);
+          await new Promise((r) => setTimeout(r, 1000));
+          const picked = await look();
+          note(`picked: ${JSON.stringify(picked)}`);
+          assertShown("picked", picked, c.shows.picked);
+        }
+        await clickWhenReady(app, c.click || "appManager.details.action");
+      } });
+  }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
+  if (ctx.repo) await ctx.repo.close();
+}
+
+// basecamp#595: Matrix App 2.0.0 needs an mx_module no repository has yet.
+// Its tile offers no upgrade it can't make, and the details say why: the
+// tile offered Upgrade, and the details only that something couldn't be
+// resolved.
+let blocked;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-matrix-blocked-"));
+  const lgx = (name, version, extra = {}) => makeLgx({
+    outFile: join(dir, `${name}-${version}.lgx`), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const files = {
+    app1: lgx("mx_app", "1.0.0", { displayName: "Matrix App", dependencies: ["mx_module"] }),
+    app2: lgx("mx_app", "2.0.0", { displayName: "Matrix App",
+                                   dependencies: [{ name: "mx_module", version: ">=2.0.0" }] }),
+    mod: lgx("mx_module", "1.1.0", { type: "core" }),
+  };
+  blocked = { files, repo: await serveRepository(dir, Object.values(files),
+                                                 { name: "blocked-repo", displayName: "Matrix Repo" }) };
+} catch (e) {
+  blocked = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("matrix: App Manager upgrade a dependency can't meet says why",
+  async ({ app, note }) => {
+    await openMatrixAppManager(app, blocked.repo, "mx_app");
+    const shown = await appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    note(`shown: ${JSON.stringify(shown)}`);
+    assertShown("shown", shown, {
+      tile: "Can't upgrade", action: "Upgrade [off]", mx_app: "Upgrade", mx_module: "Conflict",
+      banner: "Matrix App 2.0.0 needs mx_module 2.0.0 or newer. The newest in Matrix Repo is 1.1.0.",
+    });
+  }, blocked.skip ? { skip: blocked.skip }
+     : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
+// Package Manager's row says the same, and offers nothing: it offered an
+// Upgrade that Basecamp's dialog then refused unexplained.
+results.push(await runTest("matrix: Package Manager upgrade a dependency can't meet says so",
+  async ({ app, note }) => {
+    await openMatrixPackageManager(app, blocked.repo);
+    const shown = await packageManagerShows(app, "mx_app");
+    note(`shown: ${JSON.stringify(shown)}`);
+    assertShown("shown", shown, { pill: "Can't upgrade [off]" });
+  }, blocked.skip ? { skip: blocked.skip }
+     : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
+// Not installed, its newest can't be planned: the release picked in its
+// details that can be is what installs, and then the tile says it can't
+// upgrade.
+results.push(await runTest("matrix: App Manager installs the release that can be planned, then can't upgrade",
+  async ({ app, userDir, note }) => {
+    await openMatrixAppManager(app, blocked.repo, "mx_app");
+    const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    const before = await look();
+    note(`before: ${JSON.stringify(before)}`);
+    assertShown("before", before, { tile: "Not available", action: "Install [off]" });
+    await pickVersion(app, await app.requireObject("appManager.details.package.mx_app"), "1.0.0");
+    await new Promise((r) => setTimeout(r, 1000));
+    const picked = await look();
+    note(`picked: ${JSON.stringify(picked)}`);
+    assertShown("picked", picked, { action: "Install", banner: "(hidden)", mx_app: "Install", mx_module: "Install" });
+    await clickWhenReady(app, "appManager.details.action");
+    note(`dialog: ${await approveChange(app)}`);
+    await app.waitFor(async () => {
+      assertEq(onDiskVersion(userDir, "mx_app"), "1.0.0", "mx_app on disk");
+      assertEq(onDiskVersion(userDir, "mx_module"), "1.1.0", "mx_module on disk");
+    }, { timeout: 60000, interval: 300, description: "the install to end" });
+    await new Promise((r) => setTimeout(r, 3000));
+    const after = await look();
+    note(`after: ${JSON.stringify(after)}`);
+    assertShown("after", after, { tile: "Can't upgrade" });
+  }, blocked.skip ? { skip: blocked.skip } : { env: blocked.repo.env }));
+// The Welcome page's search says of it what App Manager's tile does.
+results.push(await runTest("matrix: the Welcome page's search says an upgrade a dependency can't meet can't be made",
+  async ({ app, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(blocked.repo.url)})`);
+    await app.evalOn(await app.requireObject("welcomePage.search"), `(text = "Matrix", "set")`);
+    const found = await app.requireObject("welcomePage.results.apps", 30000);
+    let badge = "";
+    await app.waitFor(async () => {
+      badge = await app.evalOn(found, `(() => {
+        const walk = (n, test) => { if (!n) return null; if (test(n)) return n;
+          for (let i = 0; n.children && i < n.children.length; ++i) { const f = walk(n.children[i], test); if (f) return f; }
+          return null; };
+        const tile = walk(this, (n) => n.appData && n.appData.name === "mx_app");
+        const b = tile && walk(tile, (n) => n.objectName === "appGridStateBadge");
+        return b && b.visible ? b.text : "(no badge)"; })()`);
+      assertEq(badge, "Can't upgrade", "mx_app's tile");
+    }, { timeout: 30000, interval: 300, description: "the Welcome page's tile for mx_app" });
+    note(`badge: ${badge}`);
+  }, blocked.skip ? { skip: blocked.skip }
+     : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
+if (blocked.repo) await blocked.repo.close();
+
+const pmCases = [
+  { title: "install", hold: "/mx_module-1.1.0.lgx", seed: () => {}, expect: { mx_module: "1.1.0" },
+    shows: { before: { pill: "Install" }, onItsWay: { pill: "Downloading… [off]" },
+             after: { pill: "Installed [off]" } } },
+  { title: "upgrade", hold: "/mx_module-1.1.0.lgx", seed: (u, f) => seedRelease(u, f.mod1),
+    expect: { mx_module: "1.1.0" },
+    shows: { before: { pill: "Upgrade" }, onItsWay: { pill: "Downloading… [off]" },
+             after: { pill: "Installed [off]" } } },
+  { title: "downgrade", hold: "/mx_module-1.0.0.lgx", pickIndex: 1, seed: (u, f) => seedRelease(u, f.mod2),
+    expect: { mx_module: "1.0.0" },
+    shows: { before: { pill: "Installed [off]" }, picked: { pill: "Downgrade" },
+             onItsWay: { pill: "Downloading… [off]" }, after: { pill: "Installed [off]" } } },
+  { title: "uninstall", uninstall: true, approve: approveUninstall, seed: (u, f) => seedRelease(u, f.mod2),
+    expect: { mx_module: "" },
+    shows: { before: { pill: "Installed [off]" }, after: { pill: "Install" } } },
+  { title: "failed download", missing: "mx_module-1.1.0.lgx", seed: () => {},
+    done: (app) => async () => assertEq((await packageManagerShows(app, "mx_module")).pill, "Retry",
+                                        "mx_module's pill"),
+    shows: { before: { pill: "Install" }, after: { pill: "Retry" } } },
+];
+for (const c of pmCases) {
+  let ctx;
+  try {
+    ctx = await matrixRepo(`pm-${c.title.replace(/\W+/g, "-")}`, c.hold ? [c.hold] : []);
+    if (c.missing) rmSync(join(ctx.dir, "www", c.missing));
+  } catch (e) {
+    ctx = { skip: `no local HTTPS repository: ${e.message}` };
+  }
+  results.push(await runTest(`matrix: Package Manager ${c.title}`, async ({ app, userDir, note }) => {
+    await openMatrixPackageManager(app, ctx.repo);
+    const look = () => packageManagerShows(app, "mx_module");
+    await observeChange({ app, repo: ctx.repo, userDir, note, look, held: c.hold, expect: c.expect,
+      approve: c.approve, done: c.done && c.done(app), shows: c.shows,
+      act: async () => {
+        const store = await selectInPackageManager(app, "mx_module");
+        if (c.pickIndex !== undefined) {
+          await app.evalOn(store, `(setSelectedVersion(${c.pickIndex}), "sent")`);
+          await new Promise((r) => setTimeout(r, 1000));
+          const picked = await look();
+          note(`picked: ${JSON.stringify(picked)}`);
+          assertShown("picked", picked, c.shows.picked);
+        }
+        await app.evalOn(store, c.uninstall ? "(uninstallSelected(), 'sent')"
+                                            : "(runSelectedAction(selectedRow.rowAction), 'sent')");
+      } });
+  }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
+  if (ctx.repo) await ctx.repo.close();
+}
+
+// B27. An update stops what runs on a package to swap its files; once the
+// change is over, what was running starts again, as the person had it
+// (#596). Storage, updated while it ran, stayed off: downloads went to
+// GitHub until Basecamp restarted. What wasn't running stays off. The
+// update is the bundled storage_module's own files under a newer version.
+let restore = null;
+try {
+  const bundled = join(dirname(dirname(resolve(APP_BIN))), "modules", "storage_module");
+  if (!existsSync(join(bundled, "storage_module_plugin.so")))
+    throw new Error(`no bundled storage_module in ${bundled}`);
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-restore-"));
+  mkdirSync(join(dir, "lgx"));
+  restore = { repo: await serveRepository(join(dir, "repo"), [makeLgx({
+    outFile: join(dir, "lgx", "storage_module-99.0.0.lgx"), name: "storage_module", version: "99.0.0",
+    type: "core", displayName: "Storage Module", variant: process.env.LGX_VARIANT, filesFrom: bundled })]) };
+} catch (e) {
+  restore = { skip: `no storage_module update: ${e.message}` };
+}
+
+// Whether some process has `path` mapped: a module runs from that copy.
+function mapped(path) {
+  for (const pid of readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue;
+    try {
+      if (readFileSync(`/proc/${pid}/maps`, "utf-8").includes(path)) return true;
+    } catch { /* gone, or not ours */ }
+  }
+  return false;
+}
+
+// A core module as Basecamp's module list has it: whether it runs.
+async function coreModuleRunning(app, name) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return app.evalOn(greeting, `(() => {
+    const m = backend.coreModulesModel;
+    for (let i = 0; i < m.rowCount(); i += 1)
+      if (m.data(m.index(i, 0), Qt.UserRole + 1) === ${JSON.stringify(name)})
+        return m.data(m.index(i, 0), Qt.UserRole + 9) === true;
+    return false;
+  })()`);
+}
+
+// Package Manager, on the test's repository only: another (the official
+// one, where it's reached) lists storage_module too. Downloads stay as
+// Basecamp starts them, with Storage: GitHub only unloads it on purpose.
+async function openRestorePackageManager(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  const url = JSON.stringify(restore.repo.url);
+  await app.evalOn(greeting, `backend.addRepository(${url})`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(greeting, `backend.repositories.some(r => r.url === ${url})`), true,
+             "the test's repository");
+  }, { timeout: 30000, interval: 300, description: "the test's repository to be added" });
+  await app.evalOn(greeting, `(() => {
+    for (const r of backend.repositories)
+      if (r.url !== ${url} && r.enabled) backend.setRepositoryEnabled(r.url, false);
+    return "sent"; })()`);
+  await openPackageManager(app);
+  await new Promise((r) => setTimeout(r, 1500));
+}
+
+// Package Manager updates storage_module to 99.0.0, and the change is over.
+async function updateStorage(app, userDir, note) {
+  const store = await selectInPackageManager(app, "storage_module");
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(store, "selectedRow.repositoryUrl"), restore.repo.url, "the row's repository");
+  }, { timeout: 30000, interval: 500, description: "the test's storage_module row" });
+  note(`row: ${await app.evalOn(store, `JSON.stringify({ action: selectedRow.rowAction,
+    version: selectedRow.version, installed: selectedRow.installedVersion })`)}`);
+  await app.evalOn(store, "(runSelectedAction(selectedRow.rowAction), 'sent')");
+  await approveChange(app);
+  await app.waitFor(async () => {
+    assertEq(onDiskVersion(userDir, "storage_module"), "99.0.0", "storage_module on disk");
+    assertEq((await packageManagerShows(app, "storage_module")).pill, "Installed [off]", "its pill");
+  }, { timeout: 60000, interval: 500, description: "storage_module 99.0.0 to be installed" });
+}
+
+async function storageState(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return app.evalOn(greeting, "backend.storageState");
+}
+
+const RESTARTED = "PackageCoordinator: starting storage_module again";
+
+// The #596 report: Storage running, updated, and running again, so downloads
+// go to it again.
+results.push(await runTest("restore: a module running before its update runs again after it",
+  async ({ app, userDir, log, note }) => {
+    await openRestorePackageManager(app);
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, '(backend.loadCoreModule("storage_module"), "sent")');
+    await app.waitFor(async () => {
+      assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running");
+      assertEq(await storageState(app), "running", "Storage");
+    }, { timeout: 90000, interval: 500, description: "Storage to run" });
+    const before = log().length;
+    await updateStorage(app, userDir, note);
+    await app.waitFor(async () => {
+      assertEq(await coreModuleRunning(app, "storage_module"), true, "storage_module running again");
+      assertEq(await storageState(app), "running", "Storage");
+    }, { timeout: 90000, interval: 500, description: "Storage to run again" });
+    // The update's copy, not the bundled one: the core read its folders again.
+    if (existsSync("/proc")) {
+      const plugin = join(realpathSync(userDir), "modules", "storage_module", "storage_module_plugin.so");
+      assertEq(mapped(plugin), true, "the updated copy running");
+    }
+    // Stopped for the swap, then started again.
+    const after = log().slice(before);
+    const stopped = after.indexOf("Module unloaded: storage_module");
+    const started = after.indexOf(RESTARTED);
+    if (stopped < 0 || started < stopped)
+      throw new Error(`storage_module stopped at ${stopped}, started again at ${started}`);
+  }, restore.skip ? { skip: restore.skip } : { env: restore.repo.env }));
+
+results.push(await runTest("restore: a module not running before its update stays off after it",
+  async ({ app, userDir, log, note }) => {
+    await openRestorePackageManager(app);
+    if (await coreModuleRunning(app, "storage_module")) {
+      const greeting = await app.requireObject("welcomePage.greeting");
+      await app.evalOn(greeting, '(backend.unloadCoreModule("storage_module"), "sent")');
+      await app.evalOn(greeting, '(backend.confirmUnloadCascade("storage_module"), "sent")');
+      await app.waitFor(async () => {
+        assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
+      }, { timeout: 30000, interval: 300, description: "storage_module to stop" });
+    }
+    await updateStorage(app, userDir, note);
+    // Long enough for a restart to have come.
+    await new Promise((r) => setTimeout(r, 3000));
+    assertEq(await coreModuleRunning(app, "storage_module"), false, "storage_module running");
+    if (log().includes(RESTARTED)) throw new Error("started storage_module, which wasn't running");
+  }, restore.skip ? { skip: restore.skip } : { env: restore.repo.env }));
+if (restore.repo) await restore.repo.close();
 
 const ran = results.filter((r) => r !== null);
 const passed = ran.filter((r) => r === "pass").length;

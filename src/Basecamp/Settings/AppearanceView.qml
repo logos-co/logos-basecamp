@@ -50,14 +50,9 @@ Item {
         readonly property var themes: Theme.themeNames.map(id => Theme.themeInfo[id])
 
         // A theme's own colour for `token`, Dark's where the theme leaves it out.
-        // Read per row for the swatch; Theme builds a full palette only for
-        // the current theme.
+        // Read per row for the swatch, so any theme, not only the current one.
         function themeColour(id, token) {
-            const installed = ThemeRegistry.themes
-            for (let i = 0; i < installed.length; ++i)
-                if (installed[i].id === id && installed[i].palette[token] !== undefined)
-                    return installed[i].palette[token]
-            return Theme.darkTheme[token]
+            return ThemeRegistry.paletteOf(id)[token]
         }
 
         // The theme the remove dialog asks about.
@@ -93,6 +88,7 @@ Item {
         id: scroll
         anchors.fill: parent
         anchors.margins: Theme.spacing.large
+        contentWidth: availableWidth
         clip: true
 
         ColumnLayout {
@@ -104,10 +100,12 @@ Item {
                 spacing: Theme.spacing.tiny
 
                 LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("Appearance")
                     font.pixelSize: Theme.typography.panelTitleText
                     font.weight: Theme.typography.weightMedium
                     color: Theme.palette.text
+                    wrapMode: Text.Wrap
                 }
                 LogosText {
                     text: qsTr("Choose a theme, or add your own theme file.")
@@ -168,7 +166,7 @@ Item {
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 1
+                Layout.preferredHeight: Theme.size.borderWidth
                 color: Theme.palette.borderSubtle
             }
 
@@ -179,6 +177,8 @@ Item {
 
                 LogosText {
                     objectName: "appearance.dockedLayout.title"
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
                     text: qsTr("Docked layout (experimental)")
                     font.pixelSize: Theme.typography.subtitleText
                     font.weight: Theme.typography.weightMedium
@@ -210,8 +210,7 @@ Item {
     LogosWarningDialog {
         id: removeDialog
         objectName: "appearance.removeDialog"
-        anchors.centerIn: parent
-        width: 420
+        preferredWidth: 420
         title: d.pendingRemove ? qsTr("Remove “%1”?").arg(d.pendingRemove.name) : ""
         message: d.pendingRemove && d.pendingRemove.id === Theme.currentTheme
                  ? qsTr("It's the theme in use, so Basecamp switches back to Dark. You can add it again from its file.")

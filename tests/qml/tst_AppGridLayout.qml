@@ -1,12 +1,18 @@
 import QtQuick
 import QtTest
-import Basecamp.AppManager
 import Basecamp.Backend
+import Logos.Theme
 
-// The App Manager grid's geometry: cells sized from the width actually
-// available, and an app name that uses the cell rather than the icon under it.
+// Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
+import "../../src/Basecamp/Shell"
+
+// The welcome page's app tile: a name that uses the cell rather than the icon
+// under it, and a badge that is part of the tile.
 TestCase {
     id: testCase
+    // A desktop window: below 600 px dialogs and menus are phone sheets.
+    width: 900
+    height: 700
     name: "AppGridLayout"
     when: windowShown
 
@@ -24,9 +30,6 @@ TestCase {
             isInstalled: true,
             hasUpdate: false,
             installStatus: InstallStatus.Installed,
-            planInstallStage: InstallStage.None,
-            planDownloadReceived: 0,
-            planDownloadTotal: 0,
             hasInstallableVersion: true,
             supportsFullBleedIcon: false,
         };
@@ -59,56 +62,19 @@ TestCase {
         AppGridDelegate {}
     }
 
-    Component {
-        id: listDelegateComp
-        AppListDelegate {}
-    }
-
-    Component {
-        id: gridComp
-        AppGrid {}
-    }
-
-    ListModel { id: emptyModel }
-
-    // ── The cell width follows the available width ───────────────────────────
-    function test_columns_follow_the_available_width() {
-        var model = Qt.createQmlObject(
-            'import QtQuick; ListModel {}', testCase, "gridModel");
-        for (var i = 0; i < 6; ++i)
-            model.append({ name: "app_" + i, displayName: "App " + i });
-
-        var grid = createTemporaryObject(gridComp, testCase, {
-            width: 1000, height: 600, modulesSource: model,
-        });
-        verify(grid, "grid created");
-        var cellHeight = 162;
-
-        compare(grid.implicitHeight, 2 * cellHeight,
-                "five columns at 1000px");
-        grid.width = 400;
-        tryCompare(grid, "implicitHeight", 3 * cellHeight, 2000,
-                   "two columns at 400px");
-
-        grid.width = 120;
-        tryCompare(grid, "implicitHeight", 6 * cellHeight, 2000,
-                   "one column below the minimum cell width");
-    }
-
-    function test_cells_absorb_the_leftover_width() {
-        var model = Qt.createQmlObject(
-            'import QtQuick; ListModel {}', testCase, "widthModel");
-        model.append({ name: "app_0", displayName: "App" });
-
-        var grid = createTemporaryObject(gridComp, testCase, {
-            width: 1000, height: 400, modulesSource: model,
-        });
-        var delegate = findByObjectName(grid, "appManager.app.app_0");
-        verify(delegate, "delegate instantiated");
-        compare(delegate.width, 200, "1000px over 5 columns");
-
-        grid.width = 900;
-        tryCompare(delegate, "width", 180, 2000, "900px divides exactly");
+    // An app without an icon has no colour of its own, installed or not, as
+    // the sidebar shows it.
+    function test_a_tile_without_an_icon_has_no_colour_of_its_own() {
+        for (const installed of [false, true]) {
+            const data = appData("wallet_ui", "Wallet");
+            data.isInstalled = installed;
+            data.installStatus = installed ? InstallStatus.Installed : InstallStatus.NotInstalled;
+            const delegate = createTemporaryObject(gridDelegateComp, testCase, { appData: data });
+            const tile = findByObjectName(delegate, "appGridDelegate.tile");
+            verify(tile, "found the tile");
+            verify(Qt.colorEqual(tile.fallbackColor, Theme.palette.surfaceRaised),
+                   "installed " + installed + ": " + tile.fallbackColor);
+        }
     }
 
     // ── The name uses the cell, not the icon ────────────────────────────────
@@ -172,76 +138,64 @@ TestCase {
         compare(label.lineCount, 2, "uses the second line");
     }
 
-    // ── List view is deliberately unchanged ─────────────────────────────────
-    function test_list_row_name_stays_on_one_line() {
-        var delegate = createTemporaryObject(listDelegateComp, testCase, {
-            width: 800, height: 64,
-            appData: appData("long_app", testCase.veryLongName),
-        });
-        verify(delegate, "list delegate created");
-        var label = findByObjectName(delegate, "appListDelegate.label");
-        if (!label) {
-            compare(delegate.height, 64, "list row height unchanged");
-            return;
-        }
-        compare(label.lineCount, 1, "list names do not wrap");
-        compare(label.truncated, true, "they elide");
-    }
+    // ── A click on the state badge is a click on the app ─────────────────────
+    // The badge ("Upgrade", "Install", …) sits on top of the tile. A
+    // HoverHandler on it made it take the press: clicking the word did
+    // nothing, only the icon around it opened the app.
+    SignalSpy { id: appClickedSpy; signalName: "appClicked" }
 
-    // ── Where a download comes from ──────────────────────────────────────────
-    // Shown in the window: TestCase itself is invisible.
-    function gridTile(extra) {
+    function updatable() {
         var data = appData("wallet", "Wallet");
-        for (var k in extra) data[k] = extra[k];
-        return createTemporaryObject(gridDelegateComp, testCase.Window.window.contentItem, {
-            width: 200, height: 162, appData: data,
-        });
+        data.hasUpdate = true;
+        data.installStatus = InstallStatus.UpgradeAvailable;
+        return data;
     }
 
-    // While downloading, the source rides at the start of the progress badge.
-    function test_a_download_carries_its_source_in_the_badge() {
-        var tile = gridTile({
-            isInstalled: false, installStatus: InstallStatus.NotInstalled,
-            planInstallStage: InstallStage.Downloading,
-            planDownloadReceived: 0, planDownloadTotal: 4096,
-            planDownloadTransport: "logos",
-        });
-        var badge = findByObjectName(tile, "appGridStateBadge");
-        verify(badge, "found the state badge");
-        compare(badge.text, "Finding peers…");
-        verify(String(badge.iconSource).indexOf("logos-storage.svg") >= 0,
-               "the badge starts with the Logos Storage icon");
+    function clickBadge(delegate, badgeName) {
+        var badge = findByObjectName(delegate, badgeName);
+        verify(badge && badge.visible, badgeName + " is shown");
+        compare(badge.text, "Upgrade");
+        appClickedSpy.target = delegate;
+        appClickedSpy.clear();
+        mouseClick(badge);
+        compare(appClickedSpy.count, 1, "clicking the badge opens the app");
+        compare(appClickedSpy.signalArguments[0][0], "wallet");
     }
 
-    function test_a_github_download_shows_the_github_icon() {
-        var tile = gridTile({
-            isInstalled: false, installStatus: InstallStatus.NotInstalled,
-            planInstallStage: InstallStage.Downloading,
-            planDownloadReceived: 1024, planDownloadTotal: 4096,
-            planDownloadTransport: "http",
+    function test_clicking_the_tile_badge_opens_the_app() {
+        var tile = createTemporaryObject(gridDelegateComp, testCase.Window.window.contentItem, {
+            width: 200, height: 162, appData: updatable(),
         });
-        var badge = findByObjectName(tile, "appGridStateBadge");
-        verify(String(badge.iconSource).indexOf("github.svg") >= 0);
+        waitForRendering(tile);
+        clickBadge(tile, "appGridStateBadge");
     }
 
-    // The list row, like the tile: the source rides in the badge, and the
-    // description stays the description.
-    function test_a_list_row_download_carries_its_source_in_the_badge() {
-        var data = appData("wallet", "Wallet");
-        data.description = "Send and receive";
-        data.isInstalled = false;
-        data.installStatus = InstallStatus.NotInstalled;
-        data.planInstallStage = InstallStage.Downloading;
-        data.planDownloadReceived = 0;
-        data.planDownloadTotal = 4096;
-        data.planDownloadTransport = "logos";
-        var row = createTemporaryObject(listDelegateComp, testCase.Window.window.contentItem, {
-            width: 600, height: 56, appData: data,
-        });
-        compare(findByObjectName(row, "appListDescription").text, "Send and receive");
-        var badge = findByObjectName(row, "appListStateBadge");
-        verify(badge, "found the list badge");
-        compare(badge.text, "Finding peers…");
-        verify(String(badge.iconSource).indexOf("logos-storage.svg") >= 0);
+    // Its newest release can't be planned (#595): on disk it says it can't
+    // move to it, muted, as App Manager does; not installed, it isn't
+    // available. It offered an Upgrade that Basecamp then refused.
+    function test_a_blocked_app_says_what_it_cannot_do() {
+        var data = updatable();
+        data.blocked = true;
+        var badge = findByObjectName(createTemporaryObject(gridDelegateComp,
+            testCase.Window.window.contentItem, { width: 200, height: 162, appData: data }),
+            "appGridStateBadge");
+        verify(badge.visible);
+        compare(badge.text, "Can't upgrade");
+        verify(Qt.colorEqual(badge.color, Theme.palette.textTertiary), badge.color);
+        var absent = appData("wallet", "Wallet");
+        absent.isInstalled = false;
+        absent.installStatus = InstallStatus.NotInstalled;
+        absent.blocked = true;
+        badge = findByObjectName(createTemporaryObject(gridDelegateComp,
+            testCase.Window.window.contentItem, { width: 200, height: 162, appData: absent }),
+            "appGridStateBadge");
+        verify(badge.visible, "without a hover");
+        compare(badge.text, "Not available");
+        // Current, it has nothing to move to.
+        var current = appData("wallet", "Wallet");
+        current.blocked = true;
+        compare(findByObjectName(createTemporaryObject(gridDelegateComp,
+            testCase.Window.window.contentItem, { width: 200, height: 162, appData: current }),
+            "appGridStateBadge").visible, false);
     }
 }

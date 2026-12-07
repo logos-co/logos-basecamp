@@ -1,4 +1,4 @@
-// srcdeps: IntentRegistry.cpp
+// srcdeps: IntentRegistry.cpp utils/ManifestFile.cpp
 //
 // IntentRegistry resolution rules. These are the parts with security
 // consequences — reserved-namespace refusal, shell-identity protection,
@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -49,6 +50,7 @@ private slots:
     void testShellMayProvideReservedNamespace();
     void testDiskRecordCannotClaimShellIdentity();
     void testMalformedJsonIsDiagnosedNotFatal();
+    void testOversizedMetadataIsDiagnosedNotRead();
     void testBareStringArrayIsRefused();
     void testInvalidNameIsRejected();
     void testNonUiQmlIsSkipped();
@@ -65,6 +67,8 @@ private slots:
     void testInstallableNeverOverlapsAnInstalledPackage();
     void testInstallableRefusesReservedAndInvalidNames();
     void testInstallableIsSortedAndDeduplicated();
+    void testRepeatedInstallableInputChangesNothing();
+    void testRebuildRecomputesInstallable();
 };
 
 void TestIntentRegistry::testResolvesSingleProvider()
@@ -226,6 +230,24 @@ void TestIntentRegistry::testMalformedJsonIsDiagnosedNotFatal()
     QCOMPARE(registry.resolve(QStringLiteral("a.b")).status, IntentRegistry::Ok);
     QCOMPARE(registry.diagnostics().size(), 1);
     QVERIFY(registry.diagnostics().first().contains(QStringLiteral("bad_ui")));
+}
+
+// Read on the UI thread at every rescan: past 1 MiB it is refused unread, as
+// intents_module refuses it.
+void TestIntentRegistry::testOversizedMetadataIsDiagnosedNotRead()
+{
+    QTemporaryDir root;
+    QByteArray big = R"({"provides":[{"intent":"a.b"}],"description":")";
+    big += QByteArray(2 * 1024 * 1024, 'x');
+    big += R"("})";
+    const QString dir = makeApp(root, QStringLiteral("huge"), big);
+
+    IntentRegistry registry;
+    registry.rebuild({ { QStringLiteral("huge_ui"), plugin(dir) } }, nullptr, nullptr);
+    QCOMPARE(registry.resolve(QStringLiteral("a.b")).status, IntentRegistry::None);
+    QCOMPARE(registry.diagnostics().size(), 1);
+    QVERIFY2(registry.diagnostics().first().contains(QStringLiteral("larger than 1 MiB")),
+             qPrintable(registry.diagnostics().first()));
 }
 
 void TestIntentRegistry::testBareStringArrayIsRefused()
@@ -561,4 +583,50 @@ void TestIntentRegistry::testInstallableIsSortedAndDeduplicated()
 }
 
 QTEST_MAIN(TestIntentRegistry)
+// MainUIBackend calls this on every apps-model change, and a download
+// reports progress many times a second; it logged the whole list each time.
+void TestIntentRegistry::testRepeatedInstallableInputChangesNothing()
+{
+    IntentRegistry registry;
+    QSignalSpy changed(&registry, &IntentRegistry::changed);
+    const QMap<QString, QStringList> offer{
+        { QStringLiteral("wallet_ui"), { QStringLiteral("wallet.send") } },
+        { QStringLiteral("evil_ui"), { QStringLiteral("basecamp.settings.open") } },
+    };
+
+    QVERIFY(registry.setInstallableProviders(offer));
+    const int diagnostics = registry.diagnostics().size();
+    QCOMPARE(diagnostics, 1);   // the reserved intent
+
+    QVERIFY(!registry.setInstallableProviders(offer));
+    QVERIFY(!registry.setInstallableProviders(offer));
+    QCOMPARE(changed.count(), 1);
+    QCOMPARE(registry.diagnostics().size(), diagnostics);
+
+    QVERIFY(registry.setInstallableProviders({}));
+    QVERIFY(registry.installableProvidersFor(QStringLiteral("wallet.send")).isEmpty());
+    QCOMPARE(changed.count(), 2);
+}
+
+// What is installed decides what is installable, so the same catalog after
+// a rebuild is not a repeat.
+void TestIntentRegistry::testRebuildRecomputesInstallable()
+{
+    QTemporaryDir root;
+    const QString dir = makeApp(root, QStringLiteral("wallet"),
+        R"({"name":"wallet_ui","provides":[{"intent":"wallet.send"}]})");
+    const QMap<QString, QStringList> offer{
+        { QStringLiteral("wallet_ui"), { QStringLiteral("wallet.send") } },
+    };
+
+    IntentRegistry registry;
+    QVERIFY(registry.setInstallableProviders(offer));
+    QCOMPARE(registry.installableProvidersFor(QStringLiteral("wallet.send")),
+             QStringList{ QStringLiteral("wallet_ui") });
+
+    registry.rebuild({ { QStringLiteral("wallet_ui"), plugin(dir) } }, nullptr, nullptr);
+    QVERIFY(registry.setInstallableProviders(offer));
+    QVERIFY(registry.installableProvidersFor(QStringLiteral("wallet.send")).isEmpty());
+}
+
 #include "intent_registry_test.moc"
