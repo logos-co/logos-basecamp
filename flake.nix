@@ -358,6 +358,15 @@ PY
             useMockBackend = false;
           };
 
+          appInspector = import ./nix/app.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon logosDesignSystem logosdPkg logosctlPkg
+                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
+            preinstalledApps = embeddedBuiltInApps;
+            enableInspector = true;
+            useMockBackend = false;
+          };
+
           appMock = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem buildInfo mainUIPlugin;
@@ -429,6 +438,8 @@ PY
         {
           default = app;
           app = app;
+          app-inspector = appInspector;
+          logos-qt-mcp = logosQtMcp;
           app-mock = appMock;
           main-ui-plugin = mainUIPlugin;
           bin-bundle-dir = binBundleDir;
