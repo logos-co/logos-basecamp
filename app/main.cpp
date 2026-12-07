@@ -4,6 +4,7 @@
 #include "logos_mode.h"
 #include "token_manager.h"
 #include "LogosBasecampPaths.h"
+#include "utils/BuiltInApps.h"
 #include "utils/InstalledIntegrity.h"
 #include "utils/InstallTrust.h"
 #include "LogSink.h"
@@ -14,6 +15,7 @@
 #include "links/LinkUrlInbox.h"
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
+#include "intents/IntentsModuleHost.h"
 #ifdef ENABLE_QML_INSPECTOR
 #include "inspectorserver.h"
 #endif
@@ -23,6 +25,7 @@
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QEventLoop>
 #include <QFileInfo>
 #include <QIcon>
 #include <QDir>
@@ -30,10 +33,13 @@
 #include <QStandardPaths>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <QStringList>
 #include <QDebug>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
+#include <QTimer>
 #include <QFile>
 #ifdef Q_OS_MAC
     #include "macWindowStyle.h"
@@ -229,6 +235,14 @@ int main(int argc, char *argv[])
                            "plugins/ and module_data/ — use --user-dir instead "
                            "if they must not interfere."));
         parser.addOption(newInstanceOption);
+        QCommandLineOption intentsAttentionOption(QStringLiteral("intents-attention"),
+            QStringLiteral("How intents_module's requests reach the person: \"bundled\" "
+                           "(default) opens one from what ships with Basecamp at once, and any "
+                           "other only after a click in the asking app's screen; \"interactive\" "
+                           "always waits for that click; \"immediate\" opens every request at "
+                           "once, in developer builds only. Also LOGOS_INTENTS_ATTENTION."),
+            QStringLiteral("bundled|interactive|immediate"));
+        parser.addOption(intentsAttentionOption);
         // Standalone mode: host exactly these apps, one tab each, for
         // developing them. See utils/StandaloneMode.h.
         QCommandLineOption moduleOption(QStringLiteral("module"),
@@ -306,6 +320,20 @@ int main(int argc, char *argv[])
 
         launchUri = parser.value(uriOption);
         forceNewInstance = parser.isSet(newInstanceOption);
+        // Developer builds are the ones with the QML inspector; no release has it.
+#ifdef ENABLE_QML_INSPECTOR
+        constexpr bool developerBuild = true;
+#else
+        constexpr bool developerBuild = false;
+#endif
+        QString attentionWarning;
+        hostProfile.intentsAttention = LogosBasecamp::intentsAttentionFor(
+            parser.isSet(intentsAttentionOption) ? parser.value(intentsAttentionOption)
+                                                 : qEnvironmentVariable("LOGOS_INTENTS_ATTENTION"),
+            developerBuild, &attentionWarning);
+        if (!attentionWarning.isEmpty()) qWarning().noquote() << attentionWarning;
+        if (hostProfile.intentsAttention == QStringLiteral("immediate"))
+            qWarning() << "--intents-attention immediate: every module's requests open at once";
         windowWidth = parser.value(widthOption).toInt();
         windowHeight = parser.value(heightOption).toInt();
 
@@ -559,6 +587,18 @@ int main(int argc, char *argv[])
     core->start();
     std::cout << "Logos Core started successfully!" << std::endl;
 
+    // Basecamp's own apps run only from its bundle (utils/BuiltInApps.h): a
+    // copy the core found where the user installs moves aside before anything
+    // loads, and one that cannot move is refused when it would load.
+    if (hostProfile.useUserModules) {
+        for (const auto& copy : logos::builtin::setAsideFromCore(
+                 *core, LogosBasecampPaths::modulesDirectory(), LogosBasecampPaths::setAsideDirectory())) {
+            qWarning().noquote() << logos::builtin::setAsideMessage(copy);
+            logos::integrity::addStartupNotice({logos::builtin::setAsideTitle(copy), copy.name,
+                                                logos::builtin::setAsideMessage(copy)});
+        }
+    }
+
     LogosAPI logosAPI("core", nullptr);
 
     // Before they load, so no other module holds a token for them first.
@@ -595,6 +635,50 @@ int main(int argc, char *argv[])
         }
         return core->loadModule(name, LoadPolicy::RequiredAndOptional);
     };
+    // First, and claimed as soon as it is up, before anything else could
+    // call it. One Basecamp can't claim is unloaded: someone else may hold it.
+    std::unique_ptr<IntentsModuleHost> intentsHost;
+    if (hostProfile.intentsModule) {
+        if (!loadChecked(QStringLiteral("intents_module"))) {
+            qWarning() << "intents_module did not load; intents through it are off this session";
+        } else {
+            intentsHost = std::make_unique<IntentsModuleHost>(
+                [api = &logosAPI](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
+                    LogosAPIClient* client = api->getClient(QStringLiteral("intents_module"));
+                    if (!client) {
+                        reply(QString());
+                        return;
+                    }
+                    client->invokeRemoteMethodAsync(QStringLiteral("intents_module"), method, args,
+                        LogosAPIClient::AsyncResultErrorCallback(
+                            [reply](QVariant value, const logos::CallError& error) {
+                                reply(error.ok() ? value.toString() : QString());
+                            }),
+                        Timeout(3000));
+                });
+            // The one wait on the module, before any window exists: what is
+            // set up next depends on whether Basecamp is its presenter.
+            auto claimed = std::make_shared<std::optional<bool>>();
+            QEventLoop claiming;
+            QPointer<QEventLoop> waiting(&claiming);
+            intentsHost->claim([claimed, waiting](bool ok) {
+                *claimed = ok;
+                if (waiting) waiting->quit();
+            });
+            if (!claimed->has_value()) {
+                QTimer::singleShot(10 * 1000, &claiming, &QEventLoop::quit);
+                claiming.exec();
+            }
+            if (!claimed->value_or(false)) {
+                qWarning() << "intents_module could not be claimed; unloading it, so intents "
+                              "through it are off this session";
+                core->unloadModule(QStringLiteral("intents_module"), /*withDependents=*/true);
+                intentsHost.reset();
+            }
+        }
+        hostProfile.intentsModule = intentsHost != nullptr;
+    }
+
     bool loaded = loadChecked(QStringLiteral("package_manager"));
 
     if (loaded) {
@@ -642,7 +726,7 @@ int main(int argc, char *argv[])
 
     // Create and show the main window. Heap-allocated so we can control
     // destruction ordering explicitly during shutdown (see below).
-    auto mainWindow = std::make_unique<Window>(&logosAPI, core.get(), hostProfile);
+    auto mainWindow = std::make_unique<Window>(&logosAPI, core.get(), hostProfile, intentsHost.release());
     if (windowWidth > 0 || windowHeight > 0)
         mainWindow->setLaunchSize(windowWidth, windowHeight);
     mainWindow->show();

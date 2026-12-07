@@ -1,10 +1,10 @@
 #include "IntentRegistry.h"
 
 #include "LogosIntent.h"
+#include "utils/ManifestFile.h"
 
 #include <QDebug>
 #include <QDir>
-#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -26,18 +26,19 @@ QVariantMap readMetadataFile(const QString& installDir, QString* errorOut)
 {
     const QString path = QDir(installDir).filePath(QStringLiteral("metadata.json"));
 
-    QFile file(path);
-    if (!file.exists()) {
+    QByteArray bytes;
+    const logos::manifest::Read read = logos::manifest::read(installDir, &bytes);
+    if (read == logos::manifest::Read::Missing) {
         *errorOut = QStringLiteral("no metadata.json at %1").arg(path);
         return {};
     }
-    if (!file.open(QIODevice::ReadOnly)) {
-        *errorOut = QStringLiteral("cannot read %1: %2").arg(path, file.errorString());
+    if (read != logos::manifest::Read::Ok) {
+        *errorOut = QStringLiteral("cannot read %1: %2").arg(path, logos::manifest::describe(read));
         return {};
     }
 
     QJsonParseError parseError{};
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &parseError);
     if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
         *errorOut = QStringLiteral("malformed JSON in %1: %2")
                         .arg(path, parseError.errorString());
@@ -128,6 +129,7 @@ void IntentRegistry::reset()
     m_entries.clear();
     m_diagnostics.clear();
     m_webReachable.clear();
+    m_installableInput.reset();
 }
 
 void IntentRegistry::rebuild(const QMap<QString, QVariantMap>& plugins,
@@ -359,10 +361,16 @@ void IntentRegistry::ingestRecord(const QString& moduleName,
     m_entries.insert(moduleName, entry);
 }
 
-void IntentRegistry::setInstallableProviders(
+bool IntentRegistry::setInstallableProviders(
     const QMap<QString, QStringList>& byModuleName,
     const QMap<QString, QStringList>& webByModuleName)
 {
+    if (m_installableInput
+        && m_installableInput->first == byModuleName
+        && m_installableInput->second == webByModuleName)
+        return false;
+    m_installableInput.emplace(byModuleName, webByModuleName);
+
     // Clear-and-refill, like rebuild(). A half-updated index is worse than a
     // slightly late one.
     m_installable.clear();
@@ -404,6 +412,7 @@ void IntentRegistry::setInstallableProviders(
 
     deriveLinkUses();
     emit changed();
+    return true;
 }
 
 QStringList IntentRegistry::installableProvidersFor(const QString& intent) const

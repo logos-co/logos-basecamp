@@ -3,7 +3,6 @@
 #include <functional>
 #include <memory>
 
-#include "InstallEnums.h"
 #include "ModuleInstanceModel.h"
 
 #include <QAbstractItemModel>
@@ -11,6 +10,7 @@
 #include "utils/HostProfile.h"
 
 #include <QObject>
+#include <QSet>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QStringList>
@@ -26,6 +26,9 @@ class IntentBroker;
 class LinkRequestCoordinator;
 class IntentBridgeAdapter;
 class UIPluginPresenter;
+class IntentsModuleHost;
+class IntentChooserQueue;
+class ConfirmationQueue;
 class ShellIntentEndpoint;
 class ShellIntentChooser;
 class ShellIntentInstaller;
@@ -58,7 +61,7 @@ class ShellIntentInstaller;
 // Everything the QML layer calls (`backend.loadUiModule(...)`, etc.) is a
 // one-line delegation into one of the three managers. Signals from the
 // managers that QML cares about (`launcherAppsChanged`,
-// `catalogInstallStageChanged`, …) are re-emitted here via signal-to-signal
+// `uninstallPlanRequested`, …) are re-emitted here via signal-to-signal
 // connects; the two module inspectors instead consume `uiModulesModel` /
 // `coreModulesModel` and read change notifications off those model
 // pointers directly. Navigation is the only behavior that lives on this
@@ -81,17 +84,11 @@ class MainUIBackend : public QObject {
     // therefore present — on the shell's side of the boundary.
     Q_PROPERTY(QAbstractItemModel* uiModulesModel   READ uiModulesModel   CONSTANT)
     Q_PROPERTY(QAbstractItemModel* coreModulesModel READ coreModulesModel CONSTANT)
-    // AppsModel — the single source of truth for catalog rows + installed
-    // state + live install pipeline. QML views bind directly. Lifetime is
-    // tied to MainUIBackend; the pointer is stable across the app's life.
-    // Same reasoning as the two above: crosses as QAbstractItemModel*.
+    // AppsModel — catalog rows + installed state. QML views bind directly.
+    // Lifetime is tied to MainUIBackend; the pointer is stable across the
+    // app's life. Same reasoning as the two above: crosses as
+    // QAbstractItemModel*.
     Q_PROPERTY(QAbstractItemModel* appsModel READ appsModel CONSTANT)
-    // The resolver's required-package entries, in install order. QML binds
-    // them into a shell-declared AppsFilterProxy as a filter input
-    // (requiredPackageEntries) for AddApplicationDialog's "Required Packages"
-    // list. Only the data crosses: a proxy is view configuration, and the host
-    // must not own — or be able to name — a shell-side type.
-    Q_PROPERTY(QVariantList requiredPackages READ requiredPackages NOTIFY requiredPackagesChanged)
 
     // App Launcher
     Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
@@ -109,6 +106,8 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
     Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
     Q_PROPERTY(QVariantList availableSections READ availableSections CONSTANT)
+    // Section index -> the default app shown as that section, where offered.
+    Q_PROPERTY(QVariantMap sectionApps READ sectionApps CONSTANT)
     Q_PROPERTY(bool packageCatalog READ packageCatalog CONSTANT)
     Q_PROPERTY(bool repositoryManagement READ repositoryManagement CONSTANT)
     Q_PROPERTY(bool devHost READ devHost CONSTANT)
@@ -125,6 +124,8 @@ class MainUIBackend : public QObject {
     // talking to anything.
     Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
     Q_PROPERTY(QVariantList buildCommits READ buildCommits CONSTANT)
+    // The user dir this instance uses (default or --user-dir). See Dashboard view.
+    Q_PROPERTY(QString userDirectory READ userDirectory CONSTANT)
 
     // Package repositories
     Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
@@ -136,8 +137,7 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QString storageState READ storageState NOTIFY storageStateChanged)
     Q_PROPERTY(QString storageError READ storageError NOTIFY storageStateChanged)
 
-    // App Manager loading state — true until the first catalog populate,
-    // and again during a user-initiated Reload (remoteRefresh).
+    // True until the first catalog fetch has finished.
     Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsLoadingChanged)
 
     // Gates every Uninstall affordance until the dependency caches have been
@@ -150,9 +150,11 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(bool modulesLoading READ modulesLoading NOTIFY modulesLoadingChanged)
 
 public:
+    // `intentsHost`: intents_module's presenter, already claimed; this takes it.
     explicit MainUIBackend(LogosAPI* logosAPI = nullptr,
                            ICoreRuntime* core = nullptr,
                            const LogosBasecamp::HostProfile& hostProfile = {},
+                           IntentsModuleHost* intentsHost = nullptr,
                            QObject* parent = nullptr);
 
     // Tears down the UI-plugin layer while the shell that hosts those widgets
@@ -175,11 +177,13 @@ public:
     QString buildVersion() const;
     bool isPortableBuild() const;
     QVariantList availableSections() const;
+    QVariantMap sectionApps() const;
     bool packageCatalog() const;
     bool repositoryManagement() const;
     bool devHost() const;
     bool isMockBackend() const;
     QVariantList buildCommits() const;
+    QString userDirectory() const;
 
     QVariantList repositories() const;
     QVariantList trustedPublishers() const;
@@ -206,7 +210,6 @@ public:
     // derived-to-base conversion needs the definition, and pulling AppsModel.h
     // into this header would push it into every TU that includes it.
     QAbstractItemModel* appsModel() const;
-    QVariantList       requiredPackages()      const { return m_requiredPackages; }
     QAbstractItemModel* uiModulesModel()   const { return m_uiModulesModel; }
     QAbstractItemModel* coreModulesModel() const { return m_coreModulesModel; }
 
@@ -222,20 +225,24 @@ public slots:
 
     // Friendly module label, resolved from the catalog with fallback to `name`.
     Q_INVOKABLE QString displayNameFor(const QString& moduleName) const;
+    // Shows userDirectory in the system file manager; false if it couldn't.
+    Q_INVOKABLE bool openUserDirectory() const;
 
     // ── Intents ─────────────────────────────────────────────────────────
     //
     // Delegating one-liners, like the rest of this facade. The broker is
     // deliberately NOT exposed to the QML context: that would let any view
     // reach policy directly and break the single-surface contract.
-    // Returns whether the broker accepted the response — false means the
-    // dispatch already ended and nobody heard it.
+    // Returns whether a broker took it: the QML broker answers at once,
+    // intents_module only later (answerShellIntent()).
     Q_INVOKABLE bool respondToShellIntent(const QString& requestId, bool ok,
                                           const QVariant& data = QVariant(),
                                           const QString& error = QString());
     Q_INVOKABLE void resolveIntentChooser(const QString& dispatchId,
                                           const QString& providerName);
     Q_INVOKABLE void cancelIntentChooser(const QString& dispatchId);
+    // The chooser dialog has closed, after its exit transition: the next one may come up.
+    Q_INVOKABLE void intentChooserClosed(const QString& dispatchId);
 
     // Catalog packages that could service `intent` but are not installed. The
     // chooser lists these alongside the real providers so the mixed case stops
@@ -254,23 +261,24 @@ public slots:
     // there is no dispatch id and nothing to answer — just an ordinary install.
     Q_INVOKABLE void beginIntentInstall(const QString& providerName);
 
-    // "Who is this?" from the chooser — opens the App Manager's own detail
-    // view for a package rather than summarising it in a dialog.
+    // "Who is this?" from the chooser — the Package Manager's details of a
+    // package (packages.show) rather than a summary in a dialog.
     Q_INVOKABLE void showPackageDetails(const QString& packageName);
 
-    // "Install this package" from outside the Package Manager — the welcome
-    // page's result tiles. Hands off to whoever provides `packages.install`,
-    // so the user lands in the Package Manager on that package, in front of
-    // the same gate dialog its own rows raise.
-    Q_INVOKABLE void requestPackageInstall(const QString& packageName);
-
-    // Uninstall flow — delegated to PackageCoordinator. uninstallApp is the
-    // App-Manager entry point: it composes a batch (app + orphaned deps) and
-    // goes through the multi gate, where the other two are single-package.
-    Q_INVOKABLE void uninstallUiModule(const QString& moduleName);
-    Q_INVOKABLE void uninstallCoreModule(const QString& moduleName);
-    Q_INVOKABLE void uninstallApp(const QString& name,
-                                  const QString& repositoryUrl = QString());
+    // "Install this app" from outside the apps — the welcome page's app
+    // tiles, intent install offers and deep links (openApp()). Hands off to
+    // App Manager (apps.install), which shows the app and asks for Basecamp's
+    // gate, from `repositoryUrl` when it was picked from one. Without
+    // intents_module, its section.
+    Q_INVOKABLE void requestAppInstall(const QString& appName, const QString& repositoryUrl = {});
+    // "Install this package", for one that isn't an app: the welcome page's
+    // Packages row. Package Manager (packages.install) shows it, and the
+    // person's Install there asks for the gate, as before App Manager left
+    // Basecamp. Without intents_module, its section.
+    Q_INVOKABLE void requestPackageInstall(const QString& packageName, const QString& repositoryUrl = {});
+    // The welcome page's "show all" for apps: App Manager, searching for
+    // `query`. Without intents_module, its section alone.
+    Q_INVOKABLE void searchApps(const QString& query);
 
     // Cascade confirmation flow. Local unload cascade lives on
     // UIPluginManager; uninstall/upgrade cascade lives on PackageCoordinator.
@@ -280,36 +288,26 @@ public slots:
     Q_INVOKABLE void confirmUninstallMultiCascade(const QStringList& moduleNames);
     Q_INVOKABLE void cancelMultiUninstall(const QStringList& moduleNames);
     Q_INVOKABLE void cancelPendingAction(const QString& moduleName);
-    // Cancels the local "waiting for dep data" state used by uninstallApp
-    // before the first refresh completes — see
-    // PackageCoordinator::cancelPendingUninstallApp.
-    Q_INVOKABLE void cancelPendingUninstallApp(const QString& name);
 
     // Install gate (package_manager_ui-initiated) — delegated to
     // PackageCoordinator, which forwards the decision to the module's
     // confirmInstall / cancelInstall gate. The app's only install
     // confirmation; basecamp initiates no installs of its own.
-    Q_INVOKABLE void refreshOptionalPreview(const QString& name, const QString& repositoryUrl,
-                                           const QVariantMap& versionPins, const QVariantMap& selection,
-                                           const QVariantMap& optionalPins, bool installGate = false);
+    Q_INVOKABLE void refreshOptionalPreview(const QString& name, const QVariantMap& selection,
+                                           const QVariantMap& optionalPins);
     Q_INVOKABLE void confirmInstallGate(const QString& name, const QStringList& optionalNames = {}, const QVariantMap& optionalVersionPins = {}, bool trustPublishers = false);
     Q_INVOKABLE void cancelInstallGate(const QString& name);
 
-    // App-Manager catalog open — delegated to PackageCoordinator.
+    // Launches an installed app, or asks App Manager for it — delegated to
+    // PackageCoordinator.
     Q_INVOKABLE void openApp(const QString& name,
                              const QString& repositoryUrl,
-                             const QVariantMap& versionPins = QVariantMap(),
                              bool allowFastLaunch = true);
-    // Installs the dialog's last resolved preview, which already carries
-    // the version pins and optional selection.
-    Q_INVOKABLE void confirmCatalogInstall(const QString& name, const QString& repositoryUrl,
-                                           bool trustPublishers = false);
 
     // Settings → Trusted Publishers (PackageCoordinator).
     Q_INVOKABLE void refreshTrustedPublishers();
     Q_INVOKABLE void removeTrustedPublisher(const QString& keyName);
     Q_INVOKABLE QStringList installedFromPublisher(const QString& did) const;
-    Q_INVOKABLE void notifyAddApplicationDialogClosed();
 
     // Core Module operations — routing rule: cascade-aware (load/unload)
     // goes through UIPluginManager so it can run the pre-flight dependent
@@ -320,7 +318,10 @@ public slots:
     Q_INVOKABLE void refreshCoreModules();
     Q_INVOKABLE QString getCoreModuleMethods(const QString& moduleName);
     Q_INVOKABLE QString getCoreModuleEvents(const QString& moduleName);
-    Q_INVOKABLE QString callCoreModuleMethod(const QString& moduleName, const QString& methodName, const QString& argsJson);
+    // `parametersJson` is the method's parameter list from getCoreModuleMethods;
+    // `argsJson` a JSON array of what was typed for each, read as its type.
+    Q_INVOKABLE QString callCoreModuleMethod(const QString& moduleName, const QString& methodName,
+                                             const QString& parametersJson, const QString& argsJson);
 
     // UI Modules refresh — forwarded to UIPluginManager which in turn asks
     // PackageCoordinator to rescan the catalog (PackageCoordinator owns the IPC).
@@ -337,7 +338,7 @@ public slots:
     Q_INVOKABLE void setOverlayActive(bool active);
 
     Q_INVOKABLE void refreshRepositories();
-    Q_INVOKABLE void refreshAppCatalog();
+    Q_INVOKABLE void refreshCatalogs();
     // Views that read the catalog call this when they show: it is fetched the
     // first time something needs it, not at launch.
     Q_INVOKABLE void requestCatalog();
@@ -353,19 +354,6 @@ public slots:
 signals:
     void currentActiveSectionIndexChanged();
 
-    // App-Manager dialog + install lifecycle. See PackageCoordinator for
-    // the contract — these are pure re-emits.
-    void requestOpenAddApplicationDialog(const QVariantMap& metadata);
-    void addApplicationDataUpdated(const QVariantMap& metadata);
-    void launchAppRequested(const QString& name);
-    // `stage` is an int, not InstallStage::Value. QML already declares
-    // installStage as an int and compares against the QML_ELEMENT-registered
-    // InstallStage.* values, so nothing changes for the consumer — but the
-    // signal signature stops naming a type that would otherwise have to exist
-    // in both images once the shell splits out.
-    void catalogInstallStageChanged(const QString& name, int stage);
-    void catalogInstallFinished(const QString& name);
-    void catalogInstallFailed(const QString& name, const QString& error);
     void launcherAppsChanged();
     void recentlyClosedAppsChanged();
     void currentVisibleAppChanged();
@@ -411,9 +399,9 @@ signals:
     void startupNoticeRequested(const QString& title, const QString& name,
                                 const QString& message);
 
-    // Trust at install: what the `flow` ("gate" or "app") install dialog for
-    // `name` shows about who signed its plan. See PackageCoordinator.
-    void installTrustUpdated(const QString& flow, const QString& name, const QVariantMap& trust);
+    // Trust at install: what the install or upgrade dialog for `name` shows
+    // about who signed its plan. See PackageCoordinator.
+    void installTrustUpdated(const QString& name, const QVariantMap& trust);
 
     // Dependency-aware UX. missingDepsPopup + unloadCascade come from
     // UIPluginManager; installGate + uninstallPlan come from
@@ -422,13 +410,12 @@ signals:
                                    const QVariantList& blockers,
                                    const QString& summary);
     void unloadCascadeConfirmationRequested(const QString& name, const QStringList& loadedDependents);
-    // Single uninstall-confirmation trigger for all four initiators — pure
+    // The one uninstall confirmation, for one package or several — a pure
     // re-emit of PackageCoordinator::uninstallPlanRequested, whose comment
     // documents the payload.
     void uninstallPlanRequested(const QVariantMap& plan);
 
     void dependencyDataReadyChanged();
-    void requiredPackagesChanged();
     // Distinct signal for upgrade/downgrade/reinstall — see
     // PackageCoordinator::upgradeCascadeConfirmationRequested for why we
     // can't reuse the uninstall variant (the dialog needs the target
@@ -438,23 +425,25 @@ signals:
                                              int mode,
                                              const QStringList& installedDependents,
                                              const QStringList& loadedDependents,
-                                             const QVariantList& depChanges);
+                                             const QVariantList& depChanges,
+                                             const QString& requesterName,
+                                             bool requesterBundled,
+                                             const QString& requestId);
 
     // Install gate (package_manager_ui-initiated) — pure re-emit
     // of PackageCoordinator::installGateConfirmationRequested. releaseTag is the
     // target version; depChanges is the resolved transitive set the single
     // basecamp dialog lists.
-    // Carries every argument PackageCoordinator emits. It used to declare
-    // only the first three, and Qt truncates silently on connect — so the QML
-    // handler's requesterName / requesterBundled arrived undefined and the
-    // "who asked" line never rendered.
     void optionalGatePreviewUpdated(const QString& name, const QVariantList& changes, bool pending);
     void installGateConfirmationRequested(const QString& name,
                                           const QString& releaseTag,
                                           const QVariantList& depChanges,
                                           const QString& requesterName,
                                           bool requesterBundled,
-                                          bool depChangesResolved);
+                                          bool depChangesResolved,
+                                          const QString& requestId);
+    // Its request ended unanswered: the dialog showing it closes, answering nothing.
+    void confirmationWithdrawn(const QString& requestId);
 
     // MDI coordination (re-emitted from UIPluginManager).
     void pluginWindowRequested(QWidget* widget, const QString& title);
@@ -495,6 +484,14 @@ private:
     // Wires the intent signal graph and registers the shell's own provided
     // capabilities. Called once, after UIPluginManager exists.
     void wireIntents();
+    void wireIntentsModule();
+    void pushInstalledToIntentsModule();
+    // intents_module stopped: load it again, and claim the new one.
+    void keepIntentsModuleRunning();
+    // One of the shell's own intents, from either broker: how many handlers
+    // took it (0 = nobody is listening).
+    int deliverShellIntent(const QString& dispatchId, const QString& intent,
+                           const QVariantMap& params, const QString& requesterName);
     void rebuildIntentRegistry();
     void rebuildInstallableProviders();
     QString repositoryUrlFor(const QString& packageName) const;
@@ -509,7 +506,16 @@ public:
     Q_INVOKABLE QVariantMap providerDetailsFor(const QString& packageName) const;
 
 private:
-    bool m_registryDeclares(const QString& intent) const;
+    // As respondToShellIntent(); `heard` learns whether the answer reached the
+    // requester: false when it was gone, or its request had ended.
+    bool answerShellIntent(const QString& requestId, bool ok, const QVariant& data, const QString& error,
+                           std::function<void(bool heard)> heard);
+    // apps.install / apps.search / packages.install / packages.show to the
+    // installer apps (App Manager, Package Manager), which answer only through
+    // intents_module; `params` name the package, or the query. `orElse` when
+    // nothing can take it.
+    void askInstallerApp(const QString& intent, const QVariantMap& params,
+                         std::function<void()> orElse);
     void showPackageDetailsFallback(const QString& packageName);
     int beginAppLaunch(const QString& dispatchId, const QVariantMap& params);
 
@@ -518,6 +524,11 @@ private:
     // not — so a hostile URL cannot make the shell draw a prompt quoting a
     // string it chose.
     void offerInstallForUnknownApp(const QString& appName);
+
+    // Tells the user about a copy of one of Basecamp's own apps found where
+    // they install (utils/BuiltInApps.h): each move, and each copy left in
+    // place once (m_builtInCopiesLeft).
+    void noticeBuiltInCopy(const QString& name, const QString& from, const QString& to, bool stopped);
 
 private slots:
     // Rebuild the inspectors' models from the current manager state. Each
@@ -539,6 +550,7 @@ private:
     QVariantList buildCoreModulesSnapshot() const;
 
     const LogosBasecamp::HostProfile m_hostProfile;
+    QSet<QString> m_builtInCopiesLeft;
 
     // Navigation state.
     int m_currentActiveSectionIndex;
@@ -554,6 +566,11 @@ private:
     IntentBroker*        m_intentBroker    = nullptr;
     IntentBridgeAdapter* m_intentAdapter   = nullptr;
     UIPluginPresenter*   m_intentPresenter = nullptr;
+    // Null when intents_module failed to load. Built next to the adapter for the
+    // same reason: bridges tell it when they go.
+    IntentsModuleHost*   m_intentsHost     = nullptr;
+    IntentChooserQueue*  m_chooserQueue    = nullptr;
+    ConfirmationQueue*   m_confirmations   = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;
     std::unique_ptr<ShellIntentInstaller> m_intentInstaller;
@@ -571,7 +588,6 @@ private:
     // uiPluginManager second, packageCoordinator third. See class comment for
     // lifetime reasoning.
     AppsModel*         m_appsModel;
-    QVariantList       m_requiredPackages;
     CoreModuleManager* m_coreModuleManager;
     UIPluginManager*   m_uiPluginManager;
     PackageCoordinator*    m_packageCoordinator;
