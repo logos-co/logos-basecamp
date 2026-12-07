@@ -6,51 +6,51 @@
     nixpkgs.follows = "logos-sdk-common/nixpkgs";
 
     logos-sdk-cpp = {
-      url = "github:logos-co/logos-sdk-cpp/25e33c3eb0cb4cb97b3d798373dee7a791fa68ff";
+      url = "github:logos-co/logos-sdk-cpp/master";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
     logos-core-nim = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/logos-core-nim?rev=d8f754ccd553f42e6cd0d87668da932daf3e7cbb";
+      url = "github:logos-co/logos-core-nim/master";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
     logosd-nim = {
-      url = "git+file:///Volumes/lcn-apfs/bc-p0-daemon?rev=9382d47bfbc96a2022e2cd668ba66a8cbc8230fc";
+      url = "github:logos-co/logosd-nim/master";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
     logos-view-module = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-view-module?rev=662de0df5c6371290cfde4a24784bcf00921c7ce";
+      url = "github:logos-co/logos-view-module/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
 
     logos-view-module-runtime = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-view-module-runtime?rev=e6fcfcfa38274916ff177db86df2d9cf567c83d1";
+      url = "github:logos-co/logos-view-module-runtime/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
 
     basecamp-installer-common = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/basecamp-installer-common?rev=c94603eb051c66ecff1020d46549476542e26c26";
+      url = "github:logos-co/basecamp-installer-common/logos-core-nim";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-view-module.follows = "logos-view-module";
     };
 
     https-fetch-module = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/https-fetch-module?rev=9b6bc7e17b5736b0c49c8f22199096a23c3f6bf4";
+      url = "github:logos-co/https-fetch-module/main";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
 
     logos-intents-module = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-intents-module?rev=52a28ba847537e90221652f90d2f76064866cac4";
+      url = "github:dlipicar/logos-intents-module/logos-core-nim";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
 
     logos-module-builder = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-module-builder?rev=b42fe9d108cf544c76c217860628946ba704103a";
+      url = "github:logos-co/logos-module-builder/logos-core-nim";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-core-nim.follows = "logos-core-nim";
@@ -59,7 +59,7 @@
     };
 
     logos-package-manager-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-package-manager-ui?rev=b2a95fd2bd18fb828ff55b36ab3bd9da33bf6cf2";
+      url = "github:dlipicar/logos-package-manager-ui/logos-core-nim";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -71,7 +71,7 @@
     };
 
     logos-app-manager-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-app-manager-ui?rev=1f080b304f7c16df4b696a6d34cc89325b88e65e";
+      url = "github:dlipicar/logos-app-manager-ui/logos-core-nim";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -83,7 +83,7 @@
     };
 
     logos-storage-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-storage-ui?rev=e7058c31994704c18cf5fbaf71995855b94d0250";
+      url = "github:dlipicar/logos-storage-ui/logos-core-nim";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -94,7 +94,7 @@
     };
 
     logos-delivery-demo = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-delivery-demo?rev=bac775709544a09e345d69eebf43cb2f6259ff0a";
+      url = "github:dlipicar/logos-delivery-demo/logos-core-nim";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -105,7 +105,7 @@
     };
 
     logos-blockchain-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-blockchain-ui?rev=243d641c5e3e3000e75543f8e018c94592bbbfc0";
+      url = "github:dlipicar/logos-blockchain-ui/logos-core-nim";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -116,7 +116,7 @@
     };
 
     openmetrics-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/openmetrics-ui?rev=e9619b6ed874846ef8cccd38bda7439b7855f13d";
+      url = "github:dlipicar/openmetrics-ui/logos-core-nim";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
