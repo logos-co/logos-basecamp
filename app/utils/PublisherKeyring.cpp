@@ -1,214 +1,282 @@
 #include "PublisherKeyring.h"
 
-#include "InstallTrust.h"
-
-#include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
-#include <QPointer>
 
 #include <algorithm>
-#include <utility>
+
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#endif
 
 namespace logos::trust {
 
-namespace {
+PublisherKeyring::PublisherKeyring(QObject* parent, LogosKeys logos)
+    : QObject(parent), m_logos(std::move(logos)) {}
 
-QString didOf(const QVariantMap& key)
-{
-    return key.value(QStringLiteral("did")).toString();
+void PublisherKeyring::setTrustFilePath(const QString& trustCborPath) {
+    m_trustPath = trustCborPath;
+    refresh();
 }
 
-QString why(const QString& error)
-{
-    return error.isEmpty() ? QStringLiteral("package_manager did not answer.") : error;
+bool PublisherKeyring::isLogosKey(std::span<const std::uint8_t> pubKey) const {
+    if (pubKey.size() != kSlhDsa192sPublicKeyBytes) return false;
+    auto matches = [&](const auto& list) {
+        return std::any_of(list.begin(), list.end(), [&](const auto& k) {
+            return k.size() == pubKey.size() && std::equal(k.begin(), k.end(), pubKey.begin());
+        });
+    };
+    return matches(m_logos.public_keys) || matches(m_logos.revoked);
 }
 
-} // namespace
-
-PublisherKeyring::PublisherKeyring(Keyring keyring, QObject* parent, LogosKeys logos)
-    : QObject(parent)
-    , m_keyring(std::move(keyring))
-    , m_logos(std::move(logos))
-{
-}
-
-bool PublisherKeyring::isLogos(const QString& did) const
-{
-    return m_logos.dids.contains(did) || m_logos.revoked.contains(did);
-}
-
-QVariantMap PublisherKeyring::logosKey() const
-{
-    return {{QStringLiteral("name"), logosKeyName()},
-            {QStringLiteral("did"), m_logos.dids.value(0)},
-            {QStringLiteral("displayName"), logosName()},
-            {QStringLiteral("url"), logosUrl()}};
-}
-
-QString PublisherKeyring::labelOf(const QVariantMap& key) const
-{
-    // A name hidden for reading as Logos gives way to the key file's, under
-    // the same rule, then to the key itself.
-    QString label = publisherName(key.value(QStringLiteral("displayName")).toString(), didOf(key), m_logos);
-    if (label.isEmpty())
-        label = publisherName(key.value(QStringLiteral("name")).toString(), didOf(key), m_logos);
-    return label.isEmpty() ? QStringLiteral("key ") + fingerprint(didOf(key)) : label;
-}
-
-QVariantList PublisherKeyring::keys() const
-{
-    return m_keys;
-}
-
-bool PublisherKeyring::readable() const
-{
-    return m_readable;
-}
-
-QVariantList PublisherKeyring::publishers() const
-{
+QVariantList PublisherKeyring::publishers() const {
     QVariantList rows;
-    for (const QVariant& v : m_keys) {
-        const QVariantMap key = v.toMap();
-        const QString name = key.value(QStringLiteral("name")).toString();
-        const bool builtIn = isLogos(didOf(key));
-        const QString did = builtIn ? m_logos.dids.value(0) : didOf(key);
+    for (const TrustAnchor& a : m_doc.anchors) {
+        const QString kidStr = QString::fromStdString(formatKid(a.kid));
+        const QString pubHex = encodePublicKeyHex(a.public_key);
+        const QString fp = QString::fromStdString(fingerprint(a.public_key));
+        const bool builtIn = isLogosKey(a.public_key);
+        QString label = QString::fromStdString(
+            publisherName(a.display_name.empty() ? formatKid(a.kid) : a.display_name,
+                          a.public_key, m_logos));
+        if (label.isEmpty()) label = QStringLiteral("key ") + fp;
+        QStringList pkgs;
+        for (const auto& p : a.packages) pkgs << QString::fromStdString(p);
         rows << QVariantMap{
-            {QStringLiteral("name"), name},
-            {QStringLiteral("did"), did},
-            {QStringLiteral("fingerprint"), fingerprint(did)},
-            {QStringLiteral("displayName"), labelOf(key)},
-            {QStringLiteral("url"), publisherUrl(key.value(QStringLiteral("url")).toString(), didOf(key), m_logos)},
-            {QStringLiteral("addedAt"), key.value(QStringLiteral("addedAt"))},
+            {QStringLiteral("name"), kidStr},
+            {QStringLiteral("kid"), kidStr},
+            {QStringLiteral("did"), pubHex},  // kept for backwards QML column compatibility
+            {QStringLiteral("publicKey"), pubHex},
+            {QStringLiteral("fingerprint"), fp},
+            {QStringLiteral("displayName"), label},
+            {QStringLiteral("url"), QString::fromStdString(publisherUrl(a.url, a.public_key, m_logos))},
+            {QStringLiteral("packages"), pkgs},
             {QStringLiteral("builtIn"), builtIn},
-            {QStringLiteral("busy"), m_removing.contains(name)}};
+            {QStringLiteral("busy"), m_removing.contains(kidStr)},
+        };
     }
-    // Logos first, then by name, so a row stays where it is.
+
     std::sort(rows.begin(), rows.end(), [](const QVariant& a, const QVariant& b) {
         const QVariantMap x = a.toMap();
         const QVariantMap y = b.toMap();
         const bool xLogos = x.value(QStringLiteral("builtIn")).toBool();
         if (xLogos != y.value(QStringLiteral("builtIn")).toBool()) return xLogos;
-        const int byName = x.value(QStringLiteral("displayName")).toString().compare(
-            y.value(QStringLiteral("displayName")).toString(), Qt::CaseInsensitive);
-        return byName != 0 ? byName < 0
-                           : x.value(QStringLiteral("name")).toString() < y.value(QStringLiteral("name")).toString();
+        return x.value(QStringLiteral("displayName")).toString().compare(
+                   y.value(QStringLiteral("displayName")).toString(), Qt::CaseInsensitive) < 0;
     });
     return rows;
 }
 
-void PublisherKeyring::configure(const QString& folder)
-{
-    m_folder = folder;
-    // Before the first keyring call, which makes the folder. No key to add
-    // only if the list Basecamp ships is broken: see logosKeys().
-    m_addLogos = !QFileInfo::exists(folder) && !m_logos.dids.isEmpty();
-    refresh();
-}
-
-void PublisherKeyring::refresh(std::function<void()> then)
-{
-    if (!m_addLogos) {
-        read(std::move(then));
+void PublisherKeyring::refresh() {
+    if (m_trustPath.isEmpty()) {
+        m_doc = TrustDocument{};
+        m_doc.revision = 1;
+        m_readable = true;
+        emit changed();
         return;
     }
-    // Until a read shows Logos there. The user can only delete it after that,
-    // so this never brings back a Logos they deleted.
-    QPointer<PublisherKeyring> self(this);
-    m_keyring.add(logosKey(), [self, then](bool ok, const QString& error) {
-        if (!ok)
-            qWarning() << "PublisherKeyring: could not trust Logos:" << why(error);
-        if (self) self->read(then);
-    });
-}
 
-void PublisherKeyring::read(std::function<void()> then)
-{
-    QPointer<PublisherKeyring> self(this);
-    m_keyring.list([self, then](bool answered, const QVariantList& keys) {
-        if (!self) return;
-        // package_manager lists what it could read, and says nothing of a key
-        // file it skipped or a folder it couldn't open: fewer keys than files
-        // is a keyring that can't be read either.
-        const bool ok = answered
-            && (self->m_folder.isEmpty()
-                || keys.size() >= QDir(self->m_folder).entryList({QStringLiteral("*.json")},
-                                                                 QDir::Files | QDir::Hidden).size());
-        // What was read before may be out of date: until a read works, nobody is trusted.
-        self->m_readable = ok;
-        self->m_keys = ok ? keys : QVariantList{};
-        if (std::any_of(self->m_keys.cbegin(), self->m_keys.cend(),
-                        [&self](const QVariant& v) { return self->isLogos(didOf(v.toMap())); }))
-            self->m_addLogos = false;
-        if (then) then();
-        if (!self) return;
-        if (!ok) {
-            qWarning() << "PublisherKeyring: could not read the keyring";
-            emit self->changeFailed(QString(), tr("Couldn't read all of your trusted publishers, so "
-                                                  "none is trusted until they can be read."));
-        }
-        emit self->changed();
-    });
-}
+    QFile f(m_trustPath);
+    if (!f.exists()) {
+        m_doc = TrustDocument{};
+        m_doc.revision = 1;
+        m_readable = true;
+        emit changed();
+        return;
+    }
 
-QVariantMap PublisherKeyring::named(const QString& keyName) const
-{
-    for (const QVariant& v : m_keys)
-        if (v.toMap().value(QStringLiteral("name")).toString() == keyName)
-            return v.toMap();
-    return {};
-}
-
-void PublisherKeyring::remove(const QString& keyName)
-{
-    const QVariantMap key = named(keyName);
-    if (key.isEmpty() || m_removing.contains(keyName)) return;
-    const QString label = labelOf(key);
-    m_removing.insert(keyName);
+    if (!f.open(QIODevice::ReadOnly)) {
+        m_readable = false;
+        emit changeFailed({}, tr("Couldn't open trust.cbor: %1").arg(f.errorString()));
+        emit changed();
+        return;
+    }
+    const QByteArray raw = f.readAll();
+    std::string err;
+    auto parsed = parseTrustCbor(std::span<const std::uint8_t>(
+                                     reinterpret_cast<const std::uint8_t*>(raw.constData()),
+                                     static_cast<std::size_t>(raw.size())),
+                                 &err);
+    if (!parsed) {
+        m_readable = false;
+        emit changeFailed({}, tr("Couldn't parse trust.cbor: %1").arg(QString::fromStdString(err)));
+        emit changed();
+        return;
+    }
+    m_doc = std::move(*parsed);
+    m_readable = true;
     emit changed();
-    QPointer<PublisherKeyring> self(this);
-    m_keyring.remove(keyName, [self, keyName, label](bool ok, const QString& error) {
-        if (!self) return;
-        // Busy until the keyring is read back, so the row never shows the old state.
-        self->refresh([self, keyName, label, ok, error]() {
-            if (!self) return;
-            self->m_removing.remove(keyName);
-            // A key gone by then is deleted, whatever the call said.
-            if (ok || self->named(keyName).isEmpty()) return;
-            const QString failure = tr("Couldn't delete “%1”: %2").arg(label, why(error));
-            qWarning() << "PublisherKeyring:" << failure;
-            emit self->changeFailed(keyName, failure);
-        });
-    });
 }
 
-void PublisherKeyring::trust(const QVariantMap& publisher,
-                             std::function<void(const QString& error)> done)
-{
-    const QString did = didOf(publisher);
-    // Logos's key now, under Basecamp's name for Logos, never one a package claimed.
-    const QVariantMap key = m_logos.dids.contains(did)
-        ? logosKey()
-        : QVariantMap{{QStringLiteral("name"), keyNameFor(did)},
-                      {QStringLiteral("did"), did},
-                      {QStringLiteral("displayName"), publisher.value(QStringLiteral("name"))},
-                      {QStringLiteral("url"), publisher.value(QStringLiteral("url"))}};
-    QPointer<PublisherKeyring> self(this);
-    m_keyring.add(key, [self, key, done](bool ok, const QString& error) {
-        if (!self) return;
-        // On only once a read of the keyring shows the key, whatever the add said.
-        self->refresh([self, key, done, ok, error]() {
-            if (!self) return;
-            const QString name = key.value(QStringLiteral("name")).toString();
-            if (self->m_readable && didOf(self->named(name)) == didOf(key)) {
-                done({});
-                return;
+bool PublisherKeyring::saveDocument(const TrustDocument& nextDoc,
+                                    bool tryLiveReload,
+                                    QString* errorOut) {
+    std::string err;
+    if (!validateTrustDocument(nextDoc, &err)) {
+        if (errorOut) *errorOut = QString::fromStdString(err);
+        return false;
+    }
+    if (m_readable && m_doc.revision > 0) {
+        const ContinuityCheck cc = checkTrustContinuity(m_doc, nextDoc, /*require_additive_only=*/false);
+        if (!cc.ok) {
+            if (errorOut) *errorOut = QString::fromStdString(cc.error);
+            return false;
+        }
+    }
+
+    const std::vector<std::uint8_t> encoded = encodeTrustCbor(nextDoc);
+
+    if (!m_trustPath.isEmpty()) {
+        QDir().mkpath(QFileInfo(m_trustPath).absolutePath());
+        QFile f(m_trustPath);
+        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            if (errorOut) *errorOut = f.errorString();
+            return false;
+        }
+        const qint64 written = f.write(reinterpret_cast<const char*>(encoded.data()),
+                                       static_cast<qint64>(encoded.size()));
+        f.close();
+        if (written != static_cast<qint64>(encoded.size())) {
+            if (errorOut) *errorOut = QStringLiteral("Short write to trust.cbor");
+            return false;
+        }
+#ifdef Q_OS_UNIX
+        ::chmod(QFile::encodeName(m_trustPath).constData(), 0600);
+#endif
+    }
+
+    bool reloadedOnline = false;
+    if (tryLiveReload && m_liveReload) {
+        QString reloadErr;
+        reloadedOnline = m_liveReload(encoded, &reloadErr);
+        if (!reloadedOnline) {
+            // Fall back cleanly to guided restart banner per [BC-C7].
+            m_restartRequired = true;
+            emit restartRequiredChanged();
+        }
+    } else if (!tryLiveReload) {
+        // Withdrawals always require a full logosd restart ([I179]).
+        m_restartRequired = true;
+        emit restartRequiredChanged();
+    }
+
+    m_doc = nextDoc;
+    m_readable = true;
+    emit changed();
+    return true;
+}
+
+bool PublisherKeyring::addPublisher(const QString& kid,
+                                    const QString& publicKeyHex,
+                                    const QStringList& packages,
+                                    const QString& displayName,
+                                    const QString& url,
+                                    QString* errorOut) {
+    const auto pubKey = decodePublicKey(publicKeyHex);
+    if (!isValidPublicKey(pubKey)) {
+        const QString msg = QStringLiteral("Invalid 48-byte SLH-DSA-SHA2-192s public key");
+        if (errorOut) *errorOut = msg;
+        emit changeFailed(kid, msg);
+        return false;
+    }
+    const QByteArray kidBytes = kid.toUtf8();
+    std::vector<std::uint8_t> kidVec(kidBytes.begin(), kidBytes.end());
+    if (!isValidKid(kidVec)) {
+        const QString msg = QStringLiteral("Invalid key identifier (kid)");
+        if (errorOut) *errorOut = msg;
+        emit changeFailed(kid, msg);
+        return false;
+    }
+
+    TrustDocument next = m_doc;
+    next.format = std::string(kTrustFormatV2);
+    next.signing_profile = std::string(kSigningProfileSlhDsa192s);
+    next.revision = m_doc.revision + 1;
+
+    // Merge into existing anchor with same kid + key, or append new anchor.
+    bool merged = false;
+    for (TrustAnchor& existing : next.anchors) {
+        if (existing.kid == kidVec) {
+            if (existing.public_key != pubKey) {
+                const QString msg = QStringLiteral("Anchor kid already exists with a different key");
+                if (errorOut) *errorOut = msg;
+                emit changeFailed(kid, msg);
+                return false;
             }
-            done(tr("Couldn't trust “%1”: %2").arg(self->labelOf(key),
-                 ok ? tr("the keyring doesn't show it") : why(error)));
-        });
-    });
+            for (const QString& p : packages) {
+                const std::string ps = p.toStdString();
+                if (std::find(existing.packages.begin(), existing.packages.end(), ps) ==
+                    existing.packages.end()) {
+                    existing.packages.push_back(ps);
+                }
+            }
+            std::sort(existing.packages.begin(), existing.packages.end());
+            merged = true;
+            break;
+        }
+    }
+
+    if (!merged) {
+        TrustAnchor anchor;
+        anchor.kid = std::move(kidVec);
+        anchor.public_key = pubKey;
+        for (const QString& p : packages) {
+            if (!p.isEmpty()) anchor.packages.push_back(p.toStdString());
+        }
+        std::sort(anchor.packages.begin(), anchor.packages.end());
+        anchor.packages.erase(std::unique(anchor.packages.begin(), anchor.packages.end()),
+                              anchor.packages.end());
+        anchor.display_name = displayName.toStdString();
+        anchor.url = url.toStdString();
+        next.anchors.push_back(std::move(anchor));
+    }
+
+    QString saveErr;
+    if (!saveDocument(next, /*tryLiveReload=*/true, &saveErr)) {
+        if (errorOut) *errorOut = saveErr;
+        emit changeFailed(kid, saveErr);
+        return false;
+    }
+    return true;
 }
 
-} // namespace logos::trust
+bool PublisherKeyring::removePublisher(const QString& kid, QString* errorOut) {
+    if (m_removing.contains(kid)) return false;
+    m_removing.insert(kid);
+    emit changed();
+
+    TrustDocument next = m_doc;
+    next.format = std::string(kTrustFormatV2);
+    next.signing_profile = std::string(kSigningProfileSlhDsa192s);
+    next.revision = m_doc.revision + 1;
+
+    const auto oldSize = next.anchors.size();
+    next.anchors.erase(
+        std::remove_if(next.anchors.begin(), next.anchors.end(),
+                       [&](const TrustAnchor& a) {
+                           return QString::fromStdString(formatKid(a.kid)) == kid;
+                       }),
+        next.anchors.end());
+
+    m_removing.remove(kid);
+    if (next.anchors.size() == oldSize) {
+        const QString msg = QStringLiteral("Publisher anchor not found: %1").arg(kid);
+        if (errorOut) *errorOut = msg;
+        emit changeFailed(kid, msg);
+        emit changed();
+        return false;
+    }
+
+    QString saveErr;
+    // Trust withdrawals cannot reload online ([I179]); persist + require daemon restart.
+    if (!saveDocument(next, /*tryLiveReload=*/false, &saveErr)) {
+        if (errorOut) *errorOut = saveErr;
+        emit changeFailed(kid, saveErr);
+        emit changed();
+        return false;
+    }
+    return true;
+}
+
+}  // namespace logos::trust

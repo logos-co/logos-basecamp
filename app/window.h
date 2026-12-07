@@ -14,7 +14,6 @@
 #include <functional>
 #include <QWindow>
 
-class LogosAPI;
 class IntentsModuleHost;
 class MainUIBackend;
 class ShellHostAdapter;
@@ -34,8 +33,7 @@ class Window : public QMainWindow
 public:
     // `intentsHost`: intents_module's presenter, already claimed; null when it
     // is off. The window's backend takes it.
-    explicit Window(LogosAPI* logosAPI,
-                    ICoreRuntime* core,
+    explicit Window(ICoreRuntime* core,
                     const LogosBasecamp::HostProfile& hostProfile,
                     IntentsModuleHost* intentsHost = nullptr,
                     QWidget *parent = nullptr);
@@ -99,7 +97,6 @@ private:
     void createMenuBar();
 #endif
 
-    LogosAPI* m_logosAPI;
     ICoreRuntime* m_core; // not owned; owned by main()
 
     // Ownership of the UI backend lives HERE, not in the shell. The shell

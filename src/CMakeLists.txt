@@ -148,6 +148,8 @@ qt_add_qml_module(basecamp_settings_qml
         Basecamp/Settings/RepositoriesView.qml
         Basecamp/Settings/AppearanceView.qml
         Basecamp/Settings/ThemeListDelegate.qml
+        Basecamp/Settings/PermissionsView.qml
+        Basecamp/Settings/NodeConnectionView.qml
         Basecamp/Settings/TrustedPublishersView.qml
 )
 

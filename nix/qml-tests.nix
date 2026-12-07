@@ -1,7 +1,7 @@
 # Builds and runs basecamp's QML component tests (Qt Quick Test).
-{ pkgs, src, basecampInstallerCommon, logosPackageHeaders, logosDesignSystem }:
+{ pkgs, common, src, logosSdkCpp, logosViewModule, basecampInstallerCommon, logosDesignSystem }:
 
-pkgs.stdenv.mkDerivation {
+common.stdenv.mkDerivation {
   pname = "logos-basecamp-qml-tests";
   version = "0.0.0";
 
@@ -15,10 +15,11 @@ pkgs.stdenv.mkDerivation {
   ];
   buildInputs = [
     pkgs.qt6.qtbase
-    pkgs.qt6.qtdeclarative   # QQuickTest / QML engine
-    # Shell components (the intent dialogs) are real Logos.Controls consumers.
-    # The design system ships STATIC qt_add_qml_module targets, so there is no
-    # import path to point at — it has to be linked.
+    pkgs.qt6.qtdeclarative
+    pkgs.icu
+    logosSdkCpp
+    logosViewModule
+    basecampInstallerCommon
     logosDesignSystem
   ];
 
@@ -26,10 +27,10 @@ pkgs.stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
+    export MACOSX_DEPLOYMENT_TARGET=12.0
     cmake -S tests/qml -B build-qml-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DLOGOS_PACKAGE_HEADERS="${logosPackageHeaders}/include" \
-      -DBASECAMP_INSTALLER_COMMON_DIR="${basecampInstallerCommon}" \
-      -DCMAKE_PREFIX_PATH="${logosDesignSystem}"
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${logosDesignSystem}"
     cmake --build build-qml-tests
     runHook postBuild
   '';

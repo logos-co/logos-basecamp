@@ -14,7 +14,6 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <QStringList>
-#include "logos_api.h"
 
 class AppsModel;
 class CoreModuleManager;
@@ -149,10 +148,14 @@ class MainUIBackend : public QObject {
     // kicked together (e.g. on tab show) share one spinner.
     Q_PROPERTY(bool modulesLoading READ modulesLoading NOTIFY modulesLoadingChanged)
 
+    // Node Connection Modes (Managed Local / External Local / Remote Facades)
+    Q_PROPERTY(QVariantMap nodeStatus READ nodeStatus NOTIFY nodeStatusChanged)
+    Q_PROPERTY(QString nodeMode READ nodeMode NOTIFY nodeStatusChanged)
+    Q_PROPERTY(bool isRemoteReadOnly READ isRemoteReadOnly NOTIFY nodeStatusChanged)
+
 public:
     // `intentsHost`: intents_module's presenter, already claimed; this takes it.
-    explicit MainUIBackend(LogosAPI* logosAPI = nullptr,
-                           ICoreRuntime* core = nullptr,
+    explicit MainUIBackend(ICoreRuntime* core = nullptr,
                            const LogosBasecamp::HostProfile& hostProfile = {},
                            IntentsModuleHost* intentsHost = nullptr,
                            QObject* parent = nullptr);
@@ -196,6 +199,9 @@ public:
     bool appsLoading() const;
     bool dependencyDataReady() const;
     bool modulesLoading() const;
+    QVariantMap nodeStatus() const;
+    QString nodeMode() const;
+    bool isRemoteReadOnly() const;
 
     // Accessors for C++ coordination code (WorkspaceArea etc.) that needs
     // a handle to the managers directly. QML goes through the delegating
@@ -322,6 +328,24 @@ public slots:
     // `argsJson` a JSON array of what was typed for each, read as its type.
     Q_INVOKABLE QString callCoreModuleMethod(const QString& moduleName, const QString& methodName,
                                              const QString& parametersJson, const QString& argsJson);
+    Q_INVOKABLE QVariantMap recoverCoreModule(const QString& instance);
+
+    // Permissions & Capability Authority UX (pure-Qt surface; zero Logos types in src/)
+    Q_INVOKABLE QVariantMap modulePermissions(const QString& instance) const;
+    Q_INVOKABLE QVariantMap updateModulePermissions(const QString& instance,
+                                                    qulonglong expectedRevision,
+                                                    const QVariantList& permissions);
+    Q_INVOKABLE QVariantList moduleGrants(const QString& targetInstance = QString()) const;
+    Q_INVOKABLE QVariantMap revokeModuleGrant(const QString& grantId,
+                                              const QString& reason = QString());
+
+    // Node Connection UX (Managed Local / External Local / Remote Facades)
+    Q_INVOKABLE QVariantMap connectManagedLocal();
+    Q_INVOKABLE QVariantMap connectExternalLocal(const QString& sessionDir);
+    Q_INVOKABLE QVariantMap connectRemoteFacades(const QString& endpoint,
+                                                 const QString& nodeName,
+                                                 const QString& runtimeId);
+    Q_INVOKABLE void refreshNodeStatus();
 
     // UI Modules refresh — forwarded to UIPluginManager which in turn asks
     // PackageCoordinator to rescan the catalog (PackageCoordinator owns the IPC).
@@ -475,6 +499,8 @@ signals:
     void storageStateChanged();
     void appsLoadingChanged();
     void modulesLoadingChanged();
+    void nodeStatusChanged();
+    void permissionsChanged();
     void repositoryOperationCompleted(const QString& operation,
                                       const QString& url,
                                       bool success,
@@ -579,10 +605,7 @@ private:
     // Keyed by package because that is what the install-completion signals
     // carry; a package installed for any other reason simply is not in here.
 
-    // LogosAPI — shared with all three managers.
-    LogosAPI* m_logosAPI;
     ICoreRuntime* m_core; // not owned; owned by main()
-    bool m_ownsLogosAPI;
 
     // Owned children (parent=this). Order matters: coreModuleManager first,
     // uiPluginManager second, packageCoordinator third. See class comment for

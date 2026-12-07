@@ -1,0 +1,147 @@
+#include "lcn/LcnCoreRuntime.h"
+#include "lcn/ShortSocketDir.h"
+#include "views/InProcessQmlSurface.h"
+
+#include <QDir>
+#include <QFile>
+#include <QProcessEnvironment>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QtTest>
+
+#include <signal.h>
+#include <vector>
+
+using namespace logos::lcn;
+
+class LiveDaemonTest : public QObject {
+    Q_OBJECT
+private slots:
+    void managedSpawnExternalAttachAndCleanShutdown()
+    {
+        const QString logosdPath = qEnvironmentVariable("TEST_LOGOSD_BIN");
+        const QString logosctlPath = qEnvironmentVariable("TEST_LOGOSCTL_BIN");
+        const QString moduleHostPath = qEnvironmentVariable("TEST_MODULE_HOST_BIN");
+        const QString bridgeLib = qEnvironmentVariable("TEST_BRIDGE_LIB");
+        const QString pmLib = qEnvironmentVariable("TEST_PM_LIB");
+        const QString localStoreLib = qEnvironmentVariable("TEST_LOCAL_STORE_LIB");
+        const QString httpsFetchLib = qEnvironmentVariable("TEST_HTTPS_FETCH_LIB");
+        const QString intentsLib = qEnvironmentVariable("TEST_INTENTS_LIB");
+
+        QVERIFY2(!logosdPath.isEmpty() && QFile::exists(logosdPath), "TEST_LOGOSD_BIN missing");
+        QVERIFY2(!moduleHostPath.isEmpty() && QFile::exists(moduleHostPath), "TEST_MODULE_HOST_BIN missing");
+        QVERIFY2(!bridgeLib.isEmpty() && QFile::exists(bridgeLib), "TEST_BRIDGE_LIB missing");
+        QVERIFY2(!pmLib.isEmpty() && QFile::exists(pmLib), "TEST_PM_LIB missing");
+        QVERIFY2(!localStoreLib.isEmpty() && QFile::exists(localStoreLib), "TEST_LOCAL_STORE_LIB missing");
+
+        QTemporaryDir sessionTmp;
+        QVERIFY(sessionTmp.isValid());
+
+        NodeConnectionConfig cfg;
+        cfg.mode = NodeConnectionMode::ManagedLocal;
+        cfg.sessionDir = sessionTmp.path();
+        cfg.logosdPath = logosdPath;
+        cfg.logosctlPath = logosctlPath;
+        cfg.moduleHostPath = moduleHostPath;
+        cfg.bridgeLibPath = bridgeLib;
+        cfg.pmLibPath = pmLib;
+        cfg.localStoreLibPath = localStoreLib;
+        cfg.httpsFetchLibPath = httpsFetchLib;
+        cfg.intentsLibPath = intentsLib;
+
+        LcnCoreRuntime managed(cfg);
+        managed.start();
+        QVERIFY2(managed.isConnected(), qUtf8Printable(managed.lastError()));
+
+        // [G58]: verify short socket dir constraint
+        const QString epDir = managed.runDir() + QStringLiteral("/ep");
+        QVERIFY2(endpointDirFitsMacOs(epDir), qUtf8Printable(epDir));
+
+        // 1. daemon-info
+        const auto info = managed.daemonInfo();
+        QVERIFY(info.has_value());
+        QVERIFY(!info->runtime_instance_id.empty());
+
+        // 2. list_modules + host-stats (wait briefly for orchestrator to bring up package_manager)
+        QStringList loaded;
+        for (int i = 0; i < 60; ++i) {
+            loaded = managed.loadedModules();
+            if (loaded.contains(QStringLiteral("basecamp_bridge")) &&
+                (loaded.contains(QStringLiteral("package_manager")) ||
+                 loaded.contains(QStringLiteral("logos_package_manager")))) {
+                break;
+            }
+            QThread::msleep(100);
+        }
+        qInfo() << "Live logosd loaded modules:" << loaded;
+        QVERIFY(loaded.contains(QStringLiteral("basecamp_bridge")));
+        QVERIFY(loaded.contains(QStringLiteral("package_manager")) ||
+                loaded.contains(QStringLiteral("logos_package_manager")));
+
+        std::string statsErr;
+        const auto stats = managed.ctlClient()->hostStats(&statsErr);
+        QVERIFY2(stats.has_value(), statsErr.c_str());
+        QVERIFY(stats->daemon_pid > 0);
+        const pid_t daemonPid = static_cast<pid_t>(stats->daemon_pid);
+        std::vector<pid_t> hostPids;
+        for (const auto& h : stats->hosts) {
+            if (h.pid > 0) hostPids.push_back(static_cast<pid_t>(h.pid));
+        }
+        qInfo() << "Live logosd pid:" << daemonPid << "host count:" << hostPids.size();
+
+        // 3. listInstalledPackages via basecamp_bridge -> logos_package_manager (pm_input.readers)
+        QString pmErr;
+        const QVariantList installedPkgs = managed.listInstalledPackages(&pmErr);
+        QVERIFY2(pmErr.isEmpty(), qUtf8Printable(pmErr));
+        qInfo() << "Installed packages count:" << installedPkgs.size();
+
+        // 4. External Attach mode (--session-dir) against the live running logosd!
+        {
+            NodeConnectionConfig extCfg;
+            extCfg.mode = NodeConnectionMode::ExternalLocal;
+            extCfg.sessionDir = managed.activeSessionDir();
+
+            LcnCoreRuntime external(extCfg);
+            external.start();
+            QVERIFY2(external.isConnected(), qUtf8Printable(external.lastError()));
+            QCOMPARE(external.nodeModeName(), QStringLiteral("external-local"));
+            const auto extInfo = external.daemonInfo();
+            QVERIFY(extInfo.has_value());
+            QCOMPARE(extInfo->runtime_instance_id, info->runtime_instance_id);
+            QVERIFY(external.loadedModules().contains(QStringLiteral("basecamp_bridge")));
+            external.stop();
+        }
+
+        // Stopping external attach MUST NOT stop the managed daemon!
+        QVERIFY(managed.ctlClient()->ping(2000));
+
+        // 5. Clean shutdown: managed.stop() drains logosd and leaves ZERO orphan hosts!
+        managed.stop();
+
+        bool daemonGone = false;
+        for (int i = 0; i < 40; ++i) {
+            if (::kill(daemonPid, 0) != 0) {
+                daemonGone = true;
+                break;
+            }
+            QThread::msleep(100);
+        }
+        QVERIFY2(daemonGone, "Managed logosd process still alive after LcnCoreRuntime::stop()");
+
+        for (pid_t hp : hostPids) {
+            bool hostGone = false;
+            for (int i = 0; i < 30; ++i) {
+                if (::kill(hp, 0) != 0) {
+                    hostGone = true;
+                    break;
+                }
+                QThread::msleep(100);
+            }
+            QVERIFY2(hostGone, qUtf8Printable(QStringLiteral("Orphan logos-module-host PID %1 survived shutdown").arg(hp)));
+        }
+    }
+};
+
+QTEST_MAIN(LiveDaemonTest)
+#include "live_daemon_test.moc"

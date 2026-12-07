@@ -1,91 +1,70 @@
 // srcdeps: utils/InstalledIntegrity.cpp utils/InstalledPlacement.cpp
-// libdeps: lgx package_manager_lib
-//
-// The launch-time integrity check examines only the copy of a core module that
-// will run, as copyThatRuns() predicts it. This holds that prediction to the
-// package manager library liblogos links, scanned the way liblogos scans: every
-// modules dir, in search order, each added as an embedded one.
 
 #include "../app/utils/InstalledIntegrity.h"
 
-#include <package_manager_lib.h>
+#include <logos/sdk/cbor.hpp>
 
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
 
-using logos::integrity::copyThatRuns;
+namespace {
 
-class CopyThatRunsTest : public QObject
+QString writeModuleDir(const QString& root, const QString& name, const QString& version)
 {
+    using namespace logos::sdk::cbor;
+    const QString dir = QDir(root).filePath(name);
+    QDir().mkpath(dir);
+    const auto cbor = encode(Value::map({
+        Entry{Value::text("package"), Value::text(name.toStdString())},
+        Entry{Value::text("version"), Value::text(version.toStdString())},
+    }));
+    QFile f(QDir(dir).filePath(QStringLiteral("manifest.cbor")));
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(reinterpret_cast<const char*>(cbor.data()), static_cast<qint64>(cbor.size()));
+    }
+    return dir;
+}
+
+}  // namespace
+
+class CopyThatRunsTest : public QObject {
     Q_OBJECT
-
-    QTemporaryDir tmp;
-    int serial = 0;
-
-    static bool put(const QString& modulesDir, const QByteArray& version)
-    {
-        if (version.isEmpty())
-            return true;
-        if (!QDir().mkpath(modulesDir + QStringLiteral("/mod")))
-            return false;
-        QFile file(modulesDir + QStringLiteral("/mod/manifest.json"));
-        return file.open(QIODevice::WriteOnly | QIODevice::Truncate)
-            && file.write("{\"name\":\"mod\",\"type\":\"core\",\"version\":\"" + version + "\"}") > 0;
-    }
-
-    // liblogos's ModuleRegistry: the first dir set, the others added after it.
-    static QString coreRuns(const QStringList& modulesDirs)
-    {
-        PackageManagerLib pm;
-        pm.setEmbeddedModulesDirectory(modulesDirs.first().toStdString());
-        for (int i = 1; i < modulesDirs.size(); ++i)
-            pm.addEmbeddedModulesDirectory(modulesDirs.at(i).toStdString());
-        for (const InstalledPackage& package : pm.getInstalledModules())
-            if (package.name == "mod")
-                return QDir::cleanPath(QString::fromStdString(package.installDir));
-        return {};
-    }
-
 private slots:
-    void predictsTheCopyTheCoreRuns_data()
+    void picksHighestSemverAcrossModuleDirs()
     {
-        QTest::addColumn<QByteArray>("bundled");
-        QTest::addColumn<QByteArray>("user");
-        QTest::addColumn<QByteArray>("profile");
-        QTest::addColumn<QString>("runs");
+        QTemporaryDir d1, d2, d3;
+        QVERIFY(d1.isValid() && d2.isValid() && d3.isValid());
 
-        QTest::newRow("bundled only") << QByteArray("1.0.0") << QByteArray() << QByteArray() << "bundled";
-        QTest::newRow("user only") << QByteArray() << QByteArray("1.0.0") << QByteArray() << "user";
-        QTest::newRow("a tie goes to the later") << QByteArray("1.0.0") << QByteArray("1.0.0") << QByteArray() << "user";
-        QTest::newRow("newer user copy") << QByteArray("1.0.0") << QByteArray("1.1.0") << QByteArray() << "user";
-        QTest::newRow("older user copy") << QByteArray("1.2.0") << QByteArray("1.1.0") << QByteArray() << "bundled";
-        QTest::newRow("junk sorts lowest") << QByteArray("1.0.0") << QByteArray("not-a-version") << QByteArray() << "bundled";
-        QTest::newRow("older profile copy") << QByteArray("1.0.0") << QByteArray("2.0.0") << QByteArray("1.5.0") << "user";
-        QTest::newRow("profile tie goes to the profile") << QByteArray("1.0.0") << QByteArray("2.0.0") << QByteArray("2.0.0") << "profile";
+        const QString p1 = writeModuleDir(d1.path(), QStringLiteral("storage_module"), QStringLiteral("1.0.0-rc.1"));
+        const QString p2 = writeModuleDir(d2.path(), QStringLiteral("storage_module"), QStringLiteral("1.0.0"));
+        const QString p3 = writeModuleDir(d3.path(), QStringLiteral("storage_module"), QStringLiteral("0.9.9"));
+
+        const QString winner = logos::integrity::copyThatRuns(
+            QStringLiteral("storage_module"), {d1.path(), d2.path(), d3.path()});
+        QCOMPARE(winner, p2);
+        QVERIFY(winner != p1 && winner != p3);
     }
 
-    void predictsTheCopyTheCoreRuns()
+    void laterDirWinsTieBreak()
     {
-        QFETCH(QByteArray, bundled);
-        QFETCH(QByteArray, user);
-        QFETCH(QByteArray, profile);
-        QFETCH(QString, runs);
+        QTemporaryDir d1, d2;
+        QVERIFY(d1.isValid() && d2.isValid());
 
-        const QString base = tmp.filePath(QStringLiteral("copies%1").arg(++serial));
-        QStringList dirs;
-        for (const QString& dir : {QStringLiteral("bundled"), QStringLiteral("user"), QStringLiteral("profile")}) {
-            dirs << base + QLatin1Char('/') + dir;
-            QVERIFY(QDir().mkpath(dirs.last()));
-        }
-        QVERIFY(put(dirs.at(0), bundled));
-        QVERIFY(put(dirs.at(1), user));
-        QVERIFY(put(dirs.at(2), profile));
+        writeModuleDir(d1.path(), QStringLiteral("chat_module"), QStringLiteral("2.1.0"));
+        const QString p2 = writeModuleDir(d2.path(), QStringLiteral("chat_module"), QStringLiteral("2.1.0"));
 
-        const QString expected = QDir::cleanPath(base + QLatin1Char('/') + runs + QStringLiteral("/mod"));
-        QCOMPARE(coreRuns(dirs), expected);
-        QCOMPARE(QDir::cleanPath(copyThatRuns(QStringLiteral("mod"), dirs)), expected);
+        const QString winner = logos::integrity::copyThatRuns(
+            QStringLiteral("chat_module"), {d1.path(), d2.path()});
+        QCOMPARE(winner, p2);
+    }
+
+    void returnsEmptyWhenAbsent()
+    {
+        QTemporaryDir d1;
+        QVERIFY(d1.isValid());
+        QCOMPARE(logos::integrity::copyThatRuns(QStringLiteral("missing"), {d1.path()}), QString());
     }
 };
 

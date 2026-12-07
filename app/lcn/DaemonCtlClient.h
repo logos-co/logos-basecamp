@@ -1,0 +1,139 @@
+#pragma once
+
+#include <logos/sdk/cbor.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace logos::lcn {
+
+inline constexpr std::string_view kCtlProtocol = "logos-core-nim.ctl.v1";
+inline constexpr std::size_t kMaxCtlFrameBytes = 33554432;  // 32 MiB (ctl.cddl)
+
+struct DaemonInfo {
+    std::string version;
+    std::string runtime_instance_id;
+    std::uint64_t trust_revision = 0;
+    std::uint64_t started_at_ms = 0;
+    std::string socket;
+    std::string deployment;  // "production" | "non-production"
+};
+
+struct HostStatEntry {
+    std::uint32_t pid = 0;
+    std::string instance;
+    std::string module;
+    std::uint64_t rss_bytes = 0;
+    std::uint64_t cpu_time_ms = 0;
+};
+
+struct HostStatsResult {
+    std::uint32_t daemon_pid = 0;
+    std::vector<HostStatEntry> hosts;
+};
+
+struct RevokeAutoGrantsResult {
+    std::uint32_t revoked_grants = 0;
+    std::vector<std::string> instances;
+};
+
+struct ReloadTrustResult {
+    std::uint64_t previous_revision = 0;
+    std::uint64_t revision = 0;
+    std::uint32_t anchors = 0;
+};
+
+struct CtlReply {
+    bool ok = false;
+    bool is_rc_error = false;
+    bool is_refused = false;
+    std::string deployment;
+    std::uint8_t rc_code = 0;
+    std::string error_reason;
+    std::string error_message;
+    std::vector<std::uint8_t> detail_cbor;
+    std::vector<std::uint8_t> result_cbor;
+};
+
+// Pure wire framing & codec helpers (unit-tested without sockets).
+std::vector<std::uint8_t> encodeFramedMessage(std::span<const std::uint8_t> cborBody);
+std::optional<std::uint32_t> decodeFrameLength(std::span<const std::uint8_t> header4);
+
+std::vector<std::uint8_t> encodeCtlCommand(const logos::sdk::cbor::Value& commandMap);
+CtlReply decodeCtlReply(std::span<const std::uint8_t> cborBytes);
+
+// Connects to `<run_dir>/logosctl.sock`, verifies POSIX peer UID (SO_PEERCRED /
+// LOCAL_PEERCRED) matches `geteuid()` BEFORE sending a single byte ([BC-C1]),
+// and speaks `logos-core-nim.ctl.v1` (`ctl.cddl`).
+class DaemonCtlClient {
+public:
+    explicit DaemonCtlClient(std::string socketPath = {});
+    ~DaemonCtlClient() = default;
+
+    void setSocketPath(std::string socketPath) { socket_path_ = std::move(socketPath); }
+    const std::string& socketPath() const noexcept { return socket_path_; }
+
+    // Verifies the socket exists, is connectable, and belongs to the current user.
+    bool ping(int timeoutMs = 2000) const;
+
+    // Low-level single round trip.
+    CtlReply roundTrip(const logos::sdk::cbor::Value& commandMap, int timeoutMs = 15000) const;
+
+    // `daemon-info`
+    std::optional<DaemonInfo> daemonInfo(std::string* errorOut = nullptr, int timeoutMs = 5000) const;
+
+    // `rc`: invoke any of the 18 Runtime Control methods with CBOR params.
+    CtlReply rcCall(std::string_view method,
+                    std::span<const std::uint8_t> paramsCbor,
+                    std::optional<std::uint32_t> deadlineMs = std::nullopt,
+                    int timeoutMs = 30000) const;
+
+    CtlReply rcCallValue(std::string_view method,
+                         const logos::sdk::cbor::Value& paramsMap,
+                         std::optional<std::uint32_t> deadlineMs = std::nullopt,
+                         int timeoutMs = 30000) const;
+
+    // `set-package-pin`
+    CtlReply setPackagePin(std::string_view module,
+                           std::string_view package,
+                           std::string_view version,
+                           int timeoutMs = 10000) const;
+
+    // `clear-package-pin` ([BC-C5])
+    CtlReply clearPackagePin(std::string_view module, int timeoutMs = 10000) const;
+
+    // `revoke-auto-grants` ([BC-C5])
+    std::optional<RevokeAutoGrantsResult> revokeAutoGrants(
+        std::optional<std::string_view> instance,
+        std::optional<std::string_view> package,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 15000) const;
+
+    // `host-stats`
+    std::optional<HostStatsResult> hostStats(std::string* errorOut = nullptr,
+                                             int timeoutMs = 5000) const;
+
+    // `reload-package-trust` ([O-BC1], [BC-C7])
+    std::optional<ReloadTrustResult> reloadPackageTrust(
+        std::span<const std::uint8_t> trustCbor,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 30000) const;
+
+    // `reload-package-catalog` ([O-BC1], [BC-C9])
+    CtlReply reloadPackageCatalog(std::string_view storage,
+                                  std::span<const std::uint8_t> object,
+                                  std::span<const std::uint8_t> digest32,
+                                  int timeoutMs = 30000) const;
+
+    // Convenience: `rc shutdown_runtime` for clean daemon stop.
+    CtlReply shutdownRuntime(int timeoutMs = 15000) const;
+
+private:
+    std::string socket_path_;
+};
+
+}  // namespace logos::lcn

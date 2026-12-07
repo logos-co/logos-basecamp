@@ -3,14 +3,12 @@
 #include <QFile>
 #include <QRegularExpression>
 
-// Basecamp calls package_downloader through the typed wrappers
-// (LogosModules(api).package_downloader.fooAsyncResult). The raw
-// invokeRemoteMethodAsync hands a timeout over as an empty QVariant, which
-// read as no repositories, no download source, or a source that wasn't saved.
+// On logos-core-nim, PackageCoordinator NEVER invokes legacy `package_downloader`
+// or `invokeRemoteMethod*` — package operations go through LcnCoreRuntime
+// (`logos_package_manager` / `DaemonCtlClient`).
 class DownloaderCallsTest : public QObject {
     Q_OBJECT
 
-    // The source without comments, so prose may still name the call.
     static QString codeOf(const QString& path)
     {
         QFile file(path);
@@ -23,18 +21,14 @@ class DownloaderCallsTest : public QObject {
     }
 
 private slots:
-    void package_downloader_is_called_through_its_wrappers()
+    void package_coordinator_has_zero_legacy_downloader_or_qtro_calls()
     {
         const QString code = codeOf(QStringLiteral(BASECAMP_SRC_DIR "/PackageCoordinator.cpp"));
-        QVERIFY(code.contains(QStringLiteral("package_downloader.getDownloadSourceAsyncResult(")));
-
-        const QRegularExpression raw(QStringLiteral(
-            R"re(invokeRemoteMethod\w*\(\s*"package_downloader"\s*,\s*"(\w+)")re"));
-        QStringList offenders;
-        for (auto it = raw.globalMatch(code); it.hasNext();) offenders << it.next().captured(1);
-        // getCatalog: logos-basecamp#572.
-        offenders.removeAll(QStringLiteral("getCatalog"));
-        QCOMPARE(offenders, QStringList());
+        QVERIFY(!code.isEmpty());
+        QVERIFY(!code.contains(QStringLiteral("invokeRemoteMethod")));
+        QVERIFY(!code.contains(QStringLiteral("LogosModules(")));
+        QVERIFY(!code.contains(QStringLiteral("getDownloadSourceAsyncResult")));
+        QVERIFY(code.contains(QStringLiteral("lcnRuntime()")));
     }
 };
 

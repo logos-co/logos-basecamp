@@ -111,7 +111,7 @@ TestCase {
         compare(s.titleItem.text, "Settings")
         compare(s.subtitleItem.text, "Manage modules, apps and dashboards.")
         compare(s.listItem.headerItem.text, "Sections")
-        compare(s.listItem.count, 6)
+        compare(s.listItem.count, 8)
         verify(!shown(search(view)), "the Dashboard has nothing to search")
     }
 
@@ -260,12 +260,12 @@ TestCase {
     function test_show_repositories_opens_its_section() {
         const view = makeView(1200)
         view.showRepositories()
-        compare(sections(view).currentIndex, 4)
+        compare(sections(view).currentIndex, 6)
     }
 
     function test_without_repositories_their_sections_go() {
         const view = makeView(1200, { repositoriesAvailable: false })
-        compare(sections(view).listItem.count, 4)
+        compare(sections(view).listItem.count, 6)
         view.showRepositories()
         compare(sections(view).currentIndex, 0)
     }
@@ -288,12 +288,15 @@ TestCase {
     // ── Every section fits ──
 
     readonly property var sectionNames: ["Dashboard", "Apps Inspector", "Module Inspector", "Appearance",
+                                         "Permissions", "Node Connection",
                                          "Package Repositories", "Trusted Publishers"]
 
     // What each section must still show, inside its card.
     readonly property var mustShow: [
         ["dashboard.userDirectory", "dashboard.openUserDirectory"], [], [],
         ["appearance.addButton"],
+        ["permissions.instanceField", "permissions.inspectButton"],
+        ["nodeConnection.modeValue", "nodeConnection.managedButton"],
         ["repositories.refreshButton", "repositories.addButton",
          "repositories.enableSwitch.https://example.org/community/logos-repo.json",
          "repositories.remove.https://example.org/community/logos-repo.json"],

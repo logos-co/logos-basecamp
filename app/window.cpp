@@ -23,7 +23,6 @@
 #include "ShellHostAdapter.h"
 #include "IShellHost.h"
 #include "IShellView.h"
-#include "logos_api.h"
 #include "win_dll_search.h"
 #include <QPluginLoader>
 #ifdef Q_OS_MAC
@@ -31,11 +30,10 @@
     #include "macWindowStyle.h"
 #endif
 
-Window::Window(LogosAPI* logosAPI, ICoreRuntime* core,
+Window::Window(ICoreRuntime* core,
                const LogosBasecamp::HostProfile& hostProfile,
                IntentsModuleHost* intentsHost, QWidget *parent)
     : QMainWindow(parent)
-    , m_logosAPI(logosAPI)
     , m_core(core)
     , m_trayIcon(nullptr)
     , m_trayIconMenu(nullptr)
@@ -104,7 +102,7 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
     // Ownership stays HERE: the backend and its adapter belong to the Window and
     // the shell only borrows them. Deliberately not parented to `this`; ~Window
     // destroys them explicitly and in order.
-    m_backend     = new MainUIBackend(m_logosAPI, m_core, hostProfile, intentsHost, nullptr);
+    m_backend     = new MainUIBackend(m_core, hostProfile, intentsHost, nullptr);
     m_hostAdapter = new ShellHostAdapter(m_backend, nullptr);
 
     QString pluginExtension;

@@ -1,74 +1,76 @@
 #pragma once
 
+#include "InstallTrust.h"
+
 #include <QObject>
 #include <QSet>
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
 
-#include "InstallTrust.h"
-
 #include <functional>
 
 namespace logos::trust {
 
-// The publishers the user trusts: package_manager's keyring. Trusting adds a
-// key, deleting removes it, and only a new keyring gets Logos, so a Logos the
-// user deleted stays deleted. A Logos key of any age in it is Logos (see
-// trustedDids()). A change that fails is reported, and a keyring that can't
-// be read trusts nobody.
-class PublisherKeyring : public QObject
-{
+// Trusted publishers backed by canonical `logos-core-nim.trust.v2` (`trust.cbor`)
+// with SLH-DSA-SHA2-192s 48-byte public keys + `kid`s and monotonic revision
+// continuity ([BC-C7], [I179]).
+//
+// Additive anchor additions can reload online via `logosctl reload-package-trust`
+// ([O-BC1]); removals/withdrawals persist `trust.cbor` and flag `restartRequired`.
+class PublisherKeyring : public QObject {
     Q_OBJECT
 public:
-    using Done = std::function<void(bool ok, const QString& error)>;
-    // package_manager's listTrustedKeys, addTrustedKey and removeTrustedKey.
-    struct Keyring {
-        std::function<void(std::function<void(bool ok, const QVariantList& keys)>)> list;
-        std::function<void(const QVariantMap& key, Done)> add;  // {name, did, displayName, url}
-        std::function<void(const QString& name, Done)> remove;
-    };
+    using ReloadCallback = std::function<bool(const std::vector<std::uint8_t>& trustCbor,
+                                              QString* errorOut)>;
 
-    explicit PublisherKeyring(Keyring keyring, QObject* parent = nullptr, LogosKeys logos = logosKeys());
+    explicit PublisherKeyring(QObject* parent = nullptr, LogosKeys logos = defaultLogosKeys());
 
-    // The keys trusted now, as listTrustedKeys() has them. Empty until the
-    // keyring is read, and while it can't be.
-    QVariantList keys() const;
-    // Whether the last read worked: if not, no signer can be checked.
-    bool readable() const;
-    // A row per key, Logos first, then by name: {name, did, fingerprint,
-    // displayName, url, addedAt, builtIn, busy}. `busy` while being deleted.
-    // A Logos row shows the key Logos signs with now.
+    void setTrustFilePath(const QString& trustCborPath);
+    QString trustFilePath() const { return m_trustPath; }
+
+    // Optional live reload hook calling `DaemonCtlClient::reloadPackageTrust` ([O-BC1]).
+    void setLiveReloadCallback(ReloadCallback cb) { m_liveReload = std::move(cb); }
+
+    bool readable() const { return m_readable; }
+    bool restartRequired() const { return m_restartRequired; }
+    const TrustDocument& document() const { return m_doc; }
+
+    // QML rows: `{ name (kid), kid, publicKey, fingerprint, displayName, url,
+    //              packages, builtIn, busy }`.
     QVariantList publishers() const;
 
-    // Reads the keyring in `folder`. A new one (no folder yet) gets Logos,
-    // tried again on each read until a read shows it there.
-    void configure(const QString& folder);
-    void refresh(std::function<void()> then = {});
-    void remove(const QString& keyName);
-    // Trusts `publisher` ({did, name, url}), then reads the keyring back.
-    // `done` gets an empty string, or why it could not.
-    void trust(const QVariantMap& publisher, std::function<void(const QString& error)> done);
+    void refresh();
+
+    // Adds a trusted SLH-DSA-SHA2-192s publisher anchor (strictly monotonic revision).
+    // Performs additive live reload when a callback is configured ([BC-C7]).
+    bool addPublisher(const QString& kid,
+                      const QString& publicKeyHex,
+                      const QStringList& packages,
+                      const QString& displayName = {},
+                      const QString& url = {},
+                      QString* errorOut = nullptr);
+
+    // Removes an anchor by `kid` (persists revision+1 to `trust.cbor` and sets
+    // `restartRequired = true` because trust withdrawals require logosd restart per [I179]).
+    bool removePublisher(const QString& kid, QString* errorOut = nullptr);
 
 signals:
     void changed();
-    // A delete that failed, or, with no key name, a keyring that can't be read.
     void changeFailed(const QString& keyName, const QString& message);
+    void restartRequiredChanged();
 
 private:
-    void read(std::function<void()> then);
-    QVariantMap named(const QString& keyName) const;
-    bool isLogos(const QString& did) const;   // any Logos key, even revoked
-    QVariantMap logosKey() const;             // the one it signs with now
-    QString labelOf(const QVariantMap& key) const;
+    bool saveDocument(const TrustDocument& nextDoc, bool tryLiveReload, QString* errorOut);
+    bool isLogosKey(std::span<const std::uint8_t> pubKey) const;
 
-    const Keyring m_keyring;
     const LogosKeys m_logos;
-    QString m_folder;          // the keyring's, once configured
-    QVariantList m_keys;
+    QString m_trustPath;
+    ReloadCallback m_liveReload;
+    TrustDocument m_doc;
     bool m_readable = false;
-    bool m_addLogos = false;   // a new keyring, Logos not read in it yet
-    QSet<QString> m_removing;  // the key names being deleted
+    bool m_restartRequired = false;
+    QSet<QString> m_removing;
 };
 
-} // namespace logos::trust
+}  // namespace logos::trust

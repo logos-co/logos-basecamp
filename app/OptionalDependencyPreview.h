@@ -1,7 +1,7 @@
 #pragma once
 
 #include "ResolverRequest.h"
-#include <logos/semver.hpp>
+#include "utils/SemverRange.h"
 #include <QMap>
 #include <QSet>
 

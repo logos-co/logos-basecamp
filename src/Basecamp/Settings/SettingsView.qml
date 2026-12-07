@@ -73,16 +73,20 @@ Rectangle {
         readonly property int sectionAppsInspector:   1
         readonly property int sectionModuleInspector: 2
         readonly property int sectionAppearance:      3
-        readonly property int sectionRepositories:    4
+        readonly property int sectionPermissions:     4
+        readonly property int sectionNodeConnection:  5
+        readonly property int sectionRepositories:    6
 
         readonly property var sections: [
             { title: qsTr("Dashboard") },
             { title: qsTr("Apps Inspector") },
             { title: qsTr("Module Inspector") },
             { title: qsTr("Appearance") },
+            { title: qsTr("Permissions") },
+            { title: qsTr("Node Connection") },
             { title: qsTr("Package Repositories") },
             { title: qsTr("Trusted Publishers") }
-        ].slice(0, root.repositoriesAvailable ? 6 : 4)   // Repositories and Trusted Publishers must stay last
+        ].slice(0, root.repositoriesAvailable ? 8 : 6)   // Repositories and Trusted Publishers must stay last
 
         readonly property int selectedIndex: settingsSections.currentIndex
 
@@ -178,7 +182,17 @@ Rectangle {
                 onRemoveRequested:  themeId => root.themeRemoveRequested(themeId)
             }
 
-            // 4 — Package Repositories.
+            // 4 — Permissions & Capability Grants.
+            PermissionsView {
+                id: permissionsView
+            }
+
+            // 5 — Node Connection (Managed / External / Remote).
+            NodeConnectionView {
+                id: nodeConnectionView
+            }
+
+            // 6 — Package Repositories.
             RepositoriesView {
                 id: repositoriesView
 

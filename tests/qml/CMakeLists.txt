@@ -1,58 +1,36 @@
-cmake_minimum_required(VERSION 3.16)
+cmake_minimum_required(VERSION 3.24)
 project(LogosBasecampQmlTests LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick QuickTest Test)
-
-# The design system ships its QML modules as STATIC qt_add_qml_module targets
-# behind one umbrella, so a test that instantiates a real shell component has to
-# link it — there is no filesystem import path to point at. Optional: the enum
-# and proxy contract tests do not need it, and a design-system-less environment
-# should still run those.
+find_package(LogosSdk CONFIG REQUIRED)
+find_package(LogosViewModule CONFIG REQUIRED)
+find_package(BasecampInstallerCommon CONFIG REQUIRED)
 find_package(LogosDesignSystem CONFIG QUIET)
 
 enable_testing()
 
-# AppsModel is host-side; AppsFilterProxy and InstallEnums live in the main_ui
-# shell. This suite covers the seam, so it builds from both.
 set(BASECAMP_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
-
-if(DEFINED LOGOS_PACKAGE_HEADERS)
-    set(LOGOS_PACKAGE_HEADERS_INCLUDE "${LOGOS_PACKAGE_HEADERS}")
-endif()
-
-# AppsModel reads basecamp-installer-common's package list (PackageModel.h).
-if(NOT BASECAMP_INSTALLER_COMMON_DIR)
-    message(FATAL_ERROR "Set BASECAMP_INSTALLER_COMMON_DIR to basecamp-installer-common's source.")
-endif()
-include(${BASECAMP_INSTALLER_COMMON_DIR}/cmake/BasecampInstallerCommon.cmake)
 
 add_executable(qml_tests
     main.cpp
     ${BASECAMP_SRC}/AppsModel.cpp
-    ${BASECAMP_INSTALLER_COMMON_MODEL_SOURCES}
     ${BASECAMP_SHELL}/AppsFilterProxy.cpp
-    ${BASECAMP_SHELL}/ModulesFilterProxy.cpp   # the Settings inspectors' tables
+    ${BASECAMP_SHELL}/ModulesFilterProxy.cpp
     ${BASECAMP_SHELL}/InstallEnums.cpp
-    # AUTOMOC pairs a header with a .cpp of the same basename in the SAME
-    # directory; InstallEnums.cpp is in src/ and its header in app/interfaces/,
-    # so it must be listed or the link fails on InstallStatus'
-    # staticMetaObject.
     ${BASECAMP_SRC}/interfaces/InstallEnums.h
 )
 target_include_directories(qml_tests PRIVATE
     ${BASECAMP_SRC}
     ${BASECAMP_SRC}/interfaces
+    ${BASECAMP_SRC}/utils
     ${BASECAMP_SHELL}
-    ${LOGOS_PACKAGE_HEADERS_INCLUDE}
-    ${BASECAMP_INSTALLER_COMMON_INCLUDE_DIRS}
 )
-# The shared installer files (Basecamp.Installer): plain JavaScript the shell
-# and the enum contract tests import, so built with or without the design system.
+
 set(INSTALLER_QML_FILES
     ${BASECAMP_SHELL}/Basecamp/Installer/Availability.js
     ${BASECAMP_SHELL}/Basecamp/Installer/Downloads.js
@@ -82,15 +60,6 @@ if(LogosDesignSystem_FOUND)
     target_compile_definitions(qml_tests PRIVATE HAVE_LOGOS_DESIGN_SYSTEM=1)
     message(STATUS "qml_tests: design system found — shell component tests enabled")
 
-    # The Shell tests reach their components by directory import, which works
-    # because nothing under Basecamp/Shell/ is a singleton. Basecamp.Backend,
-    # which they also import, is registered from main.cpp.
-
-    # Basecamp.Common, for the install dialogs' trust notice and badges and the
-    # Settings inspectors' loading overlay, imported as the module it is in
-    # production. The alias keeps each file at the module's root (they sit two
-    # directories up); WHOLE_ARCHIVE keeps the static plugin's registration,
-    # without which the import fails with no error.
     set(COMMON_QML_FILES
         ${BASECAMP_SHELL}/Basecamp/Common/EmptyView.qml
         ${BASECAMP_SHELL}/Basecamp/Common/InstallTrustNotice.qml
@@ -116,8 +85,7 @@ if(LogosDesignSystem_FOUND)
         basecamp_common_test_qml
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_common_test_qmlplugin>
     )
-    # Basecamp.Icons, the shell's own icons, and Basecamp.Common's EmptyView:
-    # what the welcome page imports.
+
     set(ICONS_DIR "${BASECAMP_SHELL}/Basecamp/Icons")
     set(ICONS_RESOURCES
         ${ICONS_DIR}/logos-lambda.svg
@@ -147,8 +115,6 @@ if(LogosDesignSystem_FOUND)
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_icons_test_qmlplugin>
     )
     qt_import_qml_plugins(qml_tests)
-else()
-    message(STATUS "qml_tests: no design system — shell component tests skipped")
 endif()
 
 target_link_libraries(qml_tests PRIVATE
@@ -158,6 +124,7 @@ target_link_libraries(qml_tests PRIVATE
     Qt6::Quick
     Qt6::QuickTest
     Qt6::Test
+    BasecampInstaller::core
 )
 target_compile_definitions(qml_tests PRIVATE
     QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"

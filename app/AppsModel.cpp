@@ -1,6 +1,6 @@
 #include "AppsModel.h"
 
-#include <logos/semver.hpp>
+#include "utils/SemverRange.h"
 
 #include <QSet>
 
@@ -141,7 +141,6 @@ QString AppsModel::key(const QString& repo, const QString& name)
 
 AppsModel::AppsModel(QObject* parent) : QAbstractListModel(parent)
 {
-    m_plans.setStatusIncludesDependencies(true);
 }
 
 // ── QAbstractListModel ─────────────────────────────────────────────────────
@@ -381,7 +380,6 @@ void AppsModel::setValidVariants(const QStringList& variants)
 {
     if (variants == m_validVariants) return;
     m_validVariants = variants;
-    m_plans.setValidVariants(variants);
     if (m_rows.isEmpty()) return;
 
     for (int i = 0; i < m_rows.size(); ++i) {
@@ -499,7 +497,6 @@ void AppsModel::replaceCatalog(const QVariantList& catalogRows)
             });
         }
     }
-    m_plans.setCatalog(catalogRows);
     refreshBlocked();
 }
 
@@ -582,7 +579,13 @@ void AppsModel::mergeLocalOnlyInstalled(const QVariantList& installedPackages)
     // Everything installed, the modules Basecamp ships included.
     if (!installedPackages.isEmpty()) {
         m_installedKnown = true;
-        m_plans.setInstalled(installedPackages);
+        m_allInstalledVersions.clear();
+        for (const QVariant& v : installedPackages) {
+            const QVariantMap pkg = v.toMap();
+            const QString name = pkg.value("name").toString();
+            if (!name.isEmpty())
+                m_allInstalledVersions.insert(name, pkg.value("version").toString());
+        }
     }
     refreshBlocked();
 }
@@ -712,12 +715,163 @@ void AppsModel::setMissingDeps(const QString& name, const QStringList& missing)
 
 void AppsModel::refreshBlocked()
 {
-    using logos::installer::PackageModel;
+    struct CandidateRelease {
+        QString version;
+        QList<QPair<QString, QString>> deps;
+    };
+
+    auto extractDeps = [](const QVariantMap& manifest) {
+        QList<QPair<QString, QString>> out;
+        for (const QVariant& v : manifest.value(QStringLiteral("dependencies")).toList()) {
+            QString depName;
+            QString depRange;
+            if (v.typeId() == QMetaType::QString) {
+                depName = v.toString();
+            } else {
+                const QVariantMap m = v.toMap();
+                depName = m.value(QStringLiteral("name")).toString();
+                depRange = m.value(QStringLiteral("version")).toString();
+            }
+            if (!depName.isEmpty())
+                out.append({depName, depRange});
+        }
+        return out;
+    };
+
+    auto releaseAvailable = [this](const QVariantMap& release) {
+        if (!release.value(QStringLiteral("sourceAvailable"), true).toBool())
+            return false;
+        if (m_validVariants.isEmpty())
+            return true;
+        const QVariantMap manifest = release.value(QStringLiteral("manifest")).toMap();
+        const QVariantMap mainMap = manifest.value(QStringLiteral("main")).toMap();
+        QStringList offered;
+        for (auto it = mainMap.constBegin(); it != mainMap.constEnd(); ++it) {
+            if (!it.key().isEmpty())
+                offered.append(it.key());
+        }
+        if (offered.isEmpty()
+            && manifest.value(QStringLiteral("type")).toString() == QLatin1String("ui_qml"))
+            return true;
+        for (const QString& v : offered) {
+            if (m_validVariants.contains(v))
+                return true;
+        }
+        return false;
+    };
+
+    // Build candidate release table per package name from catalog rows + installed set.
+    QHash<QString, QList<CandidateRelease>> candidatesByName;
+    for (const Row& r : m_rows) {
+        auto& list = candidatesByName[r.name];
+        for (const QVariant& rv : r.versions) {
+            const QVariantMap rel = rv.toMap();
+            if (!releaseAvailable(rel))
+                continue;
+            const QVariantMap manifest = rel.value(QStringLiteral("manifest")).toMap();
+            const QString ver = manifest.value(QStringLiteral("version")).toString();
+            list.append(CandidateRelease{ver, extractDeps(manifest)});
+        }
+    }
+    for (auto it = m_allInstalledVersions.constBegin(); it != m_allInstalledVersions.constEnd(); ++it) {
+        auto& list = candidatesByName[it.key()];
+        bool hasVer = false;
+        for (const auto& c : list) {
+            if (c.version == it.value()) {
+                hasVer = true;
+                break;
+            }
+        }
+        if (!hasVer)
+            list.append(CandidateRelease{it.value(), {}});
+    }
+
+    auto canSatisfy = [&](const Row& rootRow) -> bool {
+        if (rootRow.versions.isEmpty())
+            return true;
+        const QVariantMap newest = rootRow.versions.first().toMap();
+        if (!releaseAvailable(newest))
+            return false;
+        const QVariantMap rootManifest = newest.value(QStringLiteral("manifest")).toMap();
+        const CandidateRelease rootCand{
+            rootManifest.value(QStringLiteral("version")).toString(),
+            extractDeps(rootManifest)
+        };
+
+        QHash<QString, CandidateRelease> chosen;
+        QHash<QString, QStringList> constraints;
+        chosen.insert(rootRow.name, rootCand);
+        for (const auto& [depName, depRange] : rootCand.deps)
+            constraints[depName].append(depRange);
+
+        auto fitsAll = [](const QString& version, const QStringList& ranges) {
+            for (const QString& range : ranges) {
+                if (range.isEmpty())
+                    continue;
+                if (!logos::semver::satisfies(version.toStdString(), range.toStdString()))
+                    return false;
+            }
+            return true;
+        };
+
+        int budget = 512;
+        std::function<bool()> solve = [&]() -> bool {
+            if (--budget <= 0)
+                return false;
+            // Verify every already-chosen package still satisfies all accumulated constraints.
+            for (auto it = constraints.constBegin(); it != constraints.constEnd(); ++it) {
+                const auto chIt = chosen.constFind(it.key());
+                if (chIt != chosen.constEnd() && !fitsAll(chIt->version, it.value()))
+                    return false;
+            }
+            // Find the next unconstrained/unchosen dependency.
+            QString nextPkg;
+            for (auto it = constraints.constBegin(); it != constraints.constEnd(); ++it) {
+                if (!chosen.contains(it.key())) {
+                    nextPkg = it.key();
+                    break;
+                }
+            }
+            if (nextPkg.isEmpty())
+                return true;
+
+            const auto candIt = candidatesByName.constFind(nextPkg);
+            if (candIt == candidatesByName.constEnd() || candIt->isEmpty())
+                return false;
+
+            const QStringList reqRanges = constraints.value(nextPkg);
+            for (const CandidateRelease& cand : *candIt) {
+                if (!fitsAll(cand.version, reqRanges))
+                    continue;
+                chosen.insert(nextPkg, cand);
+                QList<QPair<QString, QString>> added;
+                for (const auto& d : cand.deps) {
+                    constraints[d.first].append(d.second);
+                    added.append(d);
+                }
+                const bool ok = solve();
+                for (const auto& d : added) {
+                    auto& list = constraints[d.first];
+                    if (!list.isEmpty())
+                        list.removeLast();
+                    if (list.isEmpty())
+                        constraints.remove(d.first);
+                }
+                chosen.remove(nextPkg);
+                if (ok)
+                    return true;
+            }
+            return false;
+        };
+
+        return solve();
+    };
+
     for (int i = 0; i < m_rows.size(); ++i) {
         Row& r = m_rows[i];
-        const int at = m_installedKnown ? m_plans.rowOf(r.name, r.repositoryUrl) : -1;
-        const bool blocked = at >= 0 && m_plans.data(m_plans.index(at), PackageModel::BlockedRole).toBool();
-        if (blocked == r.blocked) continue;
+        const bool blocked = m_installedKnown && !r.versions.isEmpty() && !canSatisfy(r);
+        if (blocked == r.blocked)
+            continue;
         r.blocked = blocked;
         const QModelIndex mi = index(i);
         emit dataChanged(mi, mi, {BlockedRole});

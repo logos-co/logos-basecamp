@@ -1,6 +1,9 @@
 #include "MainUIBackend.h"
-#include "logos_api_client.h"
+#include "lcn/LcnCoreRuntime.h"
+#include "lcn/SensitivePrompt.h"
+#include "views/IViewSurfaceHost.h"
 
+#include <QApplication>
 #include <QDebug>
 
 #include "IntentBridgeAdapter.h"
@@ -74,25 +77,19 @@ void reemit(Sender* sender, Signal signal, MainUIBackend* backend, Reemitted ree
 
 } // namespace
 
-MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
+MainUIBackend::MainUIBackend(ICoreRuntime* core,
                              const LogosBasecamp::HostProfile& hostProfile,
                              IntentsModuleHost* intentsHost, QObject* parent)
     : QObject(parent)
     , m_hostProfile(hostProfile)
     , m_currentActiveSectionIndex(0)
-    , m_logosAPI(logosAPI)
     , m_core(core)
-    , m_ownsLogosAPI(false)
     , m_coreModuleManager(nullptr)
     , m_uiPluginManager(nullptr)
     , m_packageCoordinator(nullptr)
     , m_uiModulesModel(new ModuleInstanceModel(this))
     , m_coreModulesModel(new ModuleInstanceModel(this))
 {
-    if (!m_logosAPI) {
-        m_logosAPI = new LogosAPI("core", this);
-        m_ownsLogosAPI = true;
-    }
 
     // Order matters: CoreModuleManager must exist before UIPluginManager so
     // the latter's ctor can receive a valid pointer; UIPluginManager must
@@ -133,13 +130,13 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
         delete intentsHost;
     }
 
-    m_coreModuleManager = new CoreModuleManager(m_logosAPI, m_core, this);
+    m_coreModuleManager = new CoreModuleManager(m_core, this);
     // Only what the package manager installed is integrity-checked: the user
     // modules dir, which standalone mode does not use.
     if (m_hostProfile.useUserModules)
         m_coreModuleManager->setInstalledModulesRoot(LogosBasecampPaths::modulesDirectory());
-    m_uiPluginManager   = new UIPluginManager(m_logosAPI, m_coreModuleManager, m_hostProfile, this);
-    m_packageCoordinator    = new PackageCoordinator(m_logosAPI, m_coreModuleManager, m_uiPluginManager, m_appsModel, m_hostProfile, this);
+    m_uiPluginManager   = new UIPluginManager(m_coreModuleManager, m_hostProfile, this);
+    m_packageCoordinator    = new PackageCoordinator(m_coreModuleManager, m_uiPluginManager, m_appsModel, m_hostProfile, this);
     // It shows each one, or answers it at once.
     m_confirmations->setBegin([this](const ConfirmationQueue::Request& r) {
         m_packageCoordinator->beginPackageConfirmation(r.id, r.intent, r.params, r.requester);
@@ -313,6 +310,10 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             this, &MainUIBackend::refreshCoreModulesModel);
     connect(m_coreModuleManager, &CoreModuleManager::coreModulesChanged,
             this, &MainUIBackend::refreshCoreModulesModel);
+    reemit(m_coreModuleManager, &CoreModuleManager::nodeStatusChanged,
+           this, &MainUIBackend::nodeStatusChanged);
+    reemit(m_coreModuleManager, &CoreModuleManager::permissionsChanged,
+           this, &MainUIBackend::permissionsChanged);
 
     // Kick the first catalog scan now that all wiring is in place. We do
     // this AFTER setPackageCoordinator (and its signal connections) so the
@@ -668,6 +669,33 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     if (intent == kAppLaunchIntent)
         return beginAppLaunch(dispatchId, params);
 
+    // C++-owned sensitive passphrase entry ([BC-C10]): never pass secrets through QML!
+    if (intent == QLatin1String("basecamp.sensitive.prompt")
+        || intent == QLatin1String("promptSensitive")) {
+        auto* surface = m_uiPluginManager ? m_uiPluginManager->surfaceFor(requesterName) : nullptr;
+        auto session = surface ? surface->routeSession() : nullptr;
+        if (!session) {
+            QTimer::singleShot(0, this, [this, dispatchId]() {
+                respondToShellIntent(dispatchId, false, QVariant(),
+                                     QStringLiteral("No backend route session for requester"));
+            });
+            return 1;
+        }
+        logos::lcn::SensitivePrompt::Request req;
+        req.title = params.value(QStringLiteral("title"), QStringLiteral("Authentication Required")).toString();
+        req.prompt = params.value(QStringLiteral("prompt"), QStringLiteral("Enter passphrase:")).toString();
+        req.fieldName = params.value(QStringLiteral("fieldName"), QStringLiteral("password")).toString();
+        req.targetMethod = params.value(QStringLiteral("targetMethod")).toString();
+        req.extraFields = params.value(QStringLiteral("extraFields")).toMap();
+        QPointer<MainUIBackend> self(this);
+        logos::lcn::SensitivePrompt::promptAndSubmit(
+            QApplication::activeWindow(), session, req,
+            [self, dispatchId](bool ok, const QString& err) {
+                if (self) self->respondToShellIntent(dispatchId, ok, QVariantMap{{QStringLiteral("submitted"), ok}}, err);
+            });
+        return 1;
+    }
+
     // One approved change at a time, whichever app asks (ConfirmationQueue).
     if (kPackageConfirmIntents.contains(intent)) {
         if (!m_packageCoordinator) return 0;
@@ -723,14 +751,11 @@ void MainUIBackend::wireIntentsModule()
     });
     m_uiPluginManager->setIntentsModuleHost(m_intentsHost);
 
-    // Pulled from the event loop, never from inside the event's callback.
-    if (LogosAPIClient* client = m_logosAPI->getClient(QStringLiteral("intents_module"))) {
-        client->onEventWhenAvailable(
-            QStringLiteral("intents_module"), QStringLiteral("work_available"),
-            [host = QPointer<IntentsModuleHost>(m_intentsHost)](const QString&, const QVariantList&) {
-                if (host) QMetaObject::invokeMethod(host, &IntentsModuleHost::pullWork, Qt::QueuedConnection);
-            });
-    }
+    // Poll intents_module work queue on a lightweight timer; zero legacy LogosAPI.
+    auto* workTimer = new QTimer(m_intentsHost);
+    workTimer->setInterval(500);
+    connect(workTimer, &QTimer::timeout, m_intentsHost, &IntentsModuleHost::pullWork);
+    workTimer->start();
     // What was asked before anyone listened.
     QMetaObject::invokeMethod(m_intentsHost, &IntentsModuleHost::pullWork, Qt::QueuedConnection);
 
@@ -1311,6 +1336,102 @@ QString MainUIBackend::callCoreModuleMethod(const QString& n,
                                              const QString& m,
                                              const QString& p,
                                              const QString& a)      { return m_coreModuleManager->callMethod(n, m, p, a); }
+
+QVariantMap MainUIBackend::recoverCoreModule(const QString& instance)
+{
+    QString err;
+    const bool ok = m_coreModuleManager && m_coreModuleManager->recoverModule(instance, &err);
+    return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+QVariantMap MainUIBackend::modulePermissions(const QString& instance) const
+{
+    QString err;
+    QVariantMap out = m_coreModuleManager ? m_coreModuleManager->modulePermissions(instance, &err) : QVariantMap{};
+    if (!err.isEmpty()) out.insert(QStringLiteral("error"), err);
+    return out;
+}
+
+QVariantMap MainUIBackend::updateModulePermissions(const QString& instance,
+                                                   qulonglong expectedRevision,
+                                                   const QVariantList& permissions)
+{
+    QString err;
+    const bool ok = m_coreModuleManager
+        && m_coreModuleManager->updateModulePermissions(instance, expectedRevision, permissions, &err);
+    return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+QVariantList MainUIBackend::moduleGrants(const QString& targetInstance) const
+{
+    QString err;
+    return m_coreModuleManager ? m_coreModuleManager->moduleGrants(targetInstance, &err) : QVariantList{};
+}
+
+QVariantMap MainUIBackend::revokeModuleGrant(const QString& grantId, const QString& reason)
+{
+    QString err;
+    const bool ok = m_coreModuleManager && m_coreModuleManager->revokeModuleGrant(grantId, reason, &err);
+    return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+QVariantMap MainUIBackend::nodeStatus() const
+{
+    return m_coreModuleManager ? m_coreModuleManager->nodeStatus() : QVariantMap{};
+}
+
+QString MainUIBackend::nodeMode() const
+{
+    return m_coreModuleManager ? m_coreModuleManager->nodeMode() : QStringLiteral("managed");
+}
+
+bool MainUIBackend::isRemoteReadOnly() const
+{
+    return m_coreModuleManager && m_coreModuleManager->isRemoteReadOnly();
+}
+
+QVariantMap MainUIBackend::connectManagedLocal()
+{
+    if (!m_coreModuleManager) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("No runtime")}};
+    logos::lcn::NodeConnectionConfig cfg;
+    cfg.mode = logos::lcn::NodeConnectionMode::ManagedLocal;
+    cfg.sessionDir = LogosBasecampPaths::baseDirectory();
+    QString err;
+    const bool ok = m_coreModuleManager->switchNodeMode(cfg, &err);
+    return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+QVariantMap MainUIBackend::connectExternalLocal(const QString& sessionDir)
+{
+    if (!m_coreModuleManager) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("No runtime")}};
+    logos::lcn::NodeConnectionConfig cfg;
+    cfg.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+    cfg.sessionDir = sessionDir.trimmed();
+    QString err;
+    const bool ok = m_coreModuleManager->switchNodeMode(cfg, &err);
+    return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+QVariantMap MainUIBackend::connectRemoteFacades(const QString& endpoint,
+                                                const QString& nodeName,
+                                                const QString& runtimeId)
+{
+    if (!m_coreModuleManager) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("No runtime")}};
+    logos::lcn::NodeConnectionConfig cfg;
+    cfg.mode = logos::lcn::NodeConnectionMode::RemoteFacades;
+    cfg.sessionDir = LogosBasecampPaths::baseDirectory();
+    cfg.remoteEndpoint = endpoint.trimmed();
+    cfg.remoteNodeName = nodeName.trimmed();
+    cfg.remoteRuntimeId = runtimeId.trimmed();
+    QString err;
+    const bool ok = m_coreModuleManager->switchNodeMode(cfg, &err);
+    return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+void MainUIBackend::refreshNodeStatus()
+{
+    emit nodeStatusChanged();
+}
 
 // --- Build info -----------------------------------------------------------
 //

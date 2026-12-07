@@ -3,8 +3,6 @@
 #include "BasecampModelRoles.h"
 #include "InstallEnums.h"
 
-#include <logos/installer/PackageModel.h>
-
 #include <QAbstractListModel>
 #include <QHash>
 #include <QString>
@@ -114,9 +112,11 @@ private:
     QHash<QString, int> m_indexByKey;     // (repo + "\n" + name) → row index
     QMultiHash<QString, int> m_indicesByName;
     bool m_inBulkInstalledUpdate = false;
-    // App Manager's own list, read for whether an app's newest release can be
-    // planned, so the welcome page says what App Manager does (#595).
-    logos::installer::PackageModel m_plans;
+    // Installed packages (including embedded modules that do not appear in
+    // any remote catalog), stored as name -> installed version so
+    // refreshBlocked() can verify whether a package's newest release can be
+    // satisfied transitively.
+    QHash<QString, QString> m_allInstalledVersions;
     // Until what is installed is known, nothing reads as blocked: the
     // modules Basecamp ships are in no catalogue.
     bool m_installedKnown = false;

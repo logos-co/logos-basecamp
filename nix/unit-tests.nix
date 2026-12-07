@@ -1,6 +1,6 @@
-{ pkgs, src, basecampInstallerCommon, logosPackageHeaders, logosPackageLib, logosPackageManagerLibrary, logosViewModuleRuntimeSrc, logosDesignSystem }:
+{ pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem }:
 
-pkgs.stdenv.mkDerivation {
+common.stdenv.mkDerivation {
   pname = "logos-basecamp-unit-tests";
   version = "0.0.0";
 
@@ -14,24 +14,25 @@ pkgs.stdenv.mkDerivation {
   ];
   buildInputs = [
     pkgs.qt6.qtbase
-    pkgs.qt6.qtdeclarative   # Qt::Qml — InstallEnums.h includes <QtQml/qqml.h>
-    # log_sink_test / logging_config_test declare these as `// libdeps:`.
+    pkgs.qt6.qtdeclarative
     pkgs.spdlog
     pkgs.yaml-cpp
-    pkgs.icu   # install_trust_test's `// libdeps:`
+    pkgs.icu
+    logosSdkCpp
+    logosViewModule
+    logosViewModuleRuntime
+    basecampInstallerCommon
+    logosDesignSystem
   ];
 
   dontUseCmakeConfigure = true;
 
   buildPhase = ''
     runHook preBuild
+    export MACOSX_DEPLOYMENT_TARGET=12.0
     cmake -S tests -B build-unit-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DLOGOS_PACKAGE_HEADERS="${logosPackageHeaders}/include" \
-      -DLGX_ROOT="${logosPackageLib}" \
-      -DLOGOS_PACKAGE_MANAGER_ROOT="${logosPackageManagerLibrary}" \
-      -DLOGOS_VIEW_MODULE_RUNTIME_ROOT="${logosViewModuleRuntimeSrc}" \
-      -DBASECAMP_INSTALLER_COMMON_DIR="${basecampInstallerCommon}" \
-      -DCMAKE_PREFIX_PATH="${logosDesignSystem}"
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem}"
     cmake --build build-unit-tests
     runHook postBuild
   '';

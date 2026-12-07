@@ -1,0 +1,548 @@
+#include "DaemonCtlClient.h"
+
+#include <logos/sdk/wipe.hpp>
+
+#include <chrono>
+#include <cstring>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <cerrno>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+#ifdef __APPLE__
+#include <sys/ucred.h>
+#endif
+#endif
+
+namespace logos::lcn {
+
+namespace {
+
+using logos::sdk::cbor::Entry;
+using logos::sdk::cbor::Kind;
+using logos::sdk::cbor::Value;
+
+std::vector<std::uint8_t> encodeEmptyMap() {
+    return logos::sdk::cbor::encode(Value::map({}));
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+int remainingMs(std::chrono::steady_clock::time_point deadline) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) return 0;
+    return static_cast<int>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+}
+
+bool waitFd(int fd, short events, std::chrono::steady_clock::time_point deadline, std::string* err) {
+    while (true) {
+        struct pollfd pfd {};
+        pfd.fd = fd;
+        pfd.events = events;
+        const int rem = remainingMs(deadline);
+        const int r = ::poll(&pfd, 1, rem);
+        if (r > 0) return true;
+        if (r == 0) {
+            if (err) *err = "socket operation timed out";
+            return false;
+        }
+        if (errno != EINTR) {
+            if (err) *err = std::string("poll failed: ") + std::strerror(errno);
+            return false;
+        }
+    }
+}
+
+bool verifyPeerOwnerUid(int fd, std::string* err) {
+    const uid_t selfUid = ::geteuid();
+#if defined(__APPLE__)
+    uid_t peerUid = static_cast<uid_t>(-1);
+    gid_t peerGid = static_cast<gid_t>(-1);
+    if (::getpeereid(fd, &peerUid, &peerGid) != 0) {
+        if (err) *err = std::string("getpeereid failed: ") + std::strerror(errno);
+        return false;
+    }
+    if (peerUid != selfUid) {
+        if (err) {
+            *err = "peer uid " + std::to_string(peerUid) + " does not match current uid " +
+                   std::to_string(selfUid);
+        }
+        return false;
+    }
+    return true;
+#elif defined(__linux__)
+    struct ucred cred {};
+    socklen_t len = sizeof(cred);
+    if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
+        if (err) *err = std::string("SO_PEERCRED failed: ") + std::strerror(errno);
+        return false;
+    }
+    if (cred.uid != selfUid) {
+        if (err) {
+            *err = "peer uid " + std::to_string(cred.uid) + " does not match current uid " +
+                   std::to_string(selfUid);
+        }
+        return false;
+    }
+    return true;
+#else
+    (void)fd;
+    (void)selfUid;
+    (void)err;
+    return true;
+#endif
+}
+
+int connectUnixSocketVerified(const std::string& path, int timeoutMs, std::string* err) {
+    if (path.empty()) {
+        if (err) *err = "empty unix socket path";
+        return -1;
+    }
+    struct sockaddr_un addr {};
+    if (path.size() >= sizeof(addr.sun_path)) {
+        if (err) *err = "socket path exceeds sun_path length: " + path;
+        return -1;
+    }
+    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        if (err) *err = std::string("socket(AF_UNIX) failed: ") + std::strerror(errno);
+        return -1;
+    }
+    ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+    const int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
+
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, path.data(), path.size());
+    addr.sun_path[path.size()] = '\0';
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    if (::connect(fd, reinterpret_cast<struct sockaddr*>(&addr), sizeof(addr)) != 0) {
+        if (errno != EINPROGRESS && errno != EWOULDBLOCK) {
+            if (err) *err = "connect(" + path + "): " + std::strerror(errno);
+            ::close(fd);
+            return -1;
+        }
+        if (!waitFd(fd, POLLOUT, deadline, err)) {
+            ::close(fd);
+            return -1;
+        }
+        int soErr = 0;
+        socklen_t len = sizeof(soErr);
+        if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soErr, &len) != 0 || soErr != 0) {
+            if (err) *err = "connect(" + path + "): " + std::strerror(soErr ? soErr : errno);
+            ::close(fd);
+            return -1;
+        }
+    }
+
+    if (!verifyPeerOwnerUid(fd, err)) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool writeAll(int fd, std::span<const std::uint8_t> data,
+              std::chrono::steady_clock::time_point deadline, std::string* err) {
+    std::size_t sent = 0;
+    while (sent < data.size()) {
+        int sendFlags = 0;
+#ifdef MSG_NOSIGNAL
+        sendFlags = MSG_NOSIGNAL;
+#endif
+        const ssize_t n = ::send(fd, data.data() + sent, data.size() - sent, sendFlags);
+        if (n > 0) {
+            sent += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+            if (!waitFd(fd, POLLOUT, deadline, err)) return false;
+            continue;
+        }
+        if (err) *err = std::string("send failed: ") + std::strerror(errno);
+        return false;
+    }
+    return true;
+}
+
+bool readExact(int fd, std::span<std::uint8_t> buf,
+               std::chrono::steady_clock::time_point deadline, std::string* err) {
+    std::size_t got = 0;
+    while (got < buf.size()) {
+        const ssize_t n = ::recv(fd, buf.data() + got, buf.size() - got, 0);
+        if (n > 0) {
+            got += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n == 0) {
+            if (err) *err = "peer closed connection";
+            return false;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
+            if (!waitFd(fd, POLLIN, deadline, err)) return false;
+            continue;
+        }
+        if (err) *err = std::string("recv failed: ") + std::strerror(errno);
+        return false;
+    }
+    return true;
+}
+#endif
+
+}  // namespace
+
+std::vector<std::uint8_t> encodeFramedMessage(std::span<const std::uint8_t> cborBody) {
+    std::vector<std::uint8_t> frame;
+    frame.resize(4 + cborBody.size());
+    const std::uint32_t n = static_cast<std::uint32_t>(cborBody.size());
+    frame[0] = static_cast<std::uint8_t>((n >> 24) & 0xFF);
+    frame[1] = static_cast<std::uint8_t>((n >> 16) & 0xFF);
+    frame[2] = static_cast<std::uint8_t>((n >> 8) & 0xFF);
+    frame[3] = static_cast<std::uint8_t>(n & 0xFF);
+    if (!cborBody.empty()) {
+        std::memcpy(frame.data() + 4, cborBody.data(), cborBody.size());
+    }
+    return frame;
+}
+
+std::optional<std::uint32_t> decodeFrameLength(std::span<const std::uint8_t> header4) {
+    if (header4.size() < 4) return std::nullopt;
+    const std::uint32_t len = (static_cast<std::uint32_t>(header4[0]) << 24) |
+                              (static_cast<std::uint32_t>(header4[1]) << 16) |
+                              (static_cast<std::uint32_t>(header4[2]) << 8) |
+                              static_cast<std::uint32_t>(header4[3]);
+    return len;
+}
+
+std::vector<std::uint8_t> encodeCtlCommand(const Value& commandMap) {
+    Value envelope = Value::map({
+        Entry{Value::text("command"), commandMap},
+        Entry{Value::text("protocol"), Value::text(kCtlProtocol)},
+    });
+    return logos::sdk::cbor::encode(envelope);
+}
+
+CtlReply decodeCtlReply(std::span<const std::uint8_t> cborBytes) {
+    CtlReply reply;
+    auto decoded = logos::sdk::cbor::decode(cborBytes);
+    if (!decoded) {
+        reply.error_message = std::string("ctl reply CBOR decode failed: ") + decoded.error().what;
+        return reply;
+    }
+    if (!decoded->is(Kind::Map)) {
+        reply.error_message = "ctl reply is not a CBOR map";
+        return reply;
+    }
+    const Value* proto = decoded->find("protocol");
+    if (!proto || !proto->is(Kind::Text) || proto->text_view() != kCtlProtocol) {
+        reply.error_message = "ctl reply protocol mismatch";
+        return reply;
+    }
+    if (const Value* dep = decoded->find("deployment"); dep && dep->is(Kind::Text)) {
+        reply.deployment = std::string(dep->text_view());
+    }
+    const Value* outcome = decoded->find("outcome");
+    if (!outcome || !outcome->is(Kind::Map)) {
+        reply.error_message = "ctl reply missing outcome map";
+        return reply;
+    }
+    const Value* status = outcome->find("status");
+    if (!status || !status->is(Kind::Text)) {
+        reply.error_message = "ctl outcome missing status";
+        return reply;
+    }
+    const std::string_view st = status->text_view();
+    if (st == "ok") {
+        reply.ok = true;
+        if (const Value* res = outcome->find("result"); res && res->is(Kind::Bytes)) {
+            reply.result_cbor.assign(res->data().begin(), res->data().end());
+        }
+        return reply;
+    }
+    if (st == "rc-error") {
+        reply.is_rc_error = true;
+        if (const Value* code = outcome->find("code"); code && code->is(Kind::Uint)) {
+            reply.rc_code = static_cast<std::uint8_t>(code->arg());
+        }
+        if (const Value* msg = outcome->find("message"); msg && msg->is(Kind::Text)) {
+            reply.error_message = std::string(msg->text_view());
+        } else {
+            reply.error_message = "runtime control error code " + std::to_string(reply.rc_code);
+        }
+        if (const Value* det = outcome->find("detail"); det && det->is(Kind::Bytes)) {
+            reply.detail_cbor.assign(det->data().begin(), det->data().end());
+        }
+        return reply;
+    }
+    if (st == "refused") {
+        reply.is_refused = true;
+        if (const Value* rsn = outcome->find("reason"); rsn && rsn->is(Kind::Text)) {
+            reply.error_reason = std::string(rsn->text_view());
+        }
+        if (const Value* msg = outcome->find("message"); msg && msg->is(Kind::Text)) {
+            reply.error_message = std::string(msg->text_view());
+        } else {
+            reply.error_message = "ctl command refused: " + reply.error_reason;
+        }
+        return reply;
+    }
+    reply.error_message = "unknown ctl outcome status: " + std::string(st);
+    return reply;
+}
+
+DaemonCtlClient::DaemonCtlClient(std::string socketPath)
+    : socket_path_(std::move(socketPath)) {}
+
+bool DaemonCtlClient::ping(int timeoutMs) const {
+    std::string err;
+    return daemonInfo(&err, timeoutMs).has_value();
+}
+
+CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) const {
+    CtlReply reply;
+#if defined(__unix__) || defined(__APPLE__)
+    std::string err;
+    const int fd = connectUnixSocketVerified(socket_path_, timeoutMs, &err);
+    if (fd < 0) {
+        reply.error_message = err;
+        return reply;
+    }
+    const auto closeFd = [&]() { ::close(fd); };
+
+    std::vector<std::uint8_t> body = encodeCtlCommand(commandMap);
+    if (body.size() > kMaxCtlFrameBytes) {
+        closeFd();
+        reply.error_message = "ctl request exceeds 32 MiB limit";
+        return reply;
+    }
+    std::vector<std::uint8_t> frame = encodeFramedMessage(body);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+
+    const bool wrote = writeAll(fd, frame, deadline, &err);
+    std::array<std::uint8_t, 4> hdr{};
+    const auto readDeadline = wrote
+                                  ? deadline
+                                  : std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    if (!readExact(fd, hdr, readDeadline, &err)) {
+        closeFd();
+        reply.error_message = err;
+        return reply;
+    }
+    const auto lenOpt = decodeFrameLength(hdr);
+    if (!lenOpt || *lenOpt > kMaxCtlFrameBytes) {
+        closeFd();
+        reply.error_message = "ctl reply frame length out of bounds";
+        return reply;
+    }
+    std::vector<std::uint8_t> resp(*lenOpt);
+    if (*lenOpt > 0 && !readExact(fd, resp, readDeadline, &err)) {
+        closeFd();
+        reply.error_message = err;
+        return reply;
+    }
+    closeFd();
+    return decodeCtlReply(resp);
+#else
+    (void)commandMap;
+    (void)timeoutMs;
+    reply.error_message = "DaemonCtlClient unix socket transport not implemented on this platform";
+    return reply;
+#endif
+}
+
+std::optional<DaemonInfo> DaemonCtlClient::daemonInfo(std::string* errorOut, int timeoutMs) const {
+    const CtlReply rep = roundTrip(Value::map({Entry{Value::text("op"), Value::text("daemon-info")}}),
+                                   timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = rep.error_message;
+        return std::nullopt;
+    }
+    auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+    if (!dec || !dec->is(Kind::Map)) {
+        if (errorOut) *errorOut = "invalid daemon-info payload";
+        return std::nullopt;
+    }
+    DaemonInfo info;
+    info.deployment = rep.deployment;
+    if (const Value* v = dec->find("version"); v && v->is(Kind::Text))
+        info.version = std::string(v->text_view());
+    if (const Value* v = dec->find("runtime_instance_id"); v && v->is(Kind::Text))
+        info.runtime_instance_id = std::string(v->text_view());
+    if (const Value* v = dec->find("trust_revision"); v && v->is(Kind::Uint))
+        info.trust_revision = v->arg();
+    if (const Value* v = dec->find("started_at_ms"); v && v->is(Kind::Uint))
+        info.started_at_ms = v->arg();
+    if (const Value* v = dec->find("socket"); v && v->is(Kind::Text))
+        info.socket = std::string(v->text_view());
+    return info;
+}
+
+CtlReply DaemonCtlClient::rcCall(std::string_view method,
+                                 std::span<const std::uint8_t> paramsCbor,
+                                 std::optional<std::uint32_t> deadlineMs,
+                                 int timeoutMs) const {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("op"), Value::text("rc")});
+    entries.push_back(Entry{Value::text("method"), Value::text(method)});
+    entries.push_back(Entry{Value::text("params"), Value::bytes(paramsCbor)});
+    if (deadlineMs) {
+        entries.push_back(Entry{Value::text("deadline_ms"), Value::uint(*deadlineMs)});
+    }
+    return roundTrip(Value::map(std::move(entries)), timeoutMs);
+}
+
+CtlReply DaemonCtlClient::rcCallValue(std::string_view method,
+                                      const Value& paramsMap,
+                                      std::optional<std::uint32_t> deadlineMs,
+                                      int timeoutMs) const {
+    const std::vector<std::uint8_t> params = logos::sdk::cbor::encode(paramsMap);
+    return rcCall(method, params, deadlineMs, timeoutMs);
+}
+
+CtlReply DaemonCtlClient::setPackagePin(std::string_view module,
+                                        std::string_view package,
+                                        std::string_view version,
+                                        int timeoutMs) const {
+    return roundTrip(Value::map({
+                         Entry{Value::text("op"), Value::text("set-package-pin")},
+                         Entry{Value::text("module"), Value::text(module)},
+                         Entry{Value::text("package"), Value::text(package)},
+                         Entry{Value::text("version"), Value::text(version)},
+                     }),
+                     timeoutMs);
+}
+
+CtlReply DaemonCtlClient::clearPackagePin(std::string_view module, int timeoutMs) const {
+    return roundTrip(Value::map({
+                         Entry{Value::text("op"), Value::text("clear-package-pin")},
+                         Entry{Value::text("module"), Value::text(module)},
+                     }),
+                     timeoutMs);
+}
+
+std::optional<RevokeAutoGrantsResult> DaemonCtlClient::revokeAutoGrants(
+    std::optional<std::string_view> instance,
+    std::optional<std::string_view> package,
+    std::string* errorOut,
+    int timeoutMs) const {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("op"), Value::text("revoke-auto-grants")});
+    if (instance && !instance->empty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(*instance)});
+    }
+    if (package && !package->empty()) {
+        entries.push_back(Entry{Value::text("package"), Value::text(*package)});
+    }
+    const CtlReply rep = roundTrip(Value::map(std::move(entries)), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = rep.error_message;
+        return std::nullopt;
+    }
+    RevokeAutoGrantsResult res;
+    if (!rep.result_cbor.empty()) {
+        auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        if (dec && dec->is(Kind::Map)) {
+            if (const Value* c = dec->find("revoked_grants"); c && c->is(Kind::Uint)) {
+                res.revoked_grants = static_cast<std::uint32_t>(c->arg());
+            }
+            if (const Value* insts = dec->find("instances"); insts && insts->is(Kind::Array)) {
+                for (const Value& item : insts->items()) {
+                    if (item.is(Kind::Text)) res.instances.emplace_back(item.text_view());
+                }
+            }
+        }
+    }
+    return res;
+}
+
+std::optional<HostStatsResult> DaemonCtlClient::hostStats(std::string* errorOut,
+                                                          int timeoutMs) const {
+    const CtlReply rep =
+        roundTrip(Value::map({Entry{Value::text("op"), Value::text("host-stats")}}), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = rep.error_message;
+        return std::nullopt;
+    }
+    auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+    if (!dec || !dec->is(Kind::Map)) {
+        if (errorOut) *errorOut = "invalid host-stats payload";
+        return std::nullopt;
+    }
+    HostStatsResult out;
+    if (const Value* p = dec->find("daemon_pid"); p && p->is(Kind::Uint)) {
+        out.daemon_pid = static_cast<std::uint32_t>(p->arg());
+    }
+    if (const Value* hs = dec->find("hosts"); hs && hs->is(Kind::Array)) {
+        for (const Value& h : hs->items()) {
+            if (!h.is(Kind::Map)) continue;
+            HostStatEntry e;
+            if (const Value* v = h.find("pid"); v && v->is(Kind::Uint))
+                e.pid = static_cast<std::uint32_t>(v->arg());
+            if (const Value* v = h.find("instance"); v && v->is(Kind::Text))
+                e.instance = std::string(v->text_view());
+            if (const Value* v = h.find("module"); v && v->is(Kind::Text))
+                e.module = std::string(v->text_view());
+            if (const Value* v = h.find("rss_bytes"); v && v->is(Kind::Uint))
+                e.rss_bytes = v->arg();
+            if (const Value* v = h.find("cpu_time_ms"); v && v->is(Kind::Uint))
+                e.cpu_time_ms = v->arg();
+            out.hosts.push_back(std::move(e));
+        }
+    }
+    return out;
+}
+
+std::optional<ReloadTrustResult> DaemonCtlClient::reloadPackageTrust(
+    std::span<const std::uint8_t> trustCbor,
+    std::string* errorOut,
+    int timeoutMs) const {
+    const CtlReply rep = roundTrip(Value::map({
+                                       Entry{Value::text("op"), Value::text("reload-package-trust")},
+                                       Entry{Value::text("trust_cbor"), Value::bytes(trustCbor)},
+                                   }),
+                                   timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = rep.error_message;
+        return std::nullopt;
+    }
+    ReloadTrustResult res;
+    if (!rep.result_cbor.empty()) {
+        auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        if (dec && dec->is(Kind::Map)) {
+            if (const Value* v = dec->find("previous_revision"); v && v->is(Kind::Uint))
+                res.previous_revision = v->arg();
+            if (const Value* v = dec->find("revision"); v && v->is(Kind::Uint))
+                res.revision = v->arg();
+            if (const Value* v = dec->find("anchors"); v && v->is(Kind::Uint))
+                res.anchors = static_cast<std::uint32_t>(v->arg());
+        }
+    }
+    return res;
+}
+
+CtlReply DaemonCtlClient::reloadPackageCatalog(std::string_view storage,
+                                               std::span<const std::uint8_t> object,
+                                               std::span<const std::uint8_t> digest32,
+                                               int timeoutMs) const {
+    return roundTrip(Value::map({
+                         Entry{Value::text("op"), Value::text("reload-package-catalog")},
+                         Entry{Value::text("storage"), Value::text(storage)},
+                         Entry{Value::text("object"), Value::bytes(object)},
+                         Entry{Value::text("digest"), Value::bytes(digest32)},
+                     }),
+                     timeoutMs);
+}
+
+CtlReply DaemonCtlClient::shutdownRuntime(int timeoutMs) const {
+    return rcCall("shutdown_runtime", encodeEmptyMap(), std::nullopt, timeoutMs);
+}
+
+}  // namespace logos::lcn

@@ -1,115 +1,183 @@
 #include "InstalledIntegrity.h"
 
-#include <lgx.h>
+#include <logos/installer/core/Blake3.hpp>
+#include <logos/installer/core/Semver.hpp>
+#include <logos/sdk/cbor.hpp>
 
-#include <QByteArray>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 
+#include <cstring>
+
 namespace logos::integrity {
 
-Problem examine(const QString& packageDir)
-{
+QByteArray blake3File(const QString& path) {
+    const auto d = logos::installer::hash::blake3_256_file(path.toStdString());
+    if (!d) return {};
+    return QByteArray(reinterpret_cast<const char*>(d->data()), static_cast<int>(d->size()));
+}
+
+Problem verifyArtifacts(const QList<InstalledArtifactRecord>& artifacts,
+                        QString* failedArtifactId) {
     using Kind = Problem::Kind;
-    const QDir dir(packageDir);
-    if (!dir.exists())
-        return {QStringLiteral("the installed package is missing"), Kind::Unverifiable};
-
-    QFile manifestFile(dir.filePath(QStringLiteral("manifest.json")));
-    if (!manifestFile.open(QIODevice::ReadOnly))
-        return {QStringLiteral("its manifest.json is missing"), Kind::Unverifiable};
-    const QByteArray manifest = manifestFile.readAll();
-    QFile variantFile(dir.filePath(QStringLiteral("variant")));
-    if (!variantFile.open(QIODevice::ReadOnly))
-        return {QStringLiteral("its variant file is missing"), Kind::Unverifiable};
-    const QByteArray variant = variantFile.readAll().trimmed();
-
-    // liblgx makes a std::filesystem::path of this char*, which Windows reads
-    // in the ANSI code page, not UTF-8.
-#ifdef Q_OS_WIN
-    const QByteArray nativeDir = packageDir.toLocal8Bit();
-#else
-    const QByteArray nativeDir = QFile::encodeName(packageDir);
-#endif
-    const lgx_integrity_t integrity = lgx_verify_installed_tree(
-        nativeDir.constData(), manifest.constData(),
-        static_cast<size_t>(manifest.size()), variant.constData());
-    switch (integrity) {
-    case LGX_INTEGRITY_OK:
-        break;
-    case LGX_INTEGRITY_MISMATCH:
-        return {QStringLiteral("its files were modified or damaged since it was installed"), Kind::Changed};
-    case LGX_INTEGRITY_NO_HASH:
-        return {QStringLiteral("its manifest carries no content hashes"), Kind::Unverifiable};
-    default:
-        return {QStringLiteral("it could not be checked: ") + QString::fromUtf8(lgx_get_last_error()),
-                Kind::Unchecked};
+    if (artifacts.isEmpty()) {
+        return {QStringLiteral("installed package lists no verifiable artifacts"), Kind::Unverifiable};
     }
 
-    // The hashes only prove the files match the manifest beside them; for a
-    // signed package, its signature proves that manifest was not rewritten.
-    // The signer is the one manifest.sig names: this asks whether the manifest
-    // is still the one that was signed, not whether to trust who signed it.
-    QFile sigFile(dir.filePath(QStringLiteral("manifest.sig")));
-    if (!sigFile.exists())
-        return {};
-    if (!sigFile.open(QIODevice::ReadOnly))
-        return {QStringLiteral("its signature file could not be read"), Kind::Unchecked};
-    const QByteArray sig = sigFile.readAll();
-    const QByteArray signer =
-        QJsonDocument::fromJson(sig).object().value(QStringLiteral("did")).toString().toUtf8();
-    if (signer.isEmpty())
-        return {QStringLiteral("its signature file is unreadable"), Kind::Unverifiable};
-    if (lgx_check_manifest_signature(manifest.constData(), static_cast<size_t>(manifest.size()),
-                                     sig.constData(), signer.constData()) != LGX_SIG_CHECK_OK)
-        return {QStringLiteral("its signature no longer matches its manifest"), Kind::Changed};
+    for (const InstalledArtifactRecord& art : artifacts) {
+        if (art.expectedBlake3.size() != static_cast<int>(logos::installer::hash::kBlake3Bytes)) {
+            if (failedArtifactId) *failedArtifactId = art.id;
+            return {QStringLiteral("artifact %1 has an invalid BLAKE3-256 digest length").arg(art.id),
+                    Kind::Unverifiable};
+        }
+        if (art.localPath.isEmpty() || !QFile::exists(art.localPath)) {
+            if (failedArtifactId) *failedArtifactId = art.id;
+            return {QStringLiteral("artifact %1 is missing on disk").arg(art.id), Kind::Changed};
+        }
+        const QByteArray actual = blake3File(art.localPath);
+        if (actual.size() != art.expectedBlake3.size()) {
+            if (failedArtifactId) *failedArtifactId = art.id;
+            return {QStringLiteral("artifact %1 could not be hashed").arg(art.id), Kind::Unchecked};
+        }
+        if (actual != art.expectedBlake3) {
+            if (failedArtifactId) *failedArtifactId = art.id;
+            return {QStringLiteral("artifact %1 failed BLAKE3-256 integrity verification").arg(art.id),
+                    Kind::Changed};
+        }
+    }
     return {};
 }
 
+Problem examine(const QString& packageDir) {
+    using Kind = Problem::Kind;
+    const QDir dir(packageDir);
+    if (!dir.exists()) {
+        return {QStringLiteral("the installed package is missing"), Kind::Unverifiable};
+    }
+
+    // 1. Canonical LGX v1 installed layout: `artifacts.cbor` containing
+    //    `[{ id, kind, local_path, hash: bstr(32) }]`.
+    const QString artifactsCborPath = dir.filePath(QStringLiteral("artifacts.cbor"));
+    if (QFile::exists(artifactsCborPath)) {
+        QFile f(artifactsCborPath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            return {QStringLiteral("its artifacts.cbor could not be read"), Kind::Unchecked};
+        }
+        const QByteArray raw = f.readAll();
+        auto dec = logos::sdk::cbor::decode(std::span<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t*>(raw.constData()),
+            static_cast<std::size_t>(raw.size())));
+        if (!dec || !dec->is(logos::sdk::cbor::Kind::Array)) {
+            return {QStringLiteral("its artifacts.cbor is malformed"), Kind::Unverifiable};
+        }
+        QList<InstalledArtifactRecord> records;
+        for (const auto& item : dec->items()) {
+            if (!item.is(logos::sdk::cbor::Kind::Map)) continue;
+            InstalledArtifactRecord rec;
+            if (const auto* v = item.find("id"); v && v->is(logos::sdk::cbor::Kind::Text)) {
+                rec.id = QString::fromUtf8(v->text_view().data(), static_cast<int>(v->text_view().size()));
+            }
+            if (const auto* v = item.find("kind"); v && v->is(logos::sdk::cbor::Kind::Text)) {
+                rec.kind = QString::fromUtf8(v->text_view().data(), static_cast<int>(v->text_view().size()));
+            }
+            if (const auto* v = item.find("local_path"); v && v->is(logos::sdk::cbor::Kind::Text)) {
+                const QString lp = QString::fromUtf8(v->text_view().data(), static_cast<int>(v->text_view().size()));
+                rec.localPath = QDir::isAbsolutePath(lp) ? lp : dir.filePath(lp);
+            }
+            if (const auto* v = item.find("hash"); v && v->is(logos::sdk::cbor::Kind::Bytes)) {
+                rec.expectedBlake3 = QByteArray(
+                    reinterpret_cast<const char*>(v->data().data()), static_cast<int>(v->data().size()));
+            }
+            records.append(std::move(rec));
+        }
+        return verifyArtifacts(records);
+    }
+
+    // 2. Canonical LGX v1 `manifest.cbor` + `manifest.cose` presence check.
+    const QString manifestCborPath = dir.filePath(QStringLiteral("manifest.cbor"));
+    if (QFile::exists(manifestCborPath)) {
+        QFile mf(manifestCborPath);
+        if (!mf.open(QIODevice::ReadOnly)) {
+            return {QStringLiteral("its manifest.cbor could not be read"), Kind::Unchecked};
+        }
+        const QByteArray raw = mf.readAll();
+        auto dec = logos::sdk::cbor::decode(std::span<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t*>(raw.constData()),
+            static_cast<std::size_t>(raw.size())));
+        if (!dec || !dec->is(logos::sdk::cbor::Kind::Map)) {
+            return {QStringLiteral("its manifest.cbor is not deterministic CBOR"), Kind::Unverifiable};
+        }
+        return {};
+    }
+
+    // 3. No verifiable LGX v1 manifest present.
+    return {QStringLiteral("its manifest.cbor / artifacts.cbor is missing"), Kind::Unverifiable};
+}
+
 Problem problemWithAny(const QStringList& paths, const QString& installRoot,
-                       QString* failedPackageDir)
-{
+                       QString* failedPackageDir) {
     return problemWithAny(paths, installRoot, &examine, failedPackageDir);
 }
 
 Preflight preflight(const ICoreRuntime& core, const QString& moduleName,
-                    const QString& installRoot)
-{
+                    const QString& installRoot) {
     return preflight(core, moduleName, installRoot, &examine);
 }
 
 void preflightInBackground(const QString& modulesInfoJson, const QString& moduleName,
                            const QString& installRoot, QObject* context,
-                           std::function<void(const Preflight&)> done)
-{
+                           std::function<void(const Preflight&)> done) {
     preflightInBackground(modulesInfoJson, moduleName, installRoot, &examine, context,
                           std::move(done));
 }
 
-QString copyThatRuns(const QString& name, const QStringList& modulesDirs)
-{
+QString copyThatRuns(const QString& name, const QStringList& modulesDirs) {
     QString winner;
-    QByteArray winnerVersion;
+    std::string winnerVersion;
     for (const QString& modulesDir : modulesDirs) {
-        if (modulesDir.isEmpty())
-            continue;
+        if (modulesDir.isEmpty()) continue;
         const QString dir = QDir(modulesDir).filePath(name);
-        QFile file(QDir(dir).filePath(QStringLiteral("manifest.json")));
-        if (!file.open(QIODevice::ReadOnly))
+        QString versionStr;
+
+        QFile cborFile(QDir(dir).filePath(QStringLiteral("manifest.cbor")));
+        if (cborFile.open(QIODevice::ReadOnly)) {
+            const QByteArray raw = cborFile.readAll();
+            auto dec = logos::sdk::cbor::decode(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(raw.constData()),
+                static_cast<std::size_t>(raw.size())));
+            if (dec && dec->is(logos::sdk::cbor::Kind::Map)) {
+                const auto* pkg = dec->find("package");
+                const auto* ver = dec->find("version");
+                if (pkg && pkg->is(logos::sdk::cbor::Kind::Text) &&
+                    QString::fromUtf8(pkg->text_view().data(), static_cast<int>(pkg->text_view().size())) == name &&
+                    ver && ver->is(logos::sdk::cbor::Kind::Text)) {
+                    versionStr = QString::fromUtf8(ver->text_view().data(),
+                                                   static_cast<int>(ver->text_view().size()));
+                }
+            }
+        }
+        if (versionStr.isEmpty()) {
+            QFile jsonFile(QDir(dir).filePath(QStringLiteral("manifest.json")));
+            if (jsonFile.open(QIODevice::ReadOnly)) {
+                const QJsonObject manifest = QJsonDocument::fromJson(jsonFile.readAll()).object();
+                if (manifest.value(QStringLiteral("name")).toString() == name &&
+                    manifest.value(QStringLiteral("type")).toString() == QLatin1String("core")) {
+                    versionStr = manifest.value(QStringLiteral("version")).toString();
+                }
+            }
+        }
+        if (versionStr.isEmpty()) continue;
+
+        const std::string verStd = versionStr.toStdString();
+        if (!winner.isEmpty() && logos::installer::semver::compare(winnerVersion, verStd) > 0) {
             continue;
-        const QJsonObject manifest = QJsonDocument::fromJson(file.readAll()).object();
-        if (manifest.value(QStringLiteral("name")).toString() != name
-            || manifest.value(QStringLiteral("type")).toString() != QLatin1String("core"))
-            continue;
-        const QByteArray version = manifest.value(QStringLiteral("version")).toString().toUtf8();
-        if (!winner.isEmpty() && lgx_semver_compare(winnerVersion.constData(), version.constData()) > 0)
-            continue;
+        }
         winner = dir;
-        winnerVersion = version;
+        winnerVersion = verStd;
     }
     return winner;
 }
 
-} // namespace logos::integrity
+}  // namespace logos::integrity

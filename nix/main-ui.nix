@@ -6,7 +6,7 @@
 # leaked across the boundary -- check nix/symbol-gate.nix before adding it.
 { pkgs, common, src, logosDesignSystem, distributed ? false }:
 
-pkgs.stdenv.mkDerivation {
+common.stdenv.mkDerivation {
   pname = "${common.pname}-main-ui-plugin";
   version = common.version;
 

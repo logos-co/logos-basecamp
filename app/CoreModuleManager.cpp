@@ -1,9 +1,10 @@
 #include "CoreModuleManager.h"
+
 #include "InspectorArgs.h"
+#include "lcn/GrantBuilder.h"
 #include "utils/BuiltInApps.h"
 #include "utils/InstalledIntegrity.h"
 #include "utils/LogosBasecampPaths.h"
-
 
 #include <QDebug>
 #include <QJsonArray>
@@ -13,23 +14,11 @@
 #include <QTimer>
 #include <QVariantList>
 
-#include "logos_api_client.h"
-#include "logos_types.h"
-
 namespace {
 
 QJsonValue variantToJsonValue(const QVariant& value)
 {
     if (!value.isValid()) return QJsonValue();
-
-    if (value.canConvert<LogosResult>()) {
-        const LogosResult result = value.value<LogosResult>();
-        QJsonObject object;
-        object.insert(QStringLiteral("success"), result.success);
-        object.insert(QStringLiteral("value"), variantToJsonValue(result.value));
-        object.insert(QStringLiteral("error"), variantToJsonValue(result.error));
-        return object;
-    }
 
     switch (value.metaType().id()) {
     case QMetaType::QVariantMap: {
@@ -48,24 +37,114 @@ QJsonValue variantToJsonValue(const QVariant& value)
         }
         return array;
     }
+    case QMetaType::QByteArray:
+        return QStringLiteral("0x") + QString::fromLatin1(value.toByteArray().toHex());
     default:
         return QJsonValue::fromVariant(value);
     }
 }
 
+QString cddlTypeToInspectorType(const QString& raw)
+{
+    const QString t = raw.trimmed().toLower();
+    if (t == QLatin1String("uint") || t == QLatin1String("uint64") || t == QLatin1String("u64")
+        || t == QLatin1String("uint32") || t == QLatin1String("u32")) {
+        return QStringLiteral("quint64");
+    }
+    if (t == QLatin1String("int") || t == QLatin1String("int64") || t == QLatin1String("i64")
+        || t == QLatin1String("int32") || t == QLatin1String("i32")) {
+        return QStringLiteral("qint64");
+    }
+    if (t == QLatin1String("float") || t == QLatin1String("float64") || t == QLatin1String("f64")
+        || t == QLatin1String("double")) {
+        return QStringLiteral("double");
+    }
+    if (t == QLatin1String("bool") || t == QLatin1String("boolean")) {
+        return QStringLiteral("bool");
+    }
+    if (t == QLatin1String("bstr") || t == QLatin1String("bytes") || t == QLatin1String("bytearray")) {
+        return QStringLiteral("QByteArray");
+    }
+    if (t == QLatin1String("array") || t == QLatin1String("list") || t.startsWith(QLatin1Char('['))) {
+        return QStringLiteral("QVariantList");
+    }
+    if (t == QLatin1String("map") || t == QLatin1String("object") || t.startsWith(QLatin1Char('{'))) {
+        return QStringLiteral("QVariantMap");
+    }
+    if (t == QLatin1String("any")) {
+        return QStringLiteral("QVariant");
+    }
+    return QStringLiteral("QString");
 }
 
-CoreModuleManager::CoreModuleManager(LogosAPI* logosAPI,
-                                     ICoreRuntime* core,
-                                     QObject* parent)
+QJsonArray extractMethodsJson(const QVariantMap& desc)
+{
+    QJsonArray out;
+    const QVariantList methods = desc.value(QStringLiteral("methods")).toList();
+    for (const QVariant& mv : methods) {
+        const QVariantMap m = mv.toMap();
+        const QString name = m.value(QStringLiteral("name")).toString();
+        if (name.isEmpty()) continue;
+
+        QJsonObject obj;
+        obj.insert(QStringLiteral("name"), name);
+        const QString retType = m.value(QStringLiteral("return_type"),
+                                        m.value(QStringLiteral("returns"), QStringLiteral("any")))
+                                    .toString();
+        obj.insert(QStringLiteral("returnType"), retType);
+        if (m.contains(QStringLiteral("doc")))
+            obj.insert(QStringLiteral("description"), m.value(QStringLiteral("doc")).toString());
+        if (m.contains(QStringLiteral("sensitive")))
+            obj.insert(QStringLiteral("sensitive"), m.value(QStringLiteral("sensitive")).toBool());
+
+        QJsonArray paramsJson;
+        const QVariantList params = m.value(QStringLiteral("params"),
+                                            m.value(QStringLiteral("parameters"))).toList();
+        for (const QVariant& pv : params) {
+            const QVariantMap p = pv.toMap();
+            QJsonObject po;
+            po.insert(QStringLiteral("name"), p.value(QStringLiteral("name")).toString());
+            const QString cborType = p.value(QStringLiteral("type"), QStringLiteral("tstr")).toString();
+            po.insert(QStringLiteral("cborType"), cborType);
+            po.insert(QStringLiteral("type"), cddlTypeToInspectorType(cborType));
+            if (p.contains(QStringLiteral("optional")))
+                po.insert(QStringLiteral("optional"), p.value(QStringLiteral("optional")).toBool());
+            paramsJson.append(po);
+        }
+        obj.insert(QStringLiteral("parameters"), paramsJson);
+        out.append(obj);
+    }
+    return out;
+}
+
+QJsonArray extractEventsJson(const QVariantMap& desc)
+{
+    QJsonArray out;
+    const QVariantList events = desc.value(QStringLiteral("events")).toList();
+    for (const QVariant& ev : events) {
+        if (ev.typeId() == QMetaType::QString) {
+            out.append(QJsonObject{{QStringLiteral("name"), ev.toString()}});
+            continue;
+        }
+        const QVariantMap e = ev.toMap();
+        const QString name = e.value(QStringLiteral("name")).toString();
+        if (name.isEmpty()) continue;
+        QJsonObject obj;
+        obj.insert(QStringLiteral("name"), name);
+        if (e.contains(QStringLiteral("payload")))
+            obj.insert(QStringLiteral("payload"), variantToJsonValue(e.value(QStringLiteral("payload"))));
+        out.append(obj);
+    }
+    return out;
+}
+
+}  // namespace
+
+CoreModuleManager::CoreModuleManager(ICoreRuntime* core, QObject* parent)
     : QObject(parent)
-    , m_logosAPI(logosAPI)
     , m_core(core)
     , m_statsTimer(new QTimer(this))
 {
-    // No fallback path: without the core facade every wrapper below would be
-    // a null dereference on the first stats tick, 2 seconds after startup and
-    // far from the cause. main() owns the object and must pass it down.
     if (!m_core) {
         qFatal("CoreModuleManager requires an ICoreRuntime instance");
     }
@@ -77,10 +156,12 @@ CoreModuleManager::CoreModuleManager(LogosAPI* logosAPI,
 
 CoreModuleManager::~CoreModuleManager()
 {
-    // Belt-and-braces: Qt parenting already stops/deletes the timer, but
-    // calling stop() here guarantees no in-flight tick fires against a
-    // half-destroyed object during child destruction of other siblings.
     if (m_statsTimer) m_statsTimer->stop();
+}
+
+logos::lcn::LcnCoreRuntime* CoreModuleManager::lcnRuntime() const
+{
+    return dynamic_cast<logos::lcn::LcnCoreRuntime*>(m_core);
 }
 
 QStringList CoreModuleManager::knownModules() const
@@ -102,16 +183,14 @@ void CoreModuleManager::loadModuleInBackground(const QString& name, std::functio
 {
     if (m_installedModulesRoot.isEmpty()) {
         const bool loaded = loadModule(name);
-        if (done)
-            done(loaded);
+        if (done) done(loaded);
         return;
     }
     logos::integrity::preflightInBackground(
         m_core->modulesInfoJson(), name, m_installedModulesRoot, this,
         [this, name, done](const logos::integrity::Preflight& check) {
             const bool loaded = loadPreflighted(name, check);
-            if (done)
-                done(loaded);
+            if (done) done(loaded);
         });
 }
 
@@ -129,10 +208,6 @@ bool CoreModuleManager::loadPreflighted(const QString& name,
         qWarning().noquote() << "Refusing to load" << name << "-" << check.refusal;
         return false;
     }
-    // Widened deliberately, and stated here rather than left to the interface
-    // default: Basecamp wants the optional collaborators an operator installed,
-    // and none of them can fail this call. Narrowed again when one of them
-    // failed its integrity check: the module still loads, without them.
     if (!check.withoutOptional.isEmpty()) {
         qWarning().noquote() << "Loading" << name << "without its optional dependencies -"
                              << check.withoutOptional;
@@ -167,6 +242,18 @@ bool CoreModuleManager::unloadModuleWithDependents(const QString& name)
     return m_core->unloadModule(name, /*withDependents=*/true);
 }
 
+bool CoreModuleManager::recoverModule(const QString& name, QString* errorOut)
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        if (errorOut) *errorOut = QStringLiteral("Recovery requires a live logosd runtime");
+        return false;
+    }
+    const bool ok = lcn->recoverModule(name, errorOut);
+    if (ok) emit coreModulesChanged();
+    return ok;
+}
+
 QVariantMap CoreModuleManager::moduleStats(const QString& name) const
 {
     return m_moduleStats.value(name);
@@ -174,10 +261,7 @@ QVariantMap CoreModuleManager::moduleStats(const QString& name) const
 
 void CoreModuleManager::refresh()
 {
-    // Re-scan all module directories via the lib, then let the Modules tab
-    // re-read the composed list through Q_PROPERTY.
     m_core->refreshModules();
-    // Basecamp's own apps run only from its bundle (utils/BuiltInApps.h).
     for (const auto& copy : logos::builtin::setAsideFromCore(*m_core, m_installedModulesRoot,
                                                              LogosBasecampPaths::setAsideDirectory()))
         emit builtInCopySetAside(copy.name, copy.from, copy.to, copy.loaded);
@@ -186,44 +270,22 @@ void CoreModuleManager::refresh()
 
 QString CoreModuleManager::getMethods(const QString& moduleName)
 {
-    if (!m_logosAPI) {
-        return "[]";
-    }
-
-    LogosAPIClient* client = m_logosAPI->getClient(moduleName);
-    if (!client || !client->isConnected()) {
-        return "[]";
-    }
-
-    QVariant result = client->invokeRemoteMethod(moduleName, "getPluginMethods");
-    if (result.canConvert<QJsonArray>()) {
-        QJsonArray methods = result.toJsonArray();
-        QJsonDocument doc(methods);
-        return doc.toJson(QJsonDocument::Compact);
-    }
-
-    return "[]";
+    auto* lcn = lcnRuntime();
+    if (!lcn) return QStringLiteral("[]");
+    QString err;
+    const QVariantMap desc = lcn->describeProvider(moduleName, &err);
+    if (desc.isEmpty()) return QStringLiteral("[]");
+    return QString::fromUtf8(QJsonDocument(extractMethodsJson(desc)).toJson(QJsonDocument::Compact));
 }
 
 QString CoreModuleManager::getEvents(const QString& moduleName)
 {
-    if (!m_logosAPI) {
-        return "[]";
-    }
-
-    LogosAPIClient* client = m_logosAPI->getClient(moduleName);
-    if (!client || !client->isConnected()) {
-        return "[]";
-    }
-
-    QVariant result = client->invokeRemoteMethod(moduleName, "getPluginEvents");
-    if (result.canConvert<QJsonArray>()) {
-        QJsonArray events = result.toJsonArray();
-        QJsonDocument doc(events);
-        return doc.toJson(QJsonDocument::Compact);
-    }
-
-    return "[]";
+    auto* lcn = lcnRuntime();
+    if (!lcn) return QStringLiteral("[]");
+    QString err;
+    const QVariantMap desc = lcn->describeProvider(moduleName, &err);
+    if (desc.isEmpty()) return QStringLiteral("[]");
+    return QString::fromUtf8(QJsonDocument(extractEventsJson(desc)).toJson(QJsonDocument::Compact));
 }
 
 QString CoreModuleManager::callMethod(const QString& moduleName,
@@ -232,51 +294,164 @@ QString CoreModuleManager::callMethod(const QString& moduleName,
                                       const QString& argsJson)
 {
     auto errorJson = [](const QString& message) {
-        return QString::fromUtf8(QJsonDocument(QJsonObject{{"error", message}})
+        return QString::fromUtf8(QJsonDocument(QJsonObject{{QStringLiteral("error"), message}})
                                      .toJson(QJsonDocument::Compact));
     };
 
-    if (!m_logosAPI) {
-        return errorJson(QStringLiteral("LogosAPI not available"));
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        return errorJson(QStringLiteral("Module inspector requires a live logosd connection"));
     }
 
-    LogosAPIClient* client = m_logosAPI->getClient(moduleName);
-    if (!client || !client->isConnected()) {
-        return errorJson(QStringLiteral("Module not connected"));
-    }
+    const QJsonArray paramsDef = QJsonDocument::fromJson(parametersJson.toUtf8()).array();
+    constexpr int kInspectorTimeoutMs = 30000;
+    return inspectorCall(moduleName, parametersJson, argsJson, kInspectorTimeoutMs,
+                         [&](const QVariantList& values) {
+        QVariantMap paramsMap;
+        for (int i = 0; i < values.size(); ++i) {
+            QString paramName;
+            if (i < paramsDef.size())
+                paramName = paramsDef.at(i).toObject().value(QStringLiteral("name")).toString();
+            if (paramName.isEmpty())
+                paramName = QStringLiteral("arg%1").arg(i);
+            paramsMap.insert(paramName, values.at(i));
+        }
 
-    const Timeout timeout;
-    return inspectorCall(moduleName, parametersJson, argsJson, timeout.ms,
-                         [&](const QVariantList& args) {
-        logos::CallError err;
-        const QVariant result = client->invokeRemoteMethod(moduleName, methodName, args,
-                                                           timeout, &err);
-        return InspectorReply{variantToJsonValue(result), err.code, err.message};
+        QString err;
+        const QVariantMap reply = lcn->invokeInspectorMethod(moduleName, methodName, paramsMap, &err);
+        if (!err.isEmpty()) {
+            return InspectorReply{QJsonValue(), "invoke_failed", err.toStdString()};
+        }
+        return InspectorReply{variantToJsonValue(reply), {}, {}};
     });
+}
+
+QVariantMap CoreModuleManager::modulePermissions(const QString& instance, QString* errorOut) const
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        return QVariantMap{
+            {QStringLiteral("instance"), instance},
+            {QStringLiteral("revision"), 0},
+            {QStringLiteral("permissions"), QVariantList{}},
+            {QStringLiteral("mock"), true},
+        };
+    }
+    return lcn->getPermissionSettings(instance, errorOut);
+}
+
+bool CoreModuleManager::updateModulePermissions(const QString& instance,
+                                                quint64 expectedRevision,
+                                                const QVariantList& permissions,
+                                                QString* errorOut)
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        if (errorOut) *errorOut = QStringLiteral("Cannot update permissions in mock mode");
+        return false;
+    }
+
+    std::vector<logos::lcn::PermissionSpec> specs;
+    specs.reserve(permissions.size());
+    for (const QVariant& v : permissions) {
+        const QVariantMap m = v.toMap();
+        if (!m.value(QStringLiteral("enabled"), true).toBool())
+            continue;
+        const QString permName = m.value(QStringLiteral("permission")).toString();
+        if (permName.isEmpty()) continue;
+        logos::lcn::PermissionSpec spec;
+        spec.permission = logos::lcn::GrantBuilder::canonicalPermissionName(permName.toStdString());
+        const QByteArray rawConstraints = m.value(QStringLiteral("constraints")).toByteArray();
+        if (!rawConstraints.isEmpty()) {
+            spec.constraints.assign(
+                reinterpret_cast<const std::uint8_t*>(rawConstraints.constData()),
+                reinterpret_cast<const std::uint8_t*>(rawConstraints.constData()) + rawConstraints.size());
+        } else {
+            // Default empty deterministic CBOR map (0xa0).
+            spec.constraints = {0xa0};
+        }
+        specs.push_back(std::move(spec));
+    }
+
+    const bool ok = lcn->updatePermissionSettings(instance, expectedRevision, specs, errorOut);
+    if (ok) emit permissionsChanged();
+    return ok;
+}
+
+QVariantList CoreModuleManager::moduleGrants(const QString& targetInstance, QString* errorOut) const
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) return {};
+    return lcn->listGrants(targetInstance, errorOut);
+}
+
+bool CoreModuleManager::revokeModuleGrant(const QString& grantId,
+                                          const QString& reason,
+                                          QString* errorOut)
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        if (errorOut) *errorOut = QStringLiteral("Cannot revoke grants in mock mode");
+        return false;
+    }
+    const bool ok = lcn->revokeGrant(grantId, reason, errorOut);
+    if (ok) emit permissionsChanged();
+    return ok;
+}
+
+QVariantMap CoreModuleManager::nodeStatus() const
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        return QVariantMap{
+            {QStringLiteral("mode"), QStringLiteral("mock")},
+            {QStringLiteral("connected"), true},
+            {QStringLiteral("remoteReadOnly"), false},
+            {QStringLiteral("mock"), true},
+        };
+    }
+    return lcn->nodeStatus();
+}
+
+QString CoreModuleManager::nodeMode() const
+{
+    auto* lcn = lcnRuntime();
+    return lcn ? lcn->nodeModeName() : QStringLiteral("mock");
+}
+
+bool CoreModuleManager::isRemoteReadOnly() const
+{
+    auto* lcn = lcnRuntime();
+    return lcn ? lcn->isRemoteReadOnly() : false;
+}
+
+bool CoreModuleManager::switchNodeMode(const logos::lcn::NodeConnectionConfig& config,
+                                       QString* errorOut)
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        if (errorOut) *errorOut = QStringLiteral("Cannot switch node mode in mock mode");
+        return false;
+    }
+    const bool ok = lcn->switchNodeMode(config, errorOut);
+    emit nodeStatusChanged();
+    if (ok) {
+        emit coreModulesChanged();
+        emit permissionsChanged();
+    }
+    return ok;
 }
 
 void CoreModuleManager::updateModuleStats()
 {
-    // ONE call for the whole set. Do not rewrite this as moduleStats(name)
-    // per module: each of those repeats the same full C call and full parse
-    // (logos_qt_host_core.h says so), and MainUIBackend walks every known
-    // module on every one of these 2-second ticks.
     const QVariantList allStats = m_core->allStats();
 
     for (const QVariant& entry : allStats) {
         const QVariantMap moduleObj = entry.toMap();
         const QString name = moduleObj.value(QStringLiteral("name")).toString();
-        if (name.isEmpty()) {
-            continue;
-        }
+        if (name.isEmpty()) continue;
 
         QVariantMap stats;
-        // Tolerate multiple field names across runtime versions. Older
-        // lib builds emit `cpu` / `memory` / `memory_MB`; newer ones
-        // emit `cpu_percent` / `memory_mb` — which the facade models as
-        // `cpuPercent` / `memoryMb` while still passing every raw key
-        // through, so the old spellings remain readable here. Take the
-        // first non-zero hit.
         double cpu = moduleObj.value(QStringLiteral("cpuPercent")).toDouble();
         if (cpu == 0) cpu = moduleObj.value(QStringLiteral("cpu")).toDouble();
 
@@ -284,19 +459,14 @@ void CoreModuleManager::updateModuleStats()
         if (memory == 0) memory = moduleObj.value(QStringLiteral("memory")).toDouble();
         if (memory == 0) memory = moduleObj.value(QStringLiteral("memory_MB")).toDouble();
 
-        // "cpu"/"memory" as 1-decimal STRINGS is the QML-facing contract, and
-        // it stops here: MainUIBackend::buildCoreModulesSnapshot copies these
-        // two keys straight through, ModuleInstanceModel exposes them as the
-        // cpu/memory roles, and both fall back to the literal "0.0". The
-        // facade's cpuPercent/memoryMb renaming must not leak past this line.
         stats[QStringLiteral("cpu")] = QString::number(cpu, 'f', 1);
         stats[QStringLiteral("memory")] = QString::number(memory, 'f', 1);
+        if (moduleObj.contains(QStringLiteral("pid")))
+            stats[QStringLiteral("pid")] = moduleObj.value(QStringLiteral("pid"));
+        if (moduleObj.contains(QStringLiteral("placement")))
+            stats[QStringLiteral("placement")] = moduleObj.value(QStringLiteral("placement"));
         m_moduleStats[name] = stats;
     }
 
-    // Emitted unconditionally, where the hand-rolled version returned early on
-    // a null or unparseable blob. Those two paths were unreachable — the
-    // producer always returns a valid JSON array (process_stats.cpp:133,165) —
-    // and an empty array already reached this emit before.
     emit coreModulesChanged();
 }

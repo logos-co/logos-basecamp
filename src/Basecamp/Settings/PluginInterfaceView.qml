@@ -33,9 +33,12 @@ Item {
         }
     }
 
-    // An example for a parameter that isn't plain text.
+    // An example for a parameter that isn't plain text (CBOR/CDDL & Qt types).
     function typeHint(type) {
         if (type === "bool") return "true or false"
+        if (type === "quint64" || type === "uint64") return "unsigned integer"
+        if (type === "qint64" || type === "int64") return "signed integer"
+        if (type === "QByteArray" || type === "bstr") return "UTF-8 or hex bytes"
         if (type === "QStringList") return "[\"a\", \"b\"]"
         if (type === "QVariantList" || type === "QJsonArray" || type.startsWith("QList<")) return "[1, 2]"
         if (type === "QVariantMap" || type === "QJsonObject" || type.startsWith("QMap<")) return "{\"key\": 1}"
