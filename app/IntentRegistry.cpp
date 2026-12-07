@@ -3,8 +3,12 @@
 #include "LogosIntent.h"
 #include "utils/ManifestFile.h"
 
+#include <QCborArray>
+#include <QCborMap>
+#include <QCborValue>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -20,8 +24,66 @@ bool isReservedNamespace(const QString& name)
         || name.startsWith(QStringLiteral("basecamp."));
 }
 
-// Read <installDir>/metadata.json. Returns an empty map on any failure — a
-// malformed file is a diagnostic, never a crash and never a partial record.
+// Read <installDir>/ui/basecamp-app.cbor (`lcn.basecamp_app_meta.v1`) and map it
+// into the same intent-record shape as metadata.json so LGX v1 apps participate
+// in the intent broker cleanly without requiring legacy metadata.json.
+QVariantMap readBasecampAppCbor(const QString& installDir, QString* errorOut)
+{
+    const QString cborPath = QDir(installDir).filePath(QStringLiteral("ui/basecamp-app.cbor"));
+    QFile f(cborPath);
+    if (!f.exists())
+        return {};
+    if (!f.open(QIODevice::ReadOnly)) {
+        *errorOut = QStringLiteral("cannot read %1: %2").arg(cborPath, f.errorString());
+        return {};
+    }
+    QCborParserError parseErr{};
+    const QCborValue root = QCborValue::fromCbor(f.readAll(), &parseErr);
+    if (parseErr.error != QCborError::NoError || !root.isMap()) {
+        *errorOut = QStringLiteral("malformed CBOR in %1: %2").arg(cborPath, parseErr.errorString());
+        return {};
+    }
+    const QCborMap map = root.toMap();
+    const QString schema = map.value(QStringLiteral("schema")).toString();
+    if (!schema.isEmpty() && schema != QLatin1String("lcn.basecamp_app_meta.v1")) {
+        *errorOut = QStringLiteral("unsupported basecamp-app.cbor schema '%1'").arg(schema);
+        return {};
+    }
+
+    QVariantList provides;
+    const QCborValue actions = map.value(QStringLiteral("intent_actions"));
+    if (actions.isArray()) {
+        for (const QCborValue& item : actions.toArray()) {
+            const QString name = item.toString();
+            if (!name.isEmpty())
+                provides.append(QVariantMap{{QStringLiteral("intent"), name}});
+        }
+    }
+
+    // Verified LGX v1 UI apps may request host-mediated interactive consent dialogs
+    // (native C++ passphrase entry and Powerbox file picker — both require explicit
+    // user confirmation on every invocation).
+    QVariantList uses;
+    uses.append(QVariantMap{{QStringLiteral("intent"), QStringLiteral("basecamp.sensitive.prompt")}});
+    uses.append(QVariantMap{{QStringLiteral("intent"), QStringLiteral("basecamp.files.pick")}});
+    const QCborValue extraUses = map.value(QStringLiteral("intent_uses"));
+    if (extraUses.isArray()) {
+        for (const QCborValue& item : extraUses.toArray()) {
+            const QString name = item.toString();
+            if (!name.isEmpty())
+                uses.append(QVariantMap{{QStringLiteral("intent"), name}});
+        }
+    }
+
+    return QVariantMap{
+        {QStringLiteral("provides"), provides},
+        {QStringLiteral("uses"), uses},
+    };
+}
+
+// Read <installDir>/metadata.json, falling back to LGX v1 <installDir>/ui/basecamp-app.cbor.
+// Returns an empty map on any failure — a malformed file is a diagnostic, never a crash
+// and never a partial record.
 QVariantMap readMetadataFile(const QString& installDir, QString* errorOut)
 {
     const QString path = QDir(installDir).filePath(QStringLiteral("metadata.json"));
@@ -29,7 +91,11 @@ QVariantMap readMetadataFile(const QString& installDir, QString* errorOut)
     QByteArray bytes;
     const logos::manifest::Read read = logos::manifest::read(installDir, &bytes);
     if (read == logos::manifest::Read::Missing) {
-        *errorOut = QStringLiteral("no metadata.json at %1").arg(path);
+        QString cborErr;
+        const QVariantMap fromCbor = readBasecampAppCbor(installDir, &cborErr);
+        if (!fromCbor.isEmpty())
+            return fromCbor;
+        *errorOut = cborErr.isEmpty() ? QStringLiteral("no metadata.json at %1").arg(path) : cborErr;
         return {};
     }
     if (read != logos::manifest::Read::Ok) {

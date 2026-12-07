@@ -31,6 +31,9 @@ class ConfirmationQueue;
 class ShellIntentEndpoint;
 class ShellIntentChooser;
 class ShellIntentInstaller;
+namespace logos::view {
+class LocalFileStreamProvider;
+}
 
 
 
@@ -603,6 +606,7 @@ private:
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;
     std::unique_ptr<ShellIntentInstaller> m_intentInstaller;
+    std::unique_ptr<logos::view::LocalFileStreamProvider> m_fileStreamProvider;
 
     // providerName -> dispatchId, for installs started to satisfy an intent.
     // Keyed by package because that is what the install-completion signals

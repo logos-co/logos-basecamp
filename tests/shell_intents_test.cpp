@@ -108,6 +108,9 @@ void TestShellIntents::testWebReachableIntentsAreASafeSubset()
         QVERIFY2(!ShellIntents::kPackageConfirmIntents.contains(intent),
                  qPrintable(QStringLiteral("%1 is a confirm intent and must not "
                                            "be web-reachable").arg(intent)));
+        QVERIFY2(!ShellIntents::kHostConsentIntents.contains(intent),
+                 qPrintable(QStringLiteral("%1 is a host-consent intent and must not "
+                                           "be web-reachable").arg(intent)));
         QVERIFY2(!logos::defaultapps::restrictedIntents().contains(intent),
                  qPrintable(QStringLiteral("%1 is restricted and must not be "
                                            "web-reachable").arg(intent)));
@@ -133,6 +136,7 @@ void TestShellIntents::testEveryShellIntentIsAValidReservedName()
     // only a diagnostic, so a typo would silently unregister a capability.
     QStringList all = ShellIntents::kNavigationIntents;
     all += ShellIntents::kPackageConfirmIntents;
+    all += ShellIntents::kHostConsentIntents;
     all += ShellIntents::kWebReachableIntents;
 
     for (const QString& intent : all) {
@@ -249,7 +253,8 @@ void TestShellIntents::testModuleDeclarationMatchesTheRegistration()
     QCOMPARE(shell.value(QStringLiteral("name")).toString(), QStringLiteral("main_ui"));
     QCOMPARE(shell.value(QStringLiteral("reservedPrefix")).toString(), QStringLiteral("basecamp."));
     QCOMPARE(strings(shell.value(QStringLiteral("provides"))),
-             ShellIntents::kNavigationIntents + ShellIntents::kPackageConfirmIntents);
+             ShellIntents::kNavigationIntents + ShellIntents::kPackageConfirmIntents
+                 + ShellIntents::kHostConsentIntents);
     QCOMPARE(strings(shell.value(QStringLiteral("handoff"))), ShellIntents::kNavigationIntents);
     QCOMPARE(strings(shell.value(QStringLiteral("uses"))), ShellIntents::kShellUses);
     const QJsonObject link = shell.value(QStringLiteral("link")).toObject();

@@ -18,6 +18,7 @@ void registerWith(IntentRegistry* registry,
 
     QStringList provides = kNavigationIntents;
     provides += kPackageConfirmIntents;
+    provides += kHostConsentIntents;
 
     registry->registerShellProvider(shellModuleName, provides,
                                     kNavigationIntents, displayName, iconSource);
@@ -46,7 +47,7 @@ QJsonObject moduleDeclaration(const QString& shellModuleName,
         {QStringLiteral("name"), shellModuleName},
         {QStringLiteral("reservedPrefix"), QStringLiteral("basecamp.")},
         {QStringLiteral("uses"), QJsonArray::fromStringList(kShellUses)},
-        {QStringLiteral("provides"), QJsonArray::fromStringList(kNavigationIntents + kPackageConfirmIntents)},
+        {QStringLiteral("provides"), QJsonArray::fromStringList(kNavigationIntents + kPackageConfirmIntents + kHostConsentIntents)},
         {QStringLiteral("handoff"), QJsonArray::fromStringList(kNavigationIntents)},
         {QStringLiteral("displayName"), displayName},
         {QStringLiteral("iconSource"), iconSource},

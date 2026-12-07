@@ -3,8 +3,12 @@
 #include "lcn/SensitivePrompt.h"
 #include "views/IViewSurfaceHost.h"
 
+#include <LogosFileStream.h>
+
 #include <QApplication>
 #include <QDebug>
+#include <QFileDialog>
+#include <QUuid>
 
 #include "IntentBridgeAdapter.h"
 #include "IntentBroker.h"
@@ -110,6 +114,8 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
     m_intentRegistry = new IntentRegistry(this);
     m_intentBroker   = new IntentBroker(m_intentRegistry, /*presenter=*/nullptr, this);
     m_intentAdapter  = new IntentBridgeAdapter(m_intentBroker, this);
+    m_fileStreamProvider = std::make_unique<logos::view::LocalFileStreamProvider>();
+    m_intentAdapter->setFileStreamProvider(m_fileStreamProvider.get());
     m_chooserQueue   = new IntentChooserQueue(this);
     m_confirmations  = new ConfirmationQueue(this);
     connect(m_chooserQueue, &IntentChooserQueue::show, this,
@@ -701,8 +707,51 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
         logos::lcn::SensitivePrompt::promptAndSubmit(
             QApplication::activeWindow(), session, req,
             [self, dispatchId](bool ok, const QString& err) {
-                if (self) self->respondToShellIntent(dispatchId, ok, QVariantMap{{QStringLiteral("submitted"), ok}}, err);
+                if (self) {
+                    self->respondToShellIntent(
+                        dispatchId,
+                        ok,
+                        QVariantMap{
+                            {QStringLiteral("submitted"), ok},
+                            {QStringLiteral("unlocked"), ok},
+                        },
+                        err);
+                }
             });
+        return 1;
+    }
+
+    // Powerbox native file picker (`basecamp.files.pick` / `pickFile`): never leaks
+    // local host paths into QML — returns an opaque token backed by LocalFileStreamProvider.
+    if (intent == QLatin1String("basecamp.files.pick")
+        || intent == QLatin1String("pickFile")) {
+        const QString title = params.value(QStringLiteral("title"), QStringLiteral("Select File")).toString();
+        const QString filter = params.value(QStringLiteral("filter"), QString()).toString();
+        QPointer<MainUIBackend> self(this);
+        QTimer::singleShot(0, this, [self, dispatchId, title, filter]() {
+            if (!self) return;
+            const QString chosen = QFileDialog::getOpenFileName(
+                QApplication::activeWindow(), title, QString(), filter);
+            if (chosen.isEmpty()) {
+                self->respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("cancelled"));
+                return;
+            }
+            const QFileInfo fi(chosen);
+            const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            if (self->m_fileStreamProvider) {
+                self->m_fileStreamProvider->registerToken(token, chosen);
+            }
+            self->respondToShellIntent(
+                dispatchId,
+                true,
+                QVariantMap{
+                    {QStringLiteral("fileToken"), token},
+                    {QStringLiteral("token"), token},
+                    {QStringLiteral("filename"), fi.fileName()},
+                    {QStringLiteral("totalBytes"), fi.size()},
+                },
+                QString());
+        });
         return 1;
     }
 

@@ -53,13 +53,39 @@ bool SensitivePrompt::submitSecretAndWipe(const std::shared_ptr<logos::qt::IAppR
     payload.wipe_tree();
     wipeByteArray(secretUtf8);
 
-    const std::string methodStr = req.targetMethod.toStdString();
+    // Strip any `<contract>.` qualifier so `IAppRouteSession::submitCall` receives
+    // the bare method name matching the backend contract (`DynamicReplica` convention).
+    QString bareMethod = req.targetMethod.trimmed();
+    const qsizetype dot = bareMethod.lastIndexOf(QLatin1Char('.'));
+    if (dot >= 0 && dot + 1 < bareMethod.size()) {
+        bareMethod = bareMethod.mid(dot + 1);
+    }
+
+    const std::string methodStr = bareMethod.toStdString();
     session->submitCall(
         methodStr,
         cborBytes,
         [done = std::move(done)](logos::qt::CallResult res) {
-            const bool ok = (res.code == 0);
-            const QString err = ok ? QString() : QString::fromStdString(res.message);
+            bool ok = (res.code == 0);
+            QString err = ok ? QString() : QString::fromStdString(res.message);
+            if (ok && !res.payload_cbor.empty()) {
+                auto dec = logos::sdk::cbor::decode(res.payload_cbor);
+                if (dec && dec->is(logos::sdk::cbor::Kind::Map)) {
+                    if (const auto* fail = dec->find("failure"); fail && fail->is(logos::sdk::cbor::Kind::Map)) {
+                        ok = false;
+                        QString code;
+                        QString detail;
+                        if (const auto* c = fail->find("code"); c && c->is(logos::sdk::cbor::Kind::Text)) {
+                            code = QString::fromUtf8(c->text_view().data(), static_cast<int>(c->text_view().size()));
+                        }
+                        if (const auto* d = fail->find("detail"); d && d->is(logos::sdk::cbor::Kind::Text)) {
+                            detail = QString::fromUtf8(d->text_view().data(), static_cast<int>(d->text_view().size()));
+                        }
+                        err = !detail.isEmpty() ? detail : (!code.isEmpty() ? code : QStringLiteral("operation failed"));
+                    }
+                    dec->wipe_tree();
+                }
+            }
             if (!res.payload_cbor.empty()) {
                 logos::sdk::wipe(res.payload_cbor);
             }

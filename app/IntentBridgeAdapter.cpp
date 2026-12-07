@@ -42,13 +42,24 @@ IntentBridgeAdapter::~IntentBridgeAdapter()
     // bridges are still alive, make sure none of them calls back into a freed
     // router.
     for (auto it = m_endpoints.begin(); it != m_endpoints.end(); ++it) {
-        if (it.key())
+        if (it.key()) {
             it.key()->setIntentRouter(nullptr);
+            it.key()->setFileStreamProvider(nullptr);
+        }
         if (m_broker)
             m_broker->unregisterEndpoint(it.value());
         delete it.value();
     }
     m_endpoints.clear();
+}
+
+void IntentBridgeAdapter::setFileStreamProvider(logos::view::IFileStreamProvider* provider)
+{
+    m_fileStreamProvider = provider;
+    for (auto it = m_endpoints.begin(); it != m_endpoints.end(); ++it) {
+        if (it.key())
+            it.key()->setFileStreamProvider(provider);
+    }
 }
 
 void IntentBridgeAdapter::attach(const QString& appName, LogosQmlBridge* bridge)
@@ -69,6 +80,8 @@ void IntentBridgeAdapter::attach(const QString& appName, LogosQmlBridge* bridge)
         m_broker->registerEndpoint(appName, endpoint);
 
     bridge->setIntentRouter(this);
+    if (m_fileStreamProvider)
+        bridge->setFileStreamProvider(m_fileStreamProvider);
 }
 
 void IntentBridgeAdapter::detach(LogosQmlBridge* bridge)
@@ -77,8 +90,10 @@ void IntentBridgeAdapter::detach(LogosQmlBridge* bridge)
     if (it == m_endpoints.end())
         return;
 
-    if (bridge)
+    if (bridge) {
         bridge->setIntentRouter(nullptr);
+        bridge->setFileStreamProvider(nullptr);
+    }
     if (m_broker)
         m_broker->unregisterEndpoint(it.value());
 
@@ -106,7 +121,13 @@ void IntentBridgeAdapter::routeIntent(LogosQmlBridge* from, const QString& reque
                                           logos::intent::errUnavailable()));
         return;
     }
-    m_broker->submit(endpoint, requestId, intent, params);
+    QString canonicalIntent = intent;
+    if (canonicalIntent == QLatin1String("promptSensitive")) {
+        canonicalIntent = QStringLiteral("basecamp.sensitive.prompt");
+    } else if (canonicalIntent == QLatin1String("pickFile")) {
+        canonicalIntent = QStringLiteral("basecamp.files.pick");
+    }
+    m_broker->submit(endpoint, requestId, canonicalIntent, params);
 }
 
 void IntentBridgeAdapter::routeIntentResponse(LogosQmlBridge* from,

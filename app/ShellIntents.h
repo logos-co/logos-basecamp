@@ -14,6 +14,14 @@ inline const QStringList kPackageConfirmIntents = {
     QStringLiteral("basecamp.packages.confirm_upgrade"),
 };
 
+// Host-mediated interactive consent capabilities (native OS/C++ dialogs — NEVER
+// web-reachable): passphrase entry for `_sensitive` backend calls ([BC-C10])
+// and Powerbox file picking for chunked streaming upload.
+inline const QStringList kHostConsentIntents = {
+    QStringLiteral("basecamp.sensitive.prompt"),
+    QStringLiteral("basecamp.files.pick"),
+};
+
 // PURE NAVIGATION, and hand-offs to a one. `ok` means "you are there", not "we
 // are done", so the broker must not bounce the user back out of a destination
 // it was asked to take them to.
