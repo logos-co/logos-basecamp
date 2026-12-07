@@ -345,6 +345,9 @@ public slots:
     Q_INVOKABLE QVariantMap connectRemoteFacades(const QString& endpoint,
                                                  const QString& nodeName,
                                                  const QString& runtimeId);
+    Q_INVOKABLE QVariantMap checkRemoteOperationPolicy(const QString& methodName,
+                                                       bool isSensitive,
+                                                       const QString& remotePolicy = QString()) const;
     Q_INVOKABLE void refreshNodeStatus();
 
     // UI Modules refresh — forwarded to UIPluginManager which in turn asks

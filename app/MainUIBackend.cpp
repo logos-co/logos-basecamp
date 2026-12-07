@@ -672,6 +672,16 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     // C++-owned sensitive passphrase entry ([BC-C10]): never pass secrets through QML!
     if (intent == QLatin1String("basecamp.sensitive.prompt")
         || intent == QLatin1String("promptSensitive")) {
+        // [G327]: Mode T2-Remote unconditionally refuses `_sensitive` operations fail-closed.
+        if (isRemoteReadOnly()) {
+            const QString targetMethod = params.value(QStringLiteral("targetMethod")).toString();
+            const QString errMsg = QStringLiteral(
+                "Sensitive operation '%1' refused in Mode T2-Remote [G327]").arg(targetMethod);
+            QTimer::singleShot(0, this, [this, dispatchId, errMsg]() {
+                respondToShellIntent(dispatchId, false, QVariant(), errMsg);
+            });
+            return 1;
+        }
         auto* surface = m_uiPluginManager ? m_uiPluginManager->surfaceFor(requesterName) : nullptr;
         auto session = surface ? surface->routeSession() : nullptr;
         if (!session) {
@@ -1426,6 +1436,20 @@ QVariantMap MainUIBackend::connectRemoteFacades(const QString& endpoint,
     QString err;
     const bool ok = m_coreModuleManager->switchNodeMode(cfg, &err);
     return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
+}
+
+QVariantMap MainUIBackend::checkRemoteOperationPolicy(const QString& methodName,
+                                                      bool isSensitive,
+                                                      const QString& remotePolicy) const
+{
+    if (!m_coreModuleManager) {
+        return QVariantMap{
+            {QStringLiteral("allowed"), true},
+            {QStringLiteral("remoteReadOnly"), false},
+            {QStringLiteral("reason"), QString()},
+        };
+    }
+    return m_coreModuleManager->checkRemoteOperationPolicy(methodName, isSensitive, remotePolicy);
 }
 
 void MainUIBackend::refreshNodeStatus()

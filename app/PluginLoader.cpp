@@ -12,6 +12,9 @@
 #include "utils/InstalledIntegrity.h"
 #include "views/IViewSurfaceHost.h"
 #include "views/InProcessQmlSurface.h"
+#ifdef Q_OS_LINUX
+#include "views/WaylandProcessQmlSurface.h"
+#endif
 
 #include <logos/qt/contract_desc.hpp>
 
@@ -283,56 +286,72 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.iconPath = request.iconPath;
     spec.hotReloadDir = request.hotReloadDir;
     spec.backendModule = request.backendModule;
+    spec.schemaPath = findLcnbdSchema(request);
+    spec.expectedContractRootHex = request.expectedContractRootHex;
     spec.prefetchModels = request.prefetchModels;
     spec.readyTimeoutMs = kBackendReadyTimeoutMs;
+
+    bool useProcessIsolation = false;
+#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
+    const QString isolationMode = qEnvironmentVariable("BASECAMP_VIEW_ISOLATION").trimmed().toLower();
+    if ((isolationMode == QLatin1String("process") || isolationMode == QLatin1String("wayland") ||
+         isolationMode == QLatin1String("1")) &&
+        request.hotReloadDir.isEmpty() &&
+        logos::views::WaylandProcessQmlSurface::isAvailable()) {
+        useProcessIsolation = true;
+    }
+#endif
 
     // Open 1:1 `DaemonAppRouteSession` over `basecamp.sock` if and only if the app
     // declares `<app>_backend`. Passive `modules: []` asset packs receive ZERO routes ([BC-C2]).
     if (!request.backendModule.isEmpty()) {
         auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
         if (lcn && lcn->bridgeClient()) {
-            std::vector<std::uint8_t> schemaBytes;
-            const QString schemaFile = findLcnbdSchema(request);
-            if (!schemaFile.isEmpty()) {
-                QFile f(schemaFile);
-                if (f.open(QIODevice::ReadOnly)) {
-                    const QByteArray raw = f.readAll();
-                    schemaBytes.assign(
-                        reinterpret_cast<const std::uint8_t*>(raw.constData()),
-                        reinterpret_cast<const std::uint8_t*>(raw.constData()) + raw.size());
-                    auto parsed = logos::qt::ContractDescription::parse_lcnbd(schemaBytes);
-                    if (parsed) {
-                        spec.contractDesc = std::move(*parsed);
-                    } else {
-                        qWarning().noquote() << "PluginLoader: failed to parse" << schemaFile
-                                             << ":" << QString::fromStdString(parsed.error());
+            spec.bridgeSocketPath = lcn->bridgeSocketPath();
+            if (!useProcessIsolation) {
+                std::vector<std::uint8_t> schemaBytes;
+                const QString& schemaFile = spec.schemaPath;
+                if (!schemaFile.isEmpty()) {
+                    QFile f(schemaFile);
+                    if (f.open(QIODevice::ReadOnly)) {
+                        const QByteArray raw = f.readAll();
+                        schemaBytes.assign(
+                            reinterpret_cast<const std::uint8_t*>(raw.constData()),
+                            reinterpret_cast<const std::uint8_t*>(raw.constData()) + raw.size());
+                        auto parsed = logos::qt::ContractDescription::parse_lcnbd(schemaBytes);
+                        if (parsed) {
+                            spec.contractDesc = std::move(*parsed);
+                        } else {
+                            qWarning().noquote() << "PluginLoader: failed to parse" << schemaFile
+                                                 << ":" << QString::fromStdString(parsed.error());
+                        }
                     }
                 }
-            }
 
-            logos::lcn::OpenSessionSpec openSpec;
-            openSpec.app_id = request.name.toStdString();
-            openSpec.target_module = request.backendModule.toStdString();
-            if (!schemaBytes.empty())
-                openSpec.schema_cbor = schemaBytes;
-            if (!request.expectedContractRootHex.isEmpty()) {
-                const auto expectedRoot = hexToBytes(request.expectedContractRootHex);
-                if (expectedRoot.size() == 32)
-                    std::copy_n(expectedRoot.begin(), 32, openSpec.expected_contract_root.begin());
-            } else if (spec.contractDesc) {
-                openSpec.expected_contract_root = spec.contractDesc->primary_root;
-            }
+                logos::lcn::OpenSessionSpec openSpec;
+                openSpec.app_id = request.name.toStdString();
+                openSpec.target_module = request.backendModule.toStdString();
+                // Omit `schema_cbor` (which expects `logos.schema_response`, not `.lcnbd`) so
+                // `basecamp_bridge` fetches & validates the provider's schema against `expected_contract_root`.
+                if (!request.expectedContractRootHex.isEmpty()) {
+                    const auto expectedRoot = hexToBytes(request.expectedContractRootHex);
+                    if (expectedRoot.size() == 32)
+                        std::copy_n(expectedRoot.begin(), 32, openSpec.expected_contract_root.begin());
+                } else if (spec.contractDesc) {
+                    openSpec.expected_contract_root = spec.contractDesc->primary_root;
+                }
 
-            std::string bridgeErr;
-            auto session = lcn->bridgeClient()->openAppSession(openSpec, &bridgeErr);
-            if (!session) {
-                setLoading(request.name, false);
-                emit pluginLoadFailed(request.name,
-                    QStringLiteral("Failed to open daemon bridge session for %1: %2")
-                        .arg(request.backendModule, QString::fromStdString(bridgeErr)));
-                return;
+                std::string bridgeErr;
+                auto session = lcn->bridgeClient()->openAppSession(openSpec, &bridgeErr);
+                if (!session) {
+                    setLoading(request.name, false);
+                    emit pluginLoadFailed(request.name,
+                        QStringLiteral("Failed to open daemon bridge session for %1: %2")
+                            .arg(request.backendModule, QString::fromStdString(bridgeErr)));
+                    return;
+                }
+                spec.routeSession = std::move(session);
             }
-            spec.routeSession = std::move(session);
         }
     }
 
@@ -347,7 +366,15 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             intentsHost->watchView(appName, qw);
     };
 
-    auto* surface = new logos::views::InProcessQmlSurface(this);
+    logos::views::IViewSurfaceHost* surface = nullptr;
+#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
+    if (useProcessIsolation) {
+        surface = new logos::views::WaylandProcessQmlSurface(this);
+    }
+#endif
+    if (!surface) {
+        surface = new logos::views::InProcessQmlSurface(this);
+    }
     connect(surface, &logos::views::IViewSurfaceHost::surfaceReady, this,
             [this, surface, appName, backendMod](const QString& name, QWidget*) {
                 if (m_intentsHost && !backendMod.isEmpty())
@@ -356,8 +383,23 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                 emit surfaceLoaded(name, surface);
             });
     connect(surface, &logos::views::IViewSurfaceHost::surfaceFailed, this,
-            [this, surface](const QString& name, const QString& error) {
+            [this, surface, request, useProcessIsolation](const QString& name, const QString& error) {
                 surface->deleteLater();
+#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
+                if (useProcessIsolation &&
+                    (error.contains(QLatin1String("Wayland compositor")) ||
+                     error.contains(QLatin1String("basecamp-qml-host")))) {
+                    qWarning().noquote()
+                        << "PluginLoader: WaylandProcessQmlSurface unavailable for" << name
+                        << "(" << error << "); falling back to InProcessQmlSurface";
+                    qunsetenv("BASECAMP_VIEW_ISOLATION");
+                    mountSurface(request);
+                    return;
+                }
+#else
+                Q_UNUSED(request);
+                Q_UNUSED(useProcessIsolation);
+#endif
                 setLoading(name, false);
                 emit pluginLoadFailed(name, error);
             });

@@ -3,6 +3,7 @@
 #include "ShortSocketDir.h"
 
 #include <logos/installer/core/Blake3.hpp>
+#include <logos/installer/core/Trust.hpp>
 #include <logos/qt/cbor_variant.hpp>
 #include <logos/sdk/cbor.hpp>
 
@@ -208,15 +209,14 @@ QString LcnCoreRuntime::resolveCompanionLib(const QString& overridePath,
 }
 
 std::vector<std::uint8_t> LcnCoreRuntime::buildInitialTrustCbor(bool development) {
-    Value doc = Value::map({
-        Entry{Value::text("anchors"), Value::array({})},
-        Entry{Value::text("development"), Value::boolean(development)},
-        Entry{Value::text("format"), Value::text("logos-core-nim.trust.v2")},
-        Entry{Value::text("revision"), Value::uint(1)},
-        Entry{Value::text("signing_profile"),
-              Value::text("logos.package-signing.cose-sign1-slh-dsa-sha2-192s")},
-    });
-    return logos::sdk::cbor::encode(doc);
+    // Delegate to canonical `logos::trust::encodeTrustCbor` (`trustdoc.cddl`:
+    // `signing: { profile, anchors }`, `catalog: {}`, `provenance: {}`, [P2-C3]).
+    logos::trust::TrustDocument doc;
+    doc.format = std::string(logos::trust::kTrustFormatV2);
+    doc.revision = 1;
+    doc.development = development;
+    doc.signing_profile = std::string(logos::trust::kSigningProfileSlhDsa192s);
+    return logos::trust::encodeTrustCbor(doc);
 }
 
 std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
@@ -237,8 +237,11 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
     rtEntries.push_back(Entry{Value::text("module_host_env"),
                               Value::array({Value::text("SSL_CERT_FILE"), Value::text("SSL_CERT_DIR")})});
 
-    // 2. policy section: capability-authority with [O3] operator rule for update_permission_settings
-    // and CA issue/revoke rules for basecamp_bridge ([BC-C5]).
+    // 2. policy section: capability-authority with:
+    //    - [O3] operator rule for `logosctl` `update_permission_settings`
+    //    - [P2-C1] CA `inspect` rule for `basecamp_bridge` & `basecamp_inspector`
+    //    - [P2-C1] CA `revoke` rule for `basecamp_bridge` (`targets: "issued"`)
+    //    - Optional `provider-access` rules for configured `extraModules`
     std::vector<Value> rules;
     rules.push_back(Value::map({
         Entry{Value::text("kind"), Value::text("allow")},
@@ -251,13 +254,23 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                         Value::array({Value::text("update_permission_settings")})},
               })})},
     }));
-
-    Value policy = Value::map({
-        Entry{Value::text("kind"), Value::text("capability-authority")},
-        Entry{Value::text("recovery"), Value::boolean(true)},
-        Entry{Value::text("rules"), Value::array(std::move(rules))},
-        Entry{Value::text("source"), Value::text("logos-basecamp")},
-    });
+    rules.push_back(Value::map({
+        Entry{Value::text("grants"), Value::map({})},
+        Entry{Value::text("kind"), Value::text("inspect")},
+        Entry{Value::text("subject"),
+              Value::map({Entry{Value::text("instances"),
+                                Value::array(GrantBuilder::sortCanonicalSet({
+                                    Value::text("basecamp_bridge"),
+                                    Value::text("basecamp_inspector"),
+                                }))}})},
+    }));
+    rules.push_back(Value::map({
+        Entry{Value::text("kind"), Value::text("revoke")},
+        Entry{Value::text("subject"),
+              Value::map({Entry{Value::text("instances"),
+                                Value::array({Value::text("basecamp_bridge")})}})},
+        Entry{Value::text("targets"), Value::text("issued")},
+    }));
 
     // 3. permissions section: permission-profile.v2 ([AD-3])
     Value permissions = Value::map({
@@ -345,6 +358,78 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
             }));
         }
     }
+
+    for (const ExtraModuleSpec& em : cfg.extraModules) {
+        if (em.instance.isEmpty() || em.module.isEmpty() || em.artifactPath.isEmpty()) continue;
+        auto h = blake3File(em.artifactPath);
+        if (!h) continue;
+        std::vector<Entry> modEntries;
+        modEntries.push_back(Entry{
+            Value::text("implementation"),
+            Value::map({
+                Entry{Value::text("artifact"),
+                      makeArtifactMap(em.module, em.artifactPath, *h)},
+                Entry{Value::text("placement"),
+                      Value::text(em.placement.isEmpty() ? std::string("process")
+                                                         : em.placement.toStdString())},
+                Entry{Value::text("strategy"), Value::text("hosted_dynamic")},
+            }),
+        });
+        modEntries.push_back(Entry{Value::text("instance"), Value::text(em.instance.toStdString())});
+        modEntries.push_back(Entry{Value::text("module"), Value::text(em.module.toStdString())});
+        if (em.primaryContractRoot.has_value()) {
+            modEntries.push_back(Entry{Value::text("primary_contract"),
+                                       makeSchemaCommitment(*em.primaryContractRoot)});
+        }
+        const QString sa = em.stateAssignment.isEmpty() ? em.instance : em.stateAssignment;
+        modEntries.push_back(Entry{Value::text("state_assignment"), Value::text(sa.toStdString())});
+        modules.push_back(Value::map(std::move(modEntries)));
+        if (em.autoStart) {
+            startInstances.push_back(Value::text(em.instance.toStdString()));
+        }
+        if (em.allowBridgeAccess && em.primaryContractRoot.has_value()) {
+            // Grant basecamp_bridge & basecamp_inspector discover ([I148] without providers)
+            // + establish-route/renew-route/call/subscribe-event to this module instance.
+            std::vector<Value> bridgeScopes;
+            bridgeScopes.push_back(Value::map({
+                Entry{Value::text("actions"), Value::array({Value::text("discover")})},
+                Entry{Value::text("contract"), makeSchemaCommitment(*em.primaryContractRoot)},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+            }));
+            bridgeScopes.push_back(Value::map({
+                Entry{Value::text("actions"),
+                      Value::array(GrantBuilder::sortCanonicalSet({
+                          Value::text("call"),
+                          Value::text("establish-route"),
+                          Value::text("renew-route"),
+                          Value::text("subscribe-event"),
+                      }))},
+                Entry{Value::text("contract"), makeSchemaCommitment(*em.primaryContractRoot)},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+                Entry{Value::text("providers"),
+                      Value::map({Entry{Value::text("instances"),
+                                        Value::array({Value::text(em.instance.toStdString())})}})},
+            }));
+            rules.push_back(Value::map({
+                Entry{Value::text("kind"), Value::text("allow")},
+                Entry{Value::text("scopes"),
+                      Value::array(GrantBuilder::sortCanonicalSet(std::move(bridgeScopes)))},
+                Entry{Value::text("subject"),
+                      Value::map({Entry{Value::text("instances"),
+                                        Value::array(GrantBuilder::sortCanonicalSet({
+                                            Value::text("basecamp_bridge"),
+                                            Value::text("basecamp_inspector"),
+                                        }))}})},
+            }));
+        }
+    }
+
+    Value policy = Value::map({
+        Entry{Value::text("kind"), Value::text("capability-authority")},
+        Entry{Value::text("recovery"), Value::boolean(true)},
+        Entry{Value::text("rules"), Value::array(GrantBuilder::sortCanonicalSet(std::move(rules)))},
+        Entry{Value::text("source"), Value::text("logos-basecamp")},
+    });
 
     std::vector<Entry> top;
     top.push_back(Entry{Value::text("ctl"), std::move(ctl)});
@@ -689,6 +774,8 @@ QVariantMap LcnCoreRuntime::nodeStatus() const {
     m[QStringLiteral("ctlSocket")] = m_ctlSocketPath;
     m[QStringLiteral("bridgeSocket")] = m_bridgeSocketPath;
     m[QStringLiteral("remoteReadOnly")] = isRemoteReadOnly();
+    m[QStringLiteral("sensitiveRefused")] = isRemoteReadOnly();
+    m[QStringLiteral("remoteNeverRefused")] = isRemoteReadOnly();
     m[QStringLiteral("remoteEndpoint")] = m_config.remoteEndpoint;
     m[QStringLiteral("remoteNodeName")] = m_config.remoteNodeName;
     m[QStringLiteral("error")] = m_lastError;
@@ -700,6 +787,32 @@ QVariantMap LcnCoreRuntime::nodeStatus() const {
         m[QStringLiteral("trustRevision")] = static_cast<qulonglong>(m_cachedDaemonInfo->trust_revision);
     }
     return m;
+}
+
+bool LcnCoreRuntime::canInvokeOperation(const QString& methodName,
+                                        bool isSensitive,
+                                        const QString& remotePolicy,
+                                        QString* refusalReasonOut) const {
+    if (!isRemoteReadOnly()) {
+        return true;
+    }
+    if (isSensitive) {
+        if (refusalReasonOut) {
+            *refusalReasonOut = QStringLiteral(
+                "Operation '%1' refused in Mode T2-Remote: _sensitive payloads cannot cross remote "
+                "tls-tcp facades [G327]").arg(methodName);
+        }
+        return false;
+    }
+    if (remotePolicy.compare(QLatin1String("never"), Qt::CaseInsensitive) == 0) {
+        if (refusalReasonOut) {
+            *refusalReasonOut = QStringLiteral(
+                "Operation '%1' refused in Mode T2-Remote: remote=\"never\" policy class is "
+                "local-only [G758]").arg(methodName);
+        }
+        return false;
+    }
+    return true;
 }
 
 bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QString* errorOut) {
@@ -792,16 +905,59 @@ QStringList LcnCoreRuntime::loadedModules() const {
     return out;
 }
 
+QString LcnCoreRuntime::resolveModuleNameFor(const QString& instanceOrModule) const {
+    for (const auto& m : m_cachedModules) {
+        if (m.instance == instanceOrModule || m.module == instanceOrModule) {
+            if (!m.module.isEmpty()) return m.module;
+        }
+    }
+    return instanceOrModule;
+}
+
+std::optional<std::uint64_t> LcnCoreRuntime::queryExecutionRevision(const QString& instance) const {
+    if (!m_ctl || m_runtimeInstanceId.isEmpty() || instance.isEmpty()) return std::nullopt;
+    const Value target = Value::map({
+        Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
+        Entry{Value::text("runtime_instance_id"), Value::text(m_runtimeInstanceId.toStdString())},
+    });
+    const CtlReply rep = m_ctl->rcCallValue(
+        "get_execution_summary",
+        Value::map({Entry{Value::text("target"), target}}),
+        std::nullopt,
+        5000);
+    if (!rep.ok) return std::nullopt;
+    auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
+    const Value* exec = dec->find("execution");
+    if (!exec || !exec->is(Kind::Map)) return std::nullopt;
+    const Value* rev = exec->find("revision");
+    if (!rev || !rev->is(Kind::Uint)) return std::nullopt;
+    return rev->arg();
+}
+
 bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     if (!m_ctl || m_ctl->socketPath().empty()) return false;
     // Check if already running (idempotent per ICoreRuntime contract).
     refreshCacheInternal();
+    QString modName = name;
+    QString instId = name;
     for (const auto& m : m_cachedModules) {
-        if ((m.instance == name || m.module == name) && m.running) return true;
+        if (m.instance == name || m.module == name) {
+            if (m.running) return true;
+            if (!m.module.isEmpty()) modName = m.module;
+            if (!m.instance.isEmpty()) instId = m.instance;
+            break;
+        }
+    }
+    // `start_module_request` requires `module` + optional `instance` ([P2-C1]).
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("module"), Value::text(modName.toStdString())});
+    if (!instId.isEmpty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
     }
     const CtlReply rep = m_ctl->rcCallValue(
         "start_module",
-        Value::map({Entry{Value::text("instance"), Value::text(name.toStdString())}}),
+        Value::map(std::move(entries)),
         std::nullopt,
         30000);
     refreshCacheInternal();
@@ -810,9 +966,25 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
 
 bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) {
     if (!m_ctl || m_ctl->socketPath().empty()) return false;
+    refreshCacheInternal();
+    QString modName = name;
+    QString instId = name;
+    for (const auto& m : m_cachedModules) {
+        if (m.instance == name || m.module == name) {
+            if (!m.module.isEmpty()) modName = m.module;
+            if (!m.instance.isEmpty()) instId = m.instance;
+            break;
+        }
+    }
+    // `stop_module_request` requires `module` + optional `instance` ([P2-C1]).
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("module"), Value::text(modName.toStdString())});
+    if (!instId.isEmpty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(instId.toStdString())});
+    }
     const CtlReply rep = m_ctl->rcCallValue(
         "stop_module",
-        Value::map({Entry{Value::text("instance"), Value::text(name.toStdString())}}),
+        Value::map(std::move(entries)),
         std::nullopt,
         30000);
     refreshCacheInternal();
@@ -869,9 +1041,17 @@ QVariantList LcnCoreRuntime::allStats() const {
 
 bool LcnCoreRuntime::recoverModule(const QString& instance, QString* errorOut) {
     if (!m_ctl) return false;
+    refreshCacheInternal();
+    const QString modName = resolveModuleNameFor(instance);
+    const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
+    // `recover_module_request` requires `module`, `instance`, and `expected_execution_revision` ([P2-C1]).
     const CtlReply rep = m_ctl->rcCallValue(
         "recover_module",
-        Value::map({Entry{Value::text("instance"), Value::text(instance.toStdString())}}),
+        Value::map({
+            Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
+            Entry{Value::text("instance"), Value::text(instance.toStdString())},
+            Entry{Value::text("module"), Value::text(modName.toStdString())},
+        }),
         std::nullopt,
         30000);
     if (!rep.ok && errorOut) *errorOut = QString::fromStdString(rep.error_message);
@@ -880,10 +1060,13 @@ bool LcnCoreRuntime::recoverModule(const QString& instance, QString* errorOut) {
 }
 
 QVariantMap LcnCoreRuntime::getPermissionSettings(const QString& instance, QString* errorOut) const {
-    if (!m_ctl) return {};
+    if (!m_ctl || m_runtimeInstanceId.isEmpty()) return {};
+    // `get_permission_settings_request` uses `target: { runtime_instance_id, module_instance_id }` ([P2-C1]).
+    const Value req = GrantBuilder::buildGetPermissionSettingsRequest(
+        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), instance.toStdString()});
     const CtlReply rep = m_ctl->rcCallValue(
         "get_permission_settings",
-        Value::map({Entry{Value::text("instance"), Value::text(instance.toStdString())}}),
+        req,
         std::nullopt,
         10000);
     if (!rep.ok) {
@@ -897,9 +1080,11 @@ bool LcnCoreRuntime::updatePermissionSettings(const QString& instance,
                                               quint64 expectedRevision,
                                               const std::vector<PermissionSpec>& permissions,
                                               QString* errorOut) {
-    if (!m_ctl) return false;
+    if (!m_ctl || m_runtimeInstanceId.isEmpty()) return false;
+    // `update_permission_settings_request` uses `target: { runtime_instance_id, module_instance_id }` ([P2-C1]).
     const Value req = GrantBuilder::buildUpdatePermissionSettingsRequest(
-        instance.toStdString(), expectedRevision, permissions);
+        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), instance.toStdString()},
+        expectedRevision, permissions);
     const CtlReply rep = m_ctl->rcCallValue("update_permission_settings", req, std::nullopt, 15000);
     if (!rep.ok && errorOut) *errorOut = QString::fromStdString(rep.error_message);
     return rep.ok;
@@ -1001,6 +1186,23 @@ QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstanc
     const QVariantMap desc = describeProvider(moduleOrInstance, errorOut);
     if (desc.isEmpty()) return {};
     const QVariantMap surface = desc.value(QStringLiteral("surface")).toMap();
+
+    // Mode T2-Remote fail-closed policy guard ([G327] _sensitive, [G758] remote="never"):
+    // Inspect the provider's described surface metadata for the target method before sending.
+    if (isRemoteReadOnly()) {
+        const QVariantList methods = surface.value(QStringLiteral("methods")).toList();
+        for (const QVariant& mv : methods) {
+            const QVariantMap mm = mv.toMap();
+            if (mm.value(QStringLiteral("name")).toString() == methodName) {
+                const bool isSens = mm.value(QStringLiteral("sensitive")).toBool();
+                const QString remPol = mm.value(QStringLiteral("remote")).toString();
+                if (!canInvokeOperation(methodName, isSens, remPol, errorOut)) {
+                    return {};
+                }
+                break;
+            }
+        }
+    }
     QByteArray rootBytes = surface.value(QStringLiteral("primary"))
                                .toMap()
                                .value(QStringLiteral("commitment"))
@@ -1132,10 +1334,22 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
             (void)unloadModule(QString::fromStdString(step.target));
             break;
         case UninstallTeardownStep::Kind::RetireModule:
-            if (m_ctl) {
+            if (m_ctl && !m_runtimeInstanceId.isEmpty()) {
+                // `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }`
+                // and `expected_execution_revision` ([P2-C1]).
+                const QString targetInst = QString::fromStdString(step.target);
+                const std::uint64_t execRev = queryExecutionRevision(targetInst).value_or(0);
                 (void)m_ctl->rcCallValue(
                     "retire_module",
-                    Value::map({Entry{Value::text("instance"), Value::text(step.target)}}));
+                    Value::map({
+                        Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
+                        Entry{Value::text("target"),
+                              Value::map({
+                                  Entry{Value::text("module_instance_id"), Value::text(step.target)},
+                                  Entry{Value::text("runtime_instance_id"),
+                                        Value::text(m_runtimeInstanceId.toStdString())},
+                              })},
+                    }));
             }
             break;
         case UninstallTeardownStep::Kind::RevokeGrant:

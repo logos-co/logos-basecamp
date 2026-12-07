@@ -18,6 +18,8 @@ let
   tp = pkgs.stdenv.cc.targetPrefix;
   definedCmd = if isDarwin then "${tp}nm -gU" else "${tp}nm -D --defined-only";
   allDefinedCmd = if isDarwin then "${tp}nm -U" else "${tp}nm --defined-only";
+  # [P2-C4]: scan ALL symbols including undefined (`U`) imports in shell plugins.
+  allSymbolsCmd = if isDarwin then "${tp}nm -a" else "${tp}nm -D";
   totalCmd = if isDarwin then "${tp}nm -a" else "${tp}nm -D";
 in
 pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeControl "-negative"}" {
@@ -28,7 +30,7 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   export LC_ALL=C
 
   LEGACY_RE='^(TokenManager|StoreRegistry|LogosAPI|LogosAPIClient|ViewModuleHost)::|logos_core_|QRemoteObject'
-  LOGOS_HOST_RE='logos::(lcn|sdk|qt)::|LogosQmlBridge::'
+  LOGOS_HOST_RE='logos::(lcn|sdk|qt)::|LogosQmlBridge::|logos_runtime_|logos_route_|basecamp_bridge_'
 
   FAIL=0
   note() { printf '  %-56s %s\n' "$1" "$2"; }
@@ -49,6 +51,16 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
 
   names() { ${definedCmd} "$1" 2>/dev/null | ${tp}c++filt 2>/dev/null | sed -E 's/^[0-9a-fA-F]+ [A-Za-z] //'; }
   all_names() { ${allDefinedCmd} "$1" 2>/dev/null | ${tp}c++filt 2>/dev/null | sed -E 's/^[0-9a-fA-F]+ [A-Za-z] //'; }
+  # Defined + undefined (`U`) imports across both symtab and dynsym ([P2-C4]).
+  all_syms_including_undef() {
+    {
+      ${allSymbolsCmd} "$1" 2>/dev/null || true
+      ${pkgs.lib.optionalString (!isDarwin) ''
+        ${tp}nm "$1" 2>/dev/null || true
+      ''}
+    } | ${tp}c++filt 2>/dev/null \
+      | sed -E 's/^[[:space:]0-9a-fA-F]*[A-Za-z][[:space:]]+_?//'
+  }
   valid() {
     local t; t=$(${totalCmd} "$1" 2>/dev/null | wc -l | tr -d ' ')
     [ "''${t:-0}" -gt 0 ] || { bad "$(basename "$1")" "ERROR: nm read 0 symbols — vacuous"; return 1; }
@@ -95,12 +107,12 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   done
 
   echo
-  echo "== Check 2: ZERO Logos runtime/SDK/bridge symbols in main_ui shell plugin =="
+  echo "== Check 2: ZERO Logos runtime/SDK/bridge symbols (defined OR undefined imports) in main_ui =="
   for img in "''${SHELL_PLUGINS[@]}"; do
     valid "$img" || continue
-    n=$(all_names "$img" | grep -Ec "$LOGOS_HOST_RE" || true)
+    n=$(all_syms_including_undef "$img" | grep -Ec "$LOGOS_HOST_RE" || true)
     if [ "$n" -eq 0 ]; then note "''${img#$ROOT/} logos-free" "0  OK"
-    else bad "''${img#$ROOT/} logos-free" "$n  LOGOS SYMBOL LEAK INTO SHELL"; (all_names "$img" | grep -E "$LOGOS_HOST_RE" | head -6 | sed 's/^/      /') || true; fi
+    else bad "''${img#$ROOT/} logos-free" "$n  LOGOS SYMBOL LEAK INTO SHELL"; (all_syms_including_undef "$img" | grep -E "$LOGOS_HOST_RE" | head -6 | sed 's/^/      /') || true; fi
   done
 
   echo

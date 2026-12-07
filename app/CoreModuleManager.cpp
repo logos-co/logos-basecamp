@@ -425,6 +425,27 @@ bool CoreModuleManager::isRemoteReadOnly() const
     return lcn ? lcn->isRemoteReadOnly() : false;
 }
 
+QVariantMap CoreModuleManager::checkRemoteOperationPolicy(const QString& methodName,
+                                                          bool isSensitive,
+                                                          const QString& remotePolicy) const
+{
+    auto* lcn = lcnRuntime();
+    if (!lcn) {
+        return QVariantMap{
+            {QStringLiteral("allowed"), true},
+            {QStringLiteral("remoteReadOnly"), false},
+            {QStringLiteral("reason"), QString()},
+        };
+    }
+    QString reason;
+    const bool allowed = lcn->canInvokeOperation(methodName, isSensitive, remotePolicy, &reason);
+    return QVariantMap{
+        {QStringLiteral("allowed"), allowed},
+        {QStringLiteral("remoteReadOnly"), lcn->isRemoteReadOnly()},
+        {QStringLiteral("reason"), reason},
+    };
+}
+
 bool CoreModuleManager::switchNodeMode(const logos::lcn::NodeConnectionConfig& config,
                                        QString* errorOut)
 {

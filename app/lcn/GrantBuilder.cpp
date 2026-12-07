@@ -10,25 +10,31 @@ namespace {
 using logos::sdk::cbor::Entry;
 using logos::sdk::cbor::Value;
 
+// `logos.runtime.module_instance_address` (`RNT/9.2.runtime-types.cddl:8-11`)
 Value encodeAddress(const ModuleInstanceAddress& addr) {
     return Value::map({
-        Entry{Value::text("instance"), Value::text(addr.instance_id)},
-        Entry{Value::text("runtime"), Value::text(addr.runtime_instance_id)},
+        Entry{Value::text("module_instance_id"), Value::text(addr.instance_id)},
+        Entry{Value::text("runtime_instance_id"), Value::text(addr.runtime_instance_id)},
     });
 }
 
+// Closed `logos.runtime.module_provider_address` (`RNT/9.2.runtime-types.cddl:13-16`)
 Value encodeProviderAddress(const ProviderAddress& addr) {
     std::vector<Entry> entries;
-    entries.push_back(Entry{Value::text("instance"), Value::text(addr.instance_id)});
     entries.push_back(Entry{Value::text("provider"), Value::text(addr.provider_id)});
     if (addr.runtime_instance_id && !addr.runtime_instance_id->empty()) {
-        entries.push_back(Entry{Value::text("runtime"), Value::text(*addr.runtime_instance_id)});
+        entries.push_back(
+            Entry{Value::text("runtime_instance_id"), Value::text(*addr.runtime_instance_id)});
     }
     return Value::map(std::move(entries));
 }
 
+// Canonical `logos.schema_commitment` (all 4 required fields).
 Value encodeSchemaCommitment(const std::array<std::uint8_t, 32>& root) {
     return Value::map({
+        Entry{Value::text("commitment_model"), Value::text("logos.commitment-model.2026-10")},
+        Entry{Value::text("hash_profile"), Value::text("logos.hash-profile.2026-08.choice-index")},
+        Entry{Value::text("hash_suite"), Value::text("logos.hash-suite.blake3-256")},
         Entry{Value::text("schema_root"), Value::bytes(root)},
     });
 }
@@ -231,8 +237,14 @@ Value GrantBuilder::buildListGrantsRequest(const ModuleInstanceAddress& consumer
     return Value::map(std::move(entries));
 }
 
+Value GrantBuilder::buildGetPermissionSettingsRequest(const ModuleInstanceAddress& target) {
+    return Value::map({
+        Entry{Value::text("target"), encodeAddress(target)},
+    });
+}
+
 Value GrantBuilder::buildUpdatePermissionSettingsRequest(
-    std::string_view instanceId,
+    const ModuleInstanceAddress& target,
     std::uint64_t expectedRevision,
     const std::vector<PermissionSpec>& permissions) {
     std::vector<Value> entries;
@@ -246,9 +258,9 @@ Value GrantBuilder::buildUpdatePermissionSettingsRequest(
         }));
     }
     return Value::map({
-        Entry{Value::text("instance"), Value::text(instanceId)},
         Entry{Value::text("expected_revision"), Value::uint(expectedRevision)},
         Entry{Value::text("permissions"), Value::array(sortCanonicalSet(std::move(entries)))},
+        Entry{Value::text("target"), encodeAddress(target)},
     });
 }
 
@@ -275,7 +287,8 @@ PermissionSpec GrantBuilder::makeNetPermission(std::string_view shortName,
     if (!protocols.empty()) {
         entries.push_back(Entry{Value::text("protocols"), Value::array(toTextValues(protocols))});
     }
-    if (!scope.empty()) {
+    // Strictly accept only `permission-profile.v2` scopes: "loopback" or "any" (omit otherwise).
+    if (scope == "loopback" || scope == "any") {
         entries.push_back(Entry{Value::text("scope"), Value::text(scope)});
     }
     if (!tcpPorts.empty()) {

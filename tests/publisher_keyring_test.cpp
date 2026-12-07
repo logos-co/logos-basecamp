@@ -24,7 +24,13 @@ private slots:
         int liveReloadCalls = 0;
         keyring.setLiveReloadCallback([&](const std::vector<std::uint8_t>& cbor, QString*) {
             ++liveReloadCalls;
-            return !cbor.empty();
+            // Simulate logosd atomically persisting trust.cbor online ([P2-C3]).
+            QFile f(trustPath);
+            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                return LiveReloadStatus::DaemonUnavailable;
+            }
+            f.write(reinterpret_cast<const char*>(cbor.data()), static_cast<qint64>(cbor.size()));
+            return LiveReloadStatus::AppliedOnline;
         });
 
         const QString keyHex = encodePublicKeyHex(std::vector<std::uint8_t>(kSlhDsa192sPublicKeyBytes, 0x77));
@@ -47,7 +53,21 @@ private slots:
         QCOMPARE(reloaded.publishers().size(), 1);
         QCOMPARE(reloaded.document().revision, quint64(2));
 
-        // Withdrawal bumps revision and flags restartRequired ([I179]) without calling live reload
+        // Daemon rejection must NOT write to disk or flag restartRequired ([P2-C3]).
+        keyring.setLiveReloadCallback([&](const std::vector<std::uint8_t>&, QString* e) {
+            if (e) *e = QStringLiteral("non-additive trust rejected");
+            return LiveReloadStatus::Rejected;
+        });
+        const QString keyHex2 = encodePublicKeyHex(std::vector<std::uint8_t>(kSlhDsa192sPublicKeyBytes, 0x88));
+        QVERIFY(!keyring.addPublisher(QStringLiteral("rejected-1"), keyHex2,
+                                      {QStringLiteral("bad_ui")}, QString(), QString(), &err));
+        QVERIFY(!keyring.restartRequired());
+        QCOMPARE(keyring.document().revision, quint64(2));
+
+        // Offline daemon falls back to atomic QSaveFile persistence + restartRequired = true.
+        keyring.setLiveReloadCallback([&](const std::vector<std::uint8_t>&, QString*) {
+            return LiveReloadStatus::DaemonUnavailable;
+        });
         QSignalSpy restartSpy(&keyring, &PublisherKeyring::restartRequiredChanged);
         QVERIFY2(keyring.removePublisher(QStringLiteral("community-1"), &err), qUtf8Printable(err));
         QCOMPARE(liveReloadCalls, 1);

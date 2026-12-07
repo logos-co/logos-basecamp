@@ -29,6 +29,9 @@ struct ViewSurfaceSpec {
 
     // Optional 1:1 backend binding ([BC-C2]). Empty for `modules: []` passive asset packs.
     QString backendModule;
+    QString bridgeSocketPath;          // `<session>/run/basecamp.sock` for out-of-process hosts
+    QString schemaPath;                // Verified `<app>_backend.lcnbd` path
+    QString expectedContractRootHex;   // Optional 64-hex BLAKE3-256 contract root
     std::shared_ptr<logos::qt::IAppRouteSession> routeSession;
     std::shared_ptr<logos::qt::ContractDescription> contractDesc;
     QStringList prefetchModels;
@@ -77,6 +80,8 @@ signals:
     void surfaceReady(const QString& appName, QWidget* widget);
     void surfaceFailed(const QString& appName, const QString& error);
     void backendCrashed(const QString& appName);
+    void surfaceHung(const QString& appName);
+    void surfaceCrashed(const QString& appName, int exitCode);
     void activeQuickWidgetChanged(QQuickWidget* view);
 };
 

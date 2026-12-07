@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.24)
+project(LogosBasecampWaylandIsolationTest LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml Quick QuickWidgets QuickControls2 WaylandCompositor Test)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+find_package(LogosSdk CONFIG REQUIRED)
+find_package(LogosViewModule CONFIG REQUIRED)
+find_package(LogosViewModuleRuntime CONFIG REQUIRED)
+
+enable_testing()
+
+set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+
+# Build the real `basecamp-qml-host` child binary alongside the test harness.
+add_subdirectory(${BASECAMP_APP}/qml_host ${CMAKE_CURRENT_BINARY_DIR}/qml_host)
+
+add_executable(wayland_isolation_test
+    wayland_isolation_test.cpp
+    ${BASECAMP_APP}/views/IViewSurfaceHost.h
+    ${BASECAMP_APP}/views/WaylandProcessQmlSurface.h
+    ${BASECAMP_APP}/views/WaylandProcessQmlSurface.cpp
+)
+
+target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1)
+
+target_include_directories(wayland_isolation_test PRIVATE
+    ${BASECAMP_APP}
+    ${BASECAMP_APP}/views
+)
+
+target_link_libraries(wayland_isolation_test PRIVATE
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Network
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::QuickWidgets
+    Qt6::WaylandCompositor
+    Qt6::Test
+    PkgConfig::WAYLAND_SERVER
+    LogosViewModuleRuntime::runtime
+    LogosSdkQt::qt
+    LogosSdk::sdk
+)
+
+add_test(NAME wayland_isolation_test COMMAND wayland_isolation_test)

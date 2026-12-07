@@ -1,0 +1,147 @@
+#pragma once
+
+#include "IViewSurfaceHost.h"
+
+#ifdef Q_OS_LINUX
+
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QProcess>
+#include <QSocketNotifier>
+#include <QTimer>
+
+#include <cstdint>
+#include <memory>
+
+class QLabel;
+class QPushButton;
+class QQuickWidget;
+class QStackedWidget;
+
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+class QWaylandClient;
+class QWaylandQuickCompositor;
+class QWaylandQuickOutput;
+class QWaylandQuickShellSurfaceItem;
+class QWaylandXdgShell;
+class QWaylandXdgSurface;
+class QWaylandXdgToplevel;
+#endif
+
+namespace logos::views {
+
+// Linux Out-of-Process UI View Surface (`Mode V1`, §1B.2):
+//
+// Embeds an in-process `QWaylandQuickCompositor` + `QWaylandXdgShell`
+// (`QWaylandQuickShellSurfaceItem` / `WaylandQuickItem`) inside Basecamp,
+// creates an anonymous `socketpair(AF_UNIX, SOCK_STREAM)` per view, and passes
+// one end to `basecamp-qml-host` via `WAYLAND_SOCKET=<fd>` (zero filesystem
+// Wayland socket!). Works on both Wayland and X11 Linux desktops AND headless
+// `QT_QPA_PLATFORM=offscreen` CI (`wl_shm` software rendering when
+// `QT_QUICK_BACKEND=software` / headless, or DMA-BUF GPU when enabled).
+//
+// Watchdog & Fault Isolation:
+//   - Runs a 2-second heartbeat watchdog (`PING`/`PONG` on `--control-fd` +
+//     Wayland `xdg_wm_base.ping`). If the child's QML enters `while(true){}`,
+//     Basecamp's GUI thread remains 100% responsive, detects the hang within
+//     ~2 s, emits `surfaceHung(appName)`, displays a recovery banner, and
+//     supports clean `SIGKILL` + respawn (`killAndRecover()`).
+//   - Handles unexpected `SIGKILL` / crashes of `basecamp-qml-host` cleanly
+//     (`surfaceCrashed(appName, exitCode)` + recovery banner, zero shell crash).
+class WaylandProcessQmlSurface final : public IViewSurfaceHost {
+    Q_OBJECT
+public:
+    explicit WaylandProcessQmlSurface(QObject* parent = nullptr);
+    ~WaylandProcessQmlSurface() override;
+
+    // Returns true if QtWaylandCompositor support is compiled in AND the
+    // `basecamp-qml-host` executable can be located.
+    static bool isAvailable(const QString& hostExecutableOverride = {});
+    static QString resolveHostExecutable(const QString& overridePath = {});
+
+    void setHostExecutableOverride(const QString& path) { m_hostExecutableOverride = path; }
+    void setWatchdogIntervalMs(int ms) { m_watchdogIntervalMs = qMax(200, ms); }
+    int watchdogIntervalMs() const { return m_watchdogIntervalMs; }
+    void setAutoRecoverOnHang(bool enable) { m_autoRecoverOnHang = enable; }
+
+    qint64 childPid() const;
+    bool isChildRunning() const;
+    bool isHung() const { return m_hung; }
+    bool isWaylandSurfaceMapped() const { return m_waylandSurfaceMapped; }
+    int successfulHeartbeatCount() const { return m_successfulPongs; }
+
+    // Programmatic fault-recovery controls (also wired to the overlay banners).
+    void killChild();
+    void recover();
+    void killAndRecover();
+
+    // ── IViewSurfaceHost ─────────────────────────────────────────────────
+    QWidget* widget() const override;
+    QQuickWidget* quickWidget() const override;
+    LogosQmlBridge* bridge() const override { return nullptr; }
+    std::shared_ptr<logos::qt::IAppRouteSession> routeSession() const override { return nullptr; }
+    QString appName() const override { return m_spec.appName; }
+    QString backendModule() const override { return m_spec.backendModule; }
+    bool isLoaded() const override { return m_loaded; }
+
+    void load(const ViewSurfaceSpec& spec) override;
+    bool reload() override;
+    void unload() override;
+
+signals:
+    void heartbeatPongReceived(quint64 seq);
+    void waylandSurfaceMapped(const QString& appName);
+
+private:
+    bool ensureCompositor();
+    void buildContainerWidget();
+    bool spawnHostProcess();
+    void sendControlLine(const QString& line);
+    void onControlReadable();
+    void handleControlMessage(const QString& line);
+    void onWatchdogTick();
+    void onChildFinished(int exitCode, QProcess::ExitStatus exitStatus);
+    void stopChildProcess(bool forceKill);
+    void closeControlSocket();
+    void teardownAll();
+
+    ViewSurfaceSpec m_spec;
+    QString m_hostExecutableOverride;
+    int m_watchdogIntervalMs = 2000;
+    bool m_autoRecoverOnHang = false;
+
+    QPointer<QStackedWidget> m_container;
+    QPointer<QQuickWidget> m_hostQuickWidget;
+    QPointer<QLabel> m_hungLabel;
+    QPointer<QLabel> m_crashedLabel;
+
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    QPointer<QWaylandQuickCompositor> m_compositor;
+    QPointer<QWaylandXdgShell> m_xdgShell;
+    QPointer<QWaylandQuickOutput> m_output;
+    QPointer<QWaylandQuickShellSurfaceItem> m_shellItem;
+    QPointer<QWaylandClient> m_waylandClient;
+    QPointer<QWaylandXdgToplevel> m_xdgToplevel;
+#endif
+
+    int m_controlFd = -1;
+    std::unique_ptr<QSocketNotifier> m_controlNotifier;
+    QByteArray m_controlReadBuf;
+
+    std::unique_ptr<QProcess> m_childProcess;
+    QTimer m_watchdogTimer;
+    QElapsedTimer m_pingSentTimer;
+    quint64 m_pingSeq = 0;
+    bool m_awaitingPong = false;
+    int m_successfulPongs = 0;
+    uint m_lastWaylandPingSerial = 0;
+
+    bool m_loaded = false;
+    bool m_hung = false;
+    bool m_waylandSurfaceMapped = false;
+    bool m_stoppingIntentionally = false;
+};
+
+}  // namespace logos::views
+
+#endif  // Q_OS_LINUX

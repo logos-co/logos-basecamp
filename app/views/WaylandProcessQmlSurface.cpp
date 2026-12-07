@@ -1,0 +1,753 @@
+#include "WaylandProcessQmlSurface.h"
+
+#ifdef Q_OS_LINUX
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QProcessEnvironment>
+#include <QPushButton>
+#include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QQuickWindow>
+#include <QStackedWidget>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+#include <QtWaylandCompositor/QWaylandClient>
+#include <QtWaylandCompositor/QWaylandQuickCompositor>
+#include <QtWaylandCompositor/QWaylandQuickOutput>
+#include <QtWaylandCompositor/QWaylandQuickShellSurfaceItem>
+#include <QtWaylandCompositor/QWaylandSurface>
+#include <QtWaylandCompositor/QWaylandXdgShell>
+#include <wayland-server-core.h>
+#endif
+
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace logos::views {
+
+namespace {
+
+constexpr int kPageSurface = 0;
+constexpr int kPageHung = 1;
+constexpr int kPageCrashed = 2;
+
+void closeFd(int& fd) {
+    if (fd >= 0) {
+        ::close(fd);
+        fd = -1;
+    }
+}
+
+void setCloExec(int fd, bool enable) {
+    if (fd < 0) return;
+    int flags = ::fcntl(fd, F_GETFD, 0);
+    if (flags < 0) return;
+    if (enable)
+        flags |= FD_CLOEXEC;
+    else
+        flags &= ~FD_CLOEXEC;
+    ::fcntl(fd, F_SETFD, flags);
+}
+
+void setNonBlocking(int fd) {
+    if (fd < 0) return;
+    int flags = ::fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+}
+
+}  // namespace
+
+QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overridePath) {
+    if (!overridePath.isEmpty() && QFileInfo::exists(overridePath)) {
+        return overridePath;
+    }
+    const QString envOverride = qEnvironmentVariable("BASECAMP_QML_HOST_BIN");
+    if (!envOverride.isEmpty() && QFileInfo::exists(envOverride)) {
+        return envOverride;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        QDir(appDir).filePath(QStringLiteral("basecamp-qml-host")),
+        QDir::cleanPath(appDir + QStringLiteral("/../libexec/basecamp-qml-host")),
+        QDir::cleanPath(appDir + QStringLiteral("/../bin/basecamp-qml-host")),
+        QStandardPaths::findExecutable(QStringLiteral("basecamp-qml-host")),
+    };
+    for (const QString& c : candidates) {
+        if (!c.isEmpty() && QFileInfo::exists(c)) {
+            return c;
+        }
+    }
+    return {};
+}
+
+bool WaylandProcessQmlSurface::isAvailable(const QString& hostExecutableOverride) {
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    return !resolveHostExecutable(hostExecutableOverride).isEmpty();
+#else
+    Q_UNUSED(hostExecutableOverride);
+    return false;
+#endif
+}
+
+WaylandProcessQmlSurface::WaylandProcessQmlSurface(QObject* parent)
+    : IViewSurfaceHost(parent) {
+    m_watchdogTimer.setSingleShot(false);
+    connect(&m_watchdogTimer, &QTimer::timeout, this, &WaylandProcessQmlSurface::onWatchdogTick);
+}
+
+WaylandProcessQmlSurface::~WaylandProcessQmlSurface() {
+    teardownAll();
+}
+
+QWidget* WaylandProcessQmlSurface::widget() const {
+    return m_container.data();
+}
+
+QQuickWidget* WaylandProcessQmlSurface::quickWidget() const {
+    return m_hostQuickWidget.data();
+}
+
+qint64 WaylandProcessQmlSurface::childPid() const {
+    return (m_childProcess && m_childProcess->state() != QProcess::NotRunning)
+               ? m_childProcess->processId()
+               : 0;
+}
+
+bool WaylandProcessQmlSurface::isChildRunning() const {
+    return m_childProcess && m_childProcess->state() != QProcess::NotRunning;
+}
+
+void WaylandProcessQmlSurface::buildContainerWidget() {
+    if (m_container) return;
+
+    m_container = new QStackedWidget();
+    m_container->setObjectName(QStringLiteral("waylandSurface.") + m_spec.appName);
+
+    // Page 0: QQuickWidget hosting the WaylandQuickItem / QWaylandQuickShellSurfaceItem.
+    m_hostQuickWidget = new QQuickWidget(m_container);
+    m_hostQuickWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    m_hostQuickWidget->setObjectName(QStringLiteral("waylandQuickHost.") + m_spec.appName);
+    m_hostQuickWidget->resize(800, 600);
+    // Minimal empty root Item so QWaylandQuickShellSurfaceItem can parent directly to rootObject().
+    m_hostQuickWidget->setSource(QUrl(QStringLiteral("data:text/plain,import QtQuick; Item {}")));
+    m_container->addWidget(m_hostQuickWidget);
+
+    // Page 1: Unresponsive view overlay banner (§1B.2).
+    auto* hungPage = new QWidget(m_container);
+    auto* hungLayout = new QVBoxLayout(hungPage);
+    hungLayout->setAlignment(Qt::AlignCenter);
+    m_hungLabel = new QLabel(
+        QStringLiteral("App Unresponsive — %1 did not answer heartbeat").arg(m_spec.appName),
+        hungPage);
+    m_hungLabel->setAlignment(Qt::AlignCenter);
+    hungLayout->addWidget(m_hungLabel);
+    auto* hungButtons = new QHBoxLayout();
+    auto* waitBtn = new QPushButton(QStringLiteral("Wait"), hungPage);
+    auto* restartHungBtn = new QPushButton(QStringLiteral("Restart View"), hungPage);
+    hungButtons->addWidget(waitBtn);
+    hungButtons->addWidget(restartHungBtn);
+    hungLayout->addLayout(hungButtons);
+    connect(waitBtn, &QPushButton::clicked, this, [this]() {
+        m_hung = false;
+        m_awaitingPong = false;
+        if (m_container) m_container->setCurrentIndex(kPageSurface);
+        if (isChildRunning()) m_watchdogTimer.start(qMax(100, m_watchdogIntervalMs / 4));
+    });
+    connect(restartHungBtn, &QPushButton::clicked, this, [this]() {
+        killAndRecover();
+    });
+    m_container->addWidget(hungPage);
+
+    // Page 2: Crashed view overlay banner (§1B.2).
+    auto* crashedPage = new QWidget(m_container);
+    auto* crashedLayout = new QVBoxLayout(crashedPage);
+    crashedLayout->setAlignment(Qt::AlignCenter);
+    m_crashedLabel = new QLabel(
+        QStringLiteral("View Process Stopped — %1 exited unexpectedly").arg(m_spec.appName),
+        crashedPage);
+    m_crashedLabel->setAlignment(Qt::AlignCenter);
+    crashedLayout->addWidget(m_crashedLabel);
+    auto* restartCrashedBtn = new QPushButton(QStringLiteral("Restart View"), crashedPage);
+    crashedLayout->addWidget(restartCrashedBtn, 0, Qt::AlignCenter);
+    connect(restartCrashedBtn, &QPushButton::clicked, this, [this]() {
+        recover();
+    });
+    m_container->addWidget(crashedPage);
+
+    m_container->setCurrentIndex(kPageSurface);
+}
+
+bool WaylandProcessQmlSurface::ensureCompositor() {
+#ifndef LOGOS_HAS_WAYLAND_COMPOSITOR
+    return false;
+#else
+    if (m_compositor && m_compositor->isCreated()) return true;
+
+    buildContainerWidget();
+
+    // Socketless compositor setup (§1B.2):
+    // QtWayland's QWaylandCompositor::create() unconditionally calls either
+    // wl_display_add_socket_auto() (when socketName is empty) or
+    // wl_display_add_socket(display, socketName). Pass an absolute socket path
+    // inside a private 0700 temporary directory (never touching $XDG_RUNTIME_DIR),
+    // then immediately unlink the socket, its .lock file, and the temp dir as soon
+    // as create() returns. Every child basecamp-qml-host connects strictly via an
+    // anonymous socketpair passed through wl_client_create() + WAYLAND_SOCKET=<fd>,
+    // so zero filesystem Wayland sockets ever exist in $XDG_RUNTIME_DIR or on disk.
+    QString baseTmp = QDir::tempPath();
+    if (baseTmp.toUtf8().size() > 70) {
+        baseTmp = QStringLiteral("/tmp");
+    }
+    QTemporaryDir ephemeralSocketDir(baseTmp + QStringLiteral("/bcwl-XXXXXX"));
+    if (!ephemeralSocketDir.isValid()) {
+        qWarning() << "WaylandProcessQmlSurface: failed to create ephemeral socket dir";
+        return false;
+    }
+    const QByteArray ephemeralSockPath =
+        (ephemeralSocketDir.path() + QStringLiteral("/s")).toUtf8();
+
+    m_compositor = new QWaylandQuickCompositor(this);
+    const bool gpuMode =
+        (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1) &&
+        (QGuiApplication::platformName() != QLatin1String("offscreen")) &&
+        (qEnvironmentVariable("QT_QUICK_BACKEND") != QLatin1String("software"));
+    if (!gpuMode) {
+        // Profile L-SHM: wl_shm software buffers — zero DRM/EGL hardware integration needed!
+        m_compositor->setUseHardwareIntegrationExtension(false);
+    }
+
+    m_compositor->setSocketName(ephemeralSockPath);
+
+    m_xdgShell = new QWaylandXdgShell(m_compositor);
+    m_compositor->create();
+
+    // Immediately unlink the dummy listening socket & lock file so zero filesystem
+    // Wayland sockets remain accessible anywhere on disk.
+    ::unlink(ephemeralSockPath.constData());
+    const QByteArray ephemeralLockPath = ephemeralSockPath + ".lock";
+    ::unlink(ephemeralLockPath.constData());
+    ephemeralSocketDir.remove();
+
+    if (!m_compositor->isCreated() || !m_compositor->display()) {
+        qWarning() << "WaylandProcessQmlSurface: QWaylandQuickCompositor::create() failed";
+        return false;
+    }
+
+    if (m_hostQuickWidget && m_hostQuickWidget->quickWindow()) {
+        m_output = new QWaylandQuickOutput(m_compositor, m_hostQuickWidget->quickWindow());
+        m_output->setSizeFollowsWindow(true);
+        m_compositor->setDefaultOutput(m_output);
+    }
+
+    connect(m_xdgShell, &QWaylandXdgShell::toplevelCreated, this,
+            [this](QWaylandXdgToplevel* toplevel, QWaylandXdgSurface* xdgSurface) {
+                if (!xdgSurface || !xdgSurface->surface()) return;
+                m_xdgToplevel = toplevel;
+                m_waylandClient = xdgSurface->surface()->client();
+                m_waylandSurfaceMapped = true;
+
+                const QSize sz = (m_hostQuickWidget && !m_hostQuickWidget->size().isEmpty())
+                                     ? m_hostQuickWidget->size()
+                                     : QSize(800, 600);
+                if (toplevel) {
+                    toplevel->sendConfigure(
+                        sz, QList<QWaylandXdgToplevel::State>{QWaylandXdgToplevel::ActivatedState});
+                }
+
+                if (m_shellItem) {
+                    m_shellItem->setShellSurface(nullptr);
+                    delete m_shellItem;
+                    m_shellItem = nullptr;
+                }
+                if (m_hostQuickWidget && m_hostQuickWidget->rootObject()) {
+                    m_shellItem = new QWaylandQuickShellSurfaceItem(m_hostQuickWidget->rootObject());
+                    m_shellItem->setShellSurface(xdgSurface);
+                    if (m_output) m_shellItem->setOutput(m_output);
+                    m_shellItem->setSize(sz);
+                }
+                // Clear shell item & client pointers immediately if the Wayland client disconnects/crashes.
+                connect(xdgSurface, &QObject::destroyed, this, [this]() {
+                    if (m_shellItem) {
+                        m_shellItem->setShellSurface(nullptr);
+                        delete m_shellItem;
+                        m_shellItem = nullptr;
+                    }
+                    m_waylandClient = nullptr;
+                    m_xdgToplevel = nullptr;
+                    m_waylandSurfaceMapped = false;
+                });
+                emit waylandSurfaceMapped(m_spec.appName);
+            });
+
+    connect(m_xdgShell, &QWaylandXdgShell::pong, this, [this](uint serial) {
+        if (serial != 0 && serial == m_lastWaylandPingSerial) {
+            m_lastWaylandPingSerial = 0;
+        }
+    });
+
+    return true;
+#endif
+}
+
+bool WaylandProcessQmlSurface::spawnHostProcess() {
+#ifndef LOGOS_HAS_WAYLAND_COMPOSITOR
+    return false;
+#else
+    const QString hostExe = resolveHostExecutable(m_hostExecutableOverride);
+    if (hostExe.isEmpty()) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("basecamp-qml-host executable not found"));
+        return false;
+    }
+    if (!ensureCompositor()) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("Failed to initialize Wayland compositor"));
+        return false;
+    }
+
+    // 1. Anonymous Wayland socketpair: sv[0] -> wl_client_create, sv[1] -> child WAYLAND_SOCKET.
+    int wlSv[2] = {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, wlSv) != 0) {
+        emit surfaceFailed(m_spec.appName,
+                           QStringLiteral("Wayland socketpair failed: %1")
+                               .arg(QString::fromLocal8Bit(std::strerror(errno))));
+        return false;
+    }
+    setCloExec(wlSv[0], true);
+    setCloExec(wlSv[1], false);
+
+    // 2. Anonymous control socketpair: parent monitors heartbeats & lifecycle without polling.
+    int ctrlSv[2] = {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, ctrlSv) != 0) {
+        ::close(wlSv[0]);
+        ::close(wlSv[1]);
+        emit surfaceFailed(m_spec.appName,
+                           QStringLiteral("Control socketpair failed: %1")
+                               .arg(QString::fromLocal8Bit(std::strerror(errno))));
+        return false;
+    }
+    setCloExec(ctrlSv[0], true);
+    setNonBlocking(ctrlSv[0]);
+    setCloExec(ctrlSv[1], false);
+
+    // Register parent end of Wayland socketpair with libwayland-server (`wl_client_create`
+    // takes ownership of `wlSv[0]`).
+    ::wl_client* rawClient = ::wl_client_create(m_compositor->display(), wlSv[0]);
+    if (!rawClient) {
+        ::close(wlSv[0]);
+        ::close(wlSv[1]);
+        ::close(ctrlSv[0]);
+        ::close(ctrlSv[1]);
+        emit surfaceFailed(m_spec.appName, QStringLiteral("wl_client_create failed"));
+        return false;
+    }
+
+    m_controlFd = ctrlSv[0];
+    m_controlReadBuf.clear();
+    m_controlNotifier = std::make_unique<QSocketNotifier>(m_controlFd, QSocketNotifier::Read, this);
+    connect(m_controlNotifier.get(), &QSocketNotifier::activated,
+            this, &WaylandProcessQmlSurface::onControlReadable);
+
+    m_childProcess = std::make_unique<QProcess>();
+    m_childProcess->setProgram(hostExe);
+    m_childProcess->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+
+    const QString appLibDir =
+        QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../lib")).canonicalPath();
+    const QSize sz = (m_hostQuickWidget && !m_hostQuickWidget->size().isEmpty())
+                         ? m_hostQuickWidget->size()
+                         : QSize(800, 600);
+
+    QStringList args;
+    args << QStringLiteral("--app-name") << m_spec.appName
+         << QStringLiteral("--qml") << m_spec.qmlViewPath
+         << QStringLiteral("--width") << QString::number(sz.width())
+         << QStringLiteral("--height") << QString::number(sz.height())
+         << QStringLiteral("--control-fd") << QString::number(ctrlSv[1]);
+    if (!m_spec.installDir.isEmpty())
+        args << QStringLiteral("--install-dir") << m_spec.installDir;
+    if (!appLibDir.isEmpty())
+        args << QStringLiteral("--app-lib-dir") << appLibDir;
+    if (!m_spec.backendModule.isEmpty())
+        args << QStringLiteral("--backend-module") << m_spec.backendModule;
+    if (!m_spec.bridgeSocketPath.isEmpty())
+        args << QStringLiteral("--bridge-socket") << m_spec.bridgeSocketPath;
+    if (!m_spec.schemaPath.isEmpty())
+        args << QStringLiteral("--schema") << m_spec.schemaPath;
+    if (!m_spec.expectedContractRootHex.isEmpty())
+        args << QStringLiteral("--contract-root") << m_spec.expectedContractRootHex;
+    for (const QString& model : m_spec.prefetchModels) {
+        args << QStringLiteral("--prefetch-model") << model;
+    }
+    m_childProcess->setArguments(args);
+
+    // Build a restricted environment for basecamp-qml-host:
+    //   - Strip $HOME, DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, DBUS_SESSION_BUS_ADDRESS
+    //   - Force QT_QPA_PLATFORM=wayland + inherited WAYLAND_SOCKET=<wlSv[1]>
+    //   - Use wl_shm software backend unless GPU mode is explicitly requested.
+    QProcessEnvironment childEnv;
+    const QProcessEnvironment curEnv = QProcessEnvironment::systemEnvironment();
+    const QStringList allowedPassThrough = {
+        QStringLiteral("QT_PLUGIN_PATH"),
+        QStringLiteral("QML2_IMPORT_PATH"),
+        QStringLiteral("QML_IMPORT_PATH"),
+        QStringLiteral("LD_LIBRARY_PATH"),
+        QStringLiteral("FONTCONFIG_FILE"),
+        QStringLiteral("FONTCONFIG_PATH"),
+        QStringLiteral("XDG_RUNTIME_DIR"),
+        QStringLiteral("BASECAMP_QML_HOST_SANDBOX"),
+        QStringLiteral("BASECAMP_QML_HOST_GPU"),
+        QStringLiteral("QT_LOGGING_RULES"),
+    };
+    for (const QString& key : allowedPassThrough) {
+        if (curEnv.contains(key)) childEnv.insert(key, curEnv.value(key));
+    }
+    childEnv.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
+    childEnv.insert(QStringLiteral("WAYLAND_SOCKET"), QString::number(wlSv[1]));
+
+    const bool gpuMode =
+        (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1) &&
+        (QGuiApplication::platformName() != QLatin1String("offscreen")) &&
+        (qEnvironmentVariable("QT_QUICK_BACKEND") != QLatin1String("software"));
+    if (!gpuMode) {
+        childEnv.insert(QStringLiteral("QT_QUICK_BACKEND"), QStringLiteral("software"));
+    }
+    m_childProcess->setProcessEnvironment(childEnv);
+
+    // Ensure both inherited socketpair ends stay open across execve in the child.
+    const int childWlFd = wlSv[1];
+    const int childCtrlFd = ctrlSv[1];
+    m_childProcess->setChildProcessModifier([childWlFd, childCtrlFd]() {
+        setCloExec(childWlFd, false);
+        setCloExec(childCtrlFd, false);
+    });
+
+    connect(m_childProcess.get(),
+            QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this,
+            &WaylandProcessQmlSurface::onChildFinished);
+
+    m_stoppingIntentionally = false;
+    m_hung = false;
+    m_awaitingPong = false;
+    m_waylandSurfaceMapped = false;
+    m_pingSeq = 0;
+
+    m_childProcess->start();
+    // Close parent's copies of child ends immediately after fork/exec.
+    ::close(wlSv[1]);
+    ::close(ctrlSv[1]);
+
+    if (!m_childProcess->waitForStarted(5000)) {
+        const QString err = m_childProcess->errorString();
+        closeControlSocket();
+        m_childProcess.reset();
+        emit surfaceFailed(m_spec.appName,
+                           QStringLiteral("Failed to spawn basecamp-qml-host: %1").arg(err));
+        return false;
+    }
+
+    if (m_container) m_container->setCurrentIndex(kPageSurface);
+    return true;
+#endif
+}
+
+void WaylandProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
+    stopChildProcess(/*forceKill=*/false);
+    m_spec = spec;
+    m_loaded = false;
+    m_successfulPongs = 0;
+
+    if (m_spec.appName.isEmpty() || m_spec.qmlViewPath.isEmpty()) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("Invalid QML view specification"));
+        return;
+    }
+    if (!QFileInfo::exists(m_spec.qmlViewPath)) {
+        emit surfaceFailed(m_spec.appName,
+                           QStringLiteral("QML entry file not found: %1").arg(m_spec.qmlViewPath));
+        return;
+    }
+
+    (void)spawnHostProcess();
+}
+
+bool WaylandProcessQmlSurface::reload() {
+    if (m_spec.qmlViewPath.isEmpty()) return false;
+    recover();
+    return true;
+}
+
+void WaylandProcessQmlSurface::unload() {
+    teardownAll();
+}
+
+void WaylandProcessQmlSurface::killChild() {
+    stopChildProcess(/*forceKill=*/true);
+}
+
+void WaylandProcessQmlSurface::recover() {
+    stopChildProcess(/*forceKill=*/true);
+    m_hung = false;
+    m_loaded = false;
+    (void)spawnHostProcess();
+}
+
+void WaylandProcessQmlSurface::killAndRecover() {
+    killChild();
+    recover();
+}
+
+void WaylandProcessQmlSurface::sendControlLine(const QString& line) {
+    if (m_controlFd < 0) return;
+    const QByteArray bytes = line.toUtf8() + '\n';
+    const char* ptr = bytes.constData();
+    qsizetype rem = bytes.size();
+    while (rem > 0) {
+        const ssize_t n = ::write(m_controlFd, ptr, static_cast<std::size_t>(rem));
+        if (n > 0) {
+            ptr += n;
+            rem -= n;
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
+}
+
+void WaylandProcessQmlSurface::onControlReadable() {
+    if (m_controlFd < 0) return;
+    char buf[1024];
+    while (true) {
+        const ssize_t n = ::read(m_controlFd, buf, sizeof(buf));
+        if (n > 0) {
+            m_controlReadBuf.append(buf, static_cast<qsizetype>(n));
+            continue;
+        }
+        if (n == 0) {
+            if (m_controlNotifier) m_controlNotifier->setEnabled(false);
+            break;
+        }
+        if (errno == EINTR) continue;
+        break;
+    }
+
+    while (true) {
+        const qsizetype nl = m_controlReadBuf.indexOf('\n');
+        if (nl < 0) break;
+        const QString line = QString::fromUtf8(m_controlReadBuf.left(nl)).trimmed();
+        m_controlReadBuf.remove(0, nl + 1);
+        if (!line.isEmpty()) {
+            handleControlMessage(line);
+        }
+    }
+}
+
+void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
+    if (line == QLatin1String("READY")) {
+        m_loaded = true;
+        m_hung = false;
+        m_awaitingPong = false;
+        if (m_container) m_container->setCurrentIndex(kPageSurface);
+        // Kick off 2-second heartbeat watchdog (polling every watchdogIntervalMs/4 so
+        // hang detection triggers promptly right after watchdogIntervalMs).
+        m_watchdogTimer.start(qMax(100, m_watchdogIntervalMs / 4));
+        // Send an immediate first heartbeat ping so callers can verify live responsiveness.
+        ++m_pingSeq;
+        m_awaitingPong = true;
+        m_pingSentTimer.restart();
+        sendControlLine(QStringLiteral("PING:%1").arg(m_pingSeq));
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+        if (m_xdgShell && m_waylandClient) {
+            m_lastWaylandPingSerial = m_xdgShell->ping(m_waylandClient);
+        }
+#endif
+        emit surfaceReady(m_spec.appName, m_container.data());
+        return;
+    }
+
+    if (line.startsWith(QLatin1String("PONG:"))) {
+        bool ok = false;
+        const quint64 seq = line.mid(5).toULongLong(&ok);
+        if (ok && seq == m_pingSeq) {
+            m_awaitingPong = false;
+            ++m_successfulPongs;
+            if (m_hung) {
+                m_hung = false;
+                if (m_container) m_container->setCurrentIndex(kPageSurface);
+            }
+            emit heartbeatPongReceived(seq);
+        }
+        return;
+    }
+
+    if (line == QLatin1String("BACKEND_CRASHED")) {
+        emit backendCrashed(m_spec.appName);
+        return;
+    }
+
+    if (line.startsWith(QLatin1String("ERROR:"))) {
+        const QString err = line.mid(6);
+        m_stoppingIntentionally = true;
+        stopChildProcess(/*forceKill=*/false);
+        emit surfaceFailed(m_spec.appName, err);
+        return;
+    }
+}
+
+void WaylandProcessQmlSurface::onWatchdogTick() {
+    if (!isChildRunning()) {
+        m_watchdogTimer.stop();
+        return;
+    }
+
+    if (m_awaitingPong) {
+        if (m_pingSentTimer.elapsed() >= m_watchdogIntervalMs) {
+            if (!m_hung) {
+                m_hung = true;
+                m_watchdogTimer.stop();
+                qWarning().noquote()
+                    << "WaylandProcessQmlSurface: view" << m_spec.appName
+                    << "did not respond to heartbeat within" << m_watchdogIntervalMs << "ms";
+                if (m_hungLabel) {
+                    m_hungLabel->setText(
+                        QStringLiteral("App Unresponsive — %1 froze (%2 ms without heartbeat)")
+                            .arg(m_spec.appName)
+                            .arg(m_pingSentTimer.elapsed()));
+                }
+                if (m_container) m_container->setCurrentIndex(kPageHung);
+                emit surfaceHung(m_spec.appName);
+                if (m_autoRecoverOnHang) {
+                    killAndRecover();
+                }
+            }
+        }
+        return;
+    }
+
+    ++m_pingSeq;
+    m_awaitingPong = true;
+    m_pingSentTimer.restart();
+    sendControlLine(QStringLiteral("PING:%1").arg(m_pingSeq));
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    if (m_xdgShell && m_waylandClient) {
+        m_lastWaylandPingSerial = m_xdgShell->ping(m_waylandClient);
+    }
+#endif
+}
+
+void WaylandProcessQmlSurface::onChildFinished(int exitCode, QProcess::ExitStatus exitStatus) {
+    m_watchdogTimer.stop();
+    closeControlSocket();
+    m_awaitingPong = false;
+
+    if (m_stoppingIntentionally) {
+        return;
+    }
+
+    const int reportedCode = (exitStatus == QProcess::CrashExit && exitCode == 0) ? -1 : exitCode;
+    qWarning().noquote() << "WaylandProcessQmlSurface: child basecamp-qml-host for"
+                         << m_spec.appName << "exited unexpectedly (code" << reportedCode << ")";
+    if (m_crashedLabel) {
+        m_crashedLabel->setText(
+            QStringLiteral("View Process Stopped — %1 exited (code %2)")
+                .arg(m_spec.appName)
+                .arg(reportedCode));
+    }
+    if (m_container) m_container->setCurrentIndex(kPageCrashed);
+    emit surfaceCrashed(m_spec.appName, reportedCode);
+}
+
+void WaylandProcessQmlSurface::closeControlSocket() {
+    if (m_controlNotifier) {
+        m_controlNotifier->setEnabled(false);
+        m_controlNotifier.reset();
+    }
+    closeFd(m_controlFd);
+}
+
+void WaylandProcessQmlSurface::stopChildProcess(bool forceKill) {
+    m_stoppingIntentionally = true;
+    m_watchdogTimer.stop();
+    m_awaitingPong = false;
+
+    if (m_childProcess) {
+        m_childProcess->disconnect(this);
+        if (m_childProcess->state() != QProcess::NotRunning) {
+            if (!forceKill) {
+                sendControlLine(QStringLiteral("QUIT"));
+                if (!m_childProcess->waitForFinished(1000)) {
+                    m_childProcess->terminate();
+                    if (!m_childProcess->waitForFinished(1000)) {
+                        m_childProcess->kill();
+                        m_childProcess->waitForFinished(2000);
+                    }
+                }
+            } else {
+                m_childProcess->kill();
+                m_childProcess->waitForFinished(2000);
+            }
+        }
+        m_childProcess.reset();
+    }
+
+    closeControlSocket();
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    if (m_shellItem) {
+        m_shellItem->setShellSurface(nullptr);
+        delete m_shellItem;
+        m_shellItem = nullptr;
+    }
+    if (m_compositor && m_compositor->isCreated()) {
+        // Flush pending Wayland disconnect events while compositor is still alive.
+        m_compositor->processWaylandEvents();
+    }
+    m_waylandClient = nullptr;
+    m_xdgToplevel = nullptr;
+#endif
+    m_waylandSurfaceMapped = false;
+}
+
+void WaylandProcessQmlSurface::teardownAll() {
+    stopChildProcess(/*forceKill=*/false);
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    if (m_output) {
+        delete m_output;
+        m_output = nullptr;
+    }
+    if (m_xdgShell) {
+        delete m_xdgShell;
+        m_xdgShell = nullptr;
+    }
+    if (m_compositor) {
+        delete m_compositor;
+        m_compositor = nullptr;
+    }
+#endif
+    if (m_container) {
+        if (m_container->parent() == nullptr) {
+            delete m_container;
+        } else {
+            m_container->deleteLater();
+        }
+        m_container = nullptr;
+    }
+    m_hostQuickWidget = nullptr;
+    m_loaded = false;
+}
+
+}  // namespace logos::views
+
+#endif  // Q_OS_LINUX

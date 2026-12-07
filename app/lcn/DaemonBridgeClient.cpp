@@ -722,13 +722,21 @@ private:
                     found = true;
                 }
             }
+            const bool isSensitive = m.sensitive || (found && call.sensitive);
             if (found && call.on_complete) {
                 logos::qt::CallResult res;
                 res.code = m.code;
                 res.message = std::move(m.message);
                 res.payload_cbor = std::move(m.payload_cbor);
-                res.sensitive = m.sensitive || call.sensitive;
+                res.sensitive = isSensitive;
+                if (isSensitive && !m.detail_cbor.empty()) {
+                    logos::sdk::wipe(m.detail_cbor);
+                }
                 call.on_complete(std::move(res));
+            } else if (isSensitive) {
+                // [P2-C2 / BC-C10]: always wipe sensitive buffers even if caller disappeared.
+                if (!m.payload_cbor.empty()) logos::sdk::wipe(m.payload_cbor);
+                if (!m.detail_cbor.empty()) logos::sdk::wipe(m.detail_cbor);
             }
         } else if (m.ev == "scoped_event") {
             logos::qt::IAppRouteSession::ScopedEventCallback cb;
@@ -802,8 +810,18 @@ private:
                 logos::qt::CallResult r;
                 r.code = m.code ? m.code : 1;
                 r.message = m.message;
+                r.sensitive = m.sensitive || call.sensitive;
                 call.on_complete(std::move(r));
             }
+            if (m.sensitive || (foundCall && call.sensitive)) {
+                if (!m.payload_cbor.empty()) logos::sdk::wipe(m.payload_cbor);
+                if (!m.detail_cbor.empty()) logos::sdk::wipe(m.detail_cbor);
+            }
+        }
+        // Final defense-in-depth wipe on any sensitive frame ([P2-C2 / BC-C10]).
+        if (m.sensitive) {
+            if (!m.payload_cbor.empty()) logos::sdk::wipe(m.payload_cbor);
+            if (!m.detail_cbor.empty()) logos::sdk::wipe(m.detail_cbor);
         }
     }
 

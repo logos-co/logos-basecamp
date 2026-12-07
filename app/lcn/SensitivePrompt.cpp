@@ -13,7 +13,8 @@
 namespace logos::lcn {
 
 void SensitivePrompt::wipeByteArray(QByteArray& buf) noexcept {
-    if (buf.capacity() > 0 && buf.data() != nullptr) {
+    // [P2-C2]: guard with isDetached() so QByteArray COW never detaches a fresh copy!
+    if (!buf.isEmpty() && buf.isDetached()) {
         logos::sdk::secure_zero(buf.data(), static_cast<std::size_t>(buf.size()));
     }
     buf.clear();
@@ -99,11 +100,19 @@ void SensitivePrompt::promptAndSubmit(QWidget* parent,
 
     const int result = dialog.exec();
     QByteArray secretUtf8;
+    QString rawText = edit->text();
+    const qsizetype rawLen = rawText.size();
     if (result == QDialog::Accepted) {
-        secretUtf8 = edit->text().toUtf8();
+        secretUtf8 = rawText.toUtf8();
     }
+    // [P2-C2 / BC-C10]: zero the temporary QString UTF-16 buffer in place before dropping it.
+    if (!rawText.isEmpty() && rawText.isDetached()) {
+        logos::sdk::secure_zero(rawText.data(),
+                                static_cast<std::size_t>(rawText.size()) * sizeof(char16_t));
+    }
+    rawText.clear();
     // Overwrite the QLineEdit buffer before destroying the dialog.
-    edit->setText(QString(edit->text().size(), QLatin1Char('\0')));
+    edit->setText(QString(rawLen, QLatin1Char('\0')));
     edit->clear();
 
     if (result != QDialog::Accepted) {

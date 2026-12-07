@@ -49,6 +49,83 @@
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
 
+    logos-module-builder = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-module-builder?rev=b42fe9d108cf544c76c217860628946ba704103a";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module-v2.follows = "logos-view-module";
+      inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
+    };
+
+    logos-package-manager-ui = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-package-manager-ui?rev=b2a95fd2bd18fb828ff55b36ab3bd9da33bf6cf2";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+      inputs.basecamp-installer-common.follows = "basecamp-installer-common";
+    };
+
+    logos-app-manager-ui = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-app-manager-ui?rev=1f080b304f7c16df4b696a6d34cc89325b88e65e";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+      inputs.basecamp-installer-common.follows = "basecamp-installer-common";
+    };
+
+    logos-storage-ui = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-storage-ui?rev=ea6ffa0972a6daa35bc24a085e35d794331ff381";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
+
+    logos-delivery-demo = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-delivery-demo?rev=33c9e050142a17be4632c7c922dd71edaf4887a4";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
+
+    logos-blockchain-ui = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-blockchain-ui?rev=cdbcdaa153555706f2f48a5ab1c69d33f248efa2";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
+
+    openmetrics-ui = {
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/openmetrics-ui?rev=e9619b6ed874846ef8cccd38bda7439b7855f13d";
+      inputs.nixpkgs.follows = "nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+    };
+
     logos-nix = {
       url = "github:logos-co/logos-nix/6e0f4a7120fced10829b0b3a698ff619a11d4605";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -101,6 +178,13 @@
     , basecamp-installer-common
     , https-fetch-module
     , logos-intents-module
+    , logos-module-builder
+    , logos-package-manager-ui
+    , logos-app-manager-ui
+    , logos-storage-ui
+    , logos-delivery-demo
+    , logos-blockchain-ui
+    , openmetrics-ui
     , logos-nix
     , logos-design-system
     , logos-qt-mcp
@@ -144,8 +228,15 @@
           basecampInstallerCommon = basecamp-installer-common.packages.${system}.qt;
           logosdPkg = logosd-nim.packages.${system}.logosd;
           logosctlPkg = logosd-nim.packages.${system}.logosctl;
+          lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
           httpsFetchModule = https-fetch-module.packages.${system}.default;
           intentsModule = logos-intents-module.packages.${system}.default;
+          appPackageManagerUi = logos-package-manager-ui.packages.${system}.default;
+          appAppManagerUi = logos-app-manager-ui.packages.${system}.default;
+          appStorageUi = logos-storage-ui.packages.${system}.default;
+          appDeliveryDemo = logos-delivery-demo.packages.${system}.default;
+          appBlockchainUi = logos-blockchain-ui.packages.${system}.default;
+          appOpenmetricsUi = openmetrics-ui.packages.${system}.default;
           logosDesignSystem = logos-design-system.packages.${system}.default;
           logosQtMcp = logos-qt-mcp.packages.${system}.default;
           dirBundler = nix-bundle-dir.bundlers.${system}.qtApp;
@@ -162,8 +253,15 @@
         , basecampInstallerCommon
         , logosdPkg
         , logosctlPkg
+        , lcnPkg
         , httpsFetchModule
         , intentsModule
+        , appPackageManagerUi
+        , appAppManagerUi
+        , appStorageUi
+        , appDeliveryDemo
+        , appBlockchainUi
+        , appOpenmetricsUi
         , logosDesignSystem
         , logosQtMcp
         , dirBundler
@@ -242,6 +340,14 @@
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosdPkg logosctlPkg httpsFetchModule intentsModule;
           };
+
+          phase5E2ETest = import ./nix/phase5-e2e-test.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon logosdPkg logosctlPkg lcnPkg
+                    httpsFetchModule intentsModule
+                    appPackageManagerUi appAppManagerUi appStorageUi
+                    appDeliveryDemo appBlockchainUi appOpenmetricsUi;
+          };
         in
         {
           default = app;
@@ -260,8 +366,12 @@
           mock-tests = mockTests;
           sandbox-test = sandboxTest;
           live-daemon-test = liveDaemonTest;
+          phase5-e2e-test = phase5E2ETest;
         }
         // lib.optionalAttrs pkgs.stdenv.isLinux {
+          wayland-isolation-test = import ./nix/wayland-isolation-test.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime;
+          };
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
             name = "logos-basecamp";
@@ -271,14 +381,48 @@
           };
         }
         // lib.optionalAttrs pkgs.stdenv.isDarwin {
-          bin-macos-app = nix-bundle-macos-app.lib.${system}.mkMacOSApp {
+          bin-macos-app = (nix-bundle-macos-app.lib.${system}.mkMacOSApp {
             drv = appDistributed;
             name = "LogosBasecamp";
             bundle = dirBundler appDistributed;
             icon = ./app/macos/logos.icns;
             infoPlist = ./app/macos/Info.plist.in;
             entitlements = ./app/macos/LogosBasecamp.entitlements;
-          };
+          }).overrideAttrs (old: {
+            # Newer nixpkgs splits `xmllint` into `libxml2.bin`.
+            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.libxml2.bin ];
+            # Keep `Frameworks/logos-core` Mach-O companion dylibs out of Resources/qt/qml
+            # (so `Contents/lib/logos-core` stays directly reachable for `LcnCoreRuntime`),
+            # and guard `grep '@loader_path'` against `set -o pipefail` when a dylib has
+            # no `@loader_path` dependencies.
+            buildPhase = builtins.replaceStrings
+              [
+                "case \"$qmldirname\" in *.framework) continue;; esac"
+                "otool -L \"$dylib\" 2>/dev/null | grep '@loader_path' | awk '{print $1}'"
+              ]
+              [
+                "case \"$qmldirname\" in *.framework|logos-core) continue;; esac"
+                "(otool -L \"$dylib\" 2>/dev/null | grep '@loader_path' || true) | awk '{print $1}'"
+              ]
+              old.buildPhase;
+            installPhase = ''
+              appDir="$out/LogosBasecamp.app/Contents"
+              # Packaging conformance audit ([R2], strict Logos Basecamp naming):
+              test -f "$appDir/Info.plist"
+              grep -q "<string>Logos Basecamp</string>" "$appDir/Info.plist"
+              grep -q "<string>co.logos.LogosBasecamp</string>" "$appDir/Info.plist"
+              grep -q "<string>LogosBasecamp</string>" "$appDir/Info.plist"
+              ! grep -q "com.apple.security.app-sandbox" ${./app/macos/LogosBasecamp.entitlements}
+              test -x "$appDir/MacOS/LogosBasecamp"
+              test -x "$appDir/MacOS/logosd"
+              test -x "$appDir/MacOS/logosctl"
+              test -x "$appDir/libexec/logos-core/logos-module-host"
+              test -x "$appDir/libexec/logos-core/logos_keyholder"
+              test -x "$appDir/libexec/logos-core/logos_remote"
+              test -f "$appDir/lib/logos-core/libbasecamp_bridge.dylib"
+              test -f "$appDir/plugins/main_ui/main_ui.dylib"
+            '';
+          });
         }
       );
 
@@ -310,6 +454,9 @@
         mock-tests = self.packages.${system}.mock-tests;
         sandbox-test = self.packages.${system}.sandbox-test;
         live-daemon-test = self.packages.${system}.live-daemon-test;
+        phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
+      } // lib.optionalAttrs pkgs.stdenv.isLinux {
+        wayland-isolation-test = self.packages.${system}.wayland-isolation-test;
       });
 
       devShells = forAllSystems (

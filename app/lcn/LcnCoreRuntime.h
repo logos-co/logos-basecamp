@@ -25,6 +25,17 @@ enum class NodeConnectionMode {
     RemoteFacades = 2,  // Mode T2-Remote: local logosd with remote-module facades ([G327]/[G758])
 };
 
+struct ExtraModuleSpec {
+    QString instance;                         // e.g. "openmetrics_ui_backend"
+    QString module;                           // e.g. "openmetrics_ui_backend"
+    QString artifactPath;                     // path to lib<module>.{so,dylib}
+    QString placement = QStringLiteral("process");  // "process" | "sandbox"
+    QString stateAssignment;                  // defaults to instance if empty
+    std::optional<std::array<std::uint8_t, 32>> primaryContractRoot;
+    bool autoStart = true;
+    bool allowBridgeAccess = true;            // grants basecamp_bridge + basecamp_inspector provider-access
+};
+
 struct NodeConnectionConfig {
     NodeConnectionMode mode = NodeConnectionMode::ManagedLocal;
     QString sessionDir;       // External session dir or managed persistent data root
@@ -40,6 +51,7 @@ struct NodeConnectionConfig {
     QString remoteNodeName;   // Mode T2-Remote: friendly name
     QString remoteRuntimeId;  // Mode T2-Remote: remote runtime UUID v4
     bool allowDevTrust = true;
+    std::vector<ExtraModuleSpec> extraModules;
 };
 
 struct ModuleRecordInfo {
@@ -89,6 +101,14 @@ public:
     QString nodeModeName() const;
     bool isRemoteReadOnly() const { return m_config.mode == NodeConnectionMode::RemoteFacades; }
     QVariantMap nodeStatus() const;
+
+    // Mode T2-Remote fail-closed policy guard ([G327] _sensitive, [G758] remote="never").
+    // Returns false and populates `refusalReasonOut` whenever `isRemoteReadOnly()` is true
+    // and the operation is marked sensitive or declares `remotePolicy == "never"`.
+    bool canInvokeOperation(const QString& methodName,
+                            bool isSensitive,
+                            const QString& remotePolicy = {},
+                            QString* refusalReasonOut = nullptr) const;
 
     // Reconnects in a new mode (ManagedLocal / ExternalLocal / RemoteFacades).
     bool switchNodeMode(const NodeConnectionConfig& newConfig, QString* errorOut = nullptr);
@@ -153,6 +173,8 @@ private:
     bool attachExternalDaemon();
     bool waitForSockets(int timeoutMs);
     void refreshCacheInternal() const;
+    std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
+    QString resolveModuleNameFor(const QString& instanceOrModule) const;
     QString resolveBinary(const QString& overridePath, const QString& name) const;
     QString resolveCompanionLib(const QString& overridePath, const QString& libBaseName) const;
 

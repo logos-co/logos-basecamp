@@ -65,6 +65,30 @@ private slots:
         QVERIFY2(plist.contains(QStringLiteral("CFBundleExecutable")), "plist not parsed");
         QVERIFY2(!plist.value(key).trimmed().isEmpty(), qPrintable(key + " is missing or empty"));
     }
+
+    void enforces_basecamp_naming_and_no_outer_app_sandbox_entitlement()
+    {
+        // Strict naming rule: "Logos Basecamp" / "LogosBasecamp" across bundle metadata.
+        const QString plistPath = QFINDTESTDATA("../app/macos/Info.plist.in");
+        QVERIFY2(!plistPath.isEmpty(), "app/macos/Info.plist.in not found");
+        QString error;
+        const QMap<QString, QString> plist = strings(plistPath, &error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(plist.value(QStringLiteral("CFBundleDisplayName")), QStringLiteral("Logos Basecamp"));
+        QCOMPARE(plist.value(QStringLiteral("CFBundleName")), QStringLiteral("Logos Basecamp"));
+        QCOMPARE(plist.value(QStringLiteral("CFBundleExecutable")), QStringLiteral("LogosBasecamp"));
+        QCOMPARE(plist.value(QStringLiteral("CFBundleIdentifier")), QStringLiteral("co.logos.LogosBasecamp"));
+
+        // [R2]: LogosBasecamp.entitlements MUST NOT enable `com.apple.security.app-sandbox`
+        // so nested Seatbelt `sandbox_init` in child `logos-module-host` processes succeeds!
+        const QString entPath = QFINDTESTDATA("../app/macos/LogosBasecamp.entitlements");
+        QVERIFY2(!entPath.isEmpty(), "app/macos/LogosBasecamp.entitlements not found");
+        QFile entFile(entPath);
+        QVERIFY(entFile.open(QIODevice::ReadOnly));
+        const QString entText = QString::fromUtf8(entFile.readAll());
+        QVERIFY2(!entText.contains(QStringLiteral("com.apple.security.app-sandbox")),
+                 "[R2] LogosBasecamp.entitlements must NOT enable com.apple.security.app-sandbox");
+    }
 };
 
 QTEST_GUILESS_MAIN(MacosInfoPlistTest)

@@ -96,6 +96,38 @@ private slots:
         QVERIFY2(pmErr.isEmpty(), qUtf8Printable(pmErr));
         qInfo() << "Installed packages count:" << installedPkgs.size();
 
+        // 3b. [P2-C1]: Live CA `listGrants`, RC `getPermissionSettings`, and `updatePermissionSettings`
+        //     verifying canonical `module_instance_address` (`runtime_instance_id` + `module_instance_id`),
+        //     CA `inspect` rule, and `[O3]` operator rule against real `logosd`!
+        QString grantsErr;
+        const QVariantList grants = managed.listGrants(QString(), &grantsErr);
+        QVERIFY2(grantsErr.isEmpty(), qUtf8Printable(grantsErr));
+        qInfo() << "Live CA grants count:" << grants.size();
+
+        if (!intentsLib.isEmpty() && QFile::exists(intentsLib)) {
+            QString permErr;
+            const QVariantMap permState =
+                managed.getPermissionSettings(QStringLiteral("intents"), &permErr);
+            QVERIFY2(permErr.isEmpty(), qUtf8Printable(permErr));
+            const QVariantMap stateMap = permState.value(QStringLiteral("state")).toMap();
+            QVERIFY2(stateMap.contains(QStringLiteral("revision")),
+                     "getPermissionSettings response missing state.revision");
+            const quint64 rev0 = stateMap.value(QStringLiteral("revision")).toULongLong();
+
+            QString updErr;
+            const bool updated = managed.updatePermissionSettings(
+                QStringLiteral("intents"), rev0, {}, &updErr);
+            QVERIFY2(updated, qUtf8Printable(updErr));
+
+            const QVariantMap permAfter =
+                managed.getPermissionSettings(QStringLiteral("intents"), &permErr);
+            QVERIFY2(permErr.isEmpty(), qUtf8Printable(permErr));
+            const quint64 rev1 =
+                permAfter.value(QStringLiteral("state")).toMap().value(QStringLiteral("revision")).toULongLong();
+            QCOMPARE(rev1, rev0 + 1);
+            qInfo() << "Live updatePermissionSettings advanced revision:" << rev0 << "->" << rev1;
+        }
+
         // 4. External Attach mode (--session-dir) against the live running logosd!
         {
             NodeConnectionConfig extCfg;

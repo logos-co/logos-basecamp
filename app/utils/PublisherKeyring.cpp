@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 
 #include <algorithm>
 
@@ -127,38 +128,55 @@ bool PublisherKeyring::saveDocument(const TrustDocument& nextDoc,
 
     const std::vector<std::uint8_t> encoded = encodeTrustCbor(nextDoc);
 
-    if (!m_trustPath.isEmpty()) {
+    auto writeAtomic0600 = [&]() -> bool {
+        if (m_trustPath.isEmpty()) return true;
         QDir().mkpath(QFileInfo(m_trustPath).absolutePath());
-        QFile f(m_trustPath);
-        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            if (errorOut) *errorOut = f.errorString();
+        QSaveFile sf(m_trustPath);
+        if (!sf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            if (errorOut) *errorOut = sf.errorString();
             return false;
         }
-        const qint64 written = f.write(reinterpret_cast<const char*>(encoded.data()),
-                                       static_cast<qint64>(encoded.size()));
-        f.close();
+        const qint64 written = sf.write(reinterpret_cast<const char*>(encoded.data()),
+                                        static_cast<qint64>(encoded.size()));
         if (written != static_cast<qint64>(encoded.size())) {
+            sf.cancelWriting();
             if (errorOut) *errorOut = QStringLiteral("Short write to trust.cbor");
+            return false;
+        }
+        if (!sf.commit()) {
+            if (errorOut) *errorOut = sf.errorString();
             return false;
         }
 #ifdef Q_OS_UNIX
         ::chmod(QFile::encodeName(m_trustPath).constData(), 0600);
 #endif
-    }
+        return true;
+    };
 
-    bool reloadedOnline = false;
+    // [P2-C3]: When attached to a live connected logosd, invoke `reload-package-trust`
+    // FIRST (which atomically persists trust.cbor + trust-mark.cbor inside logosd).
+    // Only write via QSaveFile + set m_restartRequired when offline/unavailable or on
+    // withdrawal ([I179]); never write or flag restart on daemon validation rejection!
     if (tryLiveReload && m_liveReload) {
         QString reloadErr;
-        reloadedOnline = m_liveReload(encoded, &reloadErr);
-        if (!reloadedOnline) {
-            // Fall back cleanly to guided restart banner per [BC-C7].
+        const LiveReloadStatus status = m_liveReload(encoded, &reloadErr);
+        if (status == LiveReloadStatus::Rejected) {
+            if (errorOut) *errorOut = reloadErr.isEmpty() ? QStringLiteral("Trust update rejected by daemon") : reloadErr;
+            return false;
+        }
+        if (status == LiveReloadStatus::DaemonUnavailable) {
+            if (!writeAtomic0600()) return false;
             m_restartRequired = true;
             emit restartRequiredChanged();
         }
-    } else if (!tryLiveReload) {
-        // Withdrawals always require a full logosd restart ([I179]).
-        m_restartRequired = true;
-        emit restartRequiredChanged();
+        // AppliedOnline: logosd atomically persisted trust.cbor + trust-mark.cbor online.
+    } else {
+        if (!writeAtomic0600()) return false;
+        if (!tryLiveReload) {
+            // Withdrawals always require a full logosd restart ([I179]).
+            m_restartRequired = true;
+            emit restartRequiredChanged();
+        }
     }
 
     m_doc = nextDoc;

@@ -65,13 +65,21 @@ void PackageCoordinator::configureTrust()
         : LogosBasecampPaths::baseDirectory();
     m_publisherKeyring->setTrustFilePath(QDir(trustDir).filePath(QStringLiteral("trust.cbor")));
     m_publisherKeyring->setLiveReloadCallback(
-        [this](const std::vector<std::uint8_t>& trustCbor, QString* errorOut) -> bool {
+        [this](const std::vector<std::uint8_t>& trustCbor, QString* errorOut) -> logos::trust::LiveReloadStatus {
             auto* live = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
-            if (!live || !live->ctlClient()) return true;
+            if (!live || !live->isConnected() || !live->ctlClient()) {
+                return logos::trust::LiveReloadStatus::DaemonUnavailable;
+            }
             std::string err;
             const auto res = live->ctlClient()->reloadPackageTrust(trustCbor, &err);
-            if (!res && errorOut) *errorOut = QString::fromStdString(err);
-            return res.has_value();
+            if (res.has_value()) {
+                return logos::trust::LiveReloadStatus::AppliedOnline;
+            }
+            if (errorOut) *errorOut = QString::fromStdString(err);
+            if (!live->ctlClient()->ping(1000)) {
+                return logos::trust::LiveReloadStatus::DaemonUnavailable;
+            }
+            return logos::trust::LiveReloadStatus::Rejected;
         });
 
     connect(m_publisherKeyring, &logos::trust::PublisherKeyring::changed,

@@ -12,6 +12,12 @@
 
 namespace logos::trust {
 
+enum class LiveReloadStatus {
+    AppliedOnline,      // logosd atomically persisted trust.cbor + trust-mark.cbor online
+    DaemonUnavailable,  // offline or daemon unreachable -> persist locally + flag restartRequired
+    Rejected,           // daemon rejected invalid trust input -> fail without writing or flagging restart
+};
+
 // Trusted publishers backed by canonical `logos-core-nim.trust.v2` (`trust.cbor`)
 // with SLH-DSA-SHA2-192s 48-byte public keys + `kid`s and monotonic revision
 // continuity ([BC-C7], [I179]).
@@ -21,8 +27,8 @@ namespace logos::trust {
 class PublisherKeyring : public QObject {
     Q_OBJECT
 public:
-    using ReloadCallback = std::function<bool(const std::vector<std::uint8_t>& trustCbor,
-                                              QString* errorOut)>;
+    using ReloadCallback = std::function<LiveReloadStatus(const std::vector<std::uint8_t>& trustCbor,
+                                                          QString* errorOut)>;
 
     explicit PublisherKeyring(QObject* parent = nullptr, LogosKeys logos = defaultLogosKeys());
 

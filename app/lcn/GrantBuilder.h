@@ -22,9 +22,10 @@ struct ModuleInstanceAddress {
     std::string instance_id;
 };
 
+// Closed `logos.runtime.module_provider_address` (`RNT/9.2.runtime-types.cddl:13-16`):
+// ONLY `provider` and optional `runtime_instance_id` (no `instance` field).
 struct ProviderAddress {
     std::optional<std::string> runtime_instance_id;
-    std::string instance_id;
     std::string provider_id;
 };
 
@@ -122,10 +123,16 @@ public:
         const std::optional<ModuleInstanceAddress>& target = std::nullopt,
         std::optional<std::string_view> status = std::nullopt);
 
-    // Builds `logos_runtime_control.update_permission_settings_request` with
-    // canonically sorted `permission-profile.v2` entries.
+    // Builds `logos_runtime_control.get_permission_settings_request`
+    // (`RNT/9.3.runtime-control.cddl:430-432`) with `target: { runtime_instance_id, module_instance_id }`.
+    static logos::sdk::cbor::Value buildGetPermissionSettingsRequest(
+        const ModuleInstanceAddress& target);
+
+    // Builds `logos_runtime_control.update_permission_settings_request`
+    // (`RNT/9.3.runtime-control.cddl:439-443`) with `target: { runtime_instance_id, module_instance_id }`
+    // and canonically sorted `permission-profile.v2` entries.
     static logos::sdk::cbor::Value buildUpdatePermissionSettingsRequest(
-        std::string_view instanceId,
+        const ModuleInstanceAddress& target,
         std::uint64_t expectedRevision,
         const std::vector<PermissionSpec>& permissions);
 

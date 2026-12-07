@@ -74,6 +74,9 @@ public:
     QVariantMap nodeStatus() const;
     QString nodeMode() const;
     bool isRemoteReadOnly() const;
+    QVariantMap checkRemoteOperationPolicy(const QString& methodName,
+                                           bool isSensitive,
+                                           const QString& remotePolicy = {}) const;
     bool switchNodeMode(const logos::lcn::NodeConnectionConfig& config, QString* errorOut = nullptr);
 
 signals:

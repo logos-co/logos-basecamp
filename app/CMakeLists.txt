@@ -23,6 +23,13 @@ endif()
 
 # Zero Qt6::RemoteObjects, zero legacy liblogos / logos-protocol / logos-qt-host / liblgx.
 find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
+if(UNIX AND NOT APPLE)
+    find_package(Qt6 COMPONENTS WaylandCompositor QUIET)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WAYLAND_SERVER IMPORTED_TARGET wayland-server)
+    endif()
+endif()
 find_package(spdlog REQUIRED)
 find_package(yaml-cpp REQUIRED)
 find_package(ICU REQUIRED COMPONENTS uc i18n)
@@ -89,6 +96,12 @@ set(VIEW_SURFACE_SOURCES
     views/InProcessQmlSurface.h
     views/InProcessQmlSurface.cpp
 )
+if(UNIX AND NOT APPLE)
+    list(APPEND VIEW_SURFACE_SOURCES
+        views/WaylandProcessQmlSurface.h
+        views/WaylandProcessQmlSurface.cpp
+    )
+endif()
 
 set(PROJECT_SOURCES
     main.cpp
@@ -238,4 +251,15 @@ endif()
 
 if(APPLE)
     target_link_libraries(LogosBasecamp PRIVATE "-framework Cocoa" "-framework QuartzCore")
+endif()
+
+if(UNIX AND NOT APPLE)
+    if(Qt6WaylandCompositor_FOUND AND TARGET PkgConfig::WAYLAND_SERVER)
+        target_compile_definitions(LogosBasecamp PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1)
+        target_link_libraries(LogosBasecamp PRIVATE
+            Qt6::WaylandCompositor
+            PkgConfig::WAYLAND_SERVER
+        )
+    endif()
+    add_subdirectory(qml_host)
 endif()

@@ -55,6 +55,7 @@ stdenv.mkDerivation rec {
     pkgs.yaml-cpp
   ] ++ pkgs.lib.optionals stdenv.isLinux [
     pkgs.qt6.qtwayland
+    pkgs.wayland
   ];
 
   qtLibPath = pkgs.lib.makeLibraryPath (
@@ -85,6 +86,7 @@ stdenv.mkDerivation rec {
       pkgs.xorg.libXfixes
       pkgs.xorg.libxcb
       pkgs.qt6.qtwayland
+      pkgs.wayland
     ]
   );
 
@@ -188,6 +190,14 @@ fi
 exec "$BINDIR/.LogosBasecamp" "$@"
 WRAPPER_EOF
       chmod +x $out/bin/LogosBasecamp
+    ''}
+
+    # Stage Linux out-of-process QML view host (`basecamp-qml-host`, §1B.2)
+    ${pkgs.lib.optionalString stdenv.isLinux ''
+      test -f build/qml_host/basecamp-qml-host || { echo "Error: basecamp-qml-host binary missing" >&2; exit 1; }
+      cp build/qml_host/basecamp-qml-host $out/libexec/basecamp-qml-host
+      chmod 0755 $out/libexec/basecamp-qml-host
+      ln -s ../libexec/basecamp-qml-host $out/bin/basecamp-qml-host
     ''}
 
     # Stage privilege-free main_ui shell plugin (zero Logos symbols)

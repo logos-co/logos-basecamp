@@ -23,12 +23,20 @@ private slots:
         spec.package_name = "storage_ui";
         spec.package_version = "1.0.0";
         spec.permissions = {
-            GrantBuilder::makeNetPermission("net-outbound", {"tcp"}, "public", {443}),
+            GrantBuilder::makeNetPermission("net-outbound", {"tcp"}, "any", {443}),
             GrantBuilder::makeFsPermission("fs-read", {"/data/public"}),
         };
 
         const cbor::Value req = GrantBuilder::buildGrantA(spec);
         QVERIFY(req.is(cbor::Kind::Map));
+        // [P2-C1]: `consumer` and `target` must use `runtime_instance_id` / `module_instance_id`.
+        const auto* consumer = req.find("consumer");
+        QVERIFY(consumer != nullptr && consumer->is(cbor::Kind::Map));
+        QVERIFY(consumer->find("runtime_instance_id") != nullptr);
+        QVERIFY(consumer->find("module_instance_id") != nullptr);
+        QVERIFY(consumer->find("runtime") == nullptr);
+        QVERIFY(consumer->find("instance") == nullptr);
+
         const auto* scopes = req.find("scopes");
         QVERIFY(scopes != nullptr && scopes->is(cbor::Kind::Array));
         // [G207]: 1 module-execution scope + 2 permission scopes in ONE grant, strictly canonical!
@@ -54,7 +62,7 @@ private slots:
         spec.consumer = {"rt-1", "basecamp_bridge"};
         spec.target = {"rt-1", "delivery_demo_backend"};
         spec.contract_root.fill(0x33);
-        spec.providers.push_back(ProviderAddress{"rt-1", "delivery_module", "prov-1"});
+        spec.providers.push_back(ProviderAddress{"rt-1", "prov-1"});
 
         const cbor::Value req = GrantBuilder::buildGrantC(spec);
         const auto* scopes = req.find("scopes");
@@ -65,6 +73,14 @@ private slots:
         bool sawDiscoverWithoutProviders = false;
         bool sawActionScopeWithProviders = false;
         for (const auto& s : scopes->items()) {
+            // [P2-C1]: schema_commitment must carry all 4 canonical fields.
+            const auto* contract = s.find("contract");
+            QVERIFY(contract != nullptr && contract->is(cbor::Kind::Map));
+            QVERIFY(contract->find("commitment_model") != nullptr);
+            QVERIFY(contract->find("hash_profile") != nullptr);
+            QVERIFY(contract->find("hash_suite") != nullptr);
+            QVERIFY(contract->find("schema_root") != nullptr);
+
             const auto* actions = s.find("actions");
             QVERIFY(actions != nullptr && actions->is(cbor::Kind::Array));
             bool hasDiscover = false;
@@ -78,12 +94,45 @@ private slots:
                          "[I148] discover scope MUST NOT include providers");
                 sawDiscoverWithoutProviders = true;
             } else {
-                QVERIFY(s.find("providers") != nullptr);
+                const auto* provs = s.find("providers");
+                QVERIFY(provs != nullptr && provs->is(cbor::Kind::Array) && !provs->items().empty());
+                // [P2-C1]: closed module_provider_address (provider + optional runtime_instance_id, NO instance)
+                const auto& p0 = provs->items().front();
+                QVERIFY(p0.find("provider") != nullptr);
+                QVERIFY(p0.find("runtime_instance_id") != nullptr);
+                QVERIFY(p0.find("instance") == nullptr);
                 sawActionScopeWithProviders = true;
             }
         }
         QVERIFY(sawDiscoverWithoutProviders);
         QVERIFY(sawActionScopeWithProviders);
+    }
+
+    void permissionSettingsRequestsEncodeTargetAddressAndValidateNetScope()
+    {
+        const ModuleInstanceAddress target{"rt-1", "storage_ui_backend"};
+        const cbor::Value getReq = GrantBuilder::buildGetPermissionSettingsRequest(target);
+        const auto* t1 = getReq.find("target");
+        QVERIFY(t1 != nullptr && t1->is(cbor::Kind::Map));
+        QCOMPARE(QString::fromStdString(std::string(t1->find("runtime_instance_id")->text_view())),
+                 QStringLiteral("rt-1"));
+        QCOMPARE(QString::fromStdString(std::string(t1->find("module_instance_id")->text_view())),
+                 QStringLiteral("storage_ui_backend"));
+
+        const cbor::Value updReq = GrantBuilder::buildUpdatePermissionSettingsRequest(
+            target, 7, {GrantBuilder::makeNetPermission("net-outbound", {"tcp"}, "invalid-scope", {443})});
+        QVERIFY(updReq.find("instance") == nullptr);
+        QVERIFY(updReq.find("target") != nullptr);
+        QCOMPARE(updReq.find("expected_revision")->arg(), std::uint64_t(7));
+
+        // Invalid scope must be omitted from constraints CBOR.
+        const auto* perms = updReq.find("permissions");
+        QVERIFY(perms != nullptr && perms->items().size() == 1);
+        const auto* cBytes = perms->items().front().find("constraints");
+        QVERIFY(cBytes != nullptr && cBytes->is(cbor::Kind::Bytes));
+        auto decC = cbor::decode(cBytes->data());
+        QVERIFY(decC.has_value() && decC->is(cbor::Kind::Map));
+        QVERIFY(decC->find("scope") == nullptr);
     }
 
     void uninstallTeardownFollowsNormativeOrder()
