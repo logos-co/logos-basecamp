@@ -13,6 +13,10 @@ Item {
     property string statusFeedback: ""
     property bool statusError: false
 
+    function fill(template, values) {
+        return template.replace(/%([1-9])/g, (match, n) => n <= values.length ? values[n - 1] : match);
+    }
+
     function applyResult(res, okText) {
         if (res && res.ok) {
             statusError = false
@@ -65,9 +69,10 @@ Item {
                         LogosText {
                             objectName: "nodeConnection.modeValue"
                             Layout.fillWidth: true
-                            text: qsTr("Mode: %1 (%2)").arg(
+                            text: root.fill(qsTr("Mode: %1 (%2)"), [
                                 root.nodeStatus.mode || "managed",
-                                root.nodeStatus.connected ? qsTr("Connected") : qsTr("Disconnected"))
+                                root.nodeStatus.connected ? qsTr("Connected") : qsTr("Disconnected")
+                            ])
                             font.weight: Theme.typography.weightBold
                             color: Theme.palette.text
                             wrapMode: Text.WordWrap

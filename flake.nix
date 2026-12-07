@@ -27,7 +27,7 @@
     };
 
     logos-view-module-runtime = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-view-module-runtime?rev=e75f457ac0abbf6a128dc3bf2cd138721bce5603";
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-view-module-runtime?rev=e6fcfcfa38274916ff177db86df2d9cf567c83d1";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
 
@@ -83,7 +83,7 @@
     };
 
     logos-storage-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-storage-ui?rev=ea6ffa0972a6daa35bc24a085e35d794331ff381";
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-storage-ui?rev=e7058c31994704c18cf5fbaf71995855b94d0250";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -94,7 +94,7 @@
     };
 
     logos-delivery-demo = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-delivery-demo?rev=33c9e050142a17be4632c7c922dd71edaf4887a4";
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-delivery-demo?rev=bac775709544a09e345d69eebf43cb2f6259ff0a";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -105,7 +105,7 @@
     };
 
     logos-blockchain-ui = {
-      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-blockchain-ui?rev=cdbcdaa153555706f2f48a5ab1c69d33f248efa2";
+      url = "git+file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-blockchain-ui?rev=243d641c5e3e3000e75543f8e018c94592bbbfc0";
       inputs.nixpkgs.follows = "nixpkgs";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
@@ -274,10 +274,86 @@
             inherit pkgs common src logosDesignSystem;
           };
 
+          # Stages an LGX v1 built-in UI app (resources + ui/basecamp-app.cbor +
+          # ui/<backend>.lcnbd + verified BLAKE3-256 artifacts.cbor) into plugins/<appId>/
+          # so Basecamp's BuiltInApps anti-hijack check loads it directly from the app bundle.
+          mkEmbeddedUiApp = appId: backendName: uiPkg:
+            pkgs.runCommand "embedded-ui-${appId}" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+              python3 - "${uiPkg}" "${appId}" "${backendName}" "$out/plugins/${appId}" <<'PY'
+import os, shutil, sys
+drv, app_id, backend, dst = sys.argv[1:5]
+def dec(d, p=0):
+    b = d[p]; p += 1; m, a = b >> 5, b & 31
+    def ru(a, p):
+        if a < 24: return a, p
+        if a == 24: return d[p], p + 1
+        if a == 25: return int.from_bytes(d[p:p+2], 'big'), p + 2
+        if a == 26: return int.from_bytes(d[p:p+4], 'big'), p + 4
+        return int.from_bytes(d[p:p+8], 'big'), p + 8
+    if m == 0: return ru(a, p)
+    if m == 1: v, p = ru(a, p); return -1 - v, p
+    if m == 2: n, p = ru(a, p); return d[p:p+n], p + n
+    if m == 3: n, p = ru(a, p); return d[p:p+n].decode('utf-8'), p + n
+    if m == 4:
+        n, p = ru(a, p); arr = []
+        for _ in range(n): v, p = dec(d, p); arr.append(v)
+        return arr, p
+    if m == 5:
+        n, p = ru(a, p); mp = {}
+        for _ in range(n): k, p = dec(d, p); v, p = dec(d, p); mp[k] = v
+        return mp, p
+    return (False if a == 20 else True if a == 21 else None), p
+def head(m, n):
+    if n < 24: return bytes([(m << 5) | n])
+    if n < 256: return bytes([(m << 5) | 24, n])
+    if n < 65536: return bytes([(m << 5) | 25]) + n.to_bytes(2, 'big')
+    return bytes([(m << 5) | 26]) + n.to_bytes(4, 'big')
+def enc(v):
+    if isinstance(v, bytes): return head(2, len(v)) + v
+    if isinstance(v, str): b = v.encode('utf-8'); return head(3, len(b)) + b
+    if isinstance(v, list): return head(4, len(v)) + b"".join(enc(x) for x in v)
+    if isinstance(v, dict):
+        it = sorted(((enc(k), enc(val)) for k, val in v.items()), key=lambda kv: (len(kv[0]), kv[0]))
+        return head(5, len(it)) + b"".join(k + val for k, val in it)
+    raise TypeError(type(v))
+
+m, _ = dec(open(os.path.join(drv, "staged/manifest.cbor"), "rb").read())
+v0 = m["variants"][0]
+vdir = os.path.join(drv, "staged/variants", v0["id"])
+os.makedirs(os.path.join(dst, "ui"), exist_ok=True)
+records = []
+for art in v0["artifacts"]:
+    kind = art["kind"]
+    rel = art["path"]
+    src_f = os.path.join(vdir, rel)
+    if kind == "resource" and rel.startswith("resources/"):
+        out_rel = rel[len("resources/"):]
+    elif art["id"] == "basecamp-app-meta":
+        out_rel = "ui/basecamp-app.cbor"
+    elif art["id"] == "backend-lcnbd":
+        out_rel = f"ui/{backend}.lcnbd"
+    else:
+        continue
+    out_f = os.path.join(dst, out_rel)
+    os.makedirs(os.path.dirname(out_f), exist_ok=True)
+    shutil.copy2(src_f, out_f)
+    records.append({"id": art["id"], "kind": kind, "local_path": out_rel, "hash": art["hash"]})
+records.sort(key=lambda r: r["id"])
+with open(os.path.join(dst, "artifacts.cbor"), "wb") as f:
+    f.write(enc(records))
+PY
+            '';
+
+          embeddedBuiltInApps = [
+            (mkEmbeddedUiApp "package_manager_ui" "package_manager_ui_backend" appPackageManagerUi)
+            (mkEmbeddedUiApp "app_manager_ui" "app_manager_ui_backend" appAppManagerUi)
+          ];
+
           app = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
+            preinstalledApps = embeddedBuiltInApps;
             enableInspector = false;
             useMockBackend = false;
           };
@@ -293,6 +369,7 @@
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo mainUIPlugin;
+            preinstalledApps = embeddedBuiltInApps;
             portable = true;
             enableInspector = false;
             useMockBackend = false;

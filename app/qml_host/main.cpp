@@ -296,10 +296,6 @@ int main(int argc, char* argv[]) {
 
     const bool gpuMode = (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1);
 
-    // Optional Landlock + PR_SET_NO_NEW_PRIVS confinement (after Qt platform init,
-    // before opening any untrusted QML source).
-    applyOptionalLinuxSandbox(installDir, appLibDir, bridgeSocket, gpuMode);
-
     auto* bridge = new LogosQmlBridge(&app);
     std::shared_ptr<logos::lcn::DaemonBridgeClient> bridgeClient;
     std::shared_ptr<logos::qt::IAppRouteSession> routeSession;
@@ -353,10 +349,15 @@ int main(int argc, char* argv[]) {
         if (contractDesc) {
             bridge->registerViewModule(backendModule, routeSession, contractDesc, prefetchModels);
             if (appName != backendModule) {
-                bridge->registerViewModule(appName, routeSession, contractDesc, prefetchModels);
+                bridge->registerViewModuleAlias(appName, backendModule);
             }
         }
     }
+
+    // Optional Landlock + PR_SET_NO_NEW_PRIVS confinement (applied AFTER opening the
+    // single 1:1 `basecamp.sock` fd and BEFORE opening/parsing any untrusted QML source,
+    // so `<session>/run` does not even need to be in the child's Landlock ruleset!).
+    applyOptionalLinuxSandbox(installDir, appLibDir, /*bridgeSocket=*/QString(), gpuMode);
 
     QObject::connect(bridge, &LogosQmlBridge::viewModuleCrashed, &app, [controlFd](const QString&) {
         sendControlLine(controlFd, QStringLiteral("BACKEND_CRASHED"));

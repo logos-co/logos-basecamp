@@ -1250,32 +1250,41 @@ QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstanc
         return {};
     }
 
-    std::mutex mu;
-    std::condition_variable cv;
-    bool done = false;
-    logos::qt::CallResult callRes;
+    struct CallWaitState {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        logos::qt::CallResult callRes;
+    };
+    auto waitState = std::make_shared<CallWaitState>();
     session->submitCall(
         methodName.toStdString(),
         *encRes,
-        [&](logos::qt::CallResult r) {
+        [waitState](logos::qt::CallResult r) {
             {
-                std::lock_guard<std::mutex> lock(mu);
-                callRes = std::move(r);
-                done = true;
+                std::lock_guard<std::mutex> lock(waitState->mu);
+                waitState->callRes = std::move(r);
+                waitState->done = true;
             }
-            cv.notify_all();
+            waitState->cv.notify_all();
         },
         {},
         15000,
         /*sensitive=*/false);
 
+    bool completed = false;
+    logos::qt::CallResult callRes;
     {
-        std::unique_lock<std::mutex> lock(mu);
-        cv.wait_for(lock, std::chrono::seconds(16), [&]() { return done; });
+        std::unique_lock<std::mutex> lock(waitState->mu);
+        waitState->cv.wait_for(lock, std::chrono::seconds(16), [&]() { return waitState->done; });
+        completed = waitState->done;
+        if (completed) {
+            callRes = std::move(waitState->callRes);
+        }
     }
     session->close();
 
-    if (!done) {
+    if (!completed) {
         if (errorOut) *errorOut = QStringLiteral("Inspector call timed out");
         return {};
     }

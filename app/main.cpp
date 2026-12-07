@@ -370,18 +370,89 @@ int main(int argc, char* argv[])
         if (lcn && lcn->loadedModules().contains(QStringLiteral("intents_module"))) {
             intentsHost = std::make_unique<IntentsModuleHost>(
                 [lcn](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
+                    auto finishJson = [&reply](const QVariantMap& map) {
+                        reply(QString::fromUtf8(
+                            QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
+                    };
+
+                    QString rpcMethod = method;
                     QVariantMap params;
-                    for (int i = 0; i < args.size(); ++i)
-                        params.insert(QStringLiteral("arg%1").arg(i), args.at(i));
+                    if (method == QLatin1String("claim")) {
+                        rpcMethod = QStringLiteral("register_presenter");
+                        params.insert(QStringLiteral("display_name"), QStringLiteral("Logos Basecamp"));
+                        params.insert(QStringLiteral("reserved_prefix"), QStringLiteral("basecamp."));
+                    } else if (method == QLatin1String("declare_shell")) {
+                        rpcMethod = QStringLiteral("register_presenter");
+                        params.insert(QStringLiteral("display_name"), QStringLiteral("Logos Basecamp"));
+                        params.insert(QStringLiteral("reserved_prefix"), QStringLiteral("basecamp."));
+                        if (!args.isEmpty())
+                            params.insert(QStringLiteral("secret"), args.at(0).toString());
+                        if (args.size() > 1) {
+                            const QJsonObject shell = QJsonDocument::fromJson(args.at(1).toString().toUtf8()).object();
+                            QVariantList provides;
+                            for (const QJsonValue& v : shell.value(QStringLiteral("provides")).toArray()) {
+                                const QString n = v.isObject() ? v.toObject().value(QStringLiteral("intent")).toString()
+                                                               : v.toString();
+                                if (!n.isEmpty()) provides.append(n);
+                            }
+                            if (!provides.isEmpty()) params.insert(QStringLiteral("provides"), provides);
+                            QVariantList uses;
+                            for (const QJsonValue& v : shell.value(QStringLiteral("uses")).toArray()) {
+                                const QString n = v.toString();
+                                if (!n.isEmpty()) uses.append(n);
+                            }
+                            if (!uses.isEmpty()) params.insert(QStringLiteral("uses"), uses);
+                        }
+                    } else if (method == QLatin1String("set_installed")) {
+                        // Packages in the LCN runtime register their own intent handlers; acknowledge shell sync cleanly.
+                        finishJson({{QStringLiteral("ok"), true}});
+                        return;
+                    } else if (method == QLatin1String("next_work")) {
+                        rpcMethod = QStringLiteral("list_pending_intents");
+                        if (!args.isEmpty())
+                            params.insert(QStringLiteral("secret"), args.at(0).toString());
+                    } else if (method == QLatin1String("answer")) {
+                        rpcMethod = QStringLiteral("respond_intent");
+                        if (!args.isEmpty())
+                            params.insert(QStringLiteral("secret"), args.at(0).toString());
+                        if (args.size() > 1)
+                            params.insert(QStringLiteral("handle"), args.at(1).toString());
+                        bool approved = false;
+                        if (args.size() > 2) {
+                            const QJsonObject ans = QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object();
+                            approved = ans.value(QStringLiteral("approved")).toBool(
+                                ans.value(QStringLiteral("ok")).toBool(false));
+                        }
+                        params.insert(QStringLiteral("approved"), approved);
+                    } else if (method == QLatin1String("shell_request")) {
+                        rpcMethod = QStringLiteral("invoke_intent");
+                        if (args.size() > 1)
+                            params.insert(QStringLiteral("intent"), args.at(1).toString());
+                    } else {
+                        for (int i = 0; i < args.size(); ++i)
+                            params.insert(QStringLiteral("arg%1").arg(i), args.at(i));
+                    }
+
                     QString err;
-                    const QVariantMap res = lcn->invokeInspectorMethod(
-                        QStringLiteral("intents_module"), method, params, &err);
-                    if (!err.isEmpty()) {
+                    QVariantMap res = lcn->invokeInspectorMethod(
+                        QStringLiteral("intents_module"), rpcMethod, params, &err);
+                    if (!err.isEmpty() || res.contains(QStringLiteral("failure"))) {
                         reply(QString());
                         return;
                     }
-                    reply(QString::fromUtf8(
-                        QJsonDocument(QJsonObject::fromVariantMap(res)).toJson(QJsonDocument::Compact)));
+                    if ((method == QLatin1String("claim") || method == QLatin1String("declare_shell"))
+                        && res.contains(QStringLiteral("secret"))) {
+                        res.insert(QStringLiteral("ok"), true);
+                    } else if (method == QLatin1String("next_work")) {
+                        res.insert(QStringLiteral("ok"), true);
+                        if (!res.contains(QStringLiteral("items")))
+                            res.insert(QStringLiteral("items"), QVariantList{});
+                    } else if (method == QLatin1String("answer")) {
+                        res.insert(QStringLiteral("ok"), res.value(QStringLiteral("accepted"), true).toBool());
+                    } else if (method == QLatin1String("shell_request") && res.contains(QStringLiteral("handle"))) {
+                        res.insert(QStringLiteral("ok"), true);
+                    }
+                    finishJson(res);
                 });
 
             auto claimed = std::make_shared<std::optional<bool>>();

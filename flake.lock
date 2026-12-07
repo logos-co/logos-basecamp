@@ -130,16 +130,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796612697,
-        "narHash": "sha256-d/MixwtlGHCm1+yajZT0QYN0tPK2nwC0sYm2oIW2hWo=",
+        "lastModified": 1796647201,
+        "narHash": "sha256-v9oPdqRJ+cSaQUnVzOrymFF3BfaazdMmQpFLt8yZlww=",
         "ref": "refs/heads/logos-core-nim",
-        "rev": "cdbcdaa153555706f2f48a5ab1c69d33f248efa2",
-        "revCount": 121,
+        "rev": "243d641c5e3e3000e75543f8e018c94592bbbfc0",
+        "revCount": 122,
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-blockchain-ui"
       },
       "original": {
-        "rev": "cdbcdaa153555706f2f48a5ab1c69d33f248efa2",
+        "rev": "243d641c5e3e3000e75543f8e018c94592bbbfc0",
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-blockchain-ui"
       }
@@ -263,16 +263,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796612249,
-        "narHash": "sha256-8NWyU8LlO+ScnexbX9xC1DaVYZQhRuoMz0kcYx943B0=",
+        "lastModified": 1796647201,
+        "narHash": "sha256-/ywTfDwNfvjGgFnD8PjmGmyJUAJ9zq7p+3CItkF7uFM=",
         "ref": "refs/heads/logos-core-nim",
-        "rev": "33c9e050142a17be4632c7c922dd71edaf4887a4",
-        "revCount": 57,
+        "rev": "bac775709544a09e345d69eebf43cb2f6259ff0a",
+        "revCount": 58,
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-delivery-demo"
       },
       "original": {
-        "rev": "33c9e050142a17be4632c7c922dd71edaf4887a4",
+        "rev": "bac775709544a09e345d69eebf43cb2f6259ff0a",
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-delivery-demo"
       }
@@ -1897,16 +1897,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796610644,
-        "narHash": "sha256-rDk+ghPOYpiomz1RIPfymmAGRsWbisLtn4j6ucZ3Z04=",
+        "lastModified": 1796647201,
+        "narHash": "sha256-fI+0OWJP7177HEXHnXUXF94EDEGPx/HGTe+yTa8sstw=",
         "ref": "refs/heads/logos-core-nim",
-        "rev": "ea6ffa0972a6daa35bc24a085e35d794331ff381",
-        "revCount": 527,
+        "rev": "e7058c31994704c18cf5fbaf71995855b94d0250",
+        "revCount": 528,
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-storage-ui"
       },
       "original": {
-        "rev": "ea6ffa0972a6daa35bc24a085e35d794331ff381",
+        "rev": "e7058c31994704c18cf5fbaf71995855b94d0250",
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-storage-ui"
       }
@@ -2014,16 +2014,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1796608045,
-        "narHash": "sha256-9kTdoNkRm7nPAYgDk1pdq3YKsiqOzpVafel0KWHKYHU=",
+        "lastModified": 1796647167,
+        "narHash": "sha256-mJNRlzJbaf2aKL/jqffmqEFOiFKWMK0ATzuadwZ6ALs=",
         "ref": "refs/heads/logos-core-nim",
-        "rev": "e75f457ac0abbf6a128dc3bf2cd138721bce5603",
-        "revCount": 70,
+        "rev": "e6fcfcfa38274916ff177db86df2d9cf567c83d1",
+        "revCount": 71,
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-view-module-runtime"
       },
       "original": {
-        "rev": "e75f457ac0abbf6a128dc3bf2cd138721bce5603",
+        "rev": "e6fcfcfa38274916ff177db86df2d9cf567c83d1",
         "type": "git",
         "url": "file:///Users/dlipicar/repos/logos-new-workspace/basecamp-migration/logos-view-module-runtime"
       }

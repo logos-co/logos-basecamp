@@ -69,14 +69,11 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
             m_spec.contractDesc,
             m_spec.prefetchModels);
 
-        // Also register under appName alias when distinct so QML writing
-        // `logos.module("<app>")` or `logos.module("<app>_backend")` both work seamlessly.
+        // Register appName as an alias for backendModule so QML writing
+        // `logos.module("<app>")` or `logos.module("<app>_backend")` share the
+        // exact same hydrated DynamicReplica, CborListModel cache, and ready state.
         if (m_spec.appName != m_spec.backendModule) {
-            m_bridge->registerViewModule(
-                m_spec.appName,
-                m_spec.routeSession,
-                m_spec.contractDesc,
-                m_spec.prefetchModels);
+            m_bridge->registerViewModuleAlias(m_spec.appName, m_spec.backendModule);
         }
 
         // Hydrate view state & prefetch models BEFORE QML `setSource` (§1A.1).
