@@ -29,6 +29,8 @@ IntentDialog {
     property var detailsLookup:     function (name) { return ({}) }
     // Catalog packages that could service this intent and are not installed.
     property var installableLookup: function (intent) { return [] }
+    // Whether this requester's choice may be remembered (never a link's).
+    property var rememberLookup:    function (requester) { return false }
 
     // ── The request on screen. Read-only: openWith() is the only way in, so
     //    the four fields cannot drift out of step with each other. ───────────
@@ -51,7 +53,9 @@ IntentDialog {
 
     // `dispatchId` is the BROKER's id for this request, never the requester's
     // own — that one never leaves its side.
-    signal providerChosen(string dispatchId, string providerName)
+    // `remember`: "once", "app" (this intent from this app) or "any" (from
+    // any app).
+    signal providerChosen(string dispatchId, string providerName, string remember)
     signal choiceCancelled(string dispatchId)
 
     // After the exit transition, however it closed: the slot is free.
@@ -85,6 +89,8 @@ IntentDialog {
         // so nothing nudges the person toward one of them (not even last used).
         d.selected      = d.providers.length === 1 ? (d.providers[0].moduleName || "") : ""
         d.answered      = false
+        d.remember      = "once"
+        d.canRemember   = root.rememberLookup(d.requesterName) === true
         open()
     }
 
@@ -168,6 +174,9 @@ IntentDialog {
         // around this, so the row never squeezes it.
         readonly property int iconSize: 32
 
+        property string remember: "once"
+        property bool canRemember: false
+
         // Human phrasing for the shell's own capabilities. Anything else falls
         // back to the raw name rather than inventing wording for a capability
         // the shell does not define.
@@ -185,7 +194,7 @@ IntentDialog {
 
         function answer(providerName) {
             d.answered = true
-            root.providerChosen(d.dispatchId, providerName)
+            root.providerChosen(d.dispatchId, providerName, d.canRemember ? d.remember : "once")
             root.close()
         }
 
@@ -224,9 +233,9 @@ IntentDialog {
             onClicked: d.cancel()
         },
         // The answer. A row only selects (#612), so the person picks the app,
-        // then confirms, and the button names the app it will open. Disabled
-        // until something is selected; with one provider that one is
-        // preselected.
+        // then how long the choice lasts, then confirms, and the button names
+        // the app it will open. Disabled until something is selected; with one
+        // provider that one is preselected.
         LogosButton {
             objectName: "intentChooserConfirm"
             text: d.selectedName !== "" ? qsTr("Open in %1").arg(d.selectedName) : qsTr("Open")
@@ -490,6 +499,53 @@ IntentDialog {
                                 visible: text !== ""
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // ── Remember (#612) ────────────────────────────────────────────────
+        //
+        // Between the list and the Open button: pick the app, then how long
+        // the choice lasts, then confirm. Every intent gets all three, since
+        // whether one moves value can't be told from its name; the person
+        // decides. Never offered for a link (rememberLookup).
+        ColumnLayout {
+            objectName: "intentChooserRemember"
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.spacing.small
+            visible: d.canRemember
+            spacing: 0
+
+            Repeater {
+                model: [
+                    { key: "once", text: qsTr("Use only this time") },
+                    { key: "app",  text: qsTr("Always for this intent when requested by this app") },
+                    { key: "any",  text: qsTr("Always for this intent when requested by any app") }
+                ]
+
+                // The label is its own text so it wraps on a phone rather than
+                // lose the end of the sentence; tapping it picks the option too.
+                delegate: RowLayout {
+                    id: option
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    LogosRadioButton {
+                        objectName: "intentChooserRemember_" + option.modelData.key
+                        Accessible.name: option.modelData.text
+                        checked: d.remember === option.modelData.key
+                        onClicked: d.remember = option.modelData.key
+                    }
+                    LogosText {
+                        Layout.fillWidth: true
+                        text: option.modelData.text
+                        font.pixelSize: Theme.typography.primaryText
+                        color: Theme.palette.text
+                        wrapMode: Text.Wrap
+
+                        TapHandler { onTapped: d.remember = option.modelData.key }
                     }
                 }
             }

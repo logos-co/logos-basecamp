@@ -113,7 +113,7 @@ TestCase {
 
     // With several, picking a row only selects it (#612): nothing is
     // preselected, Open is disabled until a pick, names the picked app, and is
-    // the answer.
+    // the answer. The remember option can be set between the two.
     function test_several_providers_select_then_open() {
         var dlg = dialogComp.createObject(testCase);
         var spy = chosenSpy.createObject(testCase, { target: dlg });
@@ -568,6 +568,52 @@ TestCase {
         compare(spy.count, 1, "an expanded row still chooses");
         compare(spy.signalArguments[0][1], "wallet_a");
 
+        spy.destroy();
+        dlg.destroy();
+    }
+
+    // How long the choice lasts travels with the answer, and only where the
+    // shell said it may be remembered.
+    function test_the_remember_option_travels_with_the_answer() {
+        var dlg = dialogComp.createObject(testCase);
+        dlg.rememberLookup = function (requester) { return requester === "chat_ui"; };
+        var spy = chosenSpy.createObject(testCase, { target: dlg });
+        dlg.openWith({ dispatchId: "d-app", intent: "wallet.send",
+                       requesterName: "chat_ui", providers: testCase.oneProvider });
+        waitForRendering(testCase);
+
+        var app = null;
+        tryVerify(function () {
+            app = deepFind(dlg.contentItem, "intentChooserRemember_app");
+            return app !== null && app.visible && app.width > 0;
+        }, 5000, "the remember options are offered");
+        verify(deepFind(dlg.contentItem, "intentChooserRemember_once").checked,
+               "this time only, unless the person says otherwise");
+        mouseClick(app);
+        mouseClick(deepFind(dlg.footerItem, "intentChooserConfirm"));
+
+        compare(spy.count, 1, "answered once");
+        compare(spy.signalArguments[0][1], "wallet_a");
+        compare(spy.signalArguments[0][2], "app", "the choice is kept for this app");
+        spy.destroy();
+        dlg.destroy();
+    }
+
+    // A link's request is caused by a web page: nothing is remembered for it.
+    function test_nothing_is_remembered_for_a_link() {
+        var dlg = dialogComp.createObject(testCase);
+        dlg.rememberLookup = function (requester) { return false; };
+        var spy = chosenSpy.createObject(testCase, { target: dlg });
+        dlg.openWith({ dispatchId: "d-link", intent: "wallet.send",
+                       requesterName: "logos_link", providers: testCase.oneProvider });
+        waitForRendering(testCase);
+        var group = deepFind(dlg.contentItem, "intentChooserRemember");
+        verify(group !== null && !group.visible, "no remember options at all");
+        var confirm = deepFind(dlg.footerItem, "intentChooserConfirm");
+        compare(confirm.text, "Open in Wallet A");
+        mouseClick(confirm);
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][2], "once", "this time only");
         spy.destroy();
         dlg.destroy();
     }

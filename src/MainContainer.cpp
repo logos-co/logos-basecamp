@@ -321,6 +321,7 @@ void MainContainer::setupUi()
             Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
             connect(root, SIGNAL(overlayActiveChanged(bool)),
                     this, SLOT(onOverlayActiveChanged(bool)));
+            connect(root, SIGNAL(toastRectChanged()), this, SLOT(syncOverlay()));
         });
     m_overlayWidget->setVisible(false);
 
@@ -430,16 +431,9 @@ void MainContainer::onOnboardingFinished()
     m_onboardingWidget->deleteLater();
 }
 
-void MainContainer::onOverlayActiveChanged(bool active)
+void MainContainer::onOverlayActiveChanged(bool)
 {
-    if (!m_overlayWidget) return;
-    // When a dialog is open, the overlay must catch the click on the
-    // Cancel/Continue buttons — so make it opaque to input. When no
-    // dialog is showing, pass every click through to the sidebar /
-    // content behind it.
-    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, !active);
-    m_overlayWidget->setVisible(active);
-    if (active) m_overlayWidget->raise();
+    syncOverlay();
 }
 
 void MainContainer::onSidebarTooltipRequested(const QString& text, qreal y)
@@ -449,10 +443,30 @@ void MainContainer::onSidebarTooltipRequested(const QString& text, qreal y)
     if (!overlayRoot) return;
     overlayRoot->setProperty("sidebarTooltipText", text);
     overlayRoot->setProperty("sidebarTooltipY", y);
-    if (!m_overlayWidget->isVisible()) {
-        m_overlayWidget->setVisible(true);
-        m_overlayWidget->raise();
-    }
+    syncOverlay();
+}
+
+// The overlay draws over the app views only while it has something to show.
+// A dialog takes the whole window and its clicks; a sidebar tooltip shows the
+// whole overlay, and every click passes through to what is under it; a toast
+// alone shows only itself (masked, as the offline toast is) and takes the
+// clicks on it, for its close button and link, and every other click passes.
+void MainContainer::syncOverlay()
+{
+    if (!m_overlayWidget) return;
+    QObject* overlayRoot = m_overlayWidget->rootObject();
+    if (!overlayRoot) return;
+    const bool dialogUp = overlayRoot->property("anyDialogOpen").toBool();
+    const bool tipUp = !overlayRoot->property("sidebarTooltipText").toString().isEmpty();
+    const QRect toast = overlayRoot->property("toastRect").toRectF().toAlignedRect();
+
+    const bool toastAlone = !dialogUp && !tipUp && !toast.isEmpty();
+    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, !dialogUp && !toastAlone);
+    if (toastAlone) m_overlayWidget->setMask(QRegion(toast));
+    else m_overlayWidget->clearMask();
+    const bool show = dialogUp || tipUp || !toast.isEmpty();
+    m_overlayWidget->setVisible(show);
+    if (show) m_overlayWidget->raise();
 }
 
 bool MainContainer::eventFilter(QObject* watched, QEvent* event)
@@ -466,8 +480,7 @@ bool MainContainer::eventFilter(QObject* watched, QEvent* event)
             QObject* overlayRoot = m_overlayWidget->rootObject();
             if (overlayRoot) {
                 overlayRoot->setProperty("sidebarTooltipText", QString());
-                const bool dialogUp = overlayRoot->property("anyDialogOpen").toBool();
-                if (!dialogUp) m_overlayWidget->setVisible(false);
+                syncOverlay();
             }
         }
     }

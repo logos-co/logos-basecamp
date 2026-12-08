@@ -347,6 +347,7 @@ set(PROJECT_SOURCES
     IntentBroker.cpp
     IntentBridgeAdapter.cpp
     IntentChooserQueue.cpp
+    IntentChoices.cpp
     ConfirmationQueue.cpp
     intents/IntentsModuleHost.cpp
     UIPluginPresenter.cpp

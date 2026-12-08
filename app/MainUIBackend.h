@@ -10,6 +10,7 @@
 #include "utils/HostProfile.h"
 
 #include <QObject>
+#include <QHash>
 #include <QSet>
 #include <QVariantList>
 #include <QVariantMap>
@@ -31,6 +32,7 @@ class IntentChooserQueue;
 class ConfirmationQueue;
 class ShellIntentEndpoint;
 class ShellIntentChooser;
+class IntentChoices;
 class ShellIntentInstaller;
 
 
@@ -238,8 +240,14 @@ public slots:
     Q_INVOKABLE bool respondToShellIntent(const QString& requestId, bool ok,
                                           const QVariant& data = QVariant(),
                                           const QString& error = QString());
+    // `remember`: "app" keeps the choice for this intent from this app, "any"
+    // from any app; anything else is this time only.
     Q_INVOKABLE void resolveIntentChooser(const QString& dispatchId,
-                                          const QString& providerName);
+                                          const QString& providerName,
+                                          const QString& remember = QString());
+    // Whether the chooser offers to remember: never for a link, whose request
+    // a web page causes.
+    Q_INVOKABLE bool canRememberIntentChoice(const QString& requesterName) const;
     Q_INVOKABLE void cancelIntentChooser(const QString& dispatchId);
     // The chooser dialog has closed, after its exit transition: the next one may come up.
     Q_INVOKABLE void intentChooserClosed(const QString& dispatchId);
@@ -375,6 +383,9 @@ signals:
                                 const QString& requesterName,
                                 const QVariantList& providers);
     void intentChooserDismissed(const QString& dispatchId);
+    // A remembered choice routed a request without the chooser: the toast.
+    void intentSwitched(const QString& providerLabel, const QString& intent,
+                        const QString& requesterLabel);
 
     // Nothing installed provides the requested capability, but the catalog
     // knows packages that would. `candidates` is sorted. The REQUESTER is never
@@ -570,6 +581,15 @@ private:
     // same reason: bridges tell it when they go.
     IntentsModuleHost*   m_intentsHost     = nullptr;
     IntentChooserQueue*  m_chooserQueue    = nullptr;
+    // Remembered chooser answers (#612).
+    std::unique_ptr<IntentChoices> m_intentChoices;
+    struct ChooserAsk { QString intent; QString requester; };
+    QHash<QString, ChooserAsk> m_chooserAsks;   // on screen or queued, by dispatch
+    void requestIntentChooser(const QString& id, const QString& intent,
+                              const QString& requester, const QVariantList& providers);
+    void withdrawIntentChooser(const QString& id);
+    void routeIntentChoice(const QString& id, const QString& provider);
+    void pruneIntentChoices();
     ConfirmationQueue*   m_confirmations   = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;
