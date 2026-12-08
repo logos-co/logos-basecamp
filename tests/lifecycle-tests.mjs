@@ -983,7 +983,7 @@ results.push(await runTest("install: reinstalling the same version — wording a
     assertEq(await tileCount(), 1, `${TILE} instances with the app open`);
   }));
 
-// B5. A lower version over a higher one, with the app open. PMUI finds the
+// L5. A lower version over a higher one, with the app open. PMUI finds the
 // package installed at 0.2.1, sees the file carries 0.1.1, and raises
 // confirm_upgrade with mode 1 (PackageTypes/UpgradeMode: Downgrade), never
 // confirm_install — so the shell draws the upgradeCascade dialog in its
