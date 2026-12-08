@@ -68,8 +68,10 @@ Item {
 
     Connections {
         target: root.settings
-        function onDownloadSourceAnswered(source, accepted, error) {
-            settingsView.reportRepositoryResult("setDownloadSource", source, accepted, error)
+        function onDownloadSourceAnswered() {
+            settingsView.reportRepositoryResult("setDownloadSource", "",
+                                                root.settings.downloadSourceAccepted,
+                                                root.settings.downloadSourceError)
         }
     }
 

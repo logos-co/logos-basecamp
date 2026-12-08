@@ -100,10 +100,11 @@ void SettingsService::onModulesChanged()
     emit modulesChanged();
 }
 
-void SettingsService::onDownloadSourceAnswered(const QString& source, bool accepted,
-                                               const QString& error)
+void SettingsService::onDownloadSourceAnswered(bool accepted, const QString& error)
 {
-    emit downloadSourceAnswered(source, accepted, error);
+    m_downloadSourceAccepted = accepted;
+    m_downloadSourceError = accepted ? QString() : error;
+    emit downloadSourceAnswered();
 }
 
 // An app's backend comes and goes with its app.
