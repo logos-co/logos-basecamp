@@ -2,6 +2,8 @@
 
 - [Running Logos Basecamp on `logos-core-nim`](running-logos-core-nim.md)
   - How to build, launch, and test the `logos-core-nim` port of Logos Basecamp, including Managed mode, the full 7-module node + 6 ported UI apps stack (devnet and live Testnet v0.4), remote mode, repo/fork map, verification suites, and troubleshooting.
+- [Logos Basecamp Architecture (`logos-core-nim`)](architecture-logos-core-nim.md)
+  - Detailed architecture guide with diagrams covering process boundaries, runtime ownership and supervision, `logos-core-nim.ui-bridge.v1`, how sandboxed Qt-free C++20 module backends communicate with QML views (`DynamicReplica` + `CborListSource`/`CborListModel`), host-consent intents (`basecamp.sensitive.prompt`, Powerbox `basecamp.files.pick`), QML sandboxing, and Linux Wayland view isolation.
 - [Spec](spec.md)
   - High level description that is not project or stack specific. Describes the business logic, domain model, workflows, features, use cases, and functional requirements of the system.
 - [App-to-app intents](app-to-app-intents.md)
