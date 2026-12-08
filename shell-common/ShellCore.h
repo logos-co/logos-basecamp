@@ -67,6 +67,7 @@ private slots:
     // intercepting when one is.
     void onOverlayActiveChanged(bool active);
     void onTooltipRequested(const QString& text, const QPointF& at);
+    void syncOverlay();
     void onOnboardingFinished();
     void onOnlineChanged();
     void closeOfflineToast();
