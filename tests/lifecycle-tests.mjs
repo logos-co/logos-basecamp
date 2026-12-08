@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // ---------------------------------------------------------------------------
 // logos-basecamp lifecycle tests — the nightly suite of the MCP test plan
-// (B1–B31: install gates, failure paths, uninstall cascades, module IPC,
+// (L1–L31: install gates, failure paths, uninstall cascades, module IPC,
 // restart).
 //
 // Every test gets a fresh app on its own --user-dir, so a test may install,
@@ -480,7 +480,7 @@ console.log(`\nlogos-basecamp lifecycle tests (${process.platform})\n`);
 const suiteStart = Date.now();
 const results = [];
 
-// B1. Cancelling the install gate: no files, no tile, no row, and the pending
+// L1. Cancelling the install gate: no files, no tile, no row, and the pending
 // install slot (PackageCoordinator::cancelInstallGate clears
 // m_pendingInstallRequestId) is free for the next request.
 results.push(await runTest("install: cancelling the install gate leaves nothing behind",
@@ -538,7 +538,7 @@ results.push(await runTest("install: cancelling the install gate leaves nothing 
     assertEq(await rowCount(), rowsBefore, "uiModulesModel.rowCount() after the second cancel");
   }));
 
-// B2. Two local installs asked for back-to-back. Only one dialog may own the
+// L2. Two local installs asked for back-to-back. Only one dialog may own the
 // screen, and each is the person's to answer, so the second waits its turn:
 // Package Manager holds a local file behind the one before it and asks
 // Basecamp only once that one is through. Nothing is refused (before the
@@ -660,7 +660,7 @@ results.push(await runTest("install: two local installs back-to-back — the sec
     await assertNothingRefused("after both installed");
   }));
 
-// B3. An install gate nobody answers. PMUI's confirm_install is an intent the
+// L3. An install gate nobody answers. PMUI's confirm_install is an intent the
 // shell itself provides, dispatched with no chooser, so the broker's
 // Dispatched phase bounds it: 20 s (m_responseTimeoutMs) when the provider
 // had no handler, the 10-minute leak backstop (kChooserBackstopMs) when it
@@ -748,7 +748,7 @@ results.push(await runTest("install: gate left unanswered stays open and still w
     }
   }));
 
-// B4. The same file a second time. PMUI inspects it, finds the package
+// L4. The same file a second time. PMUI inspects it, finds the package
 // installed at that very version, and raises confirm_upgrade with mode 2
 // (PackageTypes/UpgradeMode: Sidegrade), never confirm_install — so the shell
 // draws the upgradeCascade dialog in its reinstall wording
