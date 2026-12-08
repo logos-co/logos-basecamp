@@ -7,6 +7,7 @@
 #include <QQmlEngine>
 #include <QQuickImageProvider>
 
+#include "restricted/AllowedQtModules.h"
 #include "restricted/DenyAllNAMFactory.h"
 #include "restricted/RestrictedUrlInterceptor.h"
 #include "restricted/SandboxImages.h"
@@ -75,17 +76,25 @@ QStringList configure(QQmlEngine* engine,
                 allowedRoots << modDir;
         }
     }
-    // TODO(security): currently allows ALL of Qt's default QML module paths.
-    // Before opening the platform to third-party plugin publishing, narrow
-    // this to an explicit per-module allowlist
+    // Of Qt's own modules, only the allowlisted ones (AllowedQtModules.h). The
+    // app's own dirs are on the import path too, but hold no Qt modules.
+    const QStringList appRoots = {
+        appLibDir.isEmpty() ? QString() : QDir(appLibDir).canonicalPath(),
+        QDir(QCoreApplication::applicationDirPath()).canonicalPath()};
+    QStringList qtRoots;
     for (const QString& p : qtDefaultPaths) {
         if (p.startsWith(QStringLiteral("qrc:"))) continue;
-        const QString canon = QDir(p).canonicalPath();
-        if (!canon.isEmpty() && !allowedRoots.contains(canon))
-            allowedRoots << canon;
+        const QString root = QDir(p).canonicalPath();
+        if (root.isEmpty() || appRoots.contains(root) || qtRoots.contains(root)) continue;
+        qtRoots << root;
+        for (const QString& module : kAllowedQtModules()) {
+            const QString dir = QDir(root + QLatin1Char('/') + module).canonicalPath();
+            if (!dir.isEmpty() && !allowedRoots.contains(dir))
+                allowedRoots << dir;
+        }
     }
     engine->addUrlInterceptor(
-        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel));
+        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots));
 
     // One-line summary so a post-mortem log always shows what the sandbox
     // was configured with for this plugin (install/entry dirs, whether the

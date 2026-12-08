@@ -65,7 +65,12 @@ foreach(slot
     sandboxBlocksFileOutsideRoots
     sandboxAllowsFileUnderInstallDir
     sandboxPassesThroughNonExistentProbe
+    sandboxShadowsSharedLogosModules
     sandboxAllowsQrcScheme
+    sandboxAllowsOnlyListedQtModules
+    qtModuleFixturesLoadUnsandboxed
+    sandboxBlocksQtModuleCreatedFromString
+    sandboxAllowsQtImportsAppsUse
     sandboxSupportsScopedInMemoryImages
     sandboxClampsRequestedSize
     sandboxDecodesAtDisplaySizeAndTurnsPhotosUpright

@@ -6,20 +6,21 @@ import Logos.Controls
 
 Item {
     id: root
-    
+    objectName: "pluginInterfaceView"
+
     property string pluginName: ""
     property var methods: []
     property var events: []
     property string resultText: ""
-
-    signal backClicked()
+    // The host's backend; a test gives its own.
+    property var api: typeof backend !== "undefined" ? backend : null
 
     Component.onCompleted: { loadMethods(); loadEvents() }
     onPluginNameChanged: { loadMethods(); loadEvents() }
 
     function loadMethods() {
-        if (pluginName.length > 0) {
-            let methodsJson = backend.getCoreModuleMethods(pluginName)
+        if (pluginName.length > 0 && api) {
+            let methodsJson = root.api.getCoreModuleMethods(pluginName)
             try {
                 methods = JSON.parse(methodsJson)
             } catch (e) {
@@ -32,9 +33,18 @@ Item {
         }
     }
 
+    // An example for a parameter that isn't plain text.
+    function typeHint(type) {
+        if (type === "bool") return "true or false"
+        if (type === "QStringList") return "[\"a\", \"b\"]"
+        if (type === "QVariantList" || type === "QJsonArray" || type.startsWith("QList<")) return "[1, 2]"
+        if (type === "QVariantMap" || type === "QJsonObject" || type.startsWith("QMap<")) return "{\"key\": 1}"
+        return ""
+    }
+
     function loadEvents() {
-        if (pluginName.length > 0) {
-            let eventsJson = backend.getCoreModuleEvents(pluginName)
+        if (pluginName.length > 0 && api) {
+            let eventsJson = root.api.getCoreModuleEvents(pluginName)
             try {
                 events = JSON.parse(eventsJson)
             } catch (e) {
@@ -47,57 +57,31 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 20
+        spacing: Theme.spacing.xlarge
 
-        // Header with back button
-        RowLayout {
+        // Its way back is Settings' back row, over it.
+        LogosText {
             Layout.fillWidth: true
-            spacing: 16
-
-            Button {
-                objectName: "pluginInterface.back"
-                text: "← Back"
-
-                contentItem: LogosText {
-                    text: parent.text
-                    color: "#ffffff"
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    implicitWidth: 80
-                    implicitHeight: 32
-                    color: parent.pressed ? "#3d3d3d" : "#4b4b4b"
-                    radius: 4
-                }
-
-                onClicked: root.backClicked()
-            }
-
-            LogosText {
-                text: "Interface: " + root.pluginName
-                font.pixelSize: 20
-                font.weight: Font.Bold
-                color: "#ffffff"
-            }
-
-            Item { Layout.fillWidth: true }
+            text: "Interface: " + root.pluginName
+            font.pixelSize: Theme.typography.panelTitleText
+            font.weight: Theme.typography.weightBold
+            color: Theme.palette.text
+            elide: Text.ElideRight
         }
 
         // Methods list
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: "#2d2d2d"
-            radius: 8
-            border.color: "#3d3d3d"
-            border.width: 1
+            color: Theme.palette.backgroundSecondary
+            radius: Theme.spacing.radiusLarge
+            border.color: Theme.palette.border
+            border.width: Theme.size.borderWidth
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: 20
-                spacing: 16
+                anchors.margins: Theme.spacing.xlarge
+                spacing: Theme.spacing.large
 
                 LogosScrollView {
                     id: interfaceScroll
@@ -114,14 +98,14 @@ Item {
                         // to width 0 without always recovering. `availableWidth`
                         // is the stable public property (scrollbars included).
                         width: interfaceScroll.availableWidth
-                        spacing: 8
+                        spacing: Theme.spacing.small
 
                         // ── Methods ──
                         LogosText {
                             text: "Methods"
                             font.pixelSize: Theme.typography.secondaryText
-                            font.weight: Font.Bold
-                            color: "#a0a0a0"
+                            font.weight: Theme.typography.weightBold
+                            color: Theme.palette.textSecondary
                             visible: root.methods.length > 0
                         }
 
@@ -130,57 +114,61 @@ Item {
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: methodColumn.implicitHeight + 24
-                                color: "#363636"
-                                radius: 6
+                                Layout.preferredHeight: methodColumn.implicitHeight + 2 * Theme.spacing.medium
+                                color: Theme.palette.surface
+                                radius: Theme.spacing.radiusMedium
 
                                 ColumnLayout {
                                     id: methodColumn
+                                    readonly property string methodName: modelData.name || modelData
                                     anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 8
+                                    anchors.margins: Theme.spacing.medium
+                                    spacing: Theme.spacing.small
 
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        spacing: 12
+                                        spacing: Theme.spacing.medium
 
-                                        LogosText {
-                                            text: modelData.name || modelData
-                                            font.weight: Font.Bold
-                                            color: "#4A90E2"
-                                        }
+                                        // The signature beside the name while
+                                        // it fits, under it when it doesn't.
+                                        Flow {
+                                            id: methodTitle
+                                            Layout.fillWidth: true
+                                            spacing: Theme.spacing.medium
 
-                                        LogosText {
-                                            text: modelData.signature || ""
-                                            font.pixelSize: Theme.typography.secondaryText
-                                            color: "#808080"
-                                            visible: modelData.signature !== undefined
-                                        }
+                                            LogosText {
+                                                width: Math.min(implicitWidth, methodTitle.width)
+                                                text: modelData.name || modelData
+                                                font.weight: Theme.typography.weightBold
+                                                color: Theme.palette.info
+                                                elide: Text.ElideRight
+                                            }
 
-                                        Item { Layout.fillWidth: true }
-
-                                        Button {
-                                            objectName: "pluginInterface.call." + (modelData.name || modelData)
-                                            text: "Call"
-
-                                            contentItem: LogosText {
-                                                text: parent.text
+                                            LogosText {
+                                                width: Math.min(implicitWidth, methodTitle.width)
+                                                text: modelData.signature || ""
                                                 font.pixelSize: Theme.typography.secondaryText
-                                                color: "#ffffff"
-                                                horizontalAlignment: Text.AlignHCenter
-                                                verticalAlignment: Text.AlignVCenter
+                                                // textTertiary is under 4.5:1 on the surface card.
+                                                color: Theme.palette.textSecondary
+                                                wrapMode: Text.WrapAnywhere
+                                                visible: modelData.signature !== undefined
                                             }
+                                        }
 
-                                            background: Rectangle {
-                                                implicitWidth: 60
-                                                implicitHeight: 26
-                                                color: parent.pressed ? "#45a049" : "#4CAF50"
-                                                radius: 4
-                                            }
+                                        LogosButton {
+                                            objectName: "pluginInterface.call." + methodColumn.methodName
+                                            text: "Call"
+                                            compact: true
+                                            variant: LogosButton.Variant.Primary
 
                                             onClicked: {
-                                                let methodName = modelData.name || modelData
-                                                root.resultText = backend.callCoreModuleMethod(root.pluginName, methodName, "[]")
+                                                let texts = []
+                                                for (let i = 0; i < argRepeater.count; ++i)
+                                                    texts.push(argRepeater.itemAt(i).text)
+                                                root.resultText = root.api.callCoreModuleMethod(
+                                                    root.pluginName, methodColumn.methodName,
+                                                    JSON.stringify(modelData.parameters || []),
+                                                    JSON.stringify(texts))
                                             }
                                         }
                                     }
@@ -188,10 +176,42 @@ Item {
                                     LogosText {
                                         text: modelData.description || ""
                                         font.pixelSize: Theme.typography.secondaryText
-                                        color: "#a0a0a0"
+                                        color: Theme.palette.textSecondary
                                         wrapMode: Text.Wrap
                                         Layout.fillWidth: true
                                         visible: modelData.description !== undefined && modelData.description.length > 0
+                                    }
+
+                                    // One field per parameter, read as its type on Call.
+                                    Repeater {
+                                        id: argRepeater
+                                        model: modelData.parameters || []
+
+                                        ColumnLayout {
+                                            id: arg
+                                            required property var modelData
+                                            required property int index
+                                            readonly property string type: String(modelData.type || "")
+                                            readonly property alias text: argField.text
+                                            Layout.fillWidth: true
+                                            spacing: Theme.spacing.tiny
+
+                                            LogosText {
+                                                Layout.fillWidth: true
+                                                text: (modelData.name || ("argument " + (index + 1)))
+                                                      + (arg.type ? " · " + arg.type : "")
+                                                font.pixelSize: Theme.typography.secondaryText
+                                                color: Theme.palette.textSecondary
+                                                wrapMode: Text.WrapAnywhere
+                                            }
+
+                                            LogosTextField {
+                                                id: argField
+                                                Layout.fillWidth: true
+                                                objectName: "pluginInterface.arg." + methodColumn.methodName + "." + index
+                                                placeholderText: root.typeHint(arg.type)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -200,9 +220,11 @@ Item {
                         // Empty state
                         LogosText {
                             text: "No methods available for this plugin."
-                            color: "#606060"
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.topMargin: 40
+                            color: Theme.palette.textTertiary
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            wrapMode: Text.Wrap
+                            Layout.topMargin: Theme.spacing.xxlarge
                             visible: root.methods.length === 0
                         }
 
@@ -210,9 +232,9 @@ Item {
                         LogosText {
                             text: "Events"
                             font.pixelSize: Theme.typography.secondaryText
-                            font.weight: Font.Bold
-                            color: "#a0a0a0"
-                            Layout.topMargin: 12
+                            font.weight: Theme.typography.weightBold
+                            color: Theme.palette.textSecondary
+                            Layout.topMargin: Theme.spacing.medium
                             visible: root.events.length > 0
                         }
 
@@ -221,41 +243,46 @@ Item {
 
                             Rectangle {
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: eventColumn.implicitHeight + 24
-                                color: "#363636"
-                                radius: 6
+                                Layout.preferredHeight: eventColumn.implicitHeight + 2 * Theme.spacing.medium
+                                color: Theme.palette.surface
+                                radius: Theme.spacing.radiusMedium
 
                                 ColumnLayout {
                                     id: eventColumn
                                     anchors.fill: parent
-                                    anchors.margins: 12
-                                    spacing: 8
+                                    anchors.margins: Theme.spacing.medium
+                                    spacing: Theme.spacing.small
 
-                                    RowLayout {
+                                    // As a method's: beside the name, or under it.
+                                    Flow {
+                                        id: eventTitle
                                         Layout.fillWidth: true
-                                        spacing: 12
+                                        spacing: Theme.spacing.medium
 
                                         LogosText {
+                                            width: Math.min(implicitWidth, eventTitle.width)
                                             text: modelData.name || modelData
-                                            font.weight: Font.Bold
+                                            font.weight: Theme.typography.weightBold
                                             // Amber to distinguish events from the blue methods.
-                                            color: "#E2A04A"
+                                            color: Theme.palette.warning
+                                            elide: Text.ElideRight
                                         }
 
                                         LogosText {
+                                            width: Math.min(implicitWidth, eventTitle.width)
                                             text: modelData.signature || ""
                                             font.pixelSize: Theme.typography.secondaryText
-                                            color: "#808080"
+                                            // textTertiary is under 4.5:1 on the surface card.
+                                            color: Theme.palette.textSecondary
+                                            wrapMode: Text.WrapAnywhere
                                             visible: modelData.signature !== undefined
                                         }
-
-                                        Item { Layout.fillWidth: true }
                                     }
 
                                     LogosText {
                                         text: modelData.description || ""
                                         font.pixelSize: Theme.typography.secondaryText
-                                        color: "#a0a0a0"
+                                        color: Theme.palette.textSecondary
                                         wrapMode: Text.Wrap
                                         Layout.fillWidth: true
                                         visible: modelData.description !== undefined && modelData.description.length > 0
@@ -270,22 +297,22 @@ Item {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 150
-                    color: "#1e1e1e"
-                    radius: 4
-                    border.color: "#4d4d4d"
-                    border.width: 1
+                    color: Theme.palette.surfaceRecessed
+                    radius: Theme.spacing.radiusSmall
+                    border.color: Theme.palette.border
+                    border.width: Theme.size.borderWidth
                     visible: root.resultText.length > 0
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 12
-                        spacing: 8
+                        anchors.margins: Theme.spacing.medium
+                        spacing: Theme.spacing.small
 
                         LogosText {
                             text: "Result:"
                             font.pixelSize: Theme.typography.secondaryText
-                            font.weight: Font.Bold
-                            color: "#a0a0a0"
+                            font.weight: Theme.typography.weightBold
+                            color: Theme.palette.textSecondary
                         }
 
                         LogosScrollView {
@@ -296,9 +323,9 @@ Item {
                             TextArea {
                                 objectName: "pluginInterface.result"
                                 text: root.resultText
-                                font.pixelSize: 12
+                                font.pixelSize: Theme.typography.secondaryText
                                 font.family: Theme.typography.publicSans
-                                color: "#4CAF50"
+                                color: Theme.palette.success
                                 readOnly: true
                                 wrapMode: Text.Wrap
                                 background: Rectangle {

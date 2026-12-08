@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import Logos.Theme
 
 // Directory import, not `import Basecamp.Shell`: the shell's QML is compiled
 // into main_ui as a qt_add_qml_module, so there is no importable module here —
@@ -14,6 +15,9 @@ import "../../src/Basecamp/Shell"
 // The assertion that matters is what it does NOT do — name the app that asked.
 TestCase {
     id: testCase
+    // A desktop window: below 600 px dialogs and menus are phone sheets.
+    width: 900
+    height: 700
     name: "IntentInstallDialog"
     when: windowShown
 
@@ -96,11 +100,26 @@ TestCase {
 
         dlg.openWith("probe.echo", ["probe_ui", "other_ui"], []);
         dlg.select("other_ui");
+        dlg.close();
+        tryVerify(function () { return !dlg.visible; }, 5000, "closed");
 
         // A stale selection carried into the next offer would install a package
         // the user never saw, for a request they were not asked about.
         dlg.openWith("probe.echo", ["probe_ui"]);
         compare(dlg.selectedCandidate, "probe_ui", "reset to the new first candidate");
+
+        dlg.destroy();
+    }
+
+    // An offer the person is reading is not swapped for another under them.
+    function test_a_later_offer_does_not_replace_the_open_one() {
+        var dlg = dialogComp.createObject(testCase);
+
+        dlg.openWith("probe.echo", ["probe_ui", "other_ui"], []);
+        dlg.select("other_ui");
+        dlg.openWith("wallet.send", ["wallet_ui"], []);
+        compare(dlg.intentName, "probe.echo");
+        compare(dlg.selectedCandidate, "other_ui");
 
         dlg.destroy();
     }
@@ -288,6 +307,8 @@ TestCase {
         }, 5000, "the body line is realised");
         verify(body.text.indexOf("installed from") < 0,
                "no origin clause without a repository, got: " + body.text);
+        dlg.close();
+        tryVerify(function () { return !dlg.visible; }, 5000, "closed");
 
         // Two candidates: the list renders, and the subtitle is the module name
         // alone rather than "name · ".
@@ -317,12 +338,11 @@ TestCase {
     }
 
     // The tile falls back to a monogram for every candidate: these are catalog
-    // packages, so there is never artwork. The tint arrives by injection —
-    // the dialog imports no feature module to get it.
-    function test_candidates_get_a_monogram_tile_from_the_injected_colour() {
-        var dlg = dialogComp.createObject(testCase, {
-            fallbackColorFor: function (name) { return "#123456"; }
-        });
+    // packages, so there is never artwork. It has no colour of its own, as the
+    // sidebar's tiles have none.
+    function test_candidates_get_a_monogram_tile_with_no_colour_of_its_own() {
+        var dlg = dialogComp.createObject(testCase, {});
+        compare(dlg.fallbackColorFor, undefined, "no colour can be handed to it");
         dlg.openWith("probe.echo", ["probe_ui", "other_ui"], [
             { moduleName: "probe_ui", displayName: "Probe", repositoryUrl: "" },
             { moduleName: "other_ui", displayName: "Other", repositoryUrl: "" }
@@ -337,7 +357,8 @@ TestCase {
 
         verify(tile.showsMonogram, "no artwork for a catalog package, so a monogram");
         verify(tile.monogram.length > 0, "the monogram is not blank");
-        compare(String(tile.fallbackColor), "#123456", "uses the injected colour");
+        verify(Qt.colorEqual(tile.fallbackColor, Theme.palette.surfaceRaised),
+               "the theme's colour: " + tile.fallbackColor);
         verify(tile.width > 0 && tile.width === tile.height, "square, not collapsed");
         verify(tile.width >= 20 && tile.width <= 32,
                "sized within its row, got " + tile.width);

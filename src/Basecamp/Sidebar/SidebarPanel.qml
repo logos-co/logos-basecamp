@@ -5,6 +5,7 @@ import QtQuick.Layouts
 import Logos.Controls
 import Logos.Theme
 
+import Basecamp.Backend
 import Basecamp.Icons
 
 Control {
@@ -31,13 +32,14 @@ Control {
             { name: "Workspace", icon: BasecampIcons.tents }
         ]
 
-        // `section` is the shell section index (0 is the Workspace above).
+        // `section` is the ShellSection (the Workspace is above).
         // Only those the host offers; a backend without the list offers all.
         readonly property var viewSections: [
-            { name: "Applications",    icon: BasecampIcons.dashboard, section: 1 },
-            { name: "Package Manager", icon: BasecampIcons.modules,   section: 2,
-              app: "package_manager_ui" },
-            { name: "Settings",        icon: BasecampIcons.settings,  section: 3 }
+            { name: "Applications",    icon: BasecampIcons.dashboard, section: ShellSection.AppManager,
+              app: backend.sectionApps ? backend.sectionApps[ShellSection.AppManager] || "" : "" },
+            { name: "Package Manager", icon: BasecampIcons.modules,   section: ShellSection.PackageManager,
+              app: backend.sectionApps ? backend.sectionApps[ShellSection.PackageManager] || "" : "" },
+            { name: "Settings",        icon: BasecampIcons.settings,  section: ShellSection.Settings }
         ].filter(function(item) {
             return !backend.availableSections || backend.availableSections.indexOf(item.section) >= 0
         })
@@ -61,13 +63,14 @@ Control {
     contentItem: ColumnLayout {
         spacing: Theme.spacing.large
 
-        Image {
-            // The Logos λ, as on logos.co (20 × 26 viewBox).
+        LogosIcon {
+            // The Logos λ, as on logos.co (20 × 26 viewBox), in the theme's
+            // text colour: the asset is white.
+            objectName: "sidebar.logo"
             Layout.preferredWidth: 19
             Layout.preferredHeight: 25
             Layout.alignment: Qt.AlignHCenter
             source: BasecampIcons.logo
-            sourceSize: Qt.size(38, 50)   // 2× the drawn size, sharp on HiDPI
         }
 
         SeparatorLine {}
@@ -222,7 +225,7 @@ Control {
     // Reusable component for SeparatorLine
     component SeparatorLine: Rectangle {
         Layout.fillWidth: true
-        Layout.preferredHeight: 1
+        Layout.preferredHeight: Theme.size.borderWidth
         Layout.leftMargin: Theme.spacing.tiny
         Layout.rightMargin: Theme.spacing.tiny
         color: Theme.palette.borderTertiaryMuted

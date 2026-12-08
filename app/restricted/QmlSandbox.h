@@ -15,7 +15,8 @@ namespace QmlSandbox {
 //                     defaults, so the module's own QML/JS resolves;
 //   * a deny-all QQmlNetworkAccessManagerFactory (no network);
 //   * a RestrictedUrlInterceptor confining file/qmldir resolution to the
-//     module's dir + the vetted/Qt roots, forbidding a qmldir under the
+//     module's dir, the vetted Logos.* dirs and Qt's allowlisted modules
+//     (AllowedQtModules.h), forbidding a qmldir under the
 //     module's (untrusted) dir from declaring a native C++ plugin, and forcing
 //     `import Logos.<Reserved>` to always resolve from the vetted appLibDir.
 //
