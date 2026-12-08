@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Logos.Controls
 import Logos.Icons
 import Logos.Theme
+import Basecamp.Installer
 
 // An app asked for something nothing installed can do — but the catalog knows a
 // package that could.
@@ -23,13 +24,6 @@ IntentDialog {
 
     property var displayNameLookup: function (name) { return name }
 
-    // Injected for the same reason displayNameLookup is: this dialog resolves
-    // nothing itself. Reaching into Basecamp.AppManager for AppColors would have
-    // been the one place a Shell dialog imported a feature module for a value
-    // rather than a type — and would drag the whole module into any test that
-    // instantiates this component.
-    property var fallbackColorFor: function (name) { return Theme.palette.surfaceRaised }
-
     readonly property alias intentName: d.intentName
 
     // [{ moduleName, displayName, repositoryUrl }], sorted, as the shell
@@ -44,6 +38,8 @@ IntentDialog {
     signal installRequested(string providerName)
 
     function openWith(intent, candidates, details) {
+        // Not swapped under the person reading it: a later offer is dropped.
+        if (visible) return
         d.intentName = intent || ""
         d.candidates = d.merge(candidates || [], details || [])
         d.selected   = d.candidates.length > 0 ? d.candidates[0].moduleName : ""
@@ -160,7 +156,7 @@ IntentDialog {
                         Layout.preferredHeight: side
                         Layout.alignment: Qt.AlignVCenter
                         label: root.displayNameLookup(modelData.moduleName)
-                        fallbackColor: root.fallbackColorFor(modelData.moduleName)
+                        fallbackColor: Theme.palette.surfaceRaised
                         tileSize: side
                         interactive: false
                     }
@@ -249,7 +245,7 @@ IntentDialog {
         },
         LogosButton {
             objectName: "intentInstallConfirm"
-            text: qsTr("Install")
+            text: Stages.actionWord(Types.RowAction.Install)
             variant: LogosButton.Variant.Primary
             enabled: d.selected !== ""
             onClicked: {

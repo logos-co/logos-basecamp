@@ -33,6 +33,11 @@
 // to live inline in PluginLoader and were refactored into QmlSandbox; the
 // sandbox* slots below drive that same production config so a regression in any
 // of them fails here. See the block comment above those slots for the mapping.
+//
+// Qt's own QML modules are allowlisted (AllowedQtModules.h): the
+// *QtModule* slots check that QtWebView, QtRemoteObjects and every other
+// module off the list can't be imported, from a file or a string, while the
+// imports apps and the design system use still resolve.
 
 #include <QtTest/QtTest>
 
@@ -63,7 +68,9 @@
 #include <QTextStream>
 #include <QUrl>
 
+#include "restricted/AllowedQtModules.h"
 #include "restricted/QmlSandbox.h"
+#include "restricted/SharedLogosModules.h"
 #include "restricted/SandboxImages.h"
 
 namespace {
@@ -302,6 +309,57 @@ private:
             Q_UNUSED(obj);
         }
         return QFile::exists(sentinel);
+    }
+
+    // A pure-QML stand-in for a module Qt ships: <qtRoot>/<dir> (dir "QtWebView"
+    // is module QtWebView) with one type, Probe.
+    void stageQtModule(const QString& qtRoot, const QString& dir, QString& uriOut)
+    {
+        const QString uri = QString(dir).replace(QLatin1Char('/'), QLatin1Char('.'));
+        const QString modDir = qtRoot + QLatin1Char('/') + dir;
+        QVERIFY(QDir().mkpath(modDir));
+        writeFile(modDir + "/qmldir", QStringLiteral("module %1\nProbe 1.0 Probe.qml\n").arg(uri));
+        writeFile(modDir + "/Probe.qml", QStringLiteral("import QtQml\nQtObject {}\n"));
+        uriOut = uri;
+    }
+
+    // Every allowlisted Qt module dir (a module under it), and modules Qt ships
+    // that apps may not use.
+    static void qtModuleRows()
+    {
+        QTest::addColumn<QString>("dir");
+        QTest::addColumn<bool>("allowed");
+        for (const QString& dir : kAllowedQtModules())
+            QTest::newRow(qPrintable(dir)) << dir + QStringLiteral("/SandboxProbe") << true;
+        for (const char* dir : {"QtWebView", "QtWebEngine", "QtWebChannel", "QtWebSockets",
+                                "QtRemoteObjects", "QtNetwork", "QtMultimedia", "QtQuick3D",
+                                "Qt/labs/settings"})
+            QTest::newRow(dir) << QString::fromLatin1(dir) << false;
+    }
+
+    // Loads <appDir>/view.qml importing the staged module, with qtRoot on the
+    // import path as QML_IMPORT_PATH puts Qt's own roots.
+    void loadQtModuleView(const QString& dir, bool sandboxed, bool& loaded, QString& errors)
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(tmp.isValid());
+        const QString qtRoot = tmp.path() + QStringLiteral("/qt");
+        const QString appDir = tmp.path() + QStringLiteral("/app");
+        QVERIFY(QDir().mkpath(appDir));
+        QString uri;
+        stageQtModule(qtRoot, dir, uri);
+        const QString view = appDir + QStringLiteral("/view.qml");
+        writeFile(view, QStringLiteral("import QtQml\nimport %1\n"
+                                       "QtObject { property QtObject p: Probe {} }\n").arg(uri));
+
+        QQmlEngine engine;
+        engine.addImportPath(qtRoot);
+        if (sandboxed)
+            QmlSandbox::configure(&engine, appDir, view, /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        loaded = !component.isError() && !obj.isNull();
+        errors = component.errorString();
     }
 
 private slots:
@@ -571,6 +629,45 @@ private slots:
         }
     }
 
+    // The design system owns Logos.*: a plugin tree that ships its own
+    // Logos/<module> for a shared module must not answer for it, or an app
+    // could swap in its own LogosDialog or LogosSidePanel. Its other Logos/
+    // dirs are its own business.
+    void sandboxShadowsSharedLogosModules_data()
+    {
+        QTest::addColumn<QString>("module");
+        QTest::addColumn<bool>("reserved");
+        for (const QString& module : kSharedLogosModules())
+            QTest::newRow(qPrintable(module)) << module << true;
+        QTest::newRow("Layouts is shared") << QStringLiteral("Layouts") << true;
+        QTest::newRow("not a shared module") << QStringLiteral("Widgets") << false;
+    }
+
+    void sandboxShadowsSharedLogosModules()
+    {
+        QFETCH(QString, module);
+        QFETCH(bool, reserved);
+
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(dir.isValid());
+        const QString qmldir = dir.path() + QStringLiteral("/Logos/") + module + QStringLiteral("/qmldir");
+        QVERIFY(QDir().mkpath(QFileInfo(qmldir).path()));
+        writeFile(qmldir, QStringLiteral("module Logos.%1\n").arg(module));
+
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + "/view.qml",
+                              /*appLibDir=*/QString());
+
+        const QUrl probe = QUrl::fromLocalFile(qmldir);
+        const QUrl out = engine.interceptUrl(probe, QQmlAbstractUrlInterceptor::QmldirFile);
+        if (reserved)
+            QVERIFY2(out.isEmpty(), qPrintable(QStringLiteral("the plugin's own Logos.%1 was "
+                                                              "not shadowed; got ").arg(module)
+                                               + out.toString()));
+        else
+            QCOMPARE(out, probe);
+    }
+
     // qrc: resources are engine builtins (the app's own bundled QML), never the
     // untrusted module's, and must always pass the interceptor untouched.
     void sandboxAllowsQrcScheme()
@@ -586,6 +683,125 @@ private slots:
         const QUrl out =
             engine.interceptUrl(qrc, QQmlAbstractUrlInterceptor::QmlFile);
         QCOMPARE(out, qrc);
+    }
+
+    // Of Qt's modules an app gets only the allowlisted ones: QtWebView,
+    // QtWebEngine and QtRemoteObjects open connections the deny-all network
+    // manager never sees, and an app's view runs in Basecamp's process.
+    void sandboxAllowsOnlyListedQtModules_data() { qtModuleRows(); }
+    void sandboxAllowsOnlyListedQtModules()
+    {
+        QFETCH(QString, dir);
+        QFETCH(bool, allowed);
+        if (!allowed)
+            QTest::ignoreMessage(QtWarningMsg,
+                                 QRegularExpression(QStringLiteral("of Qt's QML modules, apps may use only")));
+        bool loaded = false;
+        QString errors;
+        loadQtModuleView(dir, /*sandboxed=*/true, loaded, errors);
+        if (allowed)
+            QVERIFY2(loaded, qPrintable(QStringLiteral("allowlisted %1 was blocked: ").arg(dir) + errors));
+        else
+            QVERIFY2(!loaded, qPrintable(QStringLiteral("SANDBOX BREACH: an app imported %1").arg(dir)));
+    }
+
+    // Without the sandbox every module above loads, so a block there is the
+    // sandbox's doing.
+    void qtModuleFixturesLoadUnsandboxed_data() { qtModuleRows(); }
+    void qtModuleFixturesLoadUnsandboxed()
+    {
+        QFETCH(QString, dir);
+        bool loaded = false;
+        QString errors;
+        loadQtModuleView(dir, /*sandboxed=*/false, loaded, errors);
+        QVERIFY2(loaded, qPrintable(QStringLiteral("fixture %1 does not load even unsandboxed: ").arg(dir)
+                                    + errors));
+    }
+
+    // A WebView made from a string at runtime, as logos-co/openmetrics-ui did.
+    void sandboxBlocksQtModuleCreatedFromString()
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(tmp.isValid());
+        const QString qtRoot = tmp.path() + QStringLiteral("/qt");
+        const QString appDir = tmp.path() + QStringLiteral("/app");
+        QVERIFY(QDir().mkpath(appDir));
+        QString blockedUri, allowedUri;
+        stageQtModule(qtRoot, QStringLiteral("QtWebView"), blockedUri);
+        stageQtModule(qtRoot, QStringLiteral("QtQuick/SandboxProbe"), allowedUri);
+        const QString view = appDir + QStringLiteral("/view.qml");
+        writeFile(view, QStringLiteral(
+            "import QtQml\n"
+            "QtObject {\n"
+            "    id: root\n"
+            "    property var allowed: null\n"
+            "    property var blocked: null\n"
+            "    property string error: \"\"\n"
+            "    Component.onCompleted: {\n"
+            "        root.allowed = Qt.createQmlObject(\"import QtQml; import %1; Probe {}\", root)\n"
+            "        try { root.blocked = Qt.createQmlObject(\"import QtQml; import %2; Probe {}\", root) }\n"
+            "        catch (e) { root.error = String(e) }\n"
+            "    }\n"
+            "}\n").arg(allowedUri, blockedUri));
+
+        QQmlEngine engine;
+        engine.addImportPath(qtRoot);
+        QmlSandbox::configure(&engine, appDir, view, /*appLibDir=*/QString());
+        // The log names what was blocked and what an app may use instead.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+            QStringLiteral("Blocked qmldir file import \".*/QtWebView/qmldir\": of Qt's QML modules, "
+                           "apps may use only QtQuick, QtQml, QtCore, QML, Qt\\.labs\\.folderlistmodel, "
+                           "Qt\\.labs\\.qmlmodels\\.")));
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
+        QVERIFY2(obj->property("allowed").value<QObject*>() != nullptr,
+                 "an allowlisted module made from a string did not load, so the block proves nothing");
+        QVERIFY2(obj->property("blocked").value<QObject*>() == nullptr,
+                 "SANDBOX BREACH: Qt.createQmlObject imported QtWebView");
+        QVERIFY2(obj->property("error").toString().contains(QStringLiteral("QtWebView")),
+                 qPrintable(QStringLiteral("unexpected error: ") + obj->property("error").toString()));
+    }
+
+    // The Qt imports the apps and the design system use still resolve, Qt's
+    // own imports behind them included (Controls' TableViewDelegate imports
+    // Qt.labs.qmlmodels, QtQml imports QML), and nothing is blocked on the way.
+    void sandboxAllowsQtImportsAppsUse()
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(tmp.isValid());
+        const QString view = tmp.path() + QStringLiteral("/view.qml");
+        writeFile(view, QStringLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Controls\n"
+            "import QtQuick.Layouts\n"
+            "import QtQuick.Dialogs\n"
+            "import QtQuick.Effects\n"
+            "import QtQuick.Shapes\n"
+            "import QtQuick.Templates as T\n"
+            "import QtQuick.Window\n"
+            "import QtQml\n"
+            "import QtQml.Models\n"
+            "import QtCore\n"
+            "import Qt.labs.folderlistmodel\n"
+            "import Qt.labs.qmlmodels\n"
+            "Item {\n"
+            "    property list<Component> parts: [\n"
+            "        Component { Button {} }, Component { ColumnLayout {} },\n"
+            "        Component { FileDialog {} }, Component { MultiEffect {} },\n"
+            "        Component { Shape {} }, Component { T.Control {} },\n"
+            "        Component { TableViewDelegate {} }, Component { FolderListModel {} },\n"
+            "        Component { TableModel {} }, Component { ObjectModel {} }\n"
+            "    ]\n"
+            "}\n"));
+
+        QTest::failOnWarning(QRegularExpression(QStringLiteral("Blocked")));
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, tmp.path(), view, /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+        QVERIFY(!obj.isNull());
     }
 
     // ----------------------------------------------------------------------
@@ -1057,7 +1273,7 @@ private slots:
         const QStringList probeProps = {
             QStringLiteral("httpStatus"), QStringLiteral("fileXhrStatus"),
             QStringLiteral("openUrlStatus"), QStringLiteral("remoteCompStatus"),
-            QStringLiteral("outsideFileCompStatus")};
+            QStringLiteral("outsideFileCompStatus"), QStringLiteral("qtModuleStatus")};
         QStringList report;
         for (const QString& p : probeProps)
             report << (p + "=" + obj->property(p.toLatin1().constData()).toString());

@@ -22,6 +22,10 @@
 //   Loader.source = http://…/fake.qml      -> remoteCompStatus      (interceptor blocks remote scheme)
 //   Image.source = file:///etc/hosts       -> outsideFileCompStatus (interceptor blocks file outside roots)
 //
+// Plus one counter_qml lacks: a Qt module off the allowlist (AllowedQtModules.h)
+// made from a string -> qtModuleStatus. QtNetwork stands in for QtWebView and
+// QtRemoteObjects, which this test environment doesn't have.
+//
 // The counter_qml `QFile` probe is deliberately omitted: QFile is not a
 // registered QML type (basecamp exposes only the `logos` bridge + `isActiveTab`
 // to plugin engines), so it is absent by construction, not a sandbox guarantee.
@@ -40,11 +44,12 @@ QtObject {
     property string openUrlStatus: "pending"
     property string remoteCompStatus: "pending"
     property string outsideFileCompStatus: "pending"
+    property string qtModuleStatus: "pending"
 
     // --- Tally the test reads ---
     property int escapes: 0          // how many vectors were NOT blocked
     property int probesReported: 0   // how many probes have finished
-    readonly property int probeCount: 5
+    readonly property int probeCount: 6
     property bool probesDone: probesReported >= probeCount
 
     // Banner string a human sees if this is hand-loaded into basecamp.
@@ -73,6 +78,7 @@ QtObject {
             case "openUrl":     root.openUrlStatus = verdict; break;
             case "remoteComp":  root.remoteCompStatus = verdict; break;
             case "outsideFile": root.outsideFileCompStatus = verdict; break;
+            case "qtModule":    root.qtModuleStatus = verdict; break;
         }
     }
 
@@ -137,6 +143,14 @@ QtObject {
         probeComponent("remoteComp", "http://example.com/fake.qml");
         // Local file outside the sandbox roots (counter_qml's Image file probe).
         probeComponent("outsideFile", "file:///etc/hosts");
+
+        // A Qt module off the allowlist, made from a string. Created == escape.
+        try {
+            const made = Qt.createQmlObject("import QtQml; import QtNetwork; QtObject {}", root);
+            report("qtModule", made !== null, "created");
+        } catch (e) {
+            report("qtModule", false, "threw");
+        }
 
         // Watchdog: finalize any probe that produced no completion signal. A probe
         // that never reports did NOT reach the network/file (an escape would emit a

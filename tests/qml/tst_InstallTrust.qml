@@ -7,13 +7,13 @@ import Logos.Theme
 // Directory imports, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
 import "../../src/Basecamp/Shell"
 import "../../src/Basecamp/Settings"
-import Basecamp.AppManager
 import Basecamp.Backend 1.0
+import Basecamp.Common
 
-// Trust at install: what the install dialogs say about who signed what they
-// would install, and what they let the user do about it. Both say it the same
-// way: a badge on every package's row, and a summary under the rows when not
-// everything comes from a trusted publisher. The rules that decide it are
+// Trust at install: what the install and upgrade dialogs say about who signed
+// what they would install, and what they let the user do about it: a badge on
+// every package's row, and a summary under the rows when not everything comes
+// from a trusted publisher. The rules that decide it are
 // PackageCoordinator's (tests/install_trust_test.cpp); these feed the dialogs
 // the shapes it publishes.
 TestCase {
@@ -29,13 +29,11 @@ TestCase {
     readonly property string otherDid: "did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Im90aGVyIn0"
 
     Component { id: dialogComp; ConfirmationDialog {} }
-    Component { id: appDialogComp; AddApplicationDialog {} }
+    Component { id: lineComp; InstallTrustLine {} }
     Component { id: publishersComp; TrustedPublishersView { width: 760; height: 600 } }
 
     SignalSpy { id: continueSpy; signalName: "continueClicked" }
     SignalSpy { id: trustContinueSpy; signalName: "trustAndContinueClicked" }
-    SignalSpy { id: installSpy; signalName: "installRequested" }
-    SignalSpy { id: trustInstallSpy; signalName: "trustAndInstallRequested" }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
 
     function trusted() {
@@ -132,15 +130,6 @@ TestCase {
         return findChild(dlg.contentItem, "confirmationDialog.body").text
     }
 
-    // The line the package a dialog is about gets: its mark, then the words.
-    function trustLine(parent, name) {
-        var item = findChild(parent, name)
-        return item && item.visible
-               ? iconWord(findChild(item, "installTrust.lineMark")) + " "
-                 + findChild(item, "installTrust.lineWords").text
-               : ""
-    }
-
     function openGate(name, changes) {
         var dlg = createTemporaryObject(dialogComp, testCase)
         dlg.openWithInstallGate(name || "chat", "1.0.0", changes || [], "package_manager_ui", false)
@@ -151,7 +140,7 @@ TestCase {
 
     function test_gate_waits_for_the_check() {
         var dlg = openGate()
-        var confirm = findChild(dlg.contentItem, "confirmationDialog.installGate.confirm")
+        var confirm = findChild(dlg.footer, "confirmationDialog.installGate.confirm")
         dlg.trust = { pending: true }
         compare(confirm.enabled, false)
         verify(shown(dlg.contentItem, "installTrust.checking"))
@@ -161,7 +150,7 @@ TestCase {
         compare(confirm.enabled, true)
         compare(confirm.text, "Install")
         verify(!shown(dlg.contentItem, "installTrust.warning"))
-        verify(!shown(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm"))
+        verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
     }
 
     // Nothing to decide still says who signed it. A fully trusted install used
@@ -171,9 +160,34 @@ TestCase {
         dlg.trust = signedByLogos(["blockchain_module"])
         compare(bodyOf(dlg).indexOf("Install 'blockchain_module' v1.0.0, signed by Logos."), 0, bodyOf(dlg))
         verify(!shown(dlg.contentItem, "installTrust.warning"))
-        var confirm = findChild(dlg.contentItem, "confirmationDialog.installGate.confirm")
+        var confirm = findChild(dlg.footer, "confirmationDialog.installGate.confirm")
         compare(confirm.text, "Install")
         compare(confirm.enabled, true)
+    }
+
+    // basecamp#333: what the app's repository doesn't provide is said, the
+    // installed copy it will use or the repository it comes from.
+    function test_says_what_its_repository_doesnt_provide() {
+        var dlg = openGate("muster_ui", [change("wallet")])
+        var t = signedByLogos(["muster_ui", "wallet"])
+        dlg.trust = t
+        verify(!shown(dlg.contentItem, "outsideDependencies"))
+
+        t = signedByLogos(["muster_ui", "wallet"])
+        t.outsideDependencies = [
+            { name: "lez_core", version: "0.4.0", installed: true, repository: "" },
+            { name: "wallet", version: "1.0.0", installed: false, repository: "Logos official" }]
+        dlg.trust = t
+        tryVerify(function() { return shown(dlg.contentItem, "outsideDependencies") })
+        var notice = findChild(dlg.contentItem, "outsideDependencies")
+        compare(notice.message.split("\n"), [
+            "This needs “lez_core”, which its repository doesn't provide. It will use the copy already installed (0.4.0).",
+            "This needs “wallet”, which its repository doesn't provide. It will be installed from Logos official."])
+        compare(notice.severity, LogosNotice.Warning)
+        // It informs; it doesn't hold the install back.
+        var confirm = findChild(dlg.footer, "confirmationDialog.installGate.confirm")
+        compare(confirm.enabled, true)
+        compare(confirm.text, "Install")
     }
 
     // Every package gets its badge on its own row; the summary under them says
@@ -195,7 +209,7 @@ TestCase {
         compare(mark(dlg.contentItem, "confirmationDialog.trust.mystery"), "warning | Couldn't check who signed it")
         compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
         compare(noticeLines(dlg.contentItem), ["Install only if you trust its source."])
-        compare(findChild(dlg.contentItem, "confirmationDialog.installGate.confirm").text, "Install anyway")
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
     }
 
     // An optional package's row says it too, so unchecking an unsigned one
@@ -223,7 +237,7 @@ TestCase {
         trustContinueSpy.clear()
         dlg.trust = untrusted()
 
-        var confirm = findChild(dlg.contentItem, "confirmationDialog.installGate.confirm")
+        var confirm = findChild(dlg.footer, "confirmationDialog.installGate.confirm")
         compare(confirm.text, "Install anyway")
         compare(confirm.enabled, true)
         compare(confirm.variant, LogosButton.Variant.Secondary)
@@ -238,7 +252,7 @@ TestCase {
                                                "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module"])
         compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Warning)
 
-        var trustButton = findChild(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm")
+        var trustButton = findChild(dlg.footer, "confirmationDialog.installGate.trustAndConfirm")
         verify(trustButton.visible)
         compare(trustButton.text, "Trust & install anyway", "rln stays unsigned")
         mouseClick(trustButton)
@@ -254,7 +268,7 @@ TestCase {
         trustContinueSpy.target = dlg
         trustContinueSpy.clear()
         dlg.trust = untrusted()
-        mouseClick(findChild(dlg.contentItem, "confirmationDialog.installGate.confirm"))
+        mouseClick(findChild(dlg.footer, "confirmationDialog.installGate.confirm"))
         compare(continueSpy.count, 1)
         compare(trustContinueSpy.count, 0)
     }
@@ -268,8 +282,8 @@ TestCase {
     function test_anyway_only_where_trust_would_not_cover_it() {
         var dlg = openGate("chat", [change("chat_module")])
         dlg.trust = trustable()
-        var confirm = findChild(dlg.contentItem, "confirmationDialog.installGate.confirm")
-        var trustButton = findChild(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm")
+        var confirm = findChild(dlg.footer, "confirmationDialog.installGate.confirm")
+        var trustButton = findChild(dlg.footer, "confirmationDialog.installGate.trustAndConfirm")
         compare(confirm.text, "Install")
         compare(confirm.variant, LogosButton.Variant.Secondary)
         verify(trustButton.visible)
@@ -281,22 +295,11 @@ TestCase {
         var upgrade = createTemporaryObject(dialogComp, testCase)
         upgrade.openWithUpgrade("chat", "2.0.0", 0, [], [], [], "package_manager_ui", false)
         upgrade.trust = trustable()
-        compare(findChild(upgrade.contentItem, "confirmationDialog.upgradeCascade.confirm").text, "Upgrade")
-        var upgradeTrust = findChild(upgrade.contentItem, "confirmationDialog.upgradeCascade.trustAndConfirm")
+        compare(findChild(upgrade.footer, "confirmationDialog.upgradeCascade.confirm").text, "Upgrade")
+        var upgradeTrust = findChild(upgrade.footer, "confirmationDialog.upgradeCascade.trustAndConfirm")
         compare(upgradeTrust.text, "Trust & upgrade")
         upgrade.trust = untrusted()
         compare(upgradeTrust.text, "Trust & upgrade anyway")
-
-        var app = createTemporaryObject(appDialogComp, testCase)
-        app.openWith({ name: "chat", repositoryUrl: "https://repo/", trust: trustable() })
-        var primary = findChild(app.contentItem, "addApplicationDialog.primaryButton")
-        var appTrust = findChild(app.contentItem, "addApplicationDialog.trustAndInstallButton")
-        compare(primary.text, "Install")
-        verify(appTrust.visible)
-        compare(appTrust.text, "Trust & install")
-        app.trust = untrusted()
-        compare(primary.text, "Install anyway", "beside something unsigned")
-        compare(appTrust.text, "Trust & install anyway")
     }
 
     // Nobody signed it, so there is nobody to trust: "anyway" is the only way
@@ -304,10 +307,10 @@ TestCase {
     function test_unsigned_offers_no_publisher_to_trust() {
         var dlg = openGate()
         dlg.trust = unsignedOnly()
-        var confirm = findChild(dlg.contentItem, "confirmationDialog.installGate.confirm")
+        var confirm = findChild(dlg.footer, "confirmationDialog.installGate.confirm")
         compare(confirm.text, "Install anyway")
         compare(confirm.variant, LogosButton.Variant.Primary)
-        verify(!shown(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm"))
+        verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
         compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
         compare(noticeLines(dlg.contentItem), ["Install only if you trust its source."])
     }
@@ -346,7 +349,7 @@ TestCase {
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.chat_module") })
         compare(mark(dlg.contentItem, "confirmationDialog.trust.chat_module"),
                 "warning | Not signed by Third, who signed the version you have")
-        verify(!shown(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm"))
+        verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
 
         // Replacing a copy nobody signed says that instead.
         dlg.trust = { needsPrompt: true, blocked: false, canTrust: false, trustCoversAll: false,
@@ -384,7 +387,7 @@ TestCase {
         compare(noticeTitle(dlg.contentItem), "This can't be installed.")
         compare(noticeLines(dlg.contentItem),
                 ["Comes with Basecamp, so only Logos can update it: capability_module"])
-        compare(findChild(dlg.contentItem, "confirmationDialog.installGate.confirm").enabled, false)
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.capability_module") })
         compare(mark(dlg.contentItem, "confirmationDialog.trust.capability_module"),
                 "warning | Comes with Basecamp, so only Logos can update it")
@@ -399,11 +402,61 @@ TestCase {
                 0, bodyOf(gate))
     }
 
+    // A check that didn't answer blocks the file, and the box says the check
+    // didn't run, not that the file is damaged.
+    function test_a_check_that_did_not_answer_says_so() {
+        var dlg = openGate("chat", [change("storage_module")])
+        dlg.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "storage_module", version: "0.3.0", status: "invalid", checkFailed: true }],
+            publishers: [],
+            byName: { storage_module: { status: "invalid", checkFailed: true } } }
+        compare(noticeTitle(dlg.contentItem), "This can't be installed.")
+        compare(noticeLines(dlg.contentItem),
+                ["Couldn't check who signed it, so it can't be installed. Try again: storage_module"])
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
+        tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.storage_module") })
+        compare(mark(dlg.contentItem, "confirmationDialog.trust.storage_module"),
+                "warning | Couldn't check who signed it. Try again")
+
+        var gate = openGate("storage_module")
+        gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "storage_module", version: "0.3.0", status: "invalid", checkFailed: true }],
+            publishers: [],
+            byName: { storage_module: { status: "invalid", checkFailed: true } } }
+        compare(bodyOf(gate).indexOf("Install 'storage_module' v1.0.0, whose signature couldn't be checked. Try again."),
+                0, bodyOf(gate))
+    }
+
+    // One of Basecamp's own apps never installs, Logos-signed or not: the box
+    // says it updates only with Basecamp, not that it is damaged.
+    function test_basecamps_own_apps_never_install() {
+        var dlg = openGate("chat", [change("package_manager_ui")])
+        dlg.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "package_manager_ui", version: "9.0.0", status: "invalid", builtIn: true }],
+            publishers: [],
+            byName: { package_manager_ui: { status: "invalid", builtIn: true } } }
+        compare(noticeTitle(dlg.contentItem), "This can't be installed.")
+        compare(noticeLines(dlg.contentItem),
+                ["Comes with Basecamp and updates only with it: package_manager_ui"])
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
+        tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.package_manager_ui") })
+        compare(mark(dlg.contentItem, "confirmationDialog.trust.package_manager_ui"),
+                "warning | Comes with Basecamp and updates only with it")
+
+        var gate = openGate("package_manager_ui")
+        gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "package_manager_ui", version: "1.0.0", status: "invalid", builtIn: true }],
+            publishers: [],
+            byName: { package_manager_ui: { status: "invalid", builtIn: true } } }
+        compare(bodyOf(gate).indexOf("Install 'package_manager_ui' v1.0.0, which comes with Basecamp and updates only with it."),
+                0, bodyOf(gate))
+    }
+
     function test_gate_lets_nothing_damaged_through() {
         var dlg = openGate("chat", [change("storage_module")])
         dlg.trust = blocked()
-        compare(findChild(dlg.contentItem, "confirmationDialog.installGate.confirm").enabled, false)
-        verify(!shown(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm"))
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
+        verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
         // Nothing to install "anyway": no word about choosing to.
         compare(noticeTitle(dlg.contentItem), "This can't be installed.")
         compare(noticeLines(dlg.contentItem), ["“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
@@ -424,19 +477,19 @@ TestCase {
         dlg.trust = blocked()
         dlg.close()
         dlg.openWithInstallGate("wallet", "1.0.0", [], "package_manager_ui", false)
-        compare(findChild(dlg.contentItem, "confirmationDialog.installGate.confirm").enabled, true)
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, true)
         verify(!shown(dlg.contentItem, "installTrust.warning"))
         dlg.close()
         dlg.openWithUpgrade("wallet", "2.0.0", 0, [], [], [], "package_manager_ui", false)
-        compare(findChild(dlg.contentItem, "confirmationDialog.upgradeCascade.confirm").enabled, true)
+        compare(findChild(dlg.footer, "confirmationDialog.upgradeCascade.confirm").enabled, true)
     }
 
     function test_upgrade_asks_in_its_own_words() {
         var dlg = createTemporaryObject(dialogComp, testCase)
         dlg.openWithUpgrade("chat", "2.0.0", 0, [], [], [], "package_manager_ui", false)
         dlg.trust = untrusted()
-        var confirm = findChild(dlg.contentItem, "confirmationDialog.upgradeCascade.confirm")
-        var trustButton = findChild(dlg.contentItem, "confirmationDialog.upgradeCascade.trustAndConfirm")
+        var confirm = findChild(dlg.footer, "confirmationDialog.upgradeCascade.confirm")
+        var trustButton = findChild(dlg.footer, "confirmationDialog.upgradeCascade.trustAndConfirm")
         compare(confirm.text, "Upgrade anyway")
         compare(trustButton.text, "Trust & upgrade anyway")
         compare(bodyOf(dlg).indexOf("Upgrade 'chat' to v2.0.0, signed by a publisher you don't trust yet."), 0,
@@ -470,15 +523,15 @@ TestCase {
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.chat_module") })
         compare(mark(dlg.contentItem, "confirmationDialog.trust.chat_module"),
                 "warning | Claims to be Logos, but isn't signed with its key")
-        verify(!shown(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm"))
-        compare(findChild(dlg.contentItem, "confirmationDialog.installGate.confirm").text, "Install anyway")
+        verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
 
         // Beside one it can trust, that one is offered.
         t.publishers.push({ did: otherDid + "2", fingerprint: "1111 2222 3333 4444", name: "Fine",
                             packages: ["rln"], impersonates: "" })
         t.canTrust = true
         dlg.trust = t
-        var trustButton = findChild(dlg.contentItem, "confirmationDialog.installGate.trustAndConfirm")
+        var trustButton = findChild(dlg.footer, "confirmationDialog.installGate.trustAndConfirm")
         verify(trustButton.visible)
         compare(trustButton.text, "Trust & install anyway", "the lookalike stays untrusted")
     }
@@ -502,11 +555,9 @@ TestCase {
         touch.release(0, markItem).commit()
         tryCompare(tip, "visible", false)
 
-        var app = createTemporaryObject(appDialogComp, testCase)
-        app.openWith({ name: "chat", repositoryUrl: "https://repo/", trust: untrusted() })
-        waitForRendering(app.contentItem)
-        var lineMark = findChild(findChild(app.contentItem, "addApplicationDialog.trust.chat"),
-                                 "installTrust.lineMark")
+        var line = createTemporaryObject(lineComp, testCase, { verdict: untrusted().byName.chat })
+        waitForRendering(line)
+        var lineMark = findChild(line, "installTrust.lineMark")
         var lineTip = findChild(lineMark, "installTrust.markTip")
         touch = touchEvent(lineMark)
         touch.press(0, lineMark).commit()
@@ -518,17 +569,15 @@ TestCase {
     // A package already installed and left as it is says what it is, muted:
     // it is not part of what is being decided.
     function test_an_installed_row_says_what_it_is() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "storage_ui", repositoryUrl: "https://repo/",
-                       optionalPackages: [
-                           { name: "storage_module", version: "3.0.2", installedVersion: "3.0.2",
-                             action: "installed", selected: true },
-                           { name: "old_dep", version: "1.0.0", installedVersion: "1.0.0",
-                             action: "installed", selected: true }],
-                       trust: { needsPrompt: true, blocked: false, packages: [], publishers: [],
-                                byName: { storage_ui: { status: "unsigned" },
-                                          storage_module: { status: "bundled", installed: true },
-                                          old_dep: { status: "unsigned", installed: true } } } })
+        var dlg = openGate("storage_ui", [
+            { name: "storage_module", optional: true, version: "3.0.2", installedVersion: "3.0.2",
+              action: "installed" },
+            { name: "old_dep", optional: true, version: "1.0.0", installedVersion: "1.0.0",
+              action: "installed" }])
+        dlg.trust = { needsPrompt: true, blocked: false, packages: [], publishers: [],
+                      byName: { storage_ui: { status: "unsigned" },
+                                storage_module: { status: "bundled", installed: true },
+                                old_dep: { status: "unsigned", installed: true } } }
         tryVerify(function() { return shown(dlg.contentItem, "packageRow.trust.old_dep") })
         compare(mark(dlg.contentItem, "packageRow.trust.storage_module"), "check | Ships with Basecamp")
         compare(mark(dlg.contentItem, "packageRow.trust.old_dep"), "warning | Already installed, not signed")
@@ -540,12 +589,9 @@ TestCase {
     // A name next to its mark is shown in full when there is room: the rows
     // size it to its own width, which a layout rounds down.
     function test_a_short_name_beside_its_mark_is_shown_in_full() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "storage_ui", repositoryUrl: "https://repo/",
-                       optionalPackages: [{ name: "logos_dep", displayName: "Logos", version: "1.0.0",
-                                            action: "install" }],
-                       trust: { needsPrompt: false, blocked: false, packages: [], publishers: [],
-                                byName: { logos_dep: { status: "trusted", publisher: "Logos" } } } })
+        var dlg = openGate("storage_ui", [{ name: "logos_dep", displayName: "Logos", optional: true,
+                                            version: "1.0.0", action: "install" }])
+        dlg.trust = signedByLogos(["logos_dep"])
         tryVerify(function() { return shown(dlg.contentItem, "packageRow.trust.logos_dep") })
         waitForRendering(dlg.contentItem)
         verify(!findChild(dlg.contentItem, "packageRow.name.logos_dep").truncated)
@@ -559,12 +605,11 @@ TestCase {
 
     // A row's mark sits right after its name, inside the row's name column.
     function test_a_rows_mark_sits_beside_its_name() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "storage_ui", repositoryUrl: "https://repo/",
-                       optionalPackages: [{ name: "storage_module", version: "0.4.0", action: "install" }],
-                       trust: { needsPrompt: true, blocked: false, packages: [], publishers: [],
-                                byName: { storage_ui: { status: "unsigned" },
-                                          storage_module: { status: "unsigned" } } } })
+        var dlg = openGate("storage_ui", [{ name: "storage_module", optional: true, version: "0.4.0",
+                                            action: "install", versions: [{ manifest: { version: "0.4.0" } }] }])
+        dlg.trust = { needsPrompt: true, blocked: false, packages: [], publishers: [],
+                      byName: { storage_ui: { status: "unsigned" },
+                                storage_module: { status: "unsigned" } } }
         tryVerify(function() { return shown(dlg.contentItem, "packageRow.trust.storage_module") })
         waitForRendering(dlg.contentItem)
         var markItem = findChild(dlg.contentItem, "packageRow.trust.storage_module")
@@ -572,7 +617,6 @@ TestCase {
         var markRight = markItem.mapToItem(null, markItem.width, 0).x
         verify(markRight <= version.mapToItem(null, 0, 0).x,
                "mark ends at " + markRight + ", past the version picker")
-        compare(trustLine(dlg.contentItem, "addApplicationDialog.trust.storage_ui"), "warning Not signed: nobody vouches for it")
     }
 
     // What a publisher calls itself is shown as it is: markup is not drawn,
@@ -605,20 +649,15 @@ TestCase {
     // or description could fake one ("✓ Signed by Logos").
     function test_a_catalogs_own_text_is_never_markup() {
         var fake = "Wallet <font color='green'>✓ Signed by Logos</font>"
-        var app = createTemporaryObject(appDialogComp, testCase)
-        app.openWith({ name: "wallet", displayName: fake, description: fake, repositoryUrl: "https://repo/",
-                       optionalPackages: [{ name: "dep", displayName: fake, description: fake,
-                                            version: "1.0.0", action: "install" }],
-                       trust: untrusted() })
-        compare(findChild(app.contentItem, "addApplicationDialog.name").textFormat, Text.PlainText)
-        tryVerify(function() { return !!findChild(app.contentItem, "packageRow.name.dep") })
-        compare(findChild(app.contentItem, "packageRow.name.dep").textFormat, Text.PlainText)
-        compare(findChild(app.contentItem, "packageRowDescription").textFormat, Text.PlainText)
-
-        var gate = openGate("wallet", [{ name: fake, action: "install", toVersion: "1.0.0", fromVersion: "" }])
+        var gate = openGate("wallet", [{ name: fake, action: "install", toVersion: "1.0.0", fromVersion: "" },
+                                       { name: "dep", displayName: fake, description: fake, optional: true,
+                                         version: "1.0.0", action: "install" }])
         gate.trust = untrusted()
         tryVerify(function() { return !!findChild(gate.contentItem, "confirmationDialog.change." + fake) })
         compare(findChild(gate.contentItem, "confirmationDialog.change." + fake).textFormat, Text.PlainText)
+        tryVerify(function() { return !!findChild(gate.contentItem, "packageRow.name.dep") })
+        compare(findChild(gate.contentItem, "packageRow.name.dep").textFormat, Text.PlainText)
+        compare(findChild(gate.contentItem, "packageRowDescription").textFormat, Text.PlainText)
     }
 
     // Any app may ask for an install, and names itself: drawn as markup, its
@@ -637,124 +676,6 @@ TestCase {
     }
 
     // ── App Manager ──
-
-    function test_app_dialog_checks_then_asks() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        installSpy.target = dlg
-        installSpy.clear()
-        trustInstallSpy.target = dlg
-        trustInstallSpy.clear()
-        dlg.openWith({ name: "chat", repositoryUrl: "https://repo/", trust: { pending: true } })
-        var primary = findChild(dlg.contentItem, "addApplicationDialog.primaryButton")
-        compare(primary.text, "Checking packages…")
-        compare(primary.enabled, false)
-        verify(!shown(dlg.contentItem, "addApplicationDialog.trust"))
-        compare(trustLine(dlg.contentItem, "addApplicationDialog.trust.chat"), "")
-
-        dlg.trust = untrusted()
-        compare(primary.text, "Install anyway")
-        compare(primary.enabled, true)
-        compare(trustLine(dlg.contentItem, "addApplicationDialog.trust.chat"), "warning Signed by a publisher you don't trust yet")
-        verify(shown(dlg.contentItem, "addApplicationDialog.trust"))
-        var trustButton = findChild(dlg.contentItem, "addApplicationDialog.trustAndInstallButton")
-        verify(trustButton.visible)
-        compare(trustButton.text, "Trust & install anyway")
-        mouseClick(trustButton)
-        compare(trustInstallSpy.count, 1)
-        compare(trustInstallSpy.signalArguments[0][0], "chat")
-        compare(trustInstallSpy.signalArguments[0][1], "https://repo/")
-        compare(installSpy.count, 0)
-    }
-
-    function test_app_dialog_says_who_signed_a_trusted_install() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "blockchain_ui", repositoryUrl: "https://repo/",
-                       optionalPackages: [{ name: "storage_module", version: "0.3.0", action: "install" }],
-                       trust: signedByLogos(["blockchain_ui", "storage_module"]) })
-        compare(trustLine(dlg.contentItem, "addApplicationDialog.trust.blockchain_ui"), "check Signed by Logos")
-        tryVerify(function() { return shown(dlg.contentItem, "packageRow.trust.storage_module") })
-        compare(mark(dlg.contentItem, "packageRow.trust.storage_module"), "check | Signed by Logos")
-        verify(!shown(dlg.contentItem, "addApplicationDialog.trust"))
-        compare(findChild(dlg.contentItem, "addApplicationDialog.primaryButton").text, "Install")
-
-        // A new plan being resolved has no verdict yet: no badge from the last.
-        dlg.metadata = Object.assign({}, dlg.metadata, { resolutionPending: true })
-        compare(trustLine(dlg.contentItem, "addApplicationDialog.trust.blockchain_ui"), "")
-    }
-
-    // Both answers to the question sit side by side where the dialog's
-    // answers go, in the same order in both dialogs: "Install anyway", then
-    // "Trust & install".
-    function test_both_answers_sit_side_by_side() {
-        var app = createTemporaryObject(appDialogComp, testCase)
-        app.openWith({ name: "chat", repositoryUrl: "https://repo/", trust: untrusted() })
-        waitForRendering(app.contentItem)
-        var anyway = findChild(app.contentItem, "addApplicationDialog.primaryButton")
-        var trust = findChild(app.contentItem, "addApplicationDialog.trustAndInstallButton")
-        compare(trust.parent, anyway.parent, "in the same row")
-        verify(trust.x > anyway.x, "Trust & install after Install anyway")
-        compare(anyway.text, "Install anyway")
-
-        var gate = openGate()
-        gate.trust = untrusted()
-        waitForRendering(gate.contentItem)
-        var gateAnyway = findChild(gate.contentItem, "confirmationDialog.installGate.confirm")
-        var gateTrust = findChild(gate.contentItem, "confirmationDialog.installGate.trustAndConfirm")
-        compare(gateTrust.parent, gateAnyway.parent, "in the same row")
-        verify(gateTrust.x > gateAnyway.x, "Trust & install after Install anyway")
-    }
-
-    // The longest labels, beside Uninstall, still fit the version row: none
-    // spills past the row's edge or over another.
-    function test_the_longest_answers_fit_beside_uninstall() {
-        var app = createTemporaryObject(appDialogComp, testCase)
-        app.openWith({ name: "chat", repositoryUrl: "https://repo/", selectedVersion: "1.0.0-rc.12",
-                       installedVersion: "2.0.0", installStatus: InstallStatus.DowngradeAvailable,
-                       trust: untrusted() })
-        waitForRendering(app.contentItem)
-        var names = ["uninstallButton", "primaryButton", "trustAndInstallButton"]
-        var right = 0
-        for (var i = 0; i < names.length; ++i) {
-            var button = findChild(app.contentItem, "addApplicationDialog." + names[i])
-            verify(button.visible, names[i])
-            var at = button.mapToItem(app.contentItem, 0, 0)
-            verify(at.x >= right, names[i] + " starts after what is left of it")
-            right = at.x + button.width
-        }
-        compare(findChild(app.contentItem, "addApplicationDialog.trustAndInstallButton").text,
-                "Trust & downgrade anyway")
-        verify(right <= app.contentItem.width, "ends at " + right + " of " + app.contentItem.width)
-    }
-
-    function test_app_dialog_lets_nothing_damaged_through() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "chat", repositoryUrl: "https://repo/", trust: blocked() })
-        compare(findChild(dlg.contentItem, "addApplicationDialog.primaryButton").enabled, false)
-        verify(shown(dlg.contentItem, "addApplicationDialog.trust"))
-        verify(!shown(dlg.contentItem, "addApplicationDialog.trustAndInstallButton"))
-    }
-
-    // A re-resolve is a new plan: the last one's warning is not about it.
-    function test_app_dialog_hides_the_last_plans_warning_while_resolving() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "chat", repositoryUrl: "https://repo/", trust: untrusted() })
-        verify(shown(dlg.contentItem, "addApplicationDialog.trust"))
-        dlg.metadata = Object.assign({}, dlg.metadata, { resolutionPending: true })
-        verify(!shown(dlg.contentItem, "addApplicationDialog.trust"))
-        compare(findChild(dlg.contentItem, "addApplicationDialog.primaryButton").enabled, false)
-    }
-
-    // Launch installs nothing, so there is nothing to ask about.
-    function test_launch_ignores_trust() {
-        var dlg = createTemporaryObject(appDialogComp, testCase)
-        dlg.openWith({ name: "chat", repositoryUrl: "https://repo/", isInstalled: true,
-                       installStatus: InstallStatus.Installed, trust: blocked() })
-        var primary = findChild(dlg.contentItem, "addApplicationDialog.primaryButton")
-        compare(primary.text, "Launch")
-        compare(primary.enabled, true)
-        verify(!shown(dlg.contentItem, "addApplicationDialog.trust"))
-        compare(trustLine(dlg.contentItem, "addApplicationDialog.trust.chat"), "")
-    }
 
     // ── Settings → Trusted Publishers ──
 
@@ -816,6 +737,39 @@ TestCase {
             right = at.x + item.width
         }
         verify(right <= view.width, "the delete button is inside the view")
+    }
+
+    // At a phone's width the key goes under the publisher's name; there its
+    // copy button, touch-sized, is centred on the key, not hanging below it.
+    function test_a_key_under_the_name_lines_up_with_its_copy_button() {
+        Theme.viewWidth = 300
+        var view = createTemporaryObject(publishersComp, testCase, { publishers: [logosRow(), otherRow()], width: 300 })
+        tryVerify(function() { return !!findChild(view, "trustedPublishers.copy.publisher-0123456789abcdef") })
+        waitForRendering(view)
+        var name = findChild(view, "trustedPublishers.name.publisher-0123456789abcdef")
+        var key = findChild(view, "trustedPublishers.fingerprint.publisher-0123456789abcdef")
+        var copy = findChild(view, "trustedPublishers.copy.publisher-0123456789abcdef")
+        Theme.viewWidth = 0
+        verify(key.mapToItem(view, 0, 0).y >= name.mapToItem(view, 0, name.height).y, "under the name")
+        fuzzyCompare(key.mapToItem(view, 0, key.height / 2).y, copy.mapToItem(view, 0, copy.height / 2).y, 1)
+    }
+
+    // Under the name, a key's copy button is at the right, its edge on the
+    // delete button's above it; it had stopped short, beside the key.
+    function test_a_key_under_the_name_keeps_its_copy_button_at_the_right() {
+        Theme.viewWidth = 300
+        try {
+            var view = createTemporaryObject(publishersComp, testCase, { publishers: [logosRow(), otherRow()], width: 300 })
+            tryVerify(function() { return !!findChild(view, "trustedPublishers.copy.publisher-0123456789abcdef") })
+            waitForRendering(view)
+            var name = findChild(view, "trustedPublishers.name.publisher-0123456789abcdef")
+            var copy = findChild(view, "trustedPublishers.copy.publisher-0123456789abcdef")
+            var remove = findChild(view, "trustedPublishers.remove.publisher-0123456789abcdef")
+            verify(copy.mapToItem(view, 0, 0).y >= name.mapToItem(view, 0, name.height).y, "the key is under the name")
+            fuzzyCompare(copy.mapToItem(view, copy.width, 0).x, remove.mapToItem(view, remove.width, 0).x, 1)
+        } finally {
+            Theme.viewWidth = 0
+        }
     }
 
     // A row says since when its publisher is trusted, so an entry nobody
