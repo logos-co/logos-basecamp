@@ -53,6 +53,9 @@ class SettingsService : public QObject {
     // A refresh of either list is under way.
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString downloadSource READ downloadSource NOTIFY downloadSourceChanged)
+    // The downloader's answer to the last setDownloadSource; accepted until one comes.
+    Q_PROPERTY(bool downloadSourceAccepted READ downloadSourceAccepted NOTIFY downloadSourceAnswered)
+    Q_PROPERTY(QString downloadSourceError READ downloadSourceError NOTIFY downloadSourceAnswered)
 
 public:
     struct Facts {
@@ -76,6 +79,8 @@ public:
     QAbstractItemModel* modules() const;
     bool loading() const { return m_loadingCount > 0; }
     QString downloadSource() const;
+    bool downloadSourceAccepted() const { return m_downloadSourceAccepted; }
+    QString downloadSourceError() const { return m_downloadSourceError; }
 
     // Each action answers whether Basecamp took it.
     // Shows the user directory in the system file manager.
@@ -93,15 +98,15 @@ public:
     // Basecamp tells it what changed. Not slots: nothing in QML may call them.
     void onAppsChanged();
     void onModulesChanged();
-    void onDownloadSourceAnswered(const QString& source, bool accepted, const QString& error);
+    void onDownloadSourceAnswered(bool accepted, const QString& error);
 
 signals:
     void appsChanged();
     void modulesChanged();
     void loadingChanged();
     void downloadSourceChanged();
-    // The downloader's answer to setDownloadSource.
-    void downloadSourceAnswered(const QString& source, bool accepted, const QString& error);
+    // Carries nothing: events reach every module (docs/roles-and-contracts.md, rule 5).
+    void downloadSourceAnswered();
 
 private:
     bool mayLoadOrUnload(const QString& name) const;
@@ -114,4 +119,6 @@ private:
     ModuleInstanceModel* m_modules;
     int m_loadingCount = 0;
     bool m_appsRefreshPending = false;
+    bool m_downloadSourceAccepted = true;
+    QString m_downloadSourceError;
 };

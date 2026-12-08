@@ -253,10 +253,10 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     reemit(m_packageCoordinator, &PackageCoordinator::downloadSourceChanged,
            m_settings,           &SettingsService::downloadSourceChanged);
     connect(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted, m_settings,
-            [settings = m_settings](const QString& operation, const QString& source,
+            [settings = m_settings](const QString& operation, const QString&,
                                     bool success, const QString& error) {
                 if (operation == QLatin1String("setDownloadSource"))
-                    settings->onDownloadSourceAnswered(source, success, error);
+                    settings->onDownloadSourceAnswered(success, error);
             });
 
     // Bridges become intent-capable from here on. PluginLoader attaches each

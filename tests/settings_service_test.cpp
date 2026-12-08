@@ -147,16 +147,25 @@ private slots:
         QCOMPARE(modulesChanged.count(), 2);
     }
 
-    // The downloader's answer to setDownloadSource, refused or not.
-    void downloadSourceAnswersArePassedOn()
+    // The downloader's answer to setDownloadSource is read after an event
+    // that carries nothing; an accepted one leaves no error behind.
+    void downloadSourceAnswersAreRead()
     {
         Service s;
+        QVERIFY(s.settings.downloadSourceAccepted());
+        QCOMPARE(s.settings.downloadSourceError(), QString());
         QSignalSpy answered(&s.settings, &SettingsService::downloadSourceAnswered);
-        s.settings.onDownloadSourceAnswered(QStringLiteral("logos"), false, QStringLiteral("no node"));
-        s.settings.onDownloadSourceAnswered(QStringLiteral("any"), true, QString());
+
+        s.settings.onDownloadSourceAnswered(false, QStringLiteral("no node"));
+        QCOMPARE(answered.count(), 1);
+        QVERIFY(answered.at(0).isEmpty());
+        QVERIFY(!s.settings.downloadSourceAccepted());
+        QCOMPARE(s.settings.downloadSourceError(), QStringLiteral("no node"));
+
+        s.settings.onDownloadSourceAnswered(true, QStringLiteral("ignored"));
         QCOMPARE(answered.count(), 2);
-        QCOMPARE(answered.at(0), (QVariantList{"logos", false, "no node"}));
-        QCOMPARE(answered.at(1), (QVariantList{"any", true, QString()}));
+        QVERIFY(s.settings.downloadSourceAccepted());
+        QCOMPARE(s.settings.downloadSourceError(), QString());
     }
 
     // Loading from the refresh until the apps come back; a second refresh

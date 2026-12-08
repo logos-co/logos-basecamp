@@ -21,6 +21,8 @@ class FixtureSettings : public QObject {
     Q_PROPERTY(QAbstractItemModel* modules READ modules CONSTANT)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(QString downloadSource READ downloadSource NOTIFY downloadSourceChanged)
+    Q_PROPERTY(bool downloadSourceAccepted READ downloadSourceAccepted NOTIFY downloadSourceAnswered)
+    Q_PROPERTY(QString downloadSourceError READ downloadSourceError NOTIFY downloadSourceAnswered)
 
 public:
     explicit FixtureSettings(const QJsonObject& fixture, QObject* parent = nullptr);
@@ -35,6 +37,8 @@ public:
     QAbstractItemModel* modules() const;
     bool loading() const;
     QString downloadSource() const;
+    bool downloadSourceAccepted() const { return true; }
+    QString downloadSourceError() const { return {}; }
 
     Q_INVOKABLE bool openUserDirectory();
     Q_INVOKABLE bool loadApp(const QString& name);
@@ -51,7 +55,7 @@ signals:
     void modulesChanged();
     void loadingChanged();
     void downloadSourceChanged();
-    void downloadSourceAnswered(const QString& source, bool accepted, const QString& error);
+    void downloadSourceAnswered();
 
 private:
     static bool noEffect(const char* action, const QString& argument = {});

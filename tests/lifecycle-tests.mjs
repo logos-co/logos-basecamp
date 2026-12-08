@@ -1374,7 +1374,7 @@ results.push(await runTest("install: cancelling the upgrade gate keeps the old v
 //       disk. The plan's gate does not list this outcome, so a run that takes
 //       it reports a finding; it is still asserted as a surfaced refusal,
 //       never a silent drop.
-// On every branch the app is never loaded: the uiModulesModel row (when
+// On every branch the app is never loaded: the settings.apps row (when
 // there is one) reads isLoaded false and the workspace has no dock. The
 // resolver's warnings about the missing dependency are expected; a QML
 // error is not (G-ERR).
@@ -1382,7 +1382,7 @@ const MISSING_DEPS = "confirmationDialog.missingDeps";
 const RESOLUTION_BANNER = "addApplicationDialog.resolutionBanner";
 const RESOLUTION_BANNER_TEXT = "Some required packages could not be resolved.";
 const MISSING_DEP_NAME = "no_such_module";
-// backend.uiModulesModel's roles (ModuleInstanceRoles in
+// backend.settings.apps' roles (ModuleInstanceRoles in
 // app/interfaces/BasecampModelRoles.h; ui-tests.mjs reads them the same way).
 const UI_MODULE_ROLE = { name: "Qt.UserRole + 1", isLoaded: "Qt.UserRole + 9" };
 
@@ -1403,7 +1403,7 @@ results.push(await runTest("install: unresolvable dependency is surfaced",
     const greeting = await app.requireObject("welcomePage.greeting");
     const dockCount = () => app.evalOn(workspace, "dockCount");
     const uiModuleRow = async () => JSON.parse(await app.evalOn(greeting, `JSON.stringify((() => {
-      const m = backend.uiModulesModel;
+      const m = backend.settings.apps;
       for (let i = 0; i < m.rowCount(); i += 1) {
         const idx = m.index(i, 0);
         if (String(m.data(idx, ${UI_MODULE_ROLE.name})) === "test_qml_only")
@@ -1606,10 +1606,10 @@ results.push(await runTest("install: unresolvable dependency is surfaced",
     // On every branch: the app is not loaded and nothing is docked.
     const row = await uiModuleRow();
     if (outcome === "error") {
-      if (row !== null) throw new Error(`backend.uiModulesModel has a test_qml_only row after the refusal: ${JSON.stringify(row)}`);
+      if (row !== null) throw new Error(`backend.settings.apps has a test_qml_only row after the refusal: ${JSON.stringify(row)}`);
     } else {
-      if (row === null) throw new Error("test_qml_only not in backend.uiModulesModel");
-      assertEq(row.isLoaded, false, "uiModulesModel isLoaded for test_qml_only");
+      if (row === null) throw new Error("test_qml_only not in backend.settings.apps");
+      assertEq(row.isLoaded, false, "settings.apps isLoaded for test_qml_only");
     }
     assertEq(await dockCount(), 0, "workspace.dockCount");
     const loadFailed = await app.findByObjectName(LOAD_FAILED);

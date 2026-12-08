@@ -13,6 +13,9 @@ module basecamp_api_settings {
   method modules() -> tstr
   method loading() -> bool
   method downloadSource() -> tstr
+  ; The downloader's answer to the last setDownloadSource, read after downloadSourceAnswered.
+  method downloadSourceAccepted() -> bool
+  method downloadSourceError() -> tstr
 
   method openUserDirectory() -> bool
   method loadApp(name: tstr) -> bool
@@ -30,5 +33,5 @@ module basecamp_api_settings {
   event modulesChanged()
   event loadingChanged()
   event downloadSourceChanged()
-  event downloadSourceAnswered(source: tstr, accepted: bool, error: tstr)
+  event downloadSourceAnswered()
 }

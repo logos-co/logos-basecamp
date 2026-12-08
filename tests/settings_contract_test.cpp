@@ -3,7 +3,7 @@
 // contracts/basecamp_api_settings.lidl and SettingsService say the same thing:
 // each method of the contract is a property or method of the service, each
 // event a signal, with the same parameters and types, and the service offers
-// nothing the contract doesn't.
+// nothing the contract doesn't. Events carry no data.
 
 #include "SettingsService.h"
 
@@ -100,6 +100,11 @@ private slots:
         QCOMPARE(serviceMethods - contractMethods, QSet<QString>());
         QCOMPARE(contractEvents - serviceSignals, QSet<QString>());
         QCOMPARE(serviceSignals - contractEvents, QSet<QString>());
+
+        // Events say only that something changed: today's core delivers them
+        // to every module (docs/roles-and-contracts.md, rule 5).
+        for (const QString& event : contractEvents)
+            QVERIFY2(event.endsWith(QStringLiteral("()")), qPrintable(event));
     }
 };
 
