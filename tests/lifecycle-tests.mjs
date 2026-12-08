@@ -983,7 +983,7 @@ results.push(await runTest("install: reinstalling the same version — wording a
     assertEq(await tileCount(), 1, `${TILE} instances with the app open`);
   }));
 
-// B5. A lower version over a higher one, with the app open. PMUI finds the
+// L5. A lower version over a higher one, with the app open. PMUI finds the
 // package installed at 0.2.1, sees the file carries 0.1.1, and raises
 // confirm_upgrade with mode 1 (PackageTypes/UpgradeMode: Downgrade), never
 // confirm_install — so the shell draws the upgradeCascade dialog in its
@@ -1181,7 +1181,7 @@ results.push(await runTest("install: downgrade gate leads with warning wording",
     if (late) throw new Error(`a failure was reported via ${late.via} after the downgrade: ${late.text}`);
   }));
 
-// B6. Cancelling the upgrade gate, with the old version open. PMUI finds the
+// L6. Cancelling the upgrade gate, with the old version open. PMUI finds the
 // package installed at 0.1.1, sees the file carries 0.2.1, and raises
 // confirm_upgrade with mode 0 (PackageTypes/UpgradeMode: Upgrade): the shell
 // draws upgradeCascade in its upgrade wording ("Upgrade Package?"). Cancel
@@ -1378,7 +1378,7 @@ results.push(await runTest("install: cancelling the upgrade gate keeps the old v
     if (late) throw new Error(`a failure was reported via ${late.via} after the second cancel: ${late.text}`);
   }));
 
-// B7. A package whose dependency no repository carries: fixture A declaring
+// L7. A package whose dependency no repository carries: fixture A declaring
 // `no_such_module`. The problem must end up in front of the user, one of
 // three ways, and whichever the product takes is asserted in full:
 //   (a) the catalog path — AddApplicationDialog's resolution banner ("Some
