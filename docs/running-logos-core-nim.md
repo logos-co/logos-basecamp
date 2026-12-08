@@ -1,6 +1,6 @@
 # Running Logos Basecamp on `logos-core-nim`
 
-This guide explains how to build, run, and test the `logos-core-nim` port of **Logos Basecamp** together with `logosd` (`logosd-nim`), the companion modules, and all six ported UI apps.
+This guide explains how to build, run, and test the `logos-core-nim` port of **Logos Basecamp** together with `logosd` (`logosd-nim`), the companion modules, `logos-chat-module`, and all seven ported UI apps.
 
 ---
 
@@ -12,7 +12,7 @@ On the `logos-core-nim` branch, Logos Basecamp is a Qt6 desktop host shell with 
 - **Daemon & Bridge (`logosd` + `basecamp_bridge`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes and exposes a Unix-socket `ui_bridge` (plus an optional `basecamp_inspector` socket) for the host shell.
 - **Built-in vs. User-Installed Apps**:
   - `package_manager_ui` and `app_manager_ui` are embedded directly inside the Logos Basecamp bundle (`plugins/`) with BLAKE3-256 integrity verification (`artifacts.cbor`).
-  - Feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`) are packaged as signed **LGX v1** bundles containing a sandboxed Qt-free C++20 backend (`hosted_dynamic`, `placement: "sandbox"`), a CDDL contract descriptor (`<backend>.lcnbd`), `basecamp-app.cbor`, and QML/SVG resources.
+  - Feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`) are packaged as signed **LGX v1** bundles containing a sandboxed Qt-free C++20 backend (`hosted_dynamic`, `placement: "sandbox"`), a CDDL contract descriptor (`<backend>.lcnbd`), `basecamp-app.cbor`, and QML/SVG resources.
 - **Host-Consent Intents**: `basecamp.sensitive.prompt` (e.g., RLN keystore unlock) and `basecamp.files.pick` (Powerbox file picker for sandboxed Storage uploads) are mediated directly by the host shell.
 
 ---
@@ -36,17 +36,19 @@ The `logos-basecamp` flake on `logos-core-nim` locks all of the repositories bel
 | [`logos-co/https-fetch-module`](https://github.com/logos-co/https-fetch-module) | `main` | Companion `https_fetch_module` implementing `lcn.storage_fetch` |
 | [`logos-co/logos-node-nim`](https://github.com/logos-co/logos-node-nim) | `main` | 7-module node launcher (`lcn-node`: Storage, LEZ RLN, RLN, Membership Alloc, Delivery, Blockchain, OpenMetrics) |
 
-### Ported Companion Module & UI Apps (`dlipicar/*` forks)
+### Ported Modules & UI Apps (`dlipicar/*` forks)
 
 | Repository | Branch | App / Backend |
 |---|---|---|
 | [`dlipicar/logos-intents-module`](https://github.com/dlipicar/logos-intents-module) | `logos-core-nim` | `intents_module` (Qt-free C++20 intent router) |
+| [`dlipicar/logos-chat-module`](https://github.com/dlipicar/logos-chat-module) | `logos-core-nim` | `chat_module` (native `logos-sdk-rust` `cdylib` wrapping `libchat` over `delivery_module` v1) |
 | [`dlipicar/logos-package-manager-ui`](https://github.com/dlipicar/logos-package-manager-ui) | `logos-core-nim` | `package_manager_ui` / `package_manager_ui_backend` (embedded built-in) |
 | [`dlipicar/logos-app-manager-ui`](https://github.com/dlipicar/logos-app-manager-ui) | `logos-core-nim` | `app_manager_ui` / `app_manager_ui_backend` (embedded built-in) |
 | [`dlipicar/logos-storage-ui`](https://github.com/dlipicar/logos-storage-ui) | `logos-core-nim` | `storage_ui` / `storage_ui_backend` (Logos Storage Vault UI) |
 | [`dlipicar/logos-delivery-demo`](https://github.com/dlipicar/logos-delivery-demo) | `logos-core-nim` | `delivery_demo` / `delivery_demo_backend` (official Delivery Demo UI + RLN) |
 | [`dlipicar/logos-blockchain-ui`](https://github.com/dlipicar/logos-blockchain-ui) | `logos-core-nim` | `blockchain_ui` / `blockchain_ui_backend` (official 6-tab Blockchain Node UI) |
 | [`dlipicar/openmetrics-ui`](https://github.com/dlipicar/openmetrics-ui) | `logos-core-nim` | `openmetrics_ui` / `openmetrics_ui_backend` (live OpenMetrics sparkline dashboard) |
+| [`dlipicar/logos-chat-ui`](https://github.com/dlipicar/logos-chat-ui) | `logos-core-nim` | `chat_ui` / `chat_ui_backend` (official Logos Chat UI — DirectV1 + GroupV3 e2e messaging) |
 
 ---
 
@@ -91,9 +93,9 @@ nix run github:logos-co/logos-basecamp/logos-core-nim#app-mock
 
 ---
 
-## 5. Running the Full Stack (All 6 Ported Apps + Live 7-Module Node)
+## 5. Running the Full Stack (All 7 Ported Apps + Live 8-Module Node)
 
-To run Logos Basecamp connected to all seven protocol modules (`storage`, `lez_rln`, `rln`, `membership_alloc`, `delivery`, `blockchain`, `openmetrics`) alongside all six ported UI apps—either on an offline local devnet or connected to live **Testnet v0.4** peers—attach Basecamp to a `logos-node-nim` (`lcn-node`) session in **External Local mode** (`--session-dir`).
+To run Logos Basecamp connected to all eight core/protocol modules (`storage`, `lez_rln`, `rln`, `membership_alloc`, `delivery`, `blockchain`, `openmetrics`, and `chat`) alongside all seven ported UI apps—either on an offline local devnet or connected to live **Testnet v0.4** peers—attach Basecamp to a `logos-node-nim` (`lcn-node`) session in **External Local mode** (`--session-dir`).
 
 ### Step 1: Build the Components
 
@@ -107,13 +109,17 @@ nix build github:logos-co/logos-basecamp/logos-core-nim#bin-macos-app -o ./out-b
 nix build github:logos-co/logosd-nim/master#logosd -o ./out-logosd
 nix build github:logos-co/logosd-nim/master#logosctl -o ./out-logosctl
 
-# 2. The 6 ported LGX v1 UI app packages
+# 2. Logos Chat core module (native logos-sdk-rust cdylib wrapping libchat)
+nix build github:dlipicar/logos-chat-module/logos-core-nim -o ./out-chat-module
+
+# 3. The 7 ported LGX v1 UI app packages
 nix build github:dlipicar/logos-package-manager-ui/logos-core-nim -o ./out-pm-ui
 nix build github:dlipicar/logos-app-manager-ui/logos-core-nim -o ./out-app-mgr-ui
 nix build github:dlipicar/logos-storage-ui/logos-core-nim -o ./out-storage-ui
 nix build github:dlipicar/logos-delivery-demo/logos-core-nim -o ./out-delivery-demo
 nix build github:dlipicar/logos-blockchain-ui/logos-core-nim -o ./out-blockchain-ui
 nix build github:dlipicar/openmetrics-ui/logos-core-nim -o ./out-openmetrics-ui
+nix build github:dlipicar/logos-chat-ui/logos-core-nim -o ./out-chat-ui
 ```
 
 > **macOS note:** Keep session paths short (for example `/tmp/lcn-bc/t/session`) so Unix domain socket paths under `<session>/run/` stay well below macOS's 104-byte `SUN_LEN` limit.
@@ -132,11 +138,11 @@ nix run github:logos-co/logos-node-nim -- --network testnet-0.4 --data-dir /tmp/
 
 This creates `/tmp/lcn-bc/t/session/daemon-config.cbor` with the 7 core modules (`storage`, `lez_rln`, `rln`, `membership_alloc`, `delivery`, `blockchain`, `openmetrics`) configured.
 
-### Step 3: Stage the 4 User-Installed UI Apps
+### Step 3: Stage the 5 User-Installed UI Apps
 
 `package_manager_ui` and `app_manager_ui` are already embedded inside `./out-basecamp` (`plugins/`) and `./out-basecamp-app` (`LogosBasecamp.app/Contents/plugins/`).
 
-For the 4 feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`), unpack each LGX v1 package's staged variant into `<user-dir>/plugins/<app_id>/` with the layout expected by `InstalledIntegrity::examine()` and `IntentRegistry`:
+For the 5 feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`), unpack each LGX v1 package's staged variant into `<user-dir>/plugins/<app_id>/` with the layout expected by `InstalledIntegrity::examine()` and `IntentRegistry`:
 
 ```text
 <user-dir>/plugins/<app_id>/
@@ -159,12 +165,13 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
 2. **Enable `ui_bridge`**:
    - Add the top-level `ui_bridge` block pointing at `./out-logosd/lib/logos-core/libbasecamp_bridge.{dylib,so}` (with its BLAKE3-256 hash), `auto_start: true`, `allow_admin_ops: true`, `inspector: true`, and `socket_dir` / `inspector_socket_dir` set to `<session>/run`.
    - Upgrade `permissions.profile` to `"logos-core-nim.permission-profile.v2"`.
-3. **Add companion modules** (from `./out-logosd/lib/logos-core/` and `./out-basecamp/lib/logos-core/`):
+3. **Add companion modules & `chat_module`** (from `./out-logosd/lib/logos-core/`, `./out-basecamp/lib/logos-core/`, and `./out-chat-module/lib/`):
    - `local_store` (`liblcn_local_store.{dylib,so}`) — initialized with an empty valid `logos-core-nim.catalog.v1` CBOR document under `<session>/state/local_store/<blake3-hex>`.
    - `package_manager` (`liblogos_package_manager.{dylib,so}`).
    - `https_fetch` (`liblogos_https_fetch_module.{dylib,so}`).
    - `intents_module` (`liblogos_intents_module.{dylib,so}`).
-4. **Add the 6 sandboxed UI backends** (`placement: "sandbox"`, `strategy: "hosted_dynamic"`):
+   - `chat` (`libchat_module.{dylib,so}`, `placement: "process"`, `permissions: [logos-core-nim.host-ambient]` so `libchat` can reach the contact registry at `https://devnet.chat-kc.logos.co` or `LOGOS_CHAT_CONTACT_REGISTRY_URL`, `configuration` from `./out-chat-module/configuration-declaration.cbor`, `provisioned_configuration: {}`, `primary_contract` root `3712b6419baacacb1b8748bcdbb0c49e3e5707211d67efb497ef5d84a7ca1a9d`).
+4. **Add the 7 sandboxed UI backends** (`placement: "sandbox"`, `strategy: "hosted_dynamic"`):
    - Extract each backend library (`lib<backend>.{dylib,so}`) and its `primary_contract` commitment from `<out-ui-app>/staged/manifest.cbor` and add:
      - `package_manager_ui_backend`
      - `app_manager_ui_backend`
@@ -172,14 +179,17 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
      - `delivery_demo_backend`
      - `blockchain_ui_backend`
      - `openmetrics_ui_backend`
-   - Append all companion modules and all 6 UI backends to `orchestration.start`.
+     - `chat_ui_backend`
+   - Append all companion modules, `chat`, and all 7 UI backends to `orchestration.start`.
 5. **Add least-privilege Capability Authority policy rules (`policy.rules`)**:
-   - Grant `basecamp_bridge` and `basecamp_inspector` `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to the 6 UI backends, `intents_module`, `https_fetch`, and the 7 core modules, plus `inspect`/`revoke` and `update_permission_settings` on `runtime-control`.
+   - Grant `basecamp_bridge` and `basecamp_inspector` `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to the 7 UI backends, `chat`, `intents_module`, `https_fetch`, and the 7 core modules, plus `inspect`/`revoke` and `update_permission_settings` on `runtime-control`.
+   - Grant `chat` `publish-event` on `chat_module`, `runtime-control` route methods (`establish_route`, `renew_route`, `close_route`, `list_modules`), and `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to `delivery`.
    - Grant each UI backend `publish-event` on its own primary contract, `runtime-control` route methods (`establish_route`, `renew_route`, `close_route`, `list_modules`), and `provider-access` strictly to the core module(s) it talks to:
      - `storage_ui_backend` → `storage`
      - `delivery_demo_backend` → `delivery`, `rln`, `lez_rln`, `membership_alloc`
      - `blockchain_ui_backend` → `blockchain`
      - `openmetrics_ui_backend` → `openmetrics`, plus `lcn.metrics_source` on `{storage, delivery, blockchain}`
+     - `chat_ui_backend` → `chat`
      - `package_manager_ui_backend` & `app_manager_ui_backend` → `package_manager`, `intents_module`, `https_fetch`, and `lcn.storage_fetch` on `{https_fetch, local_store}`
 
 #### Optional: Connecting to Live Testnet v0.4 Bootstrap Peers
@@ -208,7 +218,7 @@ In terminal 1, start `logosd`:
 ./out-logosd/bin/logosd --session-dir /tmp/lcn-bc/t/session
 ```
 
-Verify that all modules reach `ready` (expect 24 instances: `logosd` built-ins + 7 core modules + 4 companion modules + `basecamp_bridge`/`basecamp_inspector` + 6 UI backends):
+Verify that all modules reach `ready` (expect 26 instances: `logosd` built-ins + 7 core modules + `chat` + 4 companion modules + `basecamp_bridge`/`basecamp_inspector` + 7 UI backends):
 
 ```bash
 ./out-logosctl/bin/logosctl --session-dir /tmp/lcn-bc/t/session module ls
@@ -235,8 +245,9 @@ What you should see once connected:
 - **Delivery Demo**: Official Logos Delivery Demo UI with `CONNECTED` status, `HEX`/`UTF-8` payload format switcher, unified Event Log, Messaging & Reliable Channels panels, and RLN & Testnet Allocation section (with host-mediated `basecamp.sensitive.prompt` unlock).
 - **Blockchain**: Official 6-tab Blockchain Node UI (`Node`, `Rewards`, `Explorer`, `Wallet`, `Mining`, `Settings`) syncing live slots and peers.
 - **Metrics (`openmetrics_ui`)**: Live OpenMetrics sparkline charts scraping `http://127.0.0.1:9464/metrics` and `lcn.metrics_source`.
+- **Chat (`chat_ui` + `chat_module`)**: Official Logos Chat UI with persistent SQLCipher account address published to the contact registry (`https://devnet.chat-kc.logos.co`), live `Online` status adopting the shared `delivery` node, 1:1 DirectV1 and GroupV3 conversations, e2e-encrypted messaging, group member roster & invites, display name editing, and F12 DevTools (Errors, session logs, and GroupV3 epoch debug JSON).
 - **Package Manager & App Manager**: Embedded built-in apps managing installed packages and running modules.
-- **Module Inspector**: Live inspection of all 24 instances, routes, capabilities, and parsed CDDL surface interfaces.
+- **Module Inspector**: Live inspection of all 26 instances, routes, capabilities, and parsed CDDL surface interfaces.
 
 ---
 

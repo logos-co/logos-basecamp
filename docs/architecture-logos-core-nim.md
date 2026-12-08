@@ -71,6 +71,7 @@ flowchart TB
         DDUI["delivery_demo_backend"]
         BCUI["blockchain_ui_backend"]
         OMUI["openmetrics_ui_backend"]
+        CHUI["chat_ui_backend"]
     end
 
     subgraph CoreNodeHosts["Core Protocol Modules (logos-module-host, placement: process)"]
@@ -79,6 +80,7 @@ flowchart TB
         CHAIN["blockchain"]
         RLN["rln · lez_rln · membership_alloc"]
         OM["openmetrics (127.0.0.1:9464)"]
+        CHAT["chat (chat_module, logos-sdk-rust + libchat)"]
     end
 
     LOGOSD <--> CompanionHosts
@@ -96,8 +98,8 @@ flowchart TB
 | **`logos_keyholder`** | `logosd` | Dedicated child helper process | Internal authenticated IPC with `logosd` | Isolates runtime signing/identity keys from module code |
 | **`logos_remote`** | `logosd` | Dedicated child helper process | mTLS listener/connector + internal IPC with `logosd` | Handles remote Runtime enrollment and transported routes (`--node-mode remote`) |
 | **`basecamp_bridge`** & **`basecamp_inspector`** | `logosd` (`ui_bridge` config block, `auto_start: true`) | Hosted module instances inside `logosd` runtime | Listens on `<session>/run/basecamp.sock` and `<session>/run/basecamp-inspector.sock` (`0600`, peer-UID checked); holds `logos_route_handle_t` routes inside Runtime | `basecamp_inspector` provides separate principal attribution for Module Inspector traffic |
-| **`logos-module-host` (UI Backends)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "sandbox"` (OS sandbox + zero filesystem/ambient privileges) | Internal framed module-host IPC to `logosd`; calls core modules exclusively over Capability Authority routes | Each UI app backend (`storage_ui_backend`, `delivery_demo_backend`, `blockchain_ui_backend`, `openmetrics_ui_backend`, `package_manager_ui_backend`, `app_manager_ui_backend`) runs in its own isolated host process |
-| **`logos-module-host` (Core Protocol Modules)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "process"` (dedicated per-module OS process + `0700` per-instance state dir) | Internal framed module-host IPC to `logosd`; P2P / network sockets per module config | Clean shutdown coordinated by W3-S `orchestration.preparations` (`prepare_grace_ms: 20000`) |
+| **`logos-module-host` (UI Backends)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "sandbox"` (OS sandbox + zero filesystem/ambient privileges) | Internal framed module-host IPC to `logosd`; calls core modules exclusively over Capability Authority routes | Each UI app backend (`storage_ui_backend`, `delivery_demo_backend`, `blockchain_ui_backend`, `openmetrics_ui_backend`, `chat_ui_backend`, `package_manager_ui_backend`, `app_manager_ui_backend`) runs in its own isolated host process |
+| **`logos-module-host` (Core Protocol Modules)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "process"` (dedicated per-module OS process + `0700` per-instance state dir) | Internal framed module-host IPC to `logosd`; P2P / network sockets per module config (`chat` calls `delivery` over CA routes and reaches the contact registry over HTTPS) | Clean shutdown coordinated by W3-S `orchestration.preparations` (`prepare_grace_ms: 20000`) |
 
 ---
 
@@ -265,7 +267,7 @@ sequenceDiagram
 
 ### 5.2 Reactive List Models (`CborListSource` ↔ `CborListModel`)
 
-Instead of QtRO remote item models, reactive lists (such as Storage manifests/transfers, Package Manager catalog rows, Blockchain blocks, or OpenMetrics series) use the `lcn_ui_model.cddl` snapshot-and-delta contract:
+Instead of QtRO remote item models, reactive lists (such as Storage manifests/transfers, Chat conversations/messages/members, Package Manager catalog rows, Blockchain blocks, or OpenMetrics series) use the `lcn_ui_model.cddl` snapshot-and-delta contract:
 
 1. **Backend side (`logos-view-module`, Qt-free C++20)**:
    - `CborListSource<Row>` holds the authoritative vector of rows and a monotonically increasing `uint64_t revision`.
@@ -298,7 +300,7 @@ sequenceDiagram
 
 ### 5.3 Backend-to-Core Routes & Cross-Restart `request_key` Hygiene
 
-UI backends communicate with core protocol modules (`storage`, `delivery`, `blockchain`, `rln`, `openmetrics`, `package_manager`) using `logos::sdk::RouteSet` from `logos-sdk-cpp`:
+UI backends communicate with core protocol modules (`storage`, `delivery`, `blockchain`, `rln`, `openmetrics`, `chat`, `package_manager`) using `logos::sdk::RouteSet` from `logos-sdk-cpp` (and `chat_module` itself uses `logos_sdk::consumer::RouteSet` from `logos-sdk-rust` to reach `delivery_module`):
 
 - Every `establish_route` call carries an idempotency `request_key` checked by `logosd`'s persistent `st.keys` table.
 - `RouteSet::fresh_request_key()` mixes a **128-bit per-process random nonce** (with monotonic/clock + ASLR fallback and `-fno-exceptions` support) with an atomic sequence number (`"sdk-req-<32-hex-nonce>-<seq>"`).
