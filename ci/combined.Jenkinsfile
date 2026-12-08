@@ -1,5 +1,5 @@
 #!/usr/bin/env groovy
-library 'status-jenkins-lib@v1.10.1'
+library 'status-jenkins-lib@v1.10.6'
 
 urls = [:]
 
@@ -54,23 +54,32 @@ pipeline {
       }
     }
 
+    stage('Checksum') {
+      steps { script {
+        dir('pkg') {
+          def sha = "./${utils.pkgFilename(name: 'LogosBasecamp', type: 'Desktop', ext: 'sha256')}"
+          sh "sha256sum * | tee ${sha}"
+          urls['SHA'] = s5cmd.upload(sha)
+          jenkins.setBuildDesc(urls)
+        }
+      } }
+    }
+
     stage('Publish') {
       when { expression { params.PUBLISH } }
       steps { script {
-        github.publishReleaseFiles(user: 'logos-co', repo: 'logos-basecamp')
+        github.publishReleaseFiles(
+          user: 'logos-co',
+          repo: 'logos-basecamp',
+          credentialsId: 'gh-release-logos-basecamp',
+        )
       } }
     }
   }
 
   post {
     always { script {
-      dir('pkg') {
-        sha = "./${utils.pkgFilename(name: 'LogosBasecamp', type: 'Desktop', ext: 'sha256')}"
-        sh "sha256sum * | tee ${sha}"
-        urls['SHA'] = s5cmd.upload(sha)
-        jenkins.setBuildDesc(urls)
-      }
-      archiveArtifacts('pkg/*')
+      archiveArtifacts(artifacts: 'pkg/*', allowEmptyArchive: true)
     } }
     cleanup {
       cleanWs(disableDeferredWipeout: true)
