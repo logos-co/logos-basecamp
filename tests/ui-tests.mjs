@@ -2933,6 +2933,10 @@ async function chooseProvider(app, provider, missing = `chooser has no delegate 
   const delegate = await findByObjectName(app.inspector, `intentProvider_${provider}`);
   if (!delegate) throw new Error(missing);
   await app.inspector.send("click", { objectId: delegate.id });
+  // A row only selects (#612); Open is the answer.
+  const confirm = await findByObjectName(app.inspector, "intentChooserConfirm");
+  if (!confirm) throw new Error("chooser has no Open button");
+  await app.inspector.send("click", { objectId: confirm.id });
 }
 
 // Returns null when that provider has no view up at all, and its lastHandled
