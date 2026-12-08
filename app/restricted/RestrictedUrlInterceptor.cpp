@@ -5,6 +5,7 @@
 #include <QRegularExpression>
 #include <QTextStream>
 
+#include "restricted/AllowedQtModules.h"
 #include "restricted/SandboxLogging.h"
 #include "restricted/SharedLogosModules.h"
 
@@ -32,7 +33,8 @@ const QRegularExpression& nativePluginDirective()
 
 RestrictedUrlInterceptor::RestrictedUrlInterceptor(const QStringList& allowedRoots,
                                                    const QStringList& untrustedRoots,
-                                                   const QString& pluginLabel)
+                                                   const QString& pluginLabel,
+                                                   const QStringList& qtRoots)
     : m_pluginLabel(pluginLabel)
 {
     for (const QString& root : allowedRoots) {
@@ -45,6 +47,12 @@ RestrictedUrlInterceptor::RestrictedUrlInterceptor(const QStringList& allowedRoo
         const QString canonical = QDir(root).canonicalPath();
         if (!canonical.isEmpty()) {
             m_untrustedRoots.append(canonical);
+        }
+    }
+    for (const QString& root : qtRoots) {
+        const QString canonical = QDir(root).canonicalPath();
+        if (!canonical.isEmpty()) {
+            m_qtRoots.append(canonical);
         }
     }
 }
@@ -181,6 +189,17 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
             return QUrl();
         }
         if (!isUnder(local, m_allowedRoots)) {
+            if (isUnder(local, m_qtRoots)) {
+                QStringList modules;
+                for (const QString& dir : kAllowedQtModules())
+                    modules << QString(dir).replace(QLatin1Char('/'), QLatin1Char('.'));
+                qCWarning(lcBasecampSandbox).noquote()
+                    << QStringLiteral("Blocked %1 import \"%2\"%3: of Qt's QML modules, apps may "
+                                      "use only %4.")
+                           .arg(QString::fromLatin1(dataTypeName(type)), url.toLocalFile(),
+                                labelSuffix(), modules.join(QStringLiteral(", ")));
+                return QUrl();
+            }
             qCWarning(lcBasecampSandbox).noquote()
                 << QStringLiteral("Blocked %1 import \"%2\"%3: path is outside the basecamp plugin sandbox. "
                                   "Allowed roots: %4")

@@ -36,11 +36,14 @@
 //
 // `pluginLabel` is threaded through so every diagnostic can identify which
 // plugin engine the probe came from (empty = unlabeled, used by tests).
+// `qtRoots` are Qt's import roots, only so a block there names the Qt modules
+// apps may use (AllowedQtModules.h); they grant nothing.
 class RestrictedUrlInterceptor : public QQmlAbstractUrlInterceptor {
 public:
     explicit RestrictedUrlInterceptor(const QStringList& allowedRoots,
                                       const QStringList& untrustedRoots = {},
-                                      const QString& pluginLabel = QString());
+                                      const QString& pluginLabel = QString(),
+                                      const QStringList& qtRoots = {});
     QUrl intercept(const QUrl& url, DataType type) override;
 
 private:
@@ -52,5 +55,6 @@ private:
 
     QStringList m_allowedRoots;
     QStringList m_untrustedRoots;
+    QStringList m_qtRoots;
     QString m_pluginLabel;
 };

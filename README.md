@@ -9,6 +9,8 @@ Prebuilt binaries for Linux (AppImage) and macOS (DMG):
 
 Release candidates are marked as pre-release, so `/releases/latest` skips them. If the stable release is significantly older than the RCs on the releases page, you probably want an RC.
 
+To check a download, compare its SHA-256 with the one GitHub shows beside the file on the release page: `shasum -a 256 <file>` (macOS) or `sha256sum <file>` (Linux). CI's pre-releases also carry a `SHA256SUMS.txt`: with it in the same folder, `sha256sum -c SHA256SUMS.txt --ignore-missing` checks every file you downloaded.
+
 ## How to Build
 
 ### Using Nix (Recommended)
@@ -122,8 +124,8 @@ saving one reloads the shell in place: no rebuild, no restart. Loaded apps and
 backends keep running; the shell's QML state (scroll positions, open dialogs)
 resets. A save that does not compile is logged and the next good one recovers.
 
-Still needs a restart: the singletons `BasecampIcons`, `AppColors` and
-`DownloadFormat`. Still needs a build: a new QML file (add it to
+Still needs a restart: the singleton `BasecampIcons`. Still needs a build: a
+new QML file (add it to
 `src/CMakeLists.txt`), C++ changes, and the design system (`Logos.Theme`,
 `Logos.Controls`), which is compiled in. `LOGOS_QML_HOT_RELOAD=0` loads from
 `src/` without watching. For an app's QML rather than the shell's, see
@@ -279,6 +281,24 @@ crash, unloaded on close) and `standalone-rejects-module-dir`.
 | `-u/--user-dir` | Same; defaults to `./.logos-basecamp-dev` instead of the platform data dir. |
 | `DEV_QML_PATH` (hot reload) | `--qml-source <app>=<dir>`; `LOGOS_QML_HOT_RELOAD=0` still turns watching off. |
 | QML `Settings` under `LogosStandalone` | Under `LogosBasecampStandalone`. |
+
+#### Basecamp's own apps (Package Manager)
+
+Package Manager comes with Basecamp and updates only with it. Nothing installs
+under its names (`package_manager_ui`, `package_manager_ui_backend`), signed by
+Logos or not, and only the copy inside Basecamp runs. A copy in the base
+directory's `plugins/` or `modules/` that Basecamp would pick instead of its own
+is moved to its `set-aside/`, and Basecamp says so; whatever was running under
+that name is stopped first. One that cannot be moved is never started. An older
+copy, which is never picked, stays where it is.
+
+In standalone mode (`--module`, `--modules-dir`) the folders you pass count as
+Basecamp's own: your Package Manager build runs there, and nothing is moved. To
+work on Package Manager itself, use that, or build Basecamp with your checkout:
+
+```bash
+nix run .#app --override-input logos-package-manager-ui path:../logos-package-manager-ui
+```
 
 #### Parallel Instances (`--user-dir`, `--new-instance`)
 
@@ -630,7 +650,7 @@ The `.mcp.json` in this repo is pre-configured to use the MCP server from `resul
 
 ## Cutting a release
 
-- **The Logos signing key.** Basecamp trusts Logos's packages by the keys in `logosKeys()` (`app/utils/InstallTrust.cpp`). Before every release, check that the first one is the key Logos signs with now: the "Official Logos signing key" in [logos-modules-release's README](https://github.com/logos-co/logos-modules-release#official-logos-signing-key). `lgx verify` on a freshly signed official package prints the same DID.
+- **The Logos signing key.** Basecamp trusts Logos's packages by the keys in `logosKeys()` (basecamp-installer-common's `src/Trust.cpp`; its README, "Logos's keys", has the same steps for the apps). Before every release, check that the first one is the key Logos signs with now: the "Official Logos signing key" in [logos-modules-release's README](https://github.com/logos-co/logos-modules-release#official-logos-signing-key). `lgx verify` on a freshly signed official package prints the same DID.
   - **A new key:** put it first, and keep the old one while what it signed should still install without asking. The release must be out before Logos signs anything with the new key: logos-modules-release re-signs every current package in the same change as a rotation, and a Basecamp that doesn't know the key shows all of them as impostors. Agree the date with whoever runs that rotation.
   - **A leaked key:** move it to `revoked`, and put its replacement first in the same change. Basecamp then installs nothing it signed.
   - Never just delete a key from the list, and never leave it without a current key (the unit tests check). Users do nothing either way: a keyring holding any Logos key, old or revoked, stands for Logos and the keys it signs with now.

@@ -194,6 +194,12 @@ jobs:
       - name: QML tests
         run: nix build .#qml-tests -L
 
+      # The copy of basecamp-installer-common's JavaScript is the pinned one,
+      # and no shell QML writes one of its phrases again. Only under `checks`,
+      # which nothing here runs on its own.
+      - name: Shared installer words
+        run: nix build .#checks.${{ matrix.arch }}.shared-installer-words --no-link -L
+
       - name: Sandbox test
         run: nix build .#sandbox-test -L
 
@@ -217,6 +223,11 @@ jobs:
       - name: Integration test (UI tests)
         run: nix build .#integration-test -L
 
+      # intents_module end to end: Basecamp as its presenter, a requester app,
+      # a provider app and a provider core module.
+      - name: intents_module test
+        run: nix build .#intents-module-test --no-link -L
+
       - name: Shutdown test
         run: nix build .#shutdown-test -L
         
@@ -228,6 +239,13 @@ jobs:
       # deserves a gate whose name says what broke.)
       - name: Host-services grant guard
         run: nix build .#host-services-test -L
+
+      # Copies of Package Manager in the user's dirs, planted before start and
+      # while it runs: moved aside, or refused when they cannot be. Not in the
+      # macOS job, which tests the .app bundle; this test knows the dev
+      # layout, and only Linux shows it which plugin file each process runs.
+      - name: Built-in apps test
+        run: nix build .#builtin-apps-test -L
 
       # The one control that mechanically enforces the one-runtime invariant:
       # each of TokenManager / StoreRegistry / LogosAPI / LogosAPIClient is
@@ -383,6 +401,17 @@ jobs:
           name: windows-x86_64
           path: artifacts/
 
+      # So a download can be checked with one command (basecamp#273). Over
+      # what is uploaded; a build that produced no file of a kind is left out.
+      - name: Checksums
+        working-directory: artifacts
+        run: |
+          shopt -s nullglob
+          files=(*.AppImage *.app.tar.gz *-setup.exe)
+          if [ "${#files[@]}" -eq 0 ]; then echo "nothing to checksum"; exit 0; fi
+          sha256sum -- "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - name: Generate tag
         id: tag
         run: echo "tag=pre-release-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
@@ -396,3 +425,4 @@ jobs:
             artifacts/*.AppImage
             artifacts/*.app.tar.gz
             artifacts/*-setup.exe
+            artifacts/SHA256SUMS.txt
