@@ -11285,11 +11285,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796142752,
-        "narHash": "sha256-VwIBFvXKTT9jCwLQqnZrXjxqxIHOtzGy3ndWruLz7NQ=",
+        "lastModified": 1796832623,
+        "narHash": "sha256-TMckLXFn/pXM3hrjooV0Thi2F/6s0Vg3xkykfovfIG0=",
         "owner": "logos-co",
         "repo": "logos-package-manager-ui",
-        "rev": "ce1e3c611c7f95dcaf30b9a63e75bfc811975d17",
+        "rev": "6c74abfd21d7682b8797f2c7a5261b6e7a0cf8fb",
         "type": "github"
       },
       "original": {
