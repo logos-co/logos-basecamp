@@ -213,9 +213,31 @@ private slots:
             QVERIFY(extInfo.has_value());
             QCOMPARE(extInfo->runtime_instance_id, info->runtime_instance_id);
             QVERIFY(external.loadedModules().contains(QStringLiteral("basecamp_shell")));
+            // basecamp_shell serves one shell connection at a time: while the managed runtime holds
+            // it, another is refused; once it lets go, the external one connects.
             QString extShellErr;
-            QVERIFY2(external.shellClient()->ensureConnected(10000, &extShellErr), qUtf8Printable(extShellErr));
+            QVERIFY(!external.shellClient()->ensureConnected(2000, &extShellErr));
+            qInfo() << "Second shell connection refused:" << extShellErr;
+            managed.shellClient()->disconnect();
+            bool extConnected = false;
+            for (int i = 0; i < 50 && !extConnected; ++i) {
+                extConnected = external.shellClient()->ensureConnected(2000, &extShellErr);
+                if (!extConnected) QThread::msleep(100);
+            }
+            QVERIFY2(extConnected, qUtf8Printable(extShellErr));
+            QCOMPARE(external.shellClient()->targetNames(), QStringList({QStringLiteral("package_manager")}));
             external.stop();
+        }
+
+        // The managed runtime takes basecamp_shell back once the external one has let it go.
+        {
+            QString backErr;
+            bool back = false;
+            for (int i = 0; i < 50 && !back; ++i) {
+                back = managed.shellClient()->ensureConnected(2000, &backErr);
+                if (!back) QThread::msleep(100);
+            }
+            QVERIFY2(back, qUtf8Printable(backErr));
         }
 
         // Stopping external attach MUST NOT stop the managed daemon!
