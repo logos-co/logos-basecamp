@@ -1,0 +1,37 @@
+module basecamp_api_settings {
+  version "1.0.0"
+  description "Settings' part of Basecamp's API (basecamp.api.settings.v1): what only Basecamp holds for the Settings screens. Bind it to basecamp_api; only the Settings role may call it. Each method is a property or method of SettingsService with the same name and parameters, each event a signal. Lists of rows are JSON arrays; an action answers whether Basecamp took it."
+  depends []
+
+  method buildVersion() -> tstr
+  method portableBuild() -> bool
+  method buildCommits() -> tstr
+  method userDirectory() -> tstr
+  method repositoryManagement() -> bool
+  method protectedModules() -> [tstr]
+  method apps() -> tstr
+  method modules() -> tstr
+  method loading() -> bool
+  method downloadSource() -> tstr
+  ; The downloader's answer to the last setDownloadSource, read after downloadSourceAnswered.
+  method downloadSourceAccepted() -> bool
+  method downloadSourceError() -> tstr
+
+  method openUserDirectory() -> bool
+  method loadApp(name: tstr) -> bool
+  method unloadApp(name: tstr) -> bool
+  method refreshApps() -> bool
+  ; Both refuse protectedModules and app backends.
+  method loadModule(name: tstr) -> bool
+  method unloadModule(name: tstr) -> bool
+  method refreshModules() -> bool
+  method refreshDownloadSource() -> bool
+  ; The downloader answers with downloadSourceAnswered.
+  method setDownloadSource(source: tstr) -> bool
+
+  event appsChanged()
+  event modulesChanged()
+  event loadingChanged()
+  event downloadSourceChanged()
+  event downloadSourceAnswered()
+}

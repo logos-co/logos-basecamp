@@ -14,11 +14,15 @@ Item {
     readonly property int sidebarAppManager: ShellSection.AppManager
     readonly property int sidebarSettings:   ShellSection.Settings
     readonly property int sidebarPackages:   ShellSection.PackageManager
+    // Settings' part of Basecamp's API.
+    readonly property var settings: backend.settings
 
     Connections {
         target: backend
         function onRepositoryOperationCompleted(operation, url, success, error) {
-            settingsView.reportRepositoryResult(operation, url, success, error)
+            // The download source's answer comes from settings, below.
+            if (operation !== "setDownloadSource")
+                settingsView.reportRepositoryResult(operation, url, success, error)
         }
         function onTrustedPublisherChangeFailed(keyName, message) {
             settingsView.reportPublisherFailure(message)
@@ -62,6 +66,15 @@ Item {
         }
     }
 
+    Connections {
+        target: root.settings
+        function onDownloadSourceAnswered() {
+            settingsView.reportRepositoryResult("setDownloadSource", "",
+                                                root.settings.downloadSourceAccepted,
+                                                root.settings.downloadSourceError)
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: Theme.palette.background
@@ -76,39 +89,40 @@ Item {
 
         repositories:        backend.repositories
         repositoriesLoading: backend.repositoriesLoading
-        downloadSource:      backend.downloadSource
-        uiModulesModel:      backend.uiModulesModel
-        coreModulesModel:    backend.coreModulesModel
-        modulesLoading:      backend.modulesLoading
-        repositoriesAvailable: backend.repositoryManagement !== false
+        downloadSource:      root.settings.downloadSource
+        uiModulesModel:      root.settings.apps
+        coreModulesModel:    root.settings.modules
+        protectedModules:    root.settings.protectedModules
+        modulesLoading:      root.settings.loading
+        repositoriesAvailable: root.settings.repositoryManagement
         trustedPublishers:   backend.trustedPublishers
         installedFromPublisher: did => backend.installedFromPublisher(did)
-        buildVersion:        backend.buildVersion
-        portableBuild:       backend.isPortableBuild
-        buildCommits:        backend.buildCommits
-        userDirectory:       backend.userDirectory || ""
+        buildVersion:        root.settings.buildVersion
+        portableBuild:       root.settings.portableBuild
+        buildCommits:        root.settings.buildCommits
+        userDirectory:       root.settings.userDirectory
 
-        onOpenUserDirectoryRequested: if (!backend.openUserDirectory())
+        onOpenUserDirectoryRequested: if (!root.settings.openUserDirectory())
                                           settingsView.reportOpenUserDirectoryFailed()
 
         onRepositoryRefreshRequested: backend.refreshCatalogs()
         onRepositoryAddRequested:     url => backend.addRepository(url)
         onRepositoryRemoveRequested:  url => backend.removeRepository(url)
         onRepositoryEnabledRequested: (url, e) => backend.setRepositoryEnabled(url, e)
-        onDownloadSourceRequested:    source => backend.setDownloadSource(source)
+        onDownloadSourceRequested:    source => root.settings.setDownloadSource(source)
         onRepositoriesBecameVisible: {
             Qt.callLater(backend.refreshRepositories)
-            Qt.callLater(backend.refreshDownloadSource)
+            Qt.callLater(root.settings.refreshDownloadSource)
         }
 
         onTrustedPublisherRemoveRequested:   keyName => backend.removeTrustedPublisher(keyName)
         onTrustedPublishersRefreshRequested: Qt.callLater(backend.refreshTrustedPublishers)
 
         // Apps Inspector (UI plugins). View-only — uninstall lives in PMUI.
-        onAppsRefreshRequested:       backend.refreshUiModules()
-        onAppLoadRequested:           name => backend.loadUiModule(name)
-        onAppUnloadRequested:         name => backend.unloadUiModule(name)
-        onAppsInspectorBecameVisible: Qt.callLater(backend.refreshUiModules)
+        onAppsRefreshRequested:       root.settings.refreshApps()
+        onAppLoadRequested:           name => root.settings.loadApp(name)
+        onAppUnloadRequested:         name => root.settings.unloadApp(name)
+        onAppsInspectorBecameVisible: Qt.callLater(root.settings.refreshApps)
 
         // themeManager is set on this view only (MainContainer).
         onThemeInstallRequested: file => {
@@ -122,10 +136,10 @@ Item {
             settingsView.showThemeRemoveResult(themeManager.remove(themeId))
 
         // Module Inspector (core modules). View-only — uninstall lives in PMUI.
-        onModulesRefreshRequested:      backend.refreshCoreModules()
-        onModuleLoadRequested:          name => backend.loadCoreModule(name)
-        onModuleUnloadRequested:        name => backend.unloadCoreModule(name)
-        onModuleInspectorBecameVisible: Qt.callLater(backend.refreshCoreModules)
+        onModulesRefreshRequested:      root.settings.refreshModules()
+        onModuleLoadRequested:          name => root.settings.loadModule(name)
+        onModuleUnloadRequested:        name => root.settings.unloadModule(name)
+        onModuleInspectorBecameVisible: Qt.callLater(root.settings.refreshModules)
     }
 }
 

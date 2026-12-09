@@ -10,9 +10,9 @@
 
 // One row per loaded/known module, normalised so QML can bind by named role
 // (`model.label`, `model.isLoaded`, `model.cpu`, …). Rows come from
-// MainUIBackend::buildUiModulesSnapshot() /
-// MainUIBackend::buildCoreModulesSnapshot() (composed over UIPluginManager +
-// CoreModuleManager + PackageCoordinator) as QVariantList maps — this model
+// SettingsHost::apps() / coreModules() (MainUIBackend's, composed over
+// UIPluginManager + CoreModuleManager + PackageCoordinator) as QVariantList
+// maps — SettingsService keeps one model per list, and this model
 // wraps that data in a real Qt model so the inspectors don't need a
 // QML-side adapter (see the deleted ModuleTableModel.qml).
 //
@@ -35,7 +35,7 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     // Replace the model with normalised rows derived from `installedModules`
-    // (the QVariantList shape produced by MainUIBackend's snapshot builders).
+    // (the QVariantList shape SettingsHost::apps() / coreModules() give).
     // Patches in place when the incoming rows share names 1:1 with existing
     // rows in the same order — that's the common case on the stats poll.
     void replaceRows(const QVariantList& installedModules);

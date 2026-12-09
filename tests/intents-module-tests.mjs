@@ -75,7 +75,7 @@ async function shellEval(app, expression) {
 
 async function providerLoaded(app) {
   return shellEval(app, `(() => {
-    const m = backend.coreModulesModel;
+    const m = backend.settings.modules;
     for (let i = 0; i < m.rowCount(); i += 1)
       if (m.data(m.index(i, 0), Qt.UserRole + 1) === "intent_echo_provider")
         return m.data(m.index(i, 0), Qt.UserRole + 9) === true ? "yes" : "no";

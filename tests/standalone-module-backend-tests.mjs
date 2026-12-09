@@ -145,7 +145,7 @@ test("module backend: the Module Inspector leaves it out", async (app) => {
   let names = [];
   await app.waitFor(async () => {
     names = JSON.parse(await evalOn(app, anchor.id, `(() => {
-      const m = backend.coreModulesModel, out = [];
+      const m = backend.settings.modules, out = [];
       for (let i = 0; i < m.rowCount(); i += 1) out.push(m.data(m.index(i, 0), Qt.UserRole + 1));
       return JSON.stringify(out);
     })()`));
@@ -188,7 +188,7 @@ test("module backend: an app cannot take over an installed module's name", async
   const anchor = await requireObject(app, "sidebar.app.module_backend_fixture");
   const evalBackend = (expr) => evalOn(app, anchor.id, expr);
   const depsvcLoaded = async () => JSON.parse(await evalBackend(`(() => {
-    const m = backend.coreModulesModel;
+    const m = backend.settings.modules;
     for (let i = 0; i < m.rowCount(); i += 1)
       if (m.data(m.index(i, 0), Qt.UserRole + 1) === "depsvc")
         return JSON.stringify(m.data(m.index(i, 0), Qt.UserRole + 9) === true);
@@ -207,7 +207,7 @@ test("module backend: an app cannot take over an installed module's name", async
     expectRealDepsvc(maps, when);
   };
 
-  await evalBackend(`backend.loadCoreModule("depsvc")`);
+  await evalBackend(`backend.settings.loadModule("depsvc")`);
   await waitForDepsvc(true, "depsvc to load");
   await checkPlugin("before the attempts");
 
@@ -226,9 +226,9 @@ test("module backend: an app cannot take over an installed module's name", async
   if (!(await depsvcLoaded())) throw new Error("depsvc was stopped by an app it does not belong to");
 
   // Next start of depsvc: from its own file, not an app's.
-  await evalBackend(`backend.unloadCoreModule("depsvc")`);
+  await evalBackend(`backend.settings.unloadModule("depsvc")`);
   await waitForDepsvc(false, "depsvc to unload");
-  await evalBackend(`backend.loadCoreModule("depsvc")`);
+  await evalBackend(`backend.settings.loadModule("depsvc")`);
   await waitForDepsvc(true, "depsvc to load again");
   await checkPlugin("after the attempts");
 });
