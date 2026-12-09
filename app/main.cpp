@@ -377,7 +377,9 @@ int main(int argc, char* argv[])
 #ifndef LOGOS_MOCK_BACKEND
     if (hostProfile.intentsModule) {
         auto* lcn = dynamic_cast<logos::lcn::LcnCoreRuntime*>(core.get());
-        if (lcn && lcn->loadedModules().contains(QStringLiteral("intents_module"))) {
+        // [G967 on] The presenter's calls go to basecamp_shell's `intents` target, which daemon-config
+        // `ui_views.intents` names; a node without it has no presenter here.
+        if (lcn && lcn->shellHasTarget(QLatin1String(logos::lcn::kShellTargetIntents))) {
             intentsHost = std::make_unique<IntentsModuleHost>(
                 [lcn](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
                     auto finishJson = [&reply](const QVariantMap& map) {
@@ -444,8 +446,8 @@ int main(int argc, char* argv[])
                     }
 
                     QString err;
-                    QVariantMap res = lcn->invokeInspectorMethod(
-                        QStringLiteral("intents_module"), rpcMethod, params, &err);
+                    QVariantMap res = lcn->callShellTarget(
+                        QLatin1String(logos::lcn::kShellTargetIntents), rpcMethod, params, &err);
                     if (!err.isEmpty() || res.contains(QStringLiteral("failure"))) {
                         reply(QString());
                         return;

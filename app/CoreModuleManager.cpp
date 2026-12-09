@@ -46,168 +46,41 @@ QJsonValue variantToJsonValue(const QVariant& value)
     }
 }
 
-QString cddlTypeToInspectorType(const QString& raw)
-{
-    const QString t = raw.trimmed().toLower();
-    if (t == QLatin1String("uint") || t == QLatin1String("uint64") || t == QLatin1String("u64")
-        || t == QLatin1String("uint32") || t == QLatin1String("u32")) {
-        return QStringLiteral("quint64");
-    }
-    if (t == QLatin1String("int") || t == QLatin1String("int64") || t == QLatin1String("i64")
-        || t == QLatin1String("int32") || t == QLatin1String("i32")) {
-        return QStringLiteral("qint64");
-    }
-    if (t == QLatin1String("float") || t == QLatin1String("float64") || t == QLatin1String("f64")
-        || t == QLatin1String("double")) {
-        return QStringLiteral("double");
-    }
-    if (t == QLatin1String("bool") || t == QLatin1String("boolean")) {
-        return QStringLiteral("bool");
-    }
-    if (t == QLatin1String("bstr") || t == QLatin1String("bytes") || t == QLatin1String("bytearray")) {
-        return QStringLiteral("QByteArray");
-    }
-    if (t == QLatin1String("array") || t == QLatin1String("list") || t.startsWith(QLatin1Char('['))) {
-        return QStringLiteral("QVariantList");
-    }
-    if (t == QLatin1String("map") || t == QLatin1String("object") || t.startsWith(QLatin1Char('{'))) {
-        return QStringLiteral("QVariantMap");
-    }
-    if (t == QLatin1String("any")) {
-        return QStringLiteral("QVariant");
-    }
-    return QStringLiteral("QString");
-}
-
-QStringList collectSurfaceCddlDocs(const QVariantMap& desc)
-{
-    QStringList docs;
-    const QVariantMap surface = desc.value(QStringLiteral("surface")).toMap();
-    const QString primaryDoc = surface.value(QStringLiteral("primary")).toMap()
-                                   .value(QStringLiteral("document")).toString();
-    if (!primaryDoc.isEmpty()) docs.append(primaryDoc);
-    for (const QVariant& iv : surface.value(QStringLiteral("interfaces")).toList()) {
-        const QString d = iv.toMap().value(QStringLiteral("document")).toString();
-        if (!d.isEmpty()) docs.append(d);
-    }
-    return docs;
-}
-
+// `lcn_call describe`'s methods: {method, name, contract, request, response, marked}.
 QJsonArray extractMethodsJson(const QVariantMap& desc)
 {
     QJsonArray out;
-    const QVariantMap surface = desc.value(QStringLiteral("surface")).toMap();
-    QVariantList methods = desc.value(QStringLiteral("methods")).toList();
-    if (methods.isEmpty()) methods = surface.value(QStringLiteral("methods")).toList();
-    for (const QVariant& mv : methods) {
+    for (const QVariant& mv : desc.value(QStringLiteral("methods")).toList()) {
         const QVariantMap m = mv.toMap();
-        const QString name = m.value(QStringLiteral("name"), m.value(QStringLiteral("method"))).toString();
+        const QString name = m.value(QStringLiteral("method"), m.value(QStringLiteral("name"))).toString();
         if (name.isEmpty()) continue;
-
         QJsonObject obj;
         obj.insert(QStringLiteral("name"), name);
-        const QString retType = m.value(QStringLiteral("return_type"),
-                                        m.value(QStringLiteral("returns"), QStringLiteral("any")))
-                                    .toString();
-        obj.insert(QStringLiteral("returnType"), retType);
-        if (m.contains(QStringLiteral("doc")))
-            obj.insert(QStringLiteral("description"), m.value(QStringLiteral("doc")).toString());
-        if (m.contains(QStringLiteral("sensitive")))
-            obj.insert(QStringLiteral("sensitive"), m.value(QStringLiteral("sensitive")).toBool());
-
-        QJsonArray paramsJson;
-        const QVariantList params = m.value(QStringLiteral("params"),
-                                            m.value(QStringLiteral("parameters"))).toList();
-        for (const QVariant& pv : params) {
-            const QVariantMap p = pv.toMap();
-            QJsonObject po;
-            po.insert(QStringLiteral("name"), p.value(QStringLiteral("name")).toString());
-            const QString cborType = p.value(QStringLiteral("type"), QStringLiteral("tstr")).toString();
-            po.insert(QStringLiteral("cborType"), cborType);
-            po.insert(QStringLiteral("type"), cddlTypeToInspectorType(cborType));
-            if (p.contains(QStringLiteral("optional")))
-                po.insert(QStringLiteral("optional"), p.value(QStringLiteral("optional")).toBool());
-            paramsJson.append(po);
-        }
-        obj.insert(QStringLiteral("parameters"), paramsJson);
+        if (m.contains(QStringLiteral("name")) && m.value(QStringLiteral("name")).toString() != name)
+            obj.insert(QStringLiteral("qualifiedName"), m.value(QStringLiteral("name")).toString());
+        obj.insert(QStringLiteral("returnType"), m.value(QStringLiteral("response"), QStringLiteral("any")).toString());
+        // A marked method is not callable through lcn_call; the Inspector shows it as such.
+        obj.insert(QStringLiteral("sensitive"), m.value(QStringLiteral("marked")).toBool());
+        obj.insert(QStringLiteral("request"), m.value(QStringLiteral("request")).toString());
+        obj.insert(QStringLiteral("parameters"), describeRequestParameters(m.value(QStringLiteral("request")).toString()));
         out.append(obj);
-    }
-    if (!out.isEmpty()) return out;
-
-    // Parse raw CDDL contract documents from `describe_provider_response.surface`.
-    QSet<QString> seen;
-    static const QRegularExpression kReqRe(
-        QStringLiteral(R"((?:^|\n)\s*([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\.([A-Za-z0-9_]+)_request\s*=\s*\{([^}]*)\})"));
-    static const QRegularExpression kFieldRe(
-        QStringLiteral(R"(^\s*(\?\s*)?([A-Za-z0-9_]+)\s*:\s*([^,\n;]+))"));
-    for (const QString& doc : collectSurfaceCddlDocs(desc)) {
-        auto it = kReqRe.globalMatch(doc);
-        while (it.hasNext()) {
-            const QRegularExpressionMatch m = it.next();
-            const QString methodName = m.captured(2);
-            if (methodName.isEmpty() || seen.contains(methodName)) continue;
-            seen.insert(methodName);
-
-            QJsonObject obj;
-            obj.insert(QStringLiteral("name"), methodName);
-            obj.insert(QStringLiteral("returnType"), QStringLiteral("map"));
-            QJsonArray paramsJson;
-            const QString body = m.captured(3);
-            for (const QString& rawLine : body.split(QLatin1Char('\n'))) {
-                const QString line = rawLine.section(QLatin1Char(';'), 0, 0).trimmed();
-                if (line.isEmpty()) continue;
-                const QRegularExpressionMatch fm = kFieldRe.match(line);
-                if (!fm.hasMatch()) continue;
-                QJsonObject po;
-                po.insert(QStringLiteral("name"), fm.captured(2));
-                const QString rawType = fm.captured(3).trimmed().section(QLatin1Char(' '), 0, 0);
-                po.insert(QStringLiteral("cborType"), rawType);
-                po.insert(QStringLiteral("type"), cddlTypeToInspectorType(rawType));
-                if (!fm.captured(1).trimmed().isEmpty())
-                    po.insert(QStringLiteral("optional"), true);
-                paramsJson.append(po);
-            }
-            obj.insert(QStringLiteral("parameters"), paramsJson);
-            out.append(obj);
-        }
     }
     return out;
 }
 
+// `lcn_call describe`'s events: {event, contract, payload}.
 QJsonArray extractEventsJson(const QVariantMap& desc)
 {
     QJsonArray out;
-    const QVariantMap surface = desc.value(QStringLiteral("surface")).toMap();
-    QVariantList events = desc.value(QStringLiteral("events")).toList();
-    if (events.isEmpty()) events = surface.value(QStringLiteral("events")).toList();
-    for (const QVariant& ev : events) {
-        if (ev.typeId() == QMetaType::QString) {
-            out.append(QJsonObject{{QStringLiteral("name"), ev.toString()}});
-            continue;
-        }
+    for (const QVariant& ev : desc.value(QStringLiteral("events")).toList()) {
         const QVariantMap e = ev.toMap();
-        const QString name = e.value(QStringLiteral("name")).toString();
+        const QString name = e.value(QStringLiteral("event"), e.value(QStringLiteral("name"))).toString();
         if (name.isEmpty()) continue;
         QJsonObject obj;
         obj.insert(QStringLiteral("name"), name);
         if (e.contains(QStringLiteral("payload")))
             obj.insert(QStringLiteral("payload"), variantToJsonValue(e.value(QStringLiteral("payload"))));
         out.append(obj);
-    }
-    if (!out.isEmpty()) return out;
-
-    QSet<QString> seen;
-    static const QRegularExpression kEvRe(
-        QStringLiteral(R"((?:^|\n)\s*([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\.([A-Za-z0-9_]+_event)\s*=)"));
-    for (const QString& doc : collectSurfaceCddlDocs(desc)) {
-        auto it = kEvRe.globalMatch(doc);
-        while (it.hasNext()) {
-            const QRegularExpressionMatch m = it.next();
-            const QString evName = m.captured(1) + QLatin1Char('.') + m.captured(2);
-            if (seen.contains(evName)) continue;
-            seen.insert(evName);
-            out.append(QJsonObject{{QStringLiteral("name"), evName}});
-        }
     }
     return out;
 }

@@ -7,10 +7,16 @@
 #include <QString>
 #include <QStringList>
 
+#include <QVariantMap>
+
 #include <functional>
 #include <memory>
 
 class LogosQmlBridge;
+
+namespace logos::lcn {
+class ViewConnection;
+}
 class QQuickWidget;
 class QWidget;
 
@@ -27,11 +33,15 @@ struct ViewSurfaceSpec {
     QString iconPath;
     QString hotReloadDir;      // Optional standalone --qml-source directory
 
-    // Optional 1:1 backend binding ([BC-C2]). Empty for `modules: []` passive asset packs.
+    // The app's backend, as its view names it. Empty for `modules: []` passive asset packs.
     QString backendModule;
-    QString bridgeSocketPath;          // `<session>/run/basecamp.sock` for out-of-process hosts
+    // [G967 on] The app's view instance: a view host process inherits a fresh view connection
+    // from it at each start (never a socket path), and the shell passes picked files on it.
+    std::shared_ptr<logos::lcn::ViewConnection> viewConnection;
+    QString viewKey;                   // the pair id: names the view host's private runtime dir
     QString schemaPath;                // Verified `<app>_backend.lcnbd` path
     QString expectedContractRootHex;   // Optional 64-hex BLAKE3-256 contract root
+    // In-process views: the view connection greeted in Basecamp's process.
     std::shared_ptr<logos::qt::IAppRouteSession> routeSession;
     std::shared_ptr<logos::qt::ContractDescription> contractDesc;
     QStringList prefetchModels;
@@ -41,6 +51,11 @@ struct ViewSurfaceSpec {
     // `logos` is attached to its context, BEFORE `setSource()` executes any QML
     // (used to attach `IntentBridgeAdapter` and `IntentsModuleHost::watchView`).
     std::function<void(LogosQmlBridge*, QQuickWidget*)> beforeSetSource;
+
+    // Shows the shell's file picker for a view host process and passes the chosen file to the
+    // app's view instance; `done` gets {fileId, filename, totalBytes}, or an intent error code.
+    using FilePickDone = std::function<void(const QVariantMap& result, const QString& errorCode)>;
+    std::function<void(const QString& title, const QString& filter, FilePickDone done)> pickFile;
 };
 
 // Host-shell view surface abstraction (§1B).

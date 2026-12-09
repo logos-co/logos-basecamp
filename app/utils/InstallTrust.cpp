@@ -49,7 +49,9 @@ QString fingerprintOfKey(const QString& publicKeyHex) {
 Package asReplacement(Package package, const QVariantMap& record, const QStringList& bundled,
                       const LogosKeys& logos) {
     const QString qName = QString::fromStdString(package.name);
-    if (builtin::isBuiltIn(qName) || isReservedName(qName, identityNames())) {
+    // [G967 on] logosd reserves `logos_view_` for the view instances it pairs with apps.
+    if (builtin::isBuiltIn(qName) || isReservedName(qName, identityNames()) ||
+        qName.startsWith(QLatin1String("logos_view_"), Qt::CaseInsensitive)) {
         package.status = Status::Invalid;
         package.built_in = true;
         return package;
@@ -108,8 +110,8 @@ QStringList identityNames() {
         QStringLiteral("core_service"),
         QStringLiteral("main_ui"),
         QStringLiteral("logos_link"),
-        QStringLiteral("basecamp_bridge"),
-        QStringLiteral("basecamp_inspector"),
+        QStringLiteral("basecamp_shell"),
+        QStringLiteral("basecamp_view"),
         QStringLiteral("logosctl"),
         QStringLiteral("lcn_call"),
         QStringLiteral("logos_package_manager"),

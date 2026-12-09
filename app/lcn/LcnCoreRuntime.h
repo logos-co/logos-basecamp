@@ -1,9 +1,12 @@
 #pragma once
 
-#include "DaemonBridgeClient.h"
 #include "DaemonCtlClient.h"
 #include "GrantBuilder.h"
 #include "ICoreRuntime.h"
+#include "LcnCallClient.h"
+#include "ShellClient.h"
+#include "ViewConnection.h"
+#include "ViewPairs.h"
 
 #include <QObject>
 #include <QProcess>
@@ -12,7 +15,9 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -33,7 +38,7 @@ struct ExtraModuleSpec {
     QString stateAssignment;                  // defaults to instance if empty
     std::optional<std::array<std::uint8_t, 32>> primaryContractRoot;
     bool autoStart = true;
-    bool allowBridgeAccess = true;            // grants basecamp_bridge + basecamp_inspector provider-access
+    bool allowInspectorAccess = true;         // grants lcn_call (the Module Inspector) provider-access
 };
 
 struct NodeConnectionConfig {
@@ -45,7 +50,7 @@ struct NodeConnectionConfig {
     QString logosdPath;       // Path to logosd binary (auto-discovered beside LogosBasecamp / PATH)
     QString logosctlPath;     // Path to logosctl binary (optional)
     QString moduleHostPath;   // Optional override for logos-module-host
-    QString bridgeLibPath;    // Optional override for libbasecamp_bridge.{so,dylib}
+    QString viewLibPath;      // Optional override for libbasecamp_view.{so,dylib} (ui_views.artifact)
     QString pmLibPath;        // Optional override for liblogos_package_manager.{so,dylib}
     QString localStoreLibPath;// Optional override for liblcn_local_store.{so,dylib}
     QString httpsFetchLibPath;// Optional override for libhttps_fetch_module.{so,dylib}
@@ -57,6 +62,10 @@ struct NodeConnectionConfig {
     // it (`--development-trust`), and the node then calls itself non-production (BCP l.403-404).
     // It applies only at `logosctl init`; a session keeps the switch its trust file holds.
     bool allowDevTrust = false;
+    // Apps whose view may run inside Basecamp's own process (daemon-config `ui_views.in_process`,
+    // written for a session Basecamp initializes; Q-C (a)). Every other app's view runs in a view
+    // host of its own, or does not open where there is none.
+    QStringList inProcessApps;
     std::vector<ExtraModuleSpec> extraModules;
 };
 
@@ -81,7 +90,10 @@ struct ModuleRecordInfo {
 //     clean `shutdown_runtime` drain on teardown so zero orphan `logos-module-host`s remain),
 //   - External local `logosd` attach (`--session-dir`),
 //   - Remote `logosd` facade mode (`Mode T2-Remote`, surfacing `remoteReadOnly` for `[G327]`/`[G758]`),
-//   - `DaemonCtlClient` (`logosctl.sock`) and `DaemonBridgeClient` (`basecamp.sock` + `basecamp-inspector.sock`).
+//   - `DaemonCtlClient` (`logosctl.sock`): Runtime Control as the logosctl instance;
+//   - `LcnCallClient` (`lcn_call.sock`): describe, the Module Inspector's calls, grants, removal;
+//   - `ShellClient` (`basecamp-shell.sock`): the Package Manager's reads and the intents presenter;
+//   - one `ViewConnection` per open app, to its view instance `logos_view_<pair>` ([G967 on]).
 class LcnCoreRuntime final : public ICoreRuntime {
 public:
     explicit LcnCoreRuntime(NodeConnectionConfig config);
@@ -126,12 +138,36 @@ public:
     QString activeSessionDir() const { return m_activeSessionDir; }
     QString runDir() const { return m_runDir; }
     QString ctlSocketPath() const { return m_ctlSocketPath; }
-    QString bridgeSocketPath() const { return m_bridgeSocketPath; }
-    QString inspectorSocketPath() const { return m_inspectorSocketPath; }
+    QString cliSocketPath() const { return m_cliSocketPath; }
+    QString shellSocketPath() const { return m_shellSocketPath; }
 
     DaemonCtlClient* ctlClient() { return m_ctl.get(); }
     const DaemonCtlClient* ctlClient() const { return m_ctl.get(); }
-    std::shared_ptr<DaemonBridgeClient> bridgeClient() const { return m_bridge; }
+    LcnCallClient* cliClient() const { return m_cli.get(); }
+    ShellClient* shellClient() const { return m_shell.get(); }
+
+    // ── Per-app views ([G967 on]; plan §2.2, §2.5) ───────────────────────
+    // The session's `ui_views` settings, read from its daemon-config at connect.
+    const UiViewsSettings& uiViews() const { return m_uiViews; }
+    // Whether the operator marked `app` for a view inside Basecamp's own process.
+    bool appMayRunInProcess(const QString& app) const;
+    // `app`'s ready pair, read from the session's pair record each time.
+    std::optional<ViewPair> viewPairFor(const QString& app, QString* errorOut = nullptr) const;
+    // Starts `app`'s view instance if needed and connects to it; one connection per app, kept
+    // until closeAppView.
+    std::shared_ptr<ViewConnection> openAppView(const QString& app, QString* errorOut = nullptr);
+    std::shared_ptr<ViewConnection> appView(const QString& app) const;
+    // Ends the app's connections, so every file id it was given ends too.
+    void closeAppView(const QString& app);
+    // Brings an instance to `ready` through the logosctl instance (start, or recover after an
+    // error), as the launcher's activation does (DAEMON.md §7a).
+    bool ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
+                               QString* errorOut = nullptr);
+
+    // basecamp_shell's own calls: `package_manager` and, when configured, `intents`.
+    bool shellHasTarget(const QString& target) const;
+    QVariantMap callShellTarget(const QString& target, const QString& method, const QVariantMap& params,
+                                QString* errorOut = nullptr);
 
     std::vector<ModuleRecordInfo> listModuleRecords() const;
     std::optional<DaemonInfo> daemonInfo() const;
@@ -143,20 +179,22 @@ public:
                                   quint64 expectedRevision,
                                   const std::vector<PermissionSpec>& permissions,
                                   QString* errorOut = nullptr);
+    // Grants, as lcn_call reads them (an operator `inspect` rule for lcn_call shows them) and
+    // revokes them (its `revoke` rules decide).
     QVariantList listGrants(const QString& targetInstance = {}, QString* errorOut = nullptr) const;
-    QString issueGrant(const logos::sdk::cbor::Value& grantReq, QString* errorOut = nullptr);
     bool revokeGrant(const QString& grantId, const QString& reason = {}, QString* errorOut = nullptr);
 
-    // Provider introspection (`describe_provider`) for schema-aware Module Inspector.
+    // Provider introspection: `lcn_call describe` (the provider's contracts, methods and events).
     QVariantMap describeProvider(const QString& moduleOrInstance, QString* errorOut = nullptr) const;
 
-    // Dynamic CBOR call via dedicated `basecamp-inspector.sock` ([BC-C2]).
+    // The Module Inspector's call: `lcn_call call` with the whole request as JSON, answered with
+    // the response as lcn_call renders it (byte strings as hex). Marked methods are refused.
     QVariantMap invokeInspectorMethod(const QString& moduleOrInstance,
                                       const QString& methodName,
                                       const QVariantMap& paramsMap,
                                       QString* errorOut = nullptr) const;
 
-    // Package Manager (`logos_package_manager`) queries via `basecamp_bridge`.
+    // Package Manager (`logos_package_manager`) reads through basecamp_shell.
     QVariantList listInstalledPackages(QString* errorOut = nullptr) const;
     QVariantList listAvailablePackages(QString* errorOut = nullptr) const;
 
@@ -185,6 +223,11 @@ private:
     bool startManagedDaemon(const QString& daemonSessionDir);
     bool attachExternalDaemon(const QString& sessionDir);
     bool waitForSockets(int timeoutMs);
+    void bindDaemonSockets(const QString& sessionDir);
+    bool activateSystemInstance(const QString& module, const QString& instance, const QString& socketPath,
+                                int timeoutMs, QString* errorOut);
+    // The provider (module, instance) lcn_call should name for `moduleOrInstance`.
+    std::pair<QString, QString> cliProviderFor(const QString& moduleOrInstance) const;
     void refreshCacheInternal() const;
     std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
     QString resolveModuleNameFor(const QString& instanceOrModule) const;
@@ -195,8 +238,8 @@ private:
     QString m_activeSessionDir;
     QString m_runDir;
     QString m_ctlSocketPath;
-    QString m_bridgeSocketPath;
-    QString m_inspectorSocketPath;
+    QString m_cliSocketPath;
+    QString m_shellSocketPath;
     QString m_runtimeInstanceId;
     QString m_lastError;
 
@@ -205,7 +248,11 @@ private:
     bool m_started = false;
 
     std::unique_ptr<DaemonCtlClient> m_ctl;
-    std::shared_ptr<DaemonBridgeClient> m_bridge;
+    std::unique_ptr<LcnCallClient> m_cli;
+    std::unique_ptr<ShellClient> m_shell;
+    UiViewsSettings m_uiViews;
+    mutable std::mutex m_viewsMu;
+    std::map<QString, std::shared_ptr<ViewConnection>> m_views;
 
     mutable std::vector<ModuleRecordInfo> m_cachedModules;
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;

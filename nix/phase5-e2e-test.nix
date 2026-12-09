@@ -10,11 +10,11 @@
 #   2. Headless Qt6 C++ E2E (`phase5_e2e_test`):
 #      - Verifies `ui/basecamp-app.cbor`, `<app>_backend.lcnbd`, and `BLAKE3-256`
 #        integrity (`InstalledIntegrity::examine` + negative 1-byte tamper test) for all 6 apps.
-#      - Boots a real `logosd` with `basecamp_bridge` + `basecamp_inspector` + real
-#        `openmetrics_ui_backend`, runs `LcnCoreRuntime` + `DaemonBridgeClient` +
-#        `LogosQmlBridge` v2, enforces `[BC-C2]` 1:1 route isolation, `SIGKILL`s
-#        `openmetrics_ui_backend`'s `logos-module-host` and verifies `session_ended` ->
-#        `viewModuleCrashed` + clean recovery, and asserts zero orphan processes.
+#      - Boots a real `logosd` with `ui_views` (`basecamp_shell`) + real
+#        `openmetrics_ui_backend`, calls it through `lcn_call` (the Module Inspector's
+#        path), `SIGKILL`s its `logos-module-host`, verifies logosd survives and the
+#        backend recovers, and asserts zero orphan processes. Per-app separation
+#        ([G967 on]) is live-daemon-test's two-app case.
 #      - Verifies `Mode T2-Remote` (`remoteReadOnly == true`, `[G327]` `_sensitive`
 #        refusal, `[G758]` `"remote": "never"` refusal, and `IShellHost` exposure).
 { pkgs
@@ -144,7 +144,7 @@ common.stdenv.mkDerivation {
     cp -L "${logosdPkg}/bin/logosd" "$STAGE/bin/logosd"
     cp -L "${logosctlPkg}/bin/logosctl" "$STAGE/bin/logosctl"
     cp -L "${logosdPkg}/libexec/logos-core/logos-module-host" "$STAGE/libexec/logos-core/logos-module-host"
-    cp -L "${logosdPkg}/lib/logos-core/libbasecamp_bridge.${ext}" "$STAGE/lib/logos-core/"
+    cp -L "${logosdPkg}/lib/logos-core/libbasecamp_view.${ext}" "$STAGE/lib/logos-core/"
     cp -L "${logosdPkg}/lib/logos-core/liblogos_package_manager.${ext}" "$STAGE/lib/logos-core/"
     cp -L "${logosdPkg}/lib/logos-core/liblcn_local_store.${ext}" "$STAGE/lib/logos-core/"
     if [ -f "${logosdPkg}/lib/logos-core/liblcn_call.${ext}" ]; then
@@ -162,7 +162,7 @@ common.stdenv.mkDerivation {
     export TEST_LOGOSD_BIN="$STAGE/bin/logosd"
     export TEST_LOGOSCTL_BIN="$STAGE/bin/logosctl"
     export TEST_MODULE_HOST_BIN="$STAGE/libexec/logos-core/logos-module-host"
-    export TEST_BRIDGE_LIB="$STAGE/lib/logos-core/libbasecamp_bridge.${ext}"
+    export TEST_VIEW_LIB="$STAGE/lib/logos-core/libbasecamp_view.${ext}"
     export TEST_PM_LIB="$STAGE/lib/logos-core/liblogos_package_manager.${ext}"
     export TEST_LOCAL_STORE_LIB="$STAGE/lib/logos-core/liblcn_local_store.${ext}"
     export TEST_HTTPS_FETCH_LIB="$STAGE/lib/logos-core/liblogos_https_fetch_module.${ext}"

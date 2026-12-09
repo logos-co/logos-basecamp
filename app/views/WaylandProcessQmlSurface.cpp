@@ -2,12 +2,17 @@
 
 #ifdef Q_OS_LINUX
 
+#include "lcn/ViewConnection.h"
+
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QProcessEnvironment>
 #include <QPushButton>
@@ -15,6 +20,7 @@
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -33,9 +39,12 @@
 
 #include <cerrno>
 #include <cstring>
+#include <algorithm>
+
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace logos::views {
@@ -93,6 +102,47 @@ QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overrideP
         }
     }
     return {};
+}
+
+bool WaylandProcessQmlSurface::confinementAvailable() {
+    // Core's sandbox library confines a view host; until it is wired in, none is confined.
+    return false;
+}
+
+void WaylandProcessQmlSurface::confineChild(QProcess& child, const QString& runtimeDir) {
+    // The hook core's sandbox library fills: a filesystem view of the app's install directory,
+    // the vetted QML libraries, the Nix store and `runtimeDir`; no network; the three inherited
+    // descriptors only. Until then the child runs unconfined, which is why only apps the operator
+    // marked in-process open in one (PluginLoader).
+    Q_UNUSED(child);
+    Q_UNUSED(runtimeDir);
+}
+
+QString WaylandProcessQmlSurface::privateRuntimeDir(const QString& viewKey, QString* errorOut) {
+    QString key = viewKey;
+    key.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")), QStringLiteral("_"));
+    if (key.isEmpty() || key.startsWith(QLatin1Char('.'))) {
+        if (errorOut) *errorOut = QStringLiteral("no key for the view's runtime directory");
+        return {};
+    }
+    const QString base = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
+                             .filePath(QStringLiteral("run/views"));
+    const QString dir = QDir(base).filePath(key);
+    if (!QDir().mkpath(dir)) {
+        if (errorOut) *errorOut = QStringLiteral("cannot create %1").arg(dir);
+        return {};
+    }
+    // Owner-only, every level Basecamp made: another user can neither list nor enter it.
+    for (const QString& p : {QDir(base).absolutePath(), QFileInfo(base).absolutePath(), dir}) {
+        ::chmod(QFile::encodeName(p).constData(), 0700);
+    }
+    struct stat st {};
+    if (::lstat(QFile::encodeName(dir).constData(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() ||
+        (st.st_mode & 0077) != 0) {
+        if (errorOut) *errorOut = QStringLiteral("%1 is not a private directory of this user").arg(dir);
+        return {};
+    }
+    return dir;
 }
 
 bool WaylandProcessQmlSurface::isAvailable(const QString& hostExecutableOverride) {
@@ -318,9 +368,34 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         return false;
     }
 
+    // 0. [G967 on] The view connection, fresh for each start (the previous one ended with the
+    //    previous child, and every file id with it), and the view's private runtime directory.
+    QString runtimeErr;
+    const QString runtimeDir =
+        privateRuntimeDir(m_spec.viewKey.isEmpty() ? m_spec.appName : m_spec.viewKey, &runtimeErr);
+    if (runtimeDir.isEmpty()) {
+        emit surfaceFailed(m_spec.appName, runtimeErr);
+        return false;
+    }
+    int viewFd = -1;
+    if (!m_spec.backendModule.isEmpty()) {
+        if (!m_spec.viewConnection) {
+            emit surfaceFailed(m_spec.appName, QStringLiteral("%1 has no view instance").arg(m_spec.appName));
+            return false;
+        }
+        QString viewErr;
+        viewFd = m_spec.viewConnection->connectViewFd(5000, &viewErr);
+        if (viewFd < 0) {
+            emit surfaceFailed(m_spec.appName, viewErr);
+            return false;
+        }
+        setCloExec(viewFd, true);
+    }
+
     // 1. Anonymous Wayland socketpair: sv[0] -> wl_client_create, sv[1] -> child WAYLAND_SOCKET.
     int wlSv[2] = {-1, -1};
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, wlSv) != 0) {
+        closeFd(viewFd);
         emit surfaceFailed(m_spec.appName,
                            QStringLiteral("Wayland socketpair failed: %1")
                                .arg(QString::fromLocal8Bit(std::strerror(errno))));
@@ -332,6 +407,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     // 2. Anonymous control socketpair: parent monitors heartbeats & lifecycle without polling.
     int ctrlSv[2] = {-1, -1};
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, ctrlSv) != 0) {
+        closeFd(viewFd);
         ::close(wlSv[0]);
         ::close(wlSv[1]);
         emit surfaceFailed(m_spec.appName,
@@ -347,6 +423,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     // takes ownership of `wlSv[0]`).
     ::wl_client* rawClient = ::wl_client_create(m_compositor->display(), wlSv[0]);
     if (!rawClient) {
+        closeFd(viewFd);
         ::close(wlSv[0]);
         ::close(wlSv[1]);
         ::close(ctrlSv[0]);
@@ -363,7 +440,14 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
 
     m_childProcess = std::make_unique<QProcess>();
     m_childProcess->setProgram(hostExe);
-    m_childProcess->setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    // Its output goes to a pipe read into Basecamp's log, line by line and bounded, never to an
+    // inherited terminal (plan §2.5, "Output"); its input is the null device.
+    m_childProcess->setProcessChannelMode(QProcess::MergedChannels);
+    m_childProcess->setStandardInputFile(QProcess::nullDevice());
+    m_childOutputLogged = 0;
+    m_childOutputBuf.clear();
+    connect(m_childProcess.get(), &QProcess::readyReadStandardOutput, this,
+            &WaylandProcessQmlSurface::onChildOutput);
 
     const QString appLibDir =
         QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../lib")).canonicalPath();
@@ -383,8 +467,8 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         args << QStringLiteral("--app-lib-dir") << appLibDir;
     if (!m_spec.backendModule.isEmpty())
         args << QStringLiteral("--backend-module") << m_spec.backendModule;
-    if (!m_spec.bridgeSocketPath.isEmpty())
-        args << QStringLiteral("--bridge-socket") << m_spec.bridgeSocketPath;
+    if (viewFd >= 0)
+        args << QStringLiteral("--view-fd") << QString::number(viewFd);
     if (!m_spec.schemaPath.isEmpty())
         args << QStringLiteral("--schema") << m_spec.schemaPath;
     if (!m_spec.expectedContractRootHex.isEmpty())
@@ -407,7 +491,6 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         QStringLiteral("LD_LIBRARY_PATH"),
         QStringLiteral("FONTCONFIG_FILE"),
         QStringLiteral("FONTCONFIG_PATH"),
-        QStringLiteral("XDG_RUNTIME_DIR"),
         QStringLiteral("BASECAMP_QML_HOST_SANDBOX"),
         QStringLiteral("BASECAMP_QML_HOST_GPU"),
         QStringLiteral("QT_LOGGING_RULES"),
@@ -417,6 +500,9 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     }
     childEnv.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
     childEnv.insert(QStringLiteral("WAYLAND_SOCKET"), QString::number(wlSv[1]));
+    // Never the user's own runtime directory, which holds the session's Wayland, D-Bus and agent
+    // sockets: one of the view's own.
+    childEnv.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtimeDir);
 
     const bool gpuMode =
         (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1) &&
@@ -427,13 +513,16 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     }
     m_childProcess->setProcessEnvironment(childEnv);
 
-    // Ensure both inherited socketpair ends stay open across execve in the child.
+    // The three inherited descriptors stay open across execve in the child, and only they.
     const int childWlFd = wlSv[1];
     const int childCtrlFd = ctrlSv[1];
-    m_childProcess->setChildProcessModifier([childWlFd, childCtrlFd]() {
+    const int childViewFd = viewFd;
+    m_childProcess->setChildProcessModifier([childWlFd, childCtrlFd, childViewFd]() {
         setCloExec(childWlFd, false);
         setCloExec(childCtrlFd, false);
+        if (childViewFd >= 0) setCloExec(childViewFd, false);
     });
+    confineChild(*m_childProcess, runtimeDir);
 
     connect(m_childProcess.get(),
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -445,11 +534,13 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     m_awaitingPong = false;
     m_waylandSurfaceMapped = false;
     m_pingSeq = 0;
+    ++m_spawnGeneration;
 
     m_childProcess->start();
     // Close parent's copies of child ends immediately after fork/exec.
     ::close(wlSv[1]);
     ::close(ctrlSv[1]);
+    closeFd(viewFd);
 
     if (!m_childProcess->waitForStarted(5000)) {
         const QString err = m_childProcess->errorString();
@@ -593,6 +684,11 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
         return;
     }
 
+    if (line.startsWith(QLatin1String("PICK:"))) {
+        handlePickRequest(line.mid(5));
+        return;
+    }
+
     if (line == QLatin1String("BACKEND_CRASHED")) {
         emit backendCrashed(m_spec.appName);
         return;
@@ -605,6 +701,62 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
         emit surfaceFailed(m_spec.appName, err);
         return;
     }
+}
+
+void WaylandProcessQmlSurface::onChildOutput() {
+    if (!m_childProcess) return;
+    constexpr qsizetype kMaxLine = 2048;
+    constexpr qint64 kMaxLoggedPerStart = 1024 * 1024;
+    m_childOutputBuf.append(m_childProcess->readAllStandardOutput());
+    qsizetype nl = -1;
+    while ((nl = m_childOutputBuf.indexOf('\n')) >= 0 || m_childOutputBuf.size() > kMaxLine) {
+        const qsizetype take = nl >= 0 ? nl : kMaxLine;
+        const QByteArray line = m_childOutputBuf.left(std::min(take, kMaxLine));
+        m_childOutputBuf.remove(0, nl >= 0 ? nl + 1 : take);
+        if (m_childOutputLogged >= kMaxLoggedPerStart) continue;
+        m_childOutputLogged += line.size();
+        if (m_childOutputLogged >= kMaxLoggedPerStart) {
+            qWarning().noquote() << "[view host" << m_spec.appName << "] more output dropped";
+            continue;
+        }
+        // The app's text: control characters (escape sequences, carriage returns) are not passed on.
+        QString text = QString::fromUtf8(line);
+        for (QChar& c : text) {
+            if (c.unicode() < 0x20 && c != QLatin1Char('\t')) c = QLatin1Char('?');
+            else if (c.unicode() == 0x7f || (c.unicode() >= 0x80 && c.unicode() < 0xa0)) c = QLatin1Char('?');
+        }
+        qInfo().noquote() << "[view host" << m_spec.appName << "]" << text;
+    }
+}
+
+void WaylandProcessQmlSurface::handlePickRequest(const QString& rest) {
+    // PICK:<seq>:<base64 JSON {title, filter}> from the view host; the answer names the same seq.
+    const qsizetype colon = rest.indexOf(QLatin1Char(':'));
+    bool ok = false;
+    const quint64 seq = rest.left(colon < 0 ? rest.size() : colon).toULongLong(&ok);
+    if (!ok) return;
+    if (!m_spec.pickFile || !m_spec.viewConnection) {
+        sendControlLine(QStringLiteral("PICK_FAILED:%1:unavailable").arg(seq));
+        return;
+    }
+    const QJsonObject ask =
+        QJsonDocument::fromJson(QByteArray::fromBase64(rest.mid(colon + 1).toLatin1())).object();
+    const quint64 generation = m_spawnGeneration;
+    QPointer<WaylandProcessQmlSurface> self(this);
+    m_spec.pickFile(ask.value(QStringLiteral("title")).toString(), ask.value(QStringLiteral("filter")).toString(),
+                    [self, seq, generation](const QVariantMap& result, const QString& errorCode) {
+                        // A child started since the pick has a new view connection, and the id
+                        // was the old one's: it gets nothing.
+                        if (!self || self->m_spawnGeneration != generation) return;
+                        if (!errorCode.isEmpty()) {
+                            self->sendControlLine(QStringLiteral("PICK_FAILED:%1:%2").arg(seq).arg(errorCode));
+                            return;
+                        }
+                        const QByteArray json =
+                            QJsonDocument(QJsonObject::fromVariantMap(result)).toJson(QJsonDocument::Compact);
+                        self->sendControlLine(
+                            QStringLiteral("PICKED:%1:%2").arg(seq).arg(QString::fromLatin1(json.toBase64())));
+                    });
 }
 
 void WaylandProcessQmlSurface::onWatchdogTick() {

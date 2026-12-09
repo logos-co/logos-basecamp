@@ -4,7 +4,7 @@
 #   - Uses `LogosSdk::sdk`, `LogosViewModule::view_cbor`, `LogosViewModuleRuntime::runtime`
 #     (`LogosSdkQt::qt` + `LogosQmlBridge` v2), `BasecampInstaller::qt` + `BasecampInstaller::core`.
 #   - Stages `logosd`, `logosctl`, `libexec/logos-core/{logos-module-host,logos_keyholder,logos_remote}`,
-#     `lib/logos-core/{libbasecamp_bridge,liblogos_package_manager,liblcn_local_store,liblogos_https_fetch_module,liblogos_intents_module}.{so,dylib}`
+#     `lib/logos-core/{libbasecamp_view,liblogos_package_manager,liblcn_local_store,liblogos_https_fetch_module,liblogos_intents_module}.{so,dylib}`
 #     when `useMockBackend = false`.
 #   - Stages `plugins/main_ui/main_ui.{so,dylib}` (100% Logos-symbol-free, enforced by `symbol-gate`).
 { pkgs

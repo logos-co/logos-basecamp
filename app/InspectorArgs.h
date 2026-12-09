@@ -19,6 +19,11 @@ struct InspectorArgs {
 
 InspectorArgs inspectorArgs(const QJsonArray& parameters, const QStringList& texts);
 
+// [G967 on] The parameters of one method from the `request` text `lcn_call describe` gives:
+// "name: type, name?: type (--request)", or "(none)". Each is {name, cborType, type (the
+// Inspector's), optional?}; the type is read from the rule's first word.
+QJsonArray describeRequestParameters(const QString& request);
+
 // What a call returned: its result as JSON, or a logos::CallError's code and
 // message.
 struct InspectorReply {

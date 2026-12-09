@@ -1,9 +1,9 @@
 #include "MainUIBackend.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/SensitivePrompt.h"
+#include "views/FilePick.h"
 #include "views/IViewSurfaceHost.h"
 
-#include <LogosFileStream.h>
 
 #include <QApplication>
 #include <QDebug>
@@ -114,8 +114,6 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
     m_intentRegistry = new IntentRegistry(this);
     m_intentBroker   = new IntentBroker(m_intentRegistry, /*presenter=*/nullptr, this);
     m_intentAdapter  = new IntentBridgeAdapter(m_intentBroker, this);
-    m_fileStreamProvider = std::make_unique<logos::view::LocalFileStreamProvider>();
-    m_intentAdapter->setFileStreamProvider(m_fileStreamProvider.get());
     m_chooserQueue   = new IntentChooserQueue(this);
     m_confirmations  = new ConfirmationQueue(this);
     connect(m_chooserQueue, &IntentChooserQueue::show, this,
@@ -721,37 +719,32 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
         return 1;
     }
 
-    // Powerbox native file picker (`basecamp.files.pick` / `pickFile`): never leaks
-    // local host paths into QML — returns an opaque token backed by LocalFileStreamProvider.
+    // Powerbox native file picker (`basecamp.files.pick` / `pickFile`) [G967 on]: the shell opens
+    // the chosen file and passes its descriptor to the requesting app's own view instance, which
+    // answers a `file_id` the view reads through its view connection. No path or token reaches
+    // QML, and the id ends with the app's view connection.
     if (intent == QLatin1String("basecamp.files.pick")
         || intent == QLatin1String("pickFile")) {
         const QString title = params.value(QStringLiteral("title"), QStringLiteral("Select File")).toString();
         const QString filter = params.value(QStringLiteral("filter"), QString()).toString();
+        auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+        const auto view = lcn ? lcn->appView(requesterName) : nullptr;
+        if (!view) {
+            // An app with no backend has no view instance, so nothing could read the file.
+            respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("unavailable"));
+            return 1;
+        }
         QPointer<MainUIBackend> self(this);
-        QTimer::singleShot(0, this, [self, dispatchId, title, filter]() {
-            if (!self) return;
-            const QString chosen = QFileDialog::getOpenFileName(
-                QApplication::activeWindow(), title, QString(), filter);
-            if (chosen.isEmpty()) {
-                self->respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("cancelled"));
-                return;
-            }
-            const QFileInfo fi(chosen);
-            const QString token = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            if (self->m_fileStreamProvider) {
-                self->m_fileStreamProvider->registerToken(token, chosen);
-            }
-            self->respondToShellIntent(
-                dispatchId,
-                true,
-                QVariantMap{
-                    {QStringLiteral("fileToken"), token},
-                    {QStringLiteral("token"), token},
-                    {QStringLiteral("filename"), fi.fileName()},
-                    {QStringLiteral("totalBytes"), fi.size()},
-                },
-                QString());
-        });
+        logos::views::pickFileForView(
+            view, title, filter, this,
+            [self, dispatchId](const QVariantMap& result, const QString& errorCode) {
+                if (!self) return;
+                if (!errorCode.isEmpty()) {
+                    self->respondToShellIntent(dispatchId, false, QVariant(), errorCode);
+                    return;
+                }
+                self->respondToShellIntent(dispatchId, true, result, QString());
+            });
         return 1;
     }
 

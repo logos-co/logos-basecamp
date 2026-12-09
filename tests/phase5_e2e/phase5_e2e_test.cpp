@@ -9,15 +9,15 @@
 //       - `<app>_backend.lcnbd` (`id == "backend-lcnbd"`, valid `ContractDescription` + 32-byte root),
 //       - `BLAKE3-256` artifact integrity via `logos::integrity::examine()` + negative 1-byte tamper test!
 //
-//   Test 1B — Live `logosd` + `basecamp_bridge` + `openmetrics_ui_backend` + `LogosQmlBridge` v2 E2E:
-//     Boots a real `logosd` with `basecamp_bridge`, `basecamp_inspector`, `logos_package_manager`,
-//     `lcn_local_store`, and the real hosted `openmetrics_ui_backend`:
-//       - Hydrates `openmetrics_ui_backend` via `LogosQmlBridge` v2 + `InProcessQmlSurface` over `basecamp.sock`,
-//       - Executes live CBOR RPC (`set_poll_interval`) + verifies reactive `view_state_changed_event` update,
-//       - Enforces `[BC-C2]` per-app 1:1 route isolation (refuses cross-app & reserved target routing!),
-//       - Sends `SIGKILL` to the live `openmetrics_ui_backend` `logos-module-host` -> asserts `session_ended` ->
-//         `viewModuleCrashed` -> `backendCrashed` without crashing Basecamp, then recovers cleanly,
+//   Test 1B — Live `logosd` (ui_views: `basecamp_shell`) + `openmetrics_ui_backend`:
+//     Boots a real `logosd` with `ui_views`, `logos_package_manager`, `lcn_local_store`, and the
+//     real hosted `openmetrics_ui_backend`:
+//       - Calls the backend the Module Inspector's way, through `lcn_call` ([G967 on]),
+//       - Sends `SIGKILL` to the live `openmetrics_ui_backend` `logos-module-host`, asserts logosd
+//         survives and stops listing it as running, then recovers it and calls it again,
 //       - Shuts down `logosd` cleanly and asserts ZERO orphan `logos-module-host` processes survive!
+//     The per-app separation it once checked through `basecamp_bridge` ([BC-C2]) belongs to the
+//     view instances logosd pairs at install; live-daemon-test's two-app case checks it.
 //
 //   Test 2 — `Mode T2-Remote` Verification (`[G327]` & `[G758]`):
 //     Verifies `LcnCoreRuntime` in `NodeConnectionMode::RemoteFacades` sets `remoteReadOnly == true`,
@@ -28,7 +28,6 @@
 #include "MainUIBackend.h"
 #include "ShellHostAdapter.h"
 #include "interfaces/IShellHost.h"
-#include "lcn/DaemonBridgeClient.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/ShortSocketDir.h"
 #include "utils/BasecampAppMeta.h"
@@ -247,7 +246,7 @@ private slots:
         const QString logosdPath = qEnvironmentVariable("TEST_LOGOSD_BIN");
         const QString logosctlPath = qEnvironmentVariable("TEST_LOGOSCTL_BIN");
         const QString moduleHostPath = qEnvironmentVariable("TEST_MODULE_HOST_BIN");
-        const QString bridgeLib = qEnvironmentVariable("TEST_BRIDGE_LIB");
+        const QString viewLib = qEnvironmentVariable("TEST_VIEW_LIB");
         const QString pmLib = qEnvironmentVariable("TEST_PM_LIB");
         const QString localStoreLib = qEnvironmentVariable("TEST_LOCAL_STORE_LIB");
         const QString httpsFetchLib = qEnvironmentVariable("TEST_HTTPS_FETCH_LIB");
@@ -280,7 +279,7 @@ private slots:
         cfg.logosdPath = logosdPath;
         cfg.logosctlPath = logosctlPath;
         cfg.moduleHostPath = moduleHostPath;
-        cfg.bridgeLibPath = bridgeLib;
+        cfg.viewLibPath = viewLib;
         cfg.pmLibPath = pmLib;
         cfg.localStoreLibPath = localStoreLib;
         cfg.httpsFetchLibPath = httpsFetchLib;
@@ -293,25 +292,25 @@ private slots:
         omSpec.placement = QStringLiteral("process");
         omSpec.primaryContractRoot = contractDesc->primary_root;
         omSpec.autoStart = false;  // Started explicitly below so we capture its exact host PID via diff!
-        omSpec.allowBridgeAccess = true;
+        omSpec.allowInspectorAccess = true;
         cfg.extraModules.push_back(omSpec);
 
         LcnCoreRuntime managed(cfg);
         managed.start();
         QVERIFY2(managed.isConnected(), qUtf8Printable(managed.lastError()));
 
-        // Wait for `basecamp_bridge` and `package_manager` to be running before snapshotting baseline PIDs.
+        // Wait for `basecamp_shell` and `package_manager` to be running before snapshotting baseline PIDs.
         QStringList loaded;
-        for (int i = 0; i < 80; ++i) {
+        for (int i = 0; i < 100; ++i) {
             loaded = managed.loadedModules();
-            if (loaded.contains(QStringLiteral("basecamp_bridge")) &&
+            if (loaded.contains(QStringLiteral("basecamp_shell")) &&
                 (loaded.contains(QStringLiteral("package_manager")) ||
                  loaded.contains(QStringLiteral("logos_package_manager")))) {
                 break;
             }
             QThread::msleep(100);
         }
-        QVERIFY(loaded.contains(QStringLiteral("basecamp_bridge")));
+        QVERIFY(loaded.contains(QStringLiteral("basecamp_shell")));
 
         std::string statsErr;
         const auto statsBaseline = managed.ctlClient()->hostStats(&statsErr);
@@ -347,113 +346,30 @@ private slots:
         }
         QVERIFY2(backendPid > 0, "Could not locate openmetrics_ui_backend logos-module-host PID");
 
-        auto bridge = managed.bridgeClient();
-        QVERIFY(bridge != nullptr && bridge->isAppChannelConnected());
-
-        // ── [BC-C2] Per-App 1:1 Route Isolation (Negative Security Checks) ──
-        {
-            OpenSessionSpec rogue1;
-            rogue1.app_id = "rogue_app";
-            rogue1.target_module = "openmetrics_ui_backend";
-            rogue1.expected_contract_root = contractDesc->primary_root;
-            std::string err1;
-            auto denied1 = bridge->openAppSession(rogue1, &err1, 5000);
-            QVERIFY2(denied1 == nullptr,
-                     "BC-C2 violation: rogue_app MUST be refused access to openmetrics_ui_backend");
-            qInfo().noquote() << "BC-C2 cross-app refusal verified:" << QString::fromStdString(err1);
-
-            OpenSessionSpec rogue2;
-            rogue2.app_id = "openmetrics_ui";
-            rogue2.target_module = "logos_package_manager";
-            rogue2.expected_contract_root = contractDesc->primary_root;
-            std::string err2;
-            auto denied2 = bridge->openAppSession(rogue2, &err2, 5000);
-            QVERIFY2(denied2 == nullptr,
-                     "BC-C2 violation: openmetrics_ui MUST be refused direct access to logos_package_manager");
-            qInfo().noquote() << "BC-C2 reserved-target refusal verified:" << QString::fromStdString(err2);
-
-            OpenSessionSpec rogue3;
-            rogue3.app_id = "openmetrics_ui";
-            rogue3.target_module = "storage_ui_backend";
-            rogue3.expected_contract_root = contractDesc->primary_root;
-            std::string err3;
-            auto denied3 = bridge->openAppSession(rogue3, &err3, 5000);
-            QVERIFY2(denied3 == nullptr,
-                     "BC-C2 violation: openmetrics_ui MUST be refused access to storage_ui_backend");
-        }
-
-        // ── Live `LogosQmlBridge` v2 + `InProcessQmlSurface` Against Real `openmetrics_ui_backend` ──
-        OpenSessionSpec validSpec;
-        validSpec.app_id = "openmetrics_ui";
-        validSpec.target_module = "openmetrics_ui_backend";
-        validSpec.expected_contract_root = contractDesc->primary_root;
-        std::string openErr;
-        auto session = bridge->openAppSession(validSpec, &openErr, 10000);
-        QVERIFY2(session != nullptr, openErr.c_str());
-
-        QTemporaryDir qmlDir;
-        QVERIFY(qmlDir.isValid());
-        const QString qmlFile = qmlDir.filePath(QStringLiteral("Main.qml"));
-        {
-            QFile qf(qmlFile);
-            QVERIFY(qf.open(QIODevice::WriteOnly));
-            qf.write(
-                "import QtQuick\n"
-                "Item {\n"
-                "    property var backend: logos.module('openmetrics_ui_backend')\n"
-                "    property int initialPollMs: backend ? backend.pollIntervalMs : -1\n"
-                "    property int updatedPollMs: -1\n"
-                "    property bool rpcSucceeded: false\n"
-                "    function triggerPollUpdate() {\n"
-                "        logos.watch(backend.setPollInterval(5000), function(res) {\n"
-                "            rpcSucceeded = true;\n"
-                "            updatedPollMs = res.pollIntervalMs || 5000;\n"
-                "        }, function(err) { updatedPollMs = -2; });\n"
-                "    }\n"
-                "}\n");
-        }
-
-        logos::views::InProcessQmlSurface surface;
-        QSignalSpy readySpy(&surface, &logos::views::IViewSurfaceHost::surfaceReady);
-        QSignalSpy failSpy(&surface, &logos::views::IViewSurfaceHost::surfaceFailed);
-        QSignalSpy crashSpy(&surface, &logos::views::IViewSurfaceHost::backendCrashed);
-
-        logos::views::ViewSurfaceSpec vspec;
-        vspec.appName = QStringLiteral("openmetrics_ui");
-        vspec.installDir = qmlDir.path();
-        vspec.qmlViewPath = qmlFile;
-        vspec.backendModule = QStringLiteral("openmetrics_ui_backend");
-        vspec.routeSession = session;
-        vspec.contractDesc = contractDesc;
-        vspec.prefetchModels = {QStringLiteral("targets"), QStringLiteral("metrics")};
-        surface.load(vspec);
-
-        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
-        QVERIFY2(failSpy.isEmpty(),
-                 failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
-        QVERIFY(surface.isLoaded());
-        QVERIFY(surface.quickWidget() != nullptr && surface.quickWidget()->rootObject() != nullptr);
-
-        QObject* root = surface.quickWidget()->rootObject();
-        QVERIFY(root->property("initialPollMs").toInt() > 0);
-
-        // Invoke live CBOR RPC through QML -> LogosQmlBridge v2 -> basecamp.sock -> openmetrics_ui_backend!
-        QVERIFY(QMetaObject::invokeMethod(root, "triggerPollUpdate"));
-        QTRY_VERIFY_WITH_TIMEOUT(root->property("rpcSucceeded").toBool(), 10000);
-        QCOMPARE(root->property("updatedPollMs").toInt(), 5000);
+        // [G967 on] What this test checked through basecamp_bridge (BC-C2: no app reaches another
+        // app's backend or a reserved target, and a view's session ends with its backend) is now a
+        // property of the view instances logosd pairs with each app at install; live-daemon-test's
+        // two-app case checks it. Here the backend is reached the Module Inspector's way, through
+        // lcn_call, before and after a SIGKILL of its host.
+        QString callErr;
+        const QVariantMap stateBefore = managed.invokeInspectorMethod(
+            QStringLiteral("openmetrics_ui_backend"), QStringLiteral("get_view_state"), {}, &callErr);
+        QVERIFY2(callErr.isEmpty(), qUtf8Printable(callErr));
+        qInfo() << "openmetrics_ui_backend get_view_state through lcn_call:" << stateBefore.keys();
 
         // ── `SIGKILL` of Running `openmetrics_ui_backend` `logos-module-host` + Clean Recovery ──
         qInfo() << "Sending SIGKILL to openmetrics_ui_backend logos-module-host PID:" << backendPid;
-
-        QSignalSpy bridgeCrashSpy(surface.bridge(), &LogosQmlBridge::viewModuleCrashed);
         QCOMPARE(::kill(backendPid, SIGKILL), 0);
-
-        // `session_ended` -> `viewModuleCrashed` -> `backendCrashed` without crashing Basecamp!
-        QTRY_VERIFY_WITH_TIMEOUT(bridgeCrashSpy.count() >= 1 && crashSpy.count() >= 1, 10000);
+        bool stoppedRunning = false;
+        for (int i = 0; i < 100; ++i) {
+            if (!managed.loadedModules().contains(QStringLiteral("openmetrics_ui_backend"))) {
+                stoppedRunning = true;
+                break;
+            }
+            QThread::msleep(100);
+        }
+        QVERIFY2(stoppedRunning, "logosd still lists openmetrics_ui_backend as running after its host's SIGKILL");
         QVERIFY2(managed.ctlClient()->ping(2000), "logosd must remain alive after backend SIGKILL");
-        qInfo() << "Backend SIGKILL cleanly reported viewModuleCrashed + backendCrashed!";
-
-        surface.unload();
 
         // Recover `openmetrics_ui_backend` cleanly!
         QString recErr;
@@ -474,20 +390,10 @@ private slots:
         }
         QVERIFY2(backRunning, "openmetrics_ui_backend did not return to running after recovery");
 
-        auto recoveredSession = bridge->openAppSession(validSpec, &openErr, 10000);
-        QVERIFY2(recoveredSession != nullptr, openErr.c_str());
-        {
-            std::atomic<bool> done{false};
-            std::atomic<int> code{-1};
-            const auto emptyMap = encode(Value::map({}));
-            recoveredSession->submitCall("get_view_state", emptyMap, [&](logos::qt::CallResult r) {
-                code.store(static_cast<int>(r.code));
-                done.store(true);
-            });
-            QTRY_VERIFY_WITH_TIMEOUT(done.load(), 10000);
-            QCOMPARE(code.load(), 0);
-        }
-        recoveredSession->close();
+        callErr.clear();
+        (void)managed.invokeInspectorMethod(QStringLiteral("openmetrics_ui_backend"),
+                                            QStringLiteral("get_view_state"), {}, &callErr);
+        QVERIFY2(callErr.isEmpty(), qUtf8Printable(callErr));
 
         // ── Test 2: `Mode T2-Remote` Verification (`[G327]` & `[G758]`) + `IShellHost` ──
         {

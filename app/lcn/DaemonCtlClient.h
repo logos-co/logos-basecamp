@@ -59,6 +59,11 @@ struct CtlReply {
     std::vector<std::uint8_t> result_cbor;
 };
 
+// Connects to the Unix stream socket at `path` and checks that its listener runs as this user
+// (SO_PEERCRED / getpeereid) before a byte is sent ([BC-C1]). The descriptor is non-blocking and
+// close-on-exec; -1 with `errorOut` set on failure, and on platforms without Unix sockets.
+int connectOwnerSocket(const std::string& path, int timeoutMs, std::string* errorOut = nullptr);
+
 // Pure wire framing & codec helpers (unit-tested without sockets).
 std::vector<std::uint8_t> encodeFramedMessage(std::span<const std::uint8_t> cborBody);
 std::optional<std::uint32_t> decodeFrameLength(std::span<const std::uint8_t> header4);

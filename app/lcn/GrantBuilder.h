@@ -30,7 +30,7 @@ struct ProviderAddress {
 };
 
 struct GrantASpec {
-    ModuleInstanceAddress consumer;          // issuer (e.g. basecamp_bridge)
+    ModuleInstanceAddress consumer;          // issuer (e.g. logosctl)
     ModuleInstanceAddress target;            // module instance being started
     std::string runtime_instance_id;
     std::string module_name;
@@ -43,7 +43,7 @@ struct GrantASpec {
 };
 
 struct DependencyGrantSpec {
-    ModuleInstanceAddress consumer;          // issuer (e.g. basecamp_bridge)
+    ModuleInstanceAddress consumer;          // issuer (e.g. logosctl)
     ModuleInstanceAddress target;            // module instance receiving access
     std::array<std::uint8_t, 32> contract_root{};
     std::vector<std::string> actions = {
@@ -101,15 +101,6 @@ public:
     // Scope 2: `provider-access` with remaining actions + optional `providers` + optional `access`.
     // Both scopes sorted via canonicalOrder ([G377]).
     static logos::sdk::cbor::Value buildGrantC(const DependencyGrantSpec& spec);
-
-    // Builds Grant D (`logos_capability_authority.issue_grant_request`):
-    // Grants `basecamp_bridge` `provider-access` (discover without providers + route/call/subscribe)
-    // to `<app>_backend` (1:1 app view binding per [BC-C2]).
-    static logos::sdk::cbor::Value buildUiBridgeGrantD(
-        const ModuleInstanceAddress& issuer,
-        const ModuleInstanceAddress& bridgeInstance,
-        const std::array<std::uint8_t, 32>& backendContractRoot,
-        const ProviderAddress& backendProvider);
 
     // Builds `logos_capability_authority.revoke_grant_request`.
     static logos::sdk::cbor::Value buildRevokeGrantRequest(

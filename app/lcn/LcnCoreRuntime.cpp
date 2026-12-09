@@ -1,6 +1,7 @@
 #include "LcnCoreRuntime.h"
 
 #include "ShortSocketDir.h"
+#include "../interfaces/DefaultApps.h"
 
 #include <logos/installer/core/Blake3.hpp>
 #include <logos/installer/core/Trust.hpp>
@@ -181,7 +182,17 @@ QVariantMap decodeCborMapToVariant(std::span<const std::uint8_t> bytes) {
 LcnCoreRuntime::LcnCoreRuntime(NodeConnectionConfig config)
     : m_config(std::move(config)),
       m_ctl(std::make_unique<DaemonCtlClient>()),
-      m_bridge(std::make_shared<DaemonBridgeClient>()) {}
+      m_cli(std::make_unique<LcnCallClient>()),
+      m_shell(std::make_unique<ShellClient>()) {
+    m_cli->setActivator([this](int timeoutMs, QString* errorOut) {
+        return activateSystemInstance(QLatin1String(kCliInstance), QLatin1String(kCliInstance), m_cliSocketPath,
+                                      timeoutMs, errorOut);
+    });
+    m_shell->setActivator([this](int timeoutMs, QString* errorOut) {
+        return activateSystemInstance(QLatin1String(kViewModule), QLatin1String(kShellInstance), m_shellSocketPath,
+                                      timeoutMs, errorOut);
+    });
+}
 
 LcnCoreRuntime::~LcnCoreRuntime() { stop(); }
 
@@ -247,9 +258,10 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
 
     // 2. policy section: capability-authority with:
     //    - [O3] operator rule for `logosctl` `update_permission_settings`
-    //    - [P2-C1] CA `inspect` rule for `basecamp_bridge` & `basecamp_inspector`
-    //    - [P2-C1] CA `revoke` rule for `basecamp_bridge` (`targets: "issued"`)
-    //    - Optional `provider-access` rules for configured `extraModules`
+    //    - [G967 on] CA `inspect` rule for `lcn_call`, so its `list_grants` shows the grants, and
+    //      an allow rule for that one method on `authority` (S15 covers issue and revoke only)
+    //    - [G967 on] CA `revoke` rule for `lcn_call` (`targets: "issued"`)
+    //    - Optional `provider-access` rules for configured `extraModules` (the Module Inspector)
     std::vector<Value> rules;
     rules.push_back(Value::map({
         Entry{Value::text("kind"), Value::text("allow")},
@@ -262,22 +274,36 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                         Value::array({Value::text("update_permission_settings")})},
               })})},
     }));
+    const Value cliSubject =
+        Value::map({Entry{Value::text("instances"), Value::array({Value::text(kCliInstance)})}});
     rules.push_back(Value::map({
         Entry{Value::text("grants"), Value::map({})},
         Entry{Value::text("kind"), Value::text("inspect")},
-        Entry{Value::text("subject"),
-              Value::map({Entry{Value::text("instances"),
-                                Value::array(GrantBuilder::sortCanonicalSet({
-                                    Value::text("basecamp_bridge"),
-                                    Value::text("basecamp_inspector"),
-                                }))}})},
+        Entry{Value::text("subject"), cliSubject},
     }));
     rules.push_back(Value::map({
         Entry{Value::text("kind"), Value::text("revoke")},
-        Entry{Value::text("subject"),
-              Value::map({Entry{Value::text("instances"),
-                                Value::array({Value::text("basecamp_bridge")})}})},
+        Entry{Value::text("subject"), cliSubject},
         Entry{Value::text("targets"), Value::text("issued")},
+    }));
+    rules.push_back(Value::map({
+        Entry{Value::text("kind"), Value::text("allow")},
+        Entry{Value::text("scopes"),
+              Value::array({Value::map({
+                  Entry{Value::text("access"),
+                        Value::map({Entry{Value::text("methods"), Value::array({Value::text("list_grants")})}})},
+                  Entry{Value::text("actions"),
+                        Value::array(GrantBuilder::sortCanonicalSet({
+                            Value::text("call"),
+                            Value::text("establish-route"),
+                            Value::text("renew-route"),
+                        }))},
+                  Entry{Value::text("contract"), Value::text("capability-authority")},
+                  Entry{Value::text("kind"), Value::text("provider-access")},
+                  Entry{Value::text("providers"),
+                        Value::map({Entry{Value::text("instances"), Value::array({Value::text("authority")})}})},
+              })})},
+        Entry{Value::text("subject"), cliSubject},
     }));
 
     // 3. permissions section: permission-profile.v2 ([AD-3])
@@ -290,19 +316,25 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
         Entry{Value::text("socket_dir"), Value::text(runDir.toStdString())},
     });
 
-    // 5. ui_bridge section: basecamp_bridge + basecamp_inspector ([BC-C1], [BC-C2])
-    std::vector<Entry> ubEntries;
-    ubEntries.push_back(Entry{Value::text("allow_admin_ops"), Value::boolean(true)});
-    ubEntries.push_back(Entry{Value::text("auto_start"), Value::boolean(true)});
-    ubEntries.push_back(Entry{Value::text("inspector"), Value::boolean(true)});
-    ubEntries.push_back(Entry{Value::text("inspector_socket_dir"), Value::text(runDir.toStdString())});
-    ubEntries.push_back(Entry{Value::text("socket_dir"), Value::text(runDir.toStdString())});
-    if (!cfg.bridgeLibPath.isEmpty()) {
-        if (auto h = blake3File(cfg.bridgeLibPath)) {
-            ubEntries.push_back(
-                Entry{Value::text("artifact"), makeArtifactMap("basecamp_bridge", cfg.bridgeLibPath, *h)});
+    // 5. ui_views section ([G967 on]): basecamp_shell started with logosd, its socket and the
+    //    view instances' in run/; the apps the operator lets open in Basecamp's process (Q-C (a)).
+    //    No `intents` target yet: its contract and presenter roots are not pinned (gap, reported).
+    std::vector<Entry> uvEntries;
+    uvEntries.push_back(Entry{Value::text("auto_start"), Value::boolean(true)});
+    if (!cfg.inProcessApps.isEmpty()) {
+        std::vector<Value> apps;
+        QStringList sorted = cfg.inProcessApps;
+        sorted.removeDuplicates();
+        for (const QString& a : sorted) apps.push_back(Value::text(a.toStdString()));
+        uvEntries.push_back(Entry{Value::text("in_process"), Value::array(std::move(apps))});
+    }
+    if (!cfg.viewLibPath.isEmpty()) {
+        if (auto h = blake3File(cfg.viewLibPath)) {
+            uvEntries.push_back(
+                Entry{Value::text("artifact"), makeArtifactMap(QLatin1String(kViewModule), cfg.viewLibPath, *h)});
         }
     }
+    (void)runDir;
 
     // 6. modules + optional package_manager
     std::vector<Value> modules;
@@ -395,16 +427,16 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
         if (em.autoStart) {
             startInstances.push_back(Value::text(em.instance.toStdString()));
         }
-        if (em.allowBridgeAccess && em.primaryContractRoot.has_value()) {
-            // Grant basecamp_bridge & basecamp_inspector discover ([I148] without providers)
+        if (em.allowInspectorAccess && em.primaryContractRoot.has_value()) {
+            // Grant lcn_call (the Module Inspector's calls) discover ([I148] without providers)
             // + establish-route/renew-route/call/subscribe-event to this module instance.
-            std::vector<Value> bridgeScopes;
-            bridgeScopes.push_back(Value::map({
+            std::vector<Value> inspectorScopes;
+            inspectorScopes.push_back(Value::map({
                 Entry{Value::text("actions"), Value::array({Value::text("discover")})},
                 Entry{Value::text("contract"), makeSchemaCommitment(*em.primaryContractRoot)},
                 Entry{Value::text("kind"), Value::text("provider-access")},
             }));
-            bridgeScopes.push_back(Value::map({
+            inspectorScopes.push_back(Value::map({
                 Entry{Value::text("actions"),
                       Value::array(GrantBuilder::sortCanonicalSet({
                           Value::text("call"),
@@ -421,13 +453,8 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
             rules.push_back(Value::map({
                 Entry{Value::text("kind"), Value::text("allow")},
                 Entry{Value::text("scopes"),
-                      Value::array(GrantBuilder::sortCanonicalSet(std::move(bridgeScopes)))},
-                Entry{Value::text("subject"),
-                      Value::map({Entry{Value::text("instances"),
-                                        Value::array(GrantBuilder::sortCanonicalSet({
-                                            Value::text("basecamp_bridge"),
-                                            Value::text("basecamp_inspector"),
-                                        }))}})},
+                      Value::array(GrantBuilder::sortCanonicalSet(std::move(inspectorScopes)))},
+                Entry{Value::text("subject"), cliSubject},
             }));
         }
     }
@@ -458,9 +485,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                                       Entry{Value::text("object"), Value::bytes(catalogDigest32)},
                                       Entry{Value::text("storage"), Value::text("local")},
                                   })});
-        pmEntries.push_back(Entry{Value::text("readers"),
-                                  Value::array({Value::text("basecamp_bridge"),
-                                                Value::text("basecamp_inspector")})});
+        // No `readers`: logosd's default, lcn_call and basecamp_shell ([G967 on]).
         pmEntries.push_back(Entry{Value::text("state"), Value::text("pm")});
         pmEntries.push_back(
             Entry{Value::text("storage"),
@@ -481,7 +506,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
     top.push_back(Entry{Value::text("permissions"), std::move(permissions)});
     top.push_back(Entry{Value::text("policy"), std::move(policy)});
     top.push_back(Entry{Value::text("runtime"), Value::map(std::move(rtEntries))});
-    top.push_back(Entry{Value::text("ui_bridge"), Value::map(std::move(ubEntries))});
+    top.push_back(Entry{Value::text("ui_views"), Value::map(std::move(uvEntries))});
 
     return logos::sdk::cbor::encode(Value::map(std::move(top)));
 }
@@ -516,6 +541,14 @@ void LcnCoreRuntime::start() {
     m_started = ok;
     if (ok) {
         refreshCacheInternal();
+        // [G967 on] View instances a previous Basecamp left running serve nobody now; each starts
+        // again when its app opens.
+        const std::vector<ModuleRecordInfo> records = m_cachedModules;  // unloadModule refreshes it
+        for (const auto& m : records) {
+            if (m.running && m.instance.startsWith(QLatin1String(kViewInstancePrefix))) {
+                (void)unloadModule(m.instance);
+            }
+        }
         if (isNonProduction()) {
             // BCP l.404, D27: a node with development trust says so in operator-facing diagnostics.
             qWarning().noquote() << "LcnCoreRuntime: NON-PRODUCTION deployment: the node at"
@@ -553,8 +586,6 @@ QString LcnCoreRuntime::managedSessionDir(QString* errorOut) const {
 bool LcnCoreRuntime::attachExternalDaemon(const QString& sessDir) {
     const QString runDir = QDir(sessDir).filePath(QStringLiteral("run"));
     const QString ctlSock = QDir(runDir).filePath(QStringLiteral("logosctl.sock"));
-    const QString bridgeSock = QDir(runDir).filePath(QStringLiteral("basecamp.sock"));
-    const QString inspSock = QDir(runDir).filePath(QStringLiteral("basecamp-inspector.sock"));
 
     if (!QFileInfo::exists(ctlSock)) {
         m_lastError = QStringLiteral("External logosd socket not found at %1").arg(ctlSock);
@@ -570,24 +601,39 @@ bool LcnCoreRuntime::attachExternalDaemon(const QString& sessDir) {
         return false;
     }
 
-    m_activeSessionDir = sessDir;
-    m_runDir = runDir;
     m_ctlSocketPath = ctlSock;
-    m_bridgeSocketPath = bridgeSock;
-    m_inspectorSocketPath = QFileInfo::exists(inspSock) ? inspSock : bridgeSock;
     m_runtimeInstanceId = QString::fromStdString(info->runtime_instance_id);
     m_cachedDaemonInfo = info;
     m_stopOnExit = false;
-
-    m_bridge->setSocketPaths(m_bridgeSocketPath.toStdString(), m_inspectorSocketPath.toStdString());
-    if (QFileInfo::exists(bridgeSock)) {
-        std::string berr;
-        if (!m_bridge->connectAppChannel(&berr, 3000)) {
-            qWarning().noquote() << "LcnCoreRuntime: bridge channel connect deferred:"
-                                 << QString::fromStdString(berr);
-        }
-    }
+    bindDaemonSockets(sessDir);
     return true;
+}
+
+void LcnCoreRuntime::bindDaemonSockets(const QString& sessionDir) {
+    // [G967 on] The shell reaches the node through logosctl.sock (Runtime Control), lcn_call.sock
+    // (describe, the Inspector, grants, removal) and basecamp-shell.sock (the Package Manager's
+    // reads, the intents presenter); each app's view through run/views/v<pair>.sock. Where
+    // basecamp-shell.sock is comes from the session's daemon-config (`ui_views.socket_dir`).
+    m_activeSessionDir = sessionDir;
+    m_runDir = QDir(sessionDir).filePath(QStringLiteral("run"));
+    QString uvErr;
+    if (auto uv = readUiViews(sessionDir, &uvErr)) {
+        m_uiViews = *uv;
+    } else {
+        m_uiViews = UiViewsSettings{};
+        qWarning().noquote() << "LcnCoreRuntime: cannot read the session's ui_views settings:" << uvErr;
+    }
+    if (!m_uiViews.present) {
+        qWarning().noquote() << "LcnCoreRuntime: the node at" << sessionDir
+                             << "has no ui_views section; apps' views and basecamp_shell are unavailable";
+    }
+    // lcn_call's socket moves only with `cli.socket_dir`, which Basecamp never writes; an operator
+    // node that sets it is not supported here ([IMPL]).
+    m_cliSocketPath = QDir(m_runDir).filePath(QLatin1String(kCliSocketName));
+    m_shellSocketPath = QDir(m_uiViews.socketDir.isEmpty() ? m_runDir : m_uiViews.socketDir)
+                            .filePath(QLatin1String(kShellSocketName));
+    m_cli->setSocketPath(m_cliSocketPath);
+    m_shell->setSocketPath(m_shellSocketPath);
 }
 
 bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
@@ -602,7 +648,12 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
     resolved.logosdPath = logosdExe;
     resolved.logosctlPath = resolveBinary(resolved.logosctlPath, QStringLiteral("logosctl"));
     resolved.moduleHostPath = resolveBinary(resolved.moduleHostPath, QStringLiteral("logos-module-host"));
-    resolved.bridgeLibPath = resolveCompanionLib(resolved.bridgeLibPath, QStringLiteral("basecamp_bridge"));
+    resolved.viewLibPath = resolveCompanionLib(resolved.viewLibPath, QLatin1String(kViewModule));
+    // Basecamp operates the node it starts: its own apps (those that come with it) are the ones
+    // marked to open in its process (Q-C (a)); the operator adds others with `daemon config`.
+    for (const QString& app : logos::defaultapps::apps()) {
+        if (!resolved.inProcessApps.contains(app)) resolved.inProcessApps << app;
+    }
     resolved.pmLibPath = resolveCompanionLib(resolved.pmLibPath, QStringLiteral("logos_package_manager"));
     resolved.localStoreLibPath = resolveCompanionLib(resolved.localStoreLibPath, QStringLiteral("lcn_local_store"));
     resolved.httpsFetchLibPath = resolveCompanionLib(resolved.httpsFetchLibPath, QStringLiteral("https_fetch_module"));
@@ -690,11 +741,8 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
         }
     }
 
-    m_activeSessionDir = daemonSessionDir;
-    m_runDir = QDir(daemonSessionDir).filePath(QStringLiteral("run"));
+    bindDaemonSockets(daemonSessionDir);
     m_ctlSocketPath = QDir(m_runDir).filePath(QStringLiteral("logosctl.sock"));
-    m_bridgeSocketPath = QDir(m_runDir).filePath(QStringLiteral("basecamp.sock"));
-    m_inspectorSocketPath = QDir(m_runDir).filePath(QStringLiteral("basecamp-inspector.sock"));
 
     m_managedDaemon = std::make_unique<QProcess>();
     m_managedDaemon->setProgram(logosdExe);
@@ -710,7 +758,6 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
 
     m_stopOnExit = true;
     m_ctl->setSocketPath(m_ctlSocketPath.toStdString());
-    m_bridge->setSocketPaths(m_bridgeSocketPath.toStdString(), m_inspectorSocketPath.toStdString());
 
     if (!waitForSockets(20000)) {
         if (m_lastError.isEmpty()) {
@@ -727,7 +774,6 @@ bool LcnCoreRuntime::waitForSockets(int timeoutMs) {
     QElapsedTimer timer;
     timer.start();
     std::string lastCtlErr;
-    std::string lastBridgeErr;
     while (timer.elapsed() < timeoutMs) {
         if (m_managedDaemon && m_managedDaemon->state() == QProcess::NotRunning) {
             m_lastError = QStringLiteral("logosd exited prematurely (exit code %1)")
@@ -739,19 +785,9 @@ bool LcnCoreRuntime::waitForSockets(int timeoutMs) {
         if (info) {
             m_cachedDaemonInfo = info;
             m_runtimeInstanceId = QString::fromStdString(info->runtime_instance_id);
-            if (!QFileInfo::exists(m_bridgeSocketPath)) {
-                lastBridgeErr = "waiting for " + m_bridgeSocketPath.toStdString();
-                QThread::msleep(30);
-                continue;
-            }
-            std::string berr;
-            if (m_bridge->connectAppChannel(&berr, 1000)) {
-                return true;
-            }
-            lastBridgeErr = berr;
-        } else {
-            lastCtlErr = err;
+            break;
         }
+        lastCtlErr = err;
         QThread::msleep(30);
     }
     if (!m_cachedDaemonInfo.has_value()) {
@@ -759,15 +795,28 @@ bool LcnCoreRuntime::waitForSockets(int timeoutMs) {
                           .arg(m_ctlSocketPath, QString::fromStdString(lastCtlErr));
         return false;
     }
-    if (!lastBridgeErr.empty()) {
-        qWarning().noquote() << "LcnCoreRuntime: ctl ready, bridge connect note:"
-                             << QString::fromStdString(lastBridgeErr);
+    // basecamp_shell starts with logosd here (ui_views.auto_start); a shell that is not up yet is
+    // started on first use, so this wait only notes it.
+    const int left = static_cast<int>(std::max<qint64>(0, timeoutMs - timer.elapsed()));
+    QString shellErr;
+    if (m_uiViews.present && !m_shell->ensureConnected(std::min(left, 5000), &shellErr)) {
+        qWarning().noquote() << "LcnCoreRuntime: ctl ready; basecamp_shell not yet:" << shellErr;
     }
     return true;
 }
 
 void LcnCoreRuntime::stop() {
-    if (m_bridge) m_bridge->disconnect();
+    {
+        std::map<QString, std::shared_ptr<ViewConnection>> views;
+        {
+            std::lock_guard<std::mutex> lock(m_viewsMu);
+            views.swap(m_views);
+        }
+        for (auto& [app, vc] : views) {
+            if (vc) vc->close();
+        }
+    }
+    if (m_shell) m_shell->disconnect();
 
     if (m_stopOnExit && m_managedDaemon && m_managedDaemon->state() != QProcess::NotRunning) {
         // Request clean W3-S drain shutdown through logosctl.sock first so zero orphan
@@ -807,7 +856,9 @@ QVariantMap LcnCoreRuntime::nodeStatus() const {
     m[QStringLiteral("sessionDir")] = m_activeSessionDir;
     m[QStringLiteral("runDir")] = m_runDir;
     m[QStringLiteral("ctlSocket")] = m_ctlSocketPath;
-    m[QStringLiteral("bridgeSocket")] = m_bridgeSocketPath;
+    m[QStringLiteral("cliSocket")] = m_cliSocketPath;
+    m[QStringLiteral("shellSocket")] = m_shellSocketPath;
+    m[QStringLiteral("uiViews")] = m_uiViews.present;
     m[QStringLiteral("remoteReadOnly")] = isRemoteReadOnly();
     m[QStringLiteral("sensitiveRefused")] = isRemoteReadOnly();
     m[QStringLiteral("remoteNeverRefused")] = isRemoteReadOnly();
@@ -1131,226 +1182,286 @@ bool LcnCoreRuntime::updatePermissionSettings(const QString& instance,
 }
 
 QVariantList LcnCoreRuntime::listGrants(const QString& targetInstance, QString* errorOut) const {
-    if (!m_bridge || m_runtimeInstanceId.isEmpty()) return {};
-    ModuleInstanceAddress consumer{m_runtimeInstanceId.toStdString(), "basecamp_bridge"};
-    std::optional<ModuleInstanceAddress> target;
+    if (!m_cli || m_runtimeInstanceId.isEmpty()) return {};
+    // [G967 on] lcn_call asks the Capability Authority as itself (its consumer address); what it
+    // sees is what the operator's `inspect` rule for lcn_call shows.
+    QJsonObject request{
+        {QStringLiteral("consumer"),
+         QJsonObject{{QStringLiteral("module_instance_id"), QLatin1String(kCliInstance)},
+                     {QStringLiteral("runtime_instance_id"), m_runtimeInstanceId}}},
+    };
     if (!targetInstance.isEmpty()) {
-        target = ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), targetInstance.toStdString()};
+        request.insert(QStringLiteral("target"),
+                       QJsonObject{{QStringLiteral("module_instance_id"), targetInstance},
+                                   {QStringLiteral("runtime_instance_id"), m_runtimeInstanceId}});
     }
-    const Value req = GrantBuilder::buildListGrantsRequest(consumer, target, std::nullopt);
-    const BridgeAdminResult res = m_bridge->adminOpValue("capability_authority", "list_grants", req);
-    if (!res.ok) {
-        if (errorOut) *errorOut = QString::fromStdString(res.message);
+    const LcnCallResult r = m_cli->run(
+        cliCallCommand(QStringLiteral("logos_capability_authority"), QStringLiteral("authority"),
+                       QStringLiteral("list_grants"), request),
+        20000);
+    if (!r.ok()) {
+        if (errorOut) *errorOut = r.failureText();
         return {};
     }
-    const QVariantMap decoded = decodeCborMapToVariant(res.payload_cbor);
-    return decoded.value(QStringLiteral("grants")).toList();
+    return r.result().toObject().value(QStringLiteral("grants")).toArray().toVariantList();
 }
 
-QString LcnCoreRuntime::issueGrant(const Value& grantReq, QString* errorOut) {
-    if (!m_bridge) return {};
-    const BridgeAdminResult res =
-        m_bridge->adminOpValue("capability_authority", "issue_grant", grantReq);
-    if (!res.ok) {
-        if (errorOut) *errorOut = QString::fromStdString(res.message);
-        return {};
-    }
-    const QVariantMap decoded = decodeCborMapToVariant(res.payload_cbor);
-    const QVariantMap grant = decoded.value(QStringLiteral("grant")).toMap();
-    return grant.value(QStringLiteral("grant_id")).toString();
+bool LcnCoreRuntime::revokeGrant(const QString& grantId, const QString& /*reason*/, QString* errorOut) {
+    if (!m_cli || grantId.isEmpty()) return false;
+    // `logosctl grant revoke`'s command: the operator's `revoke` rules decide it (G728). lcn_call
+    // names its own reason.
+    const LcnCallResult r = m_cli->run(cliGrantRevokeCommand(grantId), 20000);
+    if (!r.ok() && errorOut) *errorOut = r.failureText();
+    return r.ok();
 }
 
-bool LcnCoreRuntime::revokeGrant(const QString& grantId, const QString& reason, QString* errorOut) {
-    if (!m_bridge || m_runtimeInstanceId.isEmpty()) return false;
-    ModuleInstanceAddress consumer{m_runtimeInstanceId.toStdString(), "basecamp_bridge"};
-    const Value req = GrantBuilder::buildRevokeGrantRequest(
-        consumer, grantId.toStdString(),
-        reason.isEmpty() ? std::string("revoked-by-basecamp") : reason.toStdString());
-    const BridgeAdminResult res =
-        m_bridge->adminOpValue("capability_authority", "revoke_grant", req);
-    if (!res.ok && errorOut) *errorOut = QString::fromStdString(res.message);
-    return res.ok;
-}
-
-QVariantMap LcnCoreRuntime::describeProvider(const QString& moduleOrInstance,
-                                             QString* errorOut) const {
-    if (!m_bridge) return {};
-    refreshCacheInternal();
-    QString provId;
-    QString rtId = m_runtimeInstanceId;
+std::pair<QString, QString> LcnCoreRuntime::cliProviderFor(const QString& moduleOrInstance) const {
     for (const auto& m : m_cachedModules) {
         if (m.instance == moduleOrInstance || m.module == moduleOrInstance) {
-            provId = m.providerId;
-            if (!m.runtimeId.isEmpty()) rtId = m.runtimeId;
-            break;
+            return {m.module.isEmpty() ? moduleOrInstance : m.module, m.instance};
         }
     }
-    if (provId.isEmpty()) {
-        if (errorOut) *errorOut = QStringLiteral("No running provider for %1").arg(moduleOrInstance);
+    return {moduleOrInstance, QString()};
+}
+
+QVariantMap LcnCoreRuntime::describeProvider(const QString& moduleOrInstance, QString* errorOut) const {
+    if (!m_cli) return {};
+    refreshCacheInternal();
+    const auto [module, instance] = cliProviderFor(moduleOrInstance);
+    const LcnCallResult r = m_cli->run(cliDescribeCommand(module, instance), 20000);
+    if (!r.ok()) {
+        if (errorOut) *errorOut = r.failureText();
         return {};
     }
-    std::vector<Entry> addrEntries;
-    addrEntries.push_back(Entry{Value::text("provider"), Value::text(provId.toStdString())});
-    if (!rtId.isEmpty()) {
-        addrEntries.push_back(Entry{Value::text("runtime_instance_id"), Value::text(rtId.toStdString())});
-    }
-    const Value req = Value::map({Entry{Value::text("provider"), Value::map(std::move(addrEntries))}});
-    const BridgeAdminResult res = m_bridge->adminOpValue("runtime_control", "describe_provider", req);
-    if (!res.ok) {
-        if (errorOut) *errorOut = QString::fromStdString(res.message);
-        return {};
-    }
-    QVariantMap out = decodeCborMapToVariant(res.payload_cbor);
-    // `describe_provider_response.surface` is a CBOR-encoded bstr; decode it for QML/C++ callers.
-    const QVariant rawSurface = out.value(QStringLiteral("surface"));
-    if (rawSurface.typeId() == QMetaType::QByteArray) {
-        const QByteArray bytes = rawSurface.toByteArray();
-        const QVariantMap decodedSurface = decodeCborMapToVariant(
-            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
-                                          static_cast<std::size_t>(bytes.size())));
-        if (!decodedSurface.isEmpty()) {
-            out.insert(QStringLiteral("surface"), decodedSurface);
-        }
-    }
-    return out;
+    // {module, instance, provider, node, selected, contracts, record, methods[{method, name,
+    // contract, request, response, marked}], events[{event, contract, payload}]}
+    return r.result().toObject().toVariantMap();
 }
 
 QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstance,
                                                   const QString& methodName,
                                                   const QVariantMap& paramsMap,
                                                   QString* errorOut) const {
-    if (!m_bridge) {
-        if (errorOut) *errorOut = QStringLiteral("Bridge not connected");
+    if (!m_cli) {
+        if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
         return {};
     }
-    const QVariantMap desc = describeProvider(moduleOrInstance, errorOut);
-    if (desc.isEmpty()) return {};
-    const QVariantMap surface = desc.value(QStringLiteral("surface")).toMap();
-
-    // Mode T2-Remote fail-closed policy guard ([G327] _sensitive, [G758] remote="never"):
-    // Inspect the provider's described surface metadata for the target method before sending.
+    refreshCacheInternal();
+    // Mode T2-Remote fail-closed policy guard ([G327] _sensitive, [G758] remote="never"): a marked
+    // method is refused here before anything is sent; lcn_call refuses one on any path as well.
     if (isRemoteReadOnly()) {
-        const QVariantList methods = surface.value(QStringLiteral("methods")).toList();
-        for (const QVariant& mv : methods) {
+        const QVariantMap desc = describeProvider(moduleOrInstance, errorOut);
+        if (desc.isEmpty()) return {};
+        for (const QVariant& mv : desc.value(QStringLiteral("methods")).toList()) {
             const QVariantMap mm = mv.toMap();
-            if (mm.value(QStringLiteral("name")).toString() == methodName) {
-                const bool isSens = mm.value(QStringLiteral("sensitive")).toBool();
-                const QString remPol = mm.value(QStringLiteral("remote")).toString();
-                if (!canInvokeOperation(methodName, isSens, remPol, errorOut)) {
+            if (mm.value(QStringLiteral("method")).toString() == methodName ||
+                mm.value(QStringLiteral("name")).toString() == methodName) {
+                if (!canInvokeOperation(methodName, mm.value(QStringLiteral("marked")).toBool(), {}, errorOut)) {
                     return {};
                 }
                 break;
             }
         }
     }
-    QByteArray rootBytes = surface.value(QStringLiteral("primary"))
-                               .toMap()
-                               .value(QStringLiteral("commitment"))
-                               .toMap()
-                               .value(QStringLiteral("schema_root"))
-                               .toByteArray();
-    if (rootBytes.size() != 32) {
-        rootBytes = surface.value(QStringLiteral("primary_contract"))
-                        .toMap()
-                        .value(QStringLiteral("schema_root"))
-                        .toByteArray();
-    }
-    if (rootBytes.size() != 32) {
-        if (errorOut) *errorOut = QStringLiteral("Provider schema_root unavailable");
+    const auto [module, instance] = cliProviderFor(moduleOrInstance);
+    const LcnCallResult r =
+        m_cli->run(cliCallCommand(module, instance, methodName, variantMapToCliJson(paramsMap)), 20000);
+    if (!r.ok()) {
+        if (errorOut) *errorOut = r.failureText();
         return {};
     }
-
-    OpenSessionSpec spec;
-    spec.app_id = "inspector";
-    spec.target_module = moduleOrInstance.toStdString();
-    for (const auto& m : m_cachedModules) {
-        if (m.instance == moduleOrInstance || m.module == moduleOrInstance) {
-            if (!m.module.isEmpty()) spec.target_module = m.module.toStdString();
-            if (!m.instance.isEmpty()) {
-                spec.target_instance = m.instance.toStdString();
-            } else if (!m.providerId.isEmpty()) {
-                spec.target_provider = m.providerId.toStdString();
-            }
-            break;
-        }
-    }
-    std::memcpy(spec.expected_contract_root.data(), rootBytes.constData(), 32);
-
-    std::string openErr;
-    auto session = m_bridge->openInspectorSession(spec, &openErr, 10000);
-    if (!session) {
-        if (errorOut) *errorOut = QString::fromStdString(openErr);
-        return {};
-    }
-
-    auto encRes = logos::qt::CborVariantCodec::encodeFromVariant(paramsMap);
-    if (!encRes) {
-        session->close();
-        if (errorOut) *errorOut = QString::fromStdString(encRes.error());
-        return {};
-    }
-
-    struct CallWaitState {
-        std::mutex mu;
-        std::condition_variable cv;
-        bool done = false;
-        logos::qt::CallResult callRes;
-    };
-    auto waitState = std::make_shared<CallWaitState>();
-    session->submitCall(
-        methodName.toStdString(),
-        *encRes,
-        [waitState](logos::qt::CallResult r) {
-            {
-                std::lock_guard<std::mutex> lock(waitState->mu);
-                waitState->callRes = std::move(r);
-                waitState->done = true;
-            }
-            waitState->cv.notify_all();
-        },
-        {},
-        15000,
-        /*sensitive=*/false);
-
-    bool completed = false;
-    logos::qt::CallResult callRes;
-    {
-        std::unique_lock<std::mutex> lock(waitState->mu);
-        waitState->cv.wait_for(lock, std::chrono::seconds(16), [&]() { return waitState->done; });
-        completed = waitState->done;
-        if (completed) {
-            callRes = std::move(waitState->callRes);
-        }
-    }
-    session->close();
-
-    if (!completed) {
-        if (errorOut) *errorOut = QStringLiteral("Inspector call timed out");
-        return {};
-    }
-    if (callRes.code != 0) {
-        if (errorOut) *errorOut = QString::fromStdString(callRes.message);
-        return {};
-    }
-    return decodeCborMapToVariant(callRes.payload_cbor);
+    const QJsonValue result = r.result();
+    if (result.isObject()) return result.toObject().toVariantMap();
+    return QVariantMap{{QStringLiteral("result"), result.toVariant()}};
 }
 
 QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
-    const QVariantMap res =
-        invokeInspectorMethod(QStringLiteral("package_manager"),
-                              QStringLiteral("list_installed_packages"),
-                              {},
-                              errorOut);
+    const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
+        QLatin1String(kShellTargetPackageManager), QStringLiteral("list_installed_packages"), {}, errorOut);
     return res.value(QStringLiteral("packages")).toList();
 }
 
 QVariantList LcnCoreRuntime::listAvailablePackages(QString* errorOut) const {
-    const QVariantMap res =
-        invokeInspectorMethod(QStringLiteral("package_manager"),
-                              QStringLiteral("list_packages"),
-                              {},
-                              errorOut);
+    const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
+        QLatin1String(kShellTargetPackageManager), QStringLiteral("list_packages"), {}, errorOut);
     return res.value(QStringLiteral("packages")).toList();
+}
+
+// ── basecamp_shell and the per-app views ([G967 on]) ─────────────────────────
+
+bool LcnCoreRuntime::shellHasTarget(const QString& target) const {
+    if (!m_shell || !m_uiViews.present) return false;
+    QString err;
+    if (!m_shell->ensureConnected(5000, &err)) return false;
+    return m_shell->targetIndex(target).has_value();
+}
+
+QVariantMap LcnCoreRuntime::callShellTarget(const QString& target, const QString& method,
+                                            const QVariantMap& params, QString* errorOut) {
+    if (!m_shell || !m_uiViews.present) {
+        if (errorOut) *errorOut = QStringLiteral("The node has no basecamp_shell (no ui_views section)");
+        return {};
+    }
+    return m_shell->call(target, method, params, 15000, errorOut);
+}
+
+bool LcnCoreRuntime::appMayRunInProcess(const QString& app) const {
+    return m_uiViews.present && m_uiViews.inProcess.contains(app);
+}
+
+std::optional<ViewPair> LcnCoreRuntime::viewPairFor(const QString& app, QString* errorOut) const {
+    if (m_activeSessionDir.isEmpty()) {
+        if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
+        return std::nullopt;
+    }
+    QString readErr;
+    const auto pairs = readViewPairs(m_activeSessionDir, &readErr);
+    if (!pairs) {
+        if (errorOut) *errorOut = readErr;
+        return std::nullopt;
+    }
+    if (!readErr.isEmpty()) qWarning().noquote() << "LcnCoreRuntime:" << readErr;
+    return readyPairFor(*pairs, app, errorOut);
+}
+
+std::shared_ptr<ViewConnection> LcnCoreRuntime::appView(const QString& app) const {
+    std::lock_guard<std::mutex> lock(m_viewsMu);
+    const auto it = m_views.find(app);
+    return it == m_views.end() ? nullptr : it->second;
+}
+
+std::shared_ptr<ViewConnection> LcnCoreRuntime::openAppView(const QString& app, QString* errorOut) {
+    if (auto existing = appView(app)) return existing;
+    if (!m_uiViews.present) {
+        if (errorOut) *errorOut = QStringLiteral("The node has no ui_views section, so %1 has no view instance").arg(app);
+        return {};
+    }
+    const auto pair = viewPairFor(app, errorOut);
+    if (!pair) return {};
+    if (!ensureInstanceRunning(QLatin1String(kViewModule), pair->view, 30000, errorOut)) return {};
+    const QString socket = viewSocketPath(m_runDir, *pair);
+    std::shared_ptr<ViewConnection> vc;
+    QElapsedTimer t;
+    t.start();
+    QString err;
+    // The instance binds its socket during initialization; `ready` may come just before.
+    while (!vc && t.elapsed() < 10000) {
+        vc = ViewConnection::open(app, socket, 5000, &err);
+        if (!vc) QThread::msleep(50);
+    }
+    if (!vc) {
+        if (errorOut) *errorOut = err;
+        return {};
+    }
+    std::lock_guard<std::mutex> lock(m_viewsMu);
+    auto [it, inserted] = m_views.emplace(app, vc);
+    if (!inserted) {
+        vc->close();
+        return it->second;
+    }
+    return vc;
+}
+
+void LcnCoreRuntime::closeAppView(const QString& app) {
+    std::shared_ptr<ViewConnection> vc;
+    {
+        std::lock_guard<std::mutex> lock(m_viewsMu);
+        const auto it = m_views.find(app);
+        if (it == m_views.end()) return;
+        vc = std::move(it->second);
+        m_views.erase(it);
+    }
+    vc->close();
+    // The view instance has nobody to serve until the app opens again.
+    if (const auto pair = viewPairFor(app)) (void)unloadModule(pair->view);
+}
+
+bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
+                                           QString* errorOut) {
+    if (!m_ctl || m_ctl->socketPath().empty()) {
+        if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
+        return false;
+    }
+    QElapsedTimer t;
+    t.start();
+    int backoffMs = 20;
+    QString lastState;
+    while (t.elapsed() < timeoutMs) {
+        refreshCacheInternal();
+        const ModuleRecordInfo* rec = nullptr;
+        for (const auto& m : m_cachedModules) {
+            if (m.instance == instance) {
+                rec = &m;
+                break;
+            }
+        }
+        lastState = rec ? rec->state : QStringLiteral("unloaded");
+        if (rec && rec->running) return true;
+        CtlReply rep;
+        bool acted = false;
+        if (lastState == QLatin1String("error") || lastState == QLatin1String("failed")) {
+            // A requested intent recovers; any other start is refused as a recovery and starts.
+            const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
+            rep = m_ctl->rcCallValue("recover_module",
+                                     Value::map({
+                                         Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
+                                         Entry{Value::text("instance"), Value::text(instance.toStdString())},
+                                         Entry{Value::text("module"), Value::text(module.toStdString())},
+                                     }),
+                                     std::nullopt, 30000);
+            acted = true;
+            if (!rep.ok && rep.error_reason != "stale-revision" && rep.rc_code != 8) {
+                rep = m_ctl->rcCallValue("start_module",
+                                         Value::map({
+                                             Entry{Value::text("instance"), Value::text(instance.toStdString())},
+                                             Entry{Value::text("module"), Value::text(module.toStdString())},
+                                         }),
+                                         std::nullopt, 30000);
+            }
+        } else if (lastState == QLatin1String("unloaded") || lastState == QLatin1String("stopped")) {
+            rep = m_ctl->rcCallValue("start_module",
+                                     Value::map({
+                                         Entry{Value::text("instance"), Value::text(instance.toStdString())},
+                                         Entry{Value::text("module"), Value::text(module.toStdString())},
+                                     }),
+                                     std::nullopt, 30000);
+            acted = true;
+        }
+        // NOT_READY (a cleanup not yet resolved) and a stale revision are read again; any other
+        // refusal ends the wait.
+        if (acted && !rep.ok && rep.rc_code != 8 && rep.error_reason != "stale-revision") {
+            if (errorOut) {
+                *errorOut = QStringLiteral("%1 could not be started: %2")
+                                .arg(instance,
+                                     rep.error_message.empty() ? QString::fromStdString(rep.error_reason)
+                                                               : QString::fromStdString(rep.error_message));
+            }
+            return false;
+        }
+        QThread::msleep(static_cast<unsigned long>(backoffMs));
+        backoffMs = std::min(backoffMs * 2, 500);
+    }
+    if (errorOut) {
+        *errorOut = QStringLiteral("%1 did not become ready within %2 ms (last state %3)")
+                        .arg(instance)
+                        .arg(timeoutMs)
+                        .arg(lastState);
+    }
+    return false;
+}
+
+bool LcnCoreRuntime::activateSystemInstance(const QString& module, const QString& instance,
+                                            const QString& socketPath, int timeoutMs, QString* errorOut) {
+    QElapsedTimer t;
+    t.start();
+    if (!ensureInstanceRunning(module, instance, timeoutMs, errorOut)) return false;
+    // It waits for the socket, not for start_module's answer (DAEMON.md §7a).
+    while (t.elapsed() < timeoutMs) {
+        if (QFileInfo::exists(socketPath)) return true;
+        QThread::msleep(20);
+    }
+    if (errorOut) *errorOut = QStringLiteral("%1 is ready but %2 did not appear").arg(instance, socketPath);
+    return false;
 }
 
 bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
@@ -1358,6 +1469,13 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
                                             const QString& packageName,
                                             const QString& packageVersion,
                                             QString* errorOut) {
+    // 0. [G967 on] The app's view: its connections end (and with them every file id it held) and
+    //    its view instance stops. The pair itself is logosd's to remove with the package (S2-4).
+    if (!packageName.isEmpty()) {
+        closeAppView(packageName);
+        if (const auto pair = viewPairFor(packageName)) (void)unloadModule(pair->view);  // if never opened
+    }
+
     // 1. Collect active grants targeting this instance for explicit revocation ([O2/G728]).
     std::vector<std::string> grantIds;
     const QVariantList grants = listGrants(instanceId);
@@ -1428,17 +1546,16 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
             break;
         case UninstallTeardownStep::Kind::RemovePackage:
             if (!step.target.empty()) {
-                QVariantMap identity{
-                    {QStringLiteral("package"), QString::fromStdString(step.target)},
-                    {QStringLiteral("version"), QString::fromStdString(step.extra)},
-                };
-                QString rmErr;
-                (void)invokeInspectorMethod(QStringLiteral("package_manager"),
-                                            QStringLiteral("remove_package"),
-                                            {{QStringLiteral("identity"), identity}},
-                                            &rmErr);
-                if (!rmErr.isEmpty()) {
-                    if (errorOut && errorOut->isEmpty()) *errorOut = rmErr;
+                // `logosctl package remove`'s command, through lcn_call's Package Manager
+                // route (S14); basecamp_shell only reads.
+                const LcnCallResult rm =
+                    m_cli ? m_cli->run(cliPackageCommand(QStringLiteral("remove"),
+                                                         QString::fromStdString(step.target),
+                                                         QString::fromStdString(step.extra)),
+                                       60000)
+                          : LcnCallResult{};
+                if (!rm.ok()) {
+                    if (errorOut && errorOut->isEmpty()) *errorOut = rm.failureText();
                     allOk = false;
                 }
             }

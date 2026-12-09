@@ -5,7 +5,7 @@
 #include <QRegularExpression>
 
 // On logos-core-nim, PackageCoordinator queries the catalog via LcnCoreRuntime
-// (`logos_package_manager` over `basecamp_bridge`) and never uses legacy QtRO
+// (`logos_package_manager` through `basecamp_shell`) and never uses legacy QtRO
 // `invokeRemoteMethod` calls.
 class CatalogFetchTest : public QObject {
     Q_OBJECT

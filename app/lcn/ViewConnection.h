@@ -1,0 +1,63 @@
+#pragma once
+
+// The shell's link to one app's view instance `logos_view_<pair>` ([G967 on];
+// tier5-plans/basecamp-per-app-plan.md §2.3, §2.5). The instance serves one `view` connection
+// (calls, subscriptions, `read`) and one `shell` connection (`file`, `close_file`):
+// - the view connection is opened here, its listener's uid checked, and the descriptor handed on
+//   ungreeted: to a view host process, which inherits it, or to an in-process view, which greets it
+//   here. Its holder can reach only the app's own backend; it names no target, app or instance;
+// - the shell connection stays here, greeted at once, and passes the files the user picks: the
+//   descriptor goes as SCM_RIGHTS, the view reads it by the `file_id` it gets. Every id ends with
+//   the view connection, so a view host that is restarted starts with none.
+
+#include <logos/qt/ui_view_client.hpp>
+
+#include <QString>
+#include <QVariantMap>
+
+#include <cstdint>
+#include <memory>
+#include <mutex>
+
+namespace logos::lcn {
+
+class ViewConnection {
+public:
+    // Checks that `socketPath` is reachable, greeting the shell connection. Null with `errorOut`
+    // set when the instance does not answer as a view instance (one target) would.
+    static std::shared_ptr<ViewConnection> open(const QString& appName, const QString& socketPath,
+                                                int timeoutMs, QString* errorOut = nullptr);
+    ~ViewConnection();
+    ViewConnection(const ViewConnection&) = delete;
+    ViewConnection& operator=(const ViewConnection&) = delete;
+
+    const QString& appName() const { return m_appName; }
+    const QString& socketPath() const { return m_socketPath; }
+
+    // A fresh, ungreeted view connection whose listener runs as this user, for a view host to
+    // inherit; the caller owns it (close-on-exec set: clear it for the child only). -1 on failure.
+    int connectViewFd(int timeoutMs, QString* errorOut = nullptr) const;
+    // The view connection greeted in this process: the route session to the app's backend.
+    std::shared_ptr<logos::qt::uiview::RouteSession> openInProcessSession(int timeoutMs,
+                                                                          QString* errorOut = nullptr) const;
+
+    // Passes `fileFd` (a regular file open for reading; the caller keeps and closes its copy).
+    logos::qt::uiview::FileOpened sendFile(int fileFd, int timeoutMs = 10000);
+    bool closeFile(std::uint64_t fileId, QString* errorOut = nullptr);
+    // Opens `path` read-only, passes it, and answers what a view's pick returns: `fileId` (decimal
+    // text, exact past 2^53), `filename` (the last path element only) and `totalBytes`.
+    QVariantMap passPickedFile(const QString& path, QString* errorOut = nullptr);
+
+    void close();
+
+private:
+    ViewConnection(QString appName, QString socketPath);
+    bool ensureShell(int timeoutMs, QString* errorOut);
+
+    QString m_appName;
+    QString m_socketPath;
+    std::mutex m_mu;
+    std::shared_ptr<logos::qt::uiview::Connection> m_shell;
+};
+
+}  // namespace logos::lcn

@@ -21,7 +21,10 @@ add_executable(phase5_e2e_test
 
     ${BASECAMP_APP}/lcn/ShortSocketDir.cpp
     ${BASECAMP_APP}/lcn/DaemonCtlClient.cpp
-    ${BASECAMP_APP}/lcn/DaemonBridgeClient.cpp
+    ${BASECAMP_APP}/lcn/LcnCallClient.cpp
+    ${BASECAMP_APP}/lcn/ShellClient.cpp
+    ${BASECAMP_APP}/lcn/ViewConnection.cpp
+    ${BASECAMP_APP}/lcn/ViewPairs.cpp
     ${BASECAMP_APP}/lcn/GrantBuilder.cpp
     ${BASECAMP_APP}/lcn/SensitivePrompt.cpp
     ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp

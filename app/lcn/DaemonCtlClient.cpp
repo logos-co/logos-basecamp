@@ -199,6 +199,17 @@ bool readExact(int fd, std::span<std::uint8_t> buf,
 
 }  // namespace
 
+int connectOwnerSocket(const std::string& path, int timeoutMs, std::string* errorOut) {
+#if defined(__unix__) || defined(__APPLE__)
+    return connectUnixSocketVerified(path, timeoutMs, errorOut);
+#else
+    (void)path;
+    (void)timeoutMs;
+    if (errorOut) *errorOut = "Unix sockets are not available on this platform";
+    return -1;
+#endif
+}
+
 std::vector<std::uint8_t> encodeFramedMessage(std::span<const std::uint8_t> cborBody) {
     std::vector<std::uint8_t> frame;
     frame.resize(4 + cborBody.size());

@@ -59,6 +59,13 @@ public:
     static bool isAvailable(const QString& hostExecutableOverride = {});
     static QString resolveHostExecutable(const QString& overridePath = {});
 
+    // [G967 on] Whether a view host is started confined, so that an app the operator did not mark
+    // in-process may run in one. The confinement comes from core's sandbox library, which is not
+    // wired in yet: false until it is, and the hook it fills is confineChild() (plan §2.5).
+    static bool confinementAvailable();
+    // The private runtime directory a view host gets as XDG_RUNTIME_DIR (0700, one per view).
+    static QString privateRuntimeDir(const QString& viewKey, QString* errorOut = nullptr);
+
     void setHostExecutableOverride(const QString& path) { m_hostExecutableOverride = path; }
     void setWatchdogIntervalMs(int ms) { m_watchdogIntervalMs = qMax(200, ms); }
     int watchdogIntervalMs() const { return m_watchdogIntervalMs; }
@@ -102,6 +109,10 @@ private:
     void onWatchdogTick();
     void onChildFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void stopChildProcess(bool forceKill);
+    void handlePickRequest(const QString& rest);
+    void onChildOutput();
+    // Where core's sandbox library confines the child (no-op until it is wired in).
+    void confineChild(QProcess& child, const QString& runtimeDir);
     void closeControlSocket();
     void teardownAll();
 
@@ -138,6 +149,9 @@ private:
 
     bool m_loaded = false;
     bool m_hung = false;
+    quint64 m_spawnGeneration = 0;
+    QByteArray m_childOutputBuf;
+    qint64 m_childOutputLogged = 0;
     bool m_waylandSurfaceMapped = false;
     bool m_stoppingIntentionally = false;
 };

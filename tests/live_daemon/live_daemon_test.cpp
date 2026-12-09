@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QProcessEnvironment>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -24,7 +25,7 @@ private slots:
         const QString logosdPath = qEnvironmentVariable("TEST_LOGOSD_BIN");
         const QString logosctlPath = qEnvironmentVariable("TEST_LOGOSCTL_BIN");
         const QString moduleHostPath = qEnvironmentVariable("TEST_MODULE_HOST_BIN");
-        const QString bridgeLib = qEnvironmentVariable("TEST_BRIDGE_LIB");
+        const QString viewLib = qEnvironmentVariable("TEST_VIEW_LIB");
         const QString pmLib = qEnvironmentVariable("TEST_PM_LIB");
         const QString localStoreLib = qEnvironmentVariable("TEST_LOCAL_STORE_LIB");
         const QString httpsFetchLib = qEnvironmentVariable("TEST_HTTPS_FETCH_LIB");
@@ -32,7 +33,7 @@ private slots:
 
         QVERIFY2(!logosdPath.isEmpty() && QFile::exists(logosdPath), "TEST_LOGOSD_BIN missing");
         QVERIFY2(!moduleHostPath.isEmpty() && QFile::exists(moduleHostPath), "TEST_MODULE_HOST_BIN missing");
-        QVERIFY2(!bridgeLib.isEmpty() && QFile::exists(bridgeLib), "TEST_BRIDGE_LIB missing");
+        QVERIFY2(!viewLib.isEmpty() && QFile::exists(viewLib), "TEST_VIEW_LIB missing");
         QVERIFY2(!pmLib.isEmpty() && QFile::exists(pmLib), "TEST_PM_LIB missing");
         QVERIFY2(!localStoreLib.isEmpty() && QFile::exists(localStoreLib), "TEST_LOCAL_STORE_LIB missing");
 
@@ -61,7 +62,7 @@ private slots:
         cfg.logosdPath = logosdPath;
         cfg.logosctlPath = logosctlPath;
         cfg.moduleHostPath = moduleHostPath;
-        cfg.bridgeLibPath = bridgeLib;
+        cfg.viewLibPath = viewLib;
         cfg.pmLibPath = pmLib;
         cfg.localStoreLibPath = localStoreLib;
         cfg.httpsFetchLibPath = httpsFetchLib;
@@ -108,11 +109,12 @@ private slots:
         QVERIFY(info.has_value());
         QVERIFY(!info->runtime_instance_id.empty());
 
-        // 2. list_modules + host-stats (wait briefly for orchestrator to bring up package_manager)
+        // 2. list_modules + host-stats (wait briefly for orchestrator to bring up package_manager).
+        //    [G967 on] The shell's view instance basecamp_shell starts with the node (ui_views.auto_start).
         QStringList loaded;
-        for (int i = 0; i < 60; ++i) {
+        for (int i = 0; i < 100; ++i) {
             loaded = managed.loadedModules();
-            if (loaded.contains(QStringLiteral("basecamp_bridge")) &&
+            if (loaded.contains(QStringLiteral("basecamp_shell")) &&
                 (loaded.contains(QStringLiteral("package_manager")) ||
                  loaded.contains(QStringLiteral("logos_package_manager")))) {
                 break;
@@ -120,7 +122,8 @@ private slots:
             QThread::msleep(100);
         }
         qInfo() << "Live logosd loaded modules:" << loaded;
-        QVERIFY(loaded.contains(QStringLiteral("basecamp_bridge")));
+        QVERIFY(loaded.contains(QStringLiteral("basecamp_shell")));
+        QVERIFY(!loaded.contains(QStringLiteral("basecamp_bridge")));
         QVERIFY(loaded.contains(QStringLiteral("package_manager")) ||
                 loaded.contains(QStringLiteral("logos_package_manager")));
 
@@ -135,19 +138,42 @@ private slots:
         }
         qInfo() << "Live logosd pid:" << daemonPid << "host count:" << hostPids.size();
 
-        // 3. listInstalledPackages via basecamp_bridge -> logos_package_manager (pm_input.readers)
+        // 3. The shell's one connection to basecamp_shell: its targets are the Package Manager's
+        //    reader (and the intents presenter only when ui_views names it); the PM's lists come
+        //    through it (pm_input.readers' default).
+        const QVariantMap status = managed.nodeStatus();
+        QVERIFY2(QFileInfo(status.value(QStringLiteral("shellSocket")).toString()).exists(),
+                 qUtf8Printable(status.value(QStringLiteral("shellSocket")).toString()));
+        QString shellErr;
+        QVERIFY2(managed.shellClient()->ensureConnected(10000, &shellErr), qUtf8Printable(shellErr));
+        QCOMPARE(managed.shellClient()->targetNames(), QStringList({QStringLiteral("package_manager")}));
+        QVERIFY(!managed.shellHasTarget(QStringLiteral("intents")));
         QString pmErr;
         const QVariantList installedPkgs = managed.listInstalledPackages(&pmErr);
         QVERIFY2(pmErr.isEmpty(), qUtf8Printable(pmErr));
         qInfo() << "Installed packages count:" << installedPkgs.size();
 
-        // 3b. [P2-C1]: Live CA `listGrants`, RC `getPermissionSettings`, and `updatePermissionSettings`
+        // 3b. [P2-C1]: Live CA `listGrants` (through lcn_call, which logosd starts on first use:
+        //     DAEMON.md §7a), RC `getPermissionSettings`, and `updatePermissionSettings`
         //     verifying canonical `module_instance_address` (`runtime_instance_id` + `module_instance_id`),
         //     CA `inspect` rule, and `[O3]` operator rule against real `logosd`!
         QString grantsErr;
         const QVariantList grants = managed.listGrants(QString(), &grantsErr);
         QVERIFY2(grantsErr.isEmpty(), qUtf8Printable(grantsErr));
         qInfo() << "Live CA grants count:" << grants.size();
+        // basecamp_shell's own grant to the Package Manager is one of them.
+        bool shellGrant = false;
+        for (const QVariant& g : grants) {
+            const QString text = QString::fromUtf8(QJsonDocument::fromVariant(g).toJson(QJsonDocument::Compact));
+            if (text.contains(QStringLiteral("basecamp_shell"))) shellGrant = true;
+        }
+        QVERIFY2(shellGrant, "no grant names basecamp_shell");
+
+        // 3c. describe through lcn_call: the Module Inspector's view of a provider.
+        QString descErr;
+        const QVariantMap desc = managed.describeProvider(QStringLiteral("logos_package_manager"), &descErr);
+        QVERIFY2(descErr.isEmpty(), qUtf8Printable(descErr));
+        QVERIFY(!desc.value(QStringLiteral("methods")).toList().isEmpty());
 
         if (!intentsLib.isEmpty() && QFile::exists(intentsLib)) {
             QString permErr;
@@ -186,7 +212,9 @@ private slots:
             const auto extInfo = external.daemonInfo();
             QVERIFY(extInfo.has_value());
             QCOMPARE(extInfo->runtime_instance_id, info->runtime_instance_id);
-            QVERIFY(external.loadedModules().contains(QStringLiteral("basecamp_bridge")));
+            QVERIFY(external.loadedModules().contains(QStringLiteral("basecamp_shell")));
+            QString extShellErr;
+            QVERIFY2(external.shellClient()->ensureConnected(10000, &extShellErr), qUtf8Printable(extShellErr));
             external.stop();
         }
 

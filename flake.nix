@@ -507,7 +507,8 @@ PY
               test -x "$appDir/libexec/logos-core/logos-module-host"
               test -x "$appDir/libexec/logos-core/logos_keyholder"
               test -x "$appDir/libexec/logos-core/logos_remote"
-              test -f "$appDir/lib/logos-core/libbasecamp_bridge.dylib"
+              test -f "$appDir/lib/logos-core/libbasecamp_view.dylib"
+              ! test -e "$appDir/lib/logos-core/libbasecamp_bridge.dylib"
               test -f "$appDir/plugins/main_ui/main_ui.dylib"
             '';
           });

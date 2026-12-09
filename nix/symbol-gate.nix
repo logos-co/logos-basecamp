@@ -30,7 +30,7 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   export LC_ALL=C
 
   LEGACY_RE='^(TokenManager|StoreRegistry|LogosAPI|LogosAPIClient|ViewModuleHost)::|logos_core_|QRemoteObject'
-  LOGOS_HOST_RE='logos::(lcn|sdk|qt)::|LogosQmlBridge::|logos_runtime_|logos_route_|basecamp_bridge_'
+  LOGOS_HOST_RE='logos::(lcn|sdk|qt)::|LogosQmlBridge::|logos_runtime_|logos_route_|basecamp_bridge_|basecamp_view_'
 
   FAIL=0
   note() { printf '  %-56s %s\n' "$1" "$2"; }

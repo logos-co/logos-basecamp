@@ -1,5 +1,7 @@
 #include "UIPluginManager.h"
 
+#include "lcn/LcnCoreRuntime.h"
+
 #include "AppsModel.h"
 #include "CoreModuleManager.h"
 #include "IntentBridgeAdapter.h"
@@ -624,6 +626,10 @@ bool UIPluginManager::isBackendNameFor(const QString& appName, const QString& ba
 
 void UIPluginManager::unloadModuleBackendOf(const QString& appName)
 {
+    // [G967 on] The app's view connections end with it, and every file id it was given.
+    if (m_coreModuleManager) {
+        if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(appName);
+    }
     const QString backend = m_moduleBackends.take(appName);
     if (backend.isEmpty() || !m_coreModuleManager
         || !m_pluginLoader->isRegisteredBackend(backend))

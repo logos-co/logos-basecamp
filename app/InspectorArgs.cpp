@@ -3,6 +3,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSet>
 
 namespace {
@@ -21,6 +22,59 @@ const QSet<QString> kLists = {
 const QSet<QString> kObjects = {
     QStringLiteral("QVariantMap"), QStringLiteral("QJsonObject"),
 };
+
+QString cddlTypeToInspectorType(const QString& raw)
+{
+    const QString t = raw.trimmed().toLower();
+    if (t == QLatin1String("uint") || t == QLatin1String("uint64") || t == QLatin1String("u64")
+        || t == QLatin1String("uint32") || t == QLatin1String("u32")) {
+        return QStringLiteral("quint64");
+    }
+    if (t == QLatin1String("int") || t == QLatin1String("int64") || t == QLatin1String("i64")
+        || t == QLatin1String("int32") || t == QLatin1String("i32")) {
+        return QStringLiteral("qint64");
+    }
+    if (t == QLatin1String("float") || t == QLatin1String("float64") || t == QLatin1String("f64")
+        || t == QLatin1String("double")) {
+        return QStringLiteral("double");
+    }
+    if (t == QLatin1String("bool") || t == QLatin1String("boolean")) {
+        return QStringLiteral("bool");
+    }
+    if (t == QLatin1String("bstr") || t == QLatin1String("bytes") || t == QLatin1String("bytearray")) {
+        return QStringLiteral("QByteArray");
+    }
+    if (t == QLatin1String("array") || t == QLatin1String("list") || t.startsWith(QLatin1Char('['))) {
+        return QStringLiteral("QVariantList");
+    }
+    if (t == QLatin1String("map") || t == QLatin1String("object") || t.startsWith(QLatin1Char('{'))) {
+        return QStringLiteral("QVariantMap");
+    }
+    if (t == QLatin1String("any")) {
+        return QStringLiteral("QVariant");
+    }
+    return QStringLiteral("QString");
+}
+
+// Splits lcn_call's field list ("a: tstr, b?: [* uint] (--request)") at its top-level commas.
+QStringList splitTopLevel(const QString& text)
+{
+    QStringList parts;
+    int depth = 0;
+    QString cur;
+    for (const QChar c : text) {
+        if (c == QLatin1Char('[') || c == QLatin1Char('{') || c == QLatin1Char('(')) ++depth;
+        if (c == QLatin1Char(']') || c == QLatin1Char('}') || c == QLatin1Char(')')) --depth;
+        if (c == QLatin1Char(',') && depth == 0) {
+            parts << cur.trimmed();
+            cur.clear();
+            continue;
+        }
+        cur.append(c);
+    }
+    if (!cur.trimmed().isEmpty()) parts << cur.trimmed();
+    return parts;
+}
 
 bool readJson(const QString& text, QJsonDocument* doc)
 {
@@ -89,7 +143,19 @@ QVariant read(const QString& type, const QString& text, QString* error)
         }
         return doc.object().toVariantMap();
     }
-    if (type == QLatin1String("QByteArray")) return text.toUtf8();
+    if (type == QLatin1String("QByteArray")) {
+        // "0x" and hex digits are the bytes they spell; any other text is its UTF-8.
+        if (t.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) {
+            const QString hex = t.mid(2);
+            static const QRegularExpression hexRe(QStringLiteral("^([0-9A-Fa-f]{2})*$"));
+            if (!hexRe.match(hex).hasMatch()) {
+                *error = QStringLiteral("expected hex digits in pairs after 0x");
+                return {};
+            }
+            return QByteArray::fromHex(hex.toLatin1());
+        }
+        return text.toUtf8();
+    }
     if (type == QLatin1String("QVariant")) {
         // Any JSON value as itself; anything else as the text.
         QJsonDocument doc;
@@ -147,4 +213,29 @@ QString inspectorCall(const QString& module, const QString& parametersJson,
     if (!reply.code.empty())
         return payload("error", moduleCallFailure(module, reply.code, reply.message, timeoutMs));
     return payload("result", reply.result);
+}
+
+QJsonArray describeRequestParameters(const QString& request)
+{
+    QJsonArray out;
+    const QString text = request.trimmed();
+    if (text.isEmpty() || text.startsWith(QLatin1Char('('))) return out;
+    for (QString field : splitTopLevel(text)) {
+        for (const QLatin1String suffix : {QLatin1String("(--request)"), QLatin1String("(structured)")}) {
+            if (field.endsWith(suffix)) field = field.left(field.size() - suffix.size()).trimmed();
+        }
+        const qsizetype colon = field.indexOf(QLatin1Char(':'));
+        if (colon <= 0) continue;
+        QString name = field.left(colon).trimmed();
+        const bool optional = name.endsWith(QLatin1Char('?'));
+        if (optional) name.chop(1);
+        const QString cborType = field.mid(colon + 1).trimmed();
+        QJsonObject po;
+        po.insert(QStringLiteral("name"), name);
+        po.insert(QStringLiteral("cborType"), cborType);
+        po.insert(QStringLiteral("type"), cddlTypeToInspectorType(cborType.section(QLatin1Char(' '), 0, 0)));
+        if (optional) po.insert(QStringLiteral("optional"), true);
+        out.append(po);
+    }
+    return out;
 }

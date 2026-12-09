@@ -4,9 +4,13 @@
 //   - Connects to parent Logos Basecamp over an inherited socketless
 //     `WAYLAND_SOCKET=<fd>` (`QT_QPA_PLATFORM=wayland`, `wl_shm` software mode
 //     by default or GPU mode when explicitly enabled).
-//   - Instantiates `QmlSandbox` + `LogosQmlBridge` v2 bound strictly 1:1 to the
-//     app's single `<app>_backend` over `basecamp.sock` ([BC-C2]), or zero routes
-//     for passive asset packages (`modules: []`).
+//   - Instantiates `QmlSandbox` + `LogosQmlBridge` v2 over the inherited view connection
+//     (`--view-fd`) to the app's own view instance `logos_view_<pair>` ([G967 on]): its one
+//     target is the app's backend, and it names no app, module or instance. This process is
+//     given no socket path and opens none; passive asset packages get no connection.
+//   - Asks the shell for a file pick over the control channel (`PICK`); the shell passes the
+//     picked file to the view instance and answers with its `file_id` (`PICKED`), which the view
+//     reads through its own connection. It never sees a path or a descriptor of the file.
 //   - Applies optional Linux Landlock + `PR_SET_NO_NEW_PRIVS` confinement when
 //     `BASECAMP_QML_HOST_SANDBOX=1` (gracefully handling outer container/Nix
 //     sandboxes where nested Landlock may return ENOSYS/EOPNOTSUPP/EPERM).
@@ -15,11 +19,13 @@
 //     hostile QML `while(true){}` freezes only this child process while parent
 //     Logos Basecamp detects the hang within ~2 s and recovers cleanly.
 
+#include "LogosIntent.h"
+#include "LogosIntentRouter.h"
 #include "LogosQmlBridge.h"
-#include "lcn/DaemonBridgeClient.h"
 #include "restricted/QmlSandbox.h"
 
 #include <logos/qt/contract_desc.hpp>
+#include <logos/qt/ui_view_client.hpp>
 
 #include <QByteArray>
 #include <QCommandLineOption>
@@ -30,6 +36,9 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlError>
@@ -39,10 +48,12 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #ifdef Q_OS_LINUX
@@ -110,9 +121,12 @@ void allowLandlockPath(int rulesetFd, const QString& path, std::uint64_t access)
 }
 #endif  // BASECAMP_HAS_LINUX_LANDLOCK
 
+// [G967 on] The process's own optional Landlock layer. The confinement that makes a view host
+// safe for an app the operator did not mark in-process is applied by the shell when it starts
+// this process, through core's sandbox library (WaylandProcessQmlSurface::confinementAvailable);
+// this layer is no substitute.
 void applyOptionalLinuxSandbox(const QString& installDir,
                                const QString& appLibDir,
-                               const QString& bridgeSocketPath,
                                bool gpuMode) {
     if (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_SANDBOX") != 1) {
         return;
@@ -175,11 +189,6 @@ void applyOptionalLinuxSandbox(const QString& installDir,
     if (gpuMode) {
         allowLandlockPath(rulesetFd, QStringLiteral("/dev/dri"), readOnlyAccess | LANDLOCK_ACCESS_FS_WRITE_FILE);
     }
-    // Bridge socket directory (for basecamp.sock connect only, if configured)
-    if (!bridgeSocketPath.isEmpty()) {
-        allowLandlockPath(rulesetFd, QFileInfo(bridgeSocketPath).absolutePath(),
-                          readOnlyAccess | LANDLOCK_ACCESS_FS_WRITE_FILE);
-    }
     // Optional private XDG_RUNTIME_DIR for wl_shm fallback buffers
     const QString xdgRuntime = qEnvironmentVariable("XDG_RUNTIME_DIR");
     if (!xdgRuntime.isEmpty()) {
@@ -196,25 +205,105 @@ void applyOptionalLinuxSandbox(const QString& installDir,
 #else
     (void)installDir;
     (void)appLibDir;
-    (void)bridgeSocketPath;
     (void)gpuMode;
 #endif  // BASECAMP_HAS_LINUX_LANDLOCK
 }
 
+// The view's intents in this process: the file pick goes to the shell over the control channel
+// (`PICK:<seq>:<base64 JSON {title, filter}>`, answered `PICKED:<seq>:<base64 JSON {fileId,
+// filename, totalBytes}>` or `PICK_FAILED:<seq>:<code>`); every other intent is unavailable here.
+class ControlIntentRouter final : public LogosIntentRouter {
+public:
+    explicit ControlIntentRouter(int controlFd) : m_fd(controlFd) {}
+
+    void routeIntent(LogosQmlBridge* from, const QString& requestId, const QString& intent,
+                     const QVariantMap& params) override {
+        if (!from) return;
+        if (intent != QLatin1String("pickFile") && intent != QLatin1String("basecamp.files.pick")) {
+            from->deliverIntentResult(requestId,
+                                      logos::intent::makeEnvelope(false, QVariant(), logos::intent::errUnavailable()));
+            return;
+        }
+        if (m_fd < 0) {
+            from->deliverIntentResult(requestId,
+                                      logos::intent::makeEnvelope(false, QVariant(), logos::intent::errUnavailable()));
+            return;
+        }
+        const quint64 seq = ++m_seq;
+        m_pending.insert(seq, Pending{from, requestId});
+        const QJsonObject ask{
+            {QStringLiteral("title"), params.value(QStringLiteral("title")).toString()},
+            {QStringLiteral("filter"), params.value(QStringLiteral("filter")).toString()},
+        };
+        sendControlLine(m_fd, QStringLiteral("PICK:%1:%2").arg(seq).arg(QString::fromLatin1(
+                                  QJsonDocument(ask).toJson(QJsonDocument::Compact).toBase64())));
+    }
+
+    void routeIntentResponse(LogosQmlBridge*, const QString&, bool, const QVariant&, const QString&) override {
+        // This host provides no intents; an answer from the view has nobody to reach.
+    }
+
+    void intentsAbandoned(LogosQmlBridge* from, const QStringList& requestIds) override {
+        for (auto it = m_pending.begin(); it != m_pending.end();) {
+            if (it->bridge == from && requestIds.contains(it->requestId))
+                it = m_pending.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    void bridgeDestroyed(LogosQmlBridge* bridge) override {
+        for (auto it = m_pending.begin(); it != m_pending.end();) {
+            if (it->bridge == bridge)
+                it = m_pending.erase(it);
+            else
+                ++it;
+        }
+    }
+
+    // True when `line` was a pick's answer.
+    bool handleControlLine(const QString& line) {
+        const bool picked = line.startsWith(QLatin1String("PICKED:"));
+        const bool failed = line.startsWith(QLatin1String("PICK_FAILED:"));
+        if (!picked && !failed) return false;
+        const QString rest = line.mid(picked ? 7 : 12);
+        const qsizetype colon = rest.indexOf(QLatin1Char(':'));
+        bool ok = false;
+        const quint64 seq = rest.left(colon < 0 ? rest.size() : colon).toULongLong(&ok);
+        if (!ok) return true;
+        const auto it = m_pending.find(seq);
+        if (it == m_pending.end()) return true;
+        const Pending p = it.value();
+        m_pending.erase(it);
+        if (!p.bridge) return true;
+        const QString payload = colon < 0 ? QString() : rest.mid(colon + 1);
+        if (picked) {
+            const QJsonDocument doc = QJsonDocument::fromJson(QByteArray::fromBase64(payload.toLatin1()));
+            if (doc.isObject()) {
+                p.bridge->deliverIntentResult(p.requestId,
+                                              logos::intent::makeEnvelope(true, doc.object().toVariantMap(), QString()));
+                return true;
+            }
+            p.bridge->deliverIntentResult(p.requestId,
+                                          logos::intent::makeEnvelope(false, QVariant(), logos::intent::errFailed()));
+            return true;
+        }
+        p.bridge->deliverIntentResult(
+            p.requestId, logos::intent::makeEnvelope(false, QVariant(), logos::intent::normalizeError(false, payload)));
+        return true;
+    }
+
+private:
+    struct Pending {
+        LogosQmlBridge* bridge = nullptr;
+        QString requestId;
+    };
+    int m_fd = -1;
+    quint64 m_seq = 0;
+    QHash<quint64, Pending> m_pending;
+};
+
 #endif  // Q_OS_LINUX
-
-QString normalizeAppIdent(const QString& s) {
-    QString out = s;
-    out.replace(QLatin1Char('-'), QLatin1Char('_'));
-    return out;
-}
-
-bool backendMatchesApp(const QString& appName, const QString& backendModule) {
-    if (backendModule.isEmpty()) return true;
-    const QString normApp = normalizeAppIdent(appName);
-    const QString normMod = normalizeAppIdent(backendModule);
-    return normMod == normApp || normMod == normApp + QStringLiteral("_backend");
-}
 
 }  // namespace
 
@@ -237,8 +326,8 @@ int main(int argc, char* argv[]) {
     QCommandLineOption installDirOpt(QStringLiteral("install-dir"), QStringLiteral("Verified app root dir"), QStringLiteral("dir"));
     QCommandLineOption qmlOpt(QStringLiteral("qml"), QStringLiteral("Entry QML file path"), QStringLiteral("path"));
     QCommandLineOption appLibDirOpt(QStringLiteral("app-lib-dir"), QStringLiteral("Vetted Logos QML lib dir"), QStringLiteral("dir"));
-    QCommandLineOption backendOpt(QStringLiteral("backend-module"), QStringLiteral("Bound <app>_backend module"), QStringLiteral("module"));
-    QCommandLineOption bridgeSockOpt(QStringLiteral("bridge-socket"), QStringLiteral("basecamp.sock path"), QStringLiteral("path"));
+    QCommandLineOption backendOpt(QStringLiteral("backend-module"), QStringLiteral("The backend's module name, as the view's QML names it"), QStringLiteral("module"));
+    QCommandLineOption viewFdOpt(QStringLiteral("view-fd"), QStringLiteral("Inherited view connection to the app's view instance"), QStringLiteral("fd"), QStringLiteral("-1"));
     QCommandLineOption schemaOpt(QStringLiteral("schema"), QStringLiteral("Verified .lcnbd schema path"), QStringLiteral("path"));
     QCommandLineOption rootHexOpt(QStringLiteral("contract-root"), QStringLiteral("Expected 64-hex contract root"), QStringLiteral("hex"));
     QCommandLineOption prefetchOpt(QStringLiteral("prefetch-model"), QStringLiteral("Model to prefetch"), QStringLiteral("model"));
@@ -248,7 +337,7 @@ int main(int argc, char* argv[]) {
 
     parser.addOptions({
         appNameOpt, installDirOpt, qmlOpt, appLibDirOpt,
-        backendOpt, bridgeSockOpt, schemaOpt, rootHexOpt,
+        backendOpt, viewFdOpt, schemaOpt, rootHexOpt,
         prefetchOpt, widthOpt, heightOpt, controlFdOpt,
     });
     parser.process(app);
@@ -260,7 +349,7 @@ int main(int argc, char* argv[]) {
                                    : QFileInfo(qmlPath).absolutePath();
     const QString appLibDir = parser.value(appLibDirOpt);
     const QString backendModule = parser.value(backendOpt);
-    const QString bridgeSocket = parser.value(bridgeSockOpt);
+    const int viewFd = parser.value(viewFdOpt).toInt();
     const QString schemaPath = parser.value(schemaOpt);
     const QString contractRootHex = parser.value(rootHexOpt);
     const QStringList prefetchModels = parser.values(prefetchOpt);
@@ -270,6 +359,7 @@ int main(int argc, char* argv[]) {
 
 #ifndef Q_OS_LINUX
     Q_UNUSED(controlFd);
+    Q_UNUSED(viewFd);
     qCritical() << "basecamp-qml-host is only supported on Linux";
     return 1;
 #else
@@ -288,20 +378,24 @@ int main(int argc, char* argv[]) {
         return failAndExit(QStringLiteral("Missing or invalid --app-name / --qml path"));
     }
 
-    // [BC-C2]: enforce strict 1:1 app -> <app>_backend binding locally as well.
-    if (!backendModule.isEmpty() && !backendMatchesApp(appName, backendModule)) {
-        return failAndExit(QStringLiteral("BC-C2 violation: backend '%1' does not match app '%2'")
-                               .arg(backendModule, appName));
+    if (viewFd >= 0) ::fcntl(viewFd, F_SETFD, FD_CLOEXEC);
+    if (backendModule.isEmpty() && viewFd >= 0) {
+        // A passive asset package gets no connection; one it was given anyway is closed unused.
+        ::close(viewFd);
     }
 
     const bool gpuMode = (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1);
 
     auto* bridge = new LogosQmlBridge(&app);
-    std::shared_ptr<logos::lcn::DaemonBridgeClient> bridgeClient;
-    std::shared_ptr<logos::qt::IAppRouteSession> routeSession;
+    ControlIntentRouter intentRouter(controlFd);
+    bridge->setIntentRouter(&intentRouter);
+    std::shared_ptr<logos::qt::uiview::RouteSession> routeSession;
     std::shared_ptr<logos::qt::ContractDescription> contractDesc;
 
-    if (!backendModule.isEmpty() && !bridgeSocket.isEmpty()) {
+    if (!backendModule.isEmpty()) {
+        if (viewFd < 0) {
+            return failAndExit(QStringLiteral("No view connection (--view-fd) for %1").arg(backendModule));
+        }
         std::vector<std::uint8_t> schemaBytes;
         if (!schemaPath.isEmpty() && QFileInfo::exists(schemaPath)) {
             QFile sf(schemaPath);
@@ -318,32 +412,30 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        bridgeClient = std::make_shared<logos::lcn::DaemonBridgeClient>(bridgeSocket.toStdString());
+        // The shell opened this connection and checked its listener; `hello view` here, and the
+        // answer names the instance's one target.
         std::string err;
-        if (!bridgeClient->connectAppChannel(&err, 5000)) {
-            return failAndExit(QStringLiteral("Failed to connect to basecamp.sock: %1")
-                                   .arg(QString::fromStdString(err)));
+        routeSession = logos::qt::uiview::openViewSession(viewFd, 15000, &err, /*verifyPeer=*/true);
+        if (!routeSession) {
+            return failAndExit(QStringLiteral("Failed to open the view connection for %1: %2")
+                                   .arg(backendModule, QString::fromStdString(err)));
         }
-
-        logos::lcn::OpenSessionSpec openSpec;
-        openSpec.app_id = appName.toStdString();
-        openSpec.target_module = backendModule.toStdString();
-        // Omit `schema_cbor` (`logos.schema_response` != `.lcnbd`); `basecamp_bridge`
-        // fetches & validates the provider's live schema against `expected_contract_root`.
+        // The target must be the contract this view was built for.
+        std::optional<std::array<std::uint8_t, 32>> expectedRoot;
         if (!contractRootHex.isEmpty()) {
             const QByteArray rootBytes = QByteArray::fromHex(contractRootHex.toLatin1());
-            if (rootBytes.size() == 32) {
-                std::copy_n(reinterpret_cast<const std::uint8_t*>(rootBytes.constData()),
-                            32, openSpec.expected_contract_root.begin());
-            }
+            if (rootBytes.size() != 32) return failAndExit(QStringLiteral("--contract-root is not 32 bytes of hex"));
+            std::array<std::uint8_t, 32> r{};
+            std::copy_n(reinterpret_cast<const std::uint8_t*>(rootBytes.constData()), 32, r.begin());
+            expectedRoot = r;
         } else if (contractDesc) {
-            openSpec.expected_contract_root = contractDesc->primary_root;
+            expectedRoot = contractDesc->primary_root;
         }
-
-        routeSession = bridgeClient->openAppSession(openSpec, &err, 15000);
-        if (!routeSession) {
-            return failAndExit(QStringLiteral("Failed to open 1:1 session to %1: %2")
-                                   .arg(backendModule, QString::fromStdString(err)));
+        const auto targets = routeSession->connection()->targets();
+        if (expectedRoot && (targets.size() != 1 || targets.front().contract_root != *expectedRoot)) {
+            routeSession->close();
+            return failAndExit(QStringLiteral("The view instance's target is not the contract %1 was built for")
+                                   .arg(backendModule));
         }
 
         if (contractDesc) {
@@ -354,10 +446,10 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // Optional Landlock + PR_SET_NO_NEW_PRIVS confinement (applied AFTER opening the
-    // single 1:1 `basecamp.sock` fd and BEFORE opening/parsing any untrusted QML source,
-    // so `<session>/run` does not even need to be in the child's Landlock ruleset!).
-    applyOptionalLinuxSandbox(installDir, appLibDir, /*bridgeSocket=*/QString(), gpuMode);
+    // Optional Landlock + PR_SET_NO_NEW_PRIVS (applied after the view connection is greeted and
+    // before any untrusted QML is parsed; the connection was inherited, so no socket directory is
+    // in the ruleset).
+    applyOptionalLinuxSandbox(installDir, appLibDir, gpuMode);
 
     QObject::connect(bridge, &LogosQmlBridge::viewModuleCrashed, &app, [controlFd](const QString&) {
         sendControlLine(controlFd, QStringLiteral("BACKEND_CRASHED"));
@@ -397,7 +489,9 @@ int main(int argc, char* argv[]) {
                 if (nl < 0) break;
                 const QString line = QString::fromUtf8(ctrlBuf.left(nl)).trimmed();
                 ctrlBuf.remove(0, nl + 1);
-                if (line.startsWith(QLatin1String("PING:"))) {
+                if (intentRouter.handleControlLine(line)) {
+                    continue;
+                } else if (line.startsWith(QLatin1String("PING:"))) {
                     const QString seq = line.mid(5);
                     sendControlLine(controlFd, QStringLiteral("PONG:") + seq);
                 } else if (line.startsWith(QLatin1String("RESIZE:"))) {
@@ -453,8 +547,8 @@ int main(int argc, char* argv[]) {
     }
 
     const int rc = app.exec();
+    bridge->setIntentRouter(nullptr);
     if (routeSession) routeSession->close();
-    if (bridgeClient) bridgeClient->disconnect();
     if (controlFd >= 0) ::close(controlFd);
     return rc;
 #endif

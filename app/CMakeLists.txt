@@ -81,8 +81,14 @@ set(LCN_RUNTIME_SOURCES
     lcn/ShortSocketDir.cpp
     lcn/DaemonCtlClient.h
     lcn/DaemonCtlClient.cpp
-    lcn/DaemonBridgeClient.h
-    lcn/DaemonBridgeClient.cpp
+    lcn/LcnCallClient.h
+    lcn/LcnCallClient.cpp
+    lcn/ShellClient.h
+    lcn/ShellClient.cpp
+    lcn/ViewConnection.h
+    lcn/ViewConnection.cpp
+    lcn/ViewPairs.h
+    lcn/ViewPairs.cpp
     lcn/GrantBuilder.h
     lcn/GrantBuilder.cpp
     lcn/SensitivePrompt.h
@@ -93,6 +99,8 @@ set(LCN_RUNTIME_SOURCES
 
 set(VIEW_SURFACE_SOURCES
     views/IViewSurfaceHost.h
+    views/FilePick.h
+    views/FilePick.cpp
     views/InProcessQmlSurface.h
     views/InProcessQmlSurface.cpp
 )

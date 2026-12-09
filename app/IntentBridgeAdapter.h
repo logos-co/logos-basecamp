@@ -8,9 +8,6 @@
 #include <QString>
 
 class LogosQmlBridge;
-namespace logos::view {
-class IFileStreamProvider;
-}
 
 // ── IntentBridgeAdapter ──────────────────────────────────────────────────────
 //
@@ -35,9 +32,6 @@ public:
     // Bind a freshly created bridge to an app name and point it at this router.
     void attach(const QString& appName, LogosQmlBridge* bridge);
     void detach(LogosQmlBridge* bridge);
-
-    // Optional Powerbox file stream provider attached to every bridge.
-    void setFileStreamProvider(logos::view::IFileStreamProvider* provider);
 
     // ── LogosIntentRouter ───────────────────────────────────────────────
     void routeIntent(LogosQmlBridge* from, const QString& requestId,
@@ -70,6 +64,5 @@ private:
     BridgeEndpoint* endpointFor(LogosQmlBridge* bridge) const;
 
     IntentBroker* m_broker = nullptr;
-    logos::view::IFileStreamProvider* m_fileStreamProvider = nullptr;
     QHash<LogosQmlBridge*, BridgeEndpoint*> m_endpoints;
 };

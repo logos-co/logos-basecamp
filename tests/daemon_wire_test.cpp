@@ -1,6 +1,5 @@
-// srcdeps: lcn/DaemonCtlClient.cpp lcn/DaemonBridgeClient.cpp lcn/SensitivePrompt.cpp utils/BasecampAppMeta.cpp
+// srcdeps: lcn/DaemonCtlClient.cpp lcn/SensitivePrompt.cpp utils/BasecampAppMeta.cpp
 
-#include "../app/lcn/DaemonBridgeClient.h"
 #include "../app/lcn/DaemonCtlClient.h"
 #include "../app/lcn/SensitivePrompt.h"
 #include "../app/utils/BasecampAppMeta.h"
@@ -93,27 +92,6 @@ private slots:
         QVERIFY(re.is_refused);
         QCOMPARE(re.error_reason, std::string("unauthorized"));
         QCOMPARE(re.error_message, std::string("denied"));
-    }
-
-    void bridgeServerFrameDecodeRoundTrip()
-    {
-        const cbor::Value msg = cbor::Value::map({
-            cbor::Entry{cbor::Value::text("code"), cbor::Value::uint(0)},
-            cbor::Entry{cbor::Value::text("ev"), cbor::Value::text("call_complete")},
-            cbor::Entry{cbor::Value::text("payload_cbor"), cbor::Value::bytes({0xa0})},
-            cbor::Entry{cbor::Value::text("req_id"), cbor::Value::uint(7)},
-            cbor::Entry{cbor::Value::text("sensitive"), cbor::Value::boolean(true)},
-        });
-        const auto encoded = encodeBridgeClientFrame(msg);
-        QVERIFY(!encoded.empty());
-        std::string serr;
-        const auto decoded = decodeBridgeServerFrame(encoded, &serr);
-        QVERIFY2(decoded.has_value(), serr.c_str());
-        QCOMPARE(decoded->ev, std::string("call_complete"));
-        QCOMPARE(decoded->req_id, std::uint64_t(7));
-        QCOMPARE(decoded->code, std::uint8_t(0));
-        QVERIFY(decoded->sensitive);
-        QCOMPARE(decoded->payload_cbor, std::vector<std::uint8_t>({0xa0}));
     }
 
     void sensitivePromptSubmitsWithSensitiveFlagAndWipesSecret()

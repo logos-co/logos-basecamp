@@ -1,5 +1,5 @@
-# Live headless integration test booting a real logosd (basecamp_bridge +
-# basecamp_inspector + logos_package_manager + lcn_local_store + https_fetch_module +
+# Live headless integration test booting a real logosd (ui_views: basecamp_view's
+# basecamp_shell, lcn_call + logos_package_manager + lcn_local_store + https_fetch_module +
 # intents_module) and driving LcnCoreRuntime in Managed Spawn + External Attach modes,
 # then asserting zero orphan logos-module-host processes on shutdown.
 { pkgs
@@ -71,7 +71,7 @@ common.stdenv.mkDerivation {
     cp -L "${logosdPkg}/bin/logosd" "$STAGE/bin/logosd"
     cp -L "${logosctlPkg}/bin/logosctl" "$STAGE/bin/logosctl"
     cp -L "${logosdPkg}/libexec/logos-core/logos-module-host" "$STAGE/libexec/logos-core/logos-module-host"
-    cp -L "${logosdPkg}/lib/logos-core/libbasecamp_bridge.${ext}" "$STAGE/lib/logos-core/"
+    cp -L "${logosdPkg}/lib/logos-core/libbasecamp_view.${ext}" "$STAGE/lib/logos-core/"
     cp -L "${logosdPkg}/lib/logos-core/liblogos_package_manager.${ext}" "$STAGE/lib/logos-core/"
     cp -L "${logosdPkg}/lib/logos-core/liblcn_local_store.${ext}" "$STAGE/lib/logos-core/"
     if [ -f "${logosdPkg}/lib/logos-core/liblcn_call.${ext}" ]; then
@@ -85,7 +85,7 @@ common.stdenv.mkDerivation {
     export TEST_LOGOSD_BIN="$STAGE/bin/logosd"
     export TEST_LOGOSCTL_BIN="$STAGE/bin/logosctl"
     export TEST_MODULE_HOST_BIN="$STAGE/libexec/logos-core/logos-module-host"
-    export TEST_BRIDGE_LIB="$STAGE/lib/logos-core/libbasecamp_bridge.${ext}"
+    export TEST_VIEW_LIB="$STAGE/lib/logos-core/libbasecamp_view.${ext}"
     export TEST_PM_LIB="$STAGE/lib/logos-core/liblogos_package_manager.${ext}"
     export TEST_LOCAL_STORE_LIB="$STAGE/lib/logos-core/liblcn_local_store.${ext}"
     export TEST_HTTPS_FETCH_LIB="$STAGE/lib/logos-core/liblogos_https_fetch_module.${ext}"

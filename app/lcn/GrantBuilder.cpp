@@ -198,19 +198,6 @@ Value GrantBuilder::buildGrantC(const DependencyGrantSpec& spec) {
     });
 }
 
-Value GrantBuilder::buildUiBridgeGrantD(const ModuleInstanceAddress& issuer,
-                                        const ModuleInstanceAddress& bridgeInstance,
-                                        const std::array<std::uint8_t, 32>& backendContractRoot,
-                                        const ProviderAddress& backendProvider) {
-    DependencyGrantSpec spec;
-    spec.consumer = issuer;
-    spec.target = bridgeInstance;
-    spec.contract_root = backendContractRoot;
-    spec.actions = {"establish-route", "renew-route", "call", "subscribe-event"};
-    spec.providers = {backendProvider};
-    return buildGrantC(spec);
-}
-
 Value GrantBuilder::buildRevokeGrantRequest(const ModuleInstanceAddress& consumer,
                                             std::string_view grantId,
                                             std::string_view reason) {

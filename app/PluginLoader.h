@@ -30,7 +30,9 @@ struct PluginLoadRequest {
     QString installDir;      // Module install directory (import paths root)
     QString qmlViewPath;     // Resolved QML view entry point
     QString mainFilePath;    // Backend shared library path (empty if QML-only / asset pack)
-    QString backendModule;   // Must equal `<app>_backend` when present ([BC-C2])
+    QString backendModule;   // The backend's module, as the app's metadata names it
+    QString backendInstance; // [G967 on] The backend instance logosd paired with the app's view
+    QString viewKey;         // [G967 on] The pair id (`logos_view_<pair>`)
     QString schemaPath;      // Optional `<app>_backend.lcnbd` contract schema path
     QString expectedContractRootHex;  // Optional BLAKE3-256 contract root hex
     QStringList prefetchModels;
@@ -38,9 +40,11 @@ struct PluginLoadRequest {
 };
 
 // PluginLoader — verifies installed app integrity (BLAKE3-256), loads declared
-// core dependencies and `<app>_backend`, opens a 1:1 `DaemonAppRouteSession`
-// over `basecamp.sock` ([BC-C2], zero routes for passive asset packs), and
-// mounts the app's QML view behind `IViewSurfaceHost` (`InProcessQmlSurface`).
+// core dependencies and the app's paired backend, connects to the app's own view
+// instance `logos_view_<pair>` ([G967 on]; none for passive asset packs), and mounts
+// the app's QML view behind `IViewSurfaceHost`: in a view host process that inherits
+// the view connection, or in Basecamp's process for an app the operator marked
+// (`ui_views.in_process`, Q-C (a)). Any other app is refused.
 // Zero `ui-host`, zero `QRemoteObjectNode`, zero legacy `LogosAPI`.
 class PluginLoader : public QObject {
     Q_OBJECT

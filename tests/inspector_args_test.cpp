@@ -142,6 +142,39 @@ private slots:
         QCOMPARE(payload,
                  QStringLiteral(R"({"error":"blockchain_module did not answer within 20 s."})"));
     }
+
+    // [G967 on] lcn_call describe's request text becomes the Inspector's parameters.
+    void describe_request_text_becomes_parameters()
+    {
+        const QJsonArray ps = describeRequestParameters(
+            QStringLiteral("path: tstr .size (1..128), from?: uint, key: bstr .size 32, "
+                           "opts: {* tstr => uint} (--request), items?: [* int] (--request)"));
+        QCOMPARE(ps.size(), 5);
+        const auto at = [&](int i, const char* k) { return ps.at(i).toObject().value(QLatin1String(k)); };
+        QCOMPARE(at(0, "name").toString(), QStringLiteral("path"));
+        QCOMPARE(at(0, "type").toString(), QStringLiteral("QString"));
+        QCOMPARE(at(0, "cborType").toString(), QStringLiteral("tstr .size (1..128)"));
+        QVERIFY(!at(0, "optional").toBool());
+        QCOMPARE(at(1, "name").toString(), QStringLiteral("from"));
+        QCOMPARE(at(1, "type").toString(), QStringLiteral("quint64"));
+        QVERIFY(at(1, "optional").toBool());
+        QCOMPARE(at(2, "type").toString(), QStringLiteral("QByteArray"));
+        QCOMPARE(at(3, "name").toString(), QStringLiteral("opts"));
+        QCOMPARE(at(3, "type").toString(), QStringLiteral("QVariantMap"));
+        QCOMPARE(at(4, "type").toString(), QStringLiteral("QVariantList"));
+        QVERIFY(describeRequestParameters(QStringLiteral("(none)")).isEmpty());
+        QVERIFY(describeRequestParameters(QString()).isEmpty());
+    }
+
+    void bytes_read_as_hex_after_0x_else_utf8()
+    {
+        const InspectorArgs hex = inspectorArgs(params({{"k", "QByteArray"}}), {"0x00ff"});
+        QVERIFY2(hex.error.isEmpty(), qPrintable(hex.error));
+        QCOMPARE(hex.values.value(0).toByteArray(), QByteArray::fromHex("00ff"));
+        const InspectorArgs text = inspectorArgs(params({{"k", "QByteArray"}}), {"abc"});
+        QCOMPARE(text.values.value(0).toByteArray(), QByteArray("abc"));
+        QVERIFY(!inspectorArgs(params({{"k", "QByteArray"}}), {"0x0"}).error.isEmpty());
+    }
 };
 
 QTEST_GUILESS_MAIN(InspectorArgsTest)
