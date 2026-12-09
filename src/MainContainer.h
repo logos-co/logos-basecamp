@@ -58,6 +58,7 @@ private slots:
     // content still receive clicks, intercepting when one is.
     void onOverlayActiveChanged(bool active);
     void onSidebarTooltipRequested(const QString& text, qreal y);
+    void syncOverlay();
     void onOnboardingFinished();
     void onOnlineChanged();
     void closeOfflineToast();

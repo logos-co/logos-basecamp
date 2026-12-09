@@ -29,6 +29,8 @@ IntentDialog {
     property var detailsLookup:     function (name) { return ({}) }
     // Catalog packages that could service this intent and are not installed.
     property var installableLookup: function (intent) { return [] }
+    // Whether this requester's choice may be remembered (never a link's).
+    property var rememberLookup:    function (requester) { return false }
 
     // ── The request on screen. Read-only: openWith() is the only way in, so
     //    the four fields cannot drift out of step with each other. ───────────
@@ -51,7 +53,9 @@ IntentDialog {
 
     // `dispatchId` is the BROKER's id for this request, never the requester's
     // own — that one never leaves its side.
-    signal providerChosen(string dispatchId, string providerName)
+    // `remember`: "once", "app" (this intent from this app) or "any" (from
+    // any app).
+    signal providerChosen(string dispatchId, string providerName, string remember)
     signal choiceCancelled(string dispatchId)
 
     // After the exit transition, however it closed: the slot is free.
@@ -81,7 +85,12 @@ IntentDialog {
         d.providers     = r.providers     || []
         d.installable   = root.installableLookup(d.intentName) || []
         d.expanded      = ""
+        // One app: preselected, so the button reads as consent. Several: none,
+        // so nothing nudges the person toward one of them (not even last used).
+        d.selected      = d.providers.length === 1 ? (d.providers[0].moduleName || "") : ""
         d.answered      = false
+        d.remember      = "once"
+        d.canRemember   = root.rememberLookup(d.requesterName) === true
         open()
     }
 
@@ -108,6 +117,7 @@ IntentDialog {
         const closedId = d.dispatchId
         d.dispatchId  = ""
         d.installable = []
+        d.selected    = ""
         root.choiceClosed(closedId)
     }
 
@@ -139,6 +149,34 @@ IntentDialog {
         // does not send a second, contradictory `cancelled`.
         property bool answered: false
 
+        // moduleName of the provider picked in the list, or "". Picking only
+        // selects; the Open button is the answer (#612).
+        property string selected: ""
+
+        readonly property string selectedName: {
+            for (var i = 0; i < d.providers.length; ++i)
+                if (d.providers[i].moduleName === d.selected)
+                    return d.nameFor(d.providers[i])
+            return ""
+        }
+
+        // The provider list is built when the registry indexes the apps, which
+        // can be before their names load; the shell's lookup is live, so ask it
+        // whenever the entry still carries the module name (#612).
+        function nameFor(entry) {
+            const n = entry.displayName || ""
+            if (n !== "" && n !== entry.moduleName)
+                return n
+            return root.displayNameLookup(entry.moduleName) || entry.moduleName
+        }
+
+        // One size for every provider icon. The tile adds its own touch margin
+        // around this, so the row never squeezes it.
+        readonly property int iconSize: 32
+
+        property string remember: "once"
+        property bool canRemember: false
+
         // Human phrasing for the shell's own capabilities. Anything else falls
         // back to the raw name rather than inventing wording for a capability
         // the shell does not define.
@@ -156,7 +194,7 @@ IntentDialog {
 
         function answer(providerName) {
             d.answered = true
-            root.providerChosen(d.dispatchId, providerName)
+            root.providerChosen(d.dispatchId, providerName, d.canRemember ? d.remember : "once")
             root.close()
         }
 
@@ -194,20 +232,17 @@ IntentDialog {
             text: qsTr("Cancel")
             onClicked: d.cancel()
         },
-        // ONLY with exactly one provider. Clicking a row is the answer here —
-        // there is no selected-but-not-yet-confirmed state for a button to act
-        // on — so with several listed this could not say which one it meant.
-        // (IntentInstallDialog does have that state, which is why Install is
-        // always present there.)
-        //
-        // Without it the refusal is a button and the approval is a list row
-        // that does not look like one, on a prompt whose whole job is consent.
+        // The answer. A row only selects (#612), so the person picks the app,
+        // then how long the choice lasts, then confirms, and the button names
+        // the app it will open. Disabled until something is selected; with one
+        // provider that one is preselected.
         LogosButton {
             objectName: "intentChooserConfirm"
-            text: qsTr("Open")
+            text: d.selectedName !== "" ? qsTr("Open in %1").arg(d.selectedName) : qsTr("Open")
             variant: LogosButton.Variant.Primary
-            visible: d.providers.length === 1
-            onClicked: d.answer(d.providers[0].moduleName)
+            visible: d.providers.length > 0
+            enabled: d.selected !== ""
+            onClicked: d.answer(d.selected)
         }
     ]
 
@@ -236,6 +271,16 @@ IntentDialog {
                      && root.displayNameLookup(d.requesterName) !== d.requesterName
         }
 
+        LogosText {
+            objectName: "intentChooserOnlyProvider"
+            Layout.fillWidth: true
+            visible: d.providers.length === 1
+            text: qsTr("Only %1 can answer this.").arg(d.selectedName)
+            font.pixelSize: Theme.typography.secondaryText
+            color: Theme.palette.textSecondary
+            wrapMode: Text.Wrap
+        }
+
         // Who signed the package asking, as Details says for each app below.
         InstallTrustLine {
             objectName: "intentRequesterTrust"
@@ -250,197 +295,257 @@ IntentDialog {
             model: d.providers
             interactive: contentHeight > height
 
-            delegate: LogosItemDelegate {
-                id: row
+            spacing: Theme.spacing.small
 
-                readonly property bool expanded: d.expanded === modelData.moduleName
-                readonly property var facts:
-                    row.expanded ? root.detailsLookup(modelData.moduleName) : ({})
-                // Resolved by the shell alongside the rest of the facts; the
-                // dialog does not turn a catalog URL into anything.
-                readonly property var source: ({
-                    label: row.facts.repositoryLabel || "",
-                    link:  row.facts.repositoryLink || ""
-                })
-
+            // One card per provider: the row and its Details share the
+            // frame, and the selected tint covers both (#612).
+            delegate: Item {
+                id: card
                 width: ListView.view.width
-                objectName: "intentProvider_" + modelData.moduleName
-                readonly property int headerHeight:
-                    d.rowHeight - row.topPadding - row.bottomPadding
+                implicitHeight: row.implicitHeight
 
-                implicitHeight: row.expanded ? d.rowHeight + facts_.implicitHeight
-                                             : d.rowHeight
-                radius: Theme.spacing.radiusSmall
-                onClicked: d.answer(modelData.moduleName)
+                LogosFrame {
+                    anchors.fill: parent
+                    padding: 0
+                }
 
-                contentItem: ColumnLayout {
-                    spacing: Theme.spacing.tiny
+                LogosItemDelegate {
+                    id: row
+                    anchors.fill: parent
 
-                    RowLayout {
-                        id: headerRow
+                    readonly property bool expanded: d.expanded === modelData.moduleName
+                    readonly property var facts:
+                        row.expanded ? root.detailsLookup(modelData.moduleName) : ({})
+                    // Resolved by the shell alongside the rest of the facts; the
+                    // dialog does not turn a catalog URL into anything.
+                    readonly property var source: ({
+                        label: row.facts.repositoryLabel || "",
+                        link:  row.facts.repositoryLink || ""
+                    })
 
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: row.headerHeight
-                        spacing: Theme.spacing.small
+                    objectName: "intentProvider_" + modelData.moduleName
+                    readonly property int headerHeight:
+                        d.rowHeight - row.topPadding - row.bottomPadding
 
-                        LogosTile {
-                            objectName: "intentProviderIcon_" + modelData.moduleName
+                    implicitHeight: row.expanded ? d.rowHeight + facts_.implicitHeight
+                                                 : d.rowHeight
+                    radius: Theme.spacing.radiusSmall
+                    highlighted: d.selected === modelData.moduleName
+                    onClicked: d.selected = modelData.moduleName
 
-                            readonly property int side:
-                                Math.max(20, Math.min(32, headerRow.height
-                                                          - 2 * Theme.spacing.tiny))
-                            Layout.preferredWidth: side
-                            Layout.preferredHeight: side
-                            Layout.alignment: Qt.AlignVCenter
-                            label: modelData.displayName || modelData.moduleName
-                            source: modelData.iconSource || ""
-                            tileSize: side
-                            interactive: false
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.alignment: Qt.AlignVCenter
-                            spacing: 0
-
-                            LogosText {
-                                Layout.fillWidth: true
-                                text: modelData.displayName || modelData.moduleName
-                                font.pixelSize: Theme.typography.primaryText
-                                color: Theme.palette.text
-                                elide: Text.ElideRight
-                            }
-
-                            LogosText {
-                                Layout.fillWidth: true
-                                text: modelData.moduleName
-                                font.pixelSize: Theme.typography.secondaryText
-                                color: Theme.palette.textSubtle
-                                elide: Text.ElideRight
-                                visible: (modelData.displayName || "") !== modelData.moduleName
-                            }
-                        }
-
-                        LogosLink {
-                            objectName: "intentProviderDetails_" + modelData.moduleName
-                            text: row.expanded ? qsTr("Hide") : qsTr("Details")
-                            underline: false
-                            Layout.alignment: Qt.AlignVCenter
-                            onActivated: root.toggleDetails(modelData.moduleName)
-                        }
-                    }
-
-                    // What the user needs to judge "should this app get this
-                    // capability", and nothing else. Every field is resolved
-                    // shell-side; the provider contributes none of it.
-                    ColumnLayout {
-                        id: facts_
-
-                        objectName: "intentProviderFacts_" + modelData.moduleName
-                        Layout.fillWidth: true
-                        Layout.leftMargin: Theme.spacing.medium
-                        Layout.bottomMargin: Theme.spacing.small
-                        visible: row.expanded
+                    contentItem: ColumnLayout {
                         spacing: Theme.spacing.tiny
 
-                        // Absorbs clicks, so reading the panel cannot choose the
-                        // provider by accident. The row around it stays live.
-                        MouseArea {
-                            anchors.fill: parent
-                            acceptedButtons: Qt.AllButtons
-                            onClicked: function (mouse) { mouse.accepted = true }
-                        }
+                        RowLayout {
+                            id: headerRow
 
-                        Rectangle {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.size.borderWidth
-                            Layout.bottomMargin: Theme.spacing.tiny
-                            color: Theme.palette.border
-                        }
+                            Layout.preferredHeight: row.headerHeight
+                            spacing: Theme.spacing.small
 
-                        InstallTrustLine {
-                            objectName: "intentProviderTrust_" + modelData.moduleName
-                            Layout.fillWidth: true
-                            verdict: row.facts.trust
-                        }
+                            LogosTile {
+                                objectName: "intentProviderIcon_" + modelData.moduleName
+                                Layout.preferredWidth: implicitWidth
+                                Layout.preferredHeight: implicitHeight
+                                Layout.alignment: Qt.AlignVCenter
+                                label: d.nameFor(modelData)
+                                source: modelData.iconSource || ""
+                                tileSize: d.iconSize
+                                interactive: false
+                            }
 
-                        Repeater {
-                            model: [
-                                { label: qsTr("Package"), value: modelData.moduleName },
-                                { label: qsTr("Version"), value: row.facts.version || "" },
-                                { label: qsTr("Install"), value: row.facts.installType || "" }
-                            ]
-
-                            delegate: RowLayout {
+                            ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: Theme.spacing.small
-                                visible: modelData.value !== ""
+                                Layout.alignment: Qt.AlignVCenter
+                                spacing: 0
 
                                 LogosText {
-                                    Layout.preferredWidth: 64
-                                    text: modelData.label
-                                    font.pixelSize: Theme.typography.secondaryText
-                                    color: Theme.palette.textSubtle
+                                    objectName: "intentProviderName_" + modelData.moduleName
+                                    Layout.fillWidth: true
+                                    text: d.nameFor(modelData)
+                                    font.pixelSize: Theme.typography.primaryText
+                                    color: Theme.palette.text
+                                    elide: Text.ElideRight
                                 }
 
                                 LogosText {
                                     Layout.fillWidth: true
-                                    text: modelData.value
+                                    text: modelData.moduleName
                                     font.pixelSize: Theme.typography.secondaryText
-                                    color: Theme.palette.textSecondary
+                                    color: Theme.palette.textSubtle
                                     elide: Text.ElideRight
+                                    visible: d.nameFor(modelData) !== modelData.moduleName
                                 }
                             }
+
+                            LogosLink {
+                                objectName: "intentProviderDetails_" + modelData.moduleName
+                                text: row.expanded ? qsTr("Hide") : qsTr("Details")
+                                underline: false
+                                Layout.alignment: Qt.AlignVCenter
+                                onActivated: root.toggleDetails(modelData.moduleName)
+                            }
                         }
 
-                        // Pulled out of the fact rows above because it is the
-                        // one value a user acts on elsewhere: they open it. A
-                        // catalog URL was here before, which for anything on
-                        // GitHub meant raw.githubusercontent.com/<path> — not
-                        // a page, not readable, and elided to a stub besides.
-                        RowLayout {
-                            objectName: "intentProviderSource_" + modelData.moduleName
+                        // What the user needs to judge "should this app get this
+                        // capability", and nothing else. Every field is resolved
+                        // shell-side; the provider contributes none of it.
+                        ColumnLayout {
+                            id: facts_
+
+                            objectName: "intentProviderFacts_" + modelData.moduleName
                             Layout.fillWidth: true
-                            spacing: Theme.spacing.small
-                            visible: row.source.link !== ""
+                            Layout.leftMargin: Theme.spacing.medium
+                            Layout.bottomMargin: Theme.spacing.small
+                            visible: row.expanded
+                            spacing: Theme.spacing.tiny
+
+                            // Absorbs clicks, so reading the panel cannot choose the
+                            // provider by accident. The row around it stays live.
+                            MouseArea {
+                                anchors.fill: parent
+                                acceptedButtons: Qt.AllButtons
+                                onClicked: function (mouse) { mouse.accepted = true }
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.size.borderWidth
+                                Layout.bottomMargin: Theme.spacing.tiny
+                                color: Theme.palette.border
+                            }
+
+                            InstallTrustLine {
+                                objectName: "intentProviderTrust_" + modelData.moduleName
+                                Layout.fillWidth: true
+                                verdict: row.facts.trust
+                            }
+
+                            Repeater {
+                                model: [
+                                    { label: qsTr("Package"), value: modelData.moduleName },
+                                    { label: qsTr("Version"), value: row.facts.version || "" },
+                                    { label: qsTr("Install"), value: row.facts.installType || "" }
+                                ]
+
+                                delegate: RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: Theme.spacing.small
+                                    visible: modelData.value !== ""
+
+                                    LogosText {
+                                        Layout.preferredWidth: 64
+                                        text: modelData.label
+                                        font.pixelSize: Theme.typography.secondaryText
+                                        color: Theme.palette.textSubtle
+                                    }
+
+                                    LogosText {
+                                        Layout.fillWidth: true
+                                        text: modelData.value
+                                        font.pixelSize: Theme.typography.secondaryText
+                                        color: Theme.palette.textSecondary
+                                        elide: Text.ElideRight
+                                    }
+                                }
+                            }
+
+                            // Pulled out of the fact rows above because it is the
+                            // one value a user acts on elsewhere: they open it. A
+                            // catalog URL was here before, which for anything on
+                            // GitHub meant raw.githubusercontent.com/<path> — not
+                            // a page, not readable, and elided to a stub besides.
+                            RowLayout {
+                                objectName: "intentProviderSource_" + modelData.moduleName
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing.small
+                                visible: row.source.link !== ""
+
+                                LogosText {
+                                    Layout.preferredWidth: 64
+                                    Layout.alignment: Qt.AlignTop
+                                    text: qsTr("From")
+                                    font.pixelSize: Theme.typography.secondaryText
+                                    color: Theme.palette.textSubtle
+                                }
+
+                                LogosSelectableText {
+                                    objectName: "intentProviderSourceLink_" + modelData.moduleName
+                                    Layout.fillWidth: true
+                                    text: row.source.link
+                                    font.pixelSize: Theme.typography.secondaryText
+                                    color: Theme.palette.textSecondary
+                                    wrapMode: TextEdit.WrapAnywhere
+                                    persistentSelection: true
+                                }
+
+                                LogosCopyButton {
+                                    objectName: "intentProviderSourceCopy_" + modelData.moduleName
+                                    Layout.alignment: Qt.AlignTop
+                                    value: row.source.link
+                                    size: 20
+                                    iconSize: 14
+                                }
+                            }
 
                             LogosText {
-                                Layout.preferredWidth: 64
-                                Layout.alignment: Qt.AlignTop
-                                text: qsTr("From")
+                                Layout.fillWidth: true
+                                text: row.facts.description || ""
                                 font.pixelSize: Theme.typography.secondaryText
                                 color: Theme.palette.textSubtle
-                            }
-
-                            LogosSelectableText {
-                                objectName: "intentProviderSourceLink_" + modelData.moduleName
-                                Layout.fillWidth: true
-                                text: row.source.link
-                                font.pixelSize: Theme.typography.secondaryText
-                                color: Theme.palette.textSecondary
-                                wrapMode: TextEdit.WrapAnywhere
-                                persistentSelection: true
-                            }
-
-                            LogosCopyButton {
-                                objectName: "intentProviderSourceCopy_" + modelData.moduleName
-                                Layout.alignment: Qt.AlignTop
-                                value: row.source.link
-                                size: 20
-                                iconSize: 14
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 3
+                                elide: Text.ElideRight
+                                visible: text !== ""
                             }
                         }
+                    }
+                }
+            }
+        }
 
-                        LogosText {
-                            Layout.fillWidth: true
-                            text: row.facts.description || ""
-                            font.pixelSize: Theme.typography.secondaryText
-                            color: Theme.palette.textSubtle
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 3
-                            elide: Text.ElideRight
-                            visible: text !== ""
-                        }
+        // ── Remember (#612) ────────────────────────────────────────────────
+        //
+        // Between the list and the Open button: pick the app, then how long
+        // the choice lasts, then confirm. Every intent gets all three, since
+        // whether one moves value can't be told from its name; the person
+        // decides. Never offered for a link (rememberLookup).
+        ColumnLayout {
+            objectName: "intentChooserRemember"
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.spacing.small
+            visible: d.canRemember
+            spacing: 0
+
+            Repeater {
+                model: [
+                    { key: "once", text: qsTr("Use only this time") },
+                    { key: "app",  text: qsTr("Always for this intent when requested by this app") },
+                    { key: "any",  text: qsTr("Always for this intent when requested by any app") }
+                ]
+
+                // The label is its own text so it wraps on a phone rather than
+                // lose the end of the sentence; tapping it picks the option too.
+                delegate: RowLayout {
+                    id: option
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 0
+
+                    LogosRadioButton {
+                        objectName: "intentChooserRemember_" + option.modelData.key
+                        Accessible.name: option.modelData.text
+                        checked: d.remember === option.modelData.key
+                        onClicked: d.remember = option.modelData.key
+                    }
+                    LogosText {
+                        Layout.fillWidth: true
+                        text: option.modelData.text
+                        font.pixelSize: Theme.typography.primaryText
+                        color: Theme.palette.text
+                        wrapMode: Text.Wrap
+
+                        TapHandler { onTapped: d.remember = option.modelData.key }
                     }
                 }
             }
@@ -492,14 +597,11 @@ IntentDialog {
                     LogosTile {
                         objectName: "intentInstallableIcon_" + modelData.moduleName
 
-                        readonly property int side:
-                            Math.max(20, Math.min(32, installableRow.height
-                                                      - 2 * Theme.spacing.tiny))
-                        Layout.preferredWidth: side
-                        Layout.preferredHeight: side
+                        Layout.preferredWidth: implicitWidth
+                        Layout.preferredHeight: implicitHeight
                         Layout.alignment: Qt.AlignVCenter
                         label: modelData.displayName || modelData.moduleName
-                        tileSize: side
+                        tileSize: d.iconSize
                         interactive: false
                     }
 

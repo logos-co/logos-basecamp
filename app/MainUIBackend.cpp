@@ -12,6 +12,7 @@
 #include "ShellIntents.h"
 #include "DefaultApps.h"
 #include "IntentChooserQueue.h"
+#include "IntentChoices.h"
 #include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
 #include "UIPluginPresenter.h"
@@ -114,6 +115,8 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     m_intentBroker   = new IntentBroker(m_intentRegistry, /*presenter=*/nullptr, this);
     m_intentAdapter  = new IntentBridgeAdapter(m_intentBroker, this);
     m_chooserQueue   = new IntentChooserQueue(this);
+    m_intentChoices  = std::make_unique<IntentChoices>(
+        LogosBasecampPaths::baseDirectory() + QStringLiteral("/intent-choices.json"));
     m_confirmations  = new ConfirmationQueue(this);
     connect(m_chooserQueue, &IntentChooserQueue::show, this,
             [this](const QString& id, const QString& intent, const QString& requester,
@@ -505,11 +508,11 @@ void MainUIBackend::wireIntents()
             const int receivers = this->receivers(
                 SIGNAL(intentChooserRequested(QString, QString, QString, QVariantList)));
             if (receivers > 0)
-                m_chooserQueue->request({dispatchId, intent, requesterName, providers});
+                requestIntentChooser(dispatchId, intent, requesterName, providers);
             return receivers;
         },
         [this](const QString& dispatchId) {
-            m_chooserQueue->withdraw(dispatchId);
+            withdrawIntentChooser(dispatchId);
         });
     m_intentBroker->setChooser(m_intentChooser.get());
 
@@ -737,10 +740,10 @@ void MainUIBackend::wireIntentsModule()
     connect(m_intentsHost, &IntentsModuleHost::chooserRequested, this,
             [this](const QString& id, const QString& intent, const QString& requester,
                    const QVariantList& providers) {
-                m_chooserQueue->request({id, intent, requester, providers});
+                requestIntentChooser(id, intent, requester, providers);
             });
     connect(m_intentsHost, &IntentsModuleHost::chooserDismissed,
-            m_chooserQueue, &IntentChooserQueue::withdraw);
+            this, &MainUIBackend::withdrawIntentChooser);
     connect(m_intentsHost, &IntentsModuleHost::shellDeliveryEnded, this,
             [this](const QString& id) {
                 if (m_packageCoordinator) m_packageCoordinator->shellIntentEnded(id);
@@ -843,6 +846,7 @@ void MainUIBackend::rebuildIntentRegistry()
         [this](const QString& name) {
             return m_uiPluginManager->pluginIconUrl(name);
         });
+    pruneIntentChoices();
 
     // Surface what was skipped or refused. Without this a malformed `uses`
     // block is invisible: the app's request comes back `not_declared` and the
@@ -933,7 +937,20 @@ bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const Q
 }
 
 void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
-                                         const QString& providerName)
+                                         const QString& providerName,
+                                         const QString& remember)
+{
+    const ChooserAsk ask = m_chooserAsks.take(dispatchId);
+    if (!ask.intent.isEmpty() && canRememberIntentChoice(ask.requester)
+        && (remember == QLatin1String("app") || remember == QLatin1String("any")))
+        m_intentChoices->remember(ask.intent,
+                                  remember == QLatin1String("any") ? IntentChoices::kAnyApp
+                                                                   : ask.requester,
+                                  providerName);
+    routeIntentChoice(dispatchId, providerName);
+}
+
+void MainUIBackend::routeIntentChoice(const QString& dispatchId, const QString& providerName)
 {
     if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
         m_intentsHost->choose(dispatchId, providerName);
@@ -943,6 +960,7 @@ void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
 
 void MainUIBackend::cancelIntentChooser(const QString& dispatchId)
 {
+    m_chooserAsks.remove(dispatchId);
     if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
         m_intentsHost->cancelChoice(dispatchId);
     else if (m_intentBroker)
@@ -1119,6 +1137,58 @@ void MainUIBackend::askInstallerApp(const QString& intent, const QVariantMap& pa
 void MainUIBackend::intentChooserClosed(const QString& dispatchId)
 {
     m_chooserQueue->closed(dispatchId);
+}
+
+// ── Remembered choices (#612) ───────────────────────────────────────────────
+
+void MainUIBackend::requestIntentChooser(const QString& id, const QString& intent,
+                                         const QString& requester, const QVariantList& providers)
+{
+    QStringList offered;
+    for (const QVariant& provider : providers)
+        offered.append(provider.toMap().value(QStringLiteral("moduleName")).toString());
+    const QString remembered = canRememberIntentChoice(requester)
+        ? m_intentChoices->providerFor(intent, requester, offered) : QString();
+    if (remembered.isEmpty()) {
+        m_chooserAsks.insert(id, {intent, requester});
+        m_chooserQueue->request({id, intent, requester, providers});
+        return;
+    }
+    // Answered as the person said to, and said so every time: switching apps
+    // without a click is dramatic even when approved before.
+    emit intentSwitched(displayNameFor(remembered), intent, displayNameFor(requester));
+    // Not from inside the broker's present() call.
+    QMetaObject::invokeMethod(this, [this, id, remembered]() { routeIntentChoice(id, remembered); },
+                              Qt::QueuedConnection);
+}
+
+void MainUIBackend::withdrawIntentChooser(const QString& id)
+{
+    m_chooserAsks.remove(id);
+    m_chooserQueue->withdraw(id);
+}
+
+bool MainUIBackend::canRememberIntentChoice(const QString& requesterName) const
+{
+    return !requesterName.isEmpty()
+        && !(m_intentRegistry && m_intentRegistry->isLinkRequester(requesterName));
+}
+
+// A provider that went, or stopped declaring the intent, takes its rules with
+// it. Judged only where the shell can: an app's own declaration, or a module
+// no longer installed. A backend's declarations are intents_module's, and the
+// live check (the chooser's offer) covers those.
+void MainUIBackend::pruneIntentChoices()
+{
+    if (!m_intentRegistry || !m_uiPluginManager) return;
+    const QMap<QString, QVariantMap> apps = m_uiPluginManager->uiPluginMetadataSnapshot();
+    if (apps.isEmpty()) return;   // the bootstrap rebuild, before the scan
+    const QStringList modules = m_coreModuleManager ? m_coreModuleManager->knownModules() : QStringList();
+    m_intentChoices->prune([&](const QString& provider, const QString& intent) {
+        if (m_intentRegistry->declaresProvide(provider, intent)) return true;
+        if (apps.contains(provider)) return !m_uiPluginManager->backendOfApp(provider).isEmpty();
+        return modules.contains(provider);
+    });
 }
 
 void MainUIBackend::noticeBuiltInCopy(const QString& name, const QString& from, const QString& to,

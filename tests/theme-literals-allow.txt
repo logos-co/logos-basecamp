@@ -15,6 +15,7 @@ Shell/ConfirmationDialog.qml: spacing: 6 # the dependency-change list; no 6 px s
 Shell/ConfirmationDialog.qml: Layout.preferredHeight: 20 # an action chip, smaller than any control token
 Shell/IntentChooserDialog.qml: size: 20 # a copy button smaller than any control token
 Shell/IntentChooserDialog.qml: iconSize: 14 # no 14 px icon token
+Shell/IntentChooserDialog.qml: readonly property int iconSize: 32 # a provider's icon tile, not a control
 Shell/IntentInstallDialog.qml: size: 20 # a copy button smaller than any control token
 Shell/IntentInstallDialog.qml: iconSize: 14 # no 14 px icon token
 Shell/OnboardingDownloadsStep.qml: font.pixelSize: 18 # the onboarding step title, as in Alisher's OnboardingProto.qml; no 18 px text token

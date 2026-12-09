@@ -40,6 +40,15 @@ Item {
                                   || loadFailedDialog.visible
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
+    // The toast on screen, padded for its shadow, or an empty rect: the shell
+    // shows only this part of the overlay over the apps while no dialog is up.
+    readonly property rect toastRect: {
+        const toast = intentSwitchedToast.visible ? intentSwitchedToast
+                    : linkFailedToast.visible ? linkFailedToast : null
+        if (!toast) return Qt.rect(0, 0, 0, 0)
+        const pad = Theme.spacing.medium
+        return Qt.rect(toast.x - pad, toast.y - pad, toast.width + 2 * pad, toast.height + 2 * pad)
+    }
     property string sidebarTooltipText: ""
     property real   sidebarTooltipY:    0
 
@@ -55,6 +64,12 @@ Item {
         property var displayNameLookup: function(name) { return backend.displayNameFor(name); }
         readonly property string appsApp: backend.sectionApps
                                           ? backend.sectionApps[ShellSection.AppManager] || "" : ""
+
+        // One pass, unlike chained arg(): a name that reads "%2" stays as it is.
+        function fill(template, values) {
+            return template.replace(/%([1-9])/g,
+                                    (match, n) => n <= values.length ? values[n - 1] : match)
+        }
     }
 
     // Each dialog instance carries a mode-derived objectName (matching the
@@ -148,8 +163,9 @@ Item {
         displayNameLookup: _dialogDeps.displayNameLookup
         detailsLookup: function(name) { return backend.providerDetailsFor(name); }
         installableLookup: function(intent) { return backend.installableProvidersFor(intent); }
-        onProviderChosen: function(dispatchId, providerName) {
-            backend.resolveIntentChooser(dispatchId, providerName);
+        rememberLookup: function(requester) { return backend.canRememberIntentChoice(requester); }
+        onProviderChosen: function(dispatchId, providerName, remember) {
+            backend.resolveIntentChooser(dispatchId, providerName, remember);
         }
         onChoiceCancelled: function(dispatchId) {
             backend.cancelIntentChooser(dispatchId);
@@ -186,12 +202,32 @@ Item {
         id: linkFailedToast
         objectName: "linkFailedToast"
         parent: root
-        anchors.horizontalCenter: root.horizontalCenter
+        // Bottom right, clear of the content's own controls; full width less
+        // the margins on a phone (#612).
+        anchors.right: root.right
+        anchors.rightMargin: Theme.spacing.large
         anchors.bottom: root.bottom
         anchors.bottomMargin: Theme.spacing.large
-        width: Math.min(root.width - Theme.spacing.large * 2, 480)
+        width: Math.min(root.width - Theme.spacing.large * 2, 400)
         severity: LogosNotice.Error
         title: qsTr("Link could not be opened")
+    }
+
+    // A remembered choice answered a request without the chooser (#612).
+    // Shown every time: an app switch without a click needs saying.
+    LogosToast {
+        id: intentSwitchedToast
+        objectName: "intentSwitchedToast"
+        parent: root
+        // Bottom right, clear of the content's own controls; full width less
+        // the margins on a phone (#612).
+        anchors.right: root.right
+        anchors.rightMargin: Theme.spacing.large
+        anchors.bottom: root.bottom
+        anchors.bottomMargin: Theme.spacing.large
+        width: Math.min(root.width - Theme.spacing.large * 2, 400)
+        severity: LogosNotice.Info
+        duration: 6000
     }
 
     LogosToolTip {
@@ -209,6 +245,12 @@ Item {
     Connections {
         target: backend
         ignoreUnknownSignals: true
+
+        function onIntentSwitched(providerLabel, intent, requesterLabel) {
+            intentSwitchedToast.show(qsTr("Switching to %1").arg(providerLabel),
+                                     _dialogDeps.fill(qsTr("To answer %1 for %2."),
+                                                      [intent, requesterLabel]));
+        }
 
         function onLinkFailed(reason) {
             linkFailedToast.show(undefined, reason);
