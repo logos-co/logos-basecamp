@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 
 #include "restricted/AllowedQtModules.h"
@@ -69,20 +70,48 @@ bool RestrictedUrlInterceptor::isUnder(const QString& canonicalPath,
     return false;
 }
 
-bool RestrictedUrlInterceptor::qmldirDeclaresNativePlugin(const QString& qmldirPath) const
+// `reachedPath` is the qmldir as Qt reached it, links unresolved;
+// `canonicalPath` is the file it reads.
+bool RestrictedUrlInterceptor::qmldirPluginsAreTrusted(const QString& reachedPath,
+                                                       const QString& canonicalPath) const
 {
-    QFile file(qmldirPath);
+    QFile file(canonicalPath);
     if (!file.open(QIODevice::ReadOnly)) {
         // Fail closed: if we cannot read the qmldir to vet it, treat it as if it
         // declared a plugin so a sandboxed module cannot smuggle one past us.
-        return true;
+        return false;
     }
     // Read and parsed as Qt's type loader does (QQmlTypeLoader::qmldirContent),
     // so this sees every `plugin` line Qt will load. A pattern of our own
     // missed lines spaced with Unicode spaces, which Qt accepts (U+00A0, …).
     QQmlDirParser parser;
     parser.parse(QString::fromUtf8(file.readAll()));
-    return !parser.plugins().isEmpty();
+    const QList<QQmlDirParser::Plugin> plugins = parser.plugins();
+    if (plugins.isEmpty())
+        return true;
+    if (isUnder(canonicalPath, m_untrustedRoots))
+        return false;
+    // A trusted qmldir's plugin must load from a trusted dir too. Qt looks for
+    // it beside the qmldir as reached, links unresolved, and at its path,
+    // absolute or joined onto that (QQmlPluginImporter; QmlSandbox::configure
+    // keeps the engine's plugin path list at "."). So a link from an app's dir
+    // to a trusted qmldir would load the app's library under the trusted name.
+    const QString reachedDir = QFileInfo(reachedPath).absolutePath();
+    QStringList dirs{reachedDir};
+    for (const QQmlDirParser::Plugin& plugin : plugins) {
+        if (!plugin.path.isEmpty())
+            dirs << (QDir::isAbsolutePath(plugin.path)
+                         ? plugin.path
+                         : QDir::cleanPath(reachedDir + QLatin1Char('/') + plugin.path));
+    }
+    for (const QString& dir : std::as_const(dirs)) {
+        const QString real = QDir(dir).canonicalPath();
+        // A dir that doesn't exist holds nothing to load.
+        if (!real.isEmpty()
+            && (isUnder(real, m_untrustedRoots) || !isUnder(real, m_allowedRoots)))
+            return false;
+    }
+    return true;
 }
 
 // Detects "the plugin tree is trying to answer for a Logos.<Reserved> import."
@@ -208,9 +237,9 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
         // qmldir is the only place we can stop it. Rejecting the qmldir here
         // makes the module "not installed" instead of granting it native code
         // execution. Trusted roots (the app's vetted lib dir, Qt's own module
-        // dirs that legitimately ship plugins like QtQuick) are exempt.
-        if (type == QmldirFile && isUnder(local, m_untrustedRoots)
-            && qmldirDeclaresNativePlugin(local)) {
+        // dirs that legitimately ship plugins like QtQuick) are exempt, as long
+        // as Qt would load their plugins from a trusted dir.
+        if (type == QmldirFile && !qmldirPluginsAreTrusted(raw, local)) {
             qCWarning(lcBasecampSandbox).noquote()
                 << QStringLiteral("Blocked qmldir \"%1\"%2: a sandboxed ui_qml module may not declare a "
                                   "native plugin (QML-only modules cannot load C++ plugins into the host).")

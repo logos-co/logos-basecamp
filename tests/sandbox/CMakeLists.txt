@@ -60,6 +60,8 @@ foreach(slot
     sandboxBlocksNativePlugin_absolutePath
     sandboxAllowsPureQmlModule
     sandboxBlocksNativePlugin_unicodeSpaces
+    sandboxBlocksNativePlugin_linkedQmldir
+    sandboxSearchesPluginsOnlyBesideQmldir
     sandboxAllowsQmldirWithoutPlugin
     sandboxDeniesNetworkAccess
     sandboxDeniesFileSchemeNetworkRequest

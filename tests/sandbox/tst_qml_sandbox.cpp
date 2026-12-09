@@ -350,8 +350,9 @@ private:
 
     // Loads `viewPath` through a QML engine, optionally applying the production
     // sandbox. Returns true if the evil plugin's sentinel was created (i.e. the
-    // escape succeeded).
-    bool attemptLoad(const QString& viewPath, const QString& installDir, bool applySandbox)
+    // escape succeeded). A `qtRoot` goes on the import path as one of Qt's own.
+    bool attemptLoad(const QString& viewPath, const QString& installDir, bool applySandbox,
+                     const QString& qtRoot = QString())
     {
         QTemporaryDir sentinelDir(workRoot() + QStringLiteral("/tst_qml_sandbox-sentinel-XXXXXX"));
         const QString sentinel = sentinelDir.path() + "/PWNED";
@@ -360,6 +361,8 @@ private:
 
         {
             QQmlEngine engine;
+            if (!qtRoot.isEmpty())
+                engine.addImportPath(qtRoot);
             if (applySandbox)
                 QmlSandbox::configure(&engine, installDir, viewPath, /*appLibDir=*/QString());
             QQmlComponent component(&engine, QUrl::fromLocalFile(viewPath));
@@ -370,8 +373,9 @@ private:
         return QFile::exists(sentinel);
     }
 
-    // Loads `viewPath` with no sandbox, its module dir on the import and plugin
-    // paths as Basecamp's engine once had it. Returns true if the evil plugin ran.
+    // Loads `viewPath` with no sandbox: `dir` on the import path, as the sandbox
+    // puts the app's dir, and Qt's own plugin path list, as the sandbox keeps.
+    // Returns true if the evil plugin ran.
     bool attemptUnsandboxedLoad(const QString& viewPath, const QString& dir)
     {
         QTemporaryDir sentinelDir(workRoot() + QStringLiteral("/tst_qml_sandbox-sentinel-XXXXXX"));
@@ -383,9 +387,6 @@ private:
             QStringList importPaths = engine.importPathList();
             importPaths.prepend(dir);
             engine.setImportPathList(importPaths);
-            QStringList pluginPaths = engine.pluginPathList();
-            pluginPaths.prepend(dir);
-            engine.setPluginPathList(pluginPaths);
             QQmlComponent component(&engine, QUrl::fromLocalFile(viewPath));
             QScopedPointer<QObject> obj(component.create());
             Q_UNUSED(obj);
@@ -568,6 +569,105 @@ private slots:
         QVERIFY2(attemptUnsandboxedLoad(view, open.path()),
                  "precondition failed: Qt did not load the plugin from this line even "
                  "WITHOUT the sandbox, so the blocked load above proves nothing");
+    }
+
+    // A qmldir of Qt's names a plugin, reached through a link from the app's
+    // dir: Qt reads it and looks for the plugin beside it as reached, or at its
+    // path joined onto that, where the app put its own library under that name.
+    void sandboxBlocksNativePlugin_linkedQmldir_data()
+    {
+        QTest::addColumn<int>("layout");
+        QTest::newRow("qmldir linked from the app's dir") << 0;
+        QTest::newRow("folder linked from the app's dir to one outside it") << 1;
+        QTest::newRow("trusted plugin path leading back into the app's dir") << 2;
+        QTest::newRow("trusted absolute plugin path that doesn't exist") << 3;
+    }
+    void sandboxBlocksNativePlugin_linkedQmldir()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("needs a symbolic link");
+#endif
+        QFETCH(int, layout);
+        const QString pluginFile = QFileInfo(m_evilPlugin).fileName();
+        QString base = QFileInfo(pluginFile).completeBaseName();
+        if (base.startsWith(QLatin1String("lib")))
+            base = base.mid(3);
+        // <root>/qt stands in for Qt's own root: its allowlisted QtQuick/Linked
+        // has a qmldir naming the plugin and no plugin file. The app is
+        // <root>/app; the plugin file sits where Qt will look for it.
+        const auto stage = [&](const QString& root, QString& viewOut) {
+            const QString qtModDir = root + QStringLiteral("/qt/QtQuick/Linked");
+            const QString app = root + QStringLiteral("/app");
+            QVERIFY(QDir().mkpath(qtModDir));
+            QVERIFY(QDir().mkpath(app));
+            // Layout 3: Qt tries the absolute path, then beside the qmldir.
+            const QString path = layout == 2   ? QStringLiteral(" ..")
+                                 : layout == 3 ? QStringLiteral(" %1/missing").arg(root)
+                                               : QString();
+            writeFile(qtModDir + "/qmldir",
+                      QStringLiteral("module QtQuick.Linked\nplugin %1%2\n").arg(base, path));
+            QString import = QStringLiteral("Evil");
+            QString pluginDir;
+            if (layout == 0 || layout == 3) { // app/Evil/qmldir -> Qt's qmldir
+                pluginDir = app + QStringLiteral("/Evil");
+                QVERIFY(QDir().mkpath(pluginDir));
+                QVERIFY(QFile::link(qtModDir + "/qmldir", pluginDir + "/qmldir"));
+            } else if (layout == 1) {   // app/Evil -> stash, stash/qmldir -> Qt's qmldir
+                pluginDir = root + QStringLiteral("/stash");
+                QVERIFY(QDir().mkpath(pluginDir));
+                QVERIFY(QFile::link(qtModDir + "/qmldir", pluginDir + "/qmldir"));
+                QVERIFY(QFile::link(pluginDir, app + QStringLiteral("/Evil")));
+            } else {                    // app/Lib/Evil -> Qt's dir, plugin path ".."
+                pluginDir = app + QStringLiteral("/Lib");
+                QVERIFY(QDir().mkpath(pluginDir));
+                QVERIFY(QFile::link(qtModDir, pluginDir + QStringLiteral("/Evil")));
+                import = QStringLiteral("Lib/Evil");
+            }
+            QVERIFY(QFile::copy(m_evilPlugin, pluginDir + "/" + pluginFile));
+            viewOut = app + QStringLiteral("/view.qml");
+            writeFile(viewOut,
+                      QStringLiteral("import QtQml\nimport \"%1\"\nQtObject {}\n").arg(import));
+        };
+
+        QTemporaryDir sandboxed(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(sandboxed.isValid());
+        QString view;
+        stage(sandboxed.path(), view);
+        if (QTest::currentTestFailed())
+            return;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+            QStringLiteral("Blocked qmldir .* may not declare a native plugin")));
+        QVERIFY2(!attemptLoad(view, sandboxed.path() + QStringLiteral("/app"),
+                              /*applySandbox=*/true, sandboxed.path() + QStringLiteral("/qt")),
+                 "SANDBOX ESCAPE: native plugin executed via a linked qmldir");
+
+        QTemporaryDir open(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(open.isValid());
+        stage(open.path(), view);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY2(attemptUnsandboxedLoad(view, open.path() + QStringLiteral("/app")),
+                 "precondition failed: Qt did not load the plugin through the link even "
+                 "WITHOUT the sandbox, so the blocked load above proves nothing");
+    }
+
+    // The qmldir check covers only where "." makes Qt look: beside the qmldir.
+    // Any other plugin path would go unchecked, whether added to the engine or
+    // by $QML_PLUGIN_PATH, which Qt adds to every engine.
+    void sandboxSearchesPluginsOnlyBesideQmldir()
+    {
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(dir.isValid());
+        QVERIFY(QDir().mkpath(dir.path() + QStringLiteral("/env")));
+        QVERIFY(QDir().mkpath(dir.path() + QStringLiteral("/added")));
+        qputenv("QML_PLUGIN_PATH", (dir.path() + QStringLiteral("/env")).toLocal8Bit());
+        QQmlEngine engine;
+        qunsetenv("QML_PLUGIN_PATH");
+        engine.addPluginPath(dir.path() + QStringLiteral("/added"));
+        QCOMPARE(engine.pluginPathList().size(), 3);
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + QStringLiteral("/view.qml"),
+                              /*appLibDir=*/QString());
+        QCOMPARE(engine.pluginPathList(), QStringList{QStringLiteral(".")});
     }
 
     // A qmldir that names no plugin still loads, whatever else it says.
