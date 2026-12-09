@@ -1348,7 +1348,7 @@ std::shared_ptr<ViewConnection> LcnCoreRuntime::openAppView(const QString& app, 
     QString err;
     // The instance binds its socket during initialization; `ready` may come just before.
     while (!vc && t.elapsed() < 10000) {
-        vc = ViewConnection::open(app, socket, 5000, &err);
+        vc = ViewConnection::open(app, socket, pair->view, 5000, &err);
         if (!vc) QThread::msleep(50);
     }
     if (!vc) {

@@ -40,7 +40,9 @@ struct ViewSurfaceSpec {
     std::shared_ptr<logos::lcn::ViewConnection> viewConnection;
     QString viewKey;                   // the pair id: names the view host's private runtime dir
     QString schemaPath;                // Verified `<app>_backend.lcnbd` path
-    QString expectedContractRootHex;   // Optional 64-hex BLAKE3-256 contract root
+    // The contract root the view instance's one target must have (32 bytes; empty: unchecked). The
+    // shell checks it when it greets the view connection, before the view exists.
+    QByteArray expectedTargetRoot;
     // In-process views: the view connection greeted in Basecamp's process.
     std::shared_ptr<logos::qt::IAppRouteSession> routeSession;
     std::shared_ptr<logos::qt::ContractDescription> contractDesc;

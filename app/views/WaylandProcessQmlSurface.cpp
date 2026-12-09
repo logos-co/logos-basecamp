@@ -384,7 +384,8 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
             return false;
         }
         QString viewErr;
-        viewFd = m_spec.viewConnection->connectViewFd(5000, &viewErr);
+        // Greeted and checked here, so the view host never sends a hello (G974 rule 2).
+        viewFd = m_spec.viewConnection->greetedViewFd(m_spec.expectedTargetRoot, 5000, &viewErr);
         if (viewFd < 0) {
             emit surfaceFailed(m_spec.appName, viewErr);
             return false;
@@ -471,8 +472,6 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         args << QStringLiteral("--view-fd") << QString::number(viewFd);
     if (!m_spec.schemaPath.isEmpty())
         args << QStringLiteral("--schema") << m_spec.schemaPath;
-    if (!m_spec.expectedContractRootHex.isEmpty())
-        args << QStringLiteral("--contract-root") << m_spec.expectedContractRootHex;
     for (const QString& model : m_spec.prefetchModels) {
         args << QStringLiteral("--prefetch-model") << model;
     }

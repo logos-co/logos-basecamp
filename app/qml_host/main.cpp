@@ -6,8 +6,10 @@
 //     by default or GPU mode when explicitly enabled).
 //   - Instantiates `QmlSandbox` + `LogosQmlBridge` v2 over the inherited view connection
 //     (`--view-fd`) to the app's own view instance ([G967 on]): its one
-//     target is the app's backend, and it names no app, module or instance. This process is
-//     given no socket path and opens none; passive asset packages get no connection.
+//     target is the app's backend, and it names no app, module or instance. The shell greeted it
+//     and checked the instance and its target before this process existed (G974 rule 2), so this
+//     process sends no hello and never chooses a role. It is given no socket path and opens none;
+//     passive asset packages get no connection.
 //   - Asks the shell for a file pick over the control channel (`PICK`); the shell passes the
 //     picked file to the view instance and answers with its `file_id` (`PICKED`), which the view
 //     reads through its own connection. It never sees a path or a descriptor of the file.
@@ -329,7 +331,6 @@ int main(int argc, char* argv[]) {
     QCommandLineOption backendOpt(QStringLiteral("backend-module"), QStringLiteral("The backend's module name, as the view's QML names it"), QStringLiteral("module"));
     QCommandLineOption viewFdOpt(QStringLiteral("view-fd"), QStringLiteral("Inherited view connection to the app's view instance"), QStringLiteral("fd"), QStringLiteral("-1"));
     QCommandLineOption schemaOpt(QStringLiteral("schema"), QStringLiteral("Verified .lcnbd schema path"), QStringLiteral("path"));
-    QCommandLineOption rootHexOpt(QStringLiteral("contract-root"), QStringLiteral("Expected 64-hex contract root"), QStringLiteral("hex"));
     QCommandLineOption prefetchOpt(QStringLiteral("prefetch-model"), QStringLiteral("Model to prefetch"), QStringLiteral("model"));
     QCommandLineOption widthOpt(QStringLiteral("width"), QStringLiteral("Initial width"), QStringLiteral("px"), QStringLiteral("800"));
     QCommandLineOption heightOpt(QStringLiteral("height"), QStringLiteral("Initial height"), QStringLiteral("px"), QStringLiteral("600"));
@@ -337,7 +338,7 @@ int main(int argc, char* argv[]) {
 
     parser.addOptions({
         appNameOpt, installDirOpt, qmlOpt, appLibDirOpt,
-        backendOpt, viewFdOpt, schemaOpt, rootHexOpt,
+        backendOpt, viewFdOpt, schemaOpt,
         prefetchOpt, widthOpt, heightOpt, controlFdOpt,
     });
     parser.process(app);
@@ -351,7 +352,6 @@ int main(int argc, char* argv[]) {
     const QString backendModule = parser.value(backendOpt);
     const int viewFd = parser.value(viewFdOpt).toInt();
     const QString schemaPath = parser.value(schemaOpt);
-    const QString contractRootHex = parser.value(rootHexOpt);
     const QStringList prefetchModels = parser.values(prefetchOpt);
     const int initWidth = qMax(64, parser.value(widthOpt).toInt());
     const int initHeight = qMax(64, parser.value(heightOpt).toInt());
@@ -412,30 +412,13 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // The shell opened this connection and checked its listener; `hello view` here, and the
-        // answer names the instance's one target.
+        // The shell greeted this connection and checked the instance, its one target and the
+        // target's contract root; it is resumed here with no hello.
         std::string err;
-        routeSession = logos::qt::uiview::openViewSession(viewFd, 15000, &err, /*verifyPeer=*/true);
+        routeSession = logos::qt::uiview::resumeViewSession(viewFd, &err, /*verifyPeer=*/true);
         if (!routeSession) {
             return failAndExit(QStringLiteral("Failed to open the view connection for %1: %2")
                                    .arg(backendModule, QString::fromStdString(err)));
-        }
-        // The target must be the contract this view was built for.
-        std::optional<std::array<std::uint8_t, 32>> expectedRoot;
-        if (!contractRootHex.isEmpty()) {
-            const QByteArray rootBytes = QByteArray::fromHex(contractRootHex.toLatin1());
-            if (rootBytes.size() != 32) return failAndExit(QStringLiteral("--contract-root is not 32 bytes of hex"));
-            std::array<std::uint8_t, 32> r{};
-            std::copy_n(reinterpret_cast<const std::uint8_t*>(rootBytes.constData()), 32, r.begin());
-            expectedRoot = r;
-        } else if (contractDesc) {
-            expectedRoot = contractDesc->primary_root;
-        }
-        const auto targets = routeSession->connection()->targets();
-        if (expectedRoot && (targets.size() != 1 || targets.front().contract_root != *expectedRoot)) {
-            routeSession->close();
-            return failAndExit(QStringLiteral("The view instance's target is not the contract %1 was built for")
-                                   .arg(backendModule));
         }
 
         if (contractDesc) {

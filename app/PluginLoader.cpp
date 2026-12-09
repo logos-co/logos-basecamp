@@ -300,7 +300,6 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.hotReloadDir = request.hotReloadDir;
     spec.backendModule = request.backendModule;
     spec.schemaPath = findLcnbdSchema(request);
-    spec.expectedContractRootHex = request.expectedContractRootHex;
     spec.prefetchModels = request.prefetchModels;
     spec.readyTimeoutMs = kBackendReadyTimeoutMs;
 
@@ -369,26 +368,24 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             }
         }
 
-        if (!useProcessIsolation) {
-            auto session = view->openInProcessSession(15000, &viewErr);
-            if (!session) {
-                fail(QStringLiteral("%1's view instance did not answer: %2").arg(request.name, viewErr));
+        // The instance's one target must be the contract this app was built for; the shell checks
+        // it when it greets the view connection, for an in-process view and a view host alike.
+        if (!request.expectedContractRootHex.isEmpty()) {
+            const std::vector<std::uint8_t> expected = hexToBytes(request.expectedContractRootHex);
+            if (expected.size() != 32) {
+                fail(QStringLiteral("%1's contract root is not 32 bytes of hex").arg(request.name));
                 return;
             }
-            // The instance's one target must be the contract this app was built for.
-            std::vector<std::uint8_t> expected;
-            if (!request.expectedContractRootHex.isEmpty()) {
-                expected = hexToBytes(request.expectedContractRootHex);
-            } else if (spec.contractDesc) {
-                expected.assign(spec.contractDesc->primary_root.begin(), spec.contractDesc->primary_root.end());
-            }
-            const auto targets = session->connection()->targets();
-            if (!expected.empty() &&
-                (targets.size() != 1 ||
-                 !std::equal(expected.begin(), expected.end(), targets.front().contract_root.begin(),
-                             targets.front().contract_root.end()))) {
-                session->close();
-                fail(QStringLiteral("%1's view instance reaches another contract than the app's").arg(request.name));
+            spec.expectedTargetRoot = QByteArray(reinterpret_cast<const char*>(expected.data()), 32);
+        } else if (spec.contractDesc) {
+            spec.expectedTargetRoot = QByteArray(reinterpret_cast<const char*>(spec.contractDesc->primary_root.data()),
+                                                 static_cast<qsizetype>(spec.contractDesc->primary_root.size()));
+        }
+
+        if (!useProcessIsolation) {
+            auto session = view->openInProcessSession(spec.expectedTargetRoot, 15000, &viewErr);
+            if (!session) {
+                fail(QStringLiteral("%1's view instance did not answer: %2").arg(request.name, viewErr));
                 return;
             }
             spec.routeSession = std::move(session);

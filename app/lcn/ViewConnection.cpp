@@ -5,6 +5,8 @@
 #include <QFile>
 #include <QFileInfo>
 
+#include <algorithm>
+
 #if defined(__unix__) || defined(__APPLE__)
 #include <cerrno>
 #include <cstring>
@@ -17,14 +19,18 @@ namespace logos::lcn {
 
 namespace uv = logos::qt::uiview;
 
-ViewConnection::ViewConnection(QString appName, QString socketPath)
-    : m_appName(std::move(appName)), m_socketPath(std::move(socketPath)) {}
+ViewConnection::ViewConnection(QString appName, QString socketPath, QString viewInstance)
+    : m_appName(std::move(appName)), m_socketPath(std::move(socketPath)), m_viewInstance(std::move(viewInstance)) {}
 
 ViewConnection::~ViewConnection() { close(); }
 
 std::shared_ptr<ViewConnection> ViewConnection::open(const QString& appName, const QString& socketPath,
-                                                     int timeoutMs, QString* errorOut) {
-    std::shared_ptr<ViewConnection> vc(new ViewConnection(appName, socketPath));
+                                                     const QString& viewInstance, int timeoutMs, QString* errorOut) {
+    if (viewInstance.isEmpty()) {
+        if (errorOut) *errorOut = QStringLiteral("%1's pair names no view instance").arg(appName);
+        return {};
+    }
+    std::shared_ptr<ViewConnection> vc(new ViewConnection(appName, socketPath, viewInstance));
     if (!vc->ensureShell(timeoutMs, errorOut)) return {};
     return vc;
 }
@@ -45,30 +51,57 @@ bool ViewConnection::ensureShell(int timeoutMs, QString* errorOut) {
         if (errorOut) *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, QString::fromStdString(err));
         return false;
     }
-    // A view instance has exactly one target, its app's backend; anything else is not one.
-    if (conn->targets().size() != 1) {
+    // A view instance has exactly one target, its app's backend, and names itself (G975): the
+    // socket answers as the pair's view or it is not this app's.
+    if (conn->targets().size() != 1 || QString::fromStdString(conn->instance()) != m_viewInstance) {
         conn->close();
-        if (errorOut) *errorOut = QStringLiteral("%1's view socket is not a view instance's").arg(m_appName);
+        if (errorOut) *errorOut = QStringLiteral("%1's view socket is not its view instance's").arg(m_appName);
         return false;
     }
     m_shell = std::move(conn);
     return true;
 }
 
-int ViewConnection::connectViewFd(int timeoutMs, QString* errorOut) const {
+int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs, QString* errorOut) const {
+    auto fail = [&](const QString& why) {
+        if (errorOut) *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, why);
+        return -1;
+    };
     std::string err;
     const int fd = connectOwnerSocket(m_socketPath.toStdString(), timeoutMs, &err);
-    if (fd < 0 && errorOut) {
-        *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, QString::fromStdString(err));
+    if (fd < 0) return fail(QString::fromStdString(err));
+    auto conn = uv::Connection::adopt(fd, /*verifyPeer=*/true);
+    if (!conn->greet(uv::Role::View, timeoutMs, &err)) {
+        conn->close();
+        return fail(QString::fromStdString(err));
     }
-    return fd;
+    if (QString::fromStdString(conn->instance()) != m_viewInstance) {
+        conn->close();
+        return fail(QStringLiteral("the socket answers as %1, not as the pair's view %2")
+                        .arg(QString::fromStdString(conn->instance()), m_viewInstance));
+    }
+    // greet() refused anything but one target. It must be the contract this app was built for.
+    if (expectedRoot.size() == 32) {
+        const auto& root = conn->targets().front().contract_root;
+        if (!std::equal(root.begin(), root.end(), reinterpret_cast<const std::uint8_t*>(expectedRoot.constData()))) {
+            conn->close();
+            return fail(QStringLiteral("it reaches another contract than the app's"));
+        }
+    }
+    const int out = conn->releaseFd();
+    if (out < 0) {
+        conn->close();
+        return fail(QStringLiteral("the greeted connection could not be handed on"));
+    }
+    return out;
 }
 
-std::shared_ptr<uv::RouteSession> ViewConnection::openInProcessSession(int timeoutMs, QString* errorOut) const {
-    const int fd = connectViewFd(timeoutMs, errorOut);
+std::shared_ptr<uv::RouteSession> ViewConnection::openInProcessSession(const QByteArray& expectedRoot, int timeoutMs,
+                                                                       QString* errorOut) const {
+    const int fd = greetedViewFd(expectedRoot, timeoutMs, errorOut);
     if (fd < 0) return {};
     std::string err;
-    auto session = uv::openViewSession(fd, timeoutMs, &err, /*verifyPeer=*/true);
+    auto session = uv::resumeViewSession(fd, &err, /*verifyPeer=*/true);
     if (!session && errorOut) {
         *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, QString::fromStdString(err));
     }

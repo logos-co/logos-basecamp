@@ -1,6 +1,7 @@
 #include "ShellClient.h"
 
 #include "DaemonCtlClient.h"
+#include "ViewPairs.h"
 
 #include <logos/qt/cbor_variant.hpp>
 
@@ -67,6 +68,15 @@ bool ShellClient::connectOnce(int timeoutMs, QString* errorOut) {
     if (!conn->open(uv::Role::Shell, timeoutMs, &err)) {
         conn->close();
         if (errorOut) *errorOut = QStringLiteral("basecamp_shell: %1").arg(QString::fromStdString(err));
+        return false;
+    }
+    // The instance names itself in `ready` (G975): this socket must be basecamp_shell's.
+    if (conn->instance() != kShellInstance) {
+        conn->close();
+        if (errorOut) {
+            *errorOut = QStringLiteral("%1 answers as %2, not as basecamp_shell")
+                            .arg(path, QString::fromStdString(conn->instance()));
+        }
         return false;
     }
     std::lock_guard<std::mutex> lock(m_mu);

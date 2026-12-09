@@ -3,15 +3,18 @@
 // The shell's link to one app's view instance ([G967 on];
 // tier5-plans/basecamp-per-app-plan.md §2.3, §2.5). The instance serves one `view` connection
 // (calls, subscriptions, `read`) and one `shell` connection (`file`, `close_file`):
-// - the view connection is opened here, its listener's uid checked, and the descriptor handed on
-//   ungreeted: to a view host process, which inherits it, or to an in-process view, which greets it
-//   here. Its holder can reach only the app's own backend; it names no target, app or instance;
+// - the view connection is opened and greeted here, before any view host exists (G974 rule 2): its
+//   listener's uid checked, `ready` checked (the instance's own id is the pair's view, G975; one
+//   target, of the app's contract), and only then is the descriptor handed on, to a view host that
+//   inherits it or to an in-process view; neither sends a `hello`, so neither chooses a role. Its
+//   holder can reach only the app's own backend; it names no target, app or instance;
 // - the shell connection stays here, greeted at once, and passes the files the user picks: the
 //   descriptor goes as SCM_RIGHTS, the view reads it by the `file_id` it gets. Every id ends with
 //   the view connection, so a view host that is restarted starts with none.
 
 #include <logos/qt/ui_view_client.hpp>
 
+#include <QByteArray>
 #include <QString>
 #include <QVariantMap>
 
@@ -24,21 +27,27 @@ namespace logos::lcn {
 class ViewConnection {
 public:
     // Checks that `socketPath` is reachable, greeting the shell connection. Null with `errorOut`
-    // set when the instance does not answer as a view instance (one target) would.
+    // set when the instance does not answer as the pair's view instance `viewInstance` (its own id
+    // in `ready`, one target) would.
     static std::shared_ptr<ViewConnection> open(const QString& appName, const QString& socketPath,
-                                                int timeoutMs, QString* errorOut = nullptr);
+                                                const QString& viewInstance, int timeoutMs,
+                                                QString* errorOut = nullptr);
     ~ViewConnection();
     ViewConnection(const ViewConnection&) = delete;
     ViewConnection& operator=(const ViewConnection&) = delete;
 
     const QString& appName() const { return m_appName; }
     const QString& socketPath() const { return m_socketPath; }
+    const QString& viewInstance() const { return m_viewInstance; }
 
-    // A fresh, ungreeted view connection whose listener runs as this user, for a view host to
-    // inherit; the caller owns it (close-on-exec set: clear it for the child only). -1 on failure.
-    int connectViewFd(int timeoutMs, QString* errorOut = nullptr) const;
-    // The view connection greeted in this process: the route session to the app's backend.
-    std::shared_ptr<logos::qt::uiview::RouteSession> openInProcessSession(int timeoutMs,
+    // A fresh view connection, greeted and checked here: its listener runs as this user, `ready`
+    // names the pair's view instance and one target, whose contract root is `expectedRoot` when
+    // that is 32 bytes. The caller owns the descriptor (close-on-exec set: clear it for the child
+    // only). -1 on failure.
+    int greetedViewFd(const QByteArray& expectedRoot, int timeoutMs, QString* errorOut = nullptr) const;
+    // The same connection resumed in this process: the route session to the app's backend.
+    std::shared_ptr<logos::qt::uiview::RouteSession> openInProcessSession(const QByteArray& expectedRoot,
+                                                                          int timeoutMs,
                                                                           QString* errorOut = nullptr) const;
 
     // Passes `fileFd` (a regular file open for reading; the caller keeps and closes its copy).
@@ -51,11 +60,12 @@ public:
     void close();
 
 private:
-    ViewConnection(QString appName, QString socketPath);
+    ViewConnection(QString appName, QString socketPath, QString viewInstance);
     bool ensureShell(int timeoutMs, QString* errorOut);
 
     QString m_appName;
     QString m_socketPath;
+    QString m_viewInstance;
     std::mutex m_mu;
     std::shared_ptr<logos::qt::uiview::Connection> m_shell;
 };
