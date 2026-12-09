@@ -545,7 +545,9 @@ void LcnCoreRuntime::start() {
         // again when its app opens.
         const std::vector<ModuleRecordInfo> records = m_cachedModules;  // unloadModule refreshes it
         for (const auto& m : records) {
-            if (m.running && m.instance.startsWith(QLatin1String(kViewInstancePrefix))) {
+            // Every instance of basecamp_view but the shell's is an app's view instance.
+            if (m.running && m.module == QLatin1String(kViewModule) &&
+                m.instance != QLatin1String(kShellInstance)) {
                 (void)unloadModule(m.instance);
             }
         }

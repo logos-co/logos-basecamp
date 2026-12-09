@@ -202,8 +202,13 @@ private slots:
                 pairEntry("0a1b2c3d", "wallet_ui", "ready"),
                 // Being created: no view instance yet.
                 pairEntry("11111111", "chat_ui", "creating", "-"),
-                // The view is not logos_view_<pair>: someone else's instance.
-                pairEntry("22222222", "notes_ui", "ready", "logos_view_33333333"),
+                // The view is the backend itself.
+                pairEntry("22222222", "notes_ui", "ready", "notes_ui_22222222"),
+                // Two entries name one view instance: both go.
+                pairEntry("88888888", "song_ui", "ready", "view_x"),
+                pairEntry("99999999", "film_ui", "ready", "view_x"),
+                // The view's id is the Runtime's, not derived from the pair.
+                pairEntry("abcdef01", "todo_ui", "ready", "basecamp_view_7"),
                 // The socket names another pair.
                 pairEntry("44444444", "maps_ui", "ready", {}, "v55555555"),
                 // Not a pair id.
@@ -215,7 +220,7 @@ private slots:
             }),
             &err, &dropped);
         QVERIFY2(pairs.has_value(), qPrintable(err));
-        QCOMPARE(pairs->size(), std::size_t(2));
+        QCOMPARE(pairs->size(), std::size_t(3));
         QCOMPARE(pairs->at(0).app, QStringLiteral("wallet_ui"));
         QCOMPARE(pairs->at(0).backend, QStringLiteral("wallet_ui_0a1b2c3d"));
         QCOMPARE(pairs->at(0).view, QStringLiteral("logos_view_0a1b2c3d"));
@@ -224,8 +229,11 @@ private slots:
         QVERIFY(pairs->at(0).ready());
         QVERIFY(!pairs->at(1).ready());
         QVERIFY(pairs->at(1).view.isEmpty());
+        QCOMPARE(pairs->at(2).app, QStringLiteral("todo_ui"));
+        QCOMPARE(pairs->at(2).view, QStringLiteral("basecamp_view_7"));
         QCOMPARE(dropped, QStringList({QStringLiteral("22222222"), QStringLiteral("44444444"), QStringLiteral("XYZ"),
-                                       QStringLiteral("66666666"), QStringLiteral("77777777")}));
+                                       QStringLiteral("66666666"), QStringLiteral("77777777"),
+                                       QStringLiteral("88888888"), QStringLiteral("99999999")}));
 
         QCOMPARE(viewSocketPath(QStringLiteral("/s/run"), pairs->at(0)), QStringLiteral("/s/run/views/v0a1b2c3d.sock"));
     }

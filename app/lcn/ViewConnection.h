@@ -1,6 +1,6 @@
 #pragma once
 
-// The shell's link to one app's view instance `logos_view_<pair>` ([G967 on];
+// The shell's link to one app's view instance ([G967 on];
 // tier5-plans/basecamp-per-app-plan.md §2.3, §2.5). The instance serves one `view` connection
 // (calls, subscriptions, `read`) and one `shell` connection (`file`, `close_file`):
 // - the view connection is opened here, its listener's uid checked, and the descriptor handed on

@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 
 namespace logos::lcn {
 
@@ -96,13 +97,14 @@ std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t
             p.commitment = QByteArray(reinterpret_cast<const char*>(c->data().data()),
                                       static_cast<qsizetype>(c->data().size()));
         }
-        // backend and view are absent until created; a ready pair has both. The view instance is
-        // logos_view_<pair> (a reserved prefix only logosd creates) and serves v<pair>.sock.
+        // backend and view are absent until created; a ready pair has both, and they differ. The
+        // view instance's id is the Runtime's (G975), so nothing here derives it from the pair; the
+        // shell checks it against the instance's own `ready` when it connects. It serves v<pair>.sock.
         const bool knownState = p.state == QLatin1String("creating") || p.state == QLatin1String("ready") ||
                                 p.state == QLatin1String("removing");
         const bool namesAgree = isValidPairId(p.pair) && !p.app.isEmpty() && knownState &&
                                 p.socket == QLatin1Char('v') + p.pair && p.commitment.size() == 32 &&
-                                (p.view.isEmpty() || p.view == QLatin1String(kViewInstancePrefix) + p.pair) &&
+                                (p.view.isEmpty() || p.view != p.backend) &&
                                 (!p.ready() || (!p.backend.isEmpty() && !p.view.isEmpty()));
         if (!namesAgree) {
             if (dropped) dropped->append(p.pair.isEmpty() ? QStringLiteral("(an entry without a pair id)") : p.pair);
@@ -110,7 +112,29 @@ std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t
         }
         out.push_back(std::move(p));
     }
-    return out;
+    // An instance is in one pair and one role, and a pair id and an app each name one entry (G971);
+    // logosd fails closed on a record that breaks this, so every entry that shares a name is dropped.
+    QHash<QString, int> seen;
+    auto count = [&seen](const QString& key) {
+        if (!key.isEmpty()) ++seen[key];
+    };
+    for (const ViewPair& p : out) {
+        count(QStringLiteral("p:") + p.pair);
+        count(QStringLiteral("i:") + p.backend);
+        count(QStringLiteral("i:") + p.view);
+    }
+    std::vector<ViewPair> kept;
+    for (ViewPair& p : out) {
+        const bool shared = seen.value(QStringLiteral("p:") + p.pair) > 1 ||
+                            (!p.backend.isEmpty() && seen.value(QStringLiteral("i:") + p.backend) > 1) ||
+                            (!p.view.isEmpty() && seen.value(QStringLiteral("i:") + p.view) > 1);
+        if (shared) {
+            if (dropped) dropped->append(p.pair);
+            continue;
+        }
+        kept.push_back(std::move(p));
+    }
+    return kept;
 }
 
 std::optional<std::vector<ViewPair>> readViewPairs(const QString& sessionDir, QString* errorOut) {

@@ -93,7 +93,7 @@ struct ModuleRecordInfo {
 //   - `DaemonCtlClient` (`logosctl.sock`): Runtime Control as the logosctl instance;
 //   - `LcnCallClient` (`lcn_call.sock`): describe, the Module Inspector's calls, grants, removal;
 //   - `ShellClient` (`basecamp-shell.sock`): the Package Manager's reads and the intents presenter;
-//   - one `ViewConnection` per open app, to its view instance `logos_view_<pair>` ([G967 on]).
+//   - one `ViewConnection` per open app, to its view instance ([G967 on]).
 class LcnCoreRuntime final : public ICoreRuntime {
 public:
     explicit LcnCoreRuntime(NodeConnectionConfig config);

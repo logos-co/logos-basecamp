@@ -5,7 +5,7 @@
 //     `WAYLAND_SOCKET=<fd>` (`QT_QPA_PLATFORM=wayland`, `wl_shm` software mode
 //     by default or GPU mode when explicitly enabled).
 //   - Instantiates `QmlSandbox` + `LogosQmlBridge` v2 over the inherited view connection
-//     (`--view-fd`) to the app's own view instance `logos_view_<pair>` ([G967 on]): its one
+//     (`--view-fd`) to the app's own view instance ([G967 on]): its one
 //     target is the app's backend, and it names no app, module or instance. This process is
 //     given no socket path and opens none; passive asset packages get no connection.
 //   - Asks the shell for a file pick over the control channel (`PICK`); the shell passes the

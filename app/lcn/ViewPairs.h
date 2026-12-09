@@ -19,7 +19,6 @@ namespace logos::lcn {
 inline constexpr const char* kViewPairsFile = "state/view-pairs.cbor";
 inline constexpr const char* kViewPairsFormat = "logos-core-nim.view-pairs.v1";
 inline constexpr const char* kDaemonConfigFile = "daemon-config.cbor";
-inline constexpr const char* kViewInstancePrefix = "logos_view_";
 inline constexpr const char* kViewModule = "basecamp_view";
 inline constexpr const char* kShellInstance = "basecamp_shell";
 inline constexpr const char* kShellSocketName = "basecamp-shell.sock";
@@ -31,7 +30,7 @@ struct ViewPair {
     QString pair;     // 8 lower-case hex
     QString app;
     QString backend;  // the backend's instance id; empty until created
-    QString view;     // logos_view_<pair>; empty until created
+    QString view;     // the view instance's id (the Runtime's); empty until created
     QString socket;   // v<pair>
     QByteArray commitment;
     QString state;    // "creating" | "ready" | "removing"
@@ -42,9 +41,9 @@ struct ViewPair {
 bool isValidPairId(const QString& pair);
 
 // Parses the pair record (`lcn.view_pairs`, logosd's ui_views/view_pairs.cddl). An entry whose
-// names disagree with its pair id (view not `logos_view_<pair>`, socket not `v<pair>`), that lacks
-// a field, or that is ready without both instances is dropped and named in `dropped`. Nullopt when
-// the document is not a `logos-core-nim.view-pairs.v1` record.
+// socket is not `v<pair>`, that lacks a field, that is ready without both instances, whose view is
+// its backend, or that shares a pair id or an instance with another entry is dropped and named in
+// `dropped`. Nullopt when the document is not a `logos-core-nim.view-pairs.v1` record.
 std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t> cbor,
                                                     QString* errorOut = nullptr,
                                                     QStringList* dropped = nullptr);
