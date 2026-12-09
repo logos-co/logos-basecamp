@@ -9,7 +9,7 @@ This guide explains how to build, run, and test the `logos-core-nim` port of **L
 On the `logos-core-nim` branch, Logos Basecamp is a Qt6 desktop host shell with zero linkage to the legacy core, QtRO, or legacy SDKs (enforced by Nix `symbol-gate` and `link-gate` checks):
 
 - **Host Shell (`LogosBasecamp`)**: Renders the shell chrome and loads UI apps' pure QML resources over `LogosQmlBridge` v2 (`logos-view-module-runtime`). On Linux, app views can run under Wayland isolation.
-- **Daemon & views (`logosd` + `basecamp_view`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes. With daemon-config `ui_views`, each UI app gets a view instance of its own (`logos_view_<pair>`, reaching only that app's backend) and the shell gets `basecamp_shell`; administration is `logosctl.sock` and `lcn_call.sock`.
+- **Daemon & views (`logosd` + `basecamp_view`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes. With daemon-config `ui_views`, each UI app gets a view instance of its own (reaching only that app's backend) and the shell gets `basecamp_shell`; administration is `logosctl.sock` and `lcn_call.sock`.
 - **Built-in vs. User-Installed Apps**:
   - `package_manager_ui` and `app_manager_ui` are embedded directly inside the Logos Basecamp bundle (`plugins/`) with BLAKE3-256 integrity verification (`artifacts.cbor`).
   - Feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`) are packaged as signed **LGX v1** bundles containing a sandboxed Qt-free C++20 backend (`hosted_dynamic`, `placement: "sandbox"`), a CDDL contract descriptor (`<backend>.lcnbd`), `basecamp-app.cbor`, and QML/SVG resources.

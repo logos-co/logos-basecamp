@@ -13,7 +13,7 @@ The migration replaces in-process Qt plugin loading and Qt Remote Objects (`QtRO
 | **Core Runtime** | Legacy C++ core + `LogosAPI` / `TokenManager` | `logos-core-nim` runtime hosted inside `logosd` (`logosd-nim`) |
 | **UI Backend ABI** | Qt-linked plugins & `Qt6::RemoteObjects` `.rep` | Qt-free C++20 `logos-sdk-cpp` modules with CDDL contracts (`.lcnbd`) |
 | **Backend Isolation** | Shared process / QtRO host | Isolated `logos-module-host` processes (`placement: "sandbox"` for UI backends, `"process"` for core nodes) |
-| **Shell ↔ Daemon IPC** | QtRO sockets + bearer tokens | One view instance per UI app (`logos_view_<pair>`, wire `logos-core-nim.ui-view.v1`, peer-UID verified, zero leaked route handles); the shell's own `basecamp_shell`; administration over `logosctl.sock` and `lcn_call.sock` |
+| **Shell ↔ Daemon IPC** | QtRO sockets + bearer tokens | One view instance per UI app (module `basecamp_view`, wire `logos-core-nim.ui-view.v1`, peer-UID verified, zero leaked route handles); the shell's own `basecamp_shell`; administration over `logosctl.sock` and `lcn_call.sock` |
 | **List Models** | QtRO `QAbstractItemModelReplica` | `CborListSource` (`logos-view-module`) → `CborListModel` (`logos-view-module-runtime`) via revisioned CBOR snapshot + delta events (`lcn_ui_model.cddl`) |
 | **UI Packaging** | Unverified plugin directories + `metadata.json` | Signed **LGX v1** packages (`basecamp-app.cbor`, `<backend>.lcnbd`, BLAKE3-256 `artifacts.cbor`) |
 | **QML Confinement** | In-process QML engine | `QmlSandbox` (URL interceptor + deny-all NAM) + Linux out-of-process `basecamp-qml-host` over socketless `WAYLAND_SOCKET` |
@@ -48,7 +48,7 @@ flowchart TB
         KEYH["logos_keyholder\n(isolated key custody)"]
         REMOTE["logos_remote\n(mTLS remote transport)"]
         SHELLV["basecamp_shell\n(basecamp_view: the shell's targets)"]
-        VIEWS["logos_view_<pair>, one per UI app\n(basecamp_view: that app's backend only)"]
+        VIEWS["an app's view instance, one per UI app\n(basecamp_view: that app's backend only)"]
         CLI["lcn_call\n(describe, Inspector calls, grants, removal)"]
         LOGOSD --- KEYH
         LOGOSD --- REMOTE
@@ -103,7 +103,7 @@ flowchart TB
 | **`logosd`** | **Managed mode:** spawned & owned by `LcnCoreRuntime` inside `LogosBasecamp`<br/>**External Local mode:** spawned externally (e.g., `lcn-node` or user)<br/>**Remote mode:** runs on remote host | Daemon process (`0700` session dir, `0600` config & sockets) | Serves `ctl.sock` (`logosctl` / `DaemonCtlClient`), hosts Runtime Control, Capability Authority, and orchestrator | In Managed mode, torn down cleanly on Basecamp exit. In External/Remote mode, Basecamp never stops the daemon |
 | **`logos_keyholder`** | `logosd` | Dedicated child helper process | Internal authenticated IPC with `logosd` | Isolates runtime signing/identity keys from module code |
 | **`logos_remote`** | `logosd` | Dedicated child helper process | mTLS listener/connector + internal IPC with `logosd` | Handles remote Runtime enrollment and transported routes (`--node-mode remote`) |
-| **`basecamp_shell`** & **`logos_view_<pair>`** (module `basecamp_view`) | `logosd` (daemon-config `ui_views`; `basecamp_shell` at start with `auto_start`, a view instance per UI app, paired with its backend at install and started when the app opens) | Hosted module instances inside `logosd` runtime | `basecamp_shell`: `basecamp-shell.sock` (one shell connection; targets `package_manager` and, when configured, `intents`). A view instance: `run/views/v<pair>.sock` (one view and one shell connection; one target, its app's backend). `0600`, peer-UID checked; routes stay inside the Runtime | The pair record `state/view-pairs.cbor` says which view instance belongs to which app |
+| **`basecamp_shell`** & **the apps' view instances** (module `basecamp_view`) | `logosd` (daemon-config `ui_views`; `basecamp_shell` at start with `auto_start`, a view instance per UI app, paired with its backend at install and started when the app opens) | Hosted module instances inside `logosd` runtime | `basecamp_shell`: `basecamp-shell.sock` (one shell connection; targets `package_manager` and, when configured, `intents`). A view instance: `run/views/v<pair>.sock` (one view and one shell connection; one target, its app's backend). `0600`, peer-UID checked; routes stay inside the Runtime | The pair record `state/view-pairs.cbor` says which view instance belongs to which app; a view instance's id is the Runtime's, and its `ready` names it |
 | **`lcn_call`** | `logosd`, started on first use (the shell asks `logosctl.sock` to start it) | Hosted module instance | `lcn_call.sock` (`logos-core-nim.cli.v1`): the shell passes a stdout and a stderr pipe and reads a JSON envelope | Describe, the Module Inspector's calls, grant listing and revocation, package removal; what it may do is the operator's rules |
 | **`logos-module-host` (UI Backends)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "sandbox"` (OS sandbox + zero filesystem/ambient privileges) | Internal framed module-host IPC to `logosd`; calls core modules exclusively over Capability Authority routes | Each UI app backend (`storage_ui_backend`, `delivery_demo_backend`, `blockchain_ui_backend`, `openmetrics_ui_backend`, `chat_ui_backend`, `package_manager_ui_backend`, `app_manager_ui_backend`) runs in its own isolated host process |
 | **`logos-module-host` (Core Protocol Modules)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "process"` (dedicated per-module OS process + `0700` per-instance state dir) | Internal framed module-host IPC to `logosd`; P2P / network sockets per module config (`chat` calls `delivery` over CA routes and reaches the contact registry over HTTPS) | Clean shutdown coordinated by W3-S `orchestration.preparations` (`prepare_grace_ms: 20000`) |
@@ -144,8 +144,9 @@ flowchart LR
 
 ## 4. Per-App View Connections (`logos-core-nim.ui-view.v1`) and Administration
 
-Each UI app has its own view instance in logosd, `logos_view_<pair>` (module `basecamp_view`), which logosd creates with the
-app's backend when the package is installed and records in `state/view-pairs.cbor`. The instance has one target, its
+Each UI app has its own view instance in logosd (module `basecamp_view`; its id is the one the Runtime gave it), which
+logosd creates with the app's backend when the package is installed and records in `state/view-pairs.cbor`, with the
+socket `run/views/v<pair>.sock`. The instance has one target, its
 app's backend, so whoever holds one of its connections can reach that backend and nothing else. The shell has one more
 instance of its own, `basecamp_shell`, whose targets are the Package Manager's reads and (when daemon-config names it) the
 intents presenter. Administration does not go through any view instance: it is `logosctl.sock` (Runtime Control) and
@@ -156,16 +157,18 @@ intents presenter. Administration does not go through any view instance: it is `
 - **Authentication**: Sockets are mode `0600` in owner-only directories. Both sides check the peer's UID (`SO_PEERCRED` on
   Linux, `LOCAL_PEERCRED` on macOS) before a frame is exchanged.
 - **Roles**: the first frame is `hello {role}`. A view instance serves one `view` connection (calls, cancels,
-  subscriptions, `read`) and one `shell` connection (`file`, `close_file`); a second connection of a role is refused.
-  `ready` lists the instance's targets by name and contract root, and a frame names a target by its index, never a
-  module, an app or an instance.
+  subscriptions, `read`) and one `shell` connection (`file`, `close_file`); a second connection of a role, or a second
+  `hello`, is refused. `ready` names the instance (its own id) and lists its targets by name and contract root, and a
+  frame names a target by its index, never a module, an app or an instance.
 - **Who holds what** (`app/lcn/`): `ShellClient` keeps the one `basecamp_shell` connection. `ViewConnection` keeps an app's
-  shell-role connection and opens a fresh view-role connection for each view: greeted in the shell's process for an
-  in-process view, or handed to `basecamp-qml-host` as an inherited descriptor. `LcnCallClient` runs one `lcn_call`
+  shell-role connection and opens a fresh view-role connection for each view. The shell greets both itself, before
+  any view exists, and checks each `ready`: the instance is the pair's view, with one target whose contract root is the
+  app's. Only then is the view connection resumed in the shell's process for an in-process view, or inherited by
+  `basecamp-qml-host`; neither sends a `hello`, so no view chooses its role. `LcnCallClient` runs one `lcn_call`
   command per connection, passing its output pipes as `SCM_RIGHTS`.
 - **Files by id**: the shell opens a file the user picked, sends its descriptor in a `file` frame on the app's shell-role
   connection and gets a `file_id`, which the view reads with `read {file_id, offset, length ≤ 1 MiB}`. Every id dies
-  with the view connection.
+  with either connection, `close_file` or the instance's stop, and is never reused.
 
 ### Security Invariants
 
@@ -242,7 +245,7 @@ classDiagram
     LogosQmlBridge --> CborListModel : binds snapshot + delta
     DynamicReplica --> RouteSession : call / subscribe
     CborListModel --> RouteSession : snapshot / delta_event
-    RouteSession ..> BackendModule : view fd -> logos_view_<pair> -> logosd -> logos-module-host
+    RouteSession ..> BackendModule : view fd -> the app's view instance -> logosd -> logos-module-host
 ```
 
 ### 5.1 End-to-End Async RPC & Scoped Progress Flow
@@ -255,7 +258,7 @@ sequenceDiagram
     participant QML as "QML View (Main.qml)"
     participant Bridge as "LogosQmlBridge + DynamicReplica"
     participant Client as "RouteSession (view connection)"
-    participant UBridge as "logos_view_<pair> (in logosd)"
+    participant UBridge as "the app's view instance (in logosd)"
     participant Runtime as "logosd Runtime + CA"
     participant UIBack as "storage_ui_backend (sandbox)"
     participant Core as "storage (process)"
@@ -265,7 +268,7 @@ sequenceDiagram
     Bridge->>Client: submitCall("fetch", params_cbor, scoped_events)
     Client->>UBridge: [view fd] call {target 0, method, params}
     UBridge->>Runtime: logos_route_handle_t.call("fetch", params_cbor)
-    Runtime->>Runtime: Check CA policy (logos_view_<pair> -> its storage_ui_backend)
+    Runtime->>Runtime: Check CA policy (the view instance -> its storage_ui_backend)
     Runtime->>UIBack: [module-host IPC] invoke fetch()
     UIBack->>Runtime: RouteSet::open_route("storage", request_key="sdk-req-{128b-nonce}-{n}")
     Runtime->>Runtime: Check CA policy (storage_ui_backend -> storage)
@@ -367,7 +370,7 @@ passes the picked file to the app's view instance, and the view reads it by id:
 sequenceDiagram
     participant QML as "Storage Vault QML"
     participant Host as "Shell (MainUIBackend, or WaylandProcessQmlSurface for a view host)"
-    participant View as "logos_view_<pair> (logosd)"
+    participant View as "the app's view instance (logosd)"
     participant Bridge as "LogosQmlBridge::streamUpload"
     participant Back as "storage_ui_backend (sandbox)"
 
@@ -386,7 +389,7 @@ sequenceDiagram
     Back-->>QML: onOk({ cid })
 ```
 
-The view never sees a path or a descriptor, and its ids end with its view connection.
+The view never sees a path or a descriptor, and its ids end with either of the instance's connections.
 
 ---
 
@@ -422,14 +425,14 @@ flowchart LR
 
     COMP <-->|"socketpair(AF_UNIX) as WAYLAND_SOCKET=fd (zero filesystem socket)"| QPA
     WD <-->|"--control-fd socketpair (PING/PONG, PICK/PICKED)"| CTRL
-    SBX <-->|"--view-fd (view role)"| VIEW["logos_view_<pair> (logosd)"]
+    SBX <-->|"--view-fd (greeted by the shell, view role)"| VIEW["the app's view instance (logosd)"]
     WD -->|"No PONG within ~2 s"| REC
 ```
 
 Key properties of Linux view isolation:
 - **Zero filesystem Wayland socket**: Uses an anonymous `socketpair(AF_UNIX, SOCK_STREAM)` inherited via `WAYLAND_SOCKET=<fd>`, so it works identically on Wayland desktops, X11 desktops, and headless `QT_QPA_PLATFORM=offscreen` CI.
 - **Hang & crash containment**: Because `PING:<seq>` responses are handled on the child's Qt GUI event loop, a hostile or buggy QML `while(true){}` freezes only `basecamp-qml-host`. Parent `LogosBasecamp` stays 100% responsive, detects the hang within ~2 s, displays a recovery banner, and can `SIGKILL` + respawn the view cleanly.
-- **Three descriptors, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` and is given no socket path; its `XDG_RUNTIME_DIR` is a private `0700` directory under Basecamp's data directory, never the user's, and its output goes to a pipe the shell logs.
+- **Three descriptors, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` (already greeted and checked by the shell) and is given no socket path; its `XDG_RUNTIME_DIR` is a private `0700` directory under Basecamp's data directory, never the user's, and its output goes to a pipe the shell logs.
 - **Confinement**: core's sandbox library is to confine the view host where `confineChild()` is called; until then `BASECAMP_QML_HOST_SANDBOX=1` adds the host's own Landlock + `PR_SET_NO_NEW_PRIVS` layer, which is no substitute.
 
 ---
