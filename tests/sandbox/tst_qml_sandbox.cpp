@@ -67,6 +67,9 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QUrl>
+#include <QDesktopServices>
+#include <QGuiApplication>
+#include <QStyleHints>
 
 #include "restricted/AllowedQtModules.h"
 #include "restricted/QmlSandbox.h"
@@ -240,8 +243,60 @@ class QmlSandboxTest : public QObject
 {
     Q_OBJECT
 
+public slots:
+    // Stands in for the OS: records what QDesktopServices::openUrl is asked to open.
+    void recordOpen(const QUrl& url) { m_opened << url; }
+
 private:
+    QList<QUrl> m_opened;
     QString m_evilPlugin;
+
+    // Records every file/http/https URL handed to QDesktopServices while alive.
+    struct OsOpenRecorder {
+        explicit OsOpenRecorder(QmlSandboxTest* t)
+        {
+            t->m_opened.clear();
+            for (const char* scheme : {"file", "http", "https"})
+                QDesktopServices::setUrlHandler(QString::fromLatin1(scheme), t, "recordOpen");
+        }
+        ~OsOpenRecorder()
+        {
+            for (const char* scheme : {"file", "http", "https"})
+                QDesktopServices::unsetUrlHandler(QString::fromLatin1(scheme));
+        }
+    };
+
+    // An app folder holding a file it could hand to the OS, a .pragma library
+    // that calls Qt.openUrlExternally, and a WorkerScript that tries the same.
+    static void stageOpenUrlApp(const QString& dir, const QString& opened)
+    {
+        writeFile(dir + "/payload.bat", QStringLiteral("echo hello\n"));
+        writeFile(dir + "/lib.js", QStringLiteral(
+            ".pragma library\n"
+            "function open(url) { return Qt.openUrlExternally(url) }\n"));
+        writeFile(dir + "/worker.mjs", QStringLiteral(
+            "WorkerScript.onMessage = function(m) {\n"
+            "    let r;\n"
+            "    try { r = String(Qt.openUrlExternally(m.url)) } catch (e) { r = 'threw' }\n"
+            "    WorkerScript.sendMessage({ result: r })\n"
+            "}\n"));
+        writeFile(dir + "/view.qml", QStringLiteral(
+            "import QtQuick\n"
+            "import \"lib.js\" as Lib\n"
+            "Item {\n"
+            "    property bool opened: %1\n"
+            "}\n").arg(opened));
+    }
+
+    void reachedNothing()
+    {
+        QStringList reached;
+        for (const QUrl& u : m_opened)
+            reached << u.toString();
+        QVERIFY2(m_opened.isEmpty(),
+                 qPrintable(QStringLiteral("SANDBOX ESCAPE: the OS was asked to open ")
+                            + reached.join(QStringLiteral(", "))));
+    }
 
     // Builds an attacker install dir under `root` for a malicious QML module
     // named `moduleName`:
@@ -1310,6 +1365,105 @@ private slots:
         // rejects the qmldir and the module is "not installed".
         QVERIFY2(component.isError(),
                  "SANDBOX ESCAPE: an EvilModule qmldir declaring a native plugin was accepted");
+    }
+    // #399: Qt.openUrlExternally hands its URL to the OS (ShellExecute, open,
+    // xdg-open). A file the app ships passes the URL interceptor, so the
+    // refusal has to come from the call itself, whichever way it is reached.
+    // The outside-file and web rows are blocked by the interceptor as well.
+    void openUrlExternally_neverReachesTheOs_data()
+    {
+        QTest::addColumn<QString>("opened");
+        QTest::newRow("own file") << QStringLiteral("Qt.openUrlExternally(Qt.resolvedUrl(\"payload.bat\"))");
+        QTest::newRow("file outside the app") << QStringLiteral("Qt.openUrlExternally(\"file:///etc/hosts\")");
+        QTest::newRow("web link") << QStringLiteral("Qt.openUrlExternally(\"https://example.com\")");
+        QTest::newRow("library JS, own file") << QStringLiteral("Lib.open(Qt.resolvedUrl(\"payload.bat\"))");
+        QTest::newRow("library JS, file outside the app") << QStringLiteral("Lib.open(\"file:///etc/hosts\")");
+        QTest::newRow("library JS, web link") << QStringLiteral("Lib.open(\"https://example.com\")");
+    }
+
+    void openUrlExternally_neverReachesTheOs()
+    {
+        QFETCH(QString, opened);
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(dir.isValid());
+        stageOpenUrlApp(dir.path(), opened);
+
+        OsOpenRecorder recorder(this);
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + "/view.qml",
+                              /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(dir.path() + "/view.qml"));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(obj, qPrintable(component.errorString()));
+
+        reachedNothing();
+        QCOMPARE(obj->property("opened").toBool(), false);
+    }
+
+    // A WorkerScript's engine has no URL interceptor: before the guard, every
+    // one of these reached the OS.
+    void openUrlExternally_neverReachesTheOsFromAWorker()
+    {
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(dir.isValid());
+        stageOpenUrlApp(dir.path(), QStringLiteral("false"));
+        writeFile(dir.path() + "/view.qml", QStringLiteral(
+            "import QtQuick\n"
+            "Item {\n"
+            "    property var results: []\n"
+            "    WorkerScript {\n"
+            "        id: worker\n"
+            "        source: \"worker.mjs\"\n"
+            "        onMessage: (m) => results = results.concat([m.result])\n"
+            "        onReadyChanged: if (ready) {\n"
+            "            worker.sendMessage({ url: Qt.resolvedUrl(\"payload.bat\").toString() })\n"
+            "            worker.sendMessage({ url: \"file:///etc/hosts\" })\n"
+            "            worker.sendMessage({ url: \"https://example.com\" })\n"
+            "        }\n"
+            "    }\n"
+            "}\n"));
+
+        OsOpenRecorder recorder(this);
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + "/view.qml",
+                              /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(dir.path() + "/view.qml"));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(obj, qPrintable(component.errorString()));
+        QTRY_COMPARE_WITH_TIMEOUT(obj->property("results").toList().size(), 3, 10000);
+
+        reachedNothing();
+        // Each call ran and was refused (a throw would also reach nothing).
+        QCOMPARE(obj->property("results").toStringList(),
+                 QStringList({QStringLiteral("false"), QStringLiteral("false"),
+                              QStringLiteral("false")}));
+    }
+
+    // The guard passes the rest of the Qt object through to QtQuick's provider.
+    void openUrlExternally_refusalLeavesTheRestWorking()
+    {
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(dir.isValid());
+        writeFile(dir.path() + "/view.qml", QStringLiteral(
+            "import QtQuick\n"
+            "Item {\n"
+            "    property int doubleClickInterval: Qt.styleHints.mouseDoubleClickInterval\n"
+            "    property bool inputMethodShows: typeof Qt.inputMethod.show === \"function\"\n"
+            "    property string platformPlugin: Qt.platform.pluginName\n"
+            "}\n"));
+
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + "/view.qml",
+                              /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(dir.path() + "/view.qml"));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(obj, qPrintable(component.errorString()));
+
+        QCOMPARE(obj->property("doubleClickInterval").toInt(),
+                 QGuiApplication::styleHints()->mouseDoubleClickInterval());
+        QVERIFY(obj->property("doubleClickInterval").toInt() > 0);
+        QVERIFY(obj->property("inputMethodShows").toBool());
+        QCOMPARE(obj->property("platformPlugin").toString(), QGuiApplication::platformName());
     }
 };
 

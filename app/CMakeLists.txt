@@ -23,6 +23,9 @@ else()
 endif()
 
 find_package(Qt6 COMPONENTS Widgets RemoteObjects Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
+# restricted/QmlSandbox.cpp wraps Qt's QQmlGuiProvider (private API) so no QML
+# in the process can call Qt.openUrlExternally. Re-check on a Qt upgrade.
+find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
 
 # The session log sink and its YAML configuration (app/utils/LogSink.*,
 # app/utils/LoggingConfig.*). spdlog supplies the rotating file sink — the same
@@ -459,6 +462,7 @@ target_link_libraries(LogosBasecamp PRIVATE
     Qt6::RemoteObjects
     Qt6::Quick
     Qt6::Qml
+    Qt6::QmlPrivate
     Qt6::QuickWidgets
     Qt6::QuickControls2
     Qt6::Network
