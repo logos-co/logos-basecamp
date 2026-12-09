@@ -23,8 +23,10 @@ else()
 endif()
 
 find_package(Qt6 COMPONENTS Widgets RemoteObjects Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
-# restricted/QmlSandbox.cpp wraps Qt's QQmlGuiProvider (private API) so no QML
-# in the process can call Qt.openUrlExternally. Re-check on a Qt upgrade.
+# Private QML API, re-checked on a Qt upgrade: restricted/QmlSandbox.cpp wraps
+# Qt's QQmlGuiProvider so no QML in the process can call Qt.openUrlExternally,
+# and restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with Qt's
+# own parser, QQmlDirParser.
 find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
 
 # The session log sink and its YAML configuration (app/utils/LogSink.*,

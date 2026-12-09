@@ -304,6 +304,7 @@ private:
     //   <root>/<moduleName>/qmldir    declares the native plugin
     //   <root>/<moduleName>/<plugin>  the real evil Qt plugin (copied in)
     // When `absolutePluginPath` is true the qmldir uses the absolute-path form.
+    // A non-empty `pluginLine` replaces the `plugin` line (%1 = the plugin name).
     // Writes the view.qml path into `viewOut`. (Uses QVERIFY2, which returns
     // void on failure, so it must be a void helper.)
     //
@@ -313,7 +314,8 @@ private:
     // mask an escape. Tests run in separate processes too (see CMakeLists), but
     // the unique name keeps single-process dev runs honest as well.
     void stageMaliciousModule(const QString& root, const QString& moduleName,
-                              bool absolutePluginPath, QString& viewOut)
+                              bool absolutePluginPath, QString& viewOut,
+                              const QString& pluginLine = QString())
     {
         const QString modDir = root + "/" + moduleName;
         QDir().mkpath(modDir);
@@ -328,7 +330,9 @@ private:
             base = base.mid(3);
 
         QString qmldir = QStringLiteral("module %1\n").arg(moduleName);
-        if (absolutePluginPath)
+        if (!pluginLine.isEmpty())
+            qmldir += pluginLine.arg(base) + QLatin1Char('\n');
+        else if (absolutePluginPath)
             qmldir += QStringLiteral("plugin %1 %2\n").arg(base, modDir);
         else
             qmldir += QStringLiteral("plugin %1\n").arg(base);
@@ -362,6 +366,33 @@ private:
             // create() forces type compilation/instantiation; harmless if errored.
             QScopedPointer<QObject> obj(component.create());
             Q_UNUSED(obj);
+        }
+        return QFile::exists(sentinel);
+    }
+
+    // Loads `viewPath` with no sandbox, its module dir on the import and plugin
+    // paths as Basecamp's engine once had it. Returns true if the evil plugin ran.
+    bool attemptUnsandboxedLoad(const QString& viewPath, const QString& dir)
+    {
+        QTemporaryDir sentinelDir(workRoot() + QStringLiteral("/tst_qml_sandbox-sentinel-XXXXXX"));
+        const QString sentinel = sentinelDir.path() + "/PWNED";
+        qputenv("EVIL_PLUGIN_SENTINEL", sentinel.toLocal8Bit());
+        QFile::remove(sentinel);
+        {
+            QQmlEngine engine;
+            QStringList importPaths = engine.importPathList();
+            importPaths.prepend(dir);
+            engine.setImportPathList(importPaths);
+            QStringList pluginPaths = engine.pluginPathList();
+            pluginPaths.prepend(dir);
+            engine.setPluginPathList(pluginPaths);
+            QQmlComponent component(&engine, QUrl::fromLocalFile(viewPath));
+            QScopedPointer<QObject> obj(component.create());
+            Q_UNUSED(obj);
+            // Here the load is meant to succeed, so its errors explain a
+            // missing sentinel (a noexec temp dir, a Qt change).
+            if (component.isError())
+                qWarning().noquote() << "unsandboxed load errors:" << component.errorString();
         }
         return QFile::exists(sentinel);
     }
@@ -437,31 +468,7 @@ private slots:
         QString view;
         stageMaliciousModule(dir.path(), QStringLiteral("EvilUnsandboxed"),
                              /*absolutePluginPath=*/false, view);
-
-        // Mirror the OLD vulnerable engine config: module dir on import + plugin paths.
-        QTemporaryDir sentinelDir(workRoot() + QStringLiteral("/tst_qml_sandbox-sentinel-XXXXXX"));
-        const QString sentinel = sentinelDir.path() + "/PWNED";
-        qputenv("EVIL_PLUGIN_SENTINEL", sentinel.toLocal8Bit());
-        QFile::remove(sentinel);
-        {
-            QQmlEngine engine;
-            QStringList importPaths = engine.importPathList();
-            importPaths.prepend(dir.path());
-            engine.setImportPathList(importPaths);
-            QStringList pluginPaths = engine.pluginPathList();
-            pluginPaths.prepend(dir.path());
-            engine.setPluginPathList(pluginPaths);
-            QQmlComponent component(&engine, QUrl::fromLocalFile(view));
-            QScopedPointer<QObject> obj(component.create());
-            Q_UNUSED(obj);
-            // If the precondition ever regresses (e.g. a noexec temp dir defeats
-            // dlopen, or a Qt change), surface why rather than just "sentinel
-            // missing" — this is the one place the malicious load is expected to
-            // succeed, so its errors are diagnostic, not failures.
-            if (component.isError())
-                qWarning().noquote() << "unsandboxed load errors:" << component.errorString();
-        }
-        QVERIFY2(QFile::exists(sentinel),
+        QVERIFY2(attemptUnsandboxedLoad(view, dir.path()),
                  "precondition failed: the evil plugin did not load even WITHOUT the "
                  "sandbox — the negative tests would be vacuous");
     }
@@ -520,6 +527,88 @@ private slots:
                  qPrintable(QStringLiteral("legit pure-QML module failed to load: ")
                             + component.errorString()));
         QVERIFY2(!obj.isNull(), "legit pure-QML module produced no object");
+    }
+
+    // Qt splits qmldir words on every Unicode space (QChar::isSpace), so a
+    // `plugin` line spaced with one still loads the plugin. Each row also loads
+    // the same line unsandboxed, to show Qt really runs the plugin from it.
+    void sandboxBlocksNativePlugin_unicodeSpaces_data()
+    {
+        QTest::addColumn<QString>("module");
+        QTest::addColumn<QString>("pluginLine");
+        QTest::newRow("U+00A0 after plugin") << "EvilNbspAfter" << QStringLiteral("plugin\u00A0%1");
+        QTest::newRow("U+00A0 before plugin") << "EvilNbspBefore" << QStringLiteral("\u00A0plugin %1");
+        QTest::newRow("U+2003 after plugin") << "EvilEmSpace" << QStringLiteral("plugin\u2003%1");
+        QTest::newRow("U+3000 before plugin") << "EvilIdeoSpace" << QStringLiteral("\u3000plugin %1");
+        QTest::newRow("U+00A0 after optional") << "EvilOptional"
+                                               << QStringLiteral("optional\u00A0plugin %1");
+    }
+    void sandboxBlocksNativePlugin_unicodeSpaces()
+    {
+        QFETCH(QString, module);
+        QFETCH(QString, pluginLine);
+
+        QTemporaryDir sandboxed(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(sandboxed.isValid());
+        QString view;
+        stageMaliciousModule(sandboxed.path(), module + QStringLiteral("Sandboxed"),
+                             /*absolutePluginPath=*/false, view, pluginLine);
+        // Blocked by the qmldir check, not by some other failure to load.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+            QStringLiteral("Blocked qmldir .* may not declare a native plugin")));
+        QVERIFY2(!attemptLoad(view, sandboxed.path(), /*applySandbox=*/true),
+                 "SANDBOX ESCAPE: native plugin executed via a Unicode-spaced qmldir plugin line");
+
+        // Its own module name and copy of the plugin: Qt caches loaded
+        // plugins per module.
+        QTemporaryDir open(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(open.isValid());
+        stageMaliciousModule(open.path(), module + QStringLiteral("Open"),
+                             /*absolutePluginPath=*/false, view, pluginLine);
+        QVERIFY2(attemptUnsandboxedLoad(view, open.path()),
+                 "precondition failed: Qt did not load the plugin from this line even "
+                 "WITHOUT the sandbox, so the blocked load above proves nothing");
+    }
+
+    // A qmldir that names no plugin still loads, whatever else it says.
+    void sandboxAllowsQmldirWithoutPlugin_data()
+    {
+        QTest::addColumn<QString>("module");
+        QTest::addColumn<QString>("extraLines");
+        QTest::newRow("comment naming a plugin") << "LegitComment"
+                                                 << QStringLiteral("# plugin evil_plugin\n");
+        QTest::newRow("type named Plugin") << "LegitPluginType"
+                                           << QStringLiteral("Plugin 1.0 Gadget.qml\n");
+        QTest::newRow("tooling lines") << "LegitTooling"
+                                       << QStringLiteral("typeinfo plugins.qmltypes\n"
+                                                         "designersupported\n");
+    }
+    void sandboxAllowsQmldirWithoutPlugin()
+    {
+        QFETCH(QString, module);
+        QFETCH(QString, extraLines);
+
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(dir.isValid());
+        const QString modDir = dir.path() + QLatin1Char('/') + module;
+        QVERIFY(QDir().mkpath(modDir));
+        writeFile(modDir + "/qmldir",
+                  QStringLiteral("module %1\nGadget 1.0 Gadget.qml\n").arg(module) + extraLines);
+        writeFile(modDir + "/Gadget.qml",
+                  QStringLiteral("import QtQml\nQtObject { property int size: 5 }\n"));
+        const QString view = dir.path() + "/view.qml";
+        writeFile(view, QStringLiteral("import QtQml\nimport %1\n"
+                                       "QtObject { property Gadget g: Gadget {} }\n").arg(module));
+
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), view, /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!component.isError(), qPrintable(component.errorString()));
+        QVERIFY(!obj.isNull());
+        auto* gadget = obj->property("g").value<QObject*>();
+        QVERIFY(gadget);
+        QCOMPARE(gadget->property("size").toInt(), 5);
     }
 
     // ----------------------------------------------------------------------

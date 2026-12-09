@@ -3,11 +3,12 @@
 #include <QDir>
 #include <QFile>
 #include <QRegularExpression>
-#include <QTextStream>
 
 #include "restricted/AllowedQtModules.h"
 #include "restricted/SandboxLogging.h"
 #include "restricted/SharedLogosModules.h"
+
+#include <private/qqmldirparser_p.h>
 
 namespace {
 const char* dataTypeName(QQmlAbstractUrlInterceptor::DataType type)
@@ -19,15 +20,6 @@ const char* dataTypeName(QQmlAbstractUrlInterceptor::DataType type)
         case QQmlAbstractUrlInterceptor::UrlString:      return "URL";
     }
     return "resource";
-}
-
-// A qmldir 'plugin' / 'optional plugin' directive declares a native C++ plugin
-// that Qt will dlopen() into the host process. Matches the leading directive
-// keyword only (per the qmldir grammar each directive is at the start of a line).
-const QRegularExpression& nativePluginDirective()
-{
-    static const QRegularExpression re(QStringLiteral("^\\s*(optional\\s+)?plugin(\\s|$)"));
-    return re;
 }
 }
 
@@ -80,18 +72,17 @@ bool RestrictedUrlInterceptor::isUnder(const QString& canonicalPath,
 bool RestrictedUrlInterceptor::qmldirDeclaresNativePlugin(const QString& qmldirPath) const
 {
     QFile file(qmldirPath);
-    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    if (!file.open(QIODevice::ReadOnly)) {
         // Fail closed: if we cannot read the qmldir to vet it, treat it as if it
         // declared a plugin so a sandboxed module cannot smuggle one past us.
         return true;
     }
-    QTextStream stream(&file);
-    while (!stream.atEnd()) {
-        if (nativePluginDirective().match(stream.readLine()).hasMatch()) {
-            return true;
-        }
-    }
-    return false;
+    // Read and parsed as Qt's type loader does (QQmlTypeLoader::qmldirContent),
+    // so this sees every `plugin` line Qt will load. A pattern of our own
+    // missed lines spaced with Unicode spaces, which Qt accepts (U+00A0, …).
+    QQmlDirParser parser;
+    parser.parse(QString::fromUtf8(file.readAll()));
+    return !parser.plugins().isEmpty();
 }
 
 // Detects "the plugin tree is trying to answer for a Logos.<Reserved> import."

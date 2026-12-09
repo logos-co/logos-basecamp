@@ -59,6 +59,8 @@ foreach(slot
     sandboxBlocksNativePlugin_relativePath
     sandboxBlocksNativePlugin_absolutePath
     sandboxAllowsPureQmlModule
+    sandboxBlocksNativePlugin_unicodeSpaces
+    sandboxAllowsQmldirWithoutPlugin
     sandboxDeniesNetworkAccess
     sandboxDeniesFileSchemeNetworkRequest
     sandboxBlocksRemoteSchemeUrl
