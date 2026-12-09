@@ -103,7 +103,7 @@ flowchart TB
 | **`logosd`** | **Managed mode:** spawned & owned by `LcnCoreRuntime` inside `LogosBasecamp`<br/>**External Local mode:** spawned externally (e.g., `lcn-node` or user)<br/>**Remote mode:** runs on remote host | Daemon process (`0700` session dir, `0600` config & sockets) | Serves `ctl.sock` (`logosctl` / `DaemonCtlClient`), hosts Runtime Control, Capability Authority, and orchestrator | In Managed mode, torn down cleanly on Basecamp exit. In External/Remote mode, Basecamp never stops the daemon |
 | **`logos_keyholder`** | `logosd` | Dedicated child helper process | Internal authenticated IPC with `logosd` | Isolates runtime signing/identity keys from module code |
 | **`logos_remote`** | `logosd` | Dedicated child helper process | mTLS listener/connector + internal IPC with `logosd` | Handles remote Runtime enrollment and transported routes (`--node-mode remote`) |
-| **`basecamp_shell`** & **the apps' view instances** (module `basecamp_view`) | `logosd` (daemon-config `ui_views`; `basecamp_shell` at start with `auto_start`, a view instance per UI app, paired with its backend at install and started when the app opens) | Hosted module instances inside `logosd` runtime | `basecamp_shell`: `basecamp-shell.sock` (one shell connection; targets `package_manager` and, when configured, `intents`). A view instance: `run/views/v<pair>.sock` (one view and one shell connection; one target, its app's backend). `0600`, peer-UID checked; routes stay inside the Runtime | The pair record `state/view-pairs.cbor` says which view instance belongs to which app; a view instance's id is the Runtime's, and its `ready` names it |
+| **`basecamp_shell`** & **the apps' view instances** (module `basecamp_view`) | `logosd` (daemon-config `ui_views`; `basecamp_shell` at start with `auto_start`, a view instance per UI app, paired with its backend at install and started when the app opens) | Hosted module instances inside `logosd` runtime | `basecamp_shell`: `basecamp-shell.sock` (one shell connection; targets `package_manager` and, when configured, `intents`). A view instance: `run/views/v<pair>.sock` (one view and one shell connection; one target, its app's backend). `0600`, peer-UID checked; routes stay inside the Runtime | logosd's `view-pairs` (on `logosctl.sock`) says which view instance belongs to which app; a view instance's id is the Runtime's, and its `ready` names it |
 | **`lcn_call`** | `logosd`, started on first use (the shell asks `logosctl.sock` to start it) | Hosted module instance | `lcn_call.sock` (`logos-core-nim.cli.v1`): the shell passes a stdout and a stderr pipe and reads a JSON envelope | Describe, the Module Inspector's calls, grant listing and revocation, package removal; what it may do is the operator's rules |
 | **`logos-module-host` (UI Backends)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "sandbox"` (OS sandbox + zero filesystem/ambient privileges) | Internal framed module-host IPC to `logosd`; calls core modules exclusively over Capability Authority routes | Each UI app backend (`storage_ui_backend`, `delivery_demo_backend`, `blockchain_ui_backend`, `openmetrics_ui_backend`, `chat_ui_backend`, `package_manager_ui_backend`, `app_manager_ui_backend`) runs in its own isolated host process |
 | **`logos-module-host` (Core Protocol Modules)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "process"` (dedicated per-module OS process + `0700` per-instance state dir) | Internal framed module-host IPC to `logosd`; P2P / network sockets per module config (`chat` calls `delivery` over CA routes and reaches the contact registry over HTTPS) | Clean shutdown coordinated by W3-S `orchestration.preparations` (`prepare_grace_ms: 20000`) |
@@ -145,8 +145,12 @@ flowchart LR
 ## 4. Per-App View Connections (`logos-core-nim.ui-view.v1`) and Administration
 
 Each UI app has its own view instance in logosd (module `basecamp_view`; its id is the one the Runtime gave it), which
-logosd creates with the app's backend when the package is installed and records in `state/view-pairs.cbor`, with the
-socket `run/views/v<pair>.sock`. The instance has one target, its
+logosd creates with the app's backend when the package is installed, with the socket `run/views/v<pair>.sock`. The
+shell learns the pairs from logosd itself, `view-pairs` on `logosctl.sock` (what `logosctl view-pairs --json` prints:
+each pair's app, backend, view, socket, state, and whether it is usable, with logosd's reason when not), and never
+reads logosd's state files or builds an instance id. It opens only a pair that is `ready` and usable, starts its view
+instance with `start_module` (or `recover_module`) once, and never creates or retires one: a view that fails to start,
+or binds no socket, is shown as unavailable and not retried. The instance has one target, its
 app's backend, so whoever holds one of its connections can reach that backend and nothing else. The shell has one more
 instance of its own, `basecamp_shell`, whose targets are the Package Manager's reads and (when daemon-config names it) the
 intents presenter. Administration does not go through any view instance: it is `logosctl.sock` (Runtime Control) and
@@ -166,9 +170,19 @@ intents presenter. Administration does not go through any view instance: it is `
   app's. Only then is the view connection resumed in the shell's process for an in-process view, or inherited by
   `basecamp-qml-host`; neither sends a `hello`, so no view chooses its role. `LcnCallClient` runs one `lcn_call`
   command per connection, passing its output pipes as `SCM_RIGHTS`.
-- **Files by id**: the shell opens a file the user picked, sends its descriptor in a `file` frame on the app's shell-role
-  connection and gets a `file_id`, which the view reads with `read {file_id, offset, length ≤ 1 MiB}`. Every id dies
-  with either connection, `close_file` or the instance's stop, and is never reused.
+- **Files by id**: the shell opens a file the user picked (a regular file only, read-only), sends its descriptor in a
+  `file` frame on the app's shell-role connection and gets a `file_id`, which the view reads with
+  `read {file_id, offset, length ≤ 1 MiB}`, one read in flight at a time; the view connection takes no descriptors.
+  Every id dies with either connection, `close_file` or the instance's stop, and is never reused. `logos.streamUpload`
+  reads the first chunk before it calls the backend's `upload_init`, so an id that is already dead never reaches the
+  backend; one that dies mid-upload fails the upload with the relay's code, and the backend's partial upload is its
+  own to drop.
+- **What files by id cost** (Fable's review, G974): the bytes cross the relay and then the view's QML engine, so a file
+  is copied twice before it reaches the backend; and a secret file (a key, a backup) lands in memory that nothing
+  wipes, in logosd's relay and in the view's process, unlike a call marked `sensitive`.
+- **A mismatch ends the app's view**: when a view socket answers as another instance than the pair's view, or with
+  another contract than the app's, the shell closes both connections, shows the app as unavailable, and spawns no
+  view host.
 
 ### Security Invariants
 

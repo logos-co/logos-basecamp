@@ -172,7 +172,7 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
    - `intents_module` (`liblogos_intents_module.{dylib,so}`).
    - `chat` (`libchat_module.{dylib,so}`, `placement: "process"`, `permissions: [logos-core-nim.host-ambient]` so `libchat` can reach the contact registry at `https://devnet.chat-kc.logos.co` or `LOGOS_CHAT_CONTACT_REGISTRY_URL`, `configuration` from `./out-chat-module/configuration-declaration.cbor`, `provisioned_configuration: {}`, `primary_contract` root `3712b6419baacacb1b8748bcdbb0c49e3e5707211d67efb497ef5d84a7ca1a9d`).
 4. **Add the 7 sandboxed UI backends** (`placement: "sandbox"`, `strategy: "hosted_dynamic"`).
-   > With `ui_views`, Basecamp opens an app's view only through the app's view instance, which `logosctl module create --package` creates with the backend and records in `state/view-pairs.cbor`. A backend added to daemon-config by hand has no view instance, and Basecamp says so when its app is opened ("has no view pairing; install it again"). This step is to be replaced by the install command once logosd's pairing lands.
+   > With `ui_views`, Basecamp opens an app's view only through the app's view instance, which `logosctl module create --package` creates with the backend; `logosctl view-pairs --json` lists the pairs, as Basecamp reads them. A backend added to daemon-config by hand has no view instance, and Basecamp says so when its app is opened ("has no view pairing; install it again"). This step is to be replaced by the install command once logosd's pairing lands.
    - Extract each backend library (`lib<backend>.{dylib,so}`) and its `primary_contract` commitment from `<out-ui-app>/staged/manifest.cbor` and add:
      - `package_manager_ui_backend`
      - `app_manager_ui_backend`
