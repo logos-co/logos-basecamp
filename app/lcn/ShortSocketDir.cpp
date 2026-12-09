@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 
 #ifdef Q_OS_UNIX
 #include <cerrno>
@@ -18,6 +19,8 @@ namespace logos::lcn {
 namespace {
 
 #ifdef Q_OS_UNIX
+// Makes `path` a 0700 directory owned by the current user. An existing entry must already be a
+// directory (not a link) owned by the user.
 bool ensurePrivateDir0700(const QString& path, QString* errorOut) {
     const QByteArray native = QFile::encodeName(path);
     struct stat st {};
@@ -30,14 +33,12 @@ bool ensurePrivateDir0700(const QString& path, QString* errorOut) {
             if (errorOut) *errorOut = QStringLiteral("Directory is not owned by current user: %1").arg(path);
             return false;
         }
-        if ((st.st_mode & 0777) != 0700) {
-            if (::chmod(native.constData(), 0700) != 0) {
-                if (errorOut) {
-                    *errorOut = QStringLiteral("Failed to chmod 0700 on %1: %2")
-                                    .arg(path, QString::fromLocal8Bit(std::strerror(errno)));
-                }
-                return false;
+        if ((st.st_mode & 0777) != 0700 && ::chmod(native.constData(), 0700) != 0) {
+            if (errorOut) {
+                *errorOut = QStringLiteral("Failed to chmod 0700 on %1: %2")
+                                .arg(path, QString::fromLocal8Bit(std::strerror(errno)));
             }
+            return false;
         }
         return true;
     }
@@ -62,23 +63,6 @@ bool ensurePrivateDir0700(const QString& path, QString* errorOut) {
 
 }  // namespace
 
-QString computeShortRunDir(const QString& sessionKey) {
-    const std::string keyUtf8 = sessionKey.toStdString();
-    const auto digest = logos::installer::hash::blake3_256(keyUtf8);
-    const std::string hex = logos::installer::hash::to_hex_lower(
-        std::span<const std::uint8_t>(digest.data(), 4));  // 8 hex chars
-
-#ifdef Q_OS_UNIX
-    const unsigned long uid = static_cast<unsigned long>(::geteuid());
-    // Format: /tmp/lcn-<uid>-bc-<8hex>/run
-    // Example: /tmp/lcn-501-bc-01234567/run (29 bytes); /ep -> 32 bytes (<= 47 bytes!).
-    return QStringLiteral("/tmp/lcn-%1-bc-%2/run")
-        .arg(QString::number(uid), QString::fromStdString(hex));
-#else
-    return QDir::cleanPath(QDir::tempPath() + QStringLiteral("/lcn-bc-") + QString::fromStdString(hex) + QStringLiteral("/run"));
-#endif
-}
-
 bool fitsSunPath(const QString& socketPath, bool macOsLimit) {
     const std::size_t limit = macOsLimit ? kMacOsMaxSunPathBytes : kLinuxMaxSunPathBytes;
     const QByteArray bytes = QFile::encodeName(socketPath);
@@ -86,42 +70,58 @@ bool fitsSunPath(const QString& socketPath, bool macOsLimit) {
     return static_cast<std::size_t>(bytes.size()) + 1 <= limit;
 }
 
-bool endpointDirFitsMacOs(const QString& endpointDir, const QString& longestModuleName) {
-    const QString worstSocket = endpointDir + QStringLiteral("/12345678/logos_") + longestModuleName + QStringLiteral(".sock");
-    return static_cast<std::size_t>(QFile::encodeName(endpointDir).size()) <= kMaxEndpointDirBytesMacOs &&
-           fitsSunPath(worstSocket, /*macOsLimit=*/true);
+bool sessionDirFitsSockets(const QString& sessionDir) {
+    if (sessionDir.isEmpty()) return false;
+    for (const char* suffix : {kEndpointFloorSuffix, kInspectorSocketSuffix, kCtlSocketSuffix}) {
+        if (!fitsSunPath(sessionDir + QString::fromLatin1(suffix))) return false;
+    }
+    return true;
 }
 
-ShortSocketDirResult ensureShortSocketDir(const QString& sessionKey) {
-    ShortSocketDirResult res;
-    const QString runDir = computeShortRunDir(sessionKey);
-    const QString baseDir = QFileInfo(runDir).path();
-    const QString epDir = runDir + QStringLiteral("/ep");
+QString computeShortSessionDir(const QString& dataDir) {
+    const std::string keyUtf8 = dataDir.toStdString();
+    const auto digest = logos::installer::hash::blake3_256(keyUtf8);
+    const std::string hex = logos::installer::hash::to_hex_lower(
+        std::span<const std::uint8_t>(digest.data(), 4));  // 8 hex chars
 
-    if (!endpointDirFitsMacOs(epDir)) {
-        res.error = QStringLiteral("Computed endpoint_dir exceeds macOS sun_path safety bound (%1 bytes): %2")
-                        .arg(QFile::encodeName(epDir).size())
-                        .arg(epDir);
+#ifdef Q_OS_UNIX
+    // e.g. /Users/someone/.lcn-bc/01234567 (31 bytes).
+    return QDir::homePath() + QStringLiteral("/.lcn-bc/") + QString::fromStdString(hex);
+#else
+    return QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
+                           QStringLiteral("/lcn-bc/") + QString::fromStdString(hex));
+#endif
+}
+
+ShortSessionDirResult ensureShortSessionDir(const QString& dataDir) {
+    ShortSessionDirResult res;
+    const QString sessionDir = computeShortSessionDir(dataDir);
+    const QString parentDir = QFileInfo(sessionDir).path();
+
+    if (!sessionDirFitsSockets(sessionDir)) {
+        res.error = QStringLiteral(
+                        "The node's session directory would be %1 (%2 bytes), too long for its Unix "
+                        "sockets. Start Logos Basecamp with --user-dir on a shorter path.")
+                        .arg(sessionDir)
+                        .arg(QFile::encodeName(sessionDir).size());
         return res;
     }
 
 #ifdef Q_OS_UNIX
     QString err;
-    if (!ensurePrivateDir0700(baseDir, &err) || !ensurePrivateDir0700(runDir, &err) ||
-        !ensurePrivateDir0700(epDir, &err)) {
+    if (!ensurePrivateDir0700(parentDir, &err)) {
         res.error = err;
         return res;
     }
 #else
-    if (!QDir().mkpath(epDir)) {
-        res.error = QStringLiteral("Failed to create socket directory: %1").arg(epDir);
+    if (!QDir().mkpath(parentDir)) {
+        res.error = QStringLiteral("Failed to create directory: %1").arg(parentDir);
         return res;
     }
 #endif
 
     res.ok = true;
-    res.runDir = runDir;
-    res.endpointDir = epDir;
+    res.sessionDir = sessionDir;
     return res;
 }
 

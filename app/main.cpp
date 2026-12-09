@@ -124,6 +124,7 @@ int main(int argc, char* argv[])
     QString remoteEndpointArg;
     QString remoteNodeNameArg;
     QString remoteRuntimeIdArg;
+    bool developmentTrustArg = false;
 
     {
         QCommandLineParser parser;
@@ -156,6 +157,12 @@ int main(int argc, char* argv[])
             QStringLiteral("Remote logosd runtime instance UUID v4."),
             QStringLiteral("uuid"));
         parser.addOption(remoteRuntimeIdOption);
+
+        QCommandLineOption developmentTrustOption(QStringLiteral("development-trust"),
+            QStringLiteral("When Basecamp initializes a new node session, turn development trust on "
+                           "(logosctl init --development). The node is then NON-PRODUCTION: packages "
+                           "signed with development keys verify on it. Off unless given."));
+        parser.addOption(developmentTrustOption);
 
         QCommandLineOption uriOption(QStringLiteral("uri"),
             QStringLiteral("A basecamp:// URL to open."),
@@ -221,6 +228,7 @@ int main(int argc, char* argv[])
         remoteEndpointArg = parser.value(remoteEndpointOption);
         remoteNodeNameArg = parser.value(remoteNodeNameOption);
         remoteRuntimeIdArg = parser.value(remoteRuntimeIdOption);
+        developmentTrustArg = parser.isSet(developmentTrustOption);
         launchUri = parser.value(uriOption);
         forceNewInstance = parser.isSet(newInstanceOption);
 
@@ -331,8 +339,10 @@ int main(int argc, char* argv[])
     (void)remoteEndpointArg;
     (void)remoteNodeNameArg;
     (void)remoteRuntimeIdArg;
+    (void)developmentTrustArg;
 #else
     logos::lcn::NodeConnectionConfig nodeConfig;
+    nodeConfig.allowDevTrust = developmentTrustArg;
     if (!externalSessionDir.isEmpty()
         || nodeModeArg.compare(QLatin1String("external"), Qt::CaseInsensitive) == 0) {
         nodeConfig.mode = logos::lcn::NodeConnectionMode::ExternalLocal;

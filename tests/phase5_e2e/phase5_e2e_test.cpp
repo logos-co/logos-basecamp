@@ -270,12 +270,13 @@ private slots:
         QVERIFY2(parsedDesc.has_value(), parsedDesc ? "" : parsedDesc.error().c_str());
         const auto contractDesc = std::move(*parsedDesc);
 
-        QTemporaryDir sessionTmp;
+        // Basecamp's data directory, short enough that the node's session is `<data>/node`.
+        QTemporaryDir sessionTmp(QStringLiteral("/tmp/bcp-XXXXXX"));
         QVERIFY(sessionTmp.isValid());
 
         NodeConnectionConfig cfg;
         cfg.mode = NodeConnectionMode::ManagedLocal;
-        cfg.sessionDir = sessionTmp.path();
+        cfg.sessionDir = QDir(sessionTmp.path()).canonicalPath();
         cfg.logosdPath = logosdPath;
         cfg.logosctlPath = logosctlPath;
         cfg.moduleHostPath = moduleHostPath;
@@ -492,7 +493,7 @@ private slots:
         {
             NodeConnectionConfig remoteCfg;
             remoteCfg.mode = NodeConnectionMode::RemoteFacades;
-            remoteCfg.sessionDir = managed.activeSessionDir();
+            remoteCfg.sessionDir = cfg.sessionDir;  // the data directory: it attaches to `<data>/node`
             remoteCfg.remoteEndpoint = QStringLiteral("127.0.0.1:8443");
             remoteCfg.remoteNodeName = QStringLiteral("remote-test-node");
             remoteCfg.remoteRuntimeId = QStringLiteral("rt-remote-phase5");

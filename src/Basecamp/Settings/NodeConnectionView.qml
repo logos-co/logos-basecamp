@@ -87,6 +87,18 @@ Item {
                             wrapMode: Text.WordWrap
                         }
 
+                        // BCP l.404, D27: a node with development trust is non-production and says so.
+                        LogosText {
+                            objectName: "nodeConnection.nonProduction"
+                            Layout.fillWidth: true
+                            visible: !!root.nodeStatus.nonProduction
+                            text: qsTr("NON-PRODUCTION node: development trust is on, so packages signed with "
+                                       + "development keys install and run. Do not keep funds or real data here.")
+                            font.weight: Theme.typography.weightBold
+                            color: Theme.palette.warning
+                            wrapMode: Text.WordWrap
+                        }
+
                         LogosText {
                             Layout.fillWidth: true
                             visible: !!(root.nodeStatus.sessionDir && root.nodeStatus.sessionDir.length > 0)
@@ -98,9 +110,9 @@ Item {
 
                         LogosText {
                             Layout.fillWidth: true
-                            visible: !!(root.nodeStatus.daemonVersion && root.nodeStatus.daemonVersion.length > 0)
+                            visible: !!(root.nodeStatus.version && root.nodeStatus.version.length > 0)
                             text: qsTr("Daemon: %1 (trust rev %2)")
-                                .replace("%1", String(root.nodeStatus.daemonVersion || ""))
+                                .replace("%1", String(root.nodeStatus.version || ""))
                                 .replace("%2", String(root.nodeStatus.trustRevision || 0))
                             font.pixelSize: Theme.typography.secondaryText
                             color: Theme.palette.textSecondary

@@ -4,6 +4,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QProcessEnvironment>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -35,12 +36,28 @@ private slots:
         QVERIFY2(!pmLib.isEmpty() && QFile::exists(pmLib), "TEST_PM_LIB missing");
         QVERIFY2(!localStoreLib.isEmpty() && QFile::exists(localStoreLib), "TEST_LOCAL_STORE_LIB missing");
 
-        QTemporaryDir sessionTmp;
+        // Basecamp's data directory, short enough that the node's session is `<data>/node`.
+        QTemporaryDir sessionTmp(QStringLiteral("/tmp/bcd-XXXXXX"));
         QVERIFY(sessionTmp.isValid());
+        const QString dataDir = QDir(sessionTmp.path()).canonicalPath();
+
+        // The user's own files in the data directory, which managed mode must never touch.
+        auto writeFile = [](const QString& path, const QByteArray& bytes) {
+            QDir().mkpath(QFileInfo(path).path());
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        const QStringList userFiles{
+            dataDir + QStringLiteral("/plugins/demo_ui/manifest.cbor"),
+            dataDir + QStringLiteral("/modules/demo/libdemo.so"),
+            dataDir + QStringLiteral("/logs/basecamp.log"),
+            dataDir + QStringLiteral("/keyring.dat"),
+        };
+        for (const QString& f : userFiles) QVERIFY(writeFile(f, "user data"));
 
         NodeConnectionConfig cfg;
         cfg.mode = NodeConnectionMode::ManagedLocal;
-        cfg.sessionDir = sessionTmp.path();
+        cfg.sessionDir = dataDir;
         cfg.logosdPath = logosdPath;
         cfg.logosctlPath = logosctlPath;
         cfg.moduleHostPath = moduleHostPath;
@@ -50,13 +67,36 @@ private slots:
         cfg.httpsFetchLibPath = httpsFetchLib;
         cfg.intentsLibPath = intentsLib;
 
+        // A node directory that holds files but no runtime state is refused, and nothing is deleted
+        // (it used to be removed recursively, with the user's directory when that was the session).
+        const QString nodeDir = dataDir + QStringLiteral("/node");
+        const QString stray = nodeDir + QStringLiteral("/stray.txt");
+        QVERIFY(writeFile(stray, "not a session"));
+        {
+            LcnCoreRuntime refused(cfg);
+            refused.start();
+            QVERIFY(!refused.isConnected());
+            QVERIFY2(refused.lastError().contains(QStringLiteral("does not delete it")),
+                     qUtf8Printable(refused.lastError()));
+        }
+        QVERIFY(QFile::exists(stray));
+        for (const QString& f : userFiles) QVERIFY2(QFile::exists(f), qUtf8Printable(f));
+        QVERIFY(QFile::remove(stray));  // the user's decision, made by the test
+
         LcnCoreRuntime managed(cfg);
         managed.start();
         QVERIFY2(managed.isConnected(), qUtf8Printable(managed.lastError()));
 
-        // [G58]: verify short socket dir constraint
-        const QString epDir = managed.runDir() + QStringLiteral("/ep");
-        QVERIFY2(endpointDirFitsMacOs(epDir), qUtf8Printable(epDir));
+        // The session is a directory of its own, the user's files are untouched, and its sockets fit
+        // ([G58]).
+        QCOMPARE(managed.activeSessionDir(), nodeDir);
+        QVERIFY(sessionDirFitsSockets(managed.activeSessionDir()));
+        for (const QString& f : userFiles) QVERIFY2(QFile::exists(f), qUtf8Printable(f));
+
+        // Development trust is off unless selected: the node is production (BCP l.403-404, D27).
+        QVERIFY(!managed.isNonProduction());
+        QCOMPARE(managed.nodeStatus().value(QStringLiteral("deployment")).toString(),
+                 QStringLiteral("production"));
 
         // 1. daemon-info
         const auto info = managed.daemonInfo();

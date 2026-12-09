@@ -329,6 +329,7 @@ nix build github:logos-co/logos-basecamp/logos-core-nim#logos-qt-mcp -o ./out-qt
 |---|---|
 | `-u, --user-dir <path>` | Override the Basecamp data directory (isolates `plugins/`, `modules/`, `module_data/`, logs) |
 | `--session-dir <path>` | Attach to an already-running local `logosd` session directory (External Local mode) |
+| `--development-trust` | Managed mode only, when Basecamp initializes a new node session: turn development trust on (`logosctl init --development`). The node is then **non-production**. Off unless given; needed for apps built with `devSign = true` |
 | `--node-mode <mode>` | Connection mode: `managed` (default), `external`, or `remote` |
 | `--remote-endpoint <host:port>` | Remote `logosd` endpoint when `--node-mode remote` |
 | `--remote-node-name <name>` | Display label for the remote node |
@@ -356,7 +357,10 @@ nix build github:logos-co/logos-basecamp/logos-core-nim#logos-qt-mcp -o ./out-qt
   - Fix: Stop `logosd` and clear `<session>/state/modules/blockchain/node` (keeping `keystore.yaml` and `prover/` intact), then restart `logosd`.
 - **macOS `unix socket path too long` errors**:
   - Cause: macOS limits `sockaddr_un.sun_path` to 104 bytes.
-  - Fix: Use a short `--session-dir` path such as `/tmp/lcn-bc/t/session`.
+  - Fix: Use a short `--session-dir` path such as `/tmp/lcn-bc/t/session`. In managed mode Basecamp picks the node's session itself (`<data dir>/node`, or `~/.lcn-bc/<8 hex>` when that is too long) and says so in its log; if even that does not fit, start it with a shorter `--user-dir`.
+- **Managed mode refuses to start: "holds files but no runtime state"**:
+  - Cause: the node's session directory (`<data dir>/node` or `~/.lcn-bc/<8 hex>`) exists and is not empty, but has no `state/store/runtime-state.cbor`. Basecamp never deletes it.
+  - Fix: move the directory aside (or repair it with `logosctl`), then start Basecamp again.
 - **UI app fails to load with an integrity error**:
   - Cause: A QML, JS, SVG, or CBOR file inside `<user-dir>/plugins/<app_id>/` was modified without updating `artifacts.cbor`.
   - Fix: Re-stage the app from its Nix LGX build output and regenerate canonical BLAKE3-256 hashes in `artifacts.cbor`.

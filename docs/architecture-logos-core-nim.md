@@ -111,7 +111,7 @@ flowchart TB
 flowchart LR
     START["LogosBasecamp Startup"] --> MODE{"Node Mode"}
 
-    MODE -->|"managed (default)"| M1["Create short runtime dir\n(ShortSocketDir, max 104 B on macOS)"]
+    MODE -->|"managed (default)"| M1["Session dir of its own:\n<data dir>/node, or ~/.lcn-bc/<8 hex>\nwhen that is too long for sun_path"]
     M1 --> M2["Generate daemon-config.cbor\n(ui_bridge + companion modules +\nembedded PM and AppMgr backends)"]
     M2 --> M3["Spawn bundled logosd subprocess\nWait for basecamp.sock and ctl.sock"]
     M3 --> CONN["Connect DaemonBridgeClient\n+ DaemonCtlClient"]
@@ -126,6 +126,9 @@ flowchart LR
 ```
 
 - **Managed mode**: Logos Basecamp owns the full lifecycle of a local `logosd` process, writes a `0600` `daemon-config.cbor` with BLAKE3-256 hashes of all bundled artifacts, creates an empty `logos-core-nim.catalog.v1` in `lcn_local_store`, and shuts `logosd` down cleanly when Basecamp exits.
+  - **Where the node lives.** The node's session is a directory of its own, `<data dir>/node`, never the data directory itself. When that path is too long for the node's Unix sockets (75 bytes on macOS, 79 on Linux: logosd's bound, DECISIONS G58), it is `~/.lcn-bc/<8 hex>` instead, which is persistent and owner-only. It is never under `/tmp`, which the OS clears.
+  - **Nothing is deleted.** Basecamp initializes a session only where the directory is absent or empty. A node directory that holds files but no runtime state is refused with a message, and the user decides what to do with it.
+  - **Development trust is off** unless the operator starts Basecamp with `--development-trust` (it then runs `logosctl init --development`, D27). Such a node is **non-production**: logosd says so in its log and every `logosctl` reply, and Basecamp shows a NON-PRODUCTION line under **Settings → Node Connection** and logs a warning. Packages signed with development keys (`devSign`) verify only on such a node.
 - **External Local mode (`--session-dir`)**: Basecamp attaches to an already-running `logosd` (such as a 24-module `lcn-node` session). Basecamp inspects and interacts with the daemon via `basecamp.sock`, `basecamp-inspector.sock`, and `ctl.sock`, but leaves daemon startup/shutdown to the external supervisor.
 - **Remote mode (`--node-mode remote`)**: Connects over mTLS via `logos_remote`. Capability Authority enforces `"remote": "never"` on local-only policy classes (for example, `blockchain` `spend`, `keys`, and `pow-mining`), so sensitive host operations cannot be invoked remotely.
 

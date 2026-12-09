@@ -65,6 +65,14 @@ bool writeFile0600(const QString& path, std::span<const std::uint8_t> data, QStr
     return true;
 }
 
+// Whether `path` names nothing, or an empty directory: what `logosctl init` accepts.
+bool sessionDirAbsentOrEmpty(const QString& path) {
+    const QFileInfo fi(path);
+    if (!fi.exists() && !fi.isSymLink()) return true;
+    if (!fi.isDir() || fi.isSymLink()) return false;
+    return QDir(path).isEmpty(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+}
+
 bool ensurePrivateDir(const QString& path) {
     if (!QDir().mkpath(path)) return false;
 #ifdef Q_OS_UNIX
@@ -484,30 +492,65 @@ void LcnCoreRuntime::start() {
 
     bool ok = false;
     if (m_config.mode == NodeConnectionMode::ExternalLocal) {
-        ok = attachExternalDaemon();
+        QString sessDir = m_config.sessionDir;
+        if (sessDir.isEmpty()) {
+            sessDir = QDir::home().filePath(QStringLiteral(".logos-core"));
+        }
+        ok = attachExternalDaemon(sessDir);
     } else {
-        // ManagedLocal or RemoteFacades: if an external daemon is already live at
-        // the configured session dir, attach; otherwise spawn managed logosd.
-        if (!m_config.sessionDir.isEmpty() && attachExternalDaemon()) {
+        // ManagedLocal or RemoteFacades: `sessionDir` is Basecamp's data directory, and the
+        // node's session is a directory of its own derived from it. If a daemon is already live
+        // in that session, attach; otherwise spawn managed logosd.
+        const QString managedDir = managedSessionDir(&m_lastError);
+        if (managedDir.isEmpty()) {
+            ok = false;
+        } else if (QFileInfo::exists(QDir(managedDir).filePath(QStringLiteral("run/logosctl.sock"))) &&
+                   attachExternalDaemon(managedDir)) {
             ok = true;
         } else {
-            ok = startManagedDaemon();
+            m_lastError.clear();
+            ok = startManagedDaemon(managedDir);
         }
     }
 
     m_started = ok;
     if (ok) {
         refreshCacheInternal();
+        if (isNonProduction()) {
+            // BCP l.404, D27: a node with development trust says so in operator-facing diagnostics.
+            qWarning().noquote() << "LcnCoreRuntime: NON-PRODUCTION deployment: the node at"
+                                 << m_activeSessionDir
+                                 << "has development trust on (D27); packages signed with development"
+                                    " keys verify on it.";
+        }
     } else if (!m_lastError.isEmpty()) {
         qWarning().noquote() << "LcnCoreRuntime:" << m_lastError;
     }
 }
 
-bool LcnCoreRuntime::attachExternalDaemon() {
-    QString sessDir = m_config.sessionDir;
-    if (sessDir.isEmpty()) {
-        sessDir = QDir::home().filePath(QStringLiteral(".logos-core"));
+QString LcnCoreRuntime::managedSessionDir(QString* errorOut) const {
+    // The node's session never is Basecamp's data directory itself, which holds the user's
+    // plugins, modules, logs and keyring: a directory of its own, `<data dir>/node`, when its
+    // sockets fit `sun_path` ([G58]); otherwise a persistent short directory, never under /tmp
+    // ([IMPL]; ShortSocketDir.h).
+    const QString dataDir = m_config.sessionDir.isEmpty()
+                                ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                                : m_config.sessionDir;
+    const QString preferred = QDir::cleanPath(QDir(dataDir).absoluteFilePath(QStringLiteral("node")));
+    if (sessionDirFitsSockets(preferred)) {
+        return preferred;
     }
+    const ShortSessionDirResult shortDir = ensureShortSessionDir(dataDir);
+    if (!shortDir.ok) {
+        if (errorOut) *errorOut = shortDir.error;
+        return {};
+    }
+    qInfo().noquote() << "LcnCoreRuntime:" << preferred
+                      << "is too long for the node's sockets; its session is at" << shortDir.sessionDir;
+    return shortDir.sessionDir;
+}
+
+bool LcnCoreRuntime::attachExternalDaemon(const QString& sessDir) {
     const QString runDir = QDir(sessDir).filePath(QStringLiteral("run"));
     const QString ctlSock = QDir(runDir).filePath(QStringLiteral("logosctl.sock"));
     const QString bridgeSock = QDir(runDir).filePath(QStringLiteral("basecamp.sock"));
@@ -547,29 +590,11 @@ bool LcnCoreRuntime::attachExternalDaemon() {
     return true;
 }
 
-bool LcnCoreRuntime::startManagedDaemon() {
+bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
     const QString logosdExe = resolveBinary(m_config.logosdPath, QStringLiteral("logosd"));
     if (logosdExe.isEmpty()) {
         m_lastError = QStringLiteral("logosd executable not found; running disconnected");
         return false;
-    }
-
-    // Ensure short socket directory (<= 47 bytes on macOS so sun_path <= 104, [G58], R1).
-    const QString sessionKey = m_config.sessionDir.isEmpty()
-                                   ? QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
-                                   : m_config.sessionDir;
-    const ShortSocketDirResult shortDir = ensureShortSocketDir(sessionKey);
-    if (!shortDir.ok) {
-        m_lastError = shortDir.error;
-        return false;
-    }
-
-    // Use the parent of shortDir.runDir as logosd's session dir when sessionKey is too long
-    // for macOS sun_path (<session>/run/ep <= 47 bytes).
-    QString daemonSessionDir = m_config.sessionDir;
-    if (daemonSessionDir.isEmpty() ||
-        !endpointDirFitsMacOs(QDir(daemonSessionDir).filePath(QStringLiteral("run/ep")))) {
-        daemonSessionDir = QFileInfo(shortDir.runDir).path();
     }
 
     // Resolve companion artifacts if not explicitly overridden.
@@ -601,6 +626,19 @@ bool LcnCoreRuntime::startManagedDaemon() {
                               .arg(daemonSessionDir);
             return false;
         }
+
+        // `logosctl init` requires the session directory to be absent or empty. Basecamp never
+        // deletes it to get there: a directory with content but no runtime state is refused, and
+        // the user decides what happens to it ([IMPL]).
+        if (!sessionDirAbsentOrEmpty(daemonSessionDir)) {
+            m_lastError = QStringLiteral(
+                              "The node's session directory %1 holds files but no runtime state "
+                              "(state/store/runtime-state.cbor). Logos Basecamp does not delete it. Move "
+                              "it aside or repair it with logosctl, then start again.")
+                              .arg(daemonSessionDir);
+            return false;
+        }
+
         const QString initRunDir = QDir(daemonSessionDir).filePath(QStringLiteral("run"));
         const QString placeholderRtId = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
         const auto cfgBytes = buildManagedDaemonConfigCbor(
@@ -612,9 +650,6 @@ bool LcnCoreRuntime::startManagedDaemon() {
             m_lastError = ioErr;
             return false;
         }
-
-        // `logosctl init` requires the session directory to be absent or empty.
-        QDir(daemonSessionDir).removeRecursively();
 
         QProcess initProc;
         initProc.setProgram(resolved.logosctlPath);
@@ -784,6 +819,7 @@ QVariantMap LcnCoreRuntime::nodeStatus() const {
         m[QStringLiteral("runtimeInstanceId")] =
             QString::fromStdString(m_cachedDaemonInfo->runtime_instance_id);
         m[QStringLiteral("deployment")] = QString::fromStdString(m_cachedDaemonInfo->deployment);
+        m[QStringLiteral("nonProduction")] = isNonProduction();
         m[QStringLiteral("trustRevision")] = static_cast<qulonglong>(m_cachedDaemonInfo->trust_revision);
     }
     return m;
@@ -817,7 +853,11 @@ bool LcnCoreRuntime::canInvokeOperation(const QString& methodName,
 
 bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QString* errorOut) {
     stop();
+    // The development-trust selection is the operator's, made at launch; a switch from the UI
+    // keeps it and cannot turn it on.
+    const bool devTrust = m_config.allowDevTrust;
     m_config = newConfig;
+    m_config.allowDevTrust = devTrust;
     m_cachedDaemonInfo.reset();
     m_cachedModules.clear();
     start();

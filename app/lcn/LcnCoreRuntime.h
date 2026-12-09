@@ -38,7 +38,10 @@ struct ExtraModuleSpec {
 
 struct NodeConnectionConfig {
     NodeConnectionMode mode = NodeConnectionMode::ManagedLocal;
-    QString sessionDir;       // External session dir or managed persistent data root
+    // External: the session dir. Managed and remote: Basecamp's data directory; the node's
+    // session is `<sessionDir>/node`, or a short persistent directory when that is too long for
+    // its sockets (LcnCoreRuntime::managedSessionDir).
+    QString sessionDir;
     QString logosdPath;       // Path to logosd binary (auto-discovered beside LogosBasecamp / PATH)
     QString logosctlPath;     // Path to logosctl binary (optional)
     QString moduleHostPath;   // Optional override for logos-module-host
@@ -50,7 +53,10 @@ struct NodeConnectionConfig {
     QString remoteEndpoint;   // Mode T2-Remote: host:port
     QString remoteNodeName;   // Mode T2-Remote: friendly name
     QString remoteRuntimeId;  // Mode T2-Remote: remote runtime UUID v4
-    bool allowDevTrust = true;
+    // Development trust (D27) for a session Basecamp initializes: off unless the operator selects
+    // it (`--development-trust`), and the node then calls itself non-production (BCP l.403-404).
+    // It applies only at `logosctl init`; a session keeps the switch its trust file holds.
+    bool allowDevTrust = false;
     std::vector<ExtraModuleSpec> extraModules;
 };
 
@@ -100,6 +106,10 @@ public:
     NodeConnectionMode nodeMode() const { return m_config.mode; }
     QString nodeModeName() const;
     bool isRemoteReadOnly() const { return m_config.mode == NodeConnectionMode::RemoteFacades; }
+    // Whether the connected node reports itself non-production (development trust on, D27).
+    bool isNonProduction() const {
+        return m_cachedDaemonInfo && m_cachedDaemonInfo->deployment == "non-production";
+    }
     QVariantMap nodeStatus() const;
 
     // Mode T2-Remote fail-closed policy guard ([G327] _sensitive, [G758] remote="never").
@@ -169,8 +179,11 @@ public:
     static std::vector<std::uint8_t> buildInitialTrustCbor(bool development);
 
 private:
-    bool startManagedDaemon();
-    bool attachExternalDaemon();
+    // The managed node's session directory, derived from the data directory in `sessionDir`
+    // (never that directory itself); empty with `errorOut` set when no path fits.
+    QString managedSessionDir(QString* errorOut) const;
+    bool startManagedDaemon(const QString& daemonSessionDir);
+    bool attachExternalDaemon(const QString& sessionDir);
     bool waitForSockets(int timeoutMs);
     void refreshCacheInternal() const;
     std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
