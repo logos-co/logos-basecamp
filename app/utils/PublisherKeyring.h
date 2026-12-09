@@ -14,16 +14,17 @@ namespace logos::trust {
 
 enum class LiveReloadStatus {
     AppliedOnline,      // logosd atomically persisted trust.cbor + trust-mark.cbor online
-    DaemonUnavailable,  // offline or daemon unreachable -> persist locally + flag restartRequired
-    Rejected,           // daemon rejected invalid trust input -> fail without writing or flagging restart
+    DaemonUnavailable,  // no node is running: the change fails; nothing is written
+    Rejected,           // the node refused the change: it fails; nothing is written
 };
 
 // Trusted publishers backed by canonical `logos-core-nim.trust.v2` (`trust.cbor`)
 // with SLH-DSA-SHA2-192s 48-byte public keys + `kid`s and monotonic revision
 // continuity ([BC-C7], [I179]).
 //
-// Additive anchor additions can reload online via `logosctl reload-package-trust`
-// ([O-BC1]); removals/withdrawals persist `trust.cbor` and flag `restartRequired`.
+// The shell reads the node's `trust.cbor` but never writes it. An addition goes to the running
+// node as `logosctl reload-package-trust` (O-BC1: owner-only, additive only), which persists and
+// applies it; a removal is a withdrawal, done by the operator offline with `logosctl trust`.
 class PublisherKeyring : public QObject {
     Q_OBJECT
 public:
@@ -39,7 +40,6 @@ public:
     void setLiveReloadCallback(ReloadCallback cb) { m_liveReload = std::move(cb); }
 
     bool readable() const { return m_readable; }
-    bool restartRequired() const { return m_restartRequired; }
     const TrustDocument& document() const { return m_doc; }
 
     // QML rows: `{ name (kid), kid, publicKey, fingerprint, displayName, url,
@@ -48,8 +48,8 @@ public:
 
     void refresh();
 
-    // Adds a trusted SLH-DSA-SHA2-192s publisher anchor (strictly monotonic revision).
-    // Performs additive live reload when a callback is configured ([BC-C7]).
+    // Adds a trusted SLH-DSA-SHA2-192s publisher anchor (strictly monotonic revision) through the
+    // running node's additive reload. Fails, writing nothing, when no node runs or it refuses.
     bool addPublisher(const QString& kid,
                       const QString& publicKeyHex,
                       const QStringList& packages,
@@ -57,17 +57,16 @@ public:
                       const QString& url = {},
                       QString* errorOut = nullptr);
 
-    // Removes an anchor by `kid` (persists revision+1 to `trust.cbor` and sets
-    // `restartRequired = true` because trust withdrawals require logosd restart per [I179]).
+    // Always refuses, with the `logosctl trust anchor remove` command to run instead: a withdrawal
+    // applies only offline ([I179]), and the shell does not write the node's trust file.
     bool removePublisher(const QString& kid, QString* errorOut = nullptr);
 
 signals:
     void changed();
     void changeFailed(const QString& keyName, const QString& message);
-    void restartRequiredChanged();
 
 private:
-    bool saveDocument(const TrustDocument& nextDoc, bool tryLiveReload, QString* errorOut);
+    bool saveDocument(const TrustDocument& nextDoc, QString* errorOut);
     bool isLogosKey(std::span<const std::uint8_t> pubKey) const;
 
     const LogosKeys m_logos;
@@ -75,7 +74,6 @@ private:
     ReloadCallback m_liveReload;
     TrustDocument m_doc;
     bool m_readable = false;
-    bool m_restartRequired = false;
     QSet<QString> m_removing;
 };
 

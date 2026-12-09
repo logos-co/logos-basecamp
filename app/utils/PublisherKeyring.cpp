@@ -3,13 +3,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QSaveFile>
 
 #include <algorithm>
-
-#ifdef Q_OS_UNIX
-#include <sys/stat.h>
-#endif
 
 namespace logos::trust {
 
@@ -110,74 +105,43 @@ void PublisherKeyring::refresh() {
     emit changed();
 }
 
-bool PublisherKeyring::saveDocument(const TrustDocument& nextDoc,
-                                    bool tryLiveReload,
-                                    QString* errorOut) {
+bool PublisherKeyring::saveDocument(const TrustDocument& nextDoc, QString* errorOut) {
     std::string err;
     if (!validateTrustDocument(nextDoc, &err)) {
         if (errorOut) *errorOut = QString::fromStdString(err);
         return false;
     }
     if (m_readable && m_doc.revision > 0) {
-        const ContinuityCheck cc = checkTrustContinuity(m_doc, nextDoc, /*require_additive_only=*/false);
+        const ContinuityCheck cc = checkTrustContinuity(m_doc, nextDoc, /*require_additive_only=*/true);
         if (!cc.ok) {
             if (errorOut) *errorOut = QString::fromStdString(cc.error);
             return false;
         }
     }
 
-    const std::vector<std::uint8_t> encoded = encodeTrustCbor(nextDoc);
-
-    auto writeAtomic0600 = [&]() -> bool {
-        if (m_trustPath.isEmpty()) return true;
-        QDir().mkpath(QFileInfo(m_trustPath).absolutePath());
-        QSaveFile sf(m_trustPath);
-        if (!sf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-            if (errorOut) *errorOut = sf.errorString();
-            return false;
-        }
-        const qint64 written = sf.write(reinterpret_cast<const char*>(encoded.data()),
-                                        static_cast<qint64>(encoded.size()));
-        if (written != static_cast<qint64>(encoded.size())) {
-            sf.cancelWriting();
-            if (errorOut) *errorOut = QStringLiteral("Short write to trust.cbor");
-            return false;
-        }
-        if (!sf.commit()) {
-            if (errorOut) *errorOut = sf.errorString();
-            return false;
-        }
-#ifdef Q_OS_UNIX
-        ::chmod(QFile::encodeName(m_trustPath).constData(), 0600);
-#endif
-        return true;
-    };
-
-    // [P2-C3]: When attached to a live connected logosd, invoke `reload-package-trust`
-    // FIRST (which atomically persists trust.cbor + trust-mark.cbor inside logosd).
-    // Only write via QSaveFile + set m_restartRequired when offline/unavailable or on
-    // withdrawal ([I179]); never write or flag restart on daemon validation rejection!
-    if (tryLiveReload && m_liveReload) {
-        QString reloadErr;
-        const LiveReloadStatus status = m_liveReload(encoded, &reloadErr);
-        if (status == LiveReloadStatus::Rejected) {
-            if (errorOut) *errorOut = reloadErr.isEmpty() ? QStringLiteral("Trust update rejected by daemon") : reloadErr;
-            return false;
-        }
-        if (status == LiveReloadStatus::DaemonUnavailable) {
-            if (!writeAtomic0600()) return false;
-            m_restartRequired = true;
-            emit restartRequiredChanged();
-        }
-        // AppliedOnline: logosd atomically persisted trust.cbor + trust-mark.cbor online.
-    } else {
-        if (!writeAtomic0600()) return false;
-        if (!tryLiveReload) {
-            // Withdrawals always require a full logosd restart ([I179]).
-            m_restartRequired = true;
-            emit restartRequiredChanged();
-        }
+    // The shell never writes the node's trust file itself: an addition goes to the running
+    // logosd as `reload-package-trust`, which checks it, persists trust.cbor and its mark, and
+    // applies it (O-BC1, owner-only and additive only). With no running node there is nothing to
+    // do here; the operator uses `logosctl trust` offline ([IMPL]).
+    if (!m_liveReload) {
+        if (errorOut) *errorOut = tr("No node to send the trust change to.");
+        return false;
     }
+    const std::vector<std::uint8_t> encoded = encodeTrustCbor(nextDoc);
+    QString reloadErr;
+    const LiveReloadStatus status = m_liveReload(encoded, &reloadErr);
+    if (status == LiveReloadStatus::Rejected) {
+        if (errorOut) *errorOut = reloadErr.isEmpty() ? tr("The node refused the trust change.") : reloadErr;
+        return false;
+    }
+    if (status == LiveReloadStatus::DaemonUnavailable) {
+        if (errorOut) {
+            *errorOut = tr("The node is not running, so the publisher was not added. Start the node and "
+                           "try again, or add it offline with `logosctl trust anchor add`.");
+        }
+        return false;
+    }
+    // AppliedOnline: logosd persisted trust.cbor and trust-mark.cbor and applied them.
 
     m_doc = nextDoc;
     m_readable = true;
@@ -251,7 +215,7 @@ bool PublisherKeyring::addPublisher(const QString& kid,
     }
 
     QString saveErr;
-    if (!saveDocument(next, /*tryLiveReload=*/true, &saveErr)) {
+    if (!saveDocument(next, &saveErr)) {
         if (errorOut) *errorOut = saveErr;
         emit changeFailed(kid, saveErr);
         return false;
@@ -260,41 +224,16 @@ bool PublisherKeyring::addPublisher(const QString& kid,
 }
 
 bool PublisherKeyring::removePublisher(const QString& kid, QString* errorOut) {
-    if (m_removing.contains(kid)) return false;
-    m_removing.insert(kid);
-    emit changed();
-
-    TrustDocument next = m_doc;
-    next.format = std::string(kTrustFormatV2);
-    next.signing_profile = std::string(kSigningProfileSlhDsa192s);
-    next.revision = m_doc.revision + 1;
-
-    const auto oldSize = next.anchors.size();
-    next.anchors.erase(
-        std::remove_if(next.anchors.begin(), next.anchors.end(),
-                       [&](const TrustAnchor& a) {
-                           return QString::fromStdString(formatKid(a.kid)) == kid;
-                       }),
-        next.anchors.end());
-
-    m_removing.remove(kid);
-    if (next.anchors.size() == oldSize) {
-        const QString msg = QStringLiteral("Publisher anchor not found: %1").arg(kid);
-        if (errorOut) *errorOut = msg;
-        emit changeFailed(kid, msg);
-        emit changed();
-        return false;
-    }
-
-    QString saveErr;
-    // Trust withdrawals cannot reload online ([I179]); persist + require daemon restart.
-    if (!saveDocument(next, /*tryLiveReload=*/false, &saveErr)) {
-        if (errorOut) *errorOut = saveErr;
-        emit changeFailed(kid, saveErr);
-        emit changed();
-        return false;
-    }
-    return true;
+    // Removing an anchor withdraws trust, which never applies to a running node ([I179]); the
+    // shell does not write the trust file to stage it. The operator removes it offline.
+    const QString msg =
+        tr("Removing a publisher is done on the node while it is stopped: run `logosctl "
+           "--session-dir %1 trust anchor remove --kid %2`, then start the node again.")
+            .arg(m_trustPath.isEmpty() ? QStringLiteral("<session>") : QFileInfo(m_trustPath).absolutePath(),
+                 kid);
+    if (errorOut) *errorOut = msg;
+    emit changeFailed(kid, msg);
+    return false;
 }
 
 }  // namespace logos::trust
