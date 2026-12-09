@@ -105,15 +105,13 @@ QStringList configure(QQmlEngine* engine,
         importPaths.prepend(appLibDir);
     engine->setImportPathList(importPaths);
 
-    // SECURITY: do NOT add the (untrusted) module install dir to the native
-    // plugin search path. Qt's default pluginPathList is kept intact so vetted
-    // modules — QtQuick and friends, whose qmldir legitimately declares an
-    // `optional plugin` resolved relative to their own dir — still load. The
-    // module's own dir is deliberately absent here; combined with the qmldir
-    // check in RestrictedUrlInterceptor below, a sandboxed ui_qml module cannot
-    // get a native .so dlopen()ed into the host process. (Previously installDir
-    // was prepended here, which — together with the module dir being on the
-    // import path — let a qmldir 'plugin' directive load arbitrary native code.)
+    // SECURITY: Qt looks for a qmldir's plugin only beside the qmldir ("."),
+    // which is how QtQuick and friends load theirs. That is the only place the
+    // qmldir check in RestrictedUrlInterceptor below looks, so nothing else may
+    // be searched: not the module's own dir (once prepended here, it let a
+    // qmldir 'plugin' line load arbitrary native code), nor a dir from
+    // $QML_PLUGIN_PATH, which Qt adds to every engine.
+    engine->setPluginPathList({QStringLiteral(".")});
     engine->setNetworkAccessManagerFactory(new DenyAllNAMFactory(pluginLabel));
 
     // Every ui_qml engine has a private, bounded, in-memory image provider.

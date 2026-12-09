@@ -48,7 +48,7 @@ public:
 
 private:
     bool isUnder(const QString& canonicalPath, const QStringList& roots) const;
-    bool qmldirDeclaresNativePlugin(const QString& qmldirPath) const;
+    bool qmldirPluginsAreTrusted(const QString& reachedPath, const QString& canonicalPath) const;
     bool isReservedLogosProbeInUntrustedRoot(const QString& localPath,
                                              QString* matchedName) const;
     QString labelSuffix() const;
