@@ -81,7 +81,11 @@ private slots:
         }
         QVERIFY(QFile::exists(stray));
         for (const QString& f : userFiles) QVERIFY2(QFile::exists(f), qUtf8Printable(f));
-        QVERIFY(QFile::remove(stray));  // the user's decision, made by the test
+        // The user's decision, made by the test as the message says: move the directory aside.
+        // (Emptying it in place would leave a directory that is not owner-only, which
+        // `logosctl init` refuses.)
+        const QString aside = dataDir + QStringLiteral("/node.aside");
+        QVERIFY(QDir().rename(nodeDir, aside));
 
         LcnCoreRuntime managed(cfg);
         managed.start();
@@ -92,6 +96,7 @@ private slots:
         QCOMPARE(managed.activeSessionDir(), nodeDir);
         QVERIFY(sessionDirFitsSockets(managed.activeSessionDir()));
         for (const QString& f : userFiles) QVERIFY2(QFile::exists(f), qUtf8Printable(f));
+        QVERIFY(QFile::exists(aside + QStringLiteral("/stray.txt")));
 
         // Development trust is off unless selected: the node is production (BCP l.403-404, D27).
         QVERIFY(!managed.isNonProduction());
