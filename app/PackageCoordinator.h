@@ -4,7 +4,7 @@
 #include <memory>
 
 namespace logos { class OptionalDependencyPreview; }
-namespace logos::trust { struct Package; class PublisherKeyring; }
+namespace logos::trust { struct Package; struct OfficialNames; class PublisherKeyring; }
 
 #include "InstallEnums.h"
 #include "utils/HostProfile.h"
@@ -485,6 +485,16 @@ private:
     void tryFetchCatalog(const QHash<QString, QString>& installedByName, int retriesLeft);
     void fetchValidVariants();
     void buildCatalogIndexes(const QVariantList& catalog);
+    // Adds the names only Logos may publish under, as package_downloader
+    // holds them (getLogosNames()), to m_logosNames, then `then`. A read that
+    // fails keeps the last ones.
+    void readLogosNames(std::function<void()> then);
+    // `then` once they are read; with none yet, once a catalogue read has
+    // taught them, or failed. At once where they don't count.
+    void whenLogosNamesRead(std::function<void()> then);
+    // The names a package is judged against (InstallTrust.h): none where they
+    // don't count, or until package_downloader has read them.
+    logos::trust::OfficialNames officialNames() const;
     static void logCatalog(const QVariantList& catalog);
     void populateAppsModel(const QVariantList& catalog,
                            const QHash<QString, QString>& installedByName);
@@ -688,6 +698,9 @@ private:
                  const QString& requesterName);
     // The names only Logos may install under (reservedNames()).
     QStringList m_bundledNames;
+    // And the ones Logos's catalogue holds (CatalogNames.h), when they count.
+    bool m_reservesCatalogNames = true;
+    QStringList m_logosNames;
     QSet<QString>            m_installedNameSet;
     QHash<QString, QString>  m_installedVersionByName;
     QHash<QString, QString>  m_installedHashByName;   // name → rootHash of

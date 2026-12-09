@@ -47,6 +47,16 @@ inline bool isPortableBuild() {
 #endif
 }
 
+// A portable build a developer made for themselves (LOGOS_DEV_PORTABLE_BUILD,
+// .#bin-bundle-dir-dev-portable): never published.
+inline bool isDevPortableBuild() {
+#ifdef LOGOS_DEV_PORTABLE_BUILD
+    return true;
+#else
+    return false;
+#endif
+}
+
 // List of {name, commit} entries for logos-basecamp + each flake input,
 // populated from the nix-generated JSON blob. Empty in non-nix builds.
 inline QVariantList commits() {
@@ -71,7 +81,7 @@ inline QVariantList commits() {
 // Prints version + dev/portable marker + commit hashes at startup so the
 // per-session log captures exactly which sources produced this binary.
 inline void logStartupBanner() {
-    const char* buildType = isPortableBuild() ? "portable" : "dev";
+    const char* buildType = isDevPortableBuild() ? "dev portable" : isPortableBuild() ? "portable" : "dev";
 #if LOGOS_BASECAMP_HAS_BUILD_INFO
     const QString v = version();
     if (!v.isEmpty()) {

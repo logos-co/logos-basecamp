@@ -9,6 +9,7 @@
 #include "RepositorySource.h"
 #include "ModuleCallFailure.h"
 #include "utils/BuiltInApps.h"
+#include "utils/CatalogNames.h"
 #include "utils/DependencyBlocker.h"
 #include "utils/InstallTrust.h"
 #include "utils/OutsideDependencies.h"
@@ -91,6 +92,10 @@ PackageCoordinator::PackageCoordinator(LogosAPI* logosAPI,
     m_bundledNames = logos::trust::reservedNames(
         QDir(LogosBasecampPaths::embeddedModulesDirectory()).entryList(QDir::Dirs | QDir::NoDotAndDotDot),
         QDir(LogosBasecampPaths::embeddedPluginsDirectory()).entryList(QDir::Dirs | QDir::NoDotAndDotDot));
+    m_reservesCatalogNames = logos::trust::reservesCatalogNames();
+    if (!m_reservesCatalogNames)
+        qInfo().noquote() << "PackageCoordinator: a build its developer made: packages under Logos's names"
+                             " install whoever signed them";
     connect(m_publisherKeyring, &logos::trust::PublisherKeyring::changed,
             this, &PackageCoordinator::trustedPublishersChanged);
     connect(m_publisherKeyring, &logos::trust::PublisherKeyring::changeFailed,
@@ -742,6 +747,67 @@ void PackageCoordinator::fetchCatalogNow()
     // The install offers label packages by repository.
     refreshRepositories();
     tryFetchCatalog(m_installedVersionByName, /*retriesLeft=*/10);
+}
+
+void PackageCoordinator::readLogosNames(std::function<void()> then)
+{
+    if (!m_reservesCatalogNames || !m_hostProfile.packageCatalog || !downloaderClient()) {
+        then();
+        return;
+    }
+    QPointer<PackageCoordinator> self(this);
+    withDownloaderStarted([self, then]() {
+        if (!self) return;
+        LogosModules logos(self->m_logosAPI);
+        logos.package_downloader.getLogosNamesAsyncResult(
+            [self, then](logos::AsyncResult<QVariantList> r) {
+                if (!self) return;
+                if (r.ok()) {
+                    QStringList read;
+                    for (const QVariant& name : std::as_const(r.value)) read << name.toString();
+                    const QStringList names = logos::trust::withNames(self->m_logosNames, read);
+                    if (names.size() != self->m_logosNames.size())
+                        qInfo().noquote() << QStringLiteral("PackageCoordinator: names only Logos may publish under: %1")
+                                                 .arg(names.size());
+                    self->m_logosNames = names;
+                } else {
+                    qWarning().noquote() << "PackageCoordinator: couldn't read Logos's names, keeping"
+                                         << self->m_logosNames.size() << ":"
+                                         << QString::fromStdString(r.error.message);
+                }
+                then();
+            },
+            Timeout(kRepositoryReadMs));
+    });
+}
+
+void PackageCoordinator::whenLogosNamesRead(std::function<void()> then)
+{
+    // No read can start before onboarding has chosen where downloads come
+    // from (withDownloaderStarted()), and package_downloader has none then.
+    if (!m_reservesCatalogNames || !m_hostProfile.packageCatalog
+        || (m_onboardingRequired && !m_onboardingSourceChosen)) {
+        then();
+        return;
+    }
+    // What package_downloader holds; with none yet, what a catalogue read
+    // teaches it, which offline can take a while, or fail.
+    QPointer<PackageCoordinator> self(this);
+    readLogosNames([self, then]() {
+        if (!self) return;
+        if (!self->m_logosNames.isEmpty() || self->m_catalogFetched) {
+            then();
+            return;
+        }
+        self->whenCatalogLoaded(then);
+    });
+}
+
+logos::trust::OfficialNames PackageCoordinator::officialNames() const
+{
+    // Standalone mode reads no catalogue, and installs nothing.
+    if (!m_reservesCatalogNames || !m_hostProfile.packageCatalog) return {};
+    return logos::trust::OfficialNames(m_logosNames);
 }
 
 void PackageCoordinator::catalogFetchFinished(bool loaded)
@@ -1431,7 +1497,12 @@ void PackageCoordinator::tryFetchCatalog(const QHash<QString, QString>& installe
                             emit self->appsLoadingChanged();
                         }
                     }
-                    self->catalogFetchFinished(r.ok());
+                    // Logos's names, which a catalog read teaches package_downloader,
+                    // before what waits for the catalog judges by them.
+                    self->readLogosNames([self, generation, loaded = r.ok()]() {
+                        if (!self || generation != self->m_catalogGeneration) return;
+                        self->catalogFetchFinished(loaded);
+                    });
                 },
                 Timeout(kCatalogIpcDeadlineMs));
         });
@@ -2919,34 +2990,44 @@ void PackageCoordinator::assessPlanTrust(const QString& name, const QVariantList
         if (!self) return;
         self->whenCatalogLoaded([self, name, resolved, epoch]() {
             if (!self) return;
-            const QList<logos::trust::Package> packages = logos::trust::judgePlan(
-                name, resolved,
-                [self](const QVariantMap& row) {
-                    const QString n = row.value(QStringLiteral("name")).toString();
-                    return depAction(self->m_installedVersionByName.value(n),
-                                     row.value(QStringLiteral("version")).toString(),
-                                     self->m_installedHashByName.value(n),
-                                     row.value(QStringLiteral("rootHash")).toString())
-                        == QLatin1String("installed");
-                },
-                [self](const QVariantMap& row) {
+            // Read again for each plan: the read after the last catalogue load
+            // may have failed, and package_downloader learns names from App
+            // Manager's reads too.
+            self->readLogosNames([self, name, resolved, epoch]() {
+                if (!self) return;
+                const auto versionsOf = [self](const QVariantMap& row) {
                     return self->m_versionsByRepoAndName.value(
                         catalogKey(row.value(QStringLiteral("repositoryUrl")).toString(),
                                    row.value(QStringLiteral("name")).toString()));
-                },
-                [self](const QVariantMap& row) {
-                    return self->installedRecord(row.value(QStringLiteral("name")).toString());
-                },
-                logos::trust::trustedDids(self->m_publisherKeyring->keys()),
-                logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, resolved));
-            QStringList plannedOn{name};
-            for (const QVariant& v : resolved) plannedOn << v.toMap().value(QStringLiteral("name")).toString();
-            QVariantMap trust = self->trustSummary(name, packages);
-            trust.insert(QStringLiteral("outsideDependencies"), self->outsideDependencies(name, resolved));
-            self->publishTrust(epoch, trust,
-                               {{QStringLiteral("plan"),
-                                 logos::trust::approvedPlan(name, resolved, packages)}},
-                               plannedOn);
+                };
+                // Which rows are apps, for the backend each would run.
+                const QVariantList typed = logos::trust::withTypes(resolved, versionsOf);
+                const QList<logos::trust::Package> packages = logos::trust::judgePlan(
+                    name, typed,
+                    [self](const QVariantMap& row) {
+                        const QString n = row.value(QStringLiteral("name")).toString();
+                        return depAction(self->m_installedVersionByName.value(n),
+                                         row.value(QStringLiteral("version")).toString(),
+                                         self->m_installedHashByName.value(n),
+                                         row.value(QStringLiteral("rootHash")).toString())
+                            == QLatin1String("installed");
+                    },
+                    versionsOf,
+                    [self](const QVariantMap& row) {
+                        return self->installedRecord(row.value(QStringLiteral("name")).toString());
+                    },
+                    logos::trust::trustedDids(self->m_publisherKeyring->keys()),
+                    logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, typed),
+                    self->officialNames());
+                QStringList plannedOn{name};
+                for (const QVariant& v : resolved) plannedOn << v.toMap().value(QStringLiteral("name")).toString();
+                QVariantMap trust = self->trustSummary(name, packages);
+                trust.insert(QStringLiteral("outsideDependencies"), self->outsideDependencies(name, resolved));
+                self->publishTrust(epoch, trust,
+                                   {{QStringLiteral("plan"),
+                                     logos::trust::approvedPlan(name, resolved, packages)}},
+                                   plannedOn);
+            });
         });
     });
 }
@@ -3025,51 +3106,57 @@ void PackageCoordinator::assessLocalFileTrust(const QString& name, const QString
         package.checkFailed = true;
         return package;
     };
-    withInstalledAndTrustedKeys([self, name, version, path, epoch, unchecked]() {
+    // A file is judged once Logos's names are read, as a plan is: on a first
+    // run, one under any of them would pass.
+    whenLogosNamesRead([self, name, version, path, epoch, unchecked]() {
         if (!self) return;
-        LogosModules modules(self->m_logosAPI);
-        modules.package_manager.verifyPackageAsyncResult(path,
-            [self, name, version, path, epoch, unchecked](logos::AsyncResult<QVariantMap> checked) {
+        self->withInstalledAndTrustedKeys([self, name, version, path, epoch, unchecked]() {
             if (!self) return;
-            if (!checked.ok()) {
-                self->publishTrust(epoch, self->trustSummary(name, {unchecked(checked.error)}));
-                return;
-            }
-            const QVariantMap verified = checked.value;
-            // Read again for what package_manager_ui is to find before
-            // installing it.
             LogosModules modules(self->m_logosAPI);
-            modules.package_manager.inspectPackageAsyncResult(path,
-                [self, name, version, path, epoch, verified, unchecked](logos::AsyncResult<QVariantMap> read) {
+            modules.package_manager.verifyPackageAsyncResult(path,
+                [self, name, version, path, epoch, unchecked](logos::AsyncResult<QVariantMap> checked) {
                 if (!self) return;
-                if (!read.ok()) {
-                    self->publishTrust(epoch, self->trustSummary(name, {unchecked(read.error)}));
+                if (!checked.ok()) {
+                    self->publishTrust(epoch, self->trustSummary(name, {unchecked(checked.error)}));
                     return;
                 }
-                const QVariantMap inspected = read.value;
-                // And all of it, byte for byte: neither the root hash nor the
-                // signature covers the manifest of an unsigned file. Hashing a
-                // large file must not stall the UI, so it runs on the pool;
-                // `self` is only read back on its own thread.
-                QThreadPool::globalInstance()->start([self, name, version, path, epoch, verified, inspected]() {
-                    const QString sha256 = logos::trust::sha256Of(path);
-                    QMetaObject::invokeMethod(qApp, [self, name, version, epoch, verified, inspected, sha256]() {
-                        if (!self) return;
-                        const QVariantMap file =
-                            logos::trust::fileIdentity(name, version, verified, inspected, sha256);
-                        const logos::trust::Package package = logos::trust::asInstall(
-                            file.isEmpty()
-                                ? logos::trust::Package{name, version, logos::trust::Status::Invalid}
-                                : logos::trust::fromVerifiedFile(
-                                      name, version, verified,
-                                      logos::trust::trustedDids(self->m_publisherKeyring->keys())),
-                            inspected.value(QStringLiteral("type")).toString(),
-                            self->installedRecord(name),
-                            self->installedRecord(name + QStringLiteral("_backend")),
-                            logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, {}));
-                        self->publishTrust(epoch, self->trustSummary(name, {package}),
-                                           {{QStringLiteral("file"), file}}, {name});
-                    }, Qt::QueuedConnection);
+                const QVariantMap verified = checked.value;
+                // Read again for what package_manager_ui is to find before
+                // installing it.
+                LogosModules modules(self->m_logosAPI);
+                modules.package_manager.inspectPackageAsyncResult(path,
+                    [self, name, version, path, epoch, verified, unchecked](logos::AsyncResult<QVariantMap> read) {
+                    if (!self) return;
+                    if (!read.ok()) {
+                        self->publishTrust(epoch, self->trustSummary(name, {unchecked(read.error)}));
+                        return;
+                    }
+                    const QVariantMap inspected = read.value;
+                    // And all of it, byte for byte: neither the root hash nor the
+                    // signature covers the manifest of an unsigned file. Hashing a
+                    // large file must not stall the UI, so it runs on the pool;
+                    // `self` is only read back on its own thread.
+                    QThreadPool::globalInstance()->start([self, name, version, path, epoch, verified, inspected]() {
+                        const QString sha256 = logos::trust::sha256Of(path);
+                        QMetaObject::invokeMethod(qApp, [self, name, version, epoch, verified, inspected, sha256]() {
+                            if (!self) return;
+                            const QVariantMap file =
+                                logos::trust::fileIdentity(name, version, verified, inspected, sha256);
+                            const logos::trust::Package package = logos::trust::asInstall(
+                                file.isEmpty()
+                                    ? logos::trust::Package{name, version, logos::trust::Status::Invalid}
+                                    : logos::trust::fromVerifiedFile(
+                                          name, version, verified,
+                                          logos::trust::trustedDids(self->m_publisherKeyring->keys())),
+                                inspected.value(QStringLiteral("type")).toString(),
+                                self->installedRecord(name),
+                                self->installedRecord(name + QStringLiteral("_backend")),
+                                logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, {}),
+                                self->officialNames());
+                            self->publishTrust(epoch, self->trustSummary(name, {package}),
+                                               {{QStringLiteral("file"), file}}, {name});
+                        }, Qt::QueuedConnection);
+                    });
                 });
             });
         });
@@ -3086,7 +3173,7 @@ void PackageCoordinator::admitTrust(const QString& name, const QString& about,
         return;
     }
     if (verdict.trust.value(QStringLiteral("blocked")).toBool()) {
-        then(QStringLiteral("It includes a package that is damaged or whose signature does not hold."));
+        then(QStringLiteral("It includes a package that can't be installed."));
         return;
     }
     // Who signed what the dialog is about, and nobody else (summary()'s `trust`).

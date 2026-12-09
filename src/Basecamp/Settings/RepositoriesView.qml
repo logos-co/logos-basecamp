@@ -403,6 +403,17 @@ Item {
                             color: Theme.palette.error
                             wrapMode: Text.WordWrap
                         }
+
+                        LogosText {
+                            objectName: "repositories.off." + url
+                            visible: isDefault && !isEnabled
+                            Layout.fillWidth: true
+                            text: qsTr("Off: Basecamp gets no apps or updates from Logos, and doesn't learn "
+                                       + "the names of new Logos packages.")
+                            font.pixelSize: Theme.typography.secondaryText
+                            color: Theme.palette.textSecondary
+                            wrapMode: Text.WordWrap
+                        }
                     }
                 }
             }
@@ -428,15 +439,17 @@ Item {
     // the reversible affordance.
     LogosWarningDialog {
         id: removeDefaultDialog
+        objectName: "repositories.removeConfirm"
 
         title: qsTr("Remove default repository?")
         preferredWidth: 420
 
-        message: qsTr("The default Logos repository provides the official package catalog. "
+        message: qsTr("The default repository is Logos's catalogue. Without it, Basecamp gets no apps "
+                      + "or updates from Logos, and doesn't learn the names of new Logos packages, so "
+                      + "another publisher could use one. The names it has learned stay Logos's. "
                       + "Copy the URL first if you want to restore it later — you can re-add it "
                       + "by pasting it into the \"Add a repository\" field. If you just want to "
-                      + "stop the default catalog from participating temporarily, disable it "
-                      + "with the toggle instead.")
+                      + "stop it for a while, turn it off with the switch instead.")
 
         leftActions: [
             LogosButton {

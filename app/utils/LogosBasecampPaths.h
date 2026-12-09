@@ -17,6 +17,18 @@ constexpr bool isPortableBuild()
 #endif
 }
 
+// A portable build a developer made for themselves (.#bin-bundle-dir-dev-portable,
+// never published): it installs packages under Logos's names whoever signed
+// them (CatalogNames.h), so it keeps its data apart from the published app's.
+constexpr bool isDevPortableBuild()
+{
+#ifdef LOGOS_DEV_PORTABLE_BUILD
+    return true;
+#else
+    return false;
+#endif
+}
+
 // Base data directory from QStandardPaths. Only consumed by the
 // portable/non-portable selection in baseDirectory(); callers that need an
 // explicit override (tests, CI, --user-dir) go through LOGOS_USER_DIR instead.
@@ -37,6 +49,11 @@ inline QString nonPortableBaseDirectory()
     return dataDirectory() + "Dev";
 }
 
+inline QString devPortableBaseDirectory()
+{
+    return dataDirectory() + "DevPortable";
+}
+
 inline QString baseDirectory()
 {
     // LOGOS_USER_DIR overrides the base directory as-is, bypassing the
@@ -45,6 +62,8 @@ inline QString baseDirectory()
     const QString baseOverride = qEnvironmentVariable("LOGOS_USER_DIR");
     if (!baseOverride.isEmpty())
         return baseOverride;
+    if (isDevPortableBuild())
+        return devPortableBaseDirectory();
     return isPortableBuild() ? portableBaseDirectory() : nonPortableBaseDirectory();
 }
 

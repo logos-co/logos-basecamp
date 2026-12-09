@@ -5,6 +5,7 @@
 #include "token_manager.h"
 #include "LogosBasecampPaths.h"
 #include "utils/BuiltInApps.h"
+#include "utils/CatalogNames.h"
 #include "utils/InstalledIntegrity.h"
 #include "utils/InstallTrust.h"
 #include "LogSink.h"
@@ -462,6 +463,10 @@ int main(int argc, char *argv[])
     // per-session log captures exactly which sources produced this binary.
     LogosBasecampBuildInfo::logStartupBanner();
     qInfo().noquote() << "Base data directory:" << LogosBasecampPaths::baseDirectory();
+    // Whether Basecamp holds Logos's names, for the installer apps' backends it
+    // starts, so their details say what its dialog will. Standalone mode reads
+    // no catalogue (PackageCoordinator::officialNames()).
+    logos::trust::setHostReservesLogosNames(logos::trust::reservesCatalogNames() && hostProfile.packageCatalog);
 
 #ifdef LOGOS_MOCK_BACKEND
     MockBackendFixture::install();

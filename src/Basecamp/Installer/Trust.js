@@ -3,7 +3,8 @@
 // Who signed a package, in words and a mark, the same in Basecamp's install
 // dialogs and the installer apps. A verdict is Trust.h's
 // summary().byName[name]: {status, publisher, impersonates, installed,
-// builtIn, reserved, backendTaken, replaces, replacesUnverified}.
+// builtIn, reserved, official, backendTaken, replaces,
+// replacesUnverified}.
 
 // The verdict in words; "" without one.
 function description(verdict) {
@@ -26,6 +27,8 @@ function description(verdict) {
         return qsTr("Comes with Basecamp and updates only with it")
     if (verdict.reserved === true)
         return qsTr("Comes with Basecamp, so only Logos can update it")
+    if (verdict.official === true)
+        return qsTr("Uses the name of a Logos package, so only Logos can publish it")
     if (verdict.backendTaken === true)
         return qsTr("Another installed package has the name its backend needs")
     if (verdict.checkFailed === true)
@@ -58,7 +61,8 @@ function tone(verdict) {
         return ""
     if (verdict.installed === true)
         return "muted"
-    if (verdict.builtIn === true || verdict.reserved === true || verdict.backendTaken === true
+    if (verdict.builtIn === true || verdict.reserved === true || verdict.official === true
+            || verdict.backendTaken === true
             || !!verdict.replaces || verdict.replacesUnverified === true)
         return "danger"
     switch (verdict.status) {

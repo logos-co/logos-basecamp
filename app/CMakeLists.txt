@@ -312,6 +312,8 @@ set(PROJECT_SOURCES
     utils/InstalledIntegrity.cpp
     utils/InstalledPlacement.cpp
     utils/InstallTrust.cpp
+    utils/CatalogNames.h
+    utils/CatalogNames.cpp
     utils/ManifestFile.h
     utils/ManifestFile.cpp
     utils/PublisherKeyring.h
@@ -427,6 +429,18 @@ target_compile_definitions(LogosBasecamp PRIVATE LOGOS_UI_HOST_ALLOWED)
 if(LOGOS_PORTABLE_BUILD)
     target_compile_definitions(LogosBasecamp PRIVATE LOGOS_PORTABLE_BUILD)
     message(STATUS "Building LogosBasecamp as portable (LOGOS_PORTABLE_BUILD enabled)")
+endif()
+
+# A developer's own portable build: never published, it installs packages under
+# Logos's names whoever signed them, and keeps its data apart
+# (utils/CatalogNames.h, LogosBasecampPaths::devPortableBaseDirectory()).
+option(LOGOS_DEV_PORTABLE_BUILD "Build a developer's own portable app (never published)" OFF)
+if(LOGOS_DEV_PORTABLE_BUILD)
+    if(NOT LOGOS_PORTABLE_BUILD)
+        message(FATAL_ERROR "LOGOS_DEV_PORTABLE_BUILD needs LOGOS_PORTABLE_BUILD")
+    endif()
+    target_compile_definitions(LogosBasecamp PRIVATE LOGOS_DEV_PORTABLE_BUILD)
+    message(STATUS "Building LogosBasecamp as a dev portable build (LOGOS_DEV_PORTABLE_BUILD enabled)")
 endif()
 
 option(LOGOS_DISTRIBUTED_BUILD "Build for distribution (DMG/AppImage)" OFF)

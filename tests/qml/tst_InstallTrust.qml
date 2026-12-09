@@ -402,6 +402,31 @@ TestCase {
                 0, bodyOf(gate))
     }
 
+    // A name Logos's catalogue holds only Logos may publish under: the box
+    // says that, not that the package is damaged or merely untrusted.
+    function test_a_name_in_logoss_catalog_is_logoss() {
+        var dlg = openGate("chat", [change("libp2p_module")])
+        dlg.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "libp2p_module", version: "9.0.0", status: "invalid", official: true }],
+            publishers: [],
+            byName: { libp2p_module: { status: "invalid", official: true } } }
+        compare(noticeTitle(dlg.contentItem), "This can't be installed.")
+        compare(noticeLines(dlg.contentItem),
+                ["Uses the name of a Logos package, so only Logos can publish it: libp2p_module"])
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
+        tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.libp2p_module") })
+        compare(mark(dlg.contentItem, "confirmationDialog.trust.libp2p_module"),
+                "warning | Uses the name of a Logos package, so only Logos can publish it")
+
+        var gate = openGate("wallet_ui")
+        gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "wallet_ui", version: "1.0.0", status: "invalid", official: true }],
+            publishers: [],
+            byName: { wallet_ui: { status: "invalid", official: true } } }
+        compare(bodyOf(gate).indexOf("Install 'wallet_ui' v1.0.0, which uses the name of a Logos package, so only Logos can publish it."),
+                0, bodyOf(gate))
+    }
+
     // A check that didn't answer blocks the file, and the box says the check
     // didn't run, not that the file is damaged.
     function test_a_check_that_did_not_answer_says_so() {

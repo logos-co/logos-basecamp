@@ -651,10 +651,12 @@ test("sidebar: footer shows the build type, with the version when present", asyn
                                   "string", "backend.buildVersion");
   const isPortable = assertType(await evalOn(app, footer.id, "backend.isPortableBuild"),
                                 "boolean", "backend.isPortableBuild");
+  const isDevPortable = assertType(await evalOn(app, footer.id, "backend.isDevPortableBuild"),
+                                   "boolean", "backend.isDevPortableBuild");
   const text = assertType(await evalOn(app, footer.id, "text"), "string", "footer text");
 
   // Exact comparison pins the " · " separator and rejects stray suffixes.
-  const token = isPortable ? "Portable" : "Dev";
+  const token = isDevPortable ? "Dev portable" : isPortable ? "Portable" : "Dev";
   assertEq(text, buildVersion.length > 0 ? `${buildVersion} · ${token}` : token,
            `footer text (buildVersion=${JSON.stringify(buildVersion)}, ` +
            `isPortableBuild=${isPortable})`);

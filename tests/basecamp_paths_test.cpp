@@ -28,6 +28,19 @@ private slots:
         QCOMPARE(LogosBasecampPaths::themesDirectory(),
                  LogosBasecampPaths::baseDirectory() + QStringLiteral("/themes"));
     }
+
+    // A dev portable build installs packages under Logos's names whoever
+    // signed them, so it keeps its data apart from the published app's, and
+    // from the dev build's, whose packages it can't load.
+    void a_dev_portable_build_keeps_its_own_data()
+    {
+        const QString portable = LogosBasecampPaths::portableBaseDirectory();
+        QCOMPARE(LogosBasecampPaths::devPortableBaseDirectory(), portable + QStringLiteral("DevPortable"));
+        QVERIFY(LogosBasecampPaths::devPortableBaseDirectory() != LogosBasecampPaths::nonPortableBaseDirectory());
+        // These tests build as a dev build.
+        QVERIFY(!LogosBasecampPaths::isDevPortableBuild());
+        QCOMPARE(LogosBasecampPaths::baseDirectory(), LogosBasecampPaths::nonPortableBaseDirectory());
+    }
 };
 
 QTEST_GUILESS_MAIN(BasecampPathsTest)

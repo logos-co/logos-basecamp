@@ -3,7 +3,7 @@
 # producing a Basecamp that serves fixture data and contains no Logos runtime.
 # Exposed only via the .#app-mock output — never from a release target.
 # See mock/README.md.
-{ pkgs, common, src, basecampInstallerCommon, logosModule, logosLiblogos, logosSdk, logosSdkBuild ? logosSdk, logosProtocolPkg, logosQtHost, logosQtSdk, logosDesignSystem, logosViewModuleRuntime, logosPackageManagerModule, logosPackageDownloaderModule, logosPackageHeaders, buildInfo, logosQtMcp ? null, mainUIPlugin, installedModules ? [], portable ? false, enableInspector ? true , useMockBackend ? false }:
+{ pkgs, common, src, basecampInstallerCommon, logosModule, logosLiblogos, logosSdk, logosSdkBuild ? logosSdk, logosProtocolPkg, logosQtHost, logosQtSdk, logosDesignSystem, logosViewModuleRuntime, logosPackageManagerModule, logosPackageDownloaderModule, logosPackageHeaders, buildInfo, logosQtMcp ? null, mainUIPlugin, installedModules ? [], portable ? false, devPortable ? false, enableInspector ? true , useMockBackend ? false }:
 
 let
   buildInfoHeader = import ./build-info.nix { inherit pkgs buildInfo; };
@@ -235,6 +235,8 @@ pkgs.stdenv.mkDerivation rec {
   # the bundle even though the app binary doesn't link against them directly
   # (they're used by portable-bundled plugins whose nix-store refs are stripped).
   passthru = {
+    # Never true in a build Logos publishes (flake.nix asserts it).
+    inherit devPortable;
     extraDirs = [ "modules" "plugins" ];
     extraClosurePaths = [ pkgs.qt6.qtsvg ]
       ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.qt6.qtwayland ]
@@ -628,6 +630,7 @@ pkgs.stdenv.mkDerivation rec {
       -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
       -DLOGOS_DISTRIBUTED_BUILD=${if portable then "ON" else "OFF"} \
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
+      -DLOGOS_DEV_PORTABLE_BUILD=${if devPortable then "ON" else "OFF"} \
       -DLOGOS_USE_MOCK_BACKEND=${if useMockBackend then "ON" else "OFF"} \
       -DENABLE_QML_INSPECTOR=${if (enableInspector && logosQtMcp != null) then "ON" else "OFF"} \
       ${pkgs.lib.optionalString (enableInspector && logosQtMcp != null) "-DLOGOS_QT_MCP_ROOT=$(pwd)/logos-qt-mcp"}

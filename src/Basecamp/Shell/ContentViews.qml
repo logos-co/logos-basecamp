@@ -85,6 +85,8 @@ Item {
         installedFromPublisher: did => backend.installedFromPublisher(did)
         buildVersion:        backend.buildVersion
         portableBuild:       backend.isPortableBuild
+        devPortableBuild:    backend.isDevPortableBuild === true
+        reservesCatalogNames: backend.reservesCatalogNames !== false
         buildCommits:        backend.buildCommits
         userDirectory:       backend.userDirectory || ""
 

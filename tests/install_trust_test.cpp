@@ -449,6 +449,195 @@ private slots:
         QCOMPARE(plan[1].status, Status::Invalid);
     }
 
+    // A module may let a caller in by a name Logos's catalogue holds, so only
+    // Logos may publish under one: anyone could take it on a first install,
+    // from another catalogue or a file.
+    void aNameInLogossCatalogIsLogossOnly()
+    {
+        const QStringList logosNames{QStringLiteral("wallet_ui"), QStringLiteral("wallet_ui_backend"),
+                                     QStringLiteral("libp2p_module")};
+        const OfficialNames official(logosNames);
+        const auto as = [&](const QString& name, const QString& did, const QVariantMap& record = {}) {
+            return asReplacement({name, QStringLiteral("1.0.0"), did.isEmpty() ? Status::Unsigned : Status::Trusted,
+                                  did},
+                                 record, {}, official);
+        };
+        for (const QString& name : logosNames) {
+            QCOMPARE(as(name, kOtherDid).status, Status::Invalid);
+            QVERIFY(as(name, kOtherDid).official);
+            QVERIFY(!as(name, kOtherDid).reserved);
+            QCOMPARE(as(name, QString()).status, Status::Invalid);
+            QCOMPARE(as(name, logosDid()).status, Status::Trusted);
+            QVERIFY(!as(name, logosDid()).official);
+        }
+        // As a case-insensitive file system matches it.
+        QCOMPARE(as(QStringLiteral("Wallet_UI"), kOtherDid).status, Status::Invalid);
+        // Another name is anyone's.
+        QCOMPARE(as(QStringLiteral("my_wallet_ui"), kOtherDid).status, Status::Trusted);
+        // Without the names (a build its developer made), it's anyone's too.
+        QCOMPARE(asReplacement({QStringLiteral("wallet_ui"), {}, Status::Trusted, kOtherDid}, {}, {}).status,
+                 Status::Trusted);
+        // A name Basecamp ships says that first.
+        const Package both = asReplacement({QStringLiteral("wallet_ui"), {}, Status::Trusted, kOtherDid}, {},
+                                           {QStringLiteral("wallet_ui")}, official);
+        QVERIFY(both.reserved);
+        QVERIFY(!both.official);
+        // A copy someone else took the name with before gives way to Logos only.
+        const QVariantMap taken{{QStringLiteral("installType"), QStringLiteral("user")}};
+        QCOMPARE(as(QStringLiteral("wallet_ui"), logosDid(), taken).status, Status::Trusted);
+        QCOMPARE(as(QStringLiteral("wallet_ui"), kThirdDid, taken).status, Status::Invalid);
+        // A local file is judged by asInstall(), as a plan's rows are.
+        QVERIFY(asInstall({QStringLiteral("wallet_ui"), {}, Status::Trusted, kOtherDid}, QStringLiteral("ui_qml"),
+                          {}, {}, {}, official).official);
+
+        // Blocked, and nobody is offered for trust.
+        const QVariantMap s = summary({as(QStringLiteral("wallet_ui"), kOtherDid)},
+                                      {QVariantMap{{QStringLiteral("did"), kOtherDid}}}, QStringLiteral("wallet_ui"));
+        QCOMPARE(s.value(QStringLiteral("blocked")).toBool(), true);
+        QCOMPARE(s.value(QStringLiteral("canTrust")).toBool(), false);
+        QCOMPARE(s.value(QStringLiteral("byName")).toMap().value(QStringLiteral("wallet_ui")).toMap()
+                     .value(QStringLiteral("official")).toBool(), true);
+
+        // Another catalogue can't bring one as a dependency either; a copy on
+        // disk that the plan keeps is judged by itself, as before.
+        const auto versionsOf = [](const QVariantMap& row) {
+            return QVariantList{release(row.value(QStringLiteral("name")).toString(),
+                                        row.value(QStringLiteral("version")).toString(),
+                                        row.value(QStringLiteral("rootHash")).toString(), kOtherDid)};
+        };
+        const auto noRecord = [](const QVariantMap&) { return QVariantMap{}; };
+        const QVariantList resolved{planRow(QStringLiteral("chat"), QStringLiteral("1.0.0"), QStringLiteral("a")),
+                                    planRow(QStringLiteral("libp2p_module"), QStringLiteral("9.0.0"),
+                                            QStringLiteral("b"))};
+        const QList<Package> fetched = judgePlan(
+            QStringLiteral("chat"), resolved, [](const QVariantMap&) { return false; }, versionsOf, noRecord,
+            {kOtherDid}, {}, official);
+        QCOMPARE(fetched[0].status, Status::Trusted);
+        QCOMPARE(fetched[1].status, Status::Invalid);
+        QVERIFY(fetched[1].official);
+        const QList<Package> kept = judgePlan(
+            QStringLiteral("chat"), resolved,
+            [](const QVariantMap& row) { return row.value(QStringLiteral("name")) == QStringLiteral("libp2p_module"); },
+            versionsOf,
+            [](const QVariantMap&) { return QVariantMap{{QStringLiteral("installType"), QStringLiteral("user")}}; },
+            {kOtherDid}, {}, official);
+        QVERIFY(kept[1].installed);
+        QVERIFY(!kept[1].official);
+    }
+
+    // Around Logos's names: an app whose backend would take one, Logos's
+    // package taking one back, a signer nobody could tell, and the time before
+    // Basecamp knows them.
+    void aroundLogossNames()
+    {
+        const OfficialNames official(QStringList{QStringLiteral("zcash_wallet_backend")});
+        // An app's backend runs as `<name>_backend`: under a name of Logos's,
+        // only Logos's app may have it. Whatever type the package claims: a
+        // catalogue can call an app a module.
+        const Package app = asInstall({QStringLiteral("zcash_wallet"), {}, Status::Trusted, kOtherDid},
+                                      QStringLiteral("ui_qml"), {}, {}, {}, official);
+        QCOMPARE(app.status, Status::Invalid);
+        QVERIFY(app.official);
+        QCOMPARE(asInstall({QStringLiteral("Zcash_Wallet"), {}, Status::Unsigned}, QStringLiteral("ui_qml"),
+                           {}, {}, {}, official).status, Status::Invalid);
+        QCOMPARE(asInstall({QStringLiteral("zcash_wallet"), {}, Status::Trusted, logosDid()},
+                           QStringLiteral("ui_qml"), {}, {}, {}, official).status, Status::Trusted);
+        QCOMPARE(asInstall({QStringLiteral("zcash_wallet"), {}, Status::Trusted, kOtherDid},
+                           QStringLiteral("core"), {}, {}, {}, official).status, Status::Invalid);
+        QCOMPARE(asInstall({QStringLiteral("zcash_wallet"), {}, Status::Trusted, kOtherDid},
+                           QString(), {}, {}, {}, official).status, Status::Invalid);
+
+        // Logos's package takes a name of its back from whoever had it,
+        // unasked; under any other name a change of signer still asks.
+        const QVariantMap squatted{{QStringLiteral("installType"), QStringLiteral("user")},
+                                   {QStringLiteral("signerDid"), kThirdDid}};
+        const Package back = asReplacement({QStringLiteral("zcash_wallet_backend"), {}, Status::Trusted,
+                                            logosDid()}, squatted, {}, official);
+        QCOMPARE(back.status, Status::Trusted);
+        QVERIFY(back.replacesSignedBy.isEmpty());
+        QCOMPARE(asReplacement({QStringLiteral("chat"), {}, Status::Trusted, logosDid()}, squatted, {}, official)
+                     .replacesSignedBy, kThirdDid);
+
+        // A release whose signer nobody could tell says that, and a key Logos
+        // revoked says its signature doesn't hold (summary()): neither claims
+        // the name is the reason.
+        const Package unknown = asReplacement({QStringLiteral("zcash_wallet_backend"), {}, Status::Unknown},
+                                              {}, {}, official);
+        QCOMPARE(unknown.status, Status::Invalid);
+        QVERIFY(unknown.checkFailed);
+        QVERIFY(!unknown.official);
+        const QString revoked = logosKeys().revoked.value(0);
+        QVERIFY(!revoked.isEmpty());
+        const Package old = asReplacement({QStringLiteral("zcash_wallet_backend"), {}, Status::Trusted, revoked},
+                                          {}, {}, official);
+        QCOMPARE(old.status, Status::Invalid);
+        QVERIFY(!old.official);
+        QVERIFY(!old.checkFailed);
+
+        // Until package_downloader has read them, none are held: whoever
+        // signed it may install it.
+        const Package early =
+            asReplacement({QStringLiteral("chat"), {}, Status::Trusted, kOtherDid}, {}, {}, OfficialNames());
+        QCOMPARE(early.status, Status::Trusted);
+        QVERIFY(!early.official);
+        QCOMPARE(asReplacement({QStringLiteral("chat"), {}, Status::Unsigned}, {}, {}, OfficialNames()).status,
+                 Status::Unsigned);
+    }
+
+    // package_downloader's resolver says nothing of a row's type: it comes
+    // from the release the row resolved to, or the backend checks never run
+    // for a catalogue's apps.
+    void aPlansRowsTakeTheirTypeFromTheirRelease()
+    {
+        const auto typed = [](const QString& name, const QString& version, const QString& rootHash,
+                              const QString& type) {
+            QVariantMap r = release(name, version, rootHash);
+            QVariantMap manifest = r.value(QStringLiteral("manifest")).toMap();
+            manifest.insert(QStringLiteral("type"), type);
+            r.insert(QStringLiteral("manifest"), manifest);
+            return QVariant(r);
+        };
+        const auto versionsOf = [&](const QVariantMap& row) {
+            const QString n = row.value(QStringLiteral("name")).toString();
+            if (n == QLatin1String("chat"))
+                return QVariantList{typed(n, QStringLiteral("1.0.0"), QStringLiteral("old"), QStringLiteral("core")),
+                                    typed(n, QStringLiteral("2.0.0"), QStringLiteral("a"), QStringLiteral("ui_qml"))};
+            if (n == QLatin1String("twice"))
+                return QVariantList{typed(n, QStringLiteral("1.0.0"), QStringLiteral("t"), QStringLiteral("core")),
+                                    typed(n, QStringLiteral("1.0.0"), QStringLiteral("t"), QStringLiteral("ui_qml"))};
+            return QVariantList{typed(n, QStringLiteral("1.0.0"), QStringLiteral("m"), QStringLiteral("core"))};
+        };
+        QVariantMap stated = planRow(QStringLiteral("stated"), QStringLiteral("1.0.0"), QStringLiteral("m"));
+        stated.insert(QStringLiteral("type"), QStringLiteral("ui_qml"));
+        const QVariantList rows = withTypes(
+            {planRow(QStringLiteral("chat"), QStringLiteral("2.0.0"), QStringLiteral("a")),
+             planRow(QStringLiteral("module"), QStringLiteral("1.0.0"), QStringLiteral("m")),
+             planRow(QStringLiteral("module"), QStringLiteral("1.0.0"), QStringLiteral("other")),
+             planRow(QStringLiteral("twice"), QStringLiteral("1.0.0"), QStringLiteral("t")),
+             stated,
+             QVariantMap{{QStringLiteral("name"), QStringLiteral("broken")}, {QStringLiteral("error"), QStringLiteral("x")}}},
+            versionsOf);
+        const auto typeOf = [&](int i) { return rows.value(i).toMap().value(QStringLiteral("type")); };
+        QCOMPARE(typeOf(0).toString(), QStringLiteral("ui_qml"));
+        QCOMPARE(typeOf(1).toString(), QStringLiteral("core"));
+        QVERIFY(!typeOf(2).isValid());                          // no release it resolved to
+        QCOMPARE(typeOf(3).toString(), QStringLiteral("ui_qml"));   // releases disagree: the stricter
+        QCOMPARE(typeOf(4).toString(), QStringLiteral("ui_qml"));   // its own word stands
+        QVERIFY(!typeOf(5).isValid());
+
+        // So a planned app whose backend's name an installed package has is
+        // refused, as a local file is.
+        QVariantMap backend{{QStringLiteral("installType"), QStringLiteral("user")}};
+        const QList<Package> plan = judgePlan(
+            QStringLiteral("chat"), rows.mid(0, 1), [](const QVariantMap&) { return false; }, versionsOf,
+            [&](const QVariantMap& row) {
+                return row.value(QStringLiteral("name")) == QStringLiteral("chat_backend") ? backend : QVariantMap{};
+            },
+            {});
+        QCOMPARE(plan.value(0).status, Status::Invalid);
+        QVERIFY(plan.value(0).backendTaken);
+    }
+
     // Basecamp's own apps come with it and update only with it: nothing
     // installs under their names, Logos-signed or not, in any case.
     void builtInAppsNeverInstall()
@@ -719,8 +908,24 @@ private slots:
         const LogosKeys rotated{{kOtherDid, logosDid()}, {}};
         QVERIFY(asReplacement({QStringLiteral("app"), {}, Status::Trusted, kOtherDid},
                               {{QStringLiteral("installType"), QStringLiteral("user")},
-                               {QStringLiteral("signerDid"), logosDid()}}, {}, rotated)
+                               {QStringLiteral("signerDid"), logosDid()}}, {}, {}, rotated)
                     .replacesSignedBy.isEmpty());
+        // Logos re-signing with its new key, the old one revoked: an upgrade of
+        // a copy the old key signed changes nothing hands either, whether or
+        // not the names are Logos's (a published build), and says nothing.
+        const QString oldKey = logosKeys().revoked.value(0);
+        QVERIFY(!oldKey.isEmpty());
+        const QVariantMap signedWithOldKey{{QStringLiteral("installType"), QStringLiteral("user")},
+                                           {QStringLiteral("signerDid"), oldKey}};
+        for (const QStringList& official : {QStringList{}, QStringList{QStringLiteral("app")}}) {
+            const Package resigned = asReplacement({QStringLiteral("app"), {}, Status::Trusted, logosDid()},
+                                                   signedWithOldKey, {}, OfficialNames(official));
+            QCOMPARE(resigned.status, Status::Trusted);
+            QVERIFY(resigned.replacesSignedBy.isEmpty());
+            QVERIFY(!resigned.replacesUnverified);
+            const QVariantMap s = summary({resigned}, {}, QStringLiteral("app"));
+            QCOMPARE(s.value(QStringLiteral("needsPrompt")).toBool(), false);
+        }
         // Matched as a case-insensitive file system matches it.
         QCOMPARE(asReplacement({QStringLiteral("Capability_Module"), {}, Status::Trusted, kOtherDid}, {},
                                {QStringLiteral("capability_module")}).status, Status::Invalid);
@@ -752,7 +957,7 @@ private slots:
                     .replacesSignedBy.isEmpty());
         const LogosKeys rotated{{kThirdDid, logosDid()}, {}};
         QVERIFY(asReplacement({QStringLiteral("storage_module"), {}, Status::Trusted, logosDid()}, bundledCopy, {},
-                              rotated).replacesSignedBy.isEmpty());
+                              {}, rotated).replacesSignedBy.isEmpty());
     }
 
     // A copy nobody signed can't be told to come from the publisher of what

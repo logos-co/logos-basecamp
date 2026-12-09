@@ -49,7 +49,10 @@ TestCase {
             coreModulesModel: modulesModel,
             downloadSource: "any",
             buildVersion: "0.2.0-rc3",
-            userDirectory: "/Users/someone-with-a-long-name/Library/Application Support/Logos/LogosBasecampDev",
+            portableBuild: true,
+            devPortableBuild: true,
+            reservesCatalogNames: false,
+            userDirectory: "/Users/someone-with-a-long-name/Library/Application Support/Logos/LogosBasecampDevPortable",
             buildCommits: ["logos-basecamp", "logos-package-manager-module", "nix-bundle-logos-module-install"]
                 .map(name => ({ name: name, commit: "9c3ba855aa976516ca6aff2031d8731aec827ad0" })),
             repositories: [
@@ -252,6 +255,25 @@ TestCase {
         verify(!failed.visible)
     }
 
+    // The Dashboard says which build this is, and a build its developer made
+    // says it installs packages under Logos's names whoever signed them.
+    function test_dashboard_says_what_kind_of_build_this_is() {
+        const kinds = [
+            [{ portableBuild: true }, "Portable build", false],
+            [{ portableBuild: false, reservesCatalogNames: false }, "Dev build", true],
+            [{ portableBuild: true, devPortableBuild: true, reservesCatalogNames: false }, "Dev portable build", true],
+            // A dev build told to hold the names (LOGOS_RESERVE_CATALOG_NAMES=1).
+            [{ portableBuild: false, reservesCatalogNames: true }, "Dev build", false]
+        ]
+        for (const [props, kind, selfBuilt] of kinds) {
+            const view = makeView(1200, props)
+            compare(findChild(view, "dashboard.buildType").text, kind)
+            const line = findChild(view, "dashboard.catalogNames")
+            compare(line.visible, selfBuilt, kind)
+            compare(line.text, "Self-built: installs packages under Logos's names, whoever signed them")
+        }
+    }
+
     function test_dashboard_without_a_user_directory_hides_it() {
         const view = makeView(1200)
         verify(!findChild(view, "dashboard.openUserDirectory").visible)
@@ -292,7 +314,7 @@ TestCase {
 
     // What each section must still show, inside its card.
     readonly property var mustShow: [
-        ["dashboard.userDirectory", "dashboard.openUserDirectory"], [], [],
+        ["dashboard.catalogNames", "dashboard.userDirectory", "dashboard.openUserDirectory"], [], [],
         ["appearance.addButton"],
         ["repositories.refreshButton", "repositories.addButton",
          "repositories.enableSwitch.https://example.org/community/logos-repo.json",

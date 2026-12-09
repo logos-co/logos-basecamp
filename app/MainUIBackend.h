@@ -102,9 +102,14 @@ class MainUIBackend : public QObject {
     // Build info (baked in at nix build time). See Dashboard view.
     //   * buildVersion: VERSION file contents (empty when not baked in).
     //   * isPortableBuild: true for distributed/release builds, false for dev.
+    //   * isDevPortableBuild: a portable build its developer made (never published).
+    //   * reservesCatalogNames: a package under a name Logos's catalogue holds
+    //     installs only if Logos signed it (every build Logos publishes).
     //   * buildCommits: list of { name, commit } for basecamp + each flake input.
     Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
     Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
+    Q_PROPERTY(bool isDevPortableBuild READ isDevPortableBuild CONSTANT)
+    Q_PROPERTY(bool reservesCatalogNames READ reservesCatalogNames CONSTANT)
     Q_PROPERTY(QVariantList availableSections READ availableSections CONSTANT)
     // Section index -> the default app shown as that section, where offered.
     Q_PROPERTY(QVariantMap sectionApps READ sectionApps CONSTANT)
@@ -176,6 +181,8 @@ public:
     // Build info accessors (see Q_PROPERTY declarations above).
     QString buildVersion() const;
     bool isPortableBuild() const;
+    bool isDevPortableBuild() const;
+    bool reservesCatalogNames() const;
     QVariantList availableSections() const;
     QVariantMap sectionApps() const;
     bool packageCatalog() const;
