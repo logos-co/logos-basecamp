@@ -9,7 +9,7 @@ This guide explains how to build, run, and test the `logos-core-nim` port of **L
 On the `logos-core-nim` branch, Logos Basecamp is a Qt6 desktop host shell with zero linkage to the legacy core, QtRO, or legacy SDKs (enforced by Nix `symbol-gate` and `link-gate` checks):
 
 - **Host Shell (`LogosBasecamp`)**: Renders the shell chrome and loads UI apps' pure QML resources over `LogosQmlBridge` v2 (`logos-view-module-runtime`). On Linux, app views can run under Wayland isolation.
-- **Daemon & Bridge (`logosd` + `basecamp_bridge`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes and exposes a Unix-socket `ui_bridge` (plus an optional `basecamp_inspector` socket) for the host shell.
+- **Daemon & views (`logosd` + `basecamp_view`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes. With daemon-config `ui_views`, each UI app gets a view instance of its own (`logos_view_<pair>`, reaching only that app's backend) and the shell gets `basecamp_shell`; administration is `logosctl.sock` and `lcn_call.sock`.
 - **Built-in vs. User-Installed Apps**:
   - `package_manager_ui` and `app_manager_ui` are embedded directly inside the Logos Basecamp bundle (`plugins/`) with BLAKE3-256 integrity verification (`artifacts.cbor`).
   - Feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`) are packaged as signed **LGX v1** bundles containing a sandboxed Qt-free C++20 backend (`hosted_dynamic`, `placement: "sandbox"`), a CDDL contract descriptor (`<backend>.lcnbd`), `basecamp-app.cbor`, and QML/SVG resources.
@@ -26,7 +26,7 @@ The `logos-basecamp` flake on `logos-core-nim` locks all of the repositories bel
 | Repository | Branch | Role |
 |---|---|---|
 | [`logos-co/logos-core-nim`](https://github.com/logos-co/logos-core-nim) | `master` | Logos Core runtime, Capability Authority, `lcn-pkg`, `logos-module-host` |
-| [`logos-co/logosd-nim`](https://github.com/logos-co/logosd-nim) | `master` | Daemon (`logosd`), `logosctl`, `basecamp_bridge` (`ui_bridge`), `package_manager`, `lcn_local_store` |
+| [`logos-co/logosd-nim`](https://github.com/logos-co/logosd-nim) | `master` | Daemon (`logosd`), `logosctl`, `basecamp_view` (`ui_views`), `lcn_call`, `package_manager`, `lcn_local_store` |
 | [`logos-co/logos-sdk-cpp`](https://github.com/logos-co/logos-sdk-cpp) | `master` | C++20 module SDK (includes per-process random-nonce `RouteSet::fresh_request_key()`) |
 | [`logos-co/logos-basecamp`](https://github.com/logos-co/logos-basecamp) | `logos-core-nim` | Logos Basecamp Qt6 host shell |
 | [`logos-co/logos-view-module`](https://github.com/logos-co/logos-view-module) | `logos-core-nim` | Qt-free C++20 `CborListSource` and `lcn_ui_model.cddl` |
@@ -64,7 +64,7 @@ The `logos-basecamp` flake on `logos-core-nim` locks all of the repositories bel
 
 ## 4. Quick Start (Managed Local Mode)
 
-To build and launch Logos Basecamp directly from GitHub in **Managed mode** (it automatically spawns its own bundled `logosd` with `basecamp_bridge`, `package_manager`, `lcn_local_store`, `https_fetch`, `intents_module`, and the embedded Package Manager & App Manager UIs):
+To build and launch Logos Basecamp directly from GitHub in **Managed mode** (it automatically spawns its own bundled `logosd` with `ui_views` (`basecamp_shell`), `package_manager`, `lcn_local_store`, `https_fetch`, `intents_module`, and the embedded Package Manager & App Manager UIs):
 
 ```bash
 nix run github:logos-co/logos-basecamp/logos-core-nim
@@ -102,7 +102,7 @@ To run Logos Basecamp connected to all eight core/protocol modules (`storage`, `
 All packages can be built directly from GitHub:
 
 ```bash
-# 1. Basecamp bundle + logosd 0.5.3+ (includes libbasecamp_bridge)
+# 1. Basecamp bundle + logosd with ui_views (includes libbasecamp_view and liblcn_call)
 nix build github:logos-co/logos-basecamp/logos-core-nim#app -o ./out-basecamp
 # On macOS you can also build the .app bundle:
 nix build github:logos-co/logos-basecamp/logos-core-nim#bin-macos-app -o ./out-basecamp-app
@@ -156,14 +156,14 @@ For the 5 feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmet
 
 > Do **not** place copies of `package_manager_ui` or `app_manager_ui` inside `<user-dir>/plugins/`—Basecamp's built-in anti-hijack check loads those two exclusively from its own bundle.
 
-### Step 4: Patch `daemon-config.cbor` to Add `ui_bridge`, Companion Modules, and UI Backends
+### Step 4: Patch `daemon-config.cbor` to Add `ui_views`, Companion Modules, and UI Backends
 
 Back up `daemon-config.cbor` and add the following entries (preserving canonical deterministic CBOR map/set ordering and `0600` file permissions, with `0700` state directories under `<session>/state/modules/<instance>`):
 
 1. **Align `runtime.module_host`**:
    - Set `runtime.module_host` to `./out-logosd/libexec/logos-core/logos-module-host` so the module-host IPC wire version matches the `logosd` binary you run.
-2. **Enable `ui_bridge`**:
-   - Add the top-level `ui_bridge` block pointing at `./out-logosd/lib/logos-core/libbasecamp_bridge.{dylib,so}` (with its BLAKE3-256 hash), `auto_start: true`, `allow_admin_ops: true`, `inspector: true`, and `socket_dir` / `inspector_socket_dir` set to `<session>/run`.
+2. **Enable `ui_views`** (a session with the withdrawn `ui_bridge` block is refused; replace it):
+   - Add the top-level `ui_views` block: `artifact` with id `basecamp_view` pointing at `./out-logosd/lib/logos-core/libbasecamp_view.{dylib,so}` (with its BLAKE3-256 hash), `auto_start: true`, and `in_process`, the apps whose views may run inside Logos Basecamp's own process (at least `package_manager_ui` and `app_manager_ui`). A view in Basecamp's process, or in a Linux view host that is not yet confined, has Basecamp's authority, so an app not listed there is not opened. `socket_dir` is optional (`basecamp-shell.sock` is in `<session>/run` without it).
    - Upgrade `permissions.profile` to `"logos-core-nim.permission-profile.v2"`.
 3. **Add companion modules & `chat_module`** (from `./out-logosd/lib/logos-core/`, `./out-basecamp/lib/logos-core/`, and `./out-chat-module/lib/`):
    - `local_store` (`liblcn_local_store.{dylib,so}`) — initialized with an empty valid `logos-core-nim.catalog.v1` CBOR document under `<session>/state/local_store/<blake3-hex>`.
@@ -171,7 +171,8 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
    - `https_fetch` (`liblogos_https_fetch_module.{dylib,so}`).
    - `intents_module` (`liblogos_intents_module.{dylib,so}`).
    - `chat` (`libchat_module.{dylib,so}`, `placement: "process"`, `permissions: [logos-core-nim.host-ambient]` so `libchat` can reach the contact registry at `https://devnet.chat-kc.logos.co` or `LOGOS_CHAT_CONTACT_REGISTRY_URL`, `configuration` from `./out-chat-module/configuration-declaration.cbor`, `provisioned_configuration: {}`, `primary_contract` root `3712b6419baacacb1b8748bcdbb0c49e3e5707211d67efb497ef5d84a7ca1a9d`).
-4. **Add the 7 sandboxed UI backends** (`placement: "sandbox"`, `strategy: "hosted_dynamic"`):
+4. **Add the 7 sandboxed UI backends** (`placement: "sandbox"`, `strategy: "hosted_dynamic"`).
+   > With `ui_views`, Basecamp opens an app's view only through the app's view instance, which `logosctl module create --package` creates with the backend and records in `state/view-pairs.cbor`. A backend added to daemon-config by hand has no view instance, and Basecamp says so when its app is opened ("has no view pairing; install it again"). This step is to be replaced by the install command once logosd's pairing lands.
    - Extract each backend library (`lib<backend>.{dylib,so}`) and its `primary_contract` commitment from `<out-ui-app>/staged/manifest.cbor` and add:
      - `package_manager_ui_backend`
      - `app_manager_ui_backend`
@@ -182,7 +183,8 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
      - `chat_ui_backend`
    - Append all companion modules, `chat`, and all 7 UI backends to `orchestration.start`.
 5. **Add least-privilege Capability Authority policy rules (`policy.rules`)**:
-   - Grant `basecamp_bridge` and `basecamp_inspector` `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to the 7 UI backends, `chat`, `intents_module`, `https_fetch`, and the 7 core modules, plus `inspect`/`revoke` and `update_permission_settings` on `runtime-control`.
+   - `basecamp_shell`'s and the view instances' authority is logosd's own (rules S16 to S18 and the pairing's grant); add nothing for them.
+   - Grant `lcn_call` (the Module Inspector's path) `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to the modules the Inspector may call, an operator `inspect` rule so its `list_grants` shows the grants, a `revoke` rule (`targets: "issued"`), and `call` on `capability-authority`'s `list_grants`. Keep the operator rule for `logosctl`'s `update_permission_settings`.
    - Grant `chat` `publish-event` on `chat_module`, `runtime-control` route methods (`establish_route`, `renew_route`, `close_route`, `list_modules`), and `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to `delivery`.
    - Grant each UI backend `publish-event` on its own primary contract, `runtime-control` route methods (`establish_route`, `renew_route`, `close_route`, `list_modules`), and `provider-access` strictly to the core module(s) it talks to:
      - `storage_ui_backend` → `storage`
@@ -218,7 +220,7 @@ In terminal 1, start `logosd`:
 ./out-logosd/bin/logosd --session-dir /tmp/lcn-bc/t/session
 ```
 
-Verify that all modules reach `ready` (expect 26 instances: `logosd` built-ins + 7 core modules + `chat` + 4 companion modules + `basecamp_bridge`/`basecamp_inspector` + 7 UI backends):
+Verify that all modules reach `ready` (`logosd` built-ins + 7 core modules + `chat` + 4 companion modules + `basecamp_shell` + 7 UI backends; `lcn_call` starts on first use, and an app's view instance when the app is opened):
 
 ```bash
 ./out-logosctl/bin/logosctl --session-dir /tmp/lcn-bc/t/session module ls

@@ -13,7 +13,7 @@ The migration replaces in-process Qt plugin loading and Qt Remote Objects (`QtRO
 | **Core Runtime** | Legacy C++ core + `LogosAPI` / `TokenManager` | `logos-core-nim` runtime hosted inside `logosd` (`logosd-nim`) |
 | **UI Backend ABI** | Qt-linked plugins & `Qt6::RemoteObjects` `.rep` | Qt-free C++20 `logos-sdk-cpp` modules with CDDL contracts (`.lcnbd`) |
 | **Backend Isolation** | Shared process / QtRO host | Isolated `logos-module-host` processes (`placement: "sandbox"` for UI backends, `"process"` for core nodes) |
-| **Shell ↔ Daemon IPC** | QtRO sockets + bearer tokens | Multiplexed deterministic CBOR over `basecamp.sock` (`logos-core-nim.ui-bridge.v1`, peer-UID verified, zero leaked route handles) |
+| **Shell ↔ Daemon IPC** | QtRO sockets + bearer tokens | One view instance per UI app (`logos_view_<pair>`, wire `logos-core-nim.ui-view.v1`, peer-UID verified, zero leaked route handles); the shell's own `basecamp_shell`; administration over `logosctl.sock` and `lcn_call.sock` |
 | **List Models** | QtRO `QAbstractItemModelReplica` | `CborListSource` (`logos-view-module`) → `CborListModel` (`logos-view-module-runtime`) via revisioned CBOR snapshot + delta events (`lcn_ui_model.cddl`) |
 | **UI Packaging** | Unverified plugin directories + `metadata.json` | Signed **LGX v1** packages (`basecamp-app.cbor`, `<backend>.lcnbd`, BLAKE3-256 `artifacts.cbor`) |
 | **QML Confinement** | In-process QML engine | `QmlSandbox` (URL interceptor + deny-all NAM) + Linux out-of-process `basecamp-qml-host` over socketless `WAYLAND_SOCKET` |
@@ -28,9 +28,9 @@ Every component lives in a well-defined OS process with explicit IPC channels an
 ```mermaid
 flowchart TB
     subgraph ShellDomain["Host Shell Process Domain (Qt6 GUI)"]
-        BC["LogosBasecamp (Qt6 Host Shell)\nLcnCoreRuntime · MainUIBackend · IntentRegistry\nSensitivePrompt · LocalFileStreamProvider"]
+        BC["LogosBasecamp (Qt6 Host Shell)\nLcnCoreRuntime · MainUIBackend · IntentRegistry\nSensitivePrompt · ShellClient · ViewConnection per app"]
         MAINUI["main_ui plugin\n(zero Logos symbols, symbol-gate)"]
-        INPROC["InProcessQmlSurface\n(macOS / fallback)\nQmlSandbox + LogosQmlBridge v2"]
+        INPROC["InProcessQmlSurface\n(apps in ui_views.in_process only)\nQmlSandbox + LogosQmlBridge v2"]
         WCOMP["WaylandProcessQmlSurface\n(Linux QWaylandQuickCompositor)"]
         BC --- MAINUI
         BC --- INPROC
@@ -38,24 +38,30 @@ flowchart TB
     end
 
     subgraph LinuxViewHost["Linux Out-of-Process View Host (1 per UI app)"]
-        QHOST["basecamp-qml-host\nQmlSandbox + LogosQmlBridge v2\nLandlock + PR_SET_NO_NEW_PRIVS"]
+        QHOST["basecamp-qml-host\nQmlSandbox + LogosQmlBridge v2\ninherited view fd, private XDG_RUNTIME_DIR"]
     end
 
-    WCOMP <-->|"WAYLAND_SOCKET (socketpair) + control-fd PING/PONG"| QHOST
+    WCOMP <-->|"WAYLAND_SOCKET (socketpair) + control-fd PING/PONG/PICK + output pipe"| QHOST
 
     subgraph DaemonDomain["Daemon Process Domain (logosd-nim)"]
         LOGOSD["logosd (Logos Core Runtime)\nOrchestrator · Capability Authority · Runtime Control"]
         KEYH["logos_keyholder\n(isolated key custody)"]
         REMOTE["logos_remote\n(mTLS remote transport)"]
-        BRIDGE["basecamp_bridge / basecamp_inspector\n(ui_bridge server)"]
+        SHELLV["basecamp_shell\n(basecamp_view: the shell's targets)"]
+        VIEWS["logos_view_<pair>, one per UI app\n(basecamp_view: that app's backend only)"]
+        CLI["lcn_call\n(describe, Inspector calls, grants, removal)"]
         LOGOSD --- KEYH
         LOGOSD --- REMOTE
-        LOGOSD --- BRIDGE
+        LOGOSD --- SHELLV
+        LOGOSD --- VIEWS
+        LOGOSD --- CLI
     end
 
-    BC <-->|"basecamp.sock / basecamp-inspector.sock (ui-bridge.v1 CBOR)"| BRIDGE
-    BC <-->|"ctl.sock (DaemonCtlClient / logosctl)"| LOGOSD
-    QHOST <-->|"basecamp.sock (1:1 app_id session)"| BRIDGE
+    BC <-->|"basecamp-shell.sock (ui-view.v1, shell role)"| SHELLV
+    BC <-->|"run/views/v<pair>.sock (shell role: files)"| VIEWS
+    BC <-->|"lcn_call.sock (cli.v1, pipes passed)"| CLI
+    BC <-->|"logosctl.sock (DaemonCtlClient / logosctl)"| LOGOSD
+    QHOST <-->|"inherited view fd (view role, its app's backend)"| VIEWS
 
     subgraph CompanionHosts["Companion Module Hosts (logos-module-host)"]
         PM["package_manager"]
@@ -92,12 +98,13 @@ flowchart TB
 
 | Process / Binary | Spawned & Supervised By | OS Isolation / Placement | Primary IPC Channels | Lifecycle Notes |
 |---|---|---|---|---|
-| **`LogosBasecamp`** | User / desktop launcher | Normal desktop user process | Connects to `basecamp.sock`, `basecamp-inspector.sock`, `ctl.sock`; embeds `QWaylandQuickCompositor` on Linux | Owns UI chrome, host-consent dialogs (`SensitivePrompt`, `QFileDialog`), and `LcnCoreRuntime` |
-| **`basecamp-qml-host`** *(Linux)* | `WaylandProcessQmlSurface` inside `LogosBasecamp` (1 child per opened UI app) | Separate Qt6 process; optional Linux Landlock + `PR_SET_NO_NEW_PRIVS` | Inherited `WAYLAND_SOCKET=<fd>` (socketpair), `--control-fd` (2 s `PING`/`PONG` watchdog), and `basecamp.sock` (bound 1:1 to `<app>_backend`) | Killed and respawned cleanly by parent shell on crash or QML infinite loop (`while(true){}`) |
+| **`LogosBasecamp`** | User / desktop launcher | Normal desktop user process | Connects to `logosctl.sock`, `lcn_call.sock`, `basecamp-shell.sock` and, per open app, the shell role of `run/views/v<pair>.sock`; embeds `QWaylandQuickCompositor` on Linux | Owns UI chrome, host-consent dialogs (`SensitivePrompt`, `QFileDialog`), and `LcnCoreRuntime` |
+| **`basecamp-qml-host`** *(Linux)* | `WaylandProcessQmlSurface` inside `LogosBasecamp` (1 child per opened UI app) | Separate Qt6 process. Not yet confined: until core's sandbox library confines it (`confineChild()`), it opens only apps in `ui_views.in_process` | Three inherited descriptors and nothing else: `WAYLAND_SOCKET=<fd>` (socketpair), `--control-fd` (2 s `PING`/`PONG` watchdog, file picks) and `--view-fd` (its app's view instance, view role). A private `XDG_RUNTIME_DIR`; output to a pipe the shell logs | Killed and respawned cleanly by parent shell on crash or QML infinite loop (`while(true){}`); a new start gets a new view connection |
 | **`logosd`** | **Managed mode:** spawned & owned by `LcnCoreRuntime` inside `LogosBasecamp`<br/>**External Local mode:** spawned externally (e.g., `lcn-node` or user)<br/>**Remote mode:** runs on remote host | Daemon process (`0700` session dir, `0600` config & sockets) | Serves `ctl.sock` (`logosctl` / `DaemonCtlClient`), hosts Runtime Control, Capability Authority, and orchestrator | In Managed mode, torn down cleanly on Basecamp exit. In External/Remote mode, Basecamp never stops the daemon |
 | **`logos_keyholder`** | `logosd` | Dedicated child helper process | Internal authenticated IPC with `logosd` | Isolates runtime signing/identity keys from module code |
 | **`logos_remote`** | `logosd` | Dedicated child helper process | mTLS listener/connector + internal IPC with `logosd` | Handles remote Runtime enrollment and transported routes (`--node-mode remote`) |
-| **`basecamp_bridge`** & **`basecamp_inspector`** | `logosd` (`ui_bridge` config block, `auto_start: true`) | Hosted module instances inside `logosd` runtime | Listens on `<session>/run/basecamp.sock` and `<session>/run/basecamp-inspector.sock` (`0600`, peer-UID checked); holds `logos_route_handle_t` routes inside Runtime | `basecamp_inspector` provides separate principal attribution for Module Inspector traffic |
+| **`basecamp_shell`** & **`logos_view_<pair>`** (module `basecamp_view`) | `logosd` (daemon-config `ui_views`; `basecamp_shell` at start with `auto_start`, a view instance per UI app, paired with its backend at install and started when the app opens) | Hosted module instances inside `logosd` runtime | `basecamp_shell`: `basecamp-shell.sock` (one shell connection; targets `package_manager` and, when configured, `intents`). A view instance: `run/views/v<pair>.sock` (one view and one shell connection; one target, its app's backend). `0600`, peer-UID checked; routes stay inside the Runtime | The pair record `state/view-pairs.cbor` says which view instance belongs to which app |
+| **`lcn_call`** | `logosd`, started on first use (the shell asks `logosctl.sock` to start it) | Hosted module instance | `lcn_call.sock` (`logos-core-nim.cli.v1`): the shell passes a stdout and a stderr pipe and reads a JSON envelope | Describe, the Module Inspector's calls, grant listing and revocation, package removal; what it may do is the operator's rules |
 | **`logos-module-host` (UI Backends)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "sandbox"` (OS sandbox + zero filesystem/ambient privileges) | Internal framed module-host IPC to `logosd`; calls core modules exclusively over Capability Authority routes | Each UI app backend (`storage_ui_backend`, `delivery_demo_backend`, `blockchain_ui_backend`, `openmetrics_ui_backend`, `chat_ui_backend`, `package_manager_ui_backend`, `app_manager_ui_backend`) runs in its own isolated host process |
 | **`logos-module-host` (Core Protocol Modules)** | `logosd` orchestrator | `strategy: "hosted_dynamic"`, `placement: "process"` (dedicated per-module OS process + `0700` per-instance state dir) | Internal framed module-host IPC to `logosd`; P2P / network sockets per module config (`chat` calls `delivery` over CA routes and reaches the contact registry over HTTPS) | Clean shutdown coordinated by W3-S `orchestration.preparations` (`prepare_grace_ms: 20000`) |
 
@@ -112,11 +119,12 @@ flowchart LR
     START["LogosBasecamp Startup"] --> MODE{"Node Mode"}
 
     MODE -->|"managed (default)"| M1["Session dir of its own:\n<data dir>/node, or ~/.lcn-bc/<8 hex>\nwhen that is too long for sun_path"]
-    M1 --> M2["Generate daemon-config.cbor\n(ui_bridge + companion modules +\nembedded PM and AppMgr backends)"]
-    M2 --> M3["Spawn bundled logosd subprocess\nWait for basecamp.sock and ctl.sock"]
-    M3 --> CONN["Connect DaemonBridgeClient\n+ DaemonCtlClient"]
+    M1 --> M2
+    M2["Generate daemon-config.cbor\n(ui_views + companion modules +\nembedded PM and AppMgr backends)"]
+    M2 --> M3["Spawn bundled logosd subprocess\nWait for logosctl.sock"]
+    M3 --> CONN["Connect DaemonCtlClient\n+ ShellClient (basecamp_shell)\n+ LcnCallClient (lcn_call.sock)"]
 
-    MODE -->|"external (--session-dir)"| E1["Verify session/run/basecamp.sock\nand ctl.sock exist (peer UID match)"]
+    MODE -->|"external (--session-dir)"| E1["Read ui_views from daemon-config;\nverify logosctl.sock (peer UID match)"]
     E1 --> CONN
 
     MODE -->|"remote (--node-mode remote)"| R1["Connect via logos_remote mTLS\nto remote endpoint + verify runtime ID"]
@@ -129,40 +137,48 @@ flowchart LR
   - **Where the node lives.** The node's session is a directory of its own, `<data dir>/node`, never the data directory itself. When that path is too long for the node's Unix sockets (75 bytes on macOS, 79 on Linux: logosd's bound, DECISIONS G58), it is `~/.lcn-bc/<8 hex>` instead, which is persistent and owner-only. It is never under `/tmp`, which the OS clears.
   - **Nothing is deleted.** Basecamp initializes a session only where the directory is absent or empty. A node directory that holds files but no runtime state is refused with a message, and the user decides what to do with it.
   - **Development trust is off** unless the operator starts Basecamp with `--development-trust` (it then runs `logosctl init --development`, D27). Such a node is **non-production**: logosd says so in its log and every `logosctl` reply, and Basecamp shows a NON-PRODUCTION line under **Settings → Node Connection** and logs a warning. Packages signed with development keys (`devSign`) verify only on such a node.
-- **External Local mode (`--session-dir`)**: Basecamp attaches to an already-running `logosd` (such as a 24-module `lcn-node` session). Basecamp inspects and interacts with the daemon via `basecamp.sock`, `basecamp-inspector.sock`, and `ctl.sock`, but leaves daemon startup/shutdown to the external supervisor.
+- **External Local mode (`--session-dir`)**: Basecamp attaches to an already-running `logosd` (such as a 24-module `lcn-node` session). Basecamp reads the session's `ui_views` and interacts with the daemon via `logosctl.sock`, `lcn_call.sock`, `basecamp_shell` and the view instances, but leaves daemon startup/shutdown to the external supervisor. A session whose daemon-config still has the withdrawn `ui_bridge` section is refused by logosd and has to be migrated to `ui_views`.
 - **Remote mode (`--node-mode remote`)**: Connects over mTLS via `logos_remote`. Capability Authority enforces `"remote": "never"` on local-only policy classes (for example, `blockchain` `spend`, `keys`, and `pow-mining`), so sensitive host operations cannot be invoked remotely.
 
 ---
 
-## 4. Presentation Bridge Protocol (`logos-core-nim.ui-bridge.v1`)
+## 4. Per-App View Connections (`logos-core-nim.ui-view.v1`) and Administration
 
-All communication between Qt/QML (whether inside `LogosBasecamp` or a Linux `basecamp-qml-host` child) and `logosd` passes through `DaemonBridgeClient` over `<session>/run/basecamp.sock` using the binary protocol defined in `logos_daemon/ui_bridge/ui_bridge.cddl`:
+Each UI app has its own view instance in logosd, `logos_view_<pair>` (module `basecamp_view`), which logosd creates with the
+app's backend when the package is installed and records in `state/view-pairs.cbor`. The instance has one target, its
+app's backend, so whoever holds one of its connections can reach that backend and nothing else. The shell has one more
+instance of its own, `basecamp_shell`, whose targets are the Package Manager's reads and (when daemon-config names it) the
+intents presenter. Administration does not go through any view instance: it is `logosctl.sock` (Runtime Control) and
+`lcn_call.sock` (describe, the Module Inspector's calls, grants, package removal).
 
-- **Framing**: 4-byte big-endian unsigned length (maximum **16 MiB**) followed by one canonical deterministic-CBOR map (`lcn.ub_client_frame` or `lcn.ub_server_frame`).
-- **Authentication**: Sockets are created mode `0600`. Both client (`DaemonBridgeClient`) and server (`basecamp_bridge`) verify peer UID (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on macOS, owner-SID DACL on Windows) before exchanging a single byte.
-- **Multiplexing**: A single Unix-socket connection multiplexes concurrent app sessions (`session_id`), async RPC calls (`req_id`), invocation-scoped progress streams (`scoped_event`), and route event subscriptions (`sub_id`).
+- **Framing**: 4-byte big-endian unsigned length (maximum **16 MiB**) followed by one deterministic-CBOR map `{msg, protocol}`
+  (logosd `logos_daemon/ui_views/ui_view.cddl`).
+- **Authentication**: Sockets are mode `0600` in owner-only directories. Both sides check the peer's UID (`SO_PEERCRED` on
+  Linux, `LOCAL_PEERCRED` on macOS) before a frame is exchanged.
+- **Roles**: the first frame is `hello {role}`. A view instance serves one `view` connection (calls, cancels,
+  subscriptions, `read`) and one `shell` connection (`file`, `close_file`); a second connection of a role is refused.
+  `ready` lists the instance's targets by name and contract root, and a frame names a target by its index, never a
+  module, an app or an instance.
+- **Who holds what** (`app/lcn/`): `ShellClient` keeps the one `basecamp_shell` connection. `ViewConnection` keeps an app's
+  shell-role connection and opens a fresh view-role connection for each view: greeted in the shell's process for an
+  in-process view, or handed to `basecamp-qml-host` as an inherited descriptor. `LcnCallClient` runs one `lcn_call`
+  command per connection, passing its output pipes as `SCM_RIGHTS`.
+- **Files by id**: the shell opens a file the user picked, sends its descriptor in a `file` frame on the app's shell-role
+  connection and gets a `file_id`, which the view reads with `read {file_id, offset, length ≤ 1 MiB}`. Every id dies
+  with the view connection.
 
-### Wire Messages
+### Security Invariants
 
-| Direction | `op` / `ev` | Purpose |
-|---|---|---|
-| Client → Bridge | `open_session` | Bind a new `session_id` to `(app_id, target_module, expected_contract_root, ?schema_cbor, ?allowed_methods, ?allowed_events)` |
-| Client → Bridge | `close_session` | Release the bound route session and its subscriptions |
-| Client → Bridge | `call_submit` | Submit an async CBOR method call (`session_id`, `method`, `params_cbor`, `?timeout_ms`, `?sensitive`, `?scoped_events`) |
-| Client → Bridge | `call_cancel` | Cancel an in-flight call (`target_req_id`) |
-| Client → Bridge | `subscribe` / `unsubscribe` | Subscribe/unsubscribe to a named contract event on `session_id` |
-| Client → Bridge | `admin_op` | Shell-only administrative call targeting `runtime_control` or `capability_authority` (rejected on app-view connections) |
-| Bridge → Client | `session_opened` / `session_closed` / `session_ended` | Session lifecycle confirmation or unexpected route termination |
-| Bridge → Client | `call_complete` | Final RPC result (`code`, `?payload_cbor`, `?message`, `?detail`, `?sensitive`) |
-| Bridge → Client | `scoped_event` | Progress / streaming event tied to an active `req_id` |
-| Bridge → Client | `sub_opened` / `event_push` / `sub_ended` | Subscription lifecycle and pushed CBOR event payloads |
-| Bridge → Client | `admin_result` / `error` | Response to `admin_op` or protocol-level error |
-
-### Security Invariants on the Bridge
-
-1. **`[BC-C1]` Zero Leaked Capabilities**: `logos_route_handle_t` pointers and one-time 256-bit route tickets **never** cross `basecamp.sock`; only opaque `uint64` IDs (`session_id`, `sub_id`, `req_id`) are transmitted.
-2. **`[BC-C2]` Strict 1:1 App Binding**: An app session binds strictly to its single `<app>_backend` instance and verified 32-byte `expected_contract_root`. A UI app cannot ask the bridge to open arbitrary routes to other modules; only the host shell holds an admin connection, and Module Inspector uses the separate `basecamp-inspector.sock` principal.
-3. **`[BC-C10]` Sensitive Buffer Wiping**: When `sensitive: true` is set on `call_submit` / `call_complete` (or the CDDL method is marked `_sensitive`), both `DaemonBridgeClient` and `basecamp_bridge` securely wipe wire frames and decoded CBOR buffers immediately after use.
+1. **Zero leaked capabilities**: route handles and route tickets never leave logosd; the wire carries request,
+   subscription and file ids only.
+2. **One app, one backend**: a view connection reaches its own app's backend and nothing else; the view names no
+   target, app or instance. `basecamp_shell`'s methods are not reachable from a view connection.
+3. **Sensitive buffers**: a call marked `sensitive` (or a `_sensitive` method) has its wire frames and decoded buffers
+   wiped after use on both sides.
+4. **Placement (Q-C (a))**: a view that runs in the shell's process, or in a view host that is not confined, has the
+   shell's authority. Only apps the operator lists in daemon-config `ui_views.in_process` (protected, never a field of
+   the package) open that way; any other app is refused and the shell says why. Basecamp's managed node lists the apps
+   that come with Basecamp.
 
 ---
 
@@ -179,14 +195,14 @@ classDiagram
         +logos.model("storage_ui_backend", "manifests")
         +logos.watch(pending, onOk, onErr, onProgress)
         +logos.request(intent, params, cb)
-        +logos.streamUpload(token, mod, opts, ...)
+        +logos.streamUpload(fileId, mod, opts, ...)
     }
 
     class LogosQmlBridge {
         +module(name) QObject*
         +model(mod, modelName, prefetch) QObject*
         +watch(pending, onOk, onErr, onProgress)
-        +streamUpload(token, mod, opts, ...)
+        +streamUpload(fileId, mod, opts, ...)
         +request(intent, params, cb)
         +respond(reqId, ok, data, err)
         +isViewModuleReady(name) bool
@@ -208,11 +224,10 @@ classDiagram
         +applyDelta(prevRev, newRev, ops)
     }
 
-    class DaemonBridgeClient {
-        +openSession(OpenSessionSpec)
-        +submitCall(sessionId, method, cbor)
-        +subscribe(sessionId, eventName)
-        +adminOp(target, method, cbor)
+    class RouteSession["logos::qt::uiview::RouteSession"] {
+        +submitCall(method, cbor)
+        +subscribe(eventName)
+        +readFile(fileId, offset, length)
     }
 
     class BackendModule["Sandboxed app_backend (C++20, Qt-free)"] {
@@ -225,9 +240,9 @@ classDiagram
     QmlView --> LogosQmlBridge : context property "logos"
     LogosQmlBridge --> DynamicReplica : caches per backend
     LogosQmlBridge --> CborListModel : binds snapshot + delta
-    DynamicReplica --> DaemonBridgeClient : call_submit / subscribe
-    CborListModel --> DaemonBridgeClient : snapshot / delta_event
-    DaemonBridgeClient ..> BackendModule : basecamp.sock -> basecamp_bridge -> logosd -> logos-module-host
+    DynamicReplica --> RouteSession : call / subscribe
+    CborListModel --> RouteSession : snapshot / delta_event
+    RouteSession ..> BackendModule : view fd -> logos_view_<pair> -> logosd -> logos-module-host
 ```
 
 ### 5.1 End-to-End Async RPC & Scoped Progress Flow
@@ -239,18 +254,18 @@ sequenceDiagram
     autonumber
     participant QML as "QML View (Main.qml)"
     participant Bridge as "LogosQmlBridge + DynamicReplica"
-    participant Client as "DaemonBridgeClient"
-    participant UBridge as "basecamp_bridge (in logosd)"
+    participant Client as "RouteSession (view connection)"
+    participant UBridge as "logos_view_<pair> (in logosd)"
     participant Runtime as "logosd Runtime + CA"
     participant UIBack as "storage_ui_backend (sandbox)"
     participant Core as "storage (process)"
 
     QML->>Bridge: backend.fetch(cid, false) + logos.watch(p, onOk, onErr, onProg)
     Bridge->>Bridge: Encode QVariant args to deterministic CBOR and return LogosPendingCall*
-    Bridge->>Client: call_submit(session_id, "fetch", params_cbor, scoped_events)
-    Client->>UBridge: [basecamp.sock] lcn.ub_call_submit
+    Bridge->>Client: submitCall("fetch", params_cbor, scoped_events)
+    Client->>UBridge: [view fd] call {target 0, method, params}
     UBridge->>Runtime: logos_route_handle_t.call("fetch", params_cbor)
-    Runtime->>Runtime: Check CA policy (basecamp_bridge -> storage_ui_backend)
+    Runtime->>Runtime: Check CA policy (logos_view_<pair> -> its storage_ui_backend)
     Runtime->>UIBack: [module-host IPC] invoke fetch()
     UIBack->>Runtime: RouteSet::open_route("storage", request_key="sdk-req-{128b-nonce}-{n}")
     Runtime->>Runtime: Check CA policy (storage_ui_backend -> storage)
@@ -258,12 +273,12 @@ sequenceDiagram
     Core-->>UIBack: progress / result CBOR
     UIBack-->>Runtime: publish_scoped("fetch_progress", ...)
     Runtime-->>UBridge: scoped_event
-    UBridge-->>Client: [basecamp.sock] lcn.ub_scoped_event_msg
+    UBridge-->>Client: [view fd] scoped event
     Client-->>Bridge: QtExecutor posts to GUI thread
     Bridge-->>QML: onProg(progressObj)
     UIBack-->>Runtime: return fetch_response CBOR
     Runtime-->>UBridge: call completion
-    UBridge-->>Client: [basecamp.sock] lcn.ub_call_complete
+    UBridge-->>Client: [view fd] call result
     Client-->>Bridge: Decode CBOR to QVariantMap and resolve LogosPendingCall
     Bridge-->>QML: onOk(result) / Promise .then()
 ```
@@ -328,48 +343,50 @@ sequenceDiagram
     participant QML as "Delivery Demo QML"
     participant IBA as "IntentBridgeAdapter"
     participant Host as "MainUIBackend + SensitivePrompt"
-    participant Bridge as "basecamp_bridge (logosd)"
+    participant Bridge as "the app's view instance (logosd)"
     participant RLN as "rln / delivery_demo_backend"
 
     QML->>IBA: logos.request("promptSensitive", {target, method, ...}, cb)
     IBA->>IBA: Normalize alias to "basecamp.sensitive.prompt" and check basecamp-app.cbor
     IBA->>Host: dispatchHostConsentIntent(...)
     Host->>Host: Show native Qt password dialog (QInputDialog / modal)
-    Host->>Bridge: call_submit(method, params_cbor_with_secret, sensitive: true)
+    Host->>Bridge: call on the app's in-process view session (sensitive: true)
     Bridge->>RLN: Invoke _sensitive method over bound route
     RLN-->>Bridge: CBOR response (ok or {failure: {code, detail}})
-    Bridge-->>Host: call_complete(sensitive: true)
-    Host->>Host: Wipe password string & wire CBOR buffers [BC-C10]
+    Bridge-->>Host: call result (sensitive: true)
+    Host->>Host: Wipe password string & wire CBOR buffers
     Host-->>QML: cb({ submitted: true, unlocked: true/false, error? })
 ```
 
-### 6.2 Powerbox File Upload Flow (`basecamp.files.pick` + `logos.streamUpload`)
+### 6.2 File Upload Flow (`basecamp.files.pick` + `logos.streamUpload`)
 
-Because `storage_ui_backend` runs in `placement: "sandbox"` with no access to the user's home directory, uploading a file uses a two-step Powerbox token + chunked stream:
+Because `storage_ui_backend` runs in `placement: "sandbox"` with no access to the user's home directory, the shell
+passes the picked file to the app's view instance, and the view reads it by id:
 
 ```mermaid
 sequenceDiagram
     participant QML as "Storage Vault QML"
-    participant Host as "MainUIBackend + LocalFileStreamProvider"
+    participant Host as "Shell (MainUIBackend, or WaylandProcessQmlSurface for a view host)"
+    participant View as "logos_view_<pair> (logosd)"
     participant Bridge as "LogosQmlBridge::streamUpload"
     participant Back as "storage_ui_backend (sandbox)"
-    participant Stor as "storage (process)"
 
-    QML->>Host: logos.request("pickFile", {title, filters}, cb)
-    Host->>Host: Open native QFileDialog::getOpenFileName()
-    Host->>Host: Register selected path to opaque fileToken in LocalFileStreamProvider
-    Host-->>QML: cb({ token: fileToken, fileName, size })
-    QML->>Bridge: logos.streamUpload(fileToken, "storage_ui_backend", opts, onOk, onErr, onProg)
-    loop Bounded chunks (e.g. 64 KiB - 1 MiB)
-        Bridge->>Host: Read next chunk from LocalFileStreamProvider(fileToken)
-        Bridge->>Back: call_submit("upload_chunk", {session, offset, bytes})
-        Back->>Stor: Stream block into Logos Storage
-        Back-->>Bridge: progress
+    QML->>Host: logos.request("pickFile", {title, filter}, cb) (a view host asks over --control-fd: PICK)
+    Host->>Host: Open native QFileDialog::getOpenFileName(), open the file read-only
+    Host->>View: [shell-role connection] file (descriptor as SCM_RIGHTS)
+    View-->>Host: file_id, size
+    Host-->>QML: cb({ fileId, filename, totalBytes }) (a view host gets PICKED)
+    QML->>Bridge: logos.streamUpload(fileId, "storage_ui_backend", opts, onOk, onErr, onProg)
+    loop Chunks of at most 1 MiB
+        Bridge->>View: [view connection] read {file_id, offset, length}
+        Bridge->>Back: call upload_chunk {session, offset, bytes}
         Bridge-->>QML: onProg(bytesSent, totalBytes)
     end
-    Bridge->>Back: call_submit("upload_finish", {session})
+    Bridge->>Back: call upload_finish {session}
     Back-->>QML: onOk({ cid })
 ```
+
+The view never sees a path or a descriptor, and its ids end with its view connection.
 
 ---
 
@@ -387,7 +404,7 @@ Every UI app view loads through `QmlSandbox` (`logos-view-module-runtime` / `app
 
 ### 7.2 Linux Out-of-Process View Isolation (`WaylandProcessQmlSurface`)
 
-On Linux (`Mode V1`), `IViewSurfaceHost` selects `WaylandProcessQmlSurface` whenever `QtWaylandCompositor` and `basecamp-qml-host` are available:
+On Linux (`Mode V1`), `PluginLoader` selects `WaylandProcessQmlSurface` whenever `QtWaylandCompositor` and `basecamp-qml-host` are available. Until core's sandbox library confines the view host (`WaylandProcessQmlSurface::confinementAvailable()` is false), it is treated like the shell's own process: only apps in `ui_views.in_process` open, there or in-process, and there is no fallback from one to the other.
 
 ```mermaid
 flowchart LR
@@ -399,20 +416,21 @@ flowchart LR
 
     subgraph Child["basecamp-qml-host (Child Process, 1 per UI app)"]
         QPA["QT_QPA_PLATFORM=wayland\n(wl_shm software or DMA-BUF)"]
-        SBX["QmlSandbox + LogosQmlBridge v2\nLandlock + PR_SET_NO_NEW_PRIVS"]
+        SBX["QmlSandbox + LogosQmlBridge v2\nprivate XDG_RUNTIME_DIR"]
         CTRL["--control-fd QSocketNotifier\n(replies PONG on GUI event loop)"]
     end
 
     COMP <-->|"socketpair(AF_UNIX) as WAYLAND_SOCKET=fd (zero filesystem socket)"| QPA
-    WD <-->|"--control-fd pipe/socketpair"| CTRL
-    SBX <-->|"basecamp.sock (1:1 app session)"| BRIDGE["basecamp_bridge (logosd)"]
+    WD <-->|"--control-fd socketpair (PING/PONG, PICK/PICKED)"| CTRL
+    SBX <-->|"--view-fd (view role)"| VIEW["logos_view_<pair> (logosd)"]
     WD -->|"No PONG within ~2 s"| REC
 ```
 
 Key properties of Linux view isolation:
 - **Zero filesystem Wayland socket**: Uses an anonymous `socketpair(AF_UNIX, SOCK_STREAM)` inherited via `WAYLAND_SOCKET=<fd>`, so it works identically on Wayland desktops, X11 desktops, and headless `QT_QPA_PLATFORM=offscreen` CI.
 - **Hang & crash containment**: Because `PING:<seq>` responses are handled on the child's Qt GUI event loop, a hostile or buggy QML `while(true){}` freezes only `basecamp-qml-host`. Parent `LogosBasecamp` stays 100% responsive, detects the hang within ~2 s, displays a recovery banner, and can `SIGKILL` + respawn the view cleanly.
-- **Optional Landlock confinement**: Setting `BASECAMP_QML_HOST_SANDBOX=1` enables Linux Landlock + `PR_SET_NO_NEW_PRIVS` inside `basecamp-qml-host`.
+- **Three descriptors, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` and is given no socket path; its `XDG_RUNTIME_DIR` is a private `0700` directory under Basecamp's data directory, never the user's, and its output goes to a pipe the shell logs.
+- **Confinement**: core's sandbox library is to confine the view host where `confineChild()` is called; until then `BASECAMP_QML_HOST_SANDBOX=1` adds the host's own Landlock + `PR_SET_NO_NEW_PRIVS` layer, which is no substitute.
 
 ---
 
