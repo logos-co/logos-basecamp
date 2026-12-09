@@ -10,7 +10,9 @@
 //   holder can reach only the app's own backend; it names no target, app or instance;
 // - the shell connection stays here, greeted at once, and passes the files the user picks: the
 //   descriptor goes as SCM_RIGHTS, the view reads it by the `file_id` it gets. Every id ends with
-//   the view connection, so a view host that is restarted starts with none.
+//   the view connection or the shell connection, so a view host that is restarted starts with none.
+// A view socket that answers as another instance, or with another contract than the app's, ends
+// both connections for good: the app is shown as unavailable, and no view host is spawned.
 
 #include <logos/qt/ui_view_client.hpp>
 
@@ -44,16 +46,20 @@ public:
     // names the pair's view instance and one target, whose contract root is `expectedRoot` when
     // that is 32 bytes. The caller owns the descriptor (close-on-exec set: clear it for the child
     // only). -1 on failure.
-    int greetedViewFd(const QByteArray& expectedRoot, int timeoutMs, QString* errorOut = nullptr) const;
+    // A mismatch closes the shell connection too, and the ViewConnection stays refused.
+    int greetedViewFd(const QByteArray& expectedRoot, int timeoutMs, QString* errorOut = nullptr);
     // The same connection resumed in this process: the route session to the app's backend.
     std::shared_ptr<logos::qt::uiview::RouteSession> openInProcessSession(const QByteArray& expectedRoot,
                                                                           int timeoutMs,
-                                                                          QString* errorOut = nullptr) const;
+                                                                          QString* errorOut = nullptr);
 
+    // Whether the shell connection is open and the instance was never refused.
+    bool isOpen() const;
     // Passes `fileFd` (a regular file open for reading; the caller keeps and closes its copy).
     logos::qt::uiview::FileOpened sendFile(int fileFd, int timeoutMs = 10000);
     bool closeFile(std::uint64_t fileId, QString* errorOut = nullptr);
-    // Opens `path` read-only, passes it, and answers what a view's pick returns: `fileId` (decimal
+    // Opens `path` read-only (a regular file only: a FIFO, device or directory is refused without
+    // blocking on it), passes it, and answers what a view's pick returns: `fileId` (decimal
     // text, exact past 2^53), `filename` (the last path element only) and `totalBytes`.
     QVariantMap passPickedFile(const QString& path, QString* errorOut = nullptr);
 
@@ -62,12 +68,15 @@ public:
 private:
     ViewConnection(QString appName, QString socketPath, QString viewInstance);
     bool ensureShell(int timeoutMs, QString* errorOut);
+    // Ends both connections for good, with `why` as the reason every later use gives.
+    void refuse(const QString& why);
 
     QString m_appName;
     QString m_socketPath;
     QString m_viewInstance;
-    std::mutex m_mu;
+    mutable std::mutex m_mu;
     std::shared_ptr<logos::qt::uiview::Connection> m_shell;
+    QString m_refused;  // non-empty once the instance answered as another, or with another contract
 };
 
 }  // namespace logos::lcn

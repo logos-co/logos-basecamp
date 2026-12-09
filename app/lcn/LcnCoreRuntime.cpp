@@ -184,6 +184,7 @@ LcnCoreRuntime::LcnCoreRuntime(NodeConnectionConfig config)
       m_ctl(std::make_unique<DaemonCtlClient>()),
       m_cli(std::make_unique<LcnCallClient>()),
       m_shell(std::make_unique<ShellClient>()) {
+    m_pairSource = std::make_shared<CtlViewPairSource>(*m_ctl);
     m_cli->setActivator([this](int timeoutMs, QString* errorOut) {
         return activateSystemInstance(QLatin1String(kCliInstance), QLatin1String(kCliInstance), m_cliSocketPath,
                                       timeoutMs, errorOut);
@@ -258,8 +259,8 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
 
     // 2. policy section: capability-authority with:
     //    - [O3] operator rule for `logosctl` `update_permission_settings`
-    //    - [G967 on] CA `inspect` rule for `lcn_call`, so its `list_grants` shows the grants, and
-    //      an allow rule for that one method on `authority` (S15 covers issue and revoke only)
+    //    - [G967 on] CA `inspect` rule for `lcn_call`, so its `list_grants` shows the grants (the
+    //      call itself is logosd's composition, S15, beside issue_grant and revoke_grant)
     //    - [G967 on] CA `revoke` rule for `lcn_call` (`targets: "issued"`)
     //    - Optional `provider-access` rules for configured `extraModules` (the Module Inspector)
     std::vector<Value> rules;
@@ -285,25 +286,6 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
         Entry{Value::text("kind"), Value::text("revoke")},
         Entry{Value::text("subject"), cliSubject},
         Entry{Value::text("targets"), Value::text("issued")},
-    }));
-    rules.push_back(Value::map({
-        Entry{Value::text("kind"), Value::text("allow")},
-        Entry{Value::text("scopes"),
-              Value::array({Value::map({
-                  Entry{Value::text("access"),
-                        Value::map({Entry{Value::text("methods"), Value::array({Value::text("list_grants")})}})},
-                  Entry{Value::text("actions"),
-                        Value::array(GrantBuilder::sortCanonicalSet({
-                            Value::text("call"),
-                            Value::text("establish-route"),
-                            Value::text("renew-route"),
-                        }))},
-                  Entry{Value::text("contract"), Value::text("capability-authority")},
-                  Entry{Value::text("kind"), Value::text("provider-access")},
-                  Entry{Value::text("providers"),
-                        Value::map({Entry{Value::text("instances"), Value::array({Value::text("authority")})}})},
-              })})},
-        Entry{Value::text("subject"), cliSubject},
     }));
 
     // 3. permissions section: permission-profile.v2 ([AD-3])
@@ -614,8 +596,9 @@ bool LcnCoreRuntime::attachExternalDaemon(const QString& sessDir) {
 void LcnCoreRuntime::bindDaemonSockets(const QString& sessionDir) {
     // [G967 on] The shell reaches the node through logosctl.sock (Runtime Control), lcn_call.sock
     // (describe, the Inspector, grants, removal) and basecamp-shell.sock (the Package Manager's
-    // reads, the intents presenter); each app's view through run/views/v<pair>.sock. Where
-    // basecamp-shell.sock is comes from the session's daemon-config (`ui_views.socket_dir`).
+    // reads, the intents presenter); each app's view through the socket logosd names in
+    // `view-pairs`. Where basecamp-shell.sock is comes from the session's daemon-config
+    // (`ui_views.socket_dir`).
     m_activeSessionDir = sessionDir;
     m_runDir = QDir(sessionDir).filePath(QStringLiteral("run"));
     QString uvErr;
@@ -1307,23 +1290,32 @@ QVariantMap LcnCoreRuntime::callShellTarget(const QString& target, const QString
     return m_shell->call(target, method, params, 15000, errorOut);
 }
 
+std::optional<ViewPairsSnapshot> LcnCoreRuntime::viewPairs(QString* errorOut) const {
+    if (!m_uiViews.present) {
+        if (errorOut) *errorOut = QStringLiteral("The node has no ui_views section");
+        return std::nullopt;
+    }
+    return m_pairSource->snapshot(errorOut);
+}
+
+void LcnCoreRuntime::setViewPairSource(std::shared_ptr<IViewPairSource> source) {
+    m_pairSource = source ? std::move(source) : std::make_shared<CtlViewPairSource>(*m_ctl);
+}
+
 bool LcnCoreRuntime::appMayRunInProcess(const QString& app) const {
-    return m_uiViews.present && m_uiViews.inProcess.contains(app);
+    QString err;
+    const auto snap = viewPairs(&err);
+    if (!snap) {
+        if (m_uiViews.present) qWarning().noquote() << "LcnCoreRuntime:" << err;
+        return false;
+    }
+    return snap->inProcess.contains(app);
 }
 
 std::optional<ViewPair> LcnCoreRuntime::viewPairFor(const QString& app, QString* errorOut) const {
-    if (m_activeSessionDir.isEmpty()) {
-        if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
-        return std::nullopt;
-    }
-    QString readErr;
-    const auto pairs = readViewPairs(m_activeSessionDir, &readErr);
-    if (!pairs) {
-        if (errorOut) *errorOut = readErr;
-        return std::nullopt;
-    }
-    if (!readErr.isEmpty()) qWarning().noquote() << "LcnCoreRuntime:" << readErr;
-    return readyPairFor(*pairs, app, errorOut);
+    const auto snap = viewPairs(errorOut);
+    if (!snap) return std::nullopt;
+    return readyPairFor(snap->pairs, app, errorOut);
 }
 
 std::shared_ptr<ViewConnection> LcnCoreRuntime::appView(const QString& app) const {
@@ -1333,28 +1325,36 @@ std::shared_ptr<ViewConnection> LcnCoreRuntime::appView(const QString& app) cons
 }
 
 std::shared_ptr<ViewConnection> LcnCoreRuntime::openAppView(const QString& app, QString* errorOut) {
-    if (auto existing = appView(app)) return existing;
+    if (auto existing = appView(app)) {
+        if (existing->isOpen()) return existing;
+        // Its connections ended (the instance stopped, or answered as another): start again.
+        std::lock_guard<std::mutex> lock(m_viewsMu);
+        if (const auto it = m_views.find(app); it != m_views.end() && it->second == existing) m_views.erase(it);
+    }
     if (!m_uiViews.present) {
         if (errorOut) *errorOut = QStringLiteral("The node has no ui_views section, so %1 has no view instance").arg(app);
         return {};
     }
     const auto pair = viewPairFor(app, errorOut);
     if (!pair) return {};
-    if (!ensureInstanceRunning(QLatin1String(kViewModule), pair->view, 30000, errorOut)) return {};
-    const QString socket = viewSocketPath(m_runDir, *pair);
-    std::shared_ptr<ViewConnection> vc;
-    QElapsedTimer t;
-    t.start();
-    QString err;
-    // The instance binds its socket during initialization; `ready` may come just before.
-    while (!vc && t.elapsed() < 10000) {
-        vc = ViewConnection::open(app, socket, pair->view, 5000, &err);
-        if (!vc) QThread::msleep(50);
-    }
-    if (!vc) {
-        if (errorOut) *errorOut = err;
+    // start_module (or recover_module) once; a view that fails init, as one started without
+    // logosd's input does, is unavailable rather than retried.
+    QString startErr;
+    if (!ensureInstanceRunning(QLatin1String(kViewModule), pair->view, 30000, &startErr, /*actOnce=*/true)) {
+        if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: %2").arg(app, startErr);
         return {};
     }
+    // The instance binds its socket during initialization. Its absence is waited for briefly; a
+    // socket that never appears is an unavailable view, and the connect is tried once.
+    QElapsedTimer t;
+    t.start();
+    while (!QFileInfo::exists(pair->socket) && t.elapsed() < 5000) QThread::msleep(20);
+    if (!QFileInfo::exists(pair->socket)) {
+        if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: its view instance bound no socket").arg(app);
+        return {};
+    }
+    const std::shared_ptr<ViewConnection> vc = ViewConnection::open(app, pair->socket, pair->view, 5000, errorOut);
+    if (!vc) return {};
     std::lock_guard<std::mutex> lock(m_viewsMu);
     auto [it, inserted] = m_views.emplace(app, vc);
     if (!inserted) {
@@ -1379,7 +1379,7 @@ void LcnCoreRuntime::closeAppView(const QString& app) {
 }
 
 bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
-                                           QString* errorOut) {
+                                           QString* errorOut, bool actOnce) {
     if (!m_ctl || m_ctl->socketPath().empty()) {
         if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
         return false;
@@ -1388,6 +1388,7 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
     t.start();
     int backoffMs = 20;
     QString lastState;
+    bool actedBefore = false;
     while (t.elapsed() < timeoutMs) {
         refreshCacheInternal();
         const ModuleRecordInfo* rec = nullptr;
@@ -1399,9 +1400,19 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
         }
         lastState = rec ? rec->state : QStringLiteral("unloaded");
         if (rec && rec->running) return true;
+        const bool failed = lastState == QLatin1String("error") || lastState == QLatin1String("failed");
+        if (actOnce && actedBefore) {
+            if (failed) {
+                if (errorOut) *errorOut = QStringLiteral("%1 failed to start (state %2)").arg(instance, lastState);
+                return false;
+            }
+            QThread::msleep(static_cast<unsigned long>(backoffMs));
+            backoffMs = std::min(backoffMs * 2, 500);
+            continue;
+        }
         CtlReply rep;
         bool acted = false;
-        if (lastState == QLatin1String("error") || lastState == QLatin1String("failed")) {
+        if (failed) {
             // A requested intent recovers; any other start is refused as a recovery and starts.
             const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
             rep = m_ctl->rcCallValue("recover_module",
@@ -1429,6 +1440,8 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
                                      std::nullopt, 30000);
             acted = true;
         }
+        // A start NOT_READY refused (a cleanup still running) may be asked again, even once only.
+        actedBefore = actedBefore || (acted && rep.ok);
         // NOT_READY (a cleanup not yet resolved) and a stale revision are read again; any other
         // refusal ends the wait.
         if (acted && !rep.ok && rep.rc_code != 8 && rep.error_reason != "stale-revision") {

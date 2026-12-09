@@ -1,8 +1,9 @@
 // srcdeps: lcn/ViewPairs.cpp lcn/LcnCallClient.cpp lcn/DaemonCtlClient.cpp
 //
-// The shell's side of per-app views ([G967 on]; tier5-plans/basecamp-per-app-plan.md §2.2–§2.6):
-// the pair record and daemon-config `ui_views` it reads, and its client of `lcn_call.sock`
-// (wire `logos-core-nim.cli.v1`), run against a fake `lcn_call` that checks the passed pipes.
+// The shell's side of per-app views ([G967 on], G980; tier5-plans/basecamp-per-app-plan.md §2.2–§2.6):
+// logosd's `view-pairs` answer and daemon-config `ui_views` it reads, and its clients of
+// `logosctl.sock` (`view-pairs`) and `lcn_call.sock` (wire `logos-core-nim.cli.v1`), run against
+// fakes that check what was sent.
 
 #include "../app/lcn/LcnCallClient.h"
 #include "../app/lcn/ViewPairs.h"
@@ -17,6 +18,7 @@
 #include <QtTest>
 
 #include <atomic>
+#include <optional>
 #include <cstring>
 #include <thread>
 
@@ -31,24 +33,29 @@ using logos::sdk::cbor::Value;
 
 namespace {
 
-// One `lcn.view_pair`; "-" leaves the view (or backend) out, as logosd does until it is created.
+// One entry of logosd's `view-pairs` answer; "-" leaves the view (or backend) out, as logosd does
+// until it is created. Instance ids are the Runtime's (`m-…`), never derived from the pair.
 Value pairEntry(const std::string& pair, const std::string& app, const std::string& state,
-                const std::string& view = {}, const std::string& socket = {}, const std::string& backend = {}) {
+                const std::string& view = {}, const std::string& socket = {}, const std::string& backend = {},
+                std::optional<bool> usable = true, const std::string& reason = {}) {
     std::vector<Entry> e{
         Entry{Value::text("app"), Value::text(app)},
-        Entry{Value::text("commitment"), Value::bytes(std::vector<std::uint8_t>(32, 0x5a))},
         Entry{Value::text("pair"), Value::text(pair)},
-        Entry{Value::text("socket"), Value::text(socket.empty() ? "v" + pair : socket)},
+        Entry{Value::text("socket"), Value::text(socket.empty() ? "/s/run/views/v" + pair + ".sock" : socket)},
         Entry{Value::text("state"), Value::text(state)},
     };
-    if (backend != "-") e.push_back(Entry{Value::text("backend"), Value::text(backend.empty() ? app + "_" + pair : backend)});
-    if (view != "-") e.push_back(Entry{Value::text("view"), Value::text(view.empty() ? "logos_view_" + pair : view)});
+    if (backend != "-") e.push_back(Entry{Value::text("backend"), Value::text(backend.empty() ? "m-b" + pair : backend)});
+    if (view != "-") e.push_back(Entry{Value::text("view"), Value::text(view.empty() ? "m-v" + pair : view)});
+    if (usable) e.push_back(Entry{Value::text("usable"), Value::boolean(*usable)});
+    if (!reason.empty()) e.push_back(Entry{Value::text("reason"), Value::text(reason)});
     return Value::map(std::move(e));
 }
 
-std::vector<std::uint8_t> pairsDoc(std::vector<Value> entries, const char* format = kViewPairsFormat) {
+std::vector<std::uint8_t> pairsAnswer(std::vector<Value> entries, std::vector<std::string> inProcess = {}) {
+    std::vector<Value> apps;
+    for (const auto& a : inProcess) apps.push_back(Value::text(a));
     return logos::sdk::cbor::encode(Value::map({
-        Entry{Value::text("format"), Value::text(format)},
+        Entry{Value::text("in_process"), Value::array(std::move(apps))},
         Entry{Value::text("pairs"), Value::array(std::move(entries))},
         Entry{Value::text("revision"), Value::uint(4)},
     }));
@@ -92,6 +99,59 @@ bool sendReply(int fd, Value outcome) {
                                  std::uint8_t(len)};
     return writeAll(fd, hdr, 4) && writeAll(fd, body.data(), body.size());
 }
+
+// A one-connection logosctl.sock: reads one ctl command and answers `outcome`.
+struct FakeCtl {
+    QString path;
+    int listenFd = -1;
+    std::thread thread;
+    Value command;
+
+    bool start(const QString& socketPath) {
+        path = socketPath;
+        listenFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        if (listenFd < 0) return false;
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        const QByteArray p = QFile::encodeName(path);
+        if (static_cast<std::size_t>(p.size()) >= sizeof(addr.sun_path)) return false;
+        std::memcpy(addr.sun_path, p.constData(), static_cast<std::size_t>(p.size()));
+        if (::bind(listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) return false;
+        return ::listen(listenFd, 1) == 0;
+    }
+
+    void serve(Value outcome) {
+        thread = std::thread([this, outcome = std::move(outcome)]() mutable {
+            const int c = ::accept(listenFd, nullptr, nullptr);
+            if (c < 0) return;
+            std::uint8_t hdr[4];
+            if (readAll(c, hdr, 4)) {
+                const std::uint32_t len = (std::uint32_t(hdr[0]) << 24) | (std::uint32_t(hdr[1]) << 16) |
+                                          (std::uint32_t(hdr[2]) << 8) | hdr[3];
+                std::vector<std::uint8_t> body(len);
+                if (readAll(c, body.data(), len)) {
+                    if (auto dec = logos::sdk::cbor::decode(body); dec && dec->is(Kind::Map)) {
+                        if (const Value* cmd = dec->find("command")) command = *cmd;
+                    }
+                    const auto reply = logos::sdk::cbor::encode(Value::map({
+                        Entry{Value::text("outcome"), std::move(outcome)},
+                        Entry{Value::text("protocol"), Value::text(kCtlProtocol)},
+                    }));
+                    const std::uint32_t n = static_cast<std::uint32_t>(reply.size());
+                    const std::uint8_t rh[4] = {std::uint8_t(n >> 24), std::uint8_t(n >> 16), std::uint8_t(n >> 8),
+                                                std::uint8_t(n)};
+                    (void)(writeAll(c, rh, 4) && writeAll(c, reply.data(), reply.size()));
+                }
+            }
+            ::close(c);
+        });
+    }
+
+    ~FakeCtl() {
+        if (thread.joinable()) thread.join();
+        if (listenFd >= 0) ::close(listenFd);
+    }
+};
 
 // A one-connection `lcn_call`: takes the command with its two pipes, answers `accepted`, writes
 // `stdoutText` to the stdout pipe and `stderrText` to the stderr pipe, then `done{exit}`.
@@ -193,106 +253,151 @@ struct FakeLcnCall {
 class PerAppViewTest : public QObject {
     Q_OBJECT
 private slots:
-    void pairRecordKeepsWellFormedEntries()
+    void viewPairsKeepWellFormedEntries()
     {
         QStringList dropped;
         QString err;
-        const auto pairs = parseViewPairs(
-            pairsDoc({
-                pairEntry("0a1b2c3d", "wallet_ui", "ready"),
-                // Being created: no view instance yet.
-                pairEntry("11111111", "chat_ui", "creating", "-"),
-                // The view is the backend itself.
-                pairEntry("22222222", "notes_ui", "ready", "notes_ui_22222222"),
-                // Two entries name one view instance: both go.
-                pairEntry("88888888", "song_ui", "ready", "view_x"),
-                pairEntry("99999999", "film_ui", "ready", "view_x"),
-                // The view's id is the Runtime's, not derived from the pair.
-                pairEntry("abcdef01", "todo_ui", "ready", "basecamp_view_7"),
-                // The socket names another pair.
-                pairEntry("44444444", "maps_ui", "ready", {}, "v55555555"),
-                // Not a pair id.
-                pairEntry("XYZ", "bad_ui", "ready"),
-                // Ready without its backend.
-                pairEntry("66666666", "mail_ui", "ready", {}, {}, "-"),
-                // A state logosd never writes.
-                pairEntry("77777777", "docs_ui", "paused"),
-            }),
+        const auto snap = parseViewPairsResult(
+            pairsAnswer(
+                {
+                    pairEntry("0a1b2c3d", "wallet_ui", "ready"),
+                    // Being created: no view instance yet.
+                    pairEntry("11111111", "chat_ui", "creating", "-"),
+                    // The view is the backend itself.
+                    pairEntry("22222222", "notes_ui", "ready", "m-b22222222"),
+                    // Two entries name one view instance: both go.
+                    pairEntry("88888888", "song_ui", "ready", "view_x"),
+                    pairEntry("99999999", "film_ui", "ready", "view_x"),
+                    // The view's id is whatever the Runtime gave it.
+                    pairEntry("abcdef01", "todo_ui", "ready", "basecamp_view_7"),
+                    // The socket names another pair.
+                    pairEntry("44444444", "maps_ui", "ready", {}, "/s/run/views/v55555555.sock"),
+                    // Not a pair id.
+                    pairEntry("XYZ", "bad_ui", "ready"),
+                    // Ready without its backend.
+                    pairEntry("66666666", "mail_ui", "ready", {}, {}, "-"),
+                    // A state logosd never writes.
+                    pairEntry("77777777", "docs_ui", "paused"),
+                    // A socket that is not an absolute path.
+                    pairEntry("33333333", "talk_ui", "ready", {}, "run/views/v33333333.sock"),
+                    // No word on whether it is usable.
+                    pairEntry("55555555", "news_ui", "ready", {}, {}, {}, std::nullopt),
+                    // Ready, but logosd could not provision the view at its start.
+                    pairEntry("0b0b0b0b", "keys_ui", "ready", {}, {}, {}, false, "its host still held the lock"),
+                },
+                {"app_manager_ui", "wallet_ui"}),
             &err, &dropped);
-        QVERIFY2(pairs.has_value(), qPrintable(err));
-        QCOMPARE(pairs->size(), std::size_t(3));
-        QCOMPARE(pairs->at(0).app, QStringLiteral("wallet_ui"));
-        QCOMPARE(pairs->at(0).backend, QStringLiteral("wallet_ui_0a1b2c3d"));
-        QCOMPARE(pairs->at(0).view, QStringLiteral("logos_view_0a1b2c3d"));
-        QCOMPARE(pairs->at(0).socket, QStringLiteral("v0a1b2c3d"));
-        QCOMPARE(pairs->at(0).commitment.size(), 32);
-        QVERIFY(pairs->at(0).ready());
-        QVERIFY(!pairs->at(1).ready());
-        QVERIFY(pairs->at(1).view.isEmpty());
-        QCOMPARE(pairs->at(2).app, QStringLiteral("todo_ui"));
-        QCOMPARE(pairs->at(2).view, QStringLiteral("basecamp_view_7"));
+        QVERIFY2(snap.has_value(), qPrintable(err));
+        QCOMPARE(snap->revision, std::uint64_t(4));
+        QCOMPARE(snap->inProcess, QStringList({QStringLiteral("app_manager_ui"), QStringLiteral("wallet_ui")}));
+        const auto& pairs = snap->pairs;
+        QCOMPARE(pairs.size(), std::size_t(4));
+        QCOMPARE(pairs.at(0).app, QStringLiteral("wallet_ui"));
+        QCOMPARE(pairs.at(0).backend, QStringLiteral("m-b0a1b2c3d"));
+        QCOMPARE(pairs.at(0).view, QStringLiteral("m-v0a1b2c3d"));
+        QCOMPARE(pairs.at(0).socket, QStringLiteral("/s/run/views/v0a1b2c3d.sock"));
+        QVERIFY(pairs.at(0).available());
+        QVERIFY(!pairs.at(1).ready());
+        QVERIFY(pairs.at(1).view.isEmpty());
+        QCOMPARE(pairs.at(2).app, QStringLiteral("todo_ui"));
+        QCOMPARE(pairs.at(2).view, QStringLiteral("basecamp_view_7"));
+        QCOMPARE(pairs.at(3).app, QStringLiteral("keys_ui"));
+        QVERIFY(pairs.at(3).ready() && !pairs.at(3).available());
+        QCOMPARE(pairs.at(3).reason, QStringLiteral("its host still held the lock"));
         QCOMPARE(dropped, QStringList({QStringLiteral("22222222"), QStringLiteral("44444444"), QStringLiteral("XYZ"),
                                        QStringLiteral("66666666"), QStringLiteral("77777777"),
+                                       QStringLiteral("33333333"), QStringLiteral("55555555"),
                                        QStringLiteral("88888888"), QStringLiteral("99999999")}));
-
-        QCOMPARE(viewSocketPath(QStringLiteral("/s/run"), pairs->at(0)), QStringLiteral("/s/run/views/v0a1b2c3d.sock"));
     }
 
-    void pairRecordRefusesOtherDocuments()
+    void viewPairsRefuseOtherAnswers()
     {
         QString err;
-        // Only logosd's record, by its format: not a bare list, not another format.
-        QVERIFY(!parseViewPairs(logos::sdk::cbor::encode(Value::array({pairEntry("0a1b2c3d", "wallet_ui", "ready")})),
-                                &err)
+        // Only logosd's answer: not a bare list, not a map without its revision.
+        QVERIFY(!parseViewPairsResult(logos::sdk::cbor::encode(Value::array({pairEntry("0a1b2c3d", "wallet_ui", "ready")})),
+                                      &err)
                      .has_value());
-        QVERIFY(!parseViewPairs(pairsDoc({}, "logos-core-nim.view-pairs.v2"), &err).has_value());
-        const auto empty = parseViewPairs(pairsDoc({}), &err);
-        QVERIFY(empty.has_value() && empty->empty());
+        QVERIFY(!parseViewPairsResult(logos::sdk::cbor::encode(Value::map({
+                                          Entry{Value::text("pairs"), Value::array({})},
+                                      })),
+                                      &err)
+                     .has_value());
+        const auto empty = parseViewPairsResult(pairsAnswer({}), &err);
+        QVERIFY(empty.has_value() && empty->pairs.empty() && empty->inProcess.isEmpty());
 
-        QVERIFY(!parseViewPairs(logos::sdk::cbor::encode(Value::text("pairs")), &err).has_value());
+        QVERIFY(!parseViewPairsResult(logos::sdk::cbor::encode(Value::text("pairs")), &err).has_value());
         QVERIFY(!err.isEmpty());
         const std::vector<std::uint8_t> junk{0xff, 0x00};
-        QVERIFY(!parseViewPairs(junk).has_value());
+        QVERIFY(!parseViewPairsResult(junk).has_value());
     }
 
     void readyPairIsUniquePerApp()
     {
-        const auto pairs = parseViewPairs(pairsDoc({
+        const auto snap = parseViewPairsResult(pairsAnswer({
             pairEntry("0a1b2c3d", "wallet_ui", "ready"),
             pairEntry("0a1b2c3e", "wallet_ui", "removing"),
             pairEntry("11111111", "chat_ui", "ready"),
             pairEntry("11111112", "chat_ui", "ready"),
+            pairEntry("0b0b0b0b", "keys_ui", "ready", {}, {}, {}, false, "its host still held the lock"),
+            pairEntry("0c0c0c0c", "docs_ui", "creating", "-"),
+            pairEntry("0d0d0d0d", "film_ui", "removing"),
+            pairEntry("0e0e0e0e", "song_ui", "ready", {}, {}, {}, false, "no"),
+            pairEntry("0e0e0e0f", "song_ui", "ready"),
         }));
-        QVERIFY(pairs.has_value());
+        QVERIFY(snap.has_value());
+        const auto& pairs = snap->pairs;
         QString err;
-        const auto wallet = readyPairFor(*pairs, QStringLiteral("wallet_ui"), &err);
+        const auto wallet = readyPairFor(pairs, QStringLiteral("wallet_ui"), &err);
         QVERIFY(wallet.has_value());
         QCOMPARE(wallet->pair, QStringLiteral("0a1b2c3d"));
         // Two ready pairs for one app: refused, never a guess.
-        QVERIFY(!readyPairFor(*pairs, QStringLiteral("chat_ui"), &err).has_value());
+        QVERIFY(!readyPairFor(pairs, QStringLiteral("chat_ui"), &err).has_value());
         QVERIFY(err.contains(QStringLiteral("more than one")));
-        QVERIFY(!readyPairFor(*pairs, QStringLiteral("maps_ui"), &err).has_value());
+        QVERIFY(!readyPairFor(pairs, QStringLiteral("maps_ui"), &err).has_value());
         QVERIFY(err.contains(QStringLiteral("no view pairing")));
+        // Not usable: unavailable, with logosd's reason.
+        QVERIFY(!readyPairFor(pairs, QStringLiteral("keys_ui"), &err).has_value());
+        QCOMPARE(err, QStringLiteral("keys_ui's view is unavailable: its host still held the lock"));
+        QVERIFY(!readyPairFor(pairs, QStringLiteral("docs_ui"), &err).has_value());
+        QVERIFY(err.contains(QStringLiteral("still being installed")));
+        QVERIFY(!readyPairFor(pairs, QStringLiteral("film_ui"), &err).has_value());
+        QVERIFY(err.contains(QStringLiteral("being removed")));
+        // The usable one of two ready pairs is the app's.
+        const auto song = readyPairFor(pairs, QStringLiteral("song_ui"), &err);
+        QVERIFY(song.has_value());
+        QCOMPARE(song->pair, QStringLiteral("0e0e0e0f"));
     }
 
-    void pairRecordFileAbsentIsEmpty()
+    void viewPairsComeFromLogosdsControlSocket()
     {
-        QTemporaryDir dir;
+        QTemporaryDir dir(QStringLiteral("/tmp/pavt-XXXXXX"));
         QVERIFY(dir.isValid());
+        FakeCtl fake;
+        QVERIFY(fake.start(QDir(dir.path()).filePath(QStringLiteral("logosctl.sock"))));
+        fake.serve(Value::map({
+            Entry{Value::text("result"), Value::bytes(pairsAnswer({pairEntry("0a1b2c3d", "wallet_ui", "ready")},
+                                                                  {"wallet_ui"}))},
+            Entry{Value::text("status"), Value::text("ok")},
+        }));
+        DaemonCtlClient ctl(fake.path.toStdString());
+        CtlViewPairSource source(ctl);
         QString err;
-        const auto none = readViewPairs(dir.path(), &err);
-        QVERIFY(none.has_value());
-        QVERIFY(none->empty());
+        const auto snap = source.snapshot(&err);
+        fake.thread.join();
+        QVERIFY2(snap.has_value(), qPrintable(err));
+        QCOMPARE(textAt(fake.command, "op"), QStringLiteral("view-pairs"));
+        QCOMPARE(snap->pairs.size(), std::size_t(1));
+        QCOMPARE(snap->inProcess, QStringList({QStringLiteral("wallet_ui")}));
 
-        QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("state")));
-        QFile f(QDir(dir.path()).filePath(QLatin1String(kViewPairsFile)));
-        QVERIFY(f.open(QIODevice::WriteOnly));
-        const auto doc = pairsDoc({pairEntry("0a1b2c3d", "wallet_ui", "ready")});
-        f.write(reinterpret_cast<const char*>(doc.data()), static_cast<qint64>(doc.size()));
-        f.close();
-        const auto one = readViewPairs(dir.path(), &err);
-        QVERIFY2(one.has_value(), qPrintable(err));
-        QCOMPARE(one->size(), std::size_t(1));
+        // A logosd without the command, or not connected: no pairs, and the shell says why.
+        CtlReply refused;
+        refused.is_refused = true;
+        refused.error_reason = "unknown-op";
+        QVERIFY(!viewPairsFromCtlReply(refused, &err).has_value());
+        QCOMPARE(err, QStringLiteral("logosd did not answer view-pairs: unknown-op"));
+        DaemonCtlClient unbound;
+        QVERIFY(!CtlViewPairSource(unbound).snapshot(&err).has_value());
+        QCOMPARE(err, QStringLiteral("Not connected to a node"));
     }
 
     void uiViewsSettingsFromDaemonConfig()
@@ -310,15 +415,14 @@ private slots:
         const auto s = parseUiViews(cfg, &err);
         QVERIFY2(s.has_value(), qPrintable(err));
         QVERIFY(s->present);
-        QCOMPARE(s->inProcess, QStringList({QStringLiteral("app_manager_ui"), QStringLiteral("wallet_ui")}));
         QCOMPARE(s->systemPackages, QStringList({QStringLiteral("wallet_ui")}));
         QCOMPARE(s->socketDir, QStringLiteral("/run/user/1000/lcn"));
 
-        // No section: no views, and nothing may open in the shell's process.
+        // No section: no views (and so nothing opens in the shell's process: in_process is logosd's
+        // to report, in `view-pairs`).
         const auto none = parseUiViews(logos::sdk::cbor::encode(Value::map({})));
         QVERIFY(none.has_value());
         QVERIFY(!none->present);
-        QVERIFY(none->inProcess.isEmpty());
     }
 
     void cliMessageNamesPipesAndJsonOutput()

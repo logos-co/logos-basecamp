@@ -149,20 +149,28 @@ public:
     // ── Per-app views ([G967 on]; plan §2.2, §2.5) ───────────────────────
     // The session's `ui_views` settings, read from its daemon-config at connect.
     const UiViewsSettings& uiViews() const { return m_uiViews; }
-    // Whether the operator marked `app` for a view inside Basecamp's own process.
+    // logosd's pairs and in-process marks (`view-pairs` on logosctl.sock), asked each time.
+    std::optional<ViewPairsSnapshot> viewPairs(QString* errorOut = nullptr) const;
+    // Tests swap where the pairs come from; null puts back logosd's control socket.
+    void setViewPairSource(std::shared_ptr<IViewPairSource> source);
+    // Whether the operator marked `app` for a view inside Basecamp's own process (logosd's
+    // `in_process`, Q-C (a)).
     bool appMayRunInProcess(const QString& app) const;
-    // `app`'s ready pair, read from the session's pair record each time.
+    // `app`'s ready and usable pair.
     std::optional<ViewPair> viewPairFor(const QString& app, QString* errorOut = nullptr) const;
-    // Starts `app`'s view instance if needed and connects to it; one connection per app, kept
-    // until closeAppView.
+    // Starts `app`'s view instance if needed (start_module once, or recover_module after a
+    // failure; never create_module or retire_module, which are logosd's) and connects to it; one
+    // connection per app, kept until closeAppView. A view that fails to start, or binds no socket,
+    // is unavailable; nothing retries it.
     std::shared_ptr<ViewConnection> openAppView(const QString& app, QString* errorOut = nullptr);
     std::shared_ptr<ViewConnection> appView(const QString& app) const;
     // Ends the app's connections, so every file id it was given ends too.
     void closeAppView(const QString& app);
     // Brings an instance to `ready` through the logosctl instance (start, or recover after an
     // error), as the launcher's activation does (DAEMON.md §7a).
+    // With `actOnce`, it starts or recovers at most once and gives up when the instance fails.
     bool ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
-                               QString* errorOut = nullptr);
+                               QString* errorOut = nullptr, bool actOnce = false);
 
     // basecamp_shell's own calls: `package_manager` and, when configured, `intents`.
     bool shellHasTarget(const QString& target) const;
@@ -251,6 +259,7 @@ private:
     std::unique_ptr<LcnCallClient> m_cli;
     std::unique_ptr<ShellClient> m_shell;
     UiViewsSettings m_uiViews;
+    std::shared_ptr<IViewPairSource> m_pairSource;
     mutable std::mutex m_viewsMu;
     std::map<QString, std::shared_ptr<ViewConnection>> m_views;
 

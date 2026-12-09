@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #define VIEW_CONNECTION_HAS_POSIX 1
 #endif
@@ -35,8 +36,27 @@ std::shared_ptr<ViewConnection> ViewConnection::open(const QString& appName, con
     return vc;
 }
 
+bool ViewConnection::isOpen() const {
+    std::lock_guard<std::mutex> lock(m_mu);
+    return m_refused.isEmpty() && m_shell && m_shell->isOpen();
+}
+
+void ViewConnection::refuse(const QString& why) {
+    std::shared_ptr<uv::Connection> shell;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (m_refused.isEmpty()) m_refused = why;
+        shell = std::move(m_shell);
+    }
+    if (shell) shell->close();
+}
+
 bool ViewConnection::ensureShell(int timeoutMs, QString* errorOut) {
     std::lock_guard<std::mutex> lock(m_mu);
+    if (!m_refused.isEmpty()) {
+        if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: %2").arg(m_appName, m_refused);
+        return false;
+    }
     if (m_shell && m_shell->isOpen()) return true;
     m_shell.reset();
     std::string err;
@@ -55,18 +75,33 @@ bool ViewConnection::ensureShell(int timeoutMs, QString* errorOut) {
     // socket answers as the pair's view or it is not this app's.
     if (conn->targets().size() != 1 || QString::fromStdString(conn->instance()) != m_viewInstance) {
         conn->close();
-        if (errorOut) *errorOut = QStringLiteral("%1's view socket is not its view instance's").arg(m_appName);
+        m_refused = QStringLiteral("its view socket answers as %1, not as the pair's view %2")
+                        .arg(QString::fromStdString(conn->instance()), m_viewInstance);
+        if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: %2").arg(m_appName, m_refused);
         return false;
     }
     m_shell = std::move(conn);
     return true;
 }
 
-int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs, QString* errorOut) const {
+int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs, QString* errorOut) {
     auto fail = [&](const QString& why) {
         if (errorOut) *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, why);
         return -1;
     };
+    // Both connections end, and the app is unavailable: no view host is spawned for it (G975).
+    auto mismatch = [&](const QString& why) {
+        refuse(why);
+        if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: %2").arg(m_appName, why);
+        return -1;
+    };
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        if (!m_refused.isEmpty()) {
+            if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: %2").arg(m_appName, m_refused);
+            return -1;
+        }
+    }
     std::string err;
     const int fd = connectOwnerSocket(m_socketPath.toStdString(), timeoutMs, &err);
     if (fd < 0) return fail(QString::fromStdString(err));
@@ -77,15 +112,15 @@ int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs,
     }
     if (QString::fromStdString(conn->instance()) != m_viewInstance) {
         conn->close();
-        return fail(QStringLiteral("the socket answers as %1, not as the pair's view %2")
-                        .arg(QString::fromStdString(conn->instance()), m_viewInstance));
+        return mismatch(QStringLiteral("its view socket answers as %1, not as the pair's view %2")
+                            .arg(QString::fromStdString(conn->instance()), m_viewInstance));
     }
     // greet() refused anything but one target. It must be the contract this app was built for.
     if (expectedRoot.size() == 32) {
         const auto& root = conn->targets().front().contract_root;
         if (!std::equal(root.begin(), root.end(), reinterpret_cast<const std::uint8_t*>(expectedRoot.constData()))) {
             conn->close();
-            return fail(QStringLiteral("it reaches another contract than the app's"));
+            return mismatch(QStringLiteral("its view reaches another contract than the app's"));
         }
     }
     const int out = conn->releaseFd();
@@ -97,7 +132,7 @@ int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs,
 }
 
 std::shared_ptr<uv::RouteSession> ViewConnection::openInProcessSession(const QByteArray& expectedRoot, int timeoutMs,
-                                                                       QString* errorOut) const {
+                                                                       QString* errorOut) {
     const int fd = greetedViewFd(expectedRoot, timeoutMs, errorOut);
     if (fd < 0) return {};
     std::string err;
@@ -147,11 +182,20 @@ QVariantMap ViewConnection::passPickedFile(const QString& path, QString* errorOu
     return {};
 #else
     const QByteArray encoded = QFile::encodeName(path);
-    const int fd = ::open(encoded.constData(), O_RDONLY | O_CLOEXEC | O_NOCTTY);
+    // O_NONBLOCK so that a FIFO never blocks the open; only a regular file goes on, and the relay
+    // checks the same (fstat, F_GETFL) on its side (G974).
+    const int fd = ::open(encoded.constData(), O_RDONLY | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
     if (fd < 0) {
         if (errorOut) *errorOut = QStringLiteral("cannot open the file: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));
         return {};
     }
+    struct stat st{};
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        ::close(fd);
+        if (errorOut) *errorOut = QStringLiteral("only a regular file can be given to an app");
+        return {};
+    }
+    if (const int fl = ::fcntl(fd, F_GETFL); fl >= 0) (void)::fcntl(fd, F_SETFL, fl & ~O_NONBLOCK);
     const uv::FileOpened opened = sendFile(fd, 10000);
     ::close(fd);
     if (!opened.ok) {
@@ -170,6 +214,7 @@ QVariantMap ViewConnection::passPickedFile(const QString& path, QString* errorOu
 }
 
 void ViewConnection::close() {
+    // Ending the shell connection ends every file id it gave (G974).
     std::shared_ptr<uv::Connection> shell;
     {
         std::lock_guard<std::mutex> lock(m_mu);

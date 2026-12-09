@@ -5,12 +5,14 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QDebug>
 #include <QHash>
 
 namespace logos::lcn {
 
 namespace {
 
+using logos::sdk::cbor::Entry;
 using logos::sdk::cbor::Kind;
 using logos::sdk::cbor::Value;
 
@@ -62,24 +64,23 @@ bool isValidPairId(const QString& pair) {
     return true;
 }
 
-std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t> cbor, QString* errorOut,
-                                                    QStringList* dropped) {
+std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8_t> cbor, QString* errorOut,
+                                                      QStringList* dropped) {
     auto dec = logos::sdk::cbor::decode(cbor);
     if (!dec) {
-        if (errorOut) *errorOut = QStringLiteral("the pair record is not deterministic CBOR: %1")
+        if (errorOut) *errorOut = QStringLiteral("logosd's view-pairs answer is not deterministic CBOR: %1")
                                       .arg(QString::fromLatin1(dec.error().what));
         return std::nullopt;
     }
-    // logosd's `lcn.view_pairs` (logos_daemon/ui_views/view_pairs.cddl): {format, revision, pairs}.
-    if (!dec->is(Kind::Map) || textOf(*dec, "format") != QLatin1String(kViewPairsFormat)) {
-        if (errorOut) *errorOut = QStringLiteral("the pair record is not %1").arg(QLatin1String(kViewPairsFormat));
+    const Value* list = dec->is(Kind::Map) ? dec->find("pairs") : nullptr;
+    const Value* revision = dec->is(Kind::Map) ? dec->find("revision") : nullptr;
+    if (!list || !list->is(Kind::Array) || !revision || !revision->is(Kind::Uint)) {
+        if (errorOut) *errorOut = QStringLiteral("logosd's view-pairs answer is not {revision, in_process, pairs}");
         return std::nullopt;
     }
-    const Value* list = dec->find("pairs");
-    if (!list || !list->is(Kind::Array)) {
-        if (errorOut) *errorOut = QStringLiteral("the pair record holds no list of pairs");
-        return std::nullopt;
-    }
+    ViewPairsSnapshot snap;
+    snap.revision = revision->arg();
+    snap.inProcess = textList(dec->find("in_process"));
     std::vector<ViewPair> out;
     for (const Value& e : list->items()) {
         if (!e.is(Kind::Map)) {
@@ -93,17 +94,19 @@ std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t
         p.view = textOf(e, "view");
         p.socket = textOf(e, "socket");
         p.state = textOf(e, "state");
-        if (const Value* c = e.find("commitment"); c && c->is(Kind::Bytes)) {
-            p.commitment = QByteArray(reinterpret_cast<const char*>(c->data().data()),
-                                      static_cast<qsizetype>(c->data().size()));
-        }
+        p.reason = textOf(e, "reason");
+        const Value* usable = e.find("usable");
+        const bool usableKnown = usable && usable->is(Kind::Bool);
+        p.usable = usableKnown && usable->as_bool();
         // backend and view are absent until created; a ready pair has both, and they differ. The
         // view instance's id is the Runtime's (G975), so nothing here derives it from the pair; the
-        // shell checks it against the instance's own `ready` when it connects. It serves v<pair>.sock.
+        // shell checks it against the instance's own `ready` when it connects. The socket is where
+        // logosd made it, under the session's run/views/.
         const bool knownState = p.state == QLatin1String("creating") || p.state == QLatin1String("ready") ||
                                 p.state == QLatin1String("removing");
-        const bool namesAgree = isValidPairId(p.pair) && !p.app.isEmpty() && knownState &&
-                                p.socket == QLatin1Char('v') + p.pair && p.commitment.size() == 32 &&
+        const QFileInfo sock(p.socket);
+        const bool namesAgree = isValidPairId(p.pair) && !p.app.isEmpty() && knownState && usableKnown &&
+                                sock.isAbsolute() && sock.fileName() == QStringLiteral("v%1.sock").arg(p.pair) &&
                                 (p.view.isEmpty() || p.view != p.backend) &&
                                 (!p.ready() || (!p.backend.isEmpty() && !p.view.isEmpty()));
         if (!namesAgree) {
@@ -112,18 +115,17 @@ std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t
         }
         out.push_back(std::move(p));
     }
-    // An instance is in one pair and one role, and a pair id and an app each name one entry (G971);
-    // logosd fails closed on a record that breaks this, so every entry that shares a name is dropped.
+    // An instance is in one pair and one role, and a pair id names one entry (G971); logosd fails
+    // closed on a record that breaks this, so every entry that shares a name is dropped.
     QHash<QString, int> seen;
     auto count = [&seen](const QString& key) {
         if (!key.isEmpty()) ++seen[key];
     };
     for (const ViewPair& p : out) {
         count(QStringLiteral("p:") + p.pair);
-        count(QStringLiteral("i:") + p.backend);
-        count(QStringLiteral("i:") + p.view);
+        if (!p.backend.isEmpty()) count(QStringLiteral("i:") + p.backend);
+        if (!p.view.isEmpty()) count(QStringLiteral("i:") + p.view);
     }
-    std::vector<ViewPair> kept;
     for (ViewPair& p : out) {
         const bool shared = seen.value(QStringLiteral("p:") + p.pair) > 1 ||
                             (!p.backend.isEmpty() && seen.value(QStringLiteral("i:") + p.backend) > 1) ||
@@ -132,40 +134,66 @@ std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t
             if (dropped) dropped->append(p.pair);
             continue;
         }
-        kept.push_back(std::move(p));
+        snap.pairs.push_back(std::move(p));
     }
-    return kept;
+    return snap;
 }
 
-std::optional<std::vector<ViewPair>> readViewPairs(const QString& sessionDir, QString* errorOut) {
-    const QString path = QDir(sessionDir).filePath(QLatin1String(kViewPairsFile));
-    if (!QFileInfo::exists(path)) return std::vector<ViewPair>{};
-    const auto bytes = readSmallFile(path, errorOut);
-    if (!bytes) return std::nullopt;
-    QStringList dropped;
-    auto pairs = parseViewPairs(bytesOf(*bytes), errorOut, &dropped);
-    if (pairs && !dropped.isEmpty() && errorOut) {
-        *errorOut = QStringLiteral("ignored malformed pairs: %1").arg(dropped.join(QStringLiteral(", ")));
+std::optional<ViewPairsSnapshot> viewPairsFromCtlReply(const CtlReply& reply, QString* errorOut) {
+    if (!reply.ok) {
+        if (errorOut) {
+            const QString why = QString::fromStdString(reply.error_message.empty() ? reply.error_reason
+                                                                                   : reply.error_message);
+            *errorOut = QStringLiteral("logosd did not answer view-pairs: %1").arg(why);
+        }
+        return std::nullopt;
     }
-    return pairs;
+    QStringList dropped;
+    auto snap = parseViewPairsResult(reply.result_cbor, errorOut, &dropped);
+    if (snap && !dropped.isEmpty()) {
+        qWarning().noquote() << "ViewPairs: ignored malformed pairs:" << dropped.join(QStringLiteral(", "));
+    }
+    return snap;
+}
+
+std::optional<ViewPairsSnapshot> CtlViewPairSource::snapshot(QString* errorOut) const {
+    if (m_ctl.socketPath().empty()) {
+        if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
+        return std::nullopt;
+    }
+    return viewPairsFromCtlReply(
+        m_ctl.roundTrip(Value::map({Entry{Value::text("op"), Value::text(kViewPairsOp)}}), 10000), errorOut);
 }
 
 std::optional<ViewPair> readyPairFor(const std::vector<ViewPair>& pairs, const QString& app, QString* errorOut) {
     std::optional<ViewPair> found;
+    const ViewPair* unusable = nullptr;
+    const ViewPair* changing = nullptr;
     for (const ViewPair& p : pairs) {
-        if (p.app != app || !p.ready()) continue;
+        if (p.app != app) continue;
+        if (!p.available()) {
+            if (p.ready()) unusable = &p;
+            else changing = &p;
+            continue;
+        }
         if (found) {
             if (errorOut) *errorOut = QStringLiteral("%1 has more than one view pairing").arg(app);
             return std::nullopt;
         }
         found = p;
     }
-    if (!found && errorOut) *errorOut = QStringLiteral("%1 has no view pairing; install it again").arg(app);
-    return found;
-}
-
-QString viewSocketPath(const QString& runDir, const ViewPair& pair) {
-    return QDir(QDir(runDir).filePath(QLatin1String(kViewsDirName))).filePath(pair.socket + QStringLiteral(".sock"));
+    if (found || !errorOut) return found;
+    if (unusable) {
+        *errorOut = QStringLiteral("%1's view is unavailable: %2")
+                        .arg(app, unusable->reason.isEmpty() ? QStringLiteral("logosd gave no reason") : unusable->reason);
+    } else if (changing) {
+        *errorOut = changing->state == QLatin1String("creating")
+                        ? QStringLiteral("%1 is still being installed").arg(app)
+                        : QStringLiteral("%1 is being removed").arg(app);
+    } else {
+        *errorOut = QStringLiteral("%1 has no view pairing; install it again").arg(app);
+    }
+    return std::nullopt;
 }
 
 std::optional<UiViewsSettings> parseUiViews(std::span<const std::uint8_t> daemonConfigCbor, QString* errorOut) {
@@ -182,7 +210,6 @@ std::optional<UiViewsSettings> parseUiViews(std::span<const std::uint8_t> daemon
         return std::nullopt;
     }
     s.present = true;
-    s.inProcess = textList(uv->find("in_process"));
     s.systemPackages = textList(uv->find("system_packages"));
     s.socketDir = textOf(*uv, "socket_dir");
     return s;

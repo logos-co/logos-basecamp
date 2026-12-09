@@ -1,9 +1,12 @@
 #pragma once
 
-// The facts the shell reads about per-app views ([G967 on]; tier5-plans/basecamp-per-app-plan.md
-// §2.2, §2.5): which view instance belongs to which app (the pair record logosd keeps), and which
-// apps the operator lets open inside the shell's own process (daemon-config `ui_views.in_process`).
-// Both are owner-only files of the node's session, read here and never written.
+// The facts the shell reads about per-app views ([G967 on], G980; tier5-plans/basecamp-per-app-plan.md
+// §2.2, §2.5): which view instance belongs to which app, and which apps the operator lets open
+// inside the shell's own process. logosd answers both on its control socket (`logosctl view-pairs`,
+// ctl op `view-pairs`); the shell never reads logosd's state files, and never builds or parses a
+// view instance's id, which is the Runtime's (G975).
+
+#include "DaemonCtlClient.h"
 
 #include <QByteArray>
 #include <QString>
@@ -16,13 +19,11 @@
 
 namespace logos::lcn {
 
-inline constexpr const char* kViewPairsFile = "state/view-pairs.cbor";
-inline constexpr const char* kViewPairsFormat = "logos-core-nim.view-pairs.v1";
+inline constexpr const char* kViewPairsOp = "view-pairs";
 inline constexpr const char* kDaemonConfigFile = "daemon-config.cbor";
 inline constexpr const char* kViewModule = "basecamp_view";
 inline constexpr const char* kShellInstance = "basecamp_shell";
 inline constexpr const char* kShellSocketName = "basecamp-shell.sock";
-inline constexpr const char* kViewsDirName = "views";
 
 // One pair: an app's backend instance and its view instance, created together by
 // `logosctl module create --package` (S2-4). `app` is the package name.
@@ -31,37 +32,61 @@ struct ViewPair {
     QString app;
     QString backend;  // the backend's instance id; empty until created
     QString view;     // the view instance's id (the Runtime's); empty until created
-    QString socket;   // v<pair>
-    QByteArray commitment;
+    QString socket;   // the view instance's socket: an absolute path whose name is v<pair>.sock
     QString state;    // "creating" | "ready" | "removing"
+    bool usable = false;  // false when logosd could not provision the view at its start
+    QString reason;       // why it is not usable, as logosd says it
 
     bool ready() const { return state == QLatin1String("ready"); }
+    bool available() const { return ready() && usable; }
+};
+
+// logosd's answer to `view-pairs`.
+struct ViewPairsSnapshot {
+    std::uint64_t revision = 0;
+    QStringList inProcess;  // apps whose view may run inside the shell's process (Q-C (a), G972)
+    std::vector<ViewPair> pairs;
 };
 
 bool isValidPairId(const QString& pair);
 
-// Parses the pair record (`lcn.view_pairs`, logosd's ui_views/view_pairs.cddl). An entry whose
-// socket is not `v<pair>`, that lacks a field, that is ready without both instances, whose view is
-// its backend, or that shares a pair id or an instance with another entry is dropped and named in
-// `dropped`. Nullopt when the document is not a `logos-core-nim.view-pairs.v1` record.
-std::optional<std::vector<ViewPair>> parseViewPairs(std::span<const std::uint8_t> cbor,
-                                                    QString* errorOut = nullptr,
-                                                    QStringList* dropped = nullptr);
-// Reads `<sessionDir>/state/view-pairs.cbor`; an absent file is an empty list.
-std::optional<std::vector<ViewPair>> readViewPairs(const QString& sessionDir, QString* errorOut = nullptr);
+// Decodes the `view-pairs` result: a map {revision, in_process, pairs}, with the keys
+// `logosctl view-pairs --json` prints. An entry that lacks a field, whose socket is not an absolute
+// path named v<pair>.sock, that is ready without both instances, whose view is its backend, or
+// that shares a pair id or an instance with another entry is dropped and named in `dropped`.
+// Nullopt when the result is not that map.
+std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8_t> cbor,
+                                                      QString* errorOut = nullptr,
+                                                      QStringList* dropped = nullptr);
+// The snapshot from logosd's reply to `{op: "view-pairs"}`; a refusal or an error is nullopt.
+std::optional<ViewPairsSnapshot> viewPairsFromCtlReply(const CtlReply& reply, QString* errorOut = nullptr);
 
-// The one ready pair of `app`. One package, one app, one pair: two ready pairs for one app is
-// refused (nullopt, with `errorOut` saying so), as is none.
+// Where the shell gets the snapshot: logosd's control socket, or a test's fake.
+class IViewPairSource {
+public:
+    virtual ~IViewPairSource() = default;
+    virtual std::optional<ViewPairsSnapshot> snapshot(QString* errorOut = nullptr) const = 0;
+};
+
+// Asks logosd on logosctl.sock, each time.
+class CtlViewPairSource final : public IViewPairSource {
+public:
+    explicit CtlViewPairSource(const DaemonCtlClient& ctl) : m_ctl(ctl) {}
+    std::optional<ViewPairsSnapshot> snapshot(QString* errorOut = nullptr) const override;
+
+private:
+    const DaemonCtlClient& m_ctl;
+};
+
+// The one pair of `app` that is ready and usable. One package, one app, one pair: two such
+// pairs for one app is refused (nullopt, with `errorOut` saying so), as is none; a pair that is
+// not usable is refused with logosd's reason, and one being created or removed says so.
 std::optional<ViewPair> readyPairFor(const std::vector<ViewPair>& pairs, const QString& app,
                                      QString* errorOut = nullptr);
-
-// `<runDir>/views/v<pair>.sock`.
-QString viewSocketPath(const QString& runDir, const ViewPair& pair);
 
 // daemon-config `ui_views`, as far as the shell needs it.
 struct UiViewsSettings {
     bool present = false;
-    QStringList inProcess;       // apps whose view may run inside the shell's process
     QStringList systemPackages;
     QString socketDir;           // where basecamp-shell.sock is; empty: run/
 };

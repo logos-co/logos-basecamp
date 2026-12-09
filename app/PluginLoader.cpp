@@ -193,7 +193,7 @@ void PluginLoader::startLoadVerified(const PluginLoadRequest& incoming)
         }
 #ifndef LOGOS_MOCK_BACKEND
         // [G967 on] The app's backend is the instance logosd paired with the app's view instance
-        // when the package was installed (state/view-pairs.cbor), not a name derived from the app's.
+        // when the package was installed (logosd's `view-pairs`), not a name derived from the app's.
         auto* lcn = m_coreModuleManager->lcnRuntime();
         QString pairErr;
         const auto pair = lcn ? lcn->viewPairFor(request.name, &pairErr) : std::nullopt;
