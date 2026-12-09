@@ -23,7 +23,9 @@ endif()
 
 # Zero Qt6::RemoteObjects, zero legacy liblogos / logos-protocol / logos-qt-host / liblgx.
 find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
-# QtQml's private API, for restricted/QmlOpenUrlRefusal.cpp only (the shell's first private Qt header).
+# QtQml's private API, re-checked on a Qt upgrade: restricted/QmlOpenUrlRefusal.cpp refuses
+# Qt.openUrlExternally, and restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with
+# Qt's own parser, QQmlDirParser.
 find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS WaylandCompositor QUIET)

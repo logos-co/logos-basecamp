@@ -87,7 +87,7 @@ add_executable(tst_logos_reach
 target_include_directories(tst_logos_reach PRIVATE ${BASECAMP_SRC} ${LOGOS_VIEW_SDK_INCLUDE})
 target_compile_definitions(tst_logos_reach PRIVATE EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app")
 target_link_libraries(tst_logos_reach PRIVATE
-    Qt6::Core Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Test Logos::DesignSystem)
+    Qt6::Core Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Test Logos::DesignSystem)
 qt_import_qml_plugins(tst_logos_reach)
 foreach(slot
     aPlantedViewReachesNothingThroughLogosTypes
@@ -108,6 +108,10 @@ foreach(slot
     sandboxBlocksNativePlugin_relativePath
     sandboxBlocksNativePlugin_absolutePath
     sandboxAllowsPureQmlModule
+    sandboxBlocksNativePlugin_unicodeSpaces
+    sandboxBlocksNativePlugin_linkedQmldir
+    sandboxSearchesPluginsOnlyBesideQmldir
+    sandboxAllowsQmldirWithoutPlugin
     sandboxDeniesNetworkAccess
     sandboxDeniesFileSchemeNetworkRequest
     sandboxBlocksRemoteSchemeUrl
