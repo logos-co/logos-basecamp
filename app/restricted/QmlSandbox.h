@@ -18,7 +18,9 @@ namespace QmlSandbox {
 //     module's dir, the vetted Logos.* dirs and Qt's allowlisted modules
 //     (AllowedQtModules.h), forbidding a qmldir under the
 //     module's (untrusted) dir from declaring a native C++ plugin, and forcing
-//     `import Logos.<Reserved>` to always resolve from the vetted appLibDir.
+//     `import Logos.<Reserved>` to always resolve from the vetted appLibDir;
+//   * Qt.openUrlExternally refused for every engine in the process, worker
+//     scripts included (Qt routes it through one process-wide provider).
 //
 // Deliberately does NOT add the untrusted installDir to the engine's native
 // plugin search path, and keeps Qt's default pluginPathList intact.

@@ -14,6 +14,72 @@
 #include "restricted/SandboxLogging.h"
 #include "restricted/SharedLogosModules.h"
 
+#include <private/qqmlglobal_p.h>
+
+namespace {
+
+// Qt.openUrlExternally hands its URL to the OS (ShellExecute, `open`,
+// xdg-open), which runs programs. The URL interceptor can't stop it: an app's
+// own files pass it, and a WorkerScript's engine has no interceptor. Every
+// engine in the process calls this one provider, so it refuses there.
+// Basecamp's own C++ calls QDesktopServices directly and is unaffected.
+class RefuseOpenUrlProvider final : public QQmlGuiProvider
+{
+public:
+    void setInner(QQmlGuiProvider* inner) { m_inner = inner; }
+
+    QQmlApplication* application(QObject* parent) override
+    {
+        return m_inner ? m_inner->application(parent) : QQmlGuiProvider::application(parent);
+    }
+    QObject* inputMethod() override
+    {
+        return m_inner ? m_inner->inputMethod() : QQmlGuiProvider::inputMethod();
+    }
+    QObject* styleHints() override
+    {
+        return m_inner ? m_inner->styleHints() : QQmlGuiProvider::styleHints();
+    }
+    QStringList fontFamilies() override
+    {
+        return m_inner ? m_inner->fontFamilies() : QQmlGuiProvider::fontFamilies();
+    }
+    QString pluginName() const override
+    {
+        return m_inner ? m_inner->pluginName() : QQmlGuiProvider::pluginName();
+    }
+    bool openUrlExternally(const QUrl& url) override
+    {
+        qCWarning(lcBasecampSandbox).noquote()
+            << QStringLiteral("Blocked Qt.openUrlExternally(\"%1\"): QML in Basecamp can't open "
+                              "files or links outside it.")
+                   .arg(url.toString());
+        return false;
+    }
+
+private:
+    QQmlGuiProvider* m_inner = nullptr;
+};
+
+// Once, before any app's QML runs. QtQuick sets the provider this wraps when
+// it loads, and this file links QtQuick, so that has happened. The getter
+// isn't exported; the setter returns the provider it replaces.
+void refuseOpenUrlExternally()
+{
+    static const bool installed = [] {
+        auto* guard = new RefuseOpenUrlProvider; // never freed: Qt uses it until exit
+        QQmlGuiProvider* inner = QQml_setGuiProvider(guard);
+        if (!inner)
+            qFatal("QmlSandbox: QtQuick has not set its QML provider yet, so loading it "
+                   "later would remove the Qt.openUrlExternally guard");
+        guard->setInner(inner);
+        return true;
+    }();
+    Q_UNUSED(installed);
+}
+
+} // namespace
+
 namespace QmlSandbox {
 
 QStringList configure(QQmlEngine* engine,
@@ -22,6 +88,8 @@ QStringList configure(QQmlEngine* engine,
                       const QString& appLibDir,
                       const QString& pluginLabel)
 {
+    refuseOpenUrlExternally();
+
     const QStringList qtDefaultPaths = engine->importPathList();
 
     // Import paths: the module's own dir(s) first, then the vetted app lib dir,
