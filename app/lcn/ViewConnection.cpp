@@ -6,6 +6,7 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <vector>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <cerrno>
@@ -117,7 +118,9 @@ int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs,
     }
     // greet() refused anything but one target. It must be the contract this app was built for.
     if (expectedRoot.size() == 32) {
-        const auto& root = conn->targets().front().contract_root;
+        // targets() returns a copy: keep it alive for the comparison.
+        const std::vector<uv::TargetInfo> targets = conn->targets();
+        const auto& root = targets.front().contract_root;
         if (!std::equal(root.begin(), root.end(), reinterpret_cast<const std::uint8_t*>(expectedRoot.constData()))) {
             conn->close();
             return mismatch(QStringLiteral("its view reaches another contract than the app's"));
