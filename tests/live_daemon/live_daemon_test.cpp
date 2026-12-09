@@ -161,13 +161,13 @@ private slots:
         const QVariantList grants = managed.listGrants(QString(), &grantsErr);
         QVERIFY2(grantsErr.isEmpty(), qUtf8Printable(grantsErr));
         qInfo() << "Live CA grants count:" << grants.size();
-        // basecamp_shell's own grant to the Package Manager is one of them.
-        bool shellGrant = false;
+        // basecamp_shell holds no issued grant: its access is logosd's policy (rules S16 and S17,
+        // G968), which `list_grants` does not list. That the listing answers at all is the inspect
+        // rule and the list_grants allow rule Basecamp's config gives lcn_call.
         for (const QVariant& g : grants) {
             const QString text = QString::fromUtf8(QJsonDocument::fromVariant(g).toJson(QJsonDocument::Compact));
-            if (text.contains(QStringLiteral("basecamp_shell"))) shellGrant = true;
+            QVERIFY2(!text.contains(QStringLiteral("basecamp_bridge")), qUtf8Printable(text));
         }
-        QVERIFY2(shellGrant, "no grant names basecamp_shell");
 
         // 3c. describe through lcn_call: the Module Inspector's view of a provider.
         QString descErr;
