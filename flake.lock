@@ -112,11 +112,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796904477,
-        "narHash": "sha256-l8mSjEqEFmIU9qIfRXChGzBMr/fEbaWmHZbFFPTWHMI=",
+        "lastModified": 1796910632,
+        "narHash": "sha256-X/6hqM2XygRvkQ1D0BmBlgE6zreE242zEngAfS/GCL4=",
         "owner": "logos-co",
         "repo": "logos-app-manager-ui",
-        "rev": "f9235a59d835603f7f3615f44fc7ad1646b1163c",
+        "rev": "6b041404ae764ead2e6f54cabfc5fd1be66d7c68",
         "type": "github"
       },
       "original": {
@@ -11202,11 +11202,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796857755,
-        "narHash": "sha256-pvEJnmbFZV5ZRIs454flojCEPhpJSd/15cBApdLvBFs=",
+        "lastModified": 1796899683,
+        "narHash": "sha256-YE3VN4X6rA+Nlz0AyDrhql7OGptmp3XpNICCIfp53qE=",
         "owner": "logos-co",
         "repo": "logos-package-downloader-module",
-        "rev": "e708c60712e9739fd0ea95bddbf94ec76350c99a",
+        "rev": "7a0131ed98e8128b5ceafd1f86f684fa7a392773",
         "type": "github"
       },
       "original": {
@@ -11285,11 +11285,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796855783,
-        "narHash": "sha256-ub9X++7XMVJTJ8rlOgda9Djk3MONu7mCZXbKF6jixeA=",
+        "lastModified": 1796909326,
+        "narHash": "sha256-9Un1KaVqgyR81AgP9L8x1iYSPgbZKQj9ZyVKGj7GDIw=",
         "owner": "logos-co",
         "repo": "logos-package-manager-ui",
-        "rev": "89c01f3d280ec043d2a11a2119824ef9b8b06559",
+        "rev": "64c518a5e320b14eb6c0f5fb8255f17df5dc743b",
         "type": "github"
       },
       "original": {
@@ -16528,16 +16528,16 @@
         "logos-storage": "logos-storage"
       },
       "locked": {
-        "lastModified": 1796073653,
-        "narHash": "sha256-MLC2uNO3DbMTiQsy6ISybBOc7iXQJOk+HdlnMs81DBA=",
+        "lastModified": 1796893710,
+        "narHash": "sha256-RzJ7UgTumJItTXQQkdMudl3LsplbkFFv/VA7Ge0hQgo=",
         "owner": "logos-co",
         "repo": "logos-storage-module",
-        "rev": "bded2b231ca5ad57ddb2dc68e0d085f078f3752b",
+        "rev": "4ec6b55e89a1156ba2b4cc92a8a3e41ae003f3f0",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
-        "ref": "v3.1.0",
+        "ref": "v3.1.1",
         "repo": "logos-storage-module",
         "type": "github"
       }
