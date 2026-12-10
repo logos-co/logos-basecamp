@@ -927,8 +927,10 @@ private slots:
 
         // 5b. A view's call reaches its backend through `Backend` (QML surface design §7, live): A's
         //     contract made into Logos.View over A's view connection, mounted as the shell mounts a view.
-        //     `ready` comes from get_view_state, and a plain method of A's is answered by A's backend
-        //     (a value, or A's own failure: either way not the runtime's).
+        //     `ready` comes from get_view_state, and a plain method of A's is answered by A's backend:
+        //     a value, or A's own failure arm, which the view runtime gives kind "domain" (§3.6), never a
+        //     "runtime" or "schema" error. (openmetrics-ui answers not-authorised here: its own call to the
+        //     metrics module has no grant in this harness.)
         {
             QTemporaryDir viewDir;
             QVERIFY(viewDir.isValid());
@@ -967,7 +969,7 @@ private slots:
             QTRY_VERIFY_WITH_TIMEOUT(!root->property("got").toString().isEmpty(), 20000);
             const QString got = root->property("got").toString();
             qInfo().noquote() << "A's refresh_info through Backend:" << got;
-            QVERIFY2(got == QLatin1String("answered") || got.startsWith(QLatin1String("module ")), qUtf8Printable(got));
+            QVERIFY2(got == QLatin1String("answered") || got.startsWith(QLatin1String("domain ")), qUtf8Printable(got));
             surface.unload();
         }
 
