@@ -16,6 +16,7 @@
 //   3. The package removed, once, after every instance is done.
 //
 // Pure: the Runtime, logosd and the Package Manager are UninstallOps; LcnCoreRuntime wires them.
+#include <QObject>
 #include <QString>
 #include <QStringList>
 
@@ -63,5 +64,13 @@ bool isStoppedState(const QString& state);
 // that ends the uninstall leaves everything after it undone, the package included.
 bool runUninstall(const std::vector<UninstallInstance>& instances, const QString& package, const QString& version,
                   const UninstallOps& ops, QString* errorOut);
+
+// Runs `work` away from the GUI thread (a QThread of its own by default; tests may run it elsewhere),
+// then `done(ok, error)` on `context`'s thread, and not at all once `context` is gone. An uninstall
+// waits on the Runtime and on lcn_call for up to minutes; on the GUI thread the window froze and a
+// cancel could not be heard meanwhile (Fable's smaller point on 70b4d0a).
+using WorkExecutor = std::function<void(std::function<void()> work)>;
+void runOffThread(QObject* context, std::function<bool(QString* error)> work,
+                  std::function<void(bool ok, const QString& error)> done, WorkExecutor executor = {});
 
 }  // namespace logos::lcn

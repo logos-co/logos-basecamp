@@ -215,8 +215,11 @@ private:
                                  const QVariantList& uiPlugins);
     void applyCatalogRows(const QVariantList& catalog);
     // Unloads the package's app and modules, then uninstalls it in logosd's order
-    // (LcnCoreRuntime::uninstallPackage). False, with `errorOut`, when a step failed.
-    bool cascadeUnloadForPackage(const QString& moduleName, QString* errorOut = nullptr);
+    // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
+    // a step failed; on this object's thread, once it is over.
+    void cascadeUnloadForPackage(const QString& moduleName, std::function<void(bool ok, const QString& error)> done);
+    // Each of `names` in turn, then `finish` with the ones that failed.
+    void uninstallEach(QStringList names, QStringList failed, std::function<void(const QStringList& failed)> finish);
     QSet<QString> loadedNames() const;
     QStringList dependentsOfBatch(const QStringList& names) const;
     uninstallplan::Input planInput(const QStringList& targets) const;

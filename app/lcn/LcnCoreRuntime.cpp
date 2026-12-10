@@ -21,6 +21,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QPointer>
 #include <QThread>
 #include <QUuid>
 
@@ -1633,7 +1634,8 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
     return uninstallInstances(instances, packageName, packageVersion, errorOut);
 }
 
-bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& version, QString* errorOut) {
+std::vector<logos::lcn::UninstallInstance> LcnCoreRuntime::packageInstances(const QString& package,
+                                                                          const QString& version) const {
     std::vector<logos::lcn::UninstallInstance> instances;
     const std::vector<ModuleRecordInfo> records = listModuleRecords();
     auto moduleOf = [&records](const QString& instance) {
@@ -1651,28 +1653,68 @@ bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& ver
     for (const ModuleRecordInfo& r : records)
         if (r.packageName == package && (version.isEmpty() || r.packageVersion == version))
             add(r.instance, r.module);
+    return instances;
+}
+
+bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& version, QString* errorOut) {
     // Every instance stopped before anything of the package goes, and the package removed once,
     // after all of them (Fable's F6).
-    return uninstallInstances(instances, package, version, errorOut);
+    return uninstallInstances(packageInstances(package, version), package, version, errorOut);
+}
+
+void LcnCoreRuntime::uninstallPackageOffThread(const QString& package, const QString& version, QObject* context,
+                                               std::function<void(bool ok, const QString& error)> done) {
+    // The steps that wait (the stop, the retirement's tries, lcn_call's grant and package calls, up to
+    // minutes in all) run away from the GUI thread, where the install's run (Fable's smaller point on
+    // 70b4d0a); closing the app's view and reading the instances stay here.
+    QString err;
+    const auto job = beginUninstall(packageInstances(package, version), package, version, &err);
+    QPointer<QObject> ctx(context);
+    if (!job) {
+        if (context)
+            QMetaObject::invokeMethod(context, [ctx, done, err]() { if (ctx && done) done(false, err); },
+                                      Qt::QueuedConnection);
+        return;
+    }
+    logos::lcn::runOffThread(
+        context, [this, job = *job](QString* e) { return runUninstallJob(job, e); },
+        [this, done](bool ok, const QString& e) {
+            refreshCacheInternal();
+            if (done) done(ok, e);
+        });
 }
 
 bool LcnCoreRuntime::uninstallInstances(const std::vector<logos::lcn::UninstallInstance>& instances,
                                         const QString& packageName, const QString& packageVersion,
                                         QString* errorOut) {
+    const auto job = beginUninstall(instances, packageName, packageVersion, errorOut);
+    if (!job) return false;
+    const bool ok = runUninstallJob(*job, errorOut);
+    refreshCacheInternal();
+    return ok;
+}
+
+std::optional<UninstallJob> LcnCoreRuntime::beginUninstall(const std::vector<logos::lcn::UninstallInstance>& instances,
+                                                         const QString& packageName, const QString& packageVersion,
+                                                         QString* errorOut) {
     // A built-in app is part of the deployment, not a package: its pair changes offline, with the
     // bundle, and logosd refuses its uninstall steps (G984).
     if (!packageName.isEmpty()) {
         if (const auto pair = viewPairFor(packageName); pair && pair->configured) {
             if (errorOut)
                 *errorOut = QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(packageName);
-            return false;
+            return std::nullopt;
         }
     }
     // [G967 on] The app's view: its connections end (and with them every file id it held) and its
     // view instance stops. logosd retires the view and removes the pair during revoke-auto-grants
     // (G975); a view is never retired from here.
     if (!packageName.isEmpty()) closeAppView(packageName);
+    return UninstallJob{instances, packageName, packageVersion};
+}
 
+bool LcnCoreRuntime::runUninstallJob(const UninstallJob& job, QString* errorOut) const {
+    // Any thread: the ops use logosctl.sock and lcn_call only, never the module cache or the views.
     // UninstallOrder.h has the order and what each step's answer means (Fable's F6).
     logos::lcn::UninstallOps ops;
     ops.cliGrants = [this](const QString& instance) {
@@ -1694,7 +1736,16 @@ bool LcnCoreRuntime::uninstallInstances(const std::vector<logos::lcn::UninstallI
             out << QString::fromStdString(id);
         return out;
     };
-    ops.stop = [this](const logos::lcn::UninstallInstance& i) { (void)unloadModule(i.instance); };
+    ops.stop = [this](const logos::lcn::UninstallInstance& i) {
+        if (!m_ctl) return;
+        // `stop_module_request` requires `module` + optional `instance` ([P2-C1]); the record's
+        // module, else the instance's name, as unloadModule() falls back.
+        (void)m_ctl->rcCallValue(
+            "stop_module",
+            Value::map({Entry{Value::text("module"), Value::text((i.module.isEmpty() ? i.instance : i.module).toStdString())},
+                        Entry{Value::text("instance"), Value::text(i.instance.toStdString())}}),
+            std::nullopt, 30000);
+    };
     ops.stateOf = [this](const logos::lcn::UninstallInstance& i, QString* err) -> std::optional<QString> {
         QString why;
         const auto records = logos::lcn::allModuleRecords(modulePagesOf(m_ctl.get(), 10000), i.module, &why);
@@ -1765,7 +1816,11 @@ bool LcnCoreRuntime::uninstallInstances(const std::vector<logos::lcn::UninstallI
         return false;
     };
     ops.revokeGrant = [this](const QString& grantId, QString* err) {
-        return revokeGrant(grantId, QStringLiteral("uninstall-cleanup"), err);
+        // revokeGrant()'s call: `logosctl grant revoke` through lcn_call (G728).
+        if (!m_cli) return false;
+        const LcnCallResult r = m_cli->run(cliGrantRevokeCommand(grantId), 20000);
+        if (!r.ok() && err) *err = r.failureText();
+        return r.ok();
     };
     ops.removePackage = [this](const QString& package, const QString& version, QString* err) {
         // `logosctl package remove`'s command, through lcn_call's Package Manager route (S14);
@@ -1778,9 +1833,7 @@ bool LcnCoreRuntime::uninstallInstances(const std::vector<logos::lcn::UninstallI
     };
     ops.wait = [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); };
 
-    const bool ok = logos::lcn::runUninstall(instances, packageName, packageVersion, ops, errorOut);
-    refreshCacheInternal();
-    return ok;
+    return logos::lcn::runUninstall(job.instances, job.package, job.version, ops, errorOut);
 }
 
 // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────────

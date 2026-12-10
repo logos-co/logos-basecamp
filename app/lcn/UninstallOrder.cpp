@@ -1,6 +1,9 @@
 #include "UninstallOrder.h"
 
+#include <QMetaObject>
+#include <QPointer>
 #include <QSet>
+#include <QThread>
 
 namespace logos::lcn {
 
@@ -15,6 +18,28 @@ QString orUnknown(const QString& why) {
 }
 
 }  // namespace
+
+void runOffThread(QObject* context, std::function<bool(QString*)> work,
+                  std::function<void(bool, const QString&)> done, WorkExecutor executor) {
+    if (!executor) {
+        executor = [](std::function<void()> job) {
+            QThread* t = QThread::create(std::move(job));
+            QObject::connect(t, &QThread::finished, t, &QObject::deleteLater);
+            t->start();
+        };
+    }
+    QPointer<QObject> ctx(context);
+    executor([ctx, work = std::move(work), done = std::move(done)]() {
+        QString error;
+        const bool ok = work ? work(&error) : false;
+        if (QObject* c = ctx.data())
+            QMetaObject::invokeMethod(
+                c, [ctx, done, ok, error]() {
+                    if (ctx && done) done(ok, error);
+                },
+                Qt::QueuedConnection);
+    });
+}
 
 bool isStoppedState(const QString& state) {
     return state == QLatin1String("unloaded") || state == QLatin1String("error");

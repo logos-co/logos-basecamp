@@ -6,12 +6,15 @@
 
 #include "lcn/UninstallOrder.h"
 
+#include <QCoreApplication>
 #include <QHash>
 #include <QTest>
+#include <QThread>
 
 using logos::lcn::kRetireTries;
 using logos::lcn::kStopPollMs;
 using logos::lcn::kStopWaitMs;
+using logos::lcn::runOffThread;
 using logos::lcn::runUninstall;
 using logos::lcn::UninstallInstance;
 using logos::lcn::UninstallOps;
@@ -106,6 +109,7 @@ private slots:
     void aPinThatCannotBeClearedKeepsThePackage();
     void twoInstancesBothStopBeforeAnythingGoesAndThePackageGoesOnce();
     void noInstanceRevokesItsAutomaticGrantsAndRemovesIt();
+    void theWorkRunsOffTheGuiThreadAndAnswersOnIt();
 };
 
 // Planted control: the same backend, stopping for three reads and then unloaded, is uninstalled.
@@ -211,6 +215,56 @@ void TestUninstallOrder::noInstanceRevokesItsAutomaticGrantsAndRemovesIt() {
     QString err;
     QVERIFY(runUninstall({}, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
     QCOMPARE(n.log, (QStringList{QStringLiteral("auto  chat_ui"), QStringLiteral("remove chat_ui@1.0.0")}));
+}
+
+// Fable's smaller point on 70b4d0a: the uninstall ran on the GUI thread, with calls that wait up to
+// 60 s each. Planted control: run in place, the same work is on the test's thread, so the check can
+// tell the two apart.
+void TestUninstallOrder::theWorkRunsOffTheGuiThreadAndAnswersOnIt() {
+    QThread* const gui = QThread::currentThread();
+    {
+        QObject context;
+        QThread* workThread = nullptr;
+        QThread* doneThread = nullptr;
+        bool answered = false;
+        runOffThread(&context,
+                     [&](QString* e) {
+                         workThread = QThread::currentThread();
+                         *e = QStringLiteral("refused");
+                         return false;
+                     },
+                     [&](bool ok, const QString& e) {
+                         doneThread = QThread::currentThread();
+                         answered = !ok && e == QStringLiteral("refused");
+                     });
+        QTRY_VERIFY(answered);
+        QVERIFY(workThread && workThread != gui);
+        QCOMPARE(doneThread, gui);
+    }
+    {
+        QObject context;
+        QThread* workThread = nullptr;
+        bool answered = false;
+        runOffThread(&context, [&](QString*) { workThread = QThread::currentThread(); return true; },
+                     [&](bool ok, const QString&) { answered = ok; },
+                     [](std::function<void()> job) { job(); });
+        QCOMPARE(workThread, gui);
+        QVERIFY(!answered);  // still queued: the answer never comes inside the call
+        QTRY_VERIFY(answered);
+    }
+    {
+        // The context is gone before the work ends: no answer.
+        auto* context = new QObject;
+        std::function<void()> held;
+        bool answered = false;
+        runOffThread(context, [](QString*) { return true; }, [&](bool, const QString&) { answered = true; },
+                     [&held](std::function<void()> job) { held = std::move(job); });
+        delete context;
+        held();
+        QCoreApplication::processEvents();
+        QTest::qWait(50);
+        QVERIFY(!answered);
+    }
 }
 
 QTEST_MAIN(TestUninstallOrder)

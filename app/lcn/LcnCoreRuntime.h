@@ -116,6 +116,13 @@ struct ModuleRecordInfo {
 //   - `LcnCallClient` (`lcn_call.sock`): describe, the Module Inspector's calls, grants, removal;
 //   - `ShellClient` (`basecamp-shell.sock`): the Package Manager's reads and the intents presenter;
 //   - one `ViewConnection` per open app, to its view instance ([G967 on]).
+// What an uninstall works on once its GUI-thread part is done.
+struct UninstallJob {
+    std::vector<logos::lcn::UninstallInstance> instances;
+    QString package;
+    QString version;
+};
+
 class LcnCoreRuntime final : public ICoreRuntime {
 public:
     explicit LcnCoreRuntime(NodeConnectionConfig config);
@@ -246,6 +253,10 @@ public:
     // the package removed once, after all of them; with no instance, its automatic grants revoked
     // and the package removed. False, with `errorOut`, when a step failed or ended the uninstall.
     bool uninstallPackage(const QString& package, const QString& version, QString* errorOut = nullptr);
+    // The same, with the steps that wait run away from the GUI thread (Fable's smaller point on
+    // 70b4d0a): `done(ok, error)` on `context`'s thread, and not at all once it is gone.
+    void uninstallPackageOffThread(const QString& package, const QString& version, QObject* context,
+                                   std::function<void(bool ok, const QString& error)> done);
 
     // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────
     // What provider a Package Manager storage binding of this session is, as managed mode writes
@@ -278,6 +289,16 @@ public:
 private:
     bool uninstallInstances(const std::vector<logos::lcn::UninstallInstance>& instances, const QString& packageName,
                             const QString& packageVersion, QString* errorOut);
+    // The instances a package's uninstall stops: the Runtime's records that name it, and a UI app's
+    // paired backend. GUI thread (the module cache).
+    std::vector<logos::lcn::UninstallInstance> packageInstances(const QString& package, const QString& version) const;
+    // The uninstall's GUI-thread part: the built-in refusal and the app's view closed. Nullopt, with
+    // `errorOut`, when it is refused.
+    std::optional<UninstallJob> beginUninstall(const std::vector<logos::lcn::UninstallInstance>& instances,
+                                               const QString& packageName, const QString& packageVersion,
+                                               QString* errorOut);
+    // The rest, on any thread (UninstallOrder.h).
+    bool runUninstallJob(const UninstallJob& job, QString* errorOut) const;
     // The managed node's session directory, derived from the data directory in `sessionDir`
     // (never that directory itself); empty with `errorOut` set when no path fits.
     QString managedSessionDir(QString* errorOut) const;
