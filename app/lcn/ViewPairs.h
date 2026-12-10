@@ -73,14 +73,21 @@ public:
     virtual std::optional<ViewPairsSnapshot> snapshot(QString* errorOut = nullptr) const = 0;
 };
 
-// Asks logosd on logosctl.sock, each time.
+// Asks logosd on logosctl.sock, each time, within `readMs`. N2 (Fable's Q3/Q9 addendum): logosd
+// answers `busy` at once while all its ctl workers are taken (the shell's own start_module and
+// stop_module hold one for up to 30 s each). That is a live node whose command did not run, so the read
+// asks again, pausing 100 ms and doubling to 1 s, until it gets another answer or `readMs` is spent;
+// still busy then, the read has failed. An opening and the re-check are then not failed by a node
+// that is only busy.
 class CtlViewPairSource final : public IViewPairSource {
 public:
-    explicit CtlViewPairSource(const DaemonCtlClient& ctl) : m_ctl(ctl) {}
+    static constexpr int kReadMs = 10000;  // [IMPL] one read, retries included
+    explicit CtlViewPairSource(const DaemonCtlClient& ctl, int readMs = kReadMs) : m_ctl(ctl), m_readMs(readMs) {}
     std::optional<ViewPairsSnapshot> snapshot(QString* errorOut = nullptr) const override;
 
 private:
     const DaemonCtlClient& m_ctl;
+    int m_readMs;
 };
 
 // The one pair of `app` that is ready and usable. One package, one app, one pair: two such

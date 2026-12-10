@@ -9,6 +9,8 @@
 #include <QHash>
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 
 namespace logos::lcn {
 
@@ -247,8 +249,18 @@ std::optional<ViewPairsSnapshot> CtlViewPairSource::snapshot(QString* errorOut) 
         if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
         return std::nullopt;
     }
-    return viewPairsFromCtlReply(
-        m_ctl.roundTrip(Value::map({Entry{Value::text("op"), Value::text(kViewPairsOp)}}), 10000), errorOut);
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(m_readMs);
+    const Value op = Value::map({Entry{Value::text("op"), Value::text(kViewPairsOp)}});
+    auto pause = std::chrono::milliseconds(100);
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        const CtlReply reply = m_ctl.roundTrip(op, static_cast<int>(std::max<long long>(left, 1)));
+        const bool busy = reply.is_refused && reply.error_reason == "busy";
+        if (!busy || Clock::now() + pause >= deadline) return viewPairsFromCtlReply(reply, errorOut);
+        std::this_thread::sleep_for(pause);
+        pause = std::min(pause * 2, std::chrono::milliseconds(1000));
+    }
 }
 
 std::optional<ViewPair> readyPairFor(const std::vector<ViewPair>& pairs, const QString& app, QString* errorOut) {

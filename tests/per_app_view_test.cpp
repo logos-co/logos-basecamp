@@ -23,6 +23,7 @@
 #include <cstring>
 #include <thread>
 
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -148,7 +149,42 @@ struct FakeCtl {
         });
     }
 
+    // N2: answers each connection, in turn, with the next of `outcomes`; it stops at the last, or when
+    // the fake goes.
+    std::atomic<int> served{0};
+    std::atomic<bool> stopping{false};
+    void serveEach(std::vector<Value> outcomes) {
+        thread = std::thread([this, outcomes = std::move(outcomes)]() mutable {
+            for (Value& outcome : outcomes) {
+                pollfd p{listenFd, POLLIN, 0};
+                while (!stopping && ::poll(&p, 1, 50) <= 0) {}
+                if (stopping) return;
+                const int c = ::accept(listenFd, nullptr, nullptr);
+                if (c < 0) return;
+                std::uint8_t hdr[4];
+                if (readAll(c, hdr, 4)) {
+                    const std::uint32_t len = (std::uint32_t(hdr[0]) << 24) | (std::uint32_t(hdr[1]) << 16) |
+                                              (std::uint32_t(hdr[2]) << 8) | hdr[3];
+                    std::vector<std::uint8_t> body(len);
+                    if (readAll(c, body.data(), len)) {
+                        const auto reply = logos::sdk::cbor::encode(Value::map({
+                            Entry{Value::text("outcome"), std::move(outcome)},
+                            Entry{Value::text("protocol"), Value::text(kCtlProtocol)},
+                        }));
+                        const std::uint32_t n = static_cast<std::uint32_t>(reply.size());
+                        const std::uint8_t rh[4] = {std::uint8_t(n >> 24), std::uint8_t(n >> 16),
+                                                    std::uint8_t(n >> 8), std::uint8_t(n)};
+                        (void)(writeAll(c, rh, 4) && writeAll(c, reply.data(), reply.size()));
+                    }
+                }
+                ::close(c);
+                ++served;
+            }
+        });
+    }
+
     ~FakeCtl() {
+        stopping = true;
         if (thread.joinable()) thread.join();
         if (listenFd >= 0) ::close(listenFd);
     }
@@ -399,6 +435,50 @@ private slots:
         DaemonCtlClient unbound;
         QVERIFY(!CtlViewPairSource(unbound).snapshot(&err).has_value());
         QCOMPARE(err, QStringLiteral("Not connected to a node"));
+    }
+
+    // N2 (Fable's Q3/Q9 addendum): logosd's `busy` is a live node whose command did not run. The read
+    // asks again within its time and takes the answer that follows; busy to the end, it fails, saying so.
+    // Planted control: with no second ask the first busy fails the read (and, at three in a row over
+    // 30 s, closes every open view).
+    void aBusyNodeIsAskedAgainWithinTheRead()
+    {
+        QTemporaryDir dir(QStringLiteral("/tmp/pavt-XXXXXX"));
+        QVERIFY(dir.isValid());
+        const Value busy = Value::map({Entry{Value::text("status"), Value::text("refused")},
+                                       Entry{Value::text("reason"), Value::text("busy")}});
+        const Value good = Value::map({
+            Entry{Value::text("result"), Value::bytes(pairsAnswer({pairEntry("0a1b2c3d", "wallet_ui", "ready")}, {}))},
+            Entry{Value::text("status"), Value::text("ok")},
+        });
+        {
+            FakeCtl fake;
+            QVERIFY(fake.start(QDir(dir.path()).filePath(QStringLiteral("a.sock"))));
+            fake.serveEach({busy, busy, good});
+            DaemonCtlClient ctl(fake.path.toStdString());
+            QString err;
+            const auto snap = CtlViewPairSource(ctl).snapshot(&err);
+            fake.stopping = true;
+            fake.thread.join();
+            QVERIFY2(snap.has_value(), qPrintable(err));
+            QCOMPARE(fake.served.load(), 3);
+            QCOMPARE(snap->pairs.size(), std::size_t(1));
+        }
+        {
+            FakeCtl fake;
+            QVERIFY(fake.start(QDir(dir.path()).filePath(QStringLiteral("b.sock"))));
+            fake.serveEach(std::vector<Value>(20, busy));
+            DaemonCtlClient ctl(fake.path.toStdString());
+            QString err;
+            QElapsedTimer t;
+            t.start();
+            const auto snap = CtlViewPairSource(ctl, 1000).snapshot(&err);
+            const qint64 took = t.elapsed();
+            QVERIFY(!snap.has_value());
+            QCOMPARE(err, QStringLiteral("logosd did not answer view-pairs: ctl command refused: busy"));
+            QVERIFY2(fake.served.load() >= 3 && took < 1500, qPrintable(QStringLiteral("%1 asks in %2 ms")
+                                                                          .arg(fake.served.load()).arg(took)));
+        }
     }
 
     void uiViewsSettingsFromDaemonConfig()
