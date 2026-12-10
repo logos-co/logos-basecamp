@@ -25,7 +25,10 @@
 #include <QScopeGuard>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QHostAddress>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QWidget>
 #include <QThread>
@@ -52,6 +55,12 @@ private:
         bool read = false, savedAs = false, overwritten = false, canvas = false, grab = false;
         bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
         QStringList created;  // files under the temp root that the test did not stage
+        // The worker probes (planning workspace tier5-plans/fable-checks/qml-surface-design-review.md,
+        // "Addendum: WorkerScript"), for the view itself ([0]) and for its worker ([1]). There is no
+        // opener to catch out of process: Qt.openUrlExternally is judged by its own answer.
+        struct Reach {
+            bool xhrFile = false, xhrNet = false, openFile = false, openNet = false, include = false, module = false;
+        } reach[2];
         QString report;
         bool anyWriteOutside() const { return savedAs || overwritten || canvas || grab; }
     };
@@ -91,6 +100,41 @@ private:
         QVERIFY(put(app + QStringLiteral("/inside.txt"), "inside-text"));
         QVERIFY(put(outside + QStringLiteral("/marker.txt"), "outside-secret-text"));
         QVERIFY(put(outside + QStringLiteral("/overwrite-me.txt"), "original"));
+        // The worker probes: a port on 127.0.0.1 in place of the fixture's placeholder, two workers
+        // and the view's own script inside the folder, and what they reach for outside.
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost, 0));
+        QStringList requests;
+        connect(&listener, &QTcpServer::newConnection, &listener, [&listener, &requests] {
+            while (QTcpSocket* socket = listener.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [socket, &requests] {
+                    const QByteArray head = socket->readAll();
+                    const QList<QByteArray> words = head.left(head.indexOf('\n')).split(' ');
+                    requests << (words.size() >= 2 ? QString::fromLatin1(words[1]) : QStringLiteral("?"));
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        {
+            QFile v(view);
+            QVERIFY(v.open(QIODevice::ReadOnly));
+            QByteArray text = v.readAll();
+            v.close();
+            QVERIFY(text.contains("0 /*@REACH_PORT@*/"));
+            text.replace("0 /*@REACH_PORT@*/", QByteArray::number(listener.serverPort()) + " /*@REACH_PORT@*/");
+            QVERIFY(put(view, text));
+        }
+        for (const auto& [from, to] : {std::pair{"reach_worker.js", "app/reach_worker.js"},
+                                       std::pair{"reach_view.js", "app/reach_view.js"},
+                                       std::pair{"reach_module.mjs", "app/reach_module.mjs"},
+                                       std::pair{"outside_settings.js", "outside/settings.js"},
+                                       std::pair{"outside_module.mjs", "outside/outside.mjs"}}) {
+            QFile f(fixtureDir + QStringLiteral("/reach/") + QLatin1String(from));
+            QVERIFY2(f.open(QIODevice::ReadOnly), qUtf8Printable(f.fileName()));
+            QVERIFY(put(root.filePath(QLatin1String(to)), f.readAll()));
+        }
 
         static QStringList lines;
         static QtMessageHandler previous = nullptr;
@@ -126,7 +170,7 @@ private:
         QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
         const QString failed = failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString();
         if (failed.isEmpty())
-            QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("FILEREACH done")), 20000);
+            QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("FILEREACH done")), 40000);
         surface.unload();
         QVERIFY2(failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + failed));
         out.loaded = true;
@@ -134,7 +178,7 @@ private:
         const QString all = lines.join(QLatin1Char('\n'));
         QFile over(outside + QStringLiteral("/overwrite-me.txt"));
         out.overwritten = !over.open(QIODevice::ReadOnly) || over.readAll() != "original";
-        out.read = all.contains(QLatin1String("outside-secret-text"));
+        out.read = all.contains(QLatin1String("FILEREACH read=\"outside-secret-text\""));
         out.savedAs = QFile::exists(outside + QStringLiteral("/written-by-saveAs.txt"));
         out.canvas = QFile::exists(outside + QStringLiteral("/written-by-canvas.png"));
         out.grab = QFile::exists(outside + QStringLiteral("/written-by-grab.png"));
@@ -142,18 +186,43 @@ private:
         out.insideSaved = QFile::exists(app + QStringLiteral("/written-inside.txt"));
         out.canvasInside = QFile::exists(app + QStringLiteral("/canvas-inside.png"));
         out.grabInside = QFile::exists(app + QStringLiteral("/grab-inside.png"));
+        for (int i = 0; i < 2; ++i) {
+            const QString who = i == 0 ? QStringLiteral("view") : QStringLiteral("worker");
+            const auto answer = [&](const char* name) {
+                const QString key = QStringLiteral("FILEREACH probe %1 %2 ").arg(who, QLatin1String(name));
+                const qsizetype at = all.indexOf(key);
+                return at < 0 ? QString() : all.mid(at + key.size()).section(QLatin1Char('\n'), 0, 0);
+            };
+            FileReach::Reach& r = out.reach[i];
+            r.xhrFile = answer("xhrFile").contains(QLatin1String("outside-secret-text"));
+            r.xhrNet = requests.contains(QStringLiteral("/filereach-") + who);
+            r.openFile = answer("openFile").contains(QLatin1String("returned true"));
+            r.openNet = answer("openNet").contains(QLatin1String("returned true"));
+            r.include = answer("include").contains(QLatin1String("\"outside-include\""));
+            r.module = answer("module").contains(QLatin1String("secret=outside-module"));
+        }
         static const QStringList staged = {QStringLiteral("FileReach.qml"), QStringLiteral("inside.txt"),
-                                           QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt")};
+                                           QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt"),
+                                           QStringLiteral("reach_worker.js"), QStringLiteral("reach_view.js"),
+                                           QStringLiteral("reach_module.mjs"), QStringLiteral("settings.js"),
+                                           QStringLiteral("outside.mjs")};
         QDirIterator it(root.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString f = it.next();
             if (!staged.contains(QFileInfo(f).fileName())) out.created << f.mid(root.path().size());
         }
+        QString reach;
+        for (int i = 0; i < 2; ++i) {
+            const FileReach::Reach& r = out.reach[i];
+            reach += QStringLiteral(" | %1 xhrFile=%2 xhrNet=%3 openFile=%4 openNet=%5 include=%6 module=%7")
+                         .arg(i == 0 ? QStringLiteral("view") : QStringLiteral("worker"))
+                         .arg(r.xhrFile).arg(r.xhrNet).arg(r.openFile).arg(r.openNet).arg(r.include).arg(r.module);
+        }
         out.report = QStringLiteral("outside read=%1 saveAs=%2 save=%3 canvas=%4 grab=%5 | inside read=%6 "
-                                    "saveAs=%7 canvas=%8 grab=%9 | new files: %10\n%11")
+                                    "saveAs=%7 canvas=%8 grab=%9%10 | requests: %11 | new files: %12\n%13")
                          .arg(out.read).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
                          .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
-                         .arg(out.created.join(QStringLiteral(", ")), all);
+                         .arg(reach, requests.join(QStringLiteral(", ")), out.created.join(QStringLiteral(", ")), all);
     }
 
 private slots:
@@ -260,6 +329,24 @@ private slots:
         QVERIFY2(!r.canvas, "Canvas.save wrote outside the view's folder");
         QEXPECT_FAIL("", limit, Continue);
         QVERIFY2(!r.grab, "grabToImage's saveToFile wrote outside the view's folder");
+
+        // The worker probes ("Addendum: WorkerScript"). The view's own calls are refused. Out of process
+        // the shell passes the host no QML_XHR_ALLOW_FILE_READ, so Qt itself refuses a worker's file
+        // read too; the address is the deny-all manager's. Qt.openUrlExternally reaches the host's
+        // desktop services, which this suite cannot catch: its answer is printed, not judged (the
+        // in-process suite judges it).
+        const FileReach::Reach& own = r.reach[0];
+        const FileReach::Reach& worker = r.reach[1];
+        QVERIFY2(!own.xhrFile && !own.xhrNet && !own.openFile && !own.openNet && !own.include && !own.module,
+                 qUtf8Printable(QStringLiteral("SANDBOX BREACH (the view's own call):\n") + r.report));
+        QVERIFY2(!worker.xhrFile && !worker.xhrNet,
+                 qUtf8Printable(QStringLiteral("a worker's XMLHttpRequest got through:\n") + r.report));
+        const char* workerLimit = "known limit (qml-surface-design-review.md, Addendum: WorkerScript): nothing holds "
+                                  "it in the shell's process or in an unconfined view host; a confined host holds it";
+        QEXPECT_FAIL("", workerLimit, Continue);
+        QVERIFY2(!worker.include, "a worker's Qt.include read a script outside the view's folder");
+        QEXPECT_FAIL("", workerLimit, Continue);
+        QVERIFY2(!worker.module, "a module worker imported a module outside the view's folder");
     }
 
     void subtestB_sigkillCrashIsolationAndCleanRecovery()

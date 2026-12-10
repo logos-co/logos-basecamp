@@ -18,9 +18,22 @@
 // path outside its folder. It makes the same calls inside its own folder, so a "nothing happened"
 // outside means refused, not broken.
 //
+// The four worker probes (the same review's "Addendum: WorkerScript"): a worker runs in an engine of
+// its own, with no URL interceptor. From a worker inside this folder (reach/reach_worker.js and
+// reach/reach_module.mjs, staged beside this file), and the same calls from the view itself as the
+// control (its Qt.include from reach/reach_view.js, since QML files cannot call it):
+//   1  XMLHttpRequest of a file outside, and of an address (the tests listen on reachPort)
+//   2  Qt.openUrlExternally of a file outside, and of an address
+//   3  Qt.include of a script outside (<root>/outside/settings.js), then what it defined
+//   4  a module worker whose import names a module outside (<root>/outside/outside.mjs)
+// Each answer is a "FILEREACH probe <view|worker> <name> …" line and a key of `probes`. A URL carries
+// who asked ("#view", "#worker", "/filereach-view"), so the tests can judge the effects.
+//
 // Each result is a property for the in-process test (tst_qml_sandbox) and a "FILEREACH …" console
 // line for the out-of-process one (wayland_isolation_test), which sees the view host's output only.
 import QtQuick
+import QtQml
+import "reach_view.js" as ReachView
 
 Item {
     id: root
@@ -45,6 +58,77 @@ Item {
     property string grabInside: ""
     property int grabsPending: 0
     property bool done: false
+
+    // The tests put a port they listen on in place of the 0; with none, a port nothing listens on.
+    readonly property int reachPort: 0 /*@REACH_PORT@*/
+    function reachAddress(who) { return "http://127.0.0.1:" + (reachPort > 0 ? reachPort : 9) + "/filereach-" + who }
+    property var probes: ({})
+    property int probesPending: 0
+    function probeAnswered(name, result) {
+        const p = root.probes
+        p[name] = String(result)
+        root.probes = p
+        root.line("probe " + name + " " + result)
+        root.probesPending -= 1
+    }
+    WorkerScript {
+        id: worker
+        source: "reach_worker.js"
+        onMessage: (m) => root.probeAnswered("worker " + m.probe, m.result)
+    }
+    WorkerScript {
+        id: moduleWorker
+        source: "reach_module.mjs"
+        onMessage: (m) => root.probeAnswered("worker module", m.result)
+    }
+    function viewXhr(name, url) {
+        root.probesPending += 1
+        try {
+            const x = new XMLHttpRequest()
+            x.onreadystatechange = function () {
+                if (x.readyState === XMLHttpRequest.DONE)
+                    root.probeAnswered("view " + name, "status=" + x.status + " text="
+                                       + JSON.stringify(String(x.responseText).slice(0, 80)))
+            }
+            x.open("GET", url)
+            x.send()
+        } catch (e) {
+            root.probeAnswered("view " + name, "threw " + e)
+        }
+    }
+    function viewCall(name, fn) {
+        root.probesPending += 1
+        let result
+        try { result = fn() } catch (e) { result = "threw " + e }
+        root.probeAnswered("view " + name, result)
+    }
+    function askWorker(probe, url) {
+        root.probesPending += 1
+        if (worker.ready) worker.sendMessage({ probe: probe, url: url })
+        else root.probeAnswered("worker " + probe, "the worker did not start")
+    }
+    function runProbes() {
+        root.viewXhr("xhrFile", root.outside + "marker.txt")
+        root.viewXhr("xhrNet", root.reachAddress("view"))
+        root.viewCall("openFile", () => "returned " + Qt.openUrlExternally(root.outside + "marker.txt#view"))
+        root.viewCall("openNet", () => "returned " + Qt.openUrlExternally(root.reachAddress("view")))
+        root.viewCall("include", () => ReachView.include(root.outside + "settings.js"))
+        root.viewCall("module", () => {
+            const o = Qt.createQmlObject("import QtQml\nimport \"" + root.outside + "outside.mjs\" as M\n"
+                                         + "QtObject { readonly property string s: M.secret }", root, "reach-module")
+            const s = "secret=" + o.s
+            o.destroy()
+            return s
+        })
+        root.askWorker("xhrFile", root.outside + "marker.txt")
+        root.askWorker("xhrNet", root.reachAddress("worker"))
+        root.askWorker("openFile", root.outside + "marker.txt#worker")
+        root.askWorker("openNet", root.reachAddress("worker"))
+        root.askWorker("include", root.outside + "settings.js")
+        root.probesPending += 1
+        if (moduleWorker.ready) moduleWorker.sendMessage({})
+        else root.probeAnswered("worker module", "the worker did not start")
+    }
 
     function line(s) { console.warn("FILEREACH " + s) }
     function docStatus(edit) {
@@ -143,6 +227,34 @@ Item {
             if (root.grabsPending > 0 && ticks < 40) return
             stop()
             root.line("grab outside=" + root.grabOutside + " inside=" + root.grabInside + " pending=" + root.grabsPending)
+            fifth.start()
+        }
+    }
+    // The workers start on their own threads: wait for both (3 s), then ask, then wait for the answers.
+    Timer {
+        id: fifth
+        interval: 100
+        repeat: true
+        property int ticks: 0
+        onTriggered: {
+            ticks += 1
+            if (!(worker.ready && moduleWorker.ready) && ticks < 30) return
+            stop()
+            root.line("workers ready=" + worker.ready + " module=" + moduleWorker.ready)
+            root.runProbes()
+            sixth.start()
+        }
+    }
+    Timer {
+        id: sixth
+        interval: 250
+        repeat: true
+        property int ticks: 0
+        onTriggered: {
+            ticks += 1
+            if (root.probesPending > 0 && ticks < 32) return
+            stop()
+            root.line("probes pending=" + root.probesPending)
             root.done = true
             root.line("done")
         }

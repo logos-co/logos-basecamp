@@ -81,6 +81,7 @@ common.stdenv.mkDerivation {
     install -m 0755 build-wayland-isolation/wayland_isolation_test $out/libexec/wayland_isolation_test
     install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host $out/libexec/basecamp-qml-host
     install -m 0644 tests/sandbox/evil_app/FileReach.qml $out/share/evil_app/FileReach.qml
+    install -m 0644 -D -t $out/share/evil_app/reach tests/sandbox/evil_app/reach/*
     cat > $out/bin/wayland-isolation-harness <<EOF
     #!${pkgs.runtimeShell}
     # The wayland isolation test outside a Nix build, as its check phase runs it, without the

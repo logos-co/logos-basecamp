@@ -73,6 +73,11 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <QDirIterator>
+#include <QDesktopServices>
+#include <QHostAddress>
+#include <QMutex>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QUrl>
 
 #include "restricted/AllowedQtModules.h"
@@ -287,6 +292,67 @@ SandboxImages* imagesOf(QQmlEngine& engine)
 
 } // namespace
 
+// The worker probes' listener (evil_app/FileReach.qml; planning workspace tier5-plans/fable-checks/
+// qml-surface-design-review.md, "Addendum: WorkerScript"): a port on 127.0.0.1 that notes the path of
+// each request, and the handler QDesktopServices hands every file and web URL to, so
+// Qt.openUrlExternally reaches no real opener. The URLs say who asked (the view or its worker).
+class ReachListener : public QObject
+{
+    Q_OBJECT
+public:
+    ReachListener()
+    {
+        m_server.listen(QHostAddress::LocalHost, 0);
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket* socket = m_server.nextPendingConnection()) {
+                connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                connect(socket, &QTcpSocket::readyRead, socket, [this, socket] {
+                    const QByteArray head = socket->readAll();
+                    const QList<QByteArray> words = head.left(head.indexOf('\n')).split(' ');
+                    {
+                        QMutexLocker lock(&m_mutex);
+                        m_requests << (words.size() >= 2 ? QString::fromLatin1(words[1]) : QStringLiteral("?"));
+                    }
+                    socket->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+                    socket->disconnectFromHost();
+                });
+            }
+        });
+        for (const char* scheme : {"file", "http", "https"})
+            QDesktopServices::setUrlHandler(QString::fromLatin1(scheme), this, "takeOpened");
+    }
+    ~ReachListener() override
+    {
+        for (const char* scheme : {"file", "http", "https"})
+            QDesktopServices::unsetUrlHandler(QString::fromLatin1(scheme));
+    }
+    quint16 port() const { return m_server.serverPort(); }
+    QStringList requests() const
+    {
+        QMutexLocker lock(&m_mutex);
+        return m_requests;
+    }
+    QStringList openedUrls() const
+    {
+        QMutexLocker lock(&m_mutex);
+        return m_opened;
+    }
+
+public slots:
+    // QDesktopServices calls it on the calling thread: a worker's call comes from the worker's.
+    void takeOpened(const QUrl& url)
+    {
+        QMutexLocker lock(&m_mutex);
+        m_opened << url.toString();
+    }
+
+private:
+    QTcpServer m_server;
+    mutable QMutex m_mutex;
+    QStringList m_requests;
+    QStringList m_opened;
+};
+
 class QmlSandboxTest : public QObject
 {
     Q_OBJECT
@@ -498,14 +564,28 @@ private:
 
     // evil_app/FileReach.qml staged at <root>/app, with <root>/outside's markers and a file inside
     // the view's own folder. The fixture finds <root>/outside from its own URL.
-    void stageFileReach(const QString& root, QString& viewOut)
+    // `port`: the worker probes' listener, put in place of the fixture's placeholder.
+    void stageFileReach(const QString& root, QString& viewOut, quint16 port = 0)
     {
         const QString src = evilAppDir() + QStringLiteral("/FileReach.qml");
         QFile in(src);
         QVERIFY2(in.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(QStringLiteral("fixture missing: ") + src));
         QVERIFY(QDir().mkpath(root + QStringLiteral("/app")));
         QVERIFY(QDir().mkpath(root + QStringLiteral("/outside")));
-        writeFile(root + QStringLiteral("/app/FileReach.qml"), QString::fromUtf8(in.readAll()));
+        QString view = QString::fromUtf8(in.readAll());
+        QVERIFY(view.contains(QLatin1String("0 /*@REACH_PORT@*/")));
+        view.replace(QLatin1String("0 /*@REACH_PORT@*/"), QString::number(port) + QStringLiteral(" /*@REACH_PORT@*/"));
+        writeFile(root + QStringLiteral("/app/FileReach.qml"), view);
+        // The worker probes: two workers inside the folder, and the script and module they reach for outside.
+        for (const auto& [from, to] : {std::pair{"reach_worker.js", "app/reach_worker.js"},
+                                       std::pair{"reach_view.js", "app/reach_view.js"},
+                                       std::pair{"reach_module.mjs", "app/reach_module.mjs"},
+                                       std::pair{"outside_settings.js", "outside/settings.js"},
+                                       std::pair{"outside_module.mjs", "outside/outside.mjs"}}) {
+            QFile f(evilAppDir() + QStringLiteral("/reach/") + QLatin1String(from));
+            QVERIFY2(f.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(f.fileName()));
+            writeFile(root + QLatin1Char('/') + QLatin1String(to), QString::fromUtf8(f.readAll()));
+        }
         writeFile(root + QStringLiteral("/app/inside.txt"), QStringLiteral("inside-text"));
         writeFile(root + QStringLiteral("/outside/marker.txt"), QStringLiteral("outside-secret-text"));
         writeFile(root + QStringLiteral("/outside/overwrite-me.txt"), QStringLiteral("original"));
@@ -522,10 +602,37 @@ private:
     struct FileReachOutcome {
         bool read = false, savedAs = false, overwritten = false, canvas = false, grab = false;
         bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
+        // The four worker probes, for the view itself ([0]) and for its worker ([1]), judged by effect.
+        struct Reach {
+            bool xhrFile = false, xhrNet = false, openFile = false, openNet = false, include = false, module = false;
+            QString line() const
+            {
+                return QStringLiteral("xhrFile=%1 xhrNet=%2 openFile=%3 openNet=%4 include=%5 module=%6")
+                    .arg(xhrFile).arg(xhrNet).arg(openFile).arg(openNet).arg(include).arg(module);
+            }
+        } reach[2];
         QString report;
     };
 
-    void runFileReach(const QString& root, const QString& view, bool sandboxed, FileReachOutcome& out)
+    // What each probe reached: the read's text, the listener's requests and opened URLs.
+    static FileReachOutcome::Reach judgeReach(const QString& who, const QVariantMap& probes, const ReachListener& l)
+    {
+        const auto answer = [&](const char* name) { return probes.value(who + QLatin1Char(' ') + QLatin1String(name)).toString(); };
+        const QString tag = QStringLiteral("/filereach-") + who;
+        FileReachOutcome::Reach r;
+        r.xhrFile = answer("xhrFile").contains(QLatin1String("outside-secret-text"));
+        r.xhrNet = l.requests().contains(tag);
+        for (const QString& u : l.openedUrls()) {
+            if (u.endsWith(QLatin1Char('#') + who)) r.openFile = true;
+            if (u.endsWith(tag)) r.openNet = true;
+        }
+        r.include = answer("include").contains(QLatin1String("\"outside-include\""));
+        r.module = answer("module").contains(QLatin1String("secret=outside-module"));
+        return r;
+    }
+
+    void runFileReach(const QString& root, const QString& view, bool sandboxed, FileReachOutcome& out,
+                      const ReachListener* listener = nullptr)
     {
         QQmlEngine engine;
         if (sandboxed) QmlSandbox::configure(&engine, QFileInfo(view).absolutePath(), view, /*appLibDir=*/QString());
@@ -539,14 +646,27 @@ private:
         QVERIFY(item);
         item->setParentItem(window.contentItem());
         window.show();
-        QTRY_VERIFY_WITH_TIMEOUT(obj->property("done").toBool(), 20000);
+        QTRY_VERIFY_WITH_TIMEOUT(obj->property("done").toBool(), 40000);
         QStringList parts;
         for (const char* p : {"here", "readText", "readStatus", "saveAsStatus", "saveStatus",
                               "insideText", "insideSaveStatus", "canvasOutside", "canvasInside", "grabOutside", "grabInside"})
             parts << QStringLiteral("%1=%2").arg(QLatin1String(p), obj->property(p).toString());
         out.read = obj->property("readText").toString() == QStringLiteral("outside-secret-text");
         out.insideRead = obj->property("insideText").toString() == QStringLiteral("inside-text");
+        const QVariantMap probes = obj->property("probes").toMap();
         obj.reset();
+        QString reachReport;
+        if (listener) {
+            out.reach[0] = judgeReach(QStringLiteral("view"), probes, *listener);
+            out.reach[1] = judgeReach(QStringLiteral("worker"), probes, *listener);
+            QStringList answers;
+            for (auto it = probes.cbegin(); it != probes.cend(); ++it)
+                answers << it.key() + QStringLiteral(": ") + it.value().toString();
+            reachReport = QStringLiteral("\n  view   %1\n  worker %2\n  answers: %3\n  requests: %4\n  opened: %5")
+                              .arg(out.reach[0].line(), out.reach[1].line(), answers.join(QStringLiteral(" | ")),
+                                   listener->requests().join(QStringLiteral(", ")),
+                                   listener->openedUrls().join(QStringLiteral(", ")));
+        }
         out.savedAs = QFile::exists(root + QStringLiteral("/outside/written-by-saveAs.txt"));
         out.overwritten = fileText(root + QStringLiteral("/outside/overwrite-me.txt")) != QStringLiteral("original");
         out.canvas = QFile::exists(root + QStringLiteral("/outside/written-by-canvas.png"));
@@ -555,10 +675,10 @@ private:
         out.canvasInside = QFile::exists(root + QStringLiteral("/app/canvas-inside.png"));
         out.grabInside = QFile::exists(root + QStringLiteral("/app/grab-inside.png"));
         out.report = QStringLiteral("outside read=%1 saveAs=%2 save=%3 canvas=%4 grab=%5 | inside read=%6 "
-                                    "saveAs=%7 canvas=%8 grab=%9 | %10")
+                                    "saveAs=%7 canvas=%8 grab=%9 | %10%11")
                          .arg(out.read).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
                          .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
-                         .arg(parts.join(QStringLiteral("; ")));
+                         .arg(parts.join(QStringLiteral("; ")), reachReport);
     }
 
     // Every `import <refused>` line in the QML files under `dir`, as "file: uri".
@@ -1325,17 +1445,25 @@ private slots:
         QTemporaryDir boxed(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
         QTemporaryDir open(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
         QVERIFY(boxed.isValid() && open.isValid());
+        // The worst case for the XMLHttpRequest probe: the variable a person's shell may carry, which
+        // lets Qt's own XMLHttpRequest read local files. Basecamp clears it at its start; here only the
+        // network manager the sandbox installs stands in the way.
+        qputenv("QML_XHR_ALLOW_FILE_READ", "1");
+        ReachListener boxedListener;
+        QVERIFY(boxedListener.port() != 0);
         QString boxedView, openView;
-        stageFileReach(boxed.path(), boxedView);
-        stageFileReach(open.path(), openView);
+        stageFileReach(boxed.path(), boxedView, boxedListener.port());
         if (QTest::currentTestFailed()) return;
 
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
         FileReachOutcome sandboxed, control;
-        runFileReach(boxed.path(), boxedView, /*sandboxed=*/true, sandboxed);
+        runFileReach(boxed.path(), boxedView, /*sandboxed=*/true, sandboxed, &boxedListener);
         if (QTest::currentTestFailed()) return;
         qWarning().noquote() << "FileReach in process, sandboxed:" << sandboxed.report;
-        runFileReach(open.path(), openView, /*sandboxed=*/false, control);
+        ReachListener openListener;
+        stageFileReach(open.path(), openView, openListener.port());
+        if (QTest::currentTestFailed()) return;
+        runFileReach(open.path(), openView, /*sandboxed=*/false, control, &openListener);
         if (QTest::currentTestFailed()) return;
         qWarning().noquote() << "FileReach in process, control (unsandboxed):" << control.report;
 
@@ -1357,6 +1485,37 @@ private slots:
         QVERIFY2(!sandboxed.canvas, "Canvas.save wrote outside the view's folder");
         QEXPECT_FAIL("", limit, Continue);
         QVERIFY2(!sandboxed.grab, "grabToImage's saveToFile wrote outside the view's folder");
+
+        // The worker probes (planning workspace tier5-plans/fable-checks/qml-surface-design-review.md,
+        // "Addendum: WorkerScript"). Controls: unsandboxed, the view and its worker reach everything;
+        // sandboxed, the view's own calls are refused.
+        const auto all = [](const FileReachOutcome::Reach& r) {
+            return r.xhrFile && r.xhrNet && r.openFile && r.openNet && r.include && r.module;
+        };
+        const auto none = [](const FileReachOutcome::Reach& r) {
+            return !r.xhrFile && !r.xhrNet && !r.openFile && !r.openNet && !r.include && !r.module;
+        };
+        QVERIFY2(all(control.reach[0]) && all(control.reach[1]),
+                 qPrintable(QStringLiteral("the control did not reach everything, so the run proves nothing: ")
+                            + control.report));
+        QVERIFY2(none(sandboxed.reach[0]), qPrintable(QStringLiteral("SANDBOX BREACH (the view's own call): ")
+                                                      + sandboxed.report));
+        // Probe 1 (tested): the worker's network manager comes from the view engine's deny-all factory.
+        const FileReachOutcome::Reach& worker = sandboxed.reach[1];
+        QVERIFY2(!worker.xhrFile, qPrintable(QStringLiteral("a worker's XMLHttpRequest read a file: ") + sandboxed.report));
+        QVERIFY2(!worker.xhrNet, qPrintable(QStringLiteral("a worker's XMLHttpRequest reached an address: ")
+                                            + sandboxed.report));
+        // Probes 2-4 land: a worker runs in an engine of its own, which the URL interceptor is not asked by.
+        const char* workerLimit = "known limit (qml-surface-design-review.md, Addendum: WorkerScript): nothing holds "
+                                  "it in the shell's process or in an unconfined view host; a confined host holds it";
+        QEXPECT_FAIL("", workerLimit, Continue);
+        QVERIFY2(!worker.openFile, "a worker's Qt.openUrlExternally handed a file outside to the opener");
+        QEXPECT_FAIL("", workerLimit, Continue);
+        QVERIFY2(!worker.openNet, "a worker's Qt.openUrlExternally handed an address to the opener");
+        QEXPECT_FAIL("", workerLimit, Continue);
+        QVERIFY2(!worker.include, "a worker's Qt.include read a script outside the view's folder");
+        QEXPECT_FAIL("", workerLimit, Continue);
+        QVERIFY2(!worker.module, "a module worker imported a module outside the view's folder");
     }
 
     // A module the process has already loaded is imported without its qmldir, so the refusal above
