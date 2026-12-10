@@ -151,8 +151,6 @@ signals:
     void changeNotice(const QString& title, const QString& name, const QString& message);
     void installRequested(const QString& name, const QString& repositoryUrl);
     void installedPackagesRead(const QVariantList& packages);
-    void packageOnItsWay(const QString& name);
-    void packageFilesChanged();
     void uninstallPlanRequested(const QVariantMap& plan);
     void dependencyDataReadyChanged();
 

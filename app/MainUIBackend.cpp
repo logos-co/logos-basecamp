@@ -158,10 +158,6 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
     m_packageCoordinator->setChangeInFlight([this]() { return !m_confirmations->changing().isEmpty(); });
     connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
             m_confirmations, &ConfirmationQueue::installedChanged);
-    connect(m_packageCoordinator, &PackageCoordinator::packageOnItsWay,
-            m_confirmations, &ConfirmationQueue::progressed);
-    connect(m_packageCoordinator, &PackageCoordinator::packageFilesChanged,
-            m_confirmations, &ConfirmationQueue::activity);
     connect(m_uiPluginManager, &UIPluginManager::installerChangeEnded,
             m_confirmations, &ConfirmationQueue::changeEnded);
     // A change is over once what its update stopped is running again (#596).
@@ -483,10 +479,12 @@ void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive 
 void MainUIBackend::wireIntents()
 {
     // Registry rebuilds follow the UI-plugin metadata cache, which
-    // PackageCoordinator already keeps fresh on every install/uninstall via its
-    // event subscriptions (100 ms debounce) and on refresh(). Label and icon
-    // are injected as callables so the chooser can never disagree with the
-    // sidebar about what an app is called or what it looks like.
+    // PackageCoordinator reads again on refresh(): at start and from Settings.
+    // No package event reaches it (none is subscribed since the move to
+    // logosd), so a change made outside Basecamp shows at the next refresh.
+    // Label and icon are injected as callables so the chooser can never
+    // disagree with the sidebar about what an app is called or what it looks
+    // like.
     connect(m_uiPluginManager, &UIPluginManager::uiPluginMetadataChanged,
             this, &MainUIBackend::rebuildIntentRegistry);
 
