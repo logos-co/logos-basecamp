@@ -32,11 +32,15 @@
 //   Subtest J: an app tree that ships its own Logos/Controls and Logos/View does not answer for
 //              them in the confined host (one source: the host's resources).
 //   Subtest K: the host's resources are an exact list (the control host lists them).
+//   Subtest L: the view host's half of Q1 (S1): a backend whose route ends is reported once
+//              (BACKEND_CRASHED) from the confined host.
 //   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
 //              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
 //   Subtest P: a pong counts only with its ping's random word: forged ones for every number are
 //              not taken, and a hung host is still seen.
 
+#include "fake_view_instance.h"
+#include "lcn/ViewConnection.h"
 #include "views/ViewHostConfinement.h"
 #include "views/WaylandProcessQmlSurface.h"
 
@@ -939,6 +943,62 @@ private slots:
     // resources once a view is up, for this app name only; the list is pinned exactly. It holds Qt's
     // own (its libraries and the plugins the host loaded) beside the design system's: re-record it at
     // a Qt or design-system pin change, from host_resources.found.txt in the run's directory.
+    // S1 (Fable's QML step-1 addendum, l.262): the view host's half of Q1, in the confined host. The
+    // host is given a view connection to a fake instance (tests/fake_view_instance.h), greeted by the
+    // shell as for a pair's backend; when the instance ends it, as the relay does when the backend
+    // stops, the host sends BACKEND_CRASHED, and the shell reports the backend gone once. The view's
+    // Backend.stopped needs a contract, which this host is not given; the in-process rows hold it
+    // (view_surface_host_test). Planted control: a host built without the session's end callback
+    // (main.cpp, Q1) reports nothing here (measured as a dev run, basecamp-ui step 7 report).
+    void subtestL_aStoppedBackendIsReportedOnceFromTheConfinedHost()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        fakeview::FakeViewInstance fake("view:stopping");
+        QVERIFY(fake.listen());
+        QString err;
+        auto connection = logos::lcn::ViewConnection::open(QStringLiteral("stopping"), fake.path(),
+                                                           QStringLiteral("view:stopping"), 3000, &err);
+        QVERIFY2(connection, qPrintable(err));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        QVERIFY(QDir().mkpath(app));
+        const QString view = app + QStringLiteral("/Stopping.qml");
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.write("import QtQuick\nItem { width: 100; height: 100 }\n") > 0);
+        }
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(hostBin());
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QSignalSpy crashedSpy(&surface, &IViewSurfaceHost::backendCrashed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("stopping");
+        spec.backendModule = QStringLiteral("stopping_backend");
+        spec.installDir = app;
+        spec.qmlViewPath = view;
+        spec.viewConnection = connection;
+        spec.expectedTargetRoot = QByteArray(32, 7);  // the fake's one target
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ")
+                                                   + (failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString())));
+        QVERIFY2(surface.confinedAbi() >= kViewHostAbiFloor, "the host did not report CONFINED");
+        QTest::qWait(300);
+        QCOMPARE(crashedSpy.count(), 0);
+
+        fake.dropViewConnections();
+        QTRY_VERIFY_WITH_TIMEOUT(crashedSpy.count() > 0, 10000);
+        QCOMPARE(crashedSpy.first().at(0).toString(), QStringLiteral("stopping"));
+        QTest::qWait(500);
+        QCOMPARE(crashedSpy.count(), 1);
+        surface.unload();
+    }
+
     void subtestK_theHostsResourcesAreAnExactList()
     {
         QTemporaryDir root;

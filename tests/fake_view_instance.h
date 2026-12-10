@@ -1,7 +1,9 @@
 #pragma once
 // A view instance's shell side for Basecamp's tests (header only): a unix socket that greets as the
 // pair's view, takes `file` (read or write) and `close_file`, receives each descriptor by SCM_RIGHTS,
-// and writes into a write file as the relay would for a download.
+// and writes into a write file as the relay would for a download. It serves each connection on its own
+// thread, and greets a `view` hello as a view connection, which dropViewConnections() ends (the
+// backend's route ending, as a view host sees it).
 #include <logos/qt/ui_view_client.hpp>
 #include <logos/sdk/cbor.hpp>
 
@@ -13,6 +15,7 @@
 #include <unistd.h>
 
 #include <QByteArray>
+#include <QString>
 
 #include <atomic>
 #include <cstdio>
@@ -53,6 +56,8 @@ public:
     {
         m_stop = true;
         if (m_thread.joinable()) m_thread.join();
+        for (auto& c : m_conns)
+            if (c.joinable()) c.join();
         if (m_listen >= 0) ::close(m_listen);
         for (auto& o : m_opened)
             if (o.fd >= 0) ::close(o.fd);
@@ -104,6 +109,9 @@ public:
     void claimWritten(std::uint64_t id, std::uint64_t n) { change(id, [n](Opened& o) { o.written = n; }); }
     void forgetEnd(std::uint64_t id) { change(id, [](Opened& o) { o.endKnown = false; }); }
 
+    // Ends every view connection, as the relay does when the pair's backend stops.
+    void dropViewConnections() { m_dropViews = true; }
+
     // An instance that holds its answers (Q7): `file_opened` and `file_closed` wait until release().
     void hold()
     {
@@ -151,14 +159,16 @@ private:
         send(fd, std::move(msg));
     }
 
-    void handle(int conn, const Value& msg)
+    void handle(int conn, const Value& msg, std::string& role)
     {
         const Value* op = msg.find("op");
         const std::string o = op && op->is(Kind::Text) ? std::string(op->text_view()) : std::string();
         const Value* req = msg.find("req_id");
         const std::uint64_t reqId = req ? req->arg() : 0;
         if (o == "hello") {
-            send(conn, Value::map({Entry{t("ev"), t("ready")}, Entry{t("role"), t("shell")},
+            const Value* r = msg.find("role");
+            role = r && r->is(Kind::Text) && r->text_view() == "view" ? "view" : "shell";
+            send(conn, Value::map({Entry{t("ev"), t("ready")}, Entry{t("role"), t(role)},
                                    Entry{t("targets"), Value::array({Value::map(
                                                            {Entry{t("name"), t("app_backend")},
                                                             Entry{t("contract_root"),
@@ -209,7 +219,9 @@ private:
     void serve(int conn)
     {
         std::vector<std::uint8_t> rx;
+        std::string role;
         while (!m_stop) {
+            if (role == "view" && m_dropViews) return;
             pollfd p{conn, POLLIN, 0};
             if (::poll(&p, 1, 50) <= 0) continue;
             std::uint8_t buf[4096];
@@ -239,7 +251,7 @@ private:
                 std::vector<std::uint8_t> body(rx.begin() + 4, rx.begin() + 4 + *len);
                 rx.erase(rx.begin(), rx.begin() + 4 + *len);
                 auto dec = logos::sdk::cbor::decode(body);
-                if (dec && dec->is(Kind::Map) && dec->find("msg")) handle(conn, *dec->find("msg"));
+                if (dec && dec->is(Kind::Map) && dec->find("msg")) handle(conn, *dec->find("msg"), role);
             }
         }
     }
@@ -251,8 +263,10 @@ private:
             if (::poll(&p, 1, 50) <= 0) continue;
             const int conn = ::accept(m_listen, nullptr, nullptr);
             if (conn < 0) continue;
-            serve(conn);
-            ::close(conn);
+            m_conns.emplace_back([this, conn] {
+                serve(conn);
+                ::close(conn);
+            });
         }
     }
 
@@ -261,7 +275,9 @@ private:
     std::string m_path;
     int m_listen = -1;
     std::thread m_thread;
+    std::vector<std::thread> m_conns;  // run()'s own: joined after it
     std::atomic<bool> m_stop{false};
+    std::atomic<bool> m_dropViews{false};
     std::mutex m_mu;
     std::deque<int> m_fds;
     std::vector<Opened> m_opened;

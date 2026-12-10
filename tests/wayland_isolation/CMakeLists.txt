@@ -54,6 +54,8 @@ target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMP
 target_include_directories(wayland_isolation_test PRIVATE
     ${BASECAMP_APP}
     ${BASECAMP_APP}/views
+    # tests/fake_view_instance.h (subtest L)
+    ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
 
 target_link_libraries(wayland_isolation_test PRIVATE
