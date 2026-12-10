@@ -260,6 +260,15 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         || identity.value(QStringLiteral("version")).toString() != plan.version || !installed
         || *installed != plan.approved) {
         out.changedSinceApproval = true;
+        if (!added) {
+            // Installed before as another build than the one shown: every new try would compare the
+            // same two and end here (Fable's smaller point). Say the way out.
+            out.installedDiffers = true;
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 is installed already, but as another build than the one you were shown; "
+                                       "nothing was set up. Uninstall %1 first, then install it again.")
+                            .arg(plan.package, plan.version));
+        }
         undoInstalled(identity);
         return fail(QStringLiteral("failed"),
                     QStringLiteral("%1 %2 changed after it was approved; nothing was set up. Ask again to see it as it is now.")

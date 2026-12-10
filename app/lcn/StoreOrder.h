@@ -165,6 +165,9 @@ struct InstallOutcome {
     // sent once more with the same request key did not report either: the package and the pin are
     // left as they are (Fable's F3).
     bool startUnconfirmed = false;
+    // The version was installed before with another manifest commitment than the one shown: no try
+    // can set it up until it is uninstalled.
+    bool installedDiffers = false;
     QString module;
     QString instance;
 };

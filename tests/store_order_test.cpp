@@ -202,6 +202,17 @@ void TestStoreOrder::aChangedPackageInstalledBeforeIsLeftAlone() {
     QVERIFY(o.changedSinceApproval);
     QVERIFY(!o.removedAgain);
     QCOMPARE(n.calls, QStringList{QStringLiteral("list chat_ui@1.2.0")});
+    // Fable's smaller point on 70b4d0a: every try would end here, so the person is told the way out.
+    // Planted control: a package that changed during this install is "changed after it was approved".
+    QVERIFY(o.installedDiffers);
+    QVERIFY2(o.message.contains(QStringLiteral("Uninstall chat_ui first")), qUtf8Printable(o.message));
+    QVERIFY(!o.message.contains(QStringLiteral("Ask again")));
+    FakeNode control;
+    control.installedRoot = hex('c', 32);
+    const InstallOutcome c = runApprovedInstall(control.ops(), plan(hex('a', 32)));
+    QVERIFY(c.changedSinceApproval && !c.installedDiffers);
+    QVERIFY(c.message.contains(QStringLiteral("changed after it was approved")));
+    QVERIFY(!c.message.contains(QStringLiteral("Uninstall")));
 }
 
 void TestStoreOrder::anotherCommitmentModelIsAnotherCommitment() {
