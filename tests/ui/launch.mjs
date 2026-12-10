@@ -6,7 +6,7 @@
 // With no binary anywhere, the suite attaches to an app that is already up.
 
 import { spawn, execFileSync } from "node:child_process";
-import { existsSync, cpSync, mkdirSync } from "node:fs";
+import { existsSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -215,7 +215,7 @@ export function isolatedUserDirSource(launch, env = process.env) {
 // is passed only when one was resolved; the shared session resolves one in
 // sharedSessionUserDir.
 export function startApp(bin, {
-  port, platform, xvfb = false, userDir = null, newInstance = true,
+  port, platform, userDir = null, newInstance = true,
   appArgs = [], env = {},
 } = {}) {
   const args = [];
@@ -234,13 +234,60 @@ export function startApp(bin, {
   if (platform === "offscreen" || platform === "xcb") childEnv.QT_QPA_PLATFORM = platform;
   else delete childEnv.QT_QPA_PLATFORM;
 
-  if (xvfb) {
-    return spawn("xvfb-run", ["-a", bin, ...args], {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: childEnv,
-    });
-  }
+  // The app is not wrapped in its own xvfb-run. That display would be invisible
+  // to xwininfo and xprop, which the window tests run in this process.
   return spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], env: childEnv });
+}
+
+// One Xvfb for this process, and DISPLAY pointed at it, so the app and the
+// window probes share a screen. A later call in the same process reuses it.
+let xvfbReady = null;
+
+export function shareXvfbDisplay() {
+  if (!xvfbReady) xvfbReady = openSharedXvfb();
+  return xvfbReady;
+}
+
+async function openSharedXvfb() {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-ui-xvfb-"));
+  const file = join(dir, "display");
+  const child = spawn("xvfb-run", ["-a", "sh", "-c",
+    'umask 077; printf "%s\\n" "$DISPLAY" > "$DISPLAY_FILE"; exec sleep infinity'], {
+    env: { ...process.env, DISPLAY_FILE: file },
+    stdio: "ignore",
+    detached: true,
+  });
+  let spawnError = null;
+  child.on("error", (err) => { spawnError = err; });
+  const stop = () => {
+    try { process.kill(-child.pid, "SIGTERM"); } catch { /* already gone */ }
+    rmSync(dir, { recursive: true, force: true });
+  };
+  process.on("exit", stop);
+
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
+    if (spawnError) {
+      stop();
+      throw new Error(`xvfb-run failed to start (${spawnError.message}). Install xvfb.`);
+    }
+    if (child.exitCode !== null) {
+      stop();
+      throw new Error(`xvfb-run exited (${child.exitCode}) before publishing DISPLAY. Install xvfb.`);
+    }
+    try {
+      const display = readFileSync(file, "utf8").trim();
+      if (/^:\d+(?:\.\d+)?$/.test(display)) {
+        process.env.DISPLAY = display;
+        return display;
+      }
+    } catch {
+      // Written once Xvfb is up.
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 50));
+  }
+  stop();
+  throw new Error("xvfb-run did not publish DISPLAY");
 }
 
 // Starts the app, waits until its inspector accepts connections, and makes
@@ -253,12 +300,15 @@ export async function launchAndWait(launch, overrides = {}) {
   if (userDir) process.env.LOGOS_USER_DIR = userDir;
   if (launch.skipMode === "normal") delete process.env.QT_QPA_PLATFORM;
   else process.env.QT_QPA_PLATFORM = launch.skipMode;
+  if (launch.xvfb) await shareXvfbDisplay();
 
   const child = startApp(launch.app, {
     ...launch,
     port,
     userDir,
     newInstance: overrides.newInstance ?? true,
+    // The probes read this same DISPLAY. A launch env must not point the app elsewhere.
+    env: launch.xvfb ? { ...launch.env, DISPLAY: process.env.DISPLAY } : launch.env,
   });
   forwardAppLogs(child, launch.verbose);
   bindAppLifetime(child);

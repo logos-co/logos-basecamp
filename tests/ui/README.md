@@ -45,7 +45,7 @@ Build the app and the inspector first (`nix build`, then `nix build .#logos-qt-m
 | Field | Meaning |
 | --- | --- |
 | `platform` | `offscreen` draws nowhere. `xcb` needs a display. `native` uses the machine's real window, so the clicks are visible. On Linux, `xcb` and a native X11 session need `xwininfo` and `xprop` (`x11-utils`); the window tests use them to see that a minimize actually landed. Offscreen and Wayland do not. |
-| `xvfb` | Wraps the app in `xvfb-run -a` and uses `xcb`. Refused together with `offscreen`. |
+| `xvfb` | Starts one `xvfb-run -a` display, points this process and the app at it, and uses `xcb`. The window probes then see the app's screen. Refused together with `offscreen`. |
 | `port` | Inspector port of the shared session. The default is 3768. Isolated groups add a fixed offset. |
 | `userDir` | Passed as `--user-dir`. `null` starts a fresh directory, so a local launch does not write the app's own profile. |
 | `appArgs` | Extra arguments, after `-platform`, `--user-dir`, and `--new-instance`. |
