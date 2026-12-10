@@ -186,6 +186,14 @@ ChangeNotice withdrawnBeforeChange(const QString& package, bool install);
 // Nullopt when there is nothing to tell.
 std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken);
 
+// What the shell does with the person's answer to a confirmation (Fable's smaller points on
+// 70b4d0a, the first). A confirm_install from intents_module is "store-ordered": the approval is
+// what installs, so it runs the store step for the inspected plan. Approved with no plan held, it
+// answers `failed`: never a plain approval. Anything else (a denial, an uninstall's approval, a
+// request on the in-shell broker) is answered as it is.
+enum class ConfirmRoute { StoreStep, FailClosed, AsIs };
+ConfirmRoute routeAnswer(bool approved, bool storeOrdered, bool planHeld);
+
 // The refusal for a package confirmation the shell does not take while it offers no version
 // change (`versionChangesOffered` false: under Logos Core): `basecamp.confirm_upgrade`. Nullopt for
 // any other, so install and uninstall go on.

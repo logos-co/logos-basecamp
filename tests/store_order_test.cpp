@@ -155,6 +155,7 @@ private slots:
     void anUpgradeRequestIsRefusedWhileVersionChangesAreOff();
     void anAddressSourceShowsItsHost();
     void theNoticesForARequestThatEnded();
+    void anApprovalWithNoPlanFailsClosed();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -568,6 +569,16 @@ void TestStoreOrder::theNoticesForARequestThatEnded() {
     QVERIFY(!madeButNotHeard(QStringLiteral("chat_ui"), true, false, false));
     QVERIFY(withdrawnBeforeChange(QStringLiteral("chat_ui"), true).message.contains(QStringLiteral("chat_ui was not installed")));
     QVERIFY(withdrawnBeforeChange(QStringLiteral("chat_ui"), false).message.contains(QStringLiteral("chat_ui was not uninstalled")));
+}
+
+// Fable's smaller point on 70b4d0a: an approval of intents_module's confirm_install with no plan held
+// answered "approved". Planted controls: an uninstall's approval and a denial are answered as they are.
+void TestStoreOrder::anApprovalWithNoPlanFailsClosed() {
+    QCOMPARE(routeAnswer(true, true, false), ConfirmRoute::FailClosed);
+    QCOMPARE(routeAnswer(true, true, true), ConfirmRoute::StoreStep);
+    QCOMPARE(routeAnswer(true, false, false), ConfirmRoute::AsIs);
+    QCOMPARE(routeAnswer(false, true, false), ConfirmRoute::AsIs);
+    QCOMPARE(routeAnswer(false, true, true), ConfirmRoute::AsIs);
 }
 
 QTEST_MAIN(TestStoreOrder)

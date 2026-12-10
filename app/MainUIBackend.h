@@ -614,6 +614,8 @@ private:
     // inspected before the sheet, installed, compared, pinned and created once it is approved.
     // Null without intents_module or an LCN node.
     std::shared_ptr<logos::lcn::StoreOrderRunner> m_storeOrder;
+    // intents_module's confirm_install requests, whose approval is the store step (routeAnswer).
+    QSet<QString> m_storeOrdered;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;
     std::unique_ptr<ShellIntentInstaller> m_intentInstaller;

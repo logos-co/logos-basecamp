@@ -176,6 +176,12 @@ std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install
                                                  "its request by then, so it was not told.").arg(name)};
 }
 
+ConfirmRoute routeAnswer(bool approved, bool storeOrdered, bool planHeld) {
+    if (!approved) return ConfirmRoute::AsIs;
+    if (planHeld) return ConfirmRoute::StoreStep;
+    return storeOrdered ? ConfirmRoute::FailClosed : ConfirmRoute::AsIs;
+}
+
 std::optional<QString> confirmationRefusal(const QString& intent, const QString& package, bool versionChangesOffered) {
     if (!versionChangesOffered && intent == QLatin1String("basecamp.confirm_upgrade")) return noVersionChangeYet(package);
     return std::nullopt;

@@ -597,7 +597,19 @@ void MainUIBackend::wireIntents()
                    std::function<void(bool)> heard) {
                 // [Fable's (b)] An approved install the shell inspected: the store step first, and
                 // its outcome is the answer. A denied one is forgotten and changes nothing.
-                if (m_storeOrder && ok && m_storeOrder->prepared(requestId)) {
+                const auto route = logos::lcn::routeAnswer(ok, m_storeOrdered.remove(requestId),
+                                                           m_storeOrder && m_storeOrder->prepared(requestId));
+                if (route == logos::lcn::ConfirmRoute::FailClosed) {
+                    // Approved, and no inspected plan to install: fail closed, never a plain approval.
+                    qWarning().noquote() << "Approval of" << requestId << "has no inspected plan; answered failed";
+                    answerShellIntent(requestId, false, QVariant(), QStringLiteral("failed"),
+                                      [this, requestId, heard](bool taken) {
+                                          m_confirmations->answered(requestId, false, QVariant());
+                                          if (heard) heard(taken);
+                                      });
+                    return;
+                }
+                if (route == logos::lcn::ConfirmRoute::StoreStep) {
                     QPointer<MainUIBackend> self(this);
                     const QString package = m_storeOrder->packageOf(requestId);
                     auto run = [self, requestId, package, heard]() {
@@ -863,6 +875,8 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
                             self->respondToShellIntent(dispatchId, false, QVariant(), error);
                             return;
                         }
+                        // The sheet is up for an inspected plan: its approval is the store step.
+                        self->m_storeOrdered.insert(dispatchId);
                         self->m_confirmations->submit({dispatchId, intent, shown, requesterName});
                     });
                 return 1;
@@ -975,6 +989,7 @@ void MainUIBackend::wireIntentsModule()
     connect(m_intentsHost, &IntentsModuleHost::shellDeliveryEnded, this,
             [this](const QString& id) {
                 if (m_storeOrder) m_storeOrder->forget(id);
+                m_storeOrdered.remove(id);
                 if (m_packageCoordinator) m_packageCoordinator->shellIntentEnded(id);
                 m_confirmations->withdrawn(id);
             });
