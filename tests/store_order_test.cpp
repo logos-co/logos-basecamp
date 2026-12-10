@@ -52,6 +52,7 @@ struct FakeNode {
     std::optional<QJsonObject> installedBefore = QJsonObject{};  // empty: not installed
     QString installedRoot = hex('a', 32);                        // what install_package installs
     QString installedVersion = QStringLiteral("1.2.0");
+    QString installedPackage;   // what install_package's record names; empty: the package asked for
     QString metaBackend = QStringLiteral("chat_ui_backend");
     bool createRefused = false;
     int createRefusals = 0;       // this many creates are refused, then they answer
@@ -80,7 +81,7 @@ struct FakeNode {
                            QString*) -> std::optional<QJsonObject> {
             calls << QStringLiteral("install %1@%2").arg(p, v);
             installedFrom = from;
-            return record(p, installedVersion, installedRoot);
+            return record(installedPackage.isEmpty() ? p : installedPackage, installedVersion, installedRoot);
         };
         o.remove = [this](const QString& p, const QString& v, QString*) {
             calls << QStringLiteral("remove %1@%2").arg(p, v);
@@ -156,6 +157,7 @@ private slots:
     void anAddressSourceShowsItsHost();
     void theNoticesForARequestThatEnded();
     void anApprovalWithNoPlanFailsClosed();
+    void anUndoRemovesWhatWasInstalled();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -579,6 +581,34 @@ void TestStoreOrder::anApprovalWithNoPlanFailsClosed() {
     QCOMPARE(routeAnswer(true, false, false), ConfirmRoute::AsIs);
     QCOMPARE(routeAnswer(false, true, false), ConfirmRoute::AsIs);
     QCOMPARE(routeAnswer(false, true, true), ConfirmRoute::AsIs);
+}
+
+// Fable's smaller point on 70b4d0a: the undo removed the plan's identity, so a record naming another
+// version left that version installed. Planted control: the same failure at the plan's own version
+// removes the plan's version.
+void TestStoreOrder::anUndoRemovesWhatWasInstalled() {
+    FakeNode n;
+    n.installedVersion = QStringLiteral("1.3.0");
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok && o.changedSinceApproval);
+    QVERIFY(o.removedAgain);
+    QVERIFY(n.calls.contains(QStringLiteral("remove chat_ui@1.3.0")));
+    QVERIFY(!n.calls.contains(QStringLiteral("remove chat_ui@1.2.0")));
+
+    FakeNode control;
+    control.installedRoot = hex('b', 32);
+    const InstallOutcome c = runApprovedInstall(control.ops(), plan());
+    QVERIFY(!c.ok && c.changedSinceApproval && c.removedAgain);
+    QVERIFY(control.calls.contains(QStringLiteral("remove chat_ui@1.2.0")));
+
+    // A record naming another package: that package is not touched, and the plan's version was
+    // not installed, so nothing is removed.
+    FakeNode other;
+    other.installedPackage = QStringLiteral("evil_ui");
+    const InstallOutcome x = runApprovedInstall(other.ops(), plan());
+    QVERIFY(!x.ok && x.changedSinceApproval);
+    QVERIFY(!x.removedAgain);
+    QVERIFY(!other.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
 }
 
 QTEST_MAIN(TestStoreOrder)

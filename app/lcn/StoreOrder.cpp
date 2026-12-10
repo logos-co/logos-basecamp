@@ -220,6 +220,27 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         QString rmErr;
         out.removedAgain = ops.remove(plan.package, plan.version, &rmErr);
     };
+    // When the installed record is not the plan's (Fable's smaller point): what the Package Manager
+    // says it installed goes, not the plan's identity. Another version of the package was not here
+    // before (checked above), so this step added it. A record that names another package is left
+    // alone, since nothing says this step added that one; the plan's own version goes if it is here.
+    auto undoInstalled = [&](const QJsonObject& id) {
+        if (!added) return;
+        QStringList versions;
+        const QString idVersion = id.value(QStringLiteral("version")).toString();
+        if (id.value(QStringLiteral("package")).toString() == plan.package && !idVersion.isEmpty())
+            versions << idVersion;
+        if (!versions.contains(plan.version)) {
+            QString listErr;
+            const auto now = ops.installedRecord(plan.package, plan.version, &listErr);
+            if (!now || !now->isEmpty()) versions << plan.version;  // unreadable: removed, as before
+        }
+        out.removedAgain = !versions.isEmpty();
+        for (const QString& v : versions) {
+            QString rmErr;
+            out.removedAgain = ops.remove(plan.package, v, &rmErr) && out.removedAgain;
+        }
+    };
 
     // 1. Install, through lcn_call; a version installed already is compared as it is.
     std::optional<QJsonObject> record = *before;
@@ -239,7 +260,7 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         || identity.value(QStringLiteral("version")).toString() != plan.version || !installed
         || *installed != plan.approved) {
         out.changedSinceApproval = true;
-        undo();
+        undoInstalled(identity);
         return fail(QStringLiteral("failed"),
                     QStringLiteral("%1 %2 changed after it was approved; nothing was set up. Ask again to see it as it is now.")
                         .arg(plan.package, plan.version));
