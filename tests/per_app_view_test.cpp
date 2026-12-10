@@ -496,8 +496,12 @@ private slots:
         am.contractRoot.fill(0x22);
 
         const Value mod = builtInBackendModule(pm);
-        QCOMPARE(mod.entries().size(), std::size_t(3));  // implementation, instance, module: nothing else
+        QCOMPARE(mod.entries().size(), std::size_t(4));  // implementation, instance, module, primary_contract
         QCOMPARE(textAt(mod, "instance"), QStringLiteral("package_manager_ui_backend"));
+        const Value* pc = mod.find("primary_contract");
+        QVERIFY(pc && pc->is(Kind::Map));
+        const Value* pcRoot = pc->find("schema_root");
+        QVERIFY(pcRoot && pcRoot->is(Kind::Bytes) && pcRoot->data().size() == 32 && pcRoot->data()[0] == 0x11);
         QCOMPARE(textAt(mod, "module"), QStringLiteral("package_manager_ui_backend"));
         QVERIFY(!mod.find("configuration") && !mod.find("state_assignment") && !mod.find("permissions"));
         const Value* impl = mod.find("implementation");
@@ -532,7 +536,7 @@ private slots:
         // G985: intents_module's settings, `intents_config.config`: the shell's relay instance
         // presents, and the built-in backends ask the confirmations.
         const Value intents = intentsConfiguration({pm, am});
-        QCOMPARE(intents.entries().size(), std::size_t(2));
+        QCOMPARE(intents.entries().size(), std::size_t(3));
         QCOMPARE(textAt(intents, "presenter"), QStringLiteral("basecamp_shell"));
         const Value* req = intents.find("confirm_requesters");
         QVERIFY(req && req->is(Kind::Array));
@@ -540,8 +544,19 @@ private slots:
         for (const Value& r : req->items()) requesters << QString::fromStdString(std::string(r.text_view()));
         QCOMPARE(requesters, QStringList({QStringLiteral("app_manager_ui_backend"),
                                           QStringLiteral("package_manager_ui_backend")}));
+        // basecamp.apps.launch is App Manager's backend's alone, and only when App Manager is configured.
+        const Value* restricted = intents.find("restricted_intents");
+        QVERIFY(restricted && restricted->is(Kind::Array) && restricted->items().size() == 1);
+        const Value& launch = restricted->items().at(0);
+        QCOMPARE(textAt(launch, "intent"), QStringLiteral("basecamp.apps.launch"));
+        const Value* launchers = launch.find("requesters");
+        QVERIFY(launchers && launchers->items().size() == 1);
+        QCOMPARE(QString::fromStdString(std::string(launchers->items().at(0).text_view())),
+                 QStringLiteral("app_manager_ui_backend"));
+        QVERIFY(!intentsConfiguration({pm}).find("restricted_intents"));
         const Value none = intentsConfiguration({});
         QVERIFY(none.find("confirm_requesters") && none.find("confirm_requesters")->items().empty());
+        QVERIFY(!none.find("restricted_intents"));
     }
 
     // A built-in app the bundle does not complete gets no pair.

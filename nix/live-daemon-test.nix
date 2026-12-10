@@ -21,6 +21,7 @@
 , intentsModule
 , appOpenmetricsUi
 , appDeliveryDemo
+, builtInApps ? [ ]
 }:
 
 let
@@ -136,6 +137,9 @@ common.stdenv.mkDerivation {
       test -n "$ver" || { echo "FATAL: $n is not in the catalog" >&2; exit 1; }
       export "TEST_APP_''${v}_VERSION=$ver"
     done
+    # G984: the built-in apps as the bundle stages them (plugins/<app>/ui/<backend>.lcnbd and
+    # lib/logos-core/lib<backend>.<ext>), for the configured pairs' case.
+    export TEST_BUILTIN_APPS="${pkgs.lib.concatStringsSep ":" (map toString builtInApps)}"
     ctest --test-dir build-live-daemon --output-on-failure -V
     runHook postCheck
   '';

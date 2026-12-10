@@ -34,7 +34,8 @@ struct BuiltInAppSpec {
 std::optional<BuiltInAppSpec> builtInAppFromBundle(const QString& app, const QString& libPath,
                                                    const QString& lcnbdPath, QString* errorOut = nullptr);
 
-// The backend's `modules` entry: `hosted_dynamic` with the bundle's library and its hash, placement
+// The backend's `modules` entry: `hosted_dynamic` with the bundle's library and its hash, its
+// `primary_contract` the pair's `contract_root` (logosd checks they are equal, G984), placement
 // `process` (`sandbox` on Linux and macOS once Track B allows it; Windows stays `process`). No
 // `configuration` or `state_assignment`: the contracts declare no configuration and the backends
 // keep no state. It is not in `orchestration.start`: it starts, before its view, when its app opens.
@@ -50,9 +51,12 @@ logos::sdk::cbor::Value packageManagerReaders(const std::vector<BuiltInAppSpec>&
 
 // intents_module's provisioned configuration (G985; its `contracts/intents_config.cddl`,
 // `intents_config.config`): the one instance that may register as presenter, `basecamp_shell` (the
-// shell reaches the module through that relay instance), and the instances that may ask the three
-// confirmation intents, the built-in backends, sorted. The module compares both with the caller the
-// Runtime authenticated.
+// shell reaches the module through that relay instance); the instances that may ask the three
+// confirmation intents, the built-in backends, sorted; and, when App Manager is configured,
+// `basecamp.apps.launch` restricted to its backend (G985's `restricted_intents`). The module compares
+// every name with the caller the Runtime authenticated. Each name is a configured instance (G985's
+// condition 3): `basecamp_shell` is logosd's, and each backend has its `modules` entry
+// (builtInBackendModule) whenever it is listed here.
 logos::sdk::cbor::Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs);
 
 }  // namespace logos::lcn

@@ -18,6 +18,25 @@ using logos::sdk::cbor::Value;
 namespace {
 constexpr const char* kCliReader = "lcn_call";          // logosd's default readers ([G967 on])
 constexpr const char* kShellReader = "basecamp_shell";
+
+// G985: a general intent only one built-in app's backend asks (Fable's smaller point).
+struct RestrictedIntent {
+    const char* app;
+    const char* intent;
+};
+constexpr RestrictedIntent kRestrictedIntents[] = {
+    {"app_manager_ui", "basecamp.apps.launch"},
+};
+
+// A `schema-commitment` (as LcnCoreRuntime's managed config writes them).
+Value schemaCommitment(const std::array<std::uint8_t, 32>& root) {
+    return Value::map({
+        Entry{Value::text("commitment_model"), Value::text("logos.commitment-model.2026-10")},
+        Entry{Value::text("hash_profile"), Value::text("logos.hash-profile.2026-08.choice-index")},
+        Entry{Value::text("hash_suite"), Value::text("logos.hash-suite.blake3-256")},
+        Entry{Value::text("schema_root"), Value::bytes(std::vector<std::uint8_t>(root.begin(), root.end()))},
+    });
+}
 }  // namespace
 
 std::optional<BuiltInAppSpec> builtInAppFromBundle(const QString& app, const QString& libPath,
@@ -63,6 +82,7 @@ Value builtInBackendModule(const BuiltInAppSpec& spec) {
               })},
         Entry{Value::text("instance"), Value::text(backend)},
         Entry{Value::text("module"), Value::text(backend)},
+        Entry{Value::text("primary_contract"), schemaCommitment(spec.contractRoot)},
     });
 }
 
@@ -89,10 +109,23 @@ Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs) {
     names.erase(std::unique(names.begin(), names.end()), names.end());
     std::vector<Value> requesters;
     for (const std::string& n : names) requesters.push_back(Value::text(n));
-    return Value::map({
+    std::vector<Entry> out{
         Entry{Value::text("confirm_requesters"), Value::array(std::move(requesters))},
         Entry{Value::text("presenter"), Value::text(kShellReader)},
-    });
+    };
+    std::vector<Value> restricted;
+    for (const RestrictedIntent& r : kRestrictedIntents) {
+        for (const BuiltInAppSpec& s : specs) {
+            if (s.app != QLatin1String(r.app)) continue;
+            restricted.push_back(Value::map({
+                Entry{Value::text("intent"), Value::text(r.intent)},
+                Entry{Value::text("requesters"), Value::array({Value::text(s.backend.toStdString())})},
+            }));
+            break;
+        }
+    }
+    if (!restricted.empty()) out.push_back(Entry{Value::text("restricted_intents"), Value::array(std::move(restricted))});
+    return Value::map(std::move(out));
 }
 
 Value packageManagerReaders(const std::vector<BuiltInAppSpec>& specs) {

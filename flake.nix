@@ -438,6 +438,7 @@ PY
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosdPkg logosctlPkg lcnPkg httpsFetchModule intentsModule
                     appOpenmetricsUi appDeliveryDemo;
+            builtInApps = embeddedBuiltInApps;
           };
 
           phase5E2ETest = import ./nix/phase5-e2e-test.nix {

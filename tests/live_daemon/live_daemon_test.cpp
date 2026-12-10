@@ -1,3 +1,4 @@
+#include "DefaultApps.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/ShortSocketDir.h"
 #include "lcn/ViewConnection.h"
@@ -402,6 +403,124 @@ private slots:
     // is dead once A's view connection ends. A view answering with another contract is refused, and
     // Basecamp's uninstall leaves the other app's pair alone. What this cannot show: that A's view
     // host process cannot open B's socket (confinement, Track B).
+    // G984: Basecamp's built-in apps are configured pairs that its managed config states. logosd reports
+    // them marked; Package Manager's view opens as PluginLoader opens it (backend, then view) and reaches
+    // only its own backend; intents_module starts with its G985 settings; Basecamp does not uninstall a
+    // built-in app; a restart keeps the pairs, and the view opens again.
+    void builtInAppsAreConfiguredPairs()
+    {
+        const QStringList bundles = qEnvironmentVariable("TEST_BUILTIN_APPS").split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        QVERIFY2(!bundles.isEmpty(), "TEST_BUILTIN_APPS missing");
+#ifdef Q_OS_MACOS
+        const QString ext = QStringLiteral(".dylib");
+#else
+        const QString ext = QStringLiteral(".so");
+#endif
+        QTemporaryDir sessionTmp(QStringLiteral("/tmp/bct-XXXXXX"));
+        QVERIFY(sessionTmp.isValid());
+        const QString dataDir = QDir(sessionTmp.path()).canonicalPath();
+        NodeConnectionConfig cfg = managedConfig(dataDir);
+        for (const QString& app : logos::defaultapps::apps()) {
+            const QString backend = logos::defaultapps::backendOf(app);
+            std::optional<BuiltInAppSpec> spec;
+            QString why;
+            for (const QString& b : bundles) {
+                spec = builtInAppFromBundle(
+                    app, QDir(b).filePath(QStringLiteral("lib/logos-core/lib") + backend + ext),
+                    QDir(b).filePath(QStringLiteral("plugins/") + app + QStringLiteral("/ui/") + backend + QStringLiteral(".lcnbd")),
+                    &why);
+                if (spec) break;
+            }
+            QVERIFY2(spec.has_value(), qUtf8Printable(why));
+            cfg.builtInApps.push_back(*spec);
+        }
+        const QString node = dataDir + QStringLiteral("/node");
+        const BuiltInAppSpec* pm = nullptr;
+        for (const BuiltInAppSpec& s : cfg.builtInApps)
+            if (s.app == QLatin1String("package_manager_ui")) pm = &s;
+        QVERIFY(pm);
+        const QByteArray pmRoot(reinterpret_cast<const char*>(pm->contractRoot.data()),
+                                static_cast<qsizetype>(pm->contractRoot.size()));
+
+        // The view's own method, by the wire name its contract description gives.
+        QFile lcnbd(QDir(bundles.first()).filePath(QStringLiteral("plugins/package_manager_ui/ui/package_manager_ui_backend.lcnbd")));
+        for (const QString& b : bundles) {
+            if (lcnbd.exists()) break;
+            lcnbd.setFileName(QDir(b).filePath(QStringLiteral("plugins/package_manager_ui/ui/package_manager_ui_backend.lcnbd")));
+        }
+        QVERIFY(lcnbd.open(QIODevice::ReadOnly));
+        const QByteArray raw = lcnbd.readAll();
+        auto parsed = logos::qt::ContractDescription::parse_lcnbd(std::vector<std::uint8_t>(raw.begin(), raw.end()));
+        QVERIFY(parsed);
+        const auto* viewState = (*parsed)->find_method("get_view_state");
+        QVERIFY(viewState);
+        const std::string viewStateMethod = viewState->bare;
+
+        auto opensAndReachesOnlyItsBackend = [&](LcnCoreRuntime& rt) {
+            QString err;
+            const auto snapshot = rt.viewPairs(&err);
+            QVERIFY2(snapshot.has_value(), qUtf8Printable(err));
+            QCOMPARE(snapshot->pairs.size(), cfg.builtInApps.size());
+            for (const BuiltInAppSpec& s : cfg.builtInApps) {
+                const auto pair = rt.viewPairFor(s.app, &err);
+                QVERIFY2(pair.has_value(), qUtf8Printable(err));
+                QVERIFY(pair->configured);
+                QVERIFY2(pair->available(), qUtf8Printable(pair->reason));
+                QCOMPARE(pair->backend, s.backend);
+                QCOMPARE(pair->view, QStringLiteral("basecamp_view_") + pair->pair);
+            }
+            // As PluginLoader opens it: the backend (a core dependency), then the view.
+            QVERIFY2(rt.loadModule(pm->backend), qUtf8Printable(stateOf(node, pm->backend)));
+            QVERIFY2(reaches(node, pm->backend, QStringLiteral("ready")), qUtf8Printable(stateOf(node, pm->backend)));
+            const auto view = rt.openAppView(pm->app, &err);
+            QVERIFY2(view, qUtf8Printable(err));
+            auto conn = viewHostConnection(*view, pmRoot, &err);
+            QVERIFY2(conn, qUtf8Printable(err));
+            const auto own = callOn(*conn, std::nullopt, viewStateMethod.c_str());
+            QVERIFY2(own.code == 0, own.message.c_str());
+            const auto pmsMethod = callOn(*conn, std::nullopt, "list_installed_packages");  // the Package Manager's
+            QVERIFY(pmsMethod.code != 0);
+            QVERIFY2(QString::fromStdString(pmsMethod.message).contains(QStringLiteral("is not in")),
+                     pmsMethod.message.c_str());
+            const auto second = callOn(*conn, std::uint8_t{1}, viewStateMethod.c_str());
+            QVERIFY2(second.code != 0, "a built-in view answered a second target");
+            conn->close();
+            rt.closeAppView(pm->app);
+        };
+
+        {
+            LcnCoreRuntime managed(cfg);
+            managed.start();
+            QVERIFY2(managed.isConnected(), qUtf8Printable(managed.lastError()));
+            opensAndReachesOnlyItsBackend(managed);
+            if (QTest::currentTestFailed()) return;
+
+            // G985: intents_module starts with the settings managed mode wrote (its declaration, the
+            // presenter and both backends as requesters, the launch restriction).
+            QVERIFY2(managed.loadModule(QStringLiteral("intents")), qUtf8Printable(stateOf(node, QStringLiteral("intents"))));
+            QVERIFY2(reaches(node, QStringLiteral("intents"), QStringLiteral("ready")),
+                     qUtf8Printable(stateOf(node, QStringLiteral("intents"))));
+
+            // Basecamp does not uninstall a built-in app; it changes with the bundle.
+            QString err;
+            QVERIFY(!managed.uninstallModuleCleanup(pm->backend, pm->backend, pm->app, {}, &err));
+            QVERIFY2(err.contains(QStringLiteral("comes with Logos Basecamp")), qUtf8Printable(err));
+            QVERIFY(managed.viewPairFor(pm->app).has_value());
+            managed.stop();
+        }
+
+        // A restart: Basecamp's start sweep stops what views were left; the pairs stay, and the view
+        // opens again.
+        LcnCoreRuntime again(cfg);
+        for (int i = 0; i < 100 && !again.isConnected(); ++i) {  // until the stopped logosd let go
+            again.start();
+            if (!again.isConnected()) QThread::msleep(100);
+        }
+        QVERIFY2(again.isConnected(), qUtf8Printable(again.lastError()));
+        opensAndReachesOnlyItsBackend(again);
+        again.stop();
+    }
+
     void twoAppsStaySeparate()
     {
         const QString objectsDir = qEnvironmentVariable("TEST_APPS_OBJECTS");
