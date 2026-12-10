@@ -37,6 +37,7 @@ struct Node {
     bool stateUnreadable = false;
     int retireRefusals = 0;   // this many retirements refused
     bool pinRefused = false;
+    bool autoRefused = false;  // revoke-auto-grants refused
 
     UninstallOps ops() {
         UninstallOps o;
@@ -58,9 +59,10 @@ struct Node {
             }
             return in.after;
         };
-        o.revokeAutoGrants = [this](const QString& i, const QString& p, QString*) {
+        o.revokeAutoGrants = [this](const QString& i, const QString& p, QString* err) {
             log << QStringLiteral("auto %1 %2").arg(i, p);
-            return true;
+            if (autoRefused) *err = QStringLiteral("refused");
+            return !autoRefused;
         };
         o.clearPin = [this](const QString& m, QString* err) {
             log << QStringLiteral("unpin ") + m;
@@ -111,6 +113,7 @@ private slots:
     void noInstanceRevokesItsAutomaticGrantsAndRemovesIt();
     void theWorkRunsOffTheGuiThreadAndAnswersOnIt();
     void aListThatCannotBeReadPicksNoInstances();
+    void aRevokeOfAutomaticGrantsThatFailsKeepsThePackage();
 };
 
 // Planted control: the same backend, stopping for three reads and then unloaded, is uninstalled.
@@ -295,6 +298,40 @@ void TestUninstallOrder::aListThatCannotBeReadPicksNoInstances() {
     // Read whole and empty: nothing to stop, which is an answer (the uninstall goes on).
     const auto none = logos::lcn::instancesToStop(std::vector<InstanceRow>{}, QString(), QStringLiteral("chat_ui"), QString());
     QVERIFY(none.has_value() && none->empty());
+}
+
+// Fable's smaller point on 8d64782: a revoke-auto-grants that failed did not end the uninstall, so
+// the package was removed while the answer said it was not. Now it ends there, nothing after it runs,
+// and the answer says the package stays. Planted controls: the same uninstalls with the revoke
+// accepted go on to the pin, the retirement and the removal (noInstance… shows the no-instance case).
+void TestUninstallOrder::aRevokeOfAutomaticGrantsThatFailsKeepsThePackage() {
+    {
+        Node n;
+        n.autoRefused = true;
+        QString err;
+        QVERIFY(!runUninstall({{QStringLiteral("chat"), QStringLiteral("chat_ui_backend")}}, QStringLiteral("chat_ui"),
+                              QStringLiteral("1.0.0"), n.ops(), &err));
+        QCOMPARE(n.log, (QStringList{QStringLiteral("stop chat"), QStringLiteral("auto chat chat_ui")}));
+        QVERIFY2(err.contains(QStringLiteral("could not be revoked")) && err.contains(QStringLiteral("not removed")),
+                 qPrintable(err));
+    }
+    {
+        Node n;
+        n.autoRefused = true;
+        QString err;
+        QVERIFY(!runUninstall({}, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
+        QCOMPARE(n.log, (QStringList{QStringLiteral("auto  chat_ui")}));
+        QVERIFY2(err.contains(QStringLiteral("not removed")), qPrintable(err));
+    }
+    {
+        Node n;  // control: accepted, it goes on to the end
+        QString err;
+        QVERIFY2(runUninstall({{QStringLiteral("chat"), QStringLiteral("chat_ui_backend")}}, QStringLiteral("chat_ui"),
+                              QStringLiteral("1.0.0"), n.ops(), &err),
+                 qPrintable(err));
+        QCOMPARE(n.count(QStringLiteral("retire ")), 1);
+        QCOMPARE(n.count(QStringLiteral("remove ")), 1);
+    }
 }
 
 QTEST_MAIN(TestUninstallOrder)

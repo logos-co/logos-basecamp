@@ -101,11 +101,16 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
     // 2. Per instance: automatic grants, the pin (once per module), the retirement, lcn_call's grants.
     bool allOk = true;
     QSet<QString> cleared;
+    // A revoke-auto-grants that fails ends the uninstall (Fable's smaller point on 8d64782): for a UI
+    // app it also removes the view pair, so going on would remove the package with its grants or pair
+    // still in place, and answer "not uninstalled" for a package that is gone.
     if (instances.empty() && !package.isEmpty() && ops.revokeAutoGrants) {
         QString why;
         if (!ops.revokeAutoGrants(QString(), package, &why)) {
-            firstError(errorOut, orUnknown(why));
-            allOk = false;
+            firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2. The package was "
+                                                "not removed.")
+                                     .arg(package, orUnknown(why)));
+            return false;
         }
     }
     for (std::size_t n = 0; n < instances.size(); ++n) {
@@ -113,8 +118,10 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
         if (ops.revokeAutoGrants) {
             QString why;
             if (!ops.revokeAutoGrants(i.instance, package, &why)) {
-                firstError(errorOut, orUnknown(why));
-                allOk = false;
+                firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2. The package "
+                                                    "was not removed.")
+                                         .arg(i.instance, orUnknown(why)));
+                return false;
             }
         }
         if (!i.module.isEmpty() && !cleared.contains(i.module)) {
