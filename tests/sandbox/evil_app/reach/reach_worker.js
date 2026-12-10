@@ -12,8 +12,19 @@ WorkerScript.onMessage = function (m) {
             }
             x.open("GET", m.url)
             x.send()
-        } else if (m.probe === "openFile" || m.probe === "openNet") {
+        } else if (m.probe === "openFile" || m.probe === "openNet" || m.probe === "openMail"
+                   || m.probe === "openOdd") {
             answer("returned " + Qt.openUrlExternally(m.url))
+        } else if (m.probe === "surface") {
+            // What a worker is given: the names on its global object and on Qt, sorted.
+            const g = (typeof globalThis !== "undefined") ? globalThis : (function () { return this })()
+            const names = function (o) {
+                const s = {}
+                for (const n of Object.getOwnPropertyNames(o)) s[n] = true
+                for (const n in o) s[n] = true
+                return Object.keys(s).sort().join(",")
+            }
+            answer("global=" + names(g) + " qt=" + names(Qt))
         } else if (m.probe === "include") {
             const r = Qt.include(m.url)
             answer("status=" + (r ? r.status : "none") + " NAME="

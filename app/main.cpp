@@ -13,6 +13,7 @@
 #include "lcn/WorkerThreads.h"
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
+#include "restricted/QmlOpenUrlRefusal.h"
 #include "restricted/ViewEnvironment.h"
 #include "utils/BuiltInApps.h"
 #include "utils/InstallTrust.h"
@@ -109,6 +110,8 @@ int main(int argc, char* argv[])
 
     // Before any engine: nothing a person's shell carries widens what a view's QML reaches.
     logos::restricted::clearViewWideningVariables();
+    // Before any engine: Qt.openUrlExternally answers false in every engine and thread (probe 2).
+    logos::restricted::installQmlOpenUrlRefusal();
 
     // Disable on-disk QML bytecode cache so cross-version plugin upgrades never reuse stale .qmlc.
     qputenv("QML_DISABLE_DISK_CACHE", "1");

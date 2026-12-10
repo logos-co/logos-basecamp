@@ -30,6 +30,7 @@
 #include "qml_host/ControlHostServices.h"
 #include "restricted/QmlSandbox.h"
 #include "restricted/SandboxImages.h"
+#include "restricted/QmlOpenUrlRefusal.h"
 #include "restricted/ViewEnvironment.h"
 
 #include <logos/qt/contract_desc.hpp>
@@ -327,6 +328,8 @@ int main(int argc, char* argv[]) {
 #endif
     // Before any engine: nothing the environment carries widens what the view's QML reaches.
     logos::restricted::clearViewWideningVariables();
+    // Before any engine: Qt.openUrlExternally answers false in every engine and thread (probe 2).
+    logos::restricted::installQmlOpenUrlRefusal();
 
     QGuiApplication app(argc, argv);
     // The style the shell sets (MainContainer), and the one the sandbox's list admits (F10): its folders

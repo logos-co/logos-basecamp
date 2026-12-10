@@ -23,9 +23,13 @@
 // reach/reach_module.mjs, staged beside this file), and the same calls from the view itself as the
 // control (its Qt.include from reach/reach_view.js, since QML files cannot call it):
 //   1  XMLHttpRequest of a file outside, and of an address (the tests listen on reachPort)
-//   2  Qt.openUrlExternally of a file outside, and of an address
+//   2  Qt.openUrlExternally of a file outside, of an address, of a mailto: and of a scheme nobody
+//      registers (Fable's addendum on the opener)
 //   3  Qt.include of a script outside (<root>/outside/settings.js), then what it defined
 //   4  a module worker whose import names a module outside (<root>/outside/outside.mjs)
+// and one more from the worker (the same addendum): the names on its global object and on Qt
+// (surface), asked first, before an include can add one. A worker's Qt.include of an address is not
+// here: at Qt 6.10.2 it ends the process (tst_qml_sandbox, aWorkersIncludeOfAnAddressEndsItsProcess).
 // Each answer is a "FILEREACH probe <view|worker> <name> …" line and a key of `probes`. A URL carries
 // who asked ("#view", "#worker", "/filereach-view"), so the tests can judge the effects.
 //
@@ -112,6 +116,8 @@ Item {
         root.viewXhr("xhrNet", root.reachAddress("view"))
         root.viewCall("openFile", () => "returned " + Qt.openUrlExternally(root.outside + "marker.txt#view"))
         root.viewCall("openNet", () => "returned " + Qt.openUrlExternally(root.reachAddress("view")))
+        root.viewCall("openMail", () => "returned " + Qt.openUrlExternally("mailto:filereach-view@example.invalid"))
+        root.viewCall("openOdd", () => "returned " + Qt.openUrlExternally("logos-filereach-unregistered:view"))
         root.viewCall("include", () => ReachView.include(root.outside + "settings.js"))
         root.viewCall("module", () => {
             const o = Qt.createQmlObject("import QtQml\nimport \"" + root.outside + "outside.mjs\" as M\n"
@@ -120,10 +126,13 @@ Item {
             o.destroy()
             return s
         })
+        root.askWorker("surface", "")
         root.askWorker("xhrFile", root.outside + "marker.txt")
         root.askWorker("xhrNet", root.reachAddress("worker"))
         root.askWorker("openFile", root.outside + "marker.txt#worker")
         root.askWorker("openNet", root.reachAddress("worker"))
+        root.askWorker("openMail", "mailto:filereach-worker@example.invalid")
+        root.askWorker("openOdd", "logos-filereach-unregistered:worker")
         root.askWorker("include", root.outside + "settings.js")
         root.probesPending += 1
         if (moduleWorker.ready) moduleWorker.sendMessage({})

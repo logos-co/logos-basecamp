@@ -13,6 +13,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     set(CMAKE_INSTALL_RPATH "\$ORIGIN/../lib:\$ORIGIN/lib")
 
     find_package(Qt6 COMPONENTS Gui Quick Qml QuickControls2 Network REQUIRED)
+    find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
     find_package(LogosSdk CONFIG REQUIRED)
     find_package(LogosViewModule CONFIG REQUIRED)
     find_package(LogosViewModuleRuntime CONFIG REQUIRED)
@@ -34,6 +35,7 @@ add_executable(basecamp-qml-host
     ${BASECAMP_APP_ROOT}/restricted/SandboxImages.cpp
     ${BASECAMP_APP_ROOT}/restricted/SandboxImages.h
     ${BASECAMP_APP_ROOT}/restricted/SandboxLogging.cpp
+    ${BASECAMP_APP_ROOT}/restricted/QmlOpenUrlRefusal.cpp
 )
 
 target_include_directories(basecamp-qml-host PRIVATE
@@ -43,6 +45,7 @@ target_include_directories(basecamp-qml-host PRIVATE
 )
 
 target_link_libraries(basecamp-qml-host PRIVATE
+    Qt6::QmlPrivate
     Qt6::Gui
     Qt6::Quick
     Qt6::Qml

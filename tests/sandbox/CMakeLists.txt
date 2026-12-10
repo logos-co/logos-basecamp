@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Qml Quick Network Test)
+find_package(Qt6 REQUIRED COMPONENTS QmlPrivate)
 
 enable_testing()
 
@@ -40,6 +41,7 @@ add_executable(tst_qml_sandbox
     ${BASECAMP_SRC}/restricted/DenyAllNetworkAccessManager.cpp
     ${BASECAMP_SRC}/restricted/DenyAllReply.cpp
     ${BASECAMP_SRC}/restricted/SandboxLogging.cpp
+    ${BASECAMP_SRC}/restricted/QmlOpenUrlRefusal.cpp
 )
 # The one list (F10): the view runtime's header-only, Qt-free logos/qt/view/qml_imports.hpp, and
 # logos-qml-check (T1), which reads it too.
@@ -62,7 +64,7 @@ target_compile_definitions(tst_qml_sandbox PRIVATE
     BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
     LOGOS_QML_CHECK="${LOGOS_QML_CHECK}")
 target_link_libraries(tst_qml_sandbox PRIVATE
-    Qt6::Core Qt6::Qml Qt6::Quick Qt6::Network Qt6::Test)
+    Qt6::Core Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test)
 add_dependencies(tst_qml_sandbox evil_plugin)
 
 # Register each test slot as its OWN ctest case (separate process). Qt caches
@@ -111,7 +113,11 @@ foreach(slot
     theShellsOwnEnginesRefuseTheSixModules
     everyEngineOfTheShellRefusesTheSixModules
     theShellAndTheViewHostClearTheXhrFileVariables
-    qtFileWritesAreAKnownLimitReadsAreRefused)
+    qtFileWritesAreAKnownLimitReadsAreRefused
+    aWorkersIncludeOfAnAddressEndsItsProcess
+    theOpenerAnswersFalseInEveryEngine
+    theRefusingProviderPassesTheOtherCallsOn
+    theShellsOwnQmlNeverCallsQtOpenUrlExternally)
   add_test(NAME qml_sandbox.${slot} COMMAND tst_qml_sandbox ${slot})
   # Headless: QML types are compiled and instantiated; the file-reach slot renders offscreen.
   set_tests_properties(qml_sandbox.${slot} PROPERTIES

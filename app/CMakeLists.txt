@@ -23,6 +23,8 @@ endif()
 
 # Zero Qt6::RemoteObjects, zero legacy liblogos / logos-protocol / logos-qt-host / liblgx.
 find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
+# QtQml's private API, for restricted/QmlOpenUrlRefusal.cpp only (the shell's first private Qt header).
+find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS WaylandCompositor QUIET)
     find_package(PkgConfig QUIET)
@@ -223,6 +225,7 @@ set(PROJECT_SOURCES
     restricted/SandboxImages.cpp
     restricted/SandboxImages.h
     restricted/SandboxLogging.cpp
+    restricted/QmlOpenUrlRefusal.cpp
 )
 
 if(APPLE)
@@ -255,6 +258,7 @@ if(ENABLE_QML_INSPECTOR)
 endif()
 
 target_link_libraries(LogosBasecamp PRIVATE
+    Qt6::QmlPrivate
     spdlog::spdlog
     yaml-cpp::yaml-cpp
     ICU::i18n
