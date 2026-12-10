@@ -1190,6 +1190,7 @@ private slots:
 
         // Not one word: refused in the shell, and the host neither ends nor changes.
         QVERIFY(!surface.setDensity(QStringLiteral("comfortable\nQUIT")));
+        QVERIFY(!surface.setDensity(QStringLiteral("compact\n")));  // a trailing newline (Fable: `$` let it by)
         // One word the design system does not have: the host keeps the one it has.
         QVERIFY(surface.setDensity(QStringLiteral("huge")));
         QTest::qWait(1000);

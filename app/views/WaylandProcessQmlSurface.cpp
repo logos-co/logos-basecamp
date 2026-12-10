@@ -1170,7 +1170,8 @@ void WaylandProcessQmlSurface::stopHost() {
 }
 
 bool WaylandProcessQmlSurface::setDensity(const QString& density) {
-    static const QRegularExpression word(QStringLiteral("^[a-z]{0,32}$"));
+    // \A and \z, as V1's checks: `$` would let one trailing newline through (Fable's hold addendum).
+    static const QRegularExpression word(QStringLiteral("\\A[a-z]{0,32}\\z"));
     if (!word.match(density).hasMatch()) {
         qWarning().noquote() << "WaylandProcessQmlSurface: not passing a density that is not one word to"
                              << m_spec.appName;
