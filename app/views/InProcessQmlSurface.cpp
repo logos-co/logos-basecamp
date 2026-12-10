@@ -118,6 +118,25 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
             m_bridge->registerViewModuleAlias(m_spec.appName, m_spec.backendModule);
         }
 
+        // Q1 (Fable's QML step 1 review): the surface takes the session's end itself. The session has
+        // one end callback, and the old bridge took it in registerViewModule; this replaces it, and
+        // backendSessionEnded tells the bridge. So `Backend.stopped` and "unload, don't cover" do not
+        // rest on the old bridge, and step 3 removes one listener, not the mechanism.
+        {
+            const quint64 generation = ++m_loadGeneration;
+            QPointer<InProcessQmlSurface> self(this);
+            m_spec.routeSession->setSessionEndedCallback([self, generation](std::uint8_t code, std::string_view msg) {
+                const QString message = QString::fromUtf8(msg.data(), qsizetype(msg.size()));
+                // From the connection's thread: the surface is looked at on the application's.
+                QMetaObject::invokeMethod(
+                    QCoreApplication::instance(),
+                    [self, generation, code, message] {
+                        if (self && self->m_loadGeneration == generation) self->backendSessionEnded(code, message);
+                    },
+                    Qt::QueuedConnection);
+            });
+        }
+
         // Hydrate view state & prefetch models BEFORE QML `setSource` (§1A.1).
         QPointer<InProcessQmlSurface> self(this);
         m_bridge->prepareViewModule(
@@ -316,7 +335,23 @@ void InProcessQmlSurface::attachViewContext(QQuickWidget* widget) {
     context->start();
 }
 
+void InProcessQmlSurface::backendSessionEnded(int code, const QString& message) {
+    // [IMPL] UNAVAILABLE: the backend can no longer be reached. The route's code and words follow.
+    const QString text = QStringLiteral("the backend stopped (its route ended, code %1%2)")
+                             .arg(code)
+                             .arg(message.isEmpty() ? QString() : QStringLiteral(": ") + message);
+    for (const QPointer<logos::qt::view::ViewContext>& context : std::as_const(m_viewContexts))
+        if (context) context->backendStopped(QStringLiteral("UNAVAILABLE"), text);
+    if (m_bridge && m_bridge->hasViewModule(m_spec.backendModule))
+        m_bridge->notifyViewModuleCrashed(m_spec.backendModule);
+    if (!m_backendGoneReported) {
+        m_backendGoneReported = true;
+        emit backendCrashed(m_spec.appName);
+    }
+}
+
 void InProcessQmlSurface::teardownInternal() {
+    ++m_loadGeneration;
     m_loaded = false;
     // Each view's files and saves go back through the host before it goes.
     for (const QPointer<logos::qt::view::ViewContext>& context : std::as_const(m_viewContexts))

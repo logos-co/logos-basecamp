@@ -461,9 +461,37 @@ int main(int argc, char* argv[]) {
     // in the ruleset).
     applyOptionalLinuxSandbox(installDir, appLibDir, gpuMode);
 
-    QObject::connect(bridge, &LogosQmlBridge::viewModuleCrashed, &app, [controlFd](const QString&) {
+    // Q1 (Fable's QML step 1 review): the view host takes the route session's end itself, as the
+    // in-process surface does: `Backend.stopped` in the view's context, the old bridge told, and
+    // BACKEND_CRASHED once. The session has one end callback; the old bridge took it in
+    // registerViewModule, and this replaces it.
+    bool backendGoneReported = false;
+    const auto reportBackendGone = [&backendGoneReported, controlFd] {
+        if (backendGoneReported) return;
+        backendGoneReported = true;
         sendControlLine(controlFd, QStringLiteral("BACKEND_CRASHED"));
+    };
+    QObject::connect(bridge, &LogosQmlBridge::viewModuleCrashed, &app, [&reportBackendGone](const QString&) {
+        reportBackendGone();
     });
+    if (routeSession) {
+        routeSession->setSessionEndedCallback([&](std::uint8_t code, std::string_view msg) {
+            const QString message = QString::fromUtf8(msg.data(), qsizetype(msg.size()));
+            // From the connection's thread; the callback is cleared before main's locals go.
+            QMetaObject::invokeMethod(
+                &app,
+                [&, code, message] {
+                    // [IMPL] UNAVAILABLE, as in InProcessQmlSurface::backendSessionEnded.
+                    const QString text = QStringLiteral("the backend stopped (its route ended, code %1%2)")
+                                             .arg(code)
+                                             .arg(message.isEmpty() ? QString() : QStringLiteral(": ") + message);
+                    if (viewContext) viewContext->backendStopped(QStringLiteral("UNAVAILABLE"), text);
+                    if (bridge->hasViewModule(backendModule)) bridge->notifyViewModuleCrashed(backendModule);
+                    reportBackendGone();
+                },
+                Qt::QueuedConnection);
+        });
+    }
 
     QQuickView view;
     view.setResizeMode(QQuickView::SizeRootObjectToView);
@@ -590,6 +618,8 @@ int main(int argc, char* argv[]) {
     }
 
     const int rc = app.exec();
+    // The end callback refers to main's locals.
+    if (routeSession) routeSession->setSessionEndedCallback({});
     // The view's files and saves go back through the host before the channel closes.
     delete viewContext.data();
     bridge->setIntentRouter(nullptr);

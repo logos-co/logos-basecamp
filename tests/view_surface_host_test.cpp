@@ -137,9 +137,9 @@ private slots:
     }
 
     // Unload, don't cover (Fable, 2026-12-10). The session's end is what makes a surface report
-    // backendCrashed (today through the old bridge, which holds the session's one end callback); the
-    // shell then stops the view behind its stopped panel: the view's context, QML and route session go,
-    // and its widget stays in the workspace. (UIPluginManager makes the call; not driven here.)
+    // backendCrashed (the surface's own end callback, Q1); the shell then stops the view behind its
+    // stopped panel: the view's context, QML and route session go, and its widget stays in the
+    // workspace. (UIPluginManager makes the call; not driven here.)
     void aStoppedBackendStopsTheViewAndKeepsItsPlace()
     {
         QTemporaryDir tmp;
@@ -184,6 +184,65 @@ private slots:
 
         surface.unload();
         delete place.data();  // the workspace owns it in the shell
+    }
+
+    // Q1 (Fable's QML step 1 review): the surface sees the backend stop itself, not through the old
+    // bridge. With nothing registered on the old bridge, the session's end still fires
+    // `Backend.stopped` (UNAVAILABLE), `Backend.ready` goes false, and the surface reports
+    // backendCrashed once. Before Q1 the old bridge held the session's one end callback and, with
+    // nothing registered, reported nothing: "unload, don't cover" never started.
+    void aStoppedBackendIsSeenWithoutTheOldBridge()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+        QFile f(qmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("import QtQuick\nimport Logos.View 1.0\n"
+                "Item { width: 100; height: 100; property bool up: Backend.ready; property string stoppedWith: ''\n"
+                "  property int stops: 0\n"
+                "  Connections { target: Backend; function onStopped(e) { stops += 1; stoppedWith = e.code } } }\n");
+        f.close();
+
+        InProcessQmlSurface surface;
+        QSignalSpy failedSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QSignalSpy crashedSpy(&surface, &IViewSurfaceHost::backendCrashed);
+        auto session = std::make_shared<SilentSession>();
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("demo");
+        spec.backendModule = QStringLiteral("demo_backend");
+        spec.installDir = tmp.path();
+        spec.qmlViewPath = qmlPath;
+        spec.routeSession = session;
+        spec.contractDesc = std::make_shared<logos::qt::ContractDescription>();
+        surface.load(spec);
+        QTRY_VERIFY(surface.isLoaded() || failedSpy.count() > 0);
+        QVERIFY2(failedSpy.isEmpty(), failedSpy.isEmpty() ? "" : qPrintable(failedSpy.first().at(1).toString()));
+        QObject* root = surface.quickWidget() ? surface.quickWidget()->rootObject() : nullptr;
+        QVERIFY(root);
+        QTRY_VERIFY(root->property("up").toBool());
+
+        // Nothing on the old bridge.
+        QVERIFY(surface.bridge());
+        surface.bridge()->unregisterViewModule(QStringLiteral("demo_backend"));
+        QVERIFY(!surface.bridge()->hasViewModule(QStringLiteral("demo_backend")));
+        QVERIFY(!surface.bridge()->hasViewModule(QStringLiteral("demo")));
+
+        session->end();
+        QTRY_COMPARE(crashedSpy.count(), 1);
+        QCOMPARE(crashedSpy.first().at(0).toString(), QStringLiteral("demo"));
+        QCOMPARE(root->property("stops").toInt(), 1);
+        QCOMPARE(root->property("stoppedWith").toString(), QStringLiteral("UNAVAILABLE"));
+        QVERIFY(!root->property("up").toBool());
+        QTest::qWait(50);
+        QCOMPARE(crashedSpy.count(), 1);
+        QCOMPARE(root->property("stops").toInt(), 1);
+
+        // A session's end after an unload is not reported: the load it belonged to is gone.
+        surface.unload();
+        session->end();
+        QTest::qWait(50);
+        QCOMPARE(crashedSpy.count(), 1);
     }
 
     // §3.9, §7 "secrets": while the shell's prompt is up with a value typed in it, a planted view walks

@@ -60,6 +60,9 @@ private:
     void mountQmlView();
     void mountHotReloadView();
     void teardownInternal();
+    // The route session ended (Q1, Fable's QML step 1 review): `Backend.stopped` in each view
+    // context, the old bridge told, and backendCrashed once.
+    void backendSessionEnded(int code, const QString& message);
 
     ViewSurfaceSpec m_spec;
     QPointer<QWidget> m_widget;
@@ -73,6 +76,8 @@ private:
     bool m_loaded = false;
     // backendCrashed once per load: the old bridge reports the backend and then its alias, the app.
     bool m_backendGoneReported = false;
+    // Each load and each teardown counts one: a session's end from an earlier load is not this one's.
+    quint64 m_loadGeneration = 0;
 };
 
 }  // namespace logos::views
