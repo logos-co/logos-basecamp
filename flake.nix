@@ -276,12 +276,14 @@
 
           # Stages an LGX v1 built-in UI app (resources + ui/basecamp-app.cbor +
           # ui/<backend>.lcnbd + verified BLAKE3-256 artifacts.cbor) into plugins/<appId>/
-          # so Basecamp's BuiltInApps anti-hijack check loads it directly from the app bundle.
+          # so Basecamp's BuiltInApps anti-hijack check loads it directly from the app bundle,
+          # and its backend's library into lib/logos-core/, where managed mode takes it as a
+          # configured module (Fable's built-in-apps ruling: a configured view pair).
           mkEmbeddedUiApp = appId: backendName: uiPkg:
             pkgs.runCommand "embedded-ui-${appId}" { nativeBuildInputs = [ pkgs.python3 ]; } ''
-              python3 - "${uiPkg}" "${appId}" "${backendName}" "$out/plugins/${appId}" <<'PY'
+              python3 - "${uiPkg}" "${appId}" "${backendName}" "$out/plugins/${appId}" "$out/lib/logos-core" <<'PY'
 import os, shutil, sys
-drv, app_id, backend, dst = sys.argv[1:5]
+drv, app_id, backend, dst, libdst = sys.argv[1:6]
 def dec(d, p=0):
     b = d[p]; p += 1; m, a = b >> 5, b & 31
     def ru(a, p):
@@ -322,10 +324,18 @@ v0 = m["variants"][0]
 vdir = os.path.join(drv, "staged/variants", v0["id"])
 os.makedirs(os.path.join(dst, "ui"), exist_ok=True)
 records = []
+libs = 0
 for art in v0["artifacts"]:
     kind = art["kind"]
     rel = art["path"]
     src_f = os.path.join(vdir, rel)
+    if kind == "module-binary":
+        if art["id"] != backend:
+            sys.exit(f"{app_id}: a module binary {art['id']} that is not its backend {backend}")
+        os.makedirs(libdst, exist_ok=True)
+        shutil.copy2(src_f, os.path.join(libdst, os.path.basename(rel)))
+        libs += 1
+        continue
     if kind == "resource" and rel.startswith("resources/"):
         out_rel = rel[len("resources/"):]
     elif art["id"] == "basecamp-app-meta":
@@ -338,6 +348,8 @@ for art in v0["artifacts"]:
     os.makedirs(os.path.dirname(out_f), exist_ok=True)
     shutil.copy2(src_f, out_f)
     records.append({"id": art["id"], "kind": kind, "local_path": out_rel, "hash": art["hash"]})
+if libs != 1:
+    sys.exit(f"{app_id}: {libs} backend libraries, not one")
 records.sort(key=lambda r: r["id"])
 with open(os.path.join(dst, "artifacts.cbor"), "wb") as f:
     f.write(enc(records))

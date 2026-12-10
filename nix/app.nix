@@ -5,6 +5,7 @@
 #     (`LogosSdkQt::qt` + `LogosQmlBridge` v2), `BasecampInstaller::qt` + `BasecampInstaller::core`.
 #   - Stages `logosd`, `logosctl`, `libexec/logos-core/{logos-module-host,logos_keyholder,logos_remote}`,
 #     `lib/logos-core/{libbasecamp_view,liblogos_package_manager,liblcn_local_store,liblogos_https_fetch_module,liblogos_intents_module}.{so,dylib}`
+#     and the built-in apps' backends (`libpackage_manager_ui_backend`, `libapp_manager_ui_backend`)
 #     when `useMockBackend = false`.
 #   - Stages `plugins/main_ui/main_ui.{so,dylib}` (100% Logos-symbol-free, enforced by `symbol-gate`).
 { pkgs
@@ -247,6 +248,10 @@ WRAPPER_EOF
       fi
       if [ -d "${appDir}/modules" ]; then
         cp -rL "${appDir}/modules/." "$out/modules/"
+      fi
+      if [ -d "${appDir}/lib/logos-core" ]; then
+        cp -L "${appDir}/lib/logos-core/"* "$out/lib/logos-core/"
+        chmod u+w "$out/lib/logos-core/"*
       fi
     '') preinstalledApps}
 
