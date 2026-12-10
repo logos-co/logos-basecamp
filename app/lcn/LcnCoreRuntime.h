@@ -241,8 +241,11 @@ public:
     bool uninstallPackage(const QString& package, const QString& version, QString* errorOut = nullptr);
 
     // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────
-    // lcn_call `package inspect`: what the sheet is shown for. Blocking.
+    // lcn_call `package inspect`: what the sheet is shown for. Blocking. A `source` is refused:
+    // lcn_call's `package` command takes none yet (logosd 72533e2), and the catalog's package is not
+    // the one the requester named.
     std::optional<PackageInspection> inspectPackage(const QString& package, const QString& version,
+                                                    const std::optional<PackageSource>& source = std::nullopt,
                                                     QString* errorOut = nullptr) const;
     // The store step's calls on this node: lcn_call for the Package Manager's writes,
     // logosctl.sock for the pin and the create. Each blocks; the store step runs off the GUI thread.

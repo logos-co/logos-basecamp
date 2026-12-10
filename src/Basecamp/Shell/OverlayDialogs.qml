@@ -275,10 +275,12 @@ Item {
 
         function onInstallGateConfirmationRequested(name, releaseTag, depChanges,
                                                     requesterName, requesterBundled,
-                                                    depChangesResolved, requestId) {
+                                                    depChangesResolved, requestId,
+                                                    source, namesRequester) {
             installGateDialog.openWithInstallGate(name, releaseTag, depChanges,
                                                   requesterName, requesterBundled,
-                                                  depChangesResolved, requestId);
+                                                  depChangesResolved, requestId,
+                                                  source, namesRequester);
         }
 
         function onInstallTrustUpdated(name, trust) {

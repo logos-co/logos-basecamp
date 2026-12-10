@@ -129,6 +129,12 @@ public:
     // On work_available. Not before isReady(): the work waits in the module,
     // and is pulled once it is. A sync that failed is tried again at once.
     void pullWork();
+    // Asks after the shell's own requests (`get_intent_result`): on intents_module's
+    // intent_resolved_event, and on the slow fallback. Each one's result goes to who asked, once.
+    void checkShellRequests();
+    // The shell's caller identity at intents_module (`register_presenter`'s presenter_id): a general
+    // request that names it among its providers is the shell's to answer.
+    QString presenterId() const { return m_presenterId; }
 
     bool ownsChoice(const QString& id) const { return m_choices.contains(id); }
     void choose(const QString& id, const QString& provider);
@@ -183,7 +189,11 @@ private:
     // The module's own pending list (`list_pending_intents`): a `basecamp.confirm_*` record goes to
     // the shell's sheet once; one that left the list (answered, cancelled, expired) closes it.
     void handleConfirmation(const QJsonObject& item);
+    // A `general` record whose providers include the shell: one of the shell's own intents
+    // (registerShellProvider), asked by a module, answered through the shell's handlers.
+    void handleGeneral(const QJsonObject& item);
     void noteListed(const QJsonArray& items);
+    void finishShellRequest(const QString& handle, const QVariantMap& envelope);
     void forgetInstance();
     void reclaim();
     void sendShellRequest(const QString& intent, const QVariantMap& params, bool asLink, ResultFn done);
@@ -198,6 +208,7 @@ private:
     Call m_call;
     QString m_attention = QStringLiteral("bundled");
     QString m_secret;
+    QString m_presenterId;
     QElapsedTimer m_clock;
     IntentPresenter* m_presenter = nullptr;
     ShellProvider m_shellProvider;
@@ -236,6 +247,8 @@ private:
     // Lost the presenter role: intents_module is not loaded again.
     bool m_gaveUp = false;
     QHash<QString, ResultFn> m_shellRequests;   // handle -> who waits for its result
+    QHash<QString, QString> m_shellReceipts;     // handle -> its receipt (get_intent_result's)
+    QSet<QString> m_checking;                    // handles with a get_intent_result on its way
     struct ShellAsk {
         QString intent;
         QVariantMap params;
@@ -250,8 +263,9 @@ private:
     QSet<QString> m_choices;                     // chooser work ids on screen
     QHash<QString, QHash<QString, QString>> m_choiceModules;   // chooser -> shown name -> module
     QSet<QString> m_shellDeliveries;             // deliver work ids the shell owes an answer
-    // `basecamp.confirm_*` handles taken from the pending list, until they leave it.
-    QSet<QString> m_confirmsListed;
+    // Handles taken from the module's pending list (confirmations, and general requests for the
+    // shell), until they leave it.
+    QSet<QString> m_listed;
     QHash<QString, QList<std::function<void()>>> m_starting;   // app -> picks waiting for it
     QHash<QString, QTimer*> m_startTimers;       // app -> when to give up waiting
     QHash<QString, qint64> m_navigatedAt;        // dispatch -> when its provider was presented

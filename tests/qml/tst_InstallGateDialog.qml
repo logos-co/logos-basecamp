@@ -336,4 +336,46 @@ TestCase {
         verify(line.text.indexOf("which is not part of Logos") !== -1, line.text)
         dlg.destroy()
     }
+
+    function childNamed(dlg, name) {
+        function find(item) {
+            if (item.objectName === name) return item
+            for (var i = 0; i < item.children.length; ++i) {
+                var hit = find(item.children[i])
+                if (hit) return hit
+            }
+            return null
+        }
+        return find(dlg.contentItem ? dlg.contentItem : dlg)
+    }
+
+    // An install the approval itself makes (intents_module's confirmation, Fable's (b)) names who
+    // asked, App Manager too, and where the package comes from. The shell's own sheet is as it was.
+    function test_an_install_the_approval_makes_names_the_requester_and_the_source() {
+        var dlg = dialogComp.createObject(testCase, { appsApp: "app_manager_ui" })
+        verify(dlg)
+        dlg.openWithInstallGate("chat", "1.0.0", [], "app_manager_ui", true, true, "h1", "local, 00ff10", true)
+        tryCompare(dlg, "opened", true)
+        compare(dlg.title, "Install App?")
+        compare(requesterLineOf(dlg).visible, true)
+        var source = childNamed(dlg, "confirmationDialog.source")
+        verify(source, "no confirmationDialog.source line")
+        compare(source.visible, true)
+        compare(source.text, "From local, 00ff10.")
+        compare(source.textFormat, Text.PlainText)
+        dlg.close()
+        tryCompare(dlg, "visible", false)
+        dlg.openWithInstallGate("chat", "1.0.0", [], "app_manager_ui", true)
+        tryCompare(dlg, "opened", true)
+        compare(requesterLineOf(dlg).visible, false)
+        compare(childNamed(dlg, "confirmationDialog.source").visible, false)
+        dlg.close()
+        tryCompare(dlg, "visible", false)
+        // Another mode forgets them.
+        dlg.openWithUpgrade("chat", "2.0.0", 1, [], [], [], "app_manager_ui", true)
+        tryCompare(dlg, "opened", true)
+        compare(dlg.namesRequester, false)
+        compare(dlg.sourceText, "")
+        dlg.destroy()
+    }
 }

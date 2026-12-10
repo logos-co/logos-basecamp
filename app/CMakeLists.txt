@@ -183,6 +183,8 @@ set(PROJECT_SOURCES
     IntentChooserQueue.cpp
     ConfirmationQueue.cpp
     intents/IntentsModuleHost.cpp
+    intents/IntentsEventFeed.cpp
+    intents/IntentsEventFeed.h
     UIPluginPresenter.cpp
     CoreModuleManager.cpp
     CoreDependencyLoader.cpp

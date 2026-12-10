@@ -72,6 +72,7 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/UIPluginPresenter.cpp
     ${BASECAMP_APP}/UninstallPlan.cpp
     ${BASECAMP_APP}/intents/IntentsModuleHost.cpp
+    ${BASECAMP_APP}/intents/IntentsEventFeed.cpp
     ${BASECAMP_APP}/links/LinkRequestCoordinator.cpp
     ${BASECAMP_APP}/links/LinkUrl.cpp
     ${BASECAMP_APP}/links/LinkUrlInbox.cpp

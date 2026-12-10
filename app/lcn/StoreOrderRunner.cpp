@@ -24,6 +24,7 @@ void StoreOrderRunner::post(std::function<void()> fn) const {
 }
 
 void StoreOrderRunner::prepare(const QString& id, const QString& package, const QString& version,
+                               const std::optional<PackageSource>& source,
                                std::function<void(bool, const QString&)> done) {
     if (id.isEmpty() || package.isEmpty() || version.isEmpty() || !m_inspect) {
         post([done]() { done(false, QStringLiteral("bad_request")); });
@@ -32,11 +33,11 @@ void StoreOrderRunner::prepare(const QString& id, const QString& package, const 
     m_preparing.insert(id);
     m_plans.remove(id);
     Inspect inspect = m_inspect;
-    m_executor([this, ctx = m_context, inspect, id, package, version, done]() {
+    m_executor([this, ctx = m_context, inspect, id, package, version, source, done]() {
         QString err;
-        const auto seen = inspect(package, version, &err);
+        const auto seen = inspect(package, version, source, &err);
         if (!ctx) return;
-        QMetaObject::invokeMethod(ctx.data(), [this, id, package, version, seen, err, done]() {
+        QMetaObject::invokeMethod(ctx.data(), [this, id, package, version, source, seen, err, done]() {
             if (!m_preparing.remove(id)) return;  // forgotten meanwhile
             if (!seen) {
                 done(false, QStringLiteral("%1 %2 cannot be shown: %3").arg(package, version, err));
@@ -46,6 +47,7 @@ void StoreOrderRunner::prepare(const QString& id, const QString& package, const 
             plan.package = package;
             plan.version = version;
             plan.approved = seen->commitment;
+            plan.source = source;
             // One per approved request: a create whose answer was lost and is sent again returns the
             // same instance.
             plan.requestKey = QStringLiteral("bc-") + QUuid::createUuid().toString(QUuid::Id128);

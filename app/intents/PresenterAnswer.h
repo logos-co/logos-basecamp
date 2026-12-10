@@ -1,16 +1,26 @@
 #pragma once
 
-// The shell's answer to one of intents_module's requests, as `respond_intent` takes it
-// (`intents.respond_intent_request`: handle, approved, ? result_cbor, ? error_code, ? error_message,
-// ? secret). IntentsModuleHost answers with {ok, data, error}; main.cpp's adapter sends this.
+// The shell's side of intents_module's wire (`intents_module.cddl`), for main.cpp's adapter between
+// IntentsModuleHost's JSON and basecamp_shell's `intents` target:
+//  - the presenter's answer, as `respond_intent` takes it (`intents.respond_intent_request`: handle,
+//    approved, ? result_cbor, ? error_code, ? error_message, ? secret), from the host's {ok, data,
+//    error};
+//  - a `pending_intent` record as the host reads it, its byte strings made text;
+//  - the shell's own requests: `invoke_intent`'s parameters and `get_intent_result`'s answer as the
+//    host's result envelope {ok, data, error}.
 
 #include <logos/qt/cbor_variant.hpp>
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
 #include <QVariant>
+#include <QVariantList>
 #include <QVariantMap>
+
+#include <optional>
+#include <span>
 
 namespace logos::intents {
 
@@ -59,6 +69,89 @@ inline QVariantMap respondIntentParams(const QString& handle, const QJsonObject&
     p.insert(QStringLiteral("error_code"), e.code);
     if (!e.message.isEmpty()) p.insert(QStringLiteral("error_message"), e.message);
     return p;
+}
+
+// An `intents.error_code` as the shell's own requests read it (IntentsModuleHost's envelope,
+// LinkRequestCoordinator, askInstallerApp): the codes they know, '_' for '-'; any other is `failed`.
+inline QString shellErrorOf(const QString& code) {
+    if (code == QLatin1String("not-declared")) return QStringLiteral("not_declared");
+    if (code == QLatin1String("bad-request")) return QStringLiteral("bad_request");
+    if (code == QLatin1String("unavailable") || code == QLatin1String("cancelled")
+        || code == QLatin1String("timeout"))
+        return code;
+    return QStringLiteral("failed");
+}
+
+// `invoke_intent`'s parameters for one of the shell's own requests: the intent and its params as
+// `params_cbor` (deterministic CBOR; none when there are none). Nullopt when the params do not
+// encode. `invoke_intent_request` has no field saying a request came from a link: the shell's
+// LinkRequestCoordinator keeps links to the web-reachable intents before anything is sent.
+inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, const QVariantMap& params) {
+    QVariantMap p{{QStringLiteral("intent"), intent}};
+    if (!params.isEmpty()) {
+        const auto enc = logos::qt::CborVariantCodec::encodeFromVariant(params);
+        if (!enc) return std::nullopt;
+        p.insert(QStringLiteral("params_cbor"),
+                 QByteArray(reinterpret_cast<const char*>(enc->data()), static_cast<qsizetype>(enc->size())));
+    }
+    return p;
+}
+
+// `get_intent_result`'s answer ({state, ? outcome}) as the host reads it: {state, ? result} where
+// `result` is the envelope {ok, data, error, ? message} once the request is resolved.
+inline QJsonObject requestResultJson(const QVariantMap& res) {
+    QJsonObject out{{QStringLiteral("state"), res.value(QStringLiteral("state")).toString()}};
+    if (out.value(QStringLiteral("state")).toString() != QLatin1String("resolved")) return out;
+    const QVariantMap outcome = res.value(QStringLiteral("outcome")).toMap();
+    QJsonObject envelope;
+    const bool approved = outcome.value(QStringLiteral("approved")).toBool();
+    envelope.insert(QStringLiteral("ok"), approved);
+    if (approved) {
+        const QByteArray bytes = outcome.value(QStringLiteral("result_cbor")).toByteArray();
+        if (!bytes.isEmpty()) {
+            const auto dec = logos::qt::CborVariantCodec::decodeToVariant(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(bytes.constData()), static_cast<std::size_t>(bytes.size())));
+            if (dec) envelope.insert(QStringLiteral("data"), QJsonValue::fromVariant(*dec));
+        }
+    } else {
+        const QString code = outcome.value(QStringLiteral("error_code")).toString();
+        envelope.insert(QStringLiteral("error"), shellErrorOf(code.isEmpty() ? QStringLiteral("failed") : code));
+        const QString message = outcome.value(QStringLiteral("error_message")).toString();
+        if (!message.isEmpty()) envelope.insert(QStringLiteral("message"), message);
+    }
+    out.insert(QStringLiteral("result"), envelope);
+    return out;
+}
+
+// A `pending_intent` record as IntentsModuleHost reads it. JSON carries no byte strings, so:
+// `params_cbor` becomes `params` (the decoded map; `params_invalid` when it is not one), and the
+// source's `object` and `provenance_object` become lower-case hex (StoreOrder's sourceFromJson).
+inline QJsonObject pendingItemJson(const QVariantMap& item) {
+    QVariantMap m = item;
+    if (m.contains(QStringLiteral("params_cbor"))) {
+        const QByteArray bytes = m.take(QStringLiteral("params_cbor")).toByteArray();
+        if (!bytes.isEmpty()) {
+            const auto dec = logos::qt::CborVariantCodec::decodeToVariant(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(bytes.constData()), static_cast<std::size_t>(bytes.size())));
+            if (dec && dec->typeId() == QMetaType::QVariantMap) m.insert(QStringLiteral("params"), *dec);
+            else m.insert(QStringLiteral("params_invalid"), true);
+        }
+    }
+    if (m.contains(QStringLiteral("source"))) {
+        QVariantMap src = m.value(QStringLiteral("source")).toMap();
+        for (const QString& key : {QStringLiteral("object"), QStringLiteral("provenance_object")}) {
+            if (src.contains(key) && src.value(key).typeId() == QMetaType::QByteArray)
+                src.insert(key, QString::fromLatin1(src.value(key).toByteArray().toHex()));
+        }
+        m.insert(QStringLiteral("source"), src);
+    }
+    return QJsonObject::fromVariantMap(m);
+}
+
+inline QJsonArray pendingItemsJson(const QVariantList& items) {
+    QJsonArray out;
+    for (const QVariant& v : items) out.append(pendingItemJson(v.toMap()));
+    return out;
 }
 
 }  // namespace logos::intents

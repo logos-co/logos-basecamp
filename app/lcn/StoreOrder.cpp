@@ -21,6 +21,32 @@ std::optional<QByteArray> hexBytes(const QJsonValue& v, int size) {
 
 }  // namespace
 
+std::optional<PackageSource> sourceFromJson(const QJsonObject& source, QString* errorOut) {
+    static const QRegularExpression hex(QStringLiteral("^([0-9a-f]{2})+$"));
+    const QString storage = source.value(QStringLiteral("storage")).toString();
+    const QString object = source.value(QStringLiteral("object")).toString();
+    const QJsonValue provenance = source.value(QStringLiteral("provenance_object"));
+    const bool provenanceOk = provenance.isUndefined()
+        || (provenance.isString() && hex.match(provenance.toString()).hasMatch()
+            && provenance.toString().size() <= 8192);
+    if (source.value(QStringLiteral("kind")).toString() != QLatin1String("lgx") || storage.isEmpty()
+        || storage.size() > 128 || !hex.match(object).hasMatch() || object.size() > 8192 || !provenanceOk) {
+        setError(errorOut, QStringLiteral("the package source is not one the Package Manager takes"));
+        return std::nullopt;
+    }
+    PackageSource out;
+    out.storage = storage;
+    out.object = QByteArray::fromHex(object.toLatin1());
+    if (provenance.isString()) out.provenance = QByteArray::fromHex(provenance.toString().toLatin1());
+    return out;
+}
+
+QString sourceLabel(const PackageSource& source) {
+    const QString locator = QString::fromLatin1(source.object.toHex());
+    return QStringLiteral("%1, %2").arg(source.storage,
+                                        locator.size() > 16 ? locator.left(16) + QStringLiteral("…") : locator);
+}
+
 std::optional<ManifestCommitment> commitmentFromJson(const QJsonObject& c, QString* errorOut) {
     ManifestCommitment m;
     m.model = c.value(QStringLiteral("commitment_model")).toString();
@@ -122,7 +148,7 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     std::optional<QJsonObject> record = *before;
     if (added) {
         step(InstallStep::Installing);
-        record = ops.install(plan.package, plan.version, &err);
+        record = ops.install(plan.package, plan.version, plan.source, &err);
         if (!record || record->isEmpty())
             return fail(QStringLiteral("failed"),
                         QStringLiteral("%1 %2 was not installed: %3").arg(plan.package, plan.version, err));
@@ -148,6 +174,21 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, err));
     }
     out.module = *module;
+
+    // A running instance of the module keeps its pin: moving it under the app is an upgrade, which
+    // closes the app's screen and stops it first (Fable's order) and is not built.
+    {
+        QString runErr;
+        const auto running = ops.hasInstance(*module, &runErr);
+        if (!running || *running) {
+            out.alreadyRunning = running.has_value();
+            undo();
+            return fail(QStringLiteral("failed"),
+                        running ? QStringLiteral("%1 is running already; changing a running app's version is not supported yet.")
+                                      .arg(plan.package)
+                                : QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, runErr));
+        }
+    }
 
     // 3. The pin carries the approved root: logosd retires an instance whose verified handoff
     //    carries another.

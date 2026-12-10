@@ -183,6 +183,12 @@ LogosWarningDialog {
     property string appsApp: ""
     readonly property bool appWording: root.requesterName.length > 0
                                        && root.requesterName === root.appsApp
+    // An install this approval itself makes (intents_module's confirmation, Fable's (b)): the
+    // sheet names who asked, App Manager too (condition 3).
+    property bool namesRequester: false
+    // installGate: where the package comes from, when the request named a source (its storage and
+    // locator, never a local path). Empty: the catalog's.
+    property string sourceText: ""
 
     property var displayNameLookup: function(name) { return name; }
 
@@ -361,6 +367,8 @@ LogosWarningDialog {
     // API for parent components — simpler than setting props + open() each time.
     function openWith(mode_, name_, items_, blockSummary_) {
         root.mode = mode_;
+        root.namesRequester = false;
+        root.sourceText = "";
         root.moduleName = name_ || "";
         root.requestId = "";
         root.items = items_ || [];
@@ -403,6 +411,8 @@ LogosWarningDialog {
     function openWithUpgrade(name_, version_, upgradeMode_, installedDeps_, loadedDeps_, depChanges_, requester_, requesterBundled_,
                              requestId_) {
         root.mode = "upgradeCascade";
+        root.namesRequester = false;
+        root.sourceText = "";
         root.trust = ({});
         root.moduleName = name_ || "";
         root.requestId = requestId_ || "";
@@ -424,8 +434,10 @@ LogosWarningDialog {
     // Continue / Cancel still flow through continueClicked / cancelClicked;
     // the backend routes those to confirmInstallGate / cancelInstallGate.
     function openWithInstallGate(name_, version_, depChanges_, requester_, requesterBundled_,
-                                depChangesResolved_, requestId_) {
+                                depChangesResolved_, requestId_, source_, namesRequester_) {
         root.mode = "installGate";
+        root.sourceText = source_ || "";
+        root.namesRequester = !!namesRequester_;
         root.trust = ({});
         root.requestId = requestId_ || "";
         // Defaults to true so existing callers keep today's meaning.
@@ -479,7 +491,7 @@ LogosWarningDialog {
         LogosText {
             objectName: "confirmationDialog.requester"
             Layout.fillWidth: true
-            visible: root.requesterName.length > 0 && !root.appWording
+            visible: root.requesterName.length > 0 && (!root.appWording || root.namesRequester)
             wrapMode: Text.Wrap
             // Payload-adjacent and attacker-influenced on the open
             // confirm_install intent: never let a name render as markup.
@@ -501,6 +513,18 @@ LogosWarningDialog {
                      ? d.fill(qsTr("Requested by %1, which is not part of Logos."), [_who])
                      : d.fill(qsTr("Requested by %1 (%2), which is not part of Logos."),
                               [_who, root.requesterName]))
+        }
+
+        // Where it comes from: the shell is what makes the node fetch it (Fable's condition 1).
+        LogosText {
+            objectName: "confirmationDialog.source"
+            Layout.fillWidth: true
+            visible: root.mode === "installGate" && root.sourceText.length > 0
+            wrapMode: Text.Wrap
+            textFormat: Text.PlainText
+            color: Theme.palette.textSecondary
+            font.pixelSize: Theme.typography.secondaryText
+            text: d.fill(qsTr("From %1."), [root.sourceText])
         }
 
         LogosText {

@@ -146,13 +146,18 @@ signals:
                                              bool requesterBundled,
                                              const QString& requestId);
 
+    // `source`: where the package comes from, when the request named a source (StoreOrder's
+    // sourceLabel); `namesRequester`: the sheet names who asked even where it would not otherwise
+    // (an install the approval itself makes, Fable's (b) condition 3).
     void installGateConfirmationRequested(const QString& name,
                                           const QString& releaseTag,
                                           const QVariantList& depChanges,
                                           const QString& requesterName,
                                           bool requesterBundled,
                                           bool depChangesResolved,
-                                          const QString& requestId);
+                                          const QString& requestId,
+                                          const QString& source = {},
+                                          bool namesRequester = false);
     void optionalGatePreviewUpdated(const QString& name, const QVariantList& changes, bool pending);
     void confirmationWithdrawn(const QString& requestId);
 

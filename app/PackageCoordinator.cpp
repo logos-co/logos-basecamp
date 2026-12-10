@@ -185,7 +185,9 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         const QVariantMap trust = installedTrust(name);
         emit installTrustUpdated(name, trust);
         emit installGateConfirmationRequested(name, releaseTag, depChanges,
-                                              requesterName, bundled, resolved, dispatchId);
+                                              requesterName, bundled, resolved, dispatchId,
+                                              params.value(QStringLiteral("sourceLabel")).toString(),
+                                              params.value(QStringLiteral("namesRequester")).toBool());
         return;
     }
 

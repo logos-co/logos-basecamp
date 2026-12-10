@@ -150,11 +150,12 @@ public:
                                                   std::optional<std::uint64_t> maxFileSizeBytes = std::nullopt,
                                                   std::optional<std::uint64_t> maxCpuSeconds = std::nullopt);
 
-    // Produces the ordered uninstall teardown sequence ([BC-C5]; [G975] logosd's uninstall order):
-    //   1. logosctl revoke-auto-grants (Option 2 protected grants; for a UI app logosd first marks
+    // Produces the ordered uninstall teardown sequence ([BC-C5]; [G975] logosd's uninstall order,
+    // with Fable's stop first: nothing of the app runs once its pin and grants start to go):
+    //   1. stop_module (the caller has closed the app's screen and view already)
+    //   2. logosctl revoke-auto-grants (Option 2 protected grants; for a UI app logosd first marks
     //      its pair removing, retires the view and revokes the view's grant, and removes the pair last)
-    //   2. logosctl clear-package-pin (the runtime package pin; the same view steps if a pair is left)
-    //   3. stop_module
+    //   3. logosctl clear-package-pin (the runtime package pin; the same view steps if a pair is left)
     //   4. retire_module
     //   5. revoke_grant (the active grants `lcn_call` issued to the instance: grantsIssuedByCli;
     //      retirement leaves them, G728)

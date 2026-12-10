@@ -342,8 +342,14 @@ std::vector<UninstallTeardownStep> GrantBuilder::planUninstallTeardown(
     std::string_view packageVersion,
     const std::vector<std::string>& grantIdsToRevoke) {
     std::vector<UninstallTeardownStep> steps;
-    // [G975] logosd's order: revoke-auto-grants first (for a UI app it removes the app's view pair
-    // around its own steps), then clear-package-pin, then the backend's retirement.
+    // Fable's order (basecamp-builtin-backends.md, the upgrade order, which uninstall shares): the
+    // app's screen and view are closed and its backend stopped before the pin moves, so nothing of
+    // the app runs while its grants and pin go. Then [G975] logosd's order: revoke-auto-grants (for
+    // a UI app it removes the app's view pair around its own steps), clear-package-pin, and the
+    // backend's retirement.
+    if (!instanceId.empty()) {
+        steps.push_back({UninstallTeardownStep::Kind::StopModule, std::string(instanceId), {}});
+    }
     if (!instanceId.empty() || !packageName.empty()) {
         steps.push_back({UninstallTeardownStep::Kind::RevokeAutoGrants, std::string(instanceId),
                          std::string(packageName)});
@@ -352,7 +358,6 @@ std::vector<UninstallTeardownStep> GrantBuilder::planUninstallTeardown(
         steps.push_back({UninstallTeardownStep::Kind::ClearPackagePin, std::string(moduleName), {}});
     }
     if (!instanceId.empty()) {
-        steps.push_back({UninstallTeardownStep::Kind::StopModule, std::string(instanceId), {}});
         steps.push_back({UninstallTeardownStep::Kind::RetireModule, std::string(instanceId), {}});
     }
     for (const auto& gid : grantIdsToRevoke) {

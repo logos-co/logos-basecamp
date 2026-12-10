@@ -82,6 +82,7 @@ bool ShellClient::connectOnce(int timeoutMs, QString* errorOut) {
     std::lock_guard<std::mutex> lock(m_mu);
     if (m_conn) m_conn->close();
     m_conn = std::move(conn);
+    ++m_generation;
     return true;
 }
 

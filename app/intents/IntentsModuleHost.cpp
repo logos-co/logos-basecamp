@@ -109,6 +109,7 @@ void IntentsModuleHost::claim(std::function<void(bool)> done)
     callJson(QStringLiteral("claim"), {}, [this, done](const QJsonObject& r) {
         m_secret = r.value(QStringLiteral("ok")).toBool() ? r.value(QStringLiteral("secret")).toString()
                                                           : QString();
+        m_presenterId = m_secret.isEmpty() ? QString() : r.value(QStringLiteral("presenter_id")).toString();
         if (m_secret.isEmpty()) qWarning() << "intents_module: could not claim the presenter role";
         if (done) done(isClaimed());
     });
@@ -155,13 +156,15 @@ void IntentsModuleHost::forgetInstance()
     m_pullAgain = false;
     const QHash<QString, ResultFn> shellRequests = std::exchange(m_shellRequests, {});
     for (const ResultFn& done : shellRequests) done(failedEnvelope());
+    m_shellReceipts.clear();
+    m_checking.clear();
     failWaitingRequests();
     const QSet<QString> choices = m_choices;
     m_choices.clear();
     m_choiceModules.clear();
     for (const QString& id : choices) emit chooserDismissed(id);
     for (const QString& id : std::exchange(m_shellDeliveries, {})) emit shellDeliveryEnded(id);
-    m_confirmsListed.clear();
+    m_listed.clear();
     m_starting.clear();
     for (QTimer* timer : std::exchange(m_startTimers, {})) timer->deleteLater();
     m_navigatedAt.clear();
@@ -314,13 +317,19 @@ void IntentsModuleHost::sendShellRequest(const QString& intent, const QVariantMa
              [this, intent, asLink, done, failed](const QJsonObject& r) {
                  const QString handle = r.value(QStringLiteral("handle")).toString();
                  if (!r.value(QStringLiteral("ok")).toBool() || handle.isEmpty()) {
+                     const QString error = r.value(QStringLiteral("error")).toString();
                      qWarning().noquote() << "intents_module refused" << intent << "from"
-                                          << (asLink ? "a link" : "Basecamp") << ":"
-                                          << r.value(QStringLiteral("error")).toString();
-                     failed();
+                                          << (asLink ? "a link" : "Basecamp") << ":" << error;
+                     // Its code, so a link that nothing installed publishes can offer an install.
+                     if (done && !error.isEmpty())
+                         done({{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}});
+                     else failed();
                      return;
                  }
                  if (done) m_shellRequests.insert(handle, done);
+                 // The LCN module answers through get_intent_result, which takes the receipt.
+                 const QString receipt = r.value(QStringLiteral("receipt")).toString();
+                 if (done && !receipt.isEmpty()) m_shellReceipts.insert(handle, receipt);
              },
              failed);
 }
@@ -441,6 +450,10 @@ void IntentsModuleHost::handle(const QJsonObject& item)
         handleConfirmation(item);
         return;
     }
+    if (kind == QLatin1String("general")) {
+        handleGeneral(item);
+        return;
+    }
 
     if (kind == QStringLiteral("choose")) {
         // Basecamp's own request with one app to answer it, or with its
@@ -497,8 +510,8 @@ void IntentsModuleHost::handle(const QJsonObject& item)
         emit installOffered(item.value(QStringLiteral("intent")).toString());
     } else if (kind == QStringLiteral("result")) {
         // Basecamp's own request settled.
-        if (const ResultFn done = m_shellRequests.take(item.value(QStringLiteral("handle")).toString()))
-            done(item.value(QStringLiteral("result")).toObject().toVariantMap());
+        finishShellRequest(item.value(QStringLiteral("handle")).toString(),
+                           item.value(QStringLiteral("result")).toObject().toVariantMap());
     } else if (kind == QStringLiteral("dismiss")) {
         const QString work = item.value(QStringLiteral("work")).toString();
         m_choiceModules.remove(work);
@@ -538,8 +551,8 @@ void IntentsModuleHost::handle(const QJsonObject& item)
 void IntentsModuleHost::handleConfirmation(const QJsonObject& item)
 {
     const QString handle = item.value(QStringLiteral("handle")).toString();
-    if (handle.isEmpty() || m_confirmsListed.contains(handle)) return;
-    m_confirmsListed.insert(handle);
+    if (handle.isEmpty() || m_listed.contains(handle)) return;
+    m_listed.insert(handle);
     m_shellDeliveries.insert(handle);
 
     const QString kind = item.value(QStringLiteral("kind")).toString();
@@ -555,25 +568,85 @@ void IntentsModuleHost::handleConfirmation(const QJsonObject& item)
         params.insert(QStringLiteral("version"), item.value(QStringLiteral("version")).toString());
     if (item.contains(QStringLiteral("from_version")))
         params.insert(QStringLiteral("fromVersion"), item.value(QStringLiteral("from_version")).toString());
+    // Where the package comes from, as the module checked it (intents 4fd7529): the sheet shows it
+    // and the install uses it as it is (Fable's condition 1).
+    if (item.value(QStringLiteral("source")).isObject())
+        params.insert(QStringLiteral("source"), item.value(QStringLiteral("source")).toObject().toVariantMap());
     const int handlers = m_shellProvider
         ? m_shellProvider(handle, intent, params, nameFor(item.value(QStringLiteral("requester")).toString()))
         : 0;
     if (handlers == 0) respondShell(handle, false, QVariant(), QStringLiteral("unavailable"));
 }
 
-// A full pending list: a confirmation it no longer holds was answered, cancelled by its requester,
-// or expired. Its sheet, if still up, goes; answering it now would change nothing.
+// A general request to one of the shell's own intents (its `provides` at register_presenter): the
+// module lists it with the shell's presenter_id among its providers. One for another module is that
+// module's to list and answer; the shell leaves it alone. The params arrive decoded
+// (PresenterAnswer.h's pendingItemJson); the requester is the Runtime's identity.
+void IntentsModuleHost::handleGeneral(const QJsonObject& item)
+{
+    const QString handle = item.value(QStringLiteral("handle")).toString();
+    if (handle.isEmpty() || m_listed.contains(handle) || m_presenterId.isEmpty()) return;
+    bool forShell = false;
+    for (const QJsonValue& p : item.value(QStringLiteral("candidate_providers")).toArray())
+        forShell = forShell || p.toString() == m_presenterId;
+    if (!forShell) return;
+    m_listed.insert(handle);
+    m_shellDeliveries.insert(handle);
+    if (item.value(QStringLiteral("params_invalid")).toBool()) {
+        respondShell(handle, false, QVariant(), QStringLiteral("bad_request"));
+        return;
+    }
+    const int handlers = m_shellProvider
+        ? m_shellProvider(handle, item.value(QStringLiteral("intent")).toString(),
+                          item.value(QStringLiteral("params")).toObject().toVariantMap(),
+                          nameFor(item.value(QStringLiteral("requester")).toString()))
+        : 0;
+    if (handlers == 0) respondShell(handle, false, QVariant(), QStringLiteral("unavailable"));
+}
+
+void IntentsModuleHost::finishShellRequest(const QString& handle, const QVariantMap& envelope)
+{
+    m_shellReceipts.remove(handle);
+    if (const ResultFn done = m_shellRequests.take(handle)) done(envelope);
+}
+
+void IntentsModuleHost::checkShellRequests()
+{
+    if (!isClaimed()) return;
+    const QHash<QString, QString> receipts = m_shellReceipts;
+    for (auto it = receipts.cbegin(); it != receipts.cend(); ++it) {
+        const QString handle = it.key();
+        if (m_checking.contains(handle)) continue;
+        m_checking.insert(handle);
+        const quint64 generation = m_generation;
+        callJson(QStringLiteral("request_result"), {handle, it.value()},
+                 [this, handle, generation](const QJsonObject& r) {
+                     if (generation != m_generation) return;
+                     m_checking.remove(handle);
+                     if (!r.value(QStringLiteral("ok")).toBool()) {
+                         // The module no longer knows it (restarted, or it expired long ago).
+                         if (r.value(QStringLiteral("gone")).toBool()) finishShellRequest(handle, failedEnvelope());
+                         return;
+                     }
+                     if (r.value(QStringLiteral("state")).toString() != QLatin1String("resolved")) return;
+                     finishShellRequest(handle, r.value(QStringLiteral("result")).toObject().toVariantMap());
+                 },
+                 [this, handle, generation]() {
+                     if (generation == m_generation) m_checking.remove(handle);
+                 });
+    }
+}
+
+// A full pending list: a confirmation or a general request for the shell that it no longer holds
+// was answered, cancelled by its requester, or expired. Its sheet, if still up, goes; answering it
+// now would change nothing.
 void IntentsModuleHost::noteListed(const QJsonArray& items)
 {
     QSet<QString> listed;
-    for (const QJsonValue& v : items) {
-        const QJsonObject o = v.toObject();
-        if (o.value(QStringLiteral("kind")).toString().startsWith(QLatin1String("confirm-")))
-            listed.insert(o.value(QStringLiteral("handle")).toString());
-    }
-    for (const QString& handle : QSet<QString>(m_confirmsListed)) {
+    for (const QJsonValue& v : items) listed.insert(v.toObject().value(QStringLiteral("handle")).toString());
+    for (const QString& handle : QSet<QString>(m_listed)) {
         if (listed.contains(handle)) continue;
-        m_confirmsListed.remove(handle);
+        m_listed.remove(handle);
         if (m_shellDeliveries.remove(handle)) emit shellDeliveryEnded(handle);
     }
 }

@@ -20,8 +20,9 @@ namespace logos::lcn {
 
 class StoreOrderRunner {
 public:
-    using Inspect = std::function<std::optional<PackageInspection>(const QString& package, const QString& version,
-                                                                   QString* errorOut)>;
+    using Inspect = std::function<std::optional<PackageInspection>(
+        const QString& package, const QString& version, const std::optional<PackageSource>& source,
+        QString* errorOut)>;
     using Install = std::function<InstallOutcome(const InstallPlan& plan,
                                                  const std::function<void(InstallStep)>& progress)>;
     // Runs `work` away from the GUI thread (a QThread by default; tests run it in place).
@@ -35,10 +36,10 @@ public:
         m_observer = std::move(observer);
     }
 
-    // Before the sheet: what `package@version` is now. `done(ok, error)` once it is known; not at
-    // all if forget(id) came first.
+    // Before the sheet: what `package@version` (from `source` when given) is now. `done(ok, error)`
+    // once it is known; not at all if forget(id) came first. The install uses the same source.
     void prepare(const QString& id, const QString& package, const QString& version,
-                 std::function<void(bool ok, const QString& error)> done);
+                 const std::optional<PackageSource>& source, std::function<void(bool ok, const QString& error)> done);
     // Inspected and waiting for the person's answer.
     bool prepared(const QString& id) const { return m_plans.contains(id); }
     // The person approved: the store step for what was inspected. False when `id` was not prepared.

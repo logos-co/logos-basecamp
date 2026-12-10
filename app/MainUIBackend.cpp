@@ -23,6 +23,7 @@
 #include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
 #include "UIPluginPresenter.h"
+#include "intents/IntentsEventFeed.h"
 #include "intents/IntentsModuleHost.h"
 #include "AppsModel.h"
 #include "BasecampModelRoles.h"
@@ -787,17 +788,35 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
                 return 1;
             }
             if (intent == QLatin1String("basecamp.confirm_install")) {
+                // The source the module checked, passed on as it is; the sheet shows where from.
+                std::optional<logos::lcn::PackageSource> source;
+                if (params.contains(QStringLiteral("source"))) {
+                    source = logos::lcn::sourceFromJson(
+                        QJsonObject::fromVariantMap(params.value(QStringLiteral("source")).toMap()));
+                    if (!source) {
+                        QTimer::singleShot(0, this, [this, dispatchId]() {
+                            respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("bad_request"));
+                        });
+                        return 1;
+                    }
+                }
+                QVariantMap shown = params;
+                shown.remove(QStringLiteral("source"));
+                if (source) shown.insert(QStringLiteral("sourceLabel"), logos::lcn::sourceLabel(*source));
+                // Under (b) the approval is what installs: the sheet names who asked, App Manager
+                // included (Fable's condition 3).
+                shown.insert(QStringLiteral("namesRequester"), true);
                 QPointer<MainUIBackend> self(this);
                 m_storeOrder->prepare(
                     dispatchId, params.value(QStringLiteral("name")).toString(),
-                    params.value(QStringLiteral("version")).toString(),
-                    [self, dispatchId, intent, params, requesterName](bool ok, const QString& error) {
+                    params.value(QStringLiteral("version")).toString(), source,
+                    [self, dispatchId, intent, shown, requesterName](bool ok, const QString& error) {
                         if (!self) return;
                         if (!ok) {
                             self->respondToShellIntent(dispatchId, false, QVariant(), error);
                             return;
                         }
-                        self->m_confirmations->submit({dispatchId, intent, params, requesterName});
+                        self->m_confirmations->submit({dispatchId, intent, shown, requesterName});
                     });
                 return 1;
             }
@@ -859,8 +878,9 @@ void MainUIBackend::wireIntentsModule()
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
         m_storeOrder = std::make_shared<logos::lcn::StoreOrderRunner>(
             this,
-            [lcn](const QString& package, const QString& version, QString* err) {
-                return lcn->inspectPackage(package, version, err);
+            [lcn](const QString& package, const QString& version,
+                  const std::optional<logos::lcn::PackageSource>& source, QString* err) {
+                return lcn->inspectPackage(package, version, source, err);
             },
             [lcn](const logos::lcn::InstallPlan& plan, const std::function<void(logos::lcn::InstallStep)>& step) {
                 return lcn->runApprovedInstall(plan, step);
@@ -871,13 +891,32 @@ void MainUIBackend::wireIntentsModule()
         });
     }
 
-    // Poll intents_module work queue on a lightweight timer; zero legacy LogosAPI.
-    auto* workTimer = new QTimer(m_intentsHost);
-    workTimer->setInterval(500);
-    connect(workTimer, &QTimer::timeout, m_intentsHost, &IntentsModuleHost::pullWork);
-    workTimer->start();
-    // What was asked before anyone listened.
-    QMetaObject::invokeMethod(m_intentsHost, &IntentsModuleHost::pullWork, Qt::QueuedConnection);
+    // intents_module's work reaches the shell on its events (IntentsEventFeed): the pending list
+    // once now (what was asked before anyone listened), on every intent_requested_event and
+    // intent_resolved_event, and after basecamp_shell's connection is made again; a slow timer only
+    // as the fallback.
+    {
+        auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+        logos::lcn::ShellClient* shell = lcn ? lcn->shellClient() : nullptr;
+        IntentsEventFeed::Subscribe subscribe;
+        IntentsEventFeed::Unsubscribe unsubscribe;
+        IntentsEventFeed::Generation generation;
+        if (shell) {
+            subscribe = [shell](const QString& event, std::function<void()> onEvent) -> std::uint64_t {
+                QString err;
+                const std::uint64_t id = shell->subscribe(
+                    QLatin1String(logos::lcn::kShellTargetIntents), event,
+                    [onEvent](std::span<const std::uint8_t>) { onEvent(); }, &err);
+                if (id == 0) qWarning().noquote() << "intents_module:" << err;
+                return id;
+            };
+            unsubscribe = [shell](std::uint64_t id) { shell->unsubscribe(id); };
+            generation = [shell]() { return shell->connectionGeneration(); };
+        }
+        auto* feed = new IntentsEventFeed(m_intentsHost, std::move(subscribe), std::move(unsubscribe),
+                                          std::move(generation));
+        QMetaObject::invokeMethod(feed, [feed]() { feed->start(); }, Qt::QueuedConnection);
+    }
 
     connect(m_intentsHost, &IntentsModuleHost::chooserRequested, this,
             [this](const QString& id, const QString& intent, const QString& requester,

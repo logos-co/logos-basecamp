@@ -54,8 +54,12 @@ struct FakeNode {
     QString installedVersion = QStringLiteral("1.2.0");
     QString metaBackend = QStringLiteral("chat_ui_backend");
     bool createRefused = false;
-    bool otherInstance = false;
+    bool otherInstance = false;   // after a refused create
+    bool runningBefore = false;   // an instance of the module runs before the pin
+    bool createTried = false;
     QByteArray pinnedRoot;
+    std::optional<PackageSource> installedFrom;
+    QStringList asked;            // hasInstance's calls
 
     StoreOps ops() {
         StoreOps o;
@@ -64,8 +68,10 @@ struct FakeNode {
             if (!installedBefore) *err = QStringLiteral("unreachable");
             return installedBefore;
         };
-        o.install = [this](const QString& p, const QString& v, QString*) -> std::optional<QJsonObject> {
+        o.install = [this](const QString& p, const QString& v, const std::optional<PackageSource>& from,
+                           QString*) -> std::optional<QJsonObject> {
             calls << QStringLiteral("install %1@%2").arg(p, v);
+            installedFrom = from;
             return record(p, installedVersion, installedRoot);
         };
         o.remove = [this](const QString& p, const QString& v, QString*) {
@@ -85,9 +91,13 @@ struct FakeNode {
             calls << QStringLiteral("unpin %1").arg(m);
             return true;
         };
-        o.hasInstance = [this](const QString&, QString*) -> std::optional<bool> { return otherInstance; };
+        o.hasInstance = [this](const QString& m, QString*) -> std::optional<bool> {
+            asked << m;
+            return createTried ? otherInstance : runningBefore;
+        };
         o.create = [this](const QString& m, const QString& key, QString* err) -> std::optional<QString> {
             calls << QStringLiteral("create %1 %2").arg(m, key);
+            createTried = true;
             if (createRefused) {
                 *err = QStringLiteral("invalid-params: the handoff carries another commitment");
                 return std::nullopt;
@@ -124,6 +134,9 @@ private slots:
     void inspectionReadsTheCommitmentAndTheVerifiedSigner();
     void theRunnerInstallsOnlyWhatWasInspectedAndApproved();
     void aDeniedOrWithdrawnSheetChangesNothing();
+    void aRunningAppKeepsItsPin();
+    void theSourceGoesToTheInspectionAndTheInstallAsItIs();
+    void aSourceIsReadAsTheModuleSentIt();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -262,7 +275,7 @@ void TestStoreOrder::theRunnerInstallsOnlyWhatWasInspectedAndApproved() {
     int installs = 0;
     StoreOrderRunner runner(
         &context,
-        [](const QString&, const QString&, QString*) -> std::optional<PackageInspection> {
+        [](const QString&, const QString&, const std::optional<PackageSource>&, QString*) -> std::optional<PackageInspection> {
             return PackageInspection{commitment(hex('a', 32)), QByteArray(48, 'k')};
         },
         [&](const InstallPlan& p, const std::function<void(InstallStep)>&) {
@@ -277,7 +290,7 @@ void TestStoreOrder::theRunnerInstallsOnlyWhatWasInspectedAndApproved() {
     // Not inspected: nothing to approve.
     QVERIFY(!runner.runApproved(QStringLiteral("h0"), [](const InstallOutcome&) {}));
     std::optional<bool> shown;
-    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), std::nullopt,
                    [&](bool ok, const QString&) { shown = ok; });
     QTRY_VERIFY(shown.has_value());
     QVERIFY(*shown);
@@ -301,7 +314,7 @@ void TestStoreOrder::aDeniedOrWithdrawnSheetChangesNothing() {
     std::function<void()> heldInspection;
     StoreOrderRunner runner(
         &context,
-        [](const QString&, const QString&, QString*) -> std::optional<PackageInspection> {
+        [](const QString&, const QString&, const std::optional<PackageSource>&, QString*) -> std::optional<PackageInspection> {
             return PackageInspection{commitment(hex('a', 32)), QByteArray(48, 'k')};
         },
         [&](const InstallPlan&, const std::function<void(InstallStep)>&) {
@@ -311,7 +324,7 @@ void TestStoreOrder::aDeniedOrWithdrawnSheetChangesNothing() {
         [&](std::function<void()> work) { heldInspection = std::move(work); });
     // Denied after it was shown.
     bool shown = false;
-    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), std::nullopt,
                    [&](bool ok, const QString&) { shown = ok; });
     std::exchange(heldInspection, {})();
     QTRY_VERIFY(shown);
@@ -319,7 +332,7 @@ void TestStoreOrder::aDeniedOrWithdrawnSheetChangesNothing() {
     QVERIFY(!runner.runApproved(QStringLiteral("h1"), [](const InstallOutcome&) {}));
     // Withdrawn (expired, cancelled) while the inspection was on its way: never shown.
     bool answered = false;
-    runner.prepare(QStringLiteral("h2"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+    runner.prepare(QStringLiteral("h2"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), std::nullopt,
                    [&](bool, const QString&) { answered = true; });
     runner.forget(QStringLiteral("h2"));
     std::exchange(heldInspection, {})();
@@ -329,9 +342,104 @@ void TestStoreOrder::aDeniedOrWithdrawnSheetChangesNothing() {
     QCOMPARE(installs, 0);
     // A request with no version is not inspected.
     QString why;
-    runner.prepare(QStringLiteral("h3"), QStringLiteral("chat_ui"), QString(),
+    runner.prepare(QStringLiteral("h3"), QStringLiteral("chat_ui"), QString(), std::nullopt,
                    [&](bool ok, const QString& e) { why = ok ? QString() : e; });
     QTRY_COMPARE(why, QStringLiteral("bad_request"));
+}
+
+void TestStoreOrder::aRunningAppKeepsItsPin() {
+    // Another version of the app is running: moving its pin under it would be an upgrade, which
+    // closes its screen and stops it first and is not built. The version this added goes again.
+    FakeNode n;
+    n.runningBefore = true;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY(o.alreadyRunning);
+    QVERIFY(o.removedAgain);
+    QCOMPARE(n.asked, QStringList{QStringLiteral("chat_ui_backend")});
+    QCOMPARE(n.calls, (QStringList{QStringLiteral("list chat_ui@1.2.0"), QStringLiteral("install chat_ui@1.2.0"),
+                                   QStringLiteral("remove chat_ui@1.2.0")}));
+    QVERIFY(n.pinnedRoot.isEmpty());
+    QVERIFY(o.message.contains(QStringLiteral("not supported yet")));
+    // The same version installed and running: nothing is touched.
+    FakeNode same;
+    same.runningBefore = true;
+    same.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('a', 32));
+    const InstallOutcome o2 = runApprovedInstall(same.ops(), plan());
+    QVERIFY(!o2.ok);
+    QVERIFY(!o2.removedAgain);
+    QCOMPARE(same.calls, QStringList{QStringLiteral("list chat_ui@1.2.0")});
+}
+
+void TestStoreOrder::theSourceGoesToTheInspectionAndTheInstallAsItIs() {
+    PackageSource src;
+    src.storage = QStringLiteral("local");
+    src.object = QByteArray::fromHex("00ff10");
+    src.provenance = QByteArray::fromHex("abcd");
+    // The install takes the plan's source unchanged.
+    FakeNode n;
+    InstallPlan p = plan();
+    p.source = src;
+    QVERIFY(runApprovedInstall(n.ops(), p).ok);
+    QVERIFY(n.installedFrom.has_value());
+    QVERIFY(*n.installedFrom == src);
+    // The runner inspects with it and keeps it in the plan it runs.
+    QObject context;
+    std::optional<PackageSource> inspectedFrom;
+    InstallPlan ran;
+    StoreOrderRunner runner(
+        &context,
+        [&](const QString&, const QString&, const std::optional<PackageSource>& from,
+            QString*) -> std::optional<PackageInspection> {
+            inspectedFrom = from;
+            return PackageInspection{commitment(hex('a', 32)), QByteArray(48, 'k')};
+        },
+        [&](const InstallPlan& plan, const std::function<void(InstallStep)>&) {
+            ran = plan;
+            InstallOutcome o;
+            o.ok = true;
+            return o;
+        },
+        [](std::function<void()> work) { work(); });
+    bool shown = false;
+    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), src,
+                   [&](bool ok, const QString&) { shown = ok; });
+    QTRY_VERIFY(shown);
+    QVERIFY(inspectedFrom.has_value() && *inspectedFrom == src);
+    bool done = false;
+    QVERIFY(runner.runApproved(QStringLiteral("h1"), [&](const InstallOutcome&) { done = true; }));
+    QTRY_VERIFY(done);
+    QVERIFY(ran.source.has_value() && *ran.source == src);
+}
+
+void TestStoreOrder::aSourceIsReadAsTheModuleSentIt() {
+    QJsonObject j{{QStringLiteral("kind"), QStringLiteral("lgx")},
+                  {QStringLiteral("storage"), QStringLiteral("local")},
+                  {QStringLiteral("object"), QStringLiteral("00ff10")}};
+    auto src = sourceFromJson(j);
+    QVERIFY(src.has_value());
+    QCOMPARE(src->storage, QStringLiteral("local"));
+    QCOMPARE(src->object, QByteArray::fromHex("00ff10"));
+    QVERIFY(src->provenance.isEmpty());
+    QCOMPARE(sourceLabel(*src), QStringLiteral("local, 00ff10"));
+    src->object = QByteArray(20, '\x11');
+    QCOMPARE(sourceLabel(*src), QStringLiteral("local, 1111111111111111…"));
+    // Not an lgx source, no storage, an empty or odd locator: refused.
+    for (const auto& bad : {QJsonObject{{QStringLiteral("kind"), QStringLiteral("url")},
+                                        {QStringLiteral("storage"), QStringLiteral("local")},
+                                        {QStringLiteral("object"), QStringLiteral("00")}},
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("lgx")},
+                                        {QStringLiteral("object"), QStringLiteral("00")}},
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("lgx")},
+                                        {QStringLiteral("storage"), QStringLiteral("local")},
+                                        {QStringLiteral("object"), QString()}},
+                            QJsonObject{{QStringLiteral("kind"), QStringLiteral("lgx")},
+                                        {QStringLiteral("storage"), QStringLiteral("local")},
+                                        {QStringLiteral("object"), QStringLiteral("0g")}}}) {
+        QString err;
+        QVERIFY(!sourceFromJson(bad, &err));
+        QVERIFY(!err.isEmpty());
+    }
 }
 
 QTEST_MAIN(TestStoreOrder)

@@ -47,6 +47,8 @@ public:
     int refuseSetInstalled = 0;   // this many set_installed fail, as a call that times out
     int refuseDeclareShell = 0;   // and declare_shell
     bool defer = false;           // replies wait for release(), as over IPC
+    // get_intent_result's answers by handle (the LCN module's), once each; pending until set.
+    QHash<QString, QJsonObject> results;
     QList<std::function<void()>> waiting;
 
     // A new instance: unclaimed, and the old secret means nothing to it.
@@ -76,6 +78,14 @@ public:
             if (!secret.isEmpty()) return reply(refused);
             secret = QStringLiteral("s%1").arg(++claims);
             r[QStringLiteral("secret")] = secret;
+            r[QStringLiteral("presenter_id")] = QStringLiteral("basecamp_shell");
+            return reply(r);
+        }
+        // A requester's call: by handle and receipt, no secret.
+        if (method == QStringLiteral("request_result")) {
+            const QString handle = args.value(0).toString();
+            if (results.contains(handle)) return reply(results.take(handle));
+            r[QStringLiteral("state")] = QStringLiteral("pending");
             return reply(r);
         }
         if (secret.isEmpty() || args.value(0).toString() != secret) return reply(refused);
@@ -87,7 +97,10 @@ public:
             --refuseDeclareShell;
             return QString();
         }
-        if (method == QStringLiteral("shell_request")) r[QStringLiteral("handle")] = QStringLiteral("h%1").arg(++handles);
+        if (method == QStringLiteral("shell_request")) {
+            r[QStringLiteral("handle")] = QStringLiteral("h%1").arg(++handles);
+            r[QStringLiteral("receipt")] = QStringLiteral("r%1").arg(handles);
+        }
         if (method == QStringLiteral("next_work")) {
             r[QStringLiteral("items")] = work;
             work = QJsonArray();
@@ -294,6 +307,13 @@ private slots:
     void aConfirmationThatLeavesTheListClosesItsSheet();
     void aConfirmationRecordThatDoesNotMatchItsKindIsRefused();
     void theAnswerCarriesResultOrErrorForRespondIntent();
+    void aGeneralRequestForTheShellGoesToItsHandlersOnce();
+    void aGeneralRequestThatLeavesTheListClosesItsDelivery();
+    void aGeneralRequestWithUnreadableParamsIsRefused();
+    void aConfirmationCarriesItsSource();
+    void basecampsOwnRequestGetsItsOutcomeFromGetIntentResult();
+    void aRefusedOwnRequestKeepsItsCode();
+    void pendingRecordsAndOutcomesCrossTheWire();
     void claimsWithNoOptionsAndSendsTheSecret();
     void basecampsOwnRequestGoesThroughTheModule();
     void basecampsOwnSingleOptionChoiceIsAnsweredWithoutADialog();
@@ -1208,6 +1228,243 @@ void TestIntentsModuleHost::theAnswerCarriesResultOrErrorForRespondIntent()
     QCOMPARE(logos::intents::intentsErrorOf(QStringLiteral("bad_request")).code, QStringLiteral("bad-request"));
     QCOMPARE(logos::intents::intentsErrorOf(QStringLiteral("unavailable")).code, QStringLiteral("unavailable"));
     QCOMPARE(logos::intents::intentsErrorOf(QStringLiteral("busy")).code, QStringLiteral("failed"));
+}
+
+// A `general` record as the adapter passes it on (PresenterAnswer.h's pendingItemJson).
+QJsonObject pendingGeneral(const char* handle, const QJsonArray& providers,
+                           const QJsonObject& params = QJsonObject{{QStringLiteral("app"), QStringLiteral("chat_ui")}})
+{
+    return QJsonObject{{QStringLiteral("handle"), QLatin1String(handle)},
+                       {QStringLiteral("intent"), QStringLiteral("basecamp.apps.launch")},
+                       {QStringLiteral("kind"), QStringLiteral("general")},
+                       {QStringLiteral("requester"), QStringLiteral("app_manager_ui_backend")},
+                       {QStringLiteral("candidate_providers"), providers},
+                       {QStringLiteral("created_ms"), 1},
+                       {QStringLiteral("params"), params}};
+}
+
+void TestIntentsModuleHost::aGeneralRequestForTheShellGoesToItsHandlersOnce()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    QCOMPARE(host.presenterId(), QStringLiteral("basecamp_shell"));
+    host.registerBackend(QStringLiteral("app_manager_ui"), QStringLiteral("app_manager_ui_backend"));
+    QList<QStringList> got;
+    QVariantMap gotParams;
+    host.setShellProvider([&](const QString& id, const QString& intent, const QVariantMap& params,
+                              const QString& requester) {
+        got.append({id, intent, requester});
+        gotParams = params;
+        return 1;
+    });
+    // Listed until answered: delivered once. One for another provider is that provider's: the
+    // shell leaves it alone.
+    for (int i = 0; i < 3; ++i) {
+        m.work = QJsonArray{pendingGeneral("g1", QJsonArray{QStringLiteral("basecamp_shell")}),
+                            pendingGeneral("g2", QJsonArray{QStringLiteral("wallet_backend")})};
+        host.pullWork();
+    }
+    QCOMPARE(got.size(), 1);
+    QCOMPARE(got.first(), (QStringList{QStringLiteral("g1"), QStringLiteral("basecamp.apps.launch"),
+                                       QStringLiteral("app_manager_ui")}));
+    QCOMPARE(gotParams.value(QStringLiteral("app")).toString(), QStringLiteral("chat_ui"));
+    QVERIFY(host.ownsShellDelivery(QStringLiteral("g1")));
+    QVERIFY(!host.ownsShellDelivery(QStringLiteral("g2")));
+    QVERIFY(m.calls(QStringLiteral("answer")).isEmpty());
+    QVERIFY(host.respondShell(QStringLiteral("g1"), true, QVariantMap{{QStringLiteral("launched"), true}}, QString()));
+    QCOMPARE(m.calls(QStringLiteral("answer")).size(), 1);
+    QCOMPARE(m.lastAnswer().value(QStringLiteral("ok")).toBool(), true);
+}
+
+void TestIntentsModuleHost::aGeneralRequestThatLeavesTheListClosesItsDelivery()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    host.setShellProvider([](const QString&, const QString&, const QVariantMap&, const QString&) { return 1; });
+    QSignalSpy ended(&host, &IntentsModuleHost::shellDeliveryEnded);
+    m.work = QJsonArray{pendingGeneral("g1", QJsonArray{QStringLiteral("basecamp_shell")})};
+    host.pullWork();
+    QVERIFY(host.ownsShellDelivery(QStringLiteral("g1")));
+    // Its requester cancelled it.
+    m.work = QJsonArray();
+    host.pullWork();
+    QCOMPARE(ended.size(), 1);
+    QVERIFY(!host.ownsShellDelivery(QStringLiteral("g1")));
+    QVERIFY(!host.respondShell(QStringLiteral("g1"), true, QVariant(), QString()));
+    QVERIFY(m.calls(QStringLiteral("answer")).isEmpty());
+}
+
+void TestIntentsModuleHost::aGeneralRequestWithUnreadableParamsIsRefused()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    int delivered = 0;
+    host.setShellProvider([&](const QString&, const QString&, const QVariantMap&, const QString&) {
+        ++delivered;
+        return 1;
+    });
+    QJsonObject rec = pendingGeneral("g1", QJsonArray{QStringLiteral("basecamp_shell")});
+    rec.remove(QStringLiteral("params"));
+    rec.insert(QStringLiteral("params_invalid"), true);
+    m.work = QJsonArray{rec};
+    host.pullWork();
+    QCOMPARE(delivered, 0);
+    QCOMPARE(m.lastAnswer().value(QStringLiteral("error")).toString(), QStringLiteral("bad_request"));
+}
+
+void TestIntentsModuleHost::aConfirmationCarriesItsSource()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    QVariantMap gotParams;
+    host.setShellProvider([&](const QString&, const QString&, const QVariantMap& params, const QString&) {
+        gotParams = params;
+        return 1;
+    });
+    QJsonObject rec = pendingConfirm("h1");
+    const QJsonObject source{{QStringLiteral("kind"), QStringLiteral("lgx")},
+                             {QStringLiteral("storage"), QStringLiteral("local")},
+                             {QStringLiteral("object"), QStringLiteral("00ff10")}};
+    rec.insert(QStringLiteral("source"), source);
+    m.work = QJsonArray{rec};
+    host.pullWork();
+    // As the module checked it, for the sheet and the install (StoreOrder's sourceFromJson).
+    QCOMPARE(QJsonObject::fromVariantMap(gotParams.value(QStringLiteral("source")).toMap()), source);
+}
+
+void TestIntentsModuleHost::basecampsOwnRequestGetsItsOutcomeFromGetIntentResult()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    int heard = 0;
+    QVariantMap got;
+    QVERIFY(asks(host, QStringLiteral("apps.install"), {{QStringLiteral("name"), QStringLiteral("chat_ui")}},
+                 /*asLink=*/false, [&](const QVariantMap& envelope) {
+                     ++heard;
+                     got = envelope;
+                 }));
+    // Still pending: nobody hears anything yet.
+    host.checkShellRequests();
+    const QList<Sent> asked = m.calls(QStringLiteral("request_result"));
+    QCOMPARE(asked.size(), 1);
+    QCOMPARE(asked.first().args, (QVariantList{QStringLiteral("h1"), QStringLiteral("r1")}));
+    QCOMPARE(heard, 0);
+    // Resolved: its outcome, once.
+    m.results.insert(QStringLiteral("h1"),
+                     QJsonObject{{QStringLiteral("ok"), true},
+                                 {QStringLiteral("state"), QStringLiteral("resolved")},
+                                 {QStringLiteral("result"), QJsonObject{{QStringLiteral("ok"), false},
+                                                                        {QStringLiteral("error"), QStringLiteral("unavailable")}}}});
+    host.checkShellRequests();
+    QCOMPARE(heard, 1);
+    QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("unavailable"));
+    host.checkShellRequests();
+    QCOMPARE(m.calls(QStringLiteral("request_result")).size(), 2);
+    QCOMPARE(heard, 1);
+
+    // One the module no longer knows fails, once.
+    QVERIFY(asks(host, QStringLiteral("apps.search"), {{QStringLiteral("query"), QStringLiteral("x")}},
+                 /*asLink=*/false, [&](const QVariantMap& envelope) {
+                     ++heard;
+                     got = envelope;
+                 }));
+    m.results.insert(QStringLiteral("h2"), QJsonObject{{QStringLiteral("ok"), false},
+                                                       {QStringLiteral("error"), QStringLiteral("failed")},
+                                                       {QStringLiteral("gone"), true}});
+    host.checkShellRequests();
+    QCOMPARE(heard, 2);
+    QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("failed"));
+}
+
+void TestIntentsModuleHost::aRefusedOwnRequestKeepsItsCode()
+{
+    // The adapter's refusal ({ok: false, error}) reaches who asked with its code, so a link that
+    // nothing installed publishes can still offer an install.
+    IntentsModuleHost host([](const QString& method, const QVariantList& args, IntentsModuleHost::Reply done) {
+        Q_UNUSED(args);
+        QJsonObject r{{QStringLiteral("ok"), true}};
+        if (method == QStringLiteral("claim")) {
+            r[QStringLiteral("secret")] = QStringLiteral("s1");
+            r[QStringLiteral("presenter_id")] = QStringLiteral("basecamp_shell");
+        } else if (method == QStringLiteral("shell_request")) {
+            r = QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not_declared")}};
+        } else if (method == QStringLiteral("next_work")) {
+            r[QStringLiteral("items")] = QJsonArray();
+        }
+        done(QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)));
+    });
+    makeReady(host);
+    QVariantMap got;
+    host.shellRequest(QStringLiteral("wallet.send"), {}, /*asLink=*/true,
+                      [&](const QVariantMap& envelope) { got = envelope; });
+    QCOMPARE(got.value(QStringLiteral("ok")).toBool(true), false);
+    QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("not_declared"));
+}
+
+void TestIntentsModuleHost::pendingRecordsAndOutcomesCrossTheWire()
+{
+    using namespace logos::intents;
+    const auto bytesOf = [](const QVariant& v) {
+        const auto enc = logos::qt::CborVariantCodec::encodeFromVariant(v);
+        return enc ? QByteArray(reinterpret_cast<const char*>(enc->data()), static_cast<qsizetype>(enc->size()))
+                   : QByteArray();
+    };
+    // A record's params decode into `params`; the source's bytes become hex.
+    QVariantMap rec{{QStringLiteral("handle"), QStringLiteral("h1")},
+                    {QStringLiteral("kind"), QStringLiteral("general")},
+                    {QStringLiteral("params_cbor"), bytesOf(QVariantMap{{QStringLiteral("app"), QStringLiteral("chat_ui")}})},
+                    {QStringLiteral("source"),
+                     QVariantMap{{QStringLiteral("kind"), QStringLiteral("lgx")},
+                                 {QStringLiteral("storage"), QStringLiteral("local")},
+                                 {QStringLiteral("object"), QByteArray::fromHex("00ff10")},
+                                 {QStringLiteral("provenance_object"), QByteArray::fromHex("abcd")}}}};
+    const QJsonObject j = pendingItemJson(rec);
+    QVERIFY(!j.contains(QStringLiteral("params_cbor")));
+    QCOMPARE(j.value(QStringLiteral("params")).toObject().value(QStringLiteral("app")).toString(), QStringLiteral("chat_ui"));
+    QCOMPARE(j.value(QStringLiteral("source")).toObject().value(QStringLiteral("object")).toString(), QStringLiteral("00ff10"));
+    QCOMPARE(j.value(QStringLiteral("source")).toObject().value(QStringLiteral("provenance_object")).toString(),
+             QStringLiteral("abcd"));
+    QVERIFY(!j.contains(QStringLiteral("params_invalid")));
+    // Params that are not a map are not passed on.
+    rec.insert(QStringLiteral("params_cbor"), bytesOf(QVariantList{1, 2}));
+    QVERIFY(pendingItemJson(rec).value(QStringLiteral("params_invalid")).toBool());
+    rec.insert(QStringLiteral("params_cbor"), QByteArray("\xff", 1));
+    QVERIFY(pendingItemJson(rec).value(QStringLiteral("params_invalid")).toBool());
+
+    // invoke_intent: the params as CBOR, none when there are none.
+    auto p = invokeIntentParams(QStringLiteral("apps.open"), {});
+    QVERIFY(p.has_value());
+    QVERIFY(!p->contains(QStringLiteral("params_cbor")));
+    p = invokeIntentParams(QStringLiteral("apps.install"), {{QStringLiteral("name"), QStringLiteral("chat_ui")}});
+    QVERIFY(p.has_value());
+    QCOMPARE(p->value(QStringLiteral("intent")).toString(), QStringLiteral("apps.install"));
+    QCOMPARE(p->value(QStringLiteral("params_cbor")).toByteArray(),
+             bytesOf(QVariantMap{{QStringLiteral("name"), QStringLiteral("chat_ui")}}));
+
+    // get_intent_result: pending carries no result; a resolution its envelope.
+    QVERIFY(!requestResultJson({{QStringLiteral("state"), QStringLiteral("pending")}}).contains(QStringLiteral("result")));
+    QJsonObject r = requestResultJson(
+        {{QStringLiteral("state"), QStringLiteral("resolved")},
+         {QStringLiteral("outcome"),
+          QVariantMap{{QStringLiteral("approved"), true},
+                      {QStringLiteral("resolution"), QStringLiteral("approved")},
+                      {QStringLiteral("result_cbor"), bytesOf(QVariantMap{{QStringLiteral("instance"), QStringLiteral("m-1")}})}}}});
+    QCOMPARE(r.value(QStringLiteral("result")).toObject().value(QStringLiteral("ok")).toBool(), true);
+    QCOMPARE(r.value(QStringLiteral("result")).toObject().value(QStringLiteral("data")).toObject()
+                 .value(QStringLiteral("instance")).toString(), QStringLiteral("m-1"));
+    r = requestResultJson({{QStringLiteral("state"), QStringLiteral("resolved")},
+                           {QStringLiteral("outcome"), QVariantMap{{QStringLiteral("approved"), false},
+                                                                   {QStringLiteral("resolution"), QStringLiteral("failed")},
+                                                                   {QStringLiteral("error_code"), QStringLiteral("not-declared")}}}});
+    QCOMPARE(r.value(QStringLiteral("result")).toObject().value(QStringLiteral("error")).toString(), QStringLiteral("not_declared"));
+    QCOMPARE(shellErrorOf(QStringLiteral("cancelled")), QStringLiteral("cancelled"));
+    QCOMPARE(shellErrorOf(QStringLiteral("unauthorised")), QStringLiteral("failed"));
+    QCOMPARE(shellErrorOf(QStringLiteral("rate-limited")), QStringLiteral("failed"));
 }
 
 void TestIntentsModuleHost::theShellsOwnIntentGoesToTheShellProvider()

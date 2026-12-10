@@ -12,11 +12,15 @@
 //      if this install added it, and the requester has to ask again,
 //   3. pins the module to the package with that commitment (`set-package-pin`'s
 //      `expected_manifest_root`; logosd retires an instance whose verified handoff carries another),
+//      but never under a running instance of that module: moving a running app's pin is an
+//      upgrade, which first closes its screen and stops it (Fable's upgrade order) and is not built,
 //   4. creates the instance (`create_module`); for a UI app logosd pairs its view (G975) and issues
 //      the automatic grants.
 //
 // Never `update_package`: an upgrade is not built (planning holds it). The uninstall order is
-// LcnCoreRuntime::uninstallModuleCleanup's (G979). Everything here is pure over StoreOps, so the
+// LcnCoreRuntime::uninstallModuleCleanup's (G979, with Fable's stop first). Where the package comes
+// from is the confirmation's `source` when it has one (intents 4fd7529, Fable's condition 1),
+// passed to the inspection and the install as it is; without one the catalog resolves the name. Everything here is pure over StoreOps, so the
 // tests can plant a package that changes between the sheet and the store.
 
 #include <QByteArray>
@@ -47,6 +51,23 @@ struct ManifestCommitment {
 // `errorOut` saying why, when a field is missing or the root is not 32 bytes.
 std::optional<ManifestCommitment> commitmentFromJson(const QJsonObject& commitment, QString* errorOut = nullptr);
 
+// `intents.package_source`, the Package Manager's `package_source` `lgx` arm: the storage binding
+// and that binding's locator, and the provenance object's when there is one.
+struct PackageSource {
+    QString storage;           // 1..128 characters
+    QByteArray object;         // 1..4096 bytes
+    QByteArray provenance;     // empty, or 1..4096 bytes
+    bool operator==(const PackageSource& o) const {
+        return storage == o.storage && object == o.object && provenance == o.provenance;
+    }
+};
+// From a pending record's `source` as the shell's presenter wire renders it (PresenterAnswer.h:
+// byte strings as lower-case hex). Nullopt with `errorOut` set when it is not an `lgx` source of the
+// sizes above; an absent source is the caller's to tell apart (an empty object).
+std::optional<PackageSource> sourceFromJson(const QJsonObject& source, QString* errorOut = nullptr);
+// What the sheet shows for it: the storage binding and the locator, shortened, never a local path.
+QString sourceLabel(const PackageSource& source);
+
 // What `package inspect` says before the sheet: the commitment the person approves, and the
 // verified signer's public key (the Package Manager's `signer`, never the requester's `signer_kid`).
 struct PackageInspection {
@@ -74,8 +95,11 @@ struct StoreOps {
     // `package list`); nullopt when the list could not be read.
     std::function<std::optional<QJsonObject>(const QString& package, const QString& version, QString* err)>
         installedRecord;
-    // lcn_call `package install`: the installed record (`result.installed`).
-    std::function<std::optional<QJsonObject>(const QString& package, const QString& version, QString* err)> install;
+    // lcn_call `package install`, from `source` when there is one: the installed record
+    // (`result.installed`).
+    std::function<std::optional<QJsonObject>(const QString& package, const QString& version,
+                                             const std::optional<PackageSource>& source, QString* err)>
+        install;
     // lcn_call `package remove`.
     std::function<bool(const QString& package, const QString& version, QString* err)> remove;
     // The module to create for the installed record (moduleToCreate with the metadata reader).
@@ -96,6 +120,7 @@ struct InstallPlan {
     QString version;
     ManifestCommitment approved;  // what the sheet was shown for
     QString requestKey;           // create_module's; one per approved request
+    std::optional<PackageSource> source;  // as the confirmation carried it
 };
 
 enum class InstallStep { Installing, Comparing, Pinning, Creating };
@@ -110,6 +135,8 @@ struct InstallOutcome {
     bool changedSinceApproval = false;
     // This install added the package, and the failure removed it again.
     bool removedAgain = false;
+    // An instance of the module runs already, so its pin was left as it is (an upgrade's case).
+    bool alreadyRunning = false;
     QString module;
     QString instance;
 };

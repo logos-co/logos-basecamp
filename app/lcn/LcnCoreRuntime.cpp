@@ -1752,8 +1752,19 @@ void setErr(QString* errorOut, const QString& text) {
 
 }  // namespace
 
+// lcn_call's `package` command has no `source` (logosd 72533e2): an install from a given storage
+// object cannot go through it, and resolving the name in the catalog instead would install another
+// package than the one asked about.
+const QString kNoSourceYet = QStringLiteral(
+    "installing from a given source is not supported yet; only the catalog's packages install");
+
 std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& package, const QString& version,
+                                                                 const std::optional<PackageSource>& source,
                                                                  QString* errorOut) const {
+    if (source) {
+        setErr(errorOut, kNoSourceYet);
+        return std::nullopt;
+    }
     if (!m_cli) {
         setErr(errorOut, QStringLiteral("lcn_call is not available"));
         return std::nullopt;
@@ -1792,8 +1803,12 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return QJsonObject{};
     };
-    ops.install = [cli](const QString& package, const QString& version,
+    ops.install = [cli](const QString& package, const QString& version, const std::optional<PackageSource>& source,
                         QString* err) -> std::optional<QJsonObject> {
+        if (source) {
+            setErr(err, kNoSourceYet);
+            return std::nullopt;
+        }
         if (!cli) {
             setErr(err, QStringLiteral("lcn_call is not available"));
             return std::nullopt;

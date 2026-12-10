@@ -389,8 +389,9 @@ int main(int argc, char* argv[])
                     };
 
                     // basecamp_shell's `ui_views.intents` grant names BuiltInPairs.h's kPresenterMethods
-                    // (G985). shell_request's invoke_intent is not among them: a requester method,
-                    // held out until planning and Fable rule, so it is refused until then.
+                    // (G985) and, with Fable's yes to the shell asking as itself, the requester
+                    // methods invoke_intent and get_intent_result (S17, logosd's `requester_methods`).
+                    // Without that grant the route refuses them, and the shell's asks fall back.
                     QString rpcMethod = method;
                     QVariantMap params;
                     if (method == QLatin1String("claim")) {
@@ -439,9 +440,23 @@ int main(int argc, char* argv[])
                         if (!args.isEmpty())
                             params.insert(QStringLiteral("secret"), args.at(0).toString());
                     } else if (method == QLatin1String("shell_request")) {
+                        // The shell's own request: the intent and its params (PresenterAnswer.h).
                         rpcMethod = QStringLiteral("invoke_intent");
-                        if (args.size() > 1)
-                            params.insert(QStringLiteral("intent"), args.at(1).toString());
+                        const QVariantMap asked = args.size() > 2
+                            ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object().toVariantMap()
+                            : QVariantMap{};
+                        const auto p = logos::intents::invokeIntentParams(
+                            args.size() > 1 ? args.at(1).toString() : QString(), asked);
+                        if (!p) {
+                            finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("bad_request")}});
+                            return;
+                        }
+                        params = *p;
+                    } else if (method == QLatin1String("request_result")) {
+                        // Whether one of the shell's own requests is resolved yet, and its outcome.
+                        rpcMethod = QStringLiteral("get_intent_result");
+                        params.insert(QStringLiteral("handle"), args.value(0).toString());
+                        params.insert(QStringLiteral("receipt"), args.value(1).toString());
                     } else {
                         for (int i = 0; i < args.size(); ++i)
                             params.insert(QStringLiteral("arg%1").arg(i), args.at(i));
@@ -450,17 +465,42 @@ int main(int argc, char* argv[])
                     QString err;
                     QVariantMap res = lcn->callShellTarget(
                         QLatin1String(logos::lcn::kShellTargetIntents), rpcMethod, params, &err);
+                    const bool asking = method == QLatin1String("shell_request")
+                        || method == QLatin1String("request_result");
+                    if (asking && (!err.isEmpty() || res.contains(QStringLiteral("failure")))) {
+                        // The module's refusal keeps its code; the route's refusal (no grant) is a
+                        // failure the asks fall back on.
+                        const QString code =
+                            res.value(QStringLiteral("failure")).toMap().value(QStringLiteral("code")).toString();
+                        if (!err.isEmpty())
+                            qWarning().noquote() << "intents_module:" << rpcMethod << "refused:" << err;
+                        finishJson({{QStringLiteral("ok"), false},
+                                    {QStringLiteral("error"),
+                                     logos::intents::shellErrorOf(code.isEmpty() ? QStringLiteral("failed") : code)},
+                                    {QStringLiteral("gone"), code == QLatin1String("unknown-handle")}});
+                        return;
+                    }
                     if (!err.isEmpty() || res.contains(QStringLiteral("failure"))) {
                         reply(QString());
+                        return;
+                    }
+                    if (method == QLatin1String("next_work")) {
+                        // Its records with their byte strings as text (PresenterAnswer.h).
+                        QJsonObject out{{QStringLiteral("ok"), true},
+                                        {QStringLiteral("items"),
+                                         logos::intents::pendingItemsJson(res.value(QStringLiteral("items")).toList())}};
+                        reply(QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
+                        return;
+                    }
+                    if (method == QLatin1String("request_result")) {
+                        QJsonObject out = logos::intents::requestResultJson(res);
+                        out.insert(QStringLiteral("ok"), true);
+                        reply(QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
                         return;
                     }
                     if ((method == QLatin1String("claim") || method == QLatin1String("declare_shell"))
                         && res.contains(QStringLiteral("secret"))) {
                         res.insert(QStringLiteral("ok"), true);
-                    } else if (method == QLatin1String("next_work")) {
-                        res.insert(QStringLiteral("ok"), true);
-                        if (!res.contains(QStringLiteral("items")))
-                            res.insert(QStringLiteral("items"), QVariantList{});
                     } else if (method == QLatin1String("answer")) {
                         res.insert(QStringLiteral("ok"), res.value(QStringLiteral("accepted"), true).toBool());
                     } else if (method == QLatin1String("shell_request") && res.contains(QStringLiteral("handle"))) {

@@ -46,6 +46,11 @@ public:
     void disconnect();
 
     QStringList targetNames() const;
+    // Counts the connections made: a subscription made on an earlier one is gone.
+    std::uint64_t connectionGeneration() const {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_generation;
+    }
     std::optional<std::uint8_t> targetIndex(const QString& name) const;
 
     // One call to the named target, waiting up to `timeoutMs`. `params` is the request map
@@ -65,6 +70,7 @@ private:
     QString m_socketPath;
     Activator m_activator;
     std::shared_ptr<logos::qt::uiview::Connection> m_conn;
+    std::uint64_t m_generation = 0;
 };
 
 }  // namespace logos::lcn

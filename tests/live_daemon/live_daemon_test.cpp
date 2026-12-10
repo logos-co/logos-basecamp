@@ -673,7 +673,7 @@ private slots:
         };
         {
             QString why;
-            const auto seenA = managed.inspectPackage(a.name, a.version, &why);
+            const auto seenA = managed.inspectPackage(a.name, a.version, std::nullopt, &why);
             QVERIFY2(seenA, qUtf8Printable(why));
             QCOMPARE(seenA->commitment.valueRoot.size(), 32);
 
