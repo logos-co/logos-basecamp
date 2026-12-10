@@ -33,6 +33,8 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.cpp
+    ${BASECAMP_APP}/views/FilePick.h
+    ${BASECAMP_APP}/views/FilePick.cpp
 
     ${BASECAMP_APP}/utils/BasecampAppMeta.cpp
     ${BASECAMP_APP}/utils/BuiltInApps.cpp
