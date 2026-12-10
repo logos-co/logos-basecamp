@@ -19,6 +19,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QQuickItem>
+#include <QQuickWindow>
 #include <QVariantMap>
 #include <QColor>
 #include <QPalette>
@@ -321,6 +322,7 @@ void MainContainer::setupUi()
             Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
             connect(root, SIGNAL(overlayActiveChanged(bool)),
                     this, SLOT(onOverlayActiveChanged(bool)));
+            sizeOverlay();
         });
     m_overlayWidget->setVisible(false);
 
@@ -364,10 +366,26 @@ void MainContainer::resizeEvent(QResizeEvent* event)
     if (m_offlineToast && !m_offlineToast->isHidden()) placeOfflineToast();
     if (m_overlayWidget) {
         m_overlayWidget->setGeometry(0, 0, width(), height());
+        sizeOverlay();
         // Qt re-stacks siblings on resize in some cases; keep the
         // overlay on top explicitly.
         m_overlayWidget->raise();
     }
+}
+
+// Hidden, the overlay gets its resize event only when it shows, which is once
+// a dialog has opened: the dialog would lay out in a 0×0 root, which
+// LogosDialog takes for a phone. So it is sized here as QQuickWidget sizes it
+// (SizeRootObjectToView): its window, the window's content item and the root.
+void MainContainer::sizeOverlay()
+{
+    const QSize size = m_overlayWidget->size();
+    if (QQuickWindow* window = m_overlayWidget->quickWindow()) {
+        window->resize(size);
+        window->contentItem()->setSize(size);
+    }
+    if (auto* root = qobject_cast<QQuickItem*>(m_overlayWidget->rootObject()))
+        root->setSize(size);
 }
 
 bool MainContainer::isOffline() const

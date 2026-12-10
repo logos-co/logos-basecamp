@@ -119,6 +119,11 @@ async function evalFields(app, objectId, fields) {
   return JSON.parse(await evalOn(app, objectId, `JSON.stringify({ ${body} })`));
 }
 
+async function setProp(app, objectId, property, value) {
+  const res = await app.inspector.send("setProperty", { objectId, property, value });
+  if (res.error) throw new Error(`setProperty(${property}) failed: ${res.error}`);
+}
+
 async function invoke(app, objectId, method, what = `callMethod(${method})`) {
   const res = await app.inspector.send("callMethod", { objectId, method });
   if (res.error) throw new Error(`${what} failed: ${res.error}`);
@@ -232,6 +237,29 @@ async function quickWidgetHosts(app) {
 
 async function findWelcomePage(app) {
   return (await findByType(app, "WelcomePage"))[0] || null;
+}
+
+// The QQuickWidget the overlay dialogs live in (MainContainer's overlay):
+// whether it shows, and its size.
+async function overlayHost(app) {
+  for (const m of await findByType(app, "QQuickWidget")) {
+    const props = await app.inspector.send("getProperties", { objectId: m.id });
+    const source = props.properties?.find((p) => p.name === "source")?.value;
+    if (String(source).includes("/OverlayDialogs.qml"))
+      return { visible: m.visible, width: m.geometry.width, height: m.geometry.height };
+  }
+  throw new Error("the overlay dialogs' QQuickWidget was not found");
+}
+
+// The overlay's root is the size of its widget, shown or not.
+async function expectOverlaySized(app, overlay, what) {
+  const host = await overlayHost(app);
+  const root = await evalFields(app, overlay.id, { width: "width", height: "height" });
+  if (!(host.width > 0 && host.height > 0))
+    throw new Error(`${what}: the overlay's widget is ${host.width}×${host.height}`);
+  assertEq(`${root.width}×${root.height}`, `${host.width}×${host.height}`,
+           `${what}: the overlay root's size (its widget ${host.visible ? "shown" : "hidden"})`);
+  return host;
 }
 
 // The welcome page is the evaluate anchor with `backend` in scope that
@@ -362,6 +390,17 @@ test("welcome: first launch shows the welcome page", async (app) => {
 
   // One greeting for everyone: no name to address, so no "Welcome Back,".
   await waitForTexts(app, ["Welcome to Basecamp"], "greeting to render");
+});
+
+// The overlay's dialogs place themselves in its root. Hidden while idle, its
+// QQuickWidget sizes the root only once it shows, after a dialog has opened:
+// the first dialog laid out in a 0×0 root, as a phone's sheet, and stayed at
+// the top of the window. Before anything has shown it, the root has its size.
+// Keep it before any test that shows the overlay: once shown, it is sized.
+test("overlay: hidden at launch, the dialog layer already has the window's size", async (app) => {
+  const overlay = await requireObject(app, "overlayDialogs");
+  const host = await expectOverlaySized(app, overlay, "at launch");
+  assertEq(host.visible, false, "the overlay's widget shown at launch");
 });
 
 // Nothing at launch reads the catalog, so nothing fetches it: no repository
@@ -3178,6 +3217,118 @@ test("intents: cancelling also returns the user to the caller", async (app) => {
 
   const r = await lastResult(app, anchor);
   if (r !== "cancelled") throw new Error(`expected cancelled, got "${r}"`);
+});
+
+// --- Overlay dialogs: where they open ------------------------------------
+
+// While hidden, the overlay follows the window: a dialog opening next lays out
+// in the window it shows in. Shorter by 40 px, so no width class changes.
+test("overlay: hidden, the dialog layer follows the window's size", async (app) => {
+  const overlay = await requireObject(app, "overlayDialogs");
+  const win = (await findByType(app, "Window")).find((m) => m.type === "Window");
+  if (!win) throw new Error("the main window was not found");
+  await app.waitFor(async () => {
+    if ((await overlayHost(app)).visible) throw new Error("the overlay is showing");
+  }, { timeout: 10000, interval: 250, description: "the overlay to be hidden" });
+  const before = await expectOverlaySized(app, overlay, "before the resize");
+  const props = await app.inspector.send("getProperties", { objectId: win.id });
+  const minimumHeight = props.properties?.find((p) => p.name === "minimumHeight")?.value;
+  assertType(minimumHeight, "number", "the window's minimumHeight");
+  const height = win.geometry.height;
+  if (height - 40 < minimumHeight)
+    throw new Error(`the window can't be 40 px shorter (${height}, minimum ${minimumHeight})`);
+
+  await setProp(app, win.id, "maximumHeight", height - 40);
+  try {
+    await app.waitFor(async () => {
+      const host = await expectOverlaySized(app, overlay, "40 px shorter");
+      if (host.height !== before.height - 40)
+        throw new Error(`the overlay's widget is ${host.height} px high, not ${before.height - 40}`);
+      assertEq(host.visible, false, "the overlay's widget shown by the resize");
+    }, { timeout: 10000, interval: 250, description: "the hidden overlay to follow the window" });
+  } finally {
+    await setProp(app, win.id, "maximumHeight", 16777215);
+    await setProp(app, win.id, "minimumHeight", height);
+    await setProp(app, win.id, "minimumHeight", minimumHeight);
+  }
+  await app.waitFor(async () => {
+    const host = await expectOverlaySized(app, overlay, "back to its height");
+    if (host.height !== before.height)
+      throw new Error(`the overlay's widget is ${host.height} px high, not ${before.height}`);
+  }, { timeout: 10000, interval: 250, description: "the window back to its height" });
+});
+
+// The install confirmation: centred in the window, across and down (it opened
+// at the top since #624); a sheet when the window is a phone's; and centred
+// again once it is wide. A dialog closed as a sheet used to come back where
+// the sheet slid out to, below the window.
+test("overlay: an install confirmation opens centred, as a sheet on a phone, and centred again", async (app) => {
+  const win = (await findByType(app, "Window")).find((m) => m.type === "Window");
+  if (!win) throw new Error("the main window was not found");
+  const props = await app.inspector.send("getProperties", { objectId: win.id });
+  const minimumWidth = props.properties?.find((p) => p.name === "minimumWidth")?.value;
+  assertType(minimumWidth, "number", "the window's minimumWidth");
+  const width = win.geometry.width;
+  if (minimumWidth > 390) throw new Error(`the window can't be 390 px wide (minimum ${minimumWidth})`);
+
+  await app.click("Package Manager", sidebarSection);
+  let store = null;
+  await app.waitFor(async () => {
+    store = await findByObjectName(app.inspector, "pmui.BackendStore");
+    if (!store) throw new Error("Package Manager's view is not up yet");
+  }, { timeout: 30000, interval: 500, description: "Package Manager's view" });
+  const gate = await requireObject(app, "confirmationDialog.installGate");
+
+  const opened = async (expect) => {
+    await evalOn(app, store.id, '(logos.request("basecamp.packages.confirm_install", ' +
+                                '{ name: "probe_centred" }, function () {}), "sent")');
+    await app.waitFor(async () => {
+      if ((await visibilityOf(app, "confirmationDialog.installGate")) !== true)
+        throw new Error("no install confirmation yet");
+    }, { timeout: 20000, interval: 250, description: `the install confirmation (${expect})` });
+    try {
+      await app.waitFor(async () => {
+        const g = await evalFields(app, gate.id, {
+          x: "x", y: "y", width: "width", height: "height",
+          parentWidth: "parent.width", parentHeight: "parent.height", sheet: "sheet",
+          footerBottom: "footer.mapToItem(parent, 0, footer.height).y",
+        });
+        const at = `at ${g.x},${g.y} (${g.width}×${g.height}) in ${g.parentWidth}×${g.parentHeight}`;
+        if (g.footerBottom > g.parentHeight + 0.5)
+          throw new Error(`its buttons end at ${g.footerBottom}, below the window: ${at}`);
+        if (expect === "sheet") {
+          if (!g.sheet || Math.abs(g.y + g.height - g.parentHeight) > 1)
+            throw new Error(`not a sheet at the bottom: ${at}`);
+        } else if (g.sheet || Math.abs(g.x - (g.parentWidth - g.width) / 2) > 1
+                   || Math.abs(g.y - (g.parentHeight - g.height) / 2) > 1) {
+          throw new Error(`not centred: ${at}${g.sheet ? " (a sheet)" : ""}`);
+        }
+      }, { timeout: 10000, interval: 250, description: `the confirmation ${expect}` });
+    } finally {
+      await evalOn(app, gate.id, '(close(), "closed")');
+      await app.waitFor(async () => {
+        if ((await visibilityOf(app, "confirmationDialog.installGate")) !== false)
+          throw new Error("the confirmation is still up");
+      }, { timeout: 15000, interval: 250, description: "the confirmation to close" });
+    }
+  };
+  const widthIs = (w) => app.waitFor(async () => {
+    const g = (await findByType(app, "Window")).find((m) => m.type === "Window").geometry;
+    if (g.width !== w) throw new Error(`the window is ${g.width} px wide`);
+  }, { timeout: 10000, interval: 250, description: `the window ${w} px wide` });
+
+  await opened("centred");
+  await setProp(app, win.id, "maximumWidth", 390);
+  try {
+    await widthIs(390);
+    await opened("sheet");
+  } finally {
+    await setProp(app, win.id, "maximumWidth", 16777215);
+    await setProp(app, win.id, "minimumWidth", width);
+    await setProp(app, win.id, "minimumWidth", minimumWidth);
+  }
+  await widthIs(width);
+  await opened("centred");
 });
 
 // A package confirmation whose request ended closes, so it can't answer nobody
