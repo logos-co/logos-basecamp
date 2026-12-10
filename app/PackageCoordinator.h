@@ -489,6 +489,9 @@ private:
     // holds them (getLogosNames()), to m_logosNames, then `then`. A read that
     // fails keeps the last ones.
     void readLogosNames(std::function<void()> then);
+    // Logos's names grew: the dialog on screen, once judged, is judged again
+    // by them, and says "checking" until then.
+    void judgeGateAgain();
     // `then` once they are read; with none yet, once a catalogue read has
     // taught them, or failed. At once where they don't count.
     void whenLogosNamesRead(std::function<void()> then);
@@ -670,6 +673,7 @@ private:
         QVariantMap answer;                // as approved
         logos::planbasis::Basis basis;     // releaseOf() each, as it was planned
         QDateTime expires;
+        qsizetype namesJudgedBy = -1;      // an install's: TrustVerdict's, when approved
     };
     QHash<QString, Ticket> m_tickets;
     std::function<bool()> m_changeInFlight;
@@ -738,6 +742,12 @@ private:
         QVariantMap approval;
         // Every package it was planned over, and each app's backend.
         QStringList plannedOn;
+        // How many of Logos's names were held when it was judged. They only
+        // grow, so a verdict or an approval judged by fewer may let in a
+        // package under one that is Logos's now.
+        qsizetype namesJudgedBy = -1;
+        // The same judgement, run again (judgeGateAgain()).
+        std::function<void()> judgeAgain;
     };
     TrustVerdict m_gateTrust;
     logos::trust::PublisherKeyring* m_publisherKeyring = nullptr;

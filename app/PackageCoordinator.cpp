@@ -766,10 +766,12 @@ void PackageCoordinator::readLogosNames(std::function<void()> then)
                     QStringList read;
                     for (const QVariant& name : std::as_const(r.value)) read << name.toString();
                     const QStringList names = logos::trust::withNames(self->m_logosNames, read);
-                    if (names.size() != self->m_logosNames.size())
+                    const bool grew = names.size() != self->m_logosNames.size();
+                    if (grew)
                         qInfo().noquote() << QStringLiteral("PackageCoordinator: names only Logos may publish under: %1")
                                                  .arg(names.size());
                     self->m_logosNames = names;
+                    if (grew) self->judgeGateAgain();
                 } else {
                     qWarning().noquote() << "PackageCoordinator: couldn't read Logos's names, keeping"
                                          << self->m_logosNames.size() << ":"
@@ -801,6 +803,19 @@ void PackageCoordinator::whenLogosNamesRead(std::function<void()> then)
         }
         self->whenCatalogLoaded(then);
     });
+}
+
+void PackageCoordinator::judgeGateAgain()
+{
+    // Not once it's answered or cancelled, nor while it's being judged: that
+    // judgement reads the names when it gets to them.
+    const auto again = m_gateTrust.judgeAgain;
+    if (!again || m_gateTrust.about.isEmpty() || gateDispatchId(m_gateTrust.name) != m_gateTrust.about
+        || m_gateTrust.trust.value(QStringLiteral("pending")).toBool()
+        || m_gateTrust.namesJudgedBy == m_logosNames.size())
+        return;
+    qInfo().noquote() << "PackageCoordinator: Logos's names grew; checking" << m_gateTrust.name << "again";
+    again();
 }
 
 logos::trust::OfficialNames PackageCoordinator::officialNames() const
@@ -2776,6 +2791,8 @@ int PackageCoordinator::beginTrust(const QString& name)
     m_gateTrust.about = gateDispatchId(name);
     m_gateTrust.trust = {{QStringLiteral("pending"), true}};
     m_gateTrust.approval = {};
+    m_gateTrust.namesJudgedBy = -1;
+    m_gateTrust.judgeAgain = {};
     ++m_gateTrust.epoch;
     emitTrust();
     return m_gateTrust.epoch;
@@ -2789,6 +2806,8 @@ void PackageCoordinator::publishTrust(int epoch, const QVariantMap& trust, const
     if (gateDispatchId(m_gateTrust.name) != m_gateTrust.about) return;
     m_gateTrust.trust = trust;
     m_gateTrust.approval = approval;
+    // Judged just now, by the names held now.
+    m_gateTrust.namesJudgedBy = m_logosNames.size();
     // Each app's backend too: a package by that name would block the app.
     m_gateTrust.plannedOn.clear();
     for (const QString& planned : plannedOn) {
@@ -2838,6 +2857,7 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
     for (const char* key : {"name", "version", "repositoryUrl", "mode"})
         ticket.request.insert(QLatin1String(key), m_gateParams.value(QLatin1String(key)));
     ticket.answer = answer;
+    ticket.namesJudgedBy = m_gateTrust.namesJudgedBy;
     for (const QString& planned : m_gateTrust.plannedOn)
         ticket.basis.releases.insert(planned, releaseOf(m_gateInstalled, planned));
     // What runs on a package it replaces was told it closes, and may break.
@@ -2963,20 +2983,35 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
             else self->runUninstallCascade(batch.value(0), {});
             return;
         }
-        if (!install) {
-            self->runUninstallCascade(name, held.answer);
-            return;
-        }
-        self->m_pendingInstallRequestId.clear();
-        self->m_pendingInstallName.clear();
-        // What it replaces stops first, as at once.
-        QMetaObject::invokeMethod(self, [self, name, dispatchId, answer = held.answer]() {
+        // An install or update goes ahead on the names its approval was judged
+        // by: read now, and if Logos holds more, the person decides again.
+        self->readLogosNames([self, dispatchId, intent, again, requesterName, held, name, install, letGo]() {
             if (!self) return;
-            self->stopForUpdate(dispatchId, [self, name, answer]() { self->unloadReplaced(name, answer); });
-            self->finishIntent(dispatchId, true, QString(), answer, [self, dispatchId](bool heard) {
-                if (self && !heard) self->m_stoppedByChange.remove(dispatchId);
-            });
-        }, Qt::QueuedConnection);
+            if (install ? self->m_pendingInstallRequestId != dispatchId
+                        : self->m_pendingAction.intentRequestId != dispatchId)
+                return;
+            if (held.namesJudgedBy != self->m_logosNames.size()) {
+                qInfo().noquote() << "PackageCoordinator: Logos's names grew since" << name
+                                  << "was approved; asking again";
+                letGo();
+                self->beginPackageConfirmation(dispatchId, intent, again, requesterName);
+                return;
+            }
+            if (!install) {
+                self->runUninstallCascade(name, held.answer);
+                return;
+            }
+            self->m_pendingInstallRequestId.clear();
+            self->m_pendingInstallName.clear();
+            // What it replaces stops first, as at once.
+            QMetaObject::invokeMethod(self, [self, name, dispatchId, answer = held.answer]() {
+                if (!self) return;
+                self->stopForUpdate(dispatchId, [self, name, answer]() { self->unloadReplaced(name, answer); });
+                self->finishIntent(dispatchId, true, QString(), answer, [self, dispatchId](bool heard) {
+                    if (self && !heard) self->m_stoppedByChange.remove(dispatchId);
+                });
+            }, Qt::QueuedConnection);
+        });
     });
 }
 
@@ -2989,6 +3024,9 @@ void PackageCoordinator::assessPlanTrust(const QString& name, const QVariantList
 {
     const int epoch = beginTrust(name);
     QPointer<PackageCoordinator> self(this);
+    m_gateTrust.judgeAgain = [self, name, resolved]() {
+        if (self) self->assessPlanTrust(name, resolved);
+    };
     withInstalledAndTrustedKeys([self, name, resolved, epoch]() {
         if (!self) return;
         self->whenCatalogLoaded([self, name, resolved, epoch]() {
@@ -3093,6 +3131,12 @@ void PackageCoordinator::assessLocalFileTrust(const QString& name, const QString
                                               const QString& path)
 {
     const int epoch = beginTrust(name);
+    {
+        QPointer<PackageCoordinator> self(this);
+        m_gateTrust.judgeAgain = [self, name, version, path]() {
+            if (self) self->assessLocalFileTrust(name, version, path);
+        };
+    }
     // A file Basecamp may not open, or can't verify, can't be installed:
     // approving it unchecked would leave nothing to hold the install to.
     if (path.isEmpty() || !m_logosAPI) {
@@ -3170,8 +3214,10 @@ void PackageCoordinator::admitTrust(const QString& name, const QString& about,
                                     bool trustPublishers, std::function<void(const QString&)> then)
 {
     const TrustVerdict& verdict = m_gateTrust;
+    // Judged by fewer of Logos's names than are held now: not one to go by.
     if (about.isEmpty() || verdict.name != name || verdict.about != about
-        || verdict.trust.isEmpty() || verdict.trust.value(QStringLiteral("pending")).toBool()) {
+        || verdict.trust.isEmpty() || verdict.trust.value(QStringLiteral("pending")).toBool()
+        || verdict.namesJudgedBy != m_logosNames.size()) {
         then(QStringLiteral("Basecamp is still checking who signed it."));
         return;
     }

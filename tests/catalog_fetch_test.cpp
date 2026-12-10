@@ -91,6 +91,47 @@ private slots:
         QVERIFY(list < body.indexOf(QStringLiteral("readLogosNames(")));
     }
 
+    // Logos's names that arrive after a verdict was judged void it: the dialog
+    // on screen is judged again, its confirm goes by no verdict judged by
+    // fewer names, and an approval held for later asks again. Names only
+    // grow, so their count says whether any arrived.
+    void a_verdict_judged_by_fewer_names_is_judged_again()
+    {
+        const QString begin = bodyOf(QStringLiteral("beginTrust"), QStringLiteral("int"));
+        QVERIFY(begin.contains(QStringLiteral("m_gateTrust.namesJudgedBy = -1;")));
+        QVERIFY(begin.contains(QStringLiteral("m_gateTrust.judgeAgain = {};")));
+        QVERIFY(bodyOf(QStringLiteral("publishTrust"))
+                    .contains(QStringLiteral("m_gateTrust.namesJudgedBy = m_logosNames.size();")));
+        QVERIFY(bodyOf(QStringLiteral("assessPlanTrust"))
+                    .contains(QStringLiteral("self->assessPlanTrust(name, resolved);")));
+        QVERIFY(bodyOf(QStringLiteral("assessLocalFileTrust"))
+                    .contains(QStringLiteral("self->assessLocalFileTrust(name, version, path);")));
+
+        // Names that grow judge the dialog on screen again, once it's judged.
+        QVERIFY(bodyOf(QStringLiteral("readLogosNames")).contains(QStringLiteral("if (grew) self->judgeGateAgain();")));
+        const QString again = bodyOf(QStringLiteral("judgeGateAgain"));
+        QVERIFY(again.contains(QStringLiteral("m_gateTrust.trust.value(QStringLiteral(\"pending\")).toBool()")));
+        QVERIFY(again.contains(QStringLiteral("m_gateTrust.namesJudgedBy == m_logosNames.size()")));
+        QVERIFY(again.contains(QStringLiteral("again();")));
+
+        // Its confirm goes by no verdict judged by fewer.
+        const QString admit = bodyOf(QStringLiteral("admitTrust"));
+        const int stale = admit.indexOf(QStringLiteral("verdict.namesJudgedBy != m_logosNames.size()"));
+        QVERIFY(stale >= 0);
+        QVERIFY(stale < admit.indexOf(QStringLiteral("m_publisherKeyring->trust(")));
+
+        // An approval for later keeps them, and goes ahead only on them.
+        QVERIFY(bodyOf(QStringLiteral("approveForLater"), QStringLiteral("QString"))
+                    .contains(QStringLiteral("ticket.namesJudgedBy = m_gateTrust.namesJudgedBy;")));
+        const QString go = bodyOf(QStringLiteral("goAhead"));
+        const int read = go.indexOf(QStringLiteral("self->readLogosNames("));
+        const int check = go.indexOf(QStringLiteral("held.namesJudgedBy != self->m_logosNames.size()"));
+        QVERIFY(read >= 0);
+        QVERIFY(check > read);
+        QVERIFY(check < go.indexOf(QStringLiteral("finishIntent(dispatchId, true")));
+        QVERIFY(check < go.indexOf(QStringLiteral("runUninstallCascade(name, held.answer)")));
+    }
+
     // With package_downloader not loaded, nothing waits for a start and a
     // read that can't answer.
     void names_are_read_only_from_a_loaded_downloader()
