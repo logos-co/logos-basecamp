@@ -24,6 +24,10 @@ Rectangle {
         width: 300
         height: 40
         focus: true
+        Keys.onPressed: (event) => {
+            console.log("TYPING key=" + event.key + " text=" + JSON.stringify(event.text) + " active=" + input.activeFocus);
+            event.accepted = false;
+        }
         onTextChanged: {
             const codes = [];
             for (const c of text) codes.push(c.codePointAt(0));

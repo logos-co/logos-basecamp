@@ -38,6 +38,7 @@
 #include <QFile>
 #include <QHostAddress>
 #include <QRegularExpression>
+#include <QEventLoop>
 #include <QSignalSpy>
 #include <QtWaylandCompositor/QWaylandKeymap>
 #include <QtWaylandCompositor/QWaylandSeat>
@@ -427,6 +428,17 @@ private slots:
             QFile m(outside + QStringLiteral("/marker.xml"));
             QVERIFY(m.open(QIODevice::WriteOnly) && m.write("<items><item><v>outside-secret-xml</v></item></items>") > 0);
         }
+        // The ABI the host reported, from the shell's log: a host that fails at the import is stopped
+        // before surfaceFailed, and the surface forgets its report with it.
+        static QString confinedLine;
+        static QtMessageHandler previous = nullptr;
+        confinedLine.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("xml_reach is confined, Landlock ABI"))) confinedLine = msg;
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+
         WaylandProcessQmlSurface surface;
         surface.setHostExecutableOverride(hostBin());
         QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
@@ -437,8 +449,8 @@ private slots:
         spec.qmlViewPath = view;
         surface.load(spec);
         QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
-        const int abi = surface.confinedAbi();
         surface.unload();
+        const int abi = confinedLine.section(QLatin1String("Landlock ABI "), 1).trimmed().toInt();
         QVERIFY2(readySpy.isEmpty(), "XmlReach.qml loaded in the view host");
         const QString why = failSpy.first().at(1).toString();
         qWarning().noquote() << "XmlReach in the confined host:" << why;
@@ -562,9 +574,19 @@ private slots:
     // Logos modules. The keymap is us(intl), where the apostrophe key is dead_acute: "a", then
     // dead_acute and "e", must read "aé". Qt reads the compose tables at the first key press, after
     // the host confined itself, so a table the host cannot read shows here as a missing "é".
+    void subtestG_deadKeyTypingInTheConfinedHostWithLogosModules_data()
+    {
+        QTest::addColumn<bool>("control");
+        QTest::newRow("confined") << false;
+        // The same view and keys in the unconfined control host: what the confined row must match.
+        QTest::newRow("control") << true;
+    }
+
     void subtestG_deadKeyTypingInTheConfinedHostWithLogosModules()
     {
-        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        QFETCH(bool, control);
+        if (!control)
+            QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
         QTemporaryDir root;
         QVERIFY(root.isValid());
         const QString app = root.filePath(QStringLiteral("app"));
@@ -587,7 +609,8 @@ private slots:
         const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
 
         WaylandProcessQmlSurface surface;
-        surface.setHostExecutableOverride(hostBin());
+        surface.setHostExecutableOverride(control ? controlBin() : hostBin());
+        if (control) surface.acceptUnconfinedControlForTesting();
         QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
         QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
         QObject::connect(&surface, &IViewSurfaceHost::surfaceReady, &surface, [](const QString&, QWidget* w) {
@@ -604,29 +627,40 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
         QVERIFY2(failSpy.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ")
                                                    + (failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString())));
-        QVERIFY2(surface.confinedAbi() >= kViewHostAbiFloor, "the host did not report CONFINED");
+        if (!control) QVERIFY2(surface.confinedAbi() >= kViewHostAbiFloor, "the host did not report CONFINED");
         QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("TYPING ready")), 15000);
         QVERIFY2(lines.join(QLatin1Char('\n')).contains(QLatin1String("TYPING ready logos=true")),
                  qUtf8Printable(QStringLiteral("Logos.Theme or Logos.Controls did not load:\n")
                                 + lines.join(QLatin1Char('\n'))));
         QTRY_VERIFY_WITH_TIMEOUT(surface.viewSurfaceForTesting() != nullptr, 10000);
 
+        // Qt's compositor sends what it queued for its clients when the event loop is about to block
+        // (QWaylandCompositor::processWaylandEvents on aboutToBlock). QTest::qWait never blocks, so
+        // the keys would stay queued while the view host sat idle: wait in a real event loop.
+        const auto settle = [](int ms) {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
         QWaylandSeat* seat = surface.seatForTesting();
         QVERIFY(seat && seat->keymap());
         seat->keymap()->setLayout(QStringLiteral("us"));
         seat->keymap()->setVariant(QStringLiteral("intl"));
-        QTest::qWait(200);
+        settle(200);
         QVERIFY(seat->setKeyboardFocus(surface.viewSurfaceForTesting()));
-        QTest::qWait(200);
+        settle(200);
         // xkb keycodes: the evdev code + 8. KEY_A 30, KEY_APOSTROPHE 40, KEY_E 18.
-        const auto key = [seat](uint evdev) {
+        const auto key = [seat, &settle](uint evdev) {
             seat->sendKeyPressEvent(evdev + 8);
-            QTest::qWait(30);
+            settle(30);
             seat->sendKeyReleaseEvent(evdev + 8);
-            QTest::qWait(60);
+            settle(60);
         };
         key(30);
-        QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("TYPING text=\"a\"")), 10000);
+        QTRY_VERIFY2_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("TYPING text=\"a\"")),
+                                  qUtf8Printable(QStringLiteral("\"a\" did not reach the text field:\n")
+                                                 + lines.join(QLatin1Char('\n'))),
+                                  10000);
         key(40);
         key(18);
         const auto last = [] {
@@ -636,7 +670,7 @@ private slots:
         };
         QTRY_VERIFY_WITH_TIMEOUT(!last().contains(QLatin1String("codes=97 ")) && !last().endsWith(QLatin1String("codes=97")),
                                  5000);
-        qWarning().noquote() << "Dead-key typing in the confined host:" << last() << "\n" << lines.join(QLatin1Char('\n'));
+        qWarning().noquote() << "Dead-key typing," << QTest::currentDataTag() << "host:" << last();
         QVERIFY2(last().endsWith(QLatin1String("codes=97,233")),
                  qUtf8Printable(QStringLiteral("dead_acute + e did not compose to é:\n") + lines.join(QLatin1Char('\n'))));
         surface.unload();
