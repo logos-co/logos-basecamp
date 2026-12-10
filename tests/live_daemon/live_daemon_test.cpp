@@ -18,6 +18,8 @@
 #include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QQuickItem>
+#include <QQuickWidget>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
@@ -922,6 +924,52 @@ private slots:
         QVERIFY2(secondTarget.code != 0, "a view instance answered a second target");
         const auto bOwn = callOn(*cb, std::nullopt, "get_view_state");
         QVERIFY2(bOwn.code == 0, bOwn.message.c_str());
+
+        // 5b. A view's call reaches its backend through `Backend` (QML surface design §7, live): A's
+        //     contract made into Logos.View over A's view connection, mounted as the shell mounts a view.
+        //     `ready` comes from get_view_state, and a plain method of A's is answered by A's backend
+        //     (a value, or A's own failure: either way not the runtime's).
+        {
+            QTemporaryDir viewDir;
+            QVERIFY(viewDir.isValid());
+            const QString qml = viewDir.filePath(QStringLiteral("Main.qml"));
+            {
+                QFile f(qml);
+                QVERIFY(f.open(QIODevice::WriteOnly));
+                f.write("import QtQuick\nimport Logos.View 1.0\n"
+                        "Item { id: root; property bool up: Backend.ready; property string got: ''\n"
+                        "  function go() { Backend.refreshInfo().then(v => root.got = 'answered', "
+                        "e => root.got = e.kind + ' ' + e.code) } }\n");
+            }
+            QFile lf(a.lcnbd);
+            QVERIFY(lf.open(QIODevice::ReadOnly));
+            const QByteArray raw = lf.readAll();
+            auto parsed = logos::qt::ContractDescription::parse_lcnbd(std::vector<std::uint8_t>(raw.begin(), raw.end()));
+            QVERIFY(parsed);
+            logos::views::InProcessQmlSurface surface;
+            QSignalSpy failed(&surface, &logos::views::IViewSurfaceHost::surfaceFailed);
+            logos::views::ViewSurfaceSpec spec;
+            spec.appName = a.name;
+            spec.backendModule = a.module;
+            spec.installDir = viewDir.path();
+            spec.qmlViewPath = qml;
+            spec.viewConnection = va;
+            spec.routeSession = std::make_shared<uv::RouteSession>(ca, std::nullopt);
+            spec.contractDesc = *parsed;
+            surface.load(spec);
+            QTRY_VERIFY(surface.isLoaded() || failed.count() > 0);
+            QVERIFY2(failed.isEmpty(), failed.isEmpty() ? "" : qPrintable(failed.first().at(1).toString()));
+            QVERIFY(surface.viewContext());
+            QObject* root = surface.quickWidget()->rootObject();
+            QVERIFY(root);
+            QTRY_VERIFY_WITH_TIMEOUT(root->property("up").toBool(), 20000);
+            QMetaObject::invokeMethod(root, "go");
+            QTRY_VERIFY_WITH_TIMEOUT(!root->property("got").toString().isEmpty(), 20000);
+            const QString got = root->property("got").toString();
+            qInfo().noquote() << "A's refresh_info through Backend:" << got;
+            QVERIFY2(got == QLatin1String("answered") || got.startsWith(QLatin1String("module ")), qUtf8Printable(got));
+            surface.unload();
+        }
 
         // 6. A file goes to A's view by id; only A's view can read it.
         QByteArray content;
