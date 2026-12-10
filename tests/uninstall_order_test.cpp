@@ -110,6 +110,7 @@ private slots:
     void twoInstancesBothStopBeforeAnythingGoesAndThePackageGoesOnce();
     void noInstanceRevokesItsAutomaticGrantsAndRemovesIt();
     void theWorkRunsOffTheGuiThreadAndAnswersOnIt();
+    void aListThatCannotBeReadPicksNoInstances();
 };
 
 // Planted control: the same backend, stopping for three reads and then unloaded, is uninstalled.
@@ -265,6 +266,35 @@ void TestUninstallOrder::theWorkRunsOffTheGuiThreadAndAnswersOnIt() {
         QTest::qWait(50);
         QVERIFY(!answered);
     }
+}
+
+// A2 on 8d64782: the uninstall picked its instances from the old cache when the module list could
+// not be read, so an instance made since was not stopped and the package went under it. Now an
+// unreadable list picks nothing, and the uninstall ends. Planted control: the same list read whole
+// gives the paired backend and every instance of the package (and only at the version asked).
+void TestUninstallOrder::aListThatCannotBeReadPicksNoInstances() {
+    using logos::lcn::InstanceRow;
+    QVERIFY(!logos::lcn::instancesToStop(std::nullopt, QStringLiteral("chat_backend"), QStringLiteral("chat_ui"),
+                                         QString()));
+
+    const std::vector<InstanceRow> rows = {
+        {QStringLiteral("chat_backend"), QStringLiteral("chat_ui_backend"), QStringLiteral("chat_ui"), QStringLiteral("1.0.0")},
+        {QStringLiteral("made_since"), QStringLiteral("chat_ui_backend"), QStringLiteral("chat_ui"), QStringLiteral("1.0.0")},
+        {QStringLiteral("old"), QStringLiteral("chat_ui_backend"), QStringLiteral("chat_ui"), QStringLiteral("0.9.0")},
+        {QStringLiteral("wallet"), QStringLiteral("wallet_module"), QStringLiteral("wallet"), QStringLiteral("1.0.0")},
+    };
+    const auto all = logos::lcn::instancesToStop(rows, QStringLiteral("chat_backend"), QStringLiteral("chat_ui"), QString());
+    QVERIFY(all.has_value());
+    QStringList names;
+    for (const auto& i : *all) names << i.instance + QLatin1Char('/') + i.module;
+    QCOMPARE(names, (QStringList{QStringLiteral("chat_backend/chat_ui_backend"), QStringLiteral("made_since/chat_ui_backend"),
+                                 QStringLiteral("old/chat_ui_backend")}));
+    const auto at = logos::lcn::instancesToStop(rows, QString(), QStringLiteral("chat_ui"), QStringLiteral("1.0.0"));
+    QVERIFY(at.has_value());
+    QCOMPARE(at->size(), std::size_t(2));
+    // Read whole and empty: nothing to stop, which is an answer (the uninstall goes on).
+    const auto none = logos::lcn::instancesToStop(std::vector<InstanceRow>{}, QString(), QStringLiteral("chat_ui"), QString());
+    QVERIFY(none.has_value() && none->empty());
 }
 
 QTEST_MAIN(TestUninstallOrder)

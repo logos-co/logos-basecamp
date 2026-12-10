@@ -42,6 +42,27 @@ bool isStoppedState(const QString& state) {
     return state == QLatin1String("unloaded") || state == QLatin1String("error");
 }
 
+std::optional<std::vector<UninstallInstance>> instancesToStop(const std::optional<std::vector<InstanceRow>>& rows,
+                                                              const QString& pairedBackend, const QString& package,
+                                                              const QString& version) {
+    if (!rows) return std::nullopt;
+    std::vector<UninstallInstance> instances;
+    auto moduleOf = [&rows](const QString& instance) {
+        for (const InstanceRow& r : *rows)
+            if (r.instance == instance) return r.module;
+        return QString();
+    };
+    auto add = [&instances](const QString& instance, const QString& module) {
+        for (const auto& i : instances)
+            if (i.instance == instance) return;
+        instances.push_back({instance, module});
+    };
+    if (!pairedBackend.isEmpty()) add(pairedBackend, moduleOf(pairedBackend));
+    for (const InstanceRow& r : *rows)
+        if (r.packageName == package && (version.isEmpty() || r.packageVersion == version)) add(r.instance, r.module);
+    return instances;
+}
+
 bool runUninstall(const std::vector<UninstallInstance>& instances, const QString& package, const QString& version,
                   const UninstallOps& ops, QString* errorOut) {
     auto wait = [&ops](int ms) {

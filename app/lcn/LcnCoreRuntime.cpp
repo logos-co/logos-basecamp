@@ -1653,32 +1653,33 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
     return uninstallInstances(instances, packageName, packageVersion, errorOut);
 }
 
-std::vector<logos::lcn::UninstallInstance> LcnCoreRuntime::packageInstances(const QString& package,
-                                                                          const QString& version) const {
-    std::vector<logos::lcn::UninstallInstance> instances;
-    const std::vector<ModuleRecordInfo> records = listModuleRecords();
-    auto moduleOf = [&records](const QString& instance) {
-        for (const ModuleRecordInfo& r : records)
-            if (r.instance == instance) return r.module;
-        return QString();
-    };
-    auto add = [&instances](const QString& instance, const QString& module) {
-        for (const auto& i : instances)
-            if (i.instance == instance) return;
-        instances.push_back({instance, module});
-    };
-    if (const auto pair = viewPairFor(package); pair && !pair->backend.isEmpty())
-        add(pair->backend, moduleOf(pair->backend));
-    for (const ModuleRecordInfo& r : records)
-        if (r.packageName == package && (version.isEmpty() || r.packageVersion == version))
-            add(r.instance, r.module);
+std::optional<std::vector<logos::lcn::UninstallInstance>> LcnCoreRuntime::packageInstances(const QString& package,
+                                                                                         const QString& version,
+                                                                                         QString* errorOut) const {
+    // Read whole now (A2 on 8d64782), not the cache: an instance made since the cache was filled
+    // would not be stopped, and the package would go under it.
+    std::optional<std::vector<logos::lcn::InstanceRow>> rows;
+    if (std::optional<std::vector<ModuleRecordInfo>> records = readModuleRows()) {
+        rows.emplace();
+        for (const ModuleRecordInfo& r : *records)
+            rows->push_back({r.instance, r.module, r.packageName, r.packageVersion});
+        if (logos::lcn::workers::onGuiThread()) m_cachedModules = std::move(*records);
+    }
+    const auto pair = viewPairFor(package);
+    auto instances = logos::lcn::instancesToStop(rows, pair ? pair->backend : QString(), package, version);
+    if (!instances && errorOut)
+        *errorOut = QStringLiteral("The node's module list could not be read, so it is not known which instances of "
+                                   "%1 run. Nothing was uninstalled.")
+                        .arg(package);
     return instances;
 }
 
 bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& version, QString* errorOut) {
     // Every instance stopped before anything of the package goes, and the package removed once,
     // after all of them (Fable's F6).
-    return uninstallInstances(packageInstances(package, version), package, version, errorOut);
+    const auto instances = packageInstances(package, version, errorOut);
+    if (!instances) return false;
+    return uninstallInstances(*instances, package, version, errorOut);
 }
 
 void LcnCoreRuntime::uninstallPackageOffThread(const QString& package, const QString& version, QObject* context,
@@ -1687,7 +1688,8 @@ void LcnCoreRuntime::uninstallPackageOffThread(const QString& package, const QSt
     // minutes in all) run away from the GUI thread, where the install's run (Fable's smaller point on
     // 70b4d0a); closing the app's view and reading the instances stay here.
     QString err;
-    const auto job = beginUninstall(packageInstances(package, version), package, version, &err);
+    const auto instances = packageInstances(package, version, &err);
+    const auto job = instances ? beginUninstall(*instances, package, version, &err) : std::nullopt;
     QPointer<QObject> ctx(context);
     if (!job) {
         if (context)

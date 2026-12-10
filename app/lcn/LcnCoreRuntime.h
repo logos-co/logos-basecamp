@@ -291,9 +291,12 @@ public:
 private:
     bool uninstallInstances(const std::vector<logos::lcn::UninstallInstance>& instances, const QString& packageName,
                             const QString& packageVersion, QString* errorOut);
-    // The instances a package's uninstall stops: the Runtime's records that name it, and a UI app's
-    // paired backend. GUI thread (the module cache).
-    std::vector<logos::lcn::UninstallInstance> packageInstances(const QString& package, const QString& version) const;
+    // The instances a package's uninstall stops: the Runtime's records that name it, read whole now,
+    // and a UI app's paired backend. Nullopt, with `errorOut`, when the list cannot be read (A2 on
+    // 8d64782): the uninstall ends. GUI thread (it refreshes the module cache).
+    std::optional<std::vector<logos::lcn::UninstallInstance>> packageInstances(const QString& package,
+                                                                               const QString& version,
+                                                                               QString* errorOut) const;
     // The uninstall's GUI-thread part: the built-in refusal and the app's view closed. Nullopt, with
     // `errorOut`, when it is refused.
     std::optional<UninstallJob> beginUninstall(const std::vector<logos::lcn::UninstallInstance>& instances,

@@ -31,6 +31,22 @@ struct UninstallInstance {
     QString module;   // empty when the Runtime's record did not say
 };
 
+// One row of the Runtime's module list, as the uninstall reads it.
+struct InstanceRow {
+    QString instance;
+    QString module;
+    QString packageName;
+    QString packageVersion;
+};
+
+// The instances a package's uninstall stops (A2 on 8d64782): a UI app's paired backend
+// (`pairedBackend`, empty when there is none) and every row that names the package, at `version` when
+// one is given. `rows` is the list read whole just now; nullopt when it could not be read, and then
+// so is the answer: the uninstall ends, and never picks its instances from an older list.
+std::optional<std::vector<UninstallInstance>> instancesToStop(const std::optional<std::vector<InstanceRow>>& rows,
+                                                              const QString& pairedBackend, const QString& package,
+                                                              const QString& version);
+
 struct UninstallOps {
     // Asks the Runtime to stop the instance. Its answer is not the end: the state read after it is.
     std::function<void(const UninstallInstance&)> stop;
