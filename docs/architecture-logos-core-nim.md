@@ -99,7 +99,7 @@ flowchart TB
 | Process / Binary | Spawned & Supervised By | OS Isolation / Placement | Primary IPC Channels | Lifecycle Notes |
 |---|---|---|---|---|
 | **`LogosBasecamp`** | User / desktop launcher | Normal desktop user process | Connects to `logosctl.sock`, `lcn_call.sock`, `basecamp-shell.sock` and, per open app, the shell role of `run/views/v<pair>.sock`; embeds `QWaylandQuickCompositor` on Linux | Owns UI chrome, host-consent dialogs (`SensitivePrompt`, `QFileDialog`), and `LcnCoreRuntime` |
-| **`basecamp-qml-host`** *(Linux)* | `WaylandProcessQmlSurface` inside `LogosBasecamp` (1 child per opened UI app) | Separate Qt6 process, confined by core's view-host entry (`lcn_view_host_confine`, G1060) before Qt starts: Landlock (ABI 3 or higher), seccomp, `NO_NEW_PRIVS`; read only to its app root and the system's fonts, no network, no programs, no writable folder. It reports `CONFINED <abi>` first or the shell ends it. Until the gate (§7.2) opens it to every app, it opens Basecamp's own apps and the apps in `ui_views.in_process` | Three inherited sockets and nothing else: `WAYLAND_SOCKET=<fd>` (socketpair), `--control-fd` (2 s `PING`/`PONG` watchdog, file picks) and `--view-fd` (its app's view instance, view role). Stdin is `/dev/null`; stdout and stderr are one socket the shell logs. No `XDG_RUNTIME_DIR`, no `HOME` | Killed and respawned cleanly by parent shell on crash or QML infinite loop (`while(true){}`); a new start gets a new view connection |
+| **`basecamp-qml-host`** *(Linux)* | `WaylandProcessQmlSurface` inside `LogosBasecamp` (1 child per opened UI app) | Separate Qt6 process, confined by core's view-host entry (`lcn_view_host_confine`, G1060) before Qt starts: Landlock (ABI 3 or higher), seccomp, `NO_NEW_PRIVS`; read only to its app root and the system's fonts, no network, no programs, no writable folder. It reports `CONFINED <abi>` first or the shell ends it. The gate (§7.2) passed, so it opens every app's view | Three inherited sockets and nothing else: `WAYLAND_SOCKET=<fd>` (socketpair), `--control-fd` (2 s `PING`/`PONG` watchdog, file picks) and `--view-fd` (its app's view instance, view role). Stdin is `/dev/null`; stdout and stderr are one socket the shell logs. No `XDG_RUNTIME_DIR`, no `HOME` | Killed and respawned cleanly by parent shell on crash or QML infinite loop (`while(true){}`); a new start gets a new view connection |
 | **`logosd`** | **Managed mode:** spawned & owned by `LcnCoreRuntime` inside `LogosBasecamp`<br/>**External Local mode:** spawned externally (e.g., `lcn-node` or user)<br/>**Remote mode:** runs on remote host | Daemon process (`0700` session dir, `0600` config & sockets) | Serves `ctl.sock` (`logosctl` / `DaemonCtlClient`), hosts Runtime Control, Capability Authority, and orchestrator | In Managed mode, torn down cleanly on Basecamp exit. In External/Remote mode, Basecamp never stops the daemon |
 | **`logos_keyholder`** | `logosd` | Dedicated child helper process | Internal authenticated IPC with `logosd` | Isolates runtime signing/identity keys from module code |
 | **`logos_remote`** | `logosd` | Dedicated child helper process | mTLS listener/connector + internal IPC with `logosd` | Handles remote Runtime enrollment and transported routes (`--node-mode remote`) |
@@ -410,11 +410,12 @@ The view never sees a path or a descriptor, and its ids end with either of the i
 
 ## 7. QML Views: the Sandbox (a Second Line) and the Linux View Host
 
-**No app view is confined today.** The boundary that keeps a hostile view from the person's files is meant to be the
-view host process, confined by the operating system; it is not built yet. Until it is, a view runs with Basecamp's
-authority, in Basecamp's process or in an unconfined view host, so only apps the operator marks open one (§4). **For a
-marked app, its screens are not confined: they can do what you can, such as read and write your files, start programs
-and reach the network.**
+**Where a view is confined.** On Linux where core's probe reaches the sandbox's floor (Landlock ABI 3 or higher, with
+seccomp), every app's view runs in a view host of its own, confined by core before Qt starts (§7.2): it reads only its
+app root and the system's fonts, and it has no network, no programs and no writable folder. Elsewhere (macOS, Windows,
+Linux below 6.2 or with Landlock off) there is no view host: a view runs in Basecamp's process with Basecamp's
+authority, so only apps the operator marks open one (§4). **For a marked app, its screens are not confined: they can do
+what you can, such as read and write your files, start programs and reach the network.**
 
 `QmlSandbox` is a second line inside the QML engine. It refuses network access, reads outside the app's folder,
 native plugins and the Qt modules that hand a view file paths. It cannot refuse every write: Qt has file writes that
@@ -435,7 +436,7 @@ Every UI app view loads through `QmlSandbox` (`logos-view-module-runtime` / `app
 On Linux (`Mode V1`), the view host confines itself through core's entry (`lcn/view_host_sandbox.h`, Nix output `view-host-sandbox`; DECISIONS G1060-G1069) before `QGuiApplication` exists, and exits when it cannot. Two questions decide where a view opens (`decideViewOpening`, G1064):
 
 - **Can the host run?** `lcn_view_host_probe()` reaches the sandbox's floor (Landlock ABI 3, seccomp). Where it does not (macOS, Windows, Linux below 6.2, Landlock off), there is no host: an app in `ui_views.in_process` and Basecamp's own two apps open in the shell's process, and other apps are refused, as on macOS.
-- **May an app nobody stated open in it?** `WaylandProcessQmlSurface::confinementAvailable()`, true only once the gate passed: `tests/sandbox/evil_app/FileReach.qml` in the confined host, every write and the reads refused, with an unconfined control that writes them all (`wayland_isolation_test` subtests D-F, run on Linux for every Qt or core pin change). Until then the host opens Basecamp's own apps and the stated ones, confined.
+- **May an app nobody stated open in it?** Yes: `WaylandProcessQmlSurface::confinementAvailable()` is true, since the gate passed: `tests/sandbox/evil_app/FileReach.qml` in the confined host, every write and the reads refused, with an unconfined control that writes them all (`wayland_isolation_test` subtests D-F, run on Linux for every Qt or core pin change). So where the host can run, every app opens in it, confined, and the mark decides nothing there.
 
 ```mermaid
 flowchart LR

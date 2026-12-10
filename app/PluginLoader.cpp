@@ -328,10 +328,10 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
 
     // Q-C (a) [G967 on], G984, G1064: where this app's view may run (decideViewOpening). A view host
     // confines itself through core's entry and exits when it cannot, so where core's probe is below
-    // the floor there is no host. Until the gate passed (confinementAvailable), a view host runs only
-    // an app the operator stated in protected input: `ui_views.in_process` (never a field of the
-    // package), or a built-in app's configured pair (`ui_views.builtin_apps`). Where no host can run,
-    // a listed app opens in the shell's process. There is no fallback.
+    // the floor there is no host. The gate passed (confinementAvailable), so a view host runs every
+    // app. Where no host can run, only an app the operator stated in protected input opens, in the
+    // shell's process: `ui_views.in_process` (never a field of the package), or a built-in app's
+    // configured pair (`ui_views.builtin_apps`). There is no fallback.
     auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
     logos::lcn::ViewHostFacts hostFacts;
 #if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
