@@ -1,5 +1,6 @@
 #include "LcnCoreRuntime.h"
 
+#include "ModuleList.h"
 #include "ShortSocketDir.h"
 #include "../utils/LogosBasecampPaths.h"
 #include "../interfaces/DefaultApps.h"
@@ -177,6 +178,25 @@ QVariantMap decodeCborMapToVariant(std::span<const std::uint8_t> bytes) {
     auto v = logos::qt::CborVariantCodec::decodeToVariant(bytes);
     if (!v) return {};
     return v->toMap();
+}
+
+// One `list_modules` page over logosctl.sock, for allModuleRecords (ModuleList.h).
+logos::lcn::ModulePageFetch modulePagesOf(const DaemonCtlClient* ctl, int timeoutMs) {
+    return [ctl, timeoutMs](const Value& request, QString* err) -> std::optional<Value> {
+        if (!ctl || ctl->socketPath().empty()) {
+            if (err) *err = QStringLiteral("logosctl.sock is not available");
+            return std::nullopt;
+        }
+        const CtlReply rep = ctl->rcCallValue("list_modules", request, std::nullopt, timeoutMs);
+        if (!rep.ok) {
+            if (err)
+                *err = QString::fromStdString(!rep.error_message.empty() ? rep.error_message : rep.error_reason);
+            return std::nullopt;
+        }
+        auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        if (!dec) return std::nullopt;
+        return std::optional<Value>(*dec);
+    };
 }
 
 }  // namespace
@@ -1015,15 +1035,13 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
 
 void LcnCoreRuntime::refreshCacheInternal() const {
     if (!m_ctl || m_ctl->socketPath().empty()) return;
-    const CtlReply rep = m_ctl->rcCallValue("list_modules", Value::map({}), std::nullopt, 5000);
-    if (!rep.ok) return;
-    auto dec = logos::sdk::cbor::decode(rep.result_cbor);
-    if (!dec || !dec->is(Kind::Map)) return;
-    const Value* mods = dec->find("modules");
-    if (!mods || !mods->is(Kind::Array)) return;
+    // Every page (Fable's F4): uninstall picks the instances to stop from this cache. A list that
+    // cannot be read whole leaves the cache as it was.
+    const auto records = logos::lcn::allModuleRecords(modulePagesOf(m_ctl.get(), 5000), QString(), nullptr);
+    if (!records) return;
 
     std::vector<ModuleRecordInfo> rows;
-    for (const Value& item : mods->items()) {
+    for (const Value& item : *records) {
         if (!item.is(Kind::Map)) continue;
         ModuleRecordInfo r;
         if (const Value* v = item.find("instance"); v && v->is(Kind::Text))
@@ -1905,18 +1923,19 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return true;
     };
-    // Its own list_modules call, not listModuleRecords(): the store step runs off the GUI thread,
-    // and the cache is the GUI thread's.
+    // Its own list_modules calls, not listModuleRecords(): the store step runs off the GUI thread,
+    // and the cache is the GUI thread's. Narrowed to the module, every page (Fable's F4); a list that
+    // cannot be read whole is "cannot tell", which refuses. The pin still follows in its own call:
+    // the guard that closes that gap is logosd's (basecamp-fixes' set-package-pin proposal).
     ops.hasInstance = [ctl](const QString& module, QString* err) -> std::optional<bool> {
-        const CtlReply rep = ctl ? ctl->rcCallValue("list_modules", Value::map({}), std::nullopt, 10000) : CtlReply{};
-        const auto dec = logos::sdk::cbor::decode(rep.result_cbor);
-        const Value* mods = rep.ok && dec && dec->is(Kind::Map) ? dec->find("modules") : nullptr;
-        if (!mods || !mods->is(Kind::Array)) {
-            setErr(err, QStringLiteral("the Runtime's module records could not be read"));
+        QString why;
+        const auto records = logos::lcn::allModuleRecords(modulePagesOf(ctl, 10000), module, &why);
+        if (!records) {
+            setErr(err, QStringLiteral("the Runtime's module records could not be read: %1").arg(why));
             return std::nullopt;
         }
         const std::string want = module.toStdString();
-        for (const Value& item : mods->items()) {
+        for (const Value& item : *records) {
             const Value* m = item.is(Kind::Map) ? item.find("module") : nullptr;
             if (m && m->is(Kind::Text) && m->text_view() == want) return true;
         }

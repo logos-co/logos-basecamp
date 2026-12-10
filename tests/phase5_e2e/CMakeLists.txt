@@ -28,6 +28,7 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/lcn/BuiltInPairs.cpp
     ${BASECAMP_APP}/lcn/StoreOrder.cpp
     ${BASECAMP_APP}/lcn/StoreOrderRunner.cpp
+    ${BASECAMP_APP}/lcn/ModuleList.cpp
     ${BASECAMP_APP}/lcn/GrantBuilder.cpp
     ${BASECAMP_APP}/lcn/SensitivePrompt.cpp
     ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp

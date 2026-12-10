@@ -93,6 +93,8 @@ set(LCN_RUNTIME_SOURCES
     lcn/BuiltInPairs.cpp
     lcn/StoreOrder.h
     lcn/StoreOrder.cpp
+    lcn/ModuleList.h
+    lcn/ModuleList.cpp
     lcn/StoreOrderRunner.h
     lcn/StoreOrderRunner.cpp
     lcn/GrantBuilder.h
