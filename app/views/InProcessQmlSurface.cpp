@@ -132,6 +132,18 @@ QQuickWidget* InProcessQmlSurface::createSandboxedQuickWidget() const {
 void InProcessQmlSurface::mountQmlView() {
     QQuickWidget* qmlWidget = createSandboxedQuickWidget();
 
+    // A view shares Basecamp's process: a refused Qt module the process has loaded would import
+    // past the sandbox (QmlSandbox.h). Then no view loads.
+    if (const QStringList inProcess = ::QmlSandbox::refusedModulesInProcess(qmlWidget->engine());
+        !inProcess.isEmpty()) {
+        const QString errStr = QStringLiteral("Basecamp has loaded %1, which no view may use, so no view is loaded")
+                                   .arg(inProcess.join(QStringLiteral(", ")));
+        delete qmlWidget;
+        teardownInternal();
+        emit surfaceFailed(m_spec.appName, errStr);
+        return;
+    }
+
     if (m_spec.beforeSetSource)
         m_spec.beforeSetSource(m_bridge.data(), qmlWidget);
 
@@ -166,6 +178,19 @@ void InProcessQmlSurface::mountQmlView() {
 }
 
 void InProcessQmlSurface::mountHotReloadView() {
+    // As mountQmlView(): the check is the process's, so one engine answers for every reload.
+    {
+        QQuickWidget* probe = createSandboxedQuickWidget();
+        const QStringList inProcess = ::QmlSandbox::refusedModulesInProcess(probe->engine());
+        delete probe;
+        if (!inProcess.isEmpty()) {
+            teardownInternal();
+            emit surfaceFailed(m_spec.appName,
+                               QStringLiteral("Basecamp has loaded %1, which no view may use, so no view is loaded")
+                                   .arg(inProcess.join(QStringLiteral(", "))));
+            return;
+        }
+    }
     auto* view = new QmlHotReloadView(
         m_spec.appName,
         m_spec.hotReloadDir,

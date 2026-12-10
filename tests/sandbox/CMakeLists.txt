@@ -44,7 +44,8 @@ add_executable(tst_qml_sandbox
 target_include_directories(tst_qml_sandbox PRIVATE ${BASECAMP_SRC})
 target_compile_definitions(tst_qml_sandbox PRIVATE
     EVIL_PLUGIN_PATH="${EVIL_PLUGIN_PATH}"
-    EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app")
+    EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app"
+    BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
 target_link_libraries(tst_qml_sandbox PRIVATE
     Qt6::Core Qt6::Qml Qt6::Quick Qt6::Network Qt6::Test)
 add_dependencies(tst_qml_sandbox evil_plugin)
@@ -83,7 +84,12 @@ foreach(slot
     sandboxCancelFinishesTheResponseOnce
     sandboxDecodedBudgetIsNeverOverCommitted
     evilApp_allProbesBlocked
-    evilApp_qmldirPluginImportRejected)
+    evilApp_qmldirPluginImportRejected
+    sandboxRefusesQtModulesThatHandPaths
+    refusedQtModulesLoadUnsandboxed
+    aPlantedViewCannotListOrWriteOutsideItsFolder
+    aRefusedModuleTheProcessLoadedIsCaughtAtLoad
+    theShellsOwnQmlImportsNoRefusedModule)
   add_test(NAME qml_sandbox.${slot} COMMAND tst_qml_sandbox ${slot})
   # Headless: the test only compiles/instantiates QML types, no real window.
   set_tests_properties(qml_sandbox.${slot} PROPERTIES

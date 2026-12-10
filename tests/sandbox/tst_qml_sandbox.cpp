@@ -66,6 +66,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTextStream>
+#include <QDirIterator>
 #include <QUrl>
 
 #include "restricted/AllowedQtModules.h"
@@ -360,6 +361,87 @@ private:
         QScopedPointer<QObject> obj(component.create());
         loaded = !component.isError() && !obj.isNull();
         errors = component.errorString();
+    }
+
+    // Each of Qt's refused modules (AllowedQtModules.h) that this Qt build has, with a view that
+    // imports it. One that is not built is skipped: its import fails for another reason.
+    static void refusedModuleRows()
+    {
+        QTest::addColumn<QString>("uri");
+        QTest::addColumn<QString>("dir");
+        for (const RefusedQtModule& m : kRefusedQtModules())
+            QTest::newRow(qPrintable(m.uri)) << m.uri << m.dir;
+    }
+
+    static bool qtHasModule(QQmlEngine& engine, const QString& dir)
+    {
+        for (const QString& p : engine.importPathList())
+            if (!p.startsWith(QStringLiteral("qrc:")) && QFileInfo::exists(p + QLatin1Char('/') + dir + QStringLiteral("/qmldir")))
+                return true;
+        return false;
+    }
+
+    // Loads a view importing `uri` from a fresh app dir, sandboxed or not.
+    static bool loadsViewImporting(const QString& uri, bool sandboxed, QString* errors)
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        const QString view = tmp.path() + QStringLiteral("/view.qml");
+        writeFile(view, QStringLiteral("import QtQml\nimport %1\nQtObject {}\n").arg(uri));
+        QQmlEngine engine;
+        if (sandboxed) QmlSandbox::configure(&engine, tmp.path(), view, /*appLibDir=*/QString());
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        if (errors) *errors = component.errorString();
+        return !obj.isNull();
+    }
+
+    // The planted view of Fable's review (P1): it lists a folder outside its own and writes a
+    // settings file outside it. Writes the view under <root>/app.
+    static QString stagePathEscapeView(const QString& root, QString* outside, QString* ini)
+    {
+        const QString appDir = root + QStringLiteral("/app");
+        *outside = root + QStringLiteral("/outside");
+        *ini = root + QStringLiteral("/written-by-view.ini");
+        QDir().mkpath(appDir);
+        QDir().mkpath(*outside);
+        writeFile(*outside + QStringLiteral("/secret-marker.txt"), QStringLiteral("x"));
+        const QString view = appDir + QStringLiteral("/view.qml");
+        writeFile(view, QStringLiteral(
+            "import QtQml\n"
+            "import QtCore\n"
+            "import Qt.labs.folderlistmodel\n"
+            "QtObject {\n"
+            "    property var model: FolderListModel { folder: \"%1\"; showDirs: false }\n"
+            "    property string names: { let s = \"\"; for (let i = 0; i < model.count; ++i) s += model.get(i, \"fileName\") + \";\"; return s }\n"
+            "    property string home: StandardPaths.writableLocation(StandardPaths.HomeLocation)\n"
+            "    property var settings: Settings { location: \"%2\"; property string planted: \"by a view\" }\n"
+            "    Component.onCompleted: settings.sync()\n"
+            "}\n").arg(QUrl::fromLocalFile(*outside).toString(), QUrl::fromLocalFile(*ini).toString()));
+        return view;
+    }
+
+    // Every `import <refused>` line in the QML files under `dir`, as "file: uri".
+    static QStringList refusedImportsUnder(const QString& dir)
+    {
+        QStringList found;
+        QDirIterator it(dir, {QStringLiteral("*.qml"), QStringLiteral("*.js"), QStringLiteral("*.mjs")},
+                        QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                found << path + QStringLiteral(": unreadable");
+                continue;
+            }
+            const QString text = QString::fromUtf8(f.readAll());
+            for (const RefusedQtModule& m : kRefusedQtModules()) {
+                const QRegularExpression re(QStringLiteral("(^|[\\n;])\\s*import\\s+%1(\\s|;|$)")
+                                                .arg(QRegularExpression::escape(m.uri)),
+                                            QRegularExpression::MultilineOption);
+                if (re.match(text).hasMatch()) found << path + QStringLiteral(": ") + m.uri;
+            }
+        }
+        return found;
     }
 
 private slots:
@@ -695,7 +777,8 @@ private slots:
         QFETCH(bool, allowed);
         if (!allowed)
             QTest::ignoreMessage(QtWarningMsg,
-                                 QRegularExpression(QStringLiteral("of Qt's QML modules, apps may use only")));
+                                 QRegularExpression(QStringLiteral("of Qt's QML modules, apps may use only|"
+                                                                   "no view may use")));
         bool loaded = false;
         QString errors;
         loadQtModuleView(dir, /*sandboxed=*/true, loaded, errors);
@@ -750,8 +833,7 @@ private slots:
         // The log names what was blocked and what an app may use instead.
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
             QStringLiteral("Blocked qmldir file import \".*/QtWebView/qmldir\": of Qt's QML modules, "
-                           "apps may use only QtQuick, QtQml, QtCore, QML, Qt\\.labs\\.folderlistmodel, "
-                           "Qt\\.labs\\.qmlmodels\\.")));
+                           "apps may use only QtQuick, QtQml, QML, Qt\\.labs\\.qmlmodels\\.")));
         QQmlComponent component(&engine, QUrl::fromLocalFile(view));
         QScopedPointer<QObject> obj(component.create());
         QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
@@ -775,22 +857,19 @@ private slots:
             "import QtQuick\n"
             "import QtQuick.Controls\n"
             "import QtQuick.Layouts\n"
-            "import QtQuick.Dialogs\n"
             "import QtQuick.Effects\n"
             "import QtQuick.Shapes\n"
             "import QtQuick.Templates as T\n"
             "import QtQuick.Window\n"
             "import QtQml\n"
             "import QtQml.Models\n"
-            "import QtCore\n"
-            "import Qt.labs.folderlistmodel\n"
             "import Qt.labs.qmlmodels\n"
             "Item {\n"
             "    property list<Component> parts: [\n"
             "        Component { Button {} }, Component { ColumnLayout {} },\n"
-            "        Component { FileDialog {} }, Component { MultiEffect {} },\n"
+            "        Component { MultiEffect {} },\n"
             "        Component { Shape {} }, Component { T.Control {} },\n"
-            "        Component { TableViewDelegate {} }, Component { FolderListModel {} },\n"
+            "        Component { TableViewDelegate {} },\n"
             "        Component { TableModel {} }, Component { ObjectModel {} }\n"
             "    ]\n"
             "}\n"));
@@ -802,6 +881,128 @@ private slots:
         QScopedPointer<QObject> obj(component.create());
         QVERIFY2(!component.isError(), qPrintable(component.errorString()));
         QVERIFY(!obj.isNull());
+    }
+
+
+    // ---- Qt's modules that hand a view paths (Fable's QML design review, P1) ----
+
+    // Refused, each with the reason in the log, even inside QtQuick's allowed tree.
+    void sandboxRefusesQtModulesThatHandPaths_data() { refusedModuleRows(); }
+    void sandboxRefusesQtModulesThatHandPaths()
+    {
+        QFETCH(QString, uri);
+        QFETCH(QString, dir);
+        {
+            QQmlEngine probe;
+            if (!qtHasModule(probe, dir)) QSKIP("this Qt build does not have the module");
+        }
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+            QStringLiteral("no view may use %1: it hands a view file paths").arg(QRegularExpression::escape(uri))));
+        QString errors;
+        QVERIFY2(!loadsViewImporting(uri, /*sandboxed=*/true, &errors),
+                 qPrintable(QStringLiteral("SANDBOX BREACH: a view imported %1").arg(uri)));
+    }
+
+    // Planted control: unsandboxed, each of them loads, so the refusal above is the sandbox's.
+    void refusedQtModulesLoadUnsandboxed_data() { refusedModuleRows(); }
+    void refusedQtModulesLoadUnsandboxed()
+    {
+        QFETCH(QString, uri);
+        QFETCH(QString, dir);
+        {
+            QQmlEngine probe;
+            if (!qtHasModule(probe, dir)) QSKIP("this Qt build does not have the module");
+        }
+        QString errors;
+        QVERIFY2(loadsViewImporting(uri, /*sandboxed=*/false, &errors), qPrintable(errors));
+    }
+
+    // At 70b4d0a this view, sandboxed, listed the outside folder's file, read the home path and
+    // wrote its settings file outside its folder. Sandboxed now it does not load. Planted control:
+    // the same view, unsandboxed afterwards, does all of it.
+    void aPlantedViewCannotListOrWriteOutsideItsFolder()
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(tmp.isValid());
+        QString outside, ini;
+        const QString view = stagePathEscapeView(tmp.path(), &outside, &ini);
+        const QString appDir = QFileInfo(view).absolutePath();
+        {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("no view may use QtCore")));
+            QTest::ignoreMessage(QtWarningMsg,
+                                 QRegularExpression(QStringLiteral("no view may use Qt\\.labs\\.folderlistmodel")));
+            QQmlEngine engine;
+            QmlSandbox::configure(&engine, appDir, view, /*appLibDir=*/QString());
+            QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+            QScopedPointer<QObject> obj(component.create());
+            QVERIFY2(obj.isNull(), "SANDBOX BREACH: the planted view loaded");
+            QTest::qWait(100);
+        }
+        QVERIFY2(!QFile::exists(ini), "SANDBOX BREACH: a view wrote a settings file outside its folder");
+
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
+        QTRY_VERIFY_WITH_TIMEOUT(obj->property("names").toString().contains(QStringLiteral("secret-marker.txt")), 5000);
+        QVERIFY(!obj->property("home").toString().isEmpty());
+        obj.reset();
+        QVERIFY2(QFile::exists(ini), "the control did not write its settings file, so the refusal proves nothing");
+    }
+
+    // A module the process has already loaded is imported without its qmldir, so the refusal above
+    // no longer holds for it (AllowedQtModules.h). The check before a view loads names it. Planted
+    // control: in a fresh process it names nothing.
+    void aRefusedModuleTheProcessLoadedIsCaughtAtLoad()
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(tmp.isValid());
+        const QString view = tmp.path() + QStringLiteral("/view.qml");
+        writeFile(view, QStringLiteral("import QtQml\nQtObject {}\n"));
+        {
+            QTest::failOnWarning(QRegularExpression(QStringLiteral("Blocked")));
+            QQmlEngine engine;
+            QmlSandbox::configure(&engine, tmp.path(), view, /*appLibDir=*/QString());
+            QCOMPARE(QmlSandbox::refusedModulesInProcess(&engine), QStringList());
+        }
+        {
+            // As the shell's own QML would, if it imported them.
+            QQmlEngine shell;
+            QQmlComponent c(&shell);
+            c.setData("import QtQml\nimport QtCore\nimport Qt.labs.folderlistmodel\n"
+                      "QtObject { property var s: Settings {}; property var m: FolderListModel {} }\n",
+                      QUrl::fromLocalFile(tmp.path() + QStringLiteral("/shell.qml")));
+            QScopedPointer<QObject> o(c.create());
+            QVERIFY2(!o.isNull(), qPrintable(c.errorString()));
+        }
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, tmp.path(), view, /*appLibDir=*/QString());
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral(
+            "Basecamp's process has loaded QtCore, Qt\\.labs\\.folderlistmodel, which no view may use")));
+        const QStringList found = QmlSandbox::refusedModulesInProcess(&engine);
+        QCOMPARE(found, (QStringList{QStringLiteral("QtCore"), QStringLiteral("Qt.labs.folderlistmodel")}));
+    }
+
+    // So the check never fires in Basecamp, the shell's own QML imports none of them. Planted
+    // control: the same scan finds a planted import.
+    void theShellsOwnQmlImportsNoRefusedModule()
+    {
+        for (const char* dir : {"src", "qt-ios", "app"}) {
+            const QString path = QStringLiteral(BASECAMP_REPO_DIR "/") + QLatin1String(dir);
+            QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+            const QStringList found = refusedImportsUnder(path);
+            QVERIFY2(found.isEmpty(), qPrintable(found.join(QStringLiteral("\n"))));
+        }
+        QVERIFY(QFileInfo::exists(QStringLiteral(BASECAMP_REPO_DIR "/src/Basecamp/Settings/AppearanceView.qml")));
+
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(QDir().mkpath(tmp.path() + QStringLiteral("/a")));
+        writeFile(tmp.path() + QStringLiteral("/a/Planted.qml"),
+                  QStringLiteral("import QtQuick\nimport QtQuick.Dialogs as D\nItem {}\n"));
+        writeFile(tmp.path() + QStringLiteral("/Fine.qml"),
+                  QStringLiteral("import QtQuick\n// import QtCore is not on this line's start\nItem { property string s: \"import QtCore\" }\n"));
+        QCOMPARE(refusedImportsUnder(tmp.path()),
+                 QStringList{tmp.path() + QStringLiteral("/a/Planted.qml: QtQuick.Dialogs")});
     }
 
     // ----------------------------------------------------------------------

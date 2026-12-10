@@ -34,4 +34,11 @@ QStringList configure(QQmlEngine* engine,
                       const QString& appLibDir,
                       const QString& pluginLabel = QString());
 
+// Which of Qt's refused modules (AllowedQtModules.h kRefusedQtModules: QtCore,
+// QtQuick.Dialogs and the rest that hand a view paths) a view in `engine`, set
+// up by configure(), could import anyway: Qt imports a module whose types the
+// process already has without reading its qmldir, so the interceptor never sees
+// it. Empty when none. The surfaces load no view while this is not empty.
+QStringList refusedModulesInProcess(QQmlEngine* engine);
+
 } // namespace QmlSandbox

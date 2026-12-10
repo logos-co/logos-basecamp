@@ -1,9 +1,12 @@
 #pragma once
 
+#include <QHash>
 #include <QQmlAbstractUrlInterceptor>
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+
+#include <atomic>
 
 // Gates every URL the QML engine resolves for a sandboxed ui_qml module.
 //
@@ -43,8 +46,12 @@ public:
     explicit RestrictedUrlInterceptor(const QStringList& allowedRoots,
                                       const QStringList& untrustedRoots = {},
                                       const QString& pluginLabel = QString(),
-                                      const QStringList& qtRoots = {});
+                                      const QStringList& qtRoots = {},
+                                      const QHash<QString, QString>& refusedDirs = {});
     QUrl intercept(const QUrl& url, DataType type) override;
+
+    // While quiet, blocks are not logged (QmlSandbox::refusedModulesInProcess's own imports).
+    void setQuiet(bool quiet) { m_quiet = quiet; }
 
 private:
     bool isUnder(const QString& canonicalPath, const QStringList& roots) const;
@@ -56,5 +63,9 @@ private:
     QStringList m_allowedRoots;
     QStringList m_untrustedRoots;
     QStringList m_qtRoots;
+    // Canonical dirs of Qt's refused modules (AllowedQtModules.h), with their names: refused even
+    // under an allowed root.
+    QHash<QString, QString> m_refusedDirs;
     QString m_pluginLabel;
+    std::atomic<bool> m_quiet{false};
 };

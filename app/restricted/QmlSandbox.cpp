@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QElapsedTimer>
+#include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickImageProvider>
@@ -82,6 +84,7 @@ QStringList configure(QQmlEngine* engine,
         appLibDir.isEmpty() ? QString() : QDir(appLibDir).canonicalPath(),
         QDir(QCoreApplication::applicationDirPath()).canonicalPath()};
     QStringList qtRoots;
+    QHash<QString, QString> refusedDirs;
     for (const QString& p : qtDefaultPaths) {
         if (p.startsWith(QStringLiteral("qrc:"))) continue;
         const QString root = QDir(p).canonicalPath();
@@ -92,9 +95,14 @@ QStringList configure(QQmlEngine* engine,
             if (!dir.isEmpty() && !allowedRoots.contains(dir))
                 allowedRoots << dir;
         }
+        // Refused even inside an allowed module's tree (QtQuick.Dialogs, QtQuick.LocalStorage).
+        for (const RefusedQtModule& refused : kRefusedQtModules()) {
+            const QString dir = QDir(root + QLatin1Char('/') + refused.dir).canonicalPath();
+            if (!dir.isEmpty()) refusedDirs.insert(dir, refused.uri);
+        }
     }
     engine->addUrlInterceptor(
-        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots));
+        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs));
 
     // One-line summary so a post-mortem log always shows what the sandbox
     // was configured with for this plugin (install/entry dirs, whether the
@@ -111,6 +119,41 @@ QStringList configure(QQmlEngine* engine,
                     appLibDir.isEmpty() ? QStringLiteral("(none)") : appLibDir,
                     QString::number(untrustedRoots.size()));
     return untrustedRoots;
+}
+
+QStringList refusedModulesInProcess(QQmlEngine* engine)
+{
+    QStringList reachable;
+    if (!engine) return reachable;
+    RestrictedUrlInterceptor* interceptor = nullptr;
+    for (QQmlAbstractUrlInterceptor* i : engine->urlInterceptors())
+        if ((interceptor = dynamic_cast<RestrictedUrlInterceptor*>(i))) break;
+    if (!interceptor) {
+        // Not a sandboxed engine: nothing here refuses anything, so every module counts.
+        for (const RefusedQtModule& refused : kRefusedQtModules()) reachable << refused.uri;
+        return reachable;
+    }
+    // Each import is refused at its qmldir, so it resolves only when the process already has the
+    // module's types: the bypass AllowedQtModules.h describes.
+    static int serial = 0;
+    interceptor->setQuiet(true);
+    for (const RefusedQtModule& refused : kRefusedQtModules()) {
+        QQmlComponent probe(engine);
+        probe.setData(QStringLiteral("import QtQml\nimport %1\nQtObject {}\n").arg(refused.uri).toUtf8(),
+                      QUrl(QStringLiteral("qrc:/logos-basecamp-sandbox-check/%1.qml").arg(++serial)));
+        QElapsedTimer waited;
+        waited.start();
+        while (probe.isLoading() && waited.elapsed() < 2000) QCoreApplication::processEvents();
+        // Fail closed: one that is still loading counts as reachable.
+        if (!probe.isError()) reachable << refused.uri;
+    }
+    interceptor->setQuiet(false);
+    if (!reachable.isEmpty())
+        qCWarning(lcBasecampSandbox).noquote()
+            << QStringLiteral("Basecamp's process has loaded %1, which no view may use: a view would "
+                              "import it past the sandbox, so none is loaded.")
+                   .arg(reachable.join(QStringLiteral(", ")));
+    return reachable;
 }
 
 } // namespace QmlSandbox

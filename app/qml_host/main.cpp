@@ -496,6 +496,15 @@ int main(int argc, char* argv[]) {
         if (QQmlEngine* engine = view.engine()) {
             ::QmlSandbox::configure(engine, installDir, qmlPath, appLibDir, appName);
             engine->setBaseUrl(QUrl::fromLocalFile(installDir + QLatin1Char('/')));
+            // The view host's process is the view's alone, but it holds to the same rule
+            // (QmlSandbox.h): a refused Qt module already loaded would import past the sandbox.
+            if (const QStringList inProcess = ::QmlSandbox::refusedModulesInProcess(engine);
+                !inProcess.isEmpty()) {
+                sendControlLine(controlFd, QStringLiteral("ERROR:the view host has loaded %1, which no view may use")
+                                               .arg(inProcess.join(QStringLiteral(", "))));
+                QTimer::singleShot(0, &app, [&app]() { app.exit(2); });
+                return;
+            }
         }
         QQmlEngine::setObjectOwnership(bridge, QQmlEngine::CppOwnership);
         view.rootContext()->setContextProperty(QStringLiteral("logos"), bridge);
