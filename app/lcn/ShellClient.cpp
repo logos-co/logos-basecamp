@@ -4,6 +4,7 @@
 #include "ViewPairs.h"
 
 #include <logos/qt/cbor_variant.hpp>
+#include <logos/sdk/wipe.hpp>
 
 #include <QThread>
 
@@ -64,7 +65,12 @@ bool ShellClient::connectOnce(int timeoutMs, QString* errorOut) {
         if (errorOut) *errorOut = QStringLiteral("basecamp_shell: %1").arg(QString::fromStdString(err));
         return false;
     }
-    auto conn = uv::Connection::adopt(fd, /*verifyPeer=*/true);
+    return adoptConnection(uv::Connection::adopt(fd, /*verifyPeer=*/true), timeoutMs, errorOut);
+}
+
+bool ShellClient::adoptConnection(std::shared_ptr<uv::Connection> conn, int timeoutMs, QString* errorOut) {
+    const QString path = socketPath();
+    std::string err;
     if (!conn->open(uv::Role::Shell, timeoutMs, &err)) {
         conn->close();
         if (errorOut) *errorOut = QStringLiteral("basecamp_shell: %1").arg(QString::fromStdString(err));
@@ -138,6 +144,23 @@ std::optional<std::uint8_t> ShellClient::targetIndex(const QString& name) const 
     return std::nullopt;
 }
 
+void ShellClient::setTargetContract(const QString& target,
+                                    std::shared_ptr<const logos::qt::ContractDescription> contract) {
+    std::lock_guard<std::mutex> lock(m_mu);
+    if (contract) m_contracts[target] = std::move(contract);
+    else m_contracts.erase(target);
+}
+
+bool ShellClient::isMarked(const QString& target, const QString& method) const {
+    std::lock_guard<std::mutex> lock(m_mu);
+    const auto it = m_contracts.find(target);
+    if (it == m_contracts.end()) return false;
+    const std::string name = method.toStdString();
+    for (const auto& m : it->second->methods)
+        if (m.bare == name || m.local_name == name) return m.sensitive_request || m.sensitive_response;
+    return false;
+}
+
 QVariantMap ShellClient::call(const QString& target, const QString& method, const QVariantMap& params,
                               int timeoutMs, QString* errorOut) {
     if (!ensureConnected(std::min(timeoutMs, 10000), errorOut)) return {};
@@ -152,6 +175,7 @@ QVariantMap ShellClient::call(const QString& target, const QString& method, cons
         if (errorOut) *errorOut = QString::fromStdString(enc.error());
         return {};
     }
+    const bool flagged = isMarked(target, method);
     struct Wait {
         std::mutex mu;
         std::condition_variable cv;
@@ -169,7 +193,8 @@ QVariantMap ShellClient::call(const QString& target, const QString& method, cons
             }
             w->cv.notify_all();
         },
-        {}, static_cast<std::uint64_t>(timeoutMs), /*sensitive=*/false);
+        {}, static_cast<std::uint64_t>(timeoutMs), flagged);
+    if (flagged) ::logos::sdk::wipe(*enc);
     logos::qt::CallResult result;
     bool done = false;
     {
@@ -191,6 +216,7 @@ QVariantMap ShellClient::call(const QString& target, const QString& method, cons
         return {};
     }
     auto dec = logos::qt::CborVariantCodec::decodeToVariant(result.payload_cbor);
+    if (flagged) ::logos::sdk::wipe(result.payload_cbor);
     if (!dec) {
         if (errorOut) *errorOut = QString::fromStdString(dec.error());
         return {};

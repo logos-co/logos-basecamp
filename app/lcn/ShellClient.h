@@ -7,6 +7,7 @@
 // names it, `intents` (the intents module's presenter methods). The shell calls nothing else this
 // way; what the Capability Authority granted basecamp_shell is all it can reach.
 
+#include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
 
 #include <QString>
@@ -15,6 +16,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -40,6 +42,12 @@ public:
     QString socketPath() const;
     void setActivator(Activator activator);
 
+    // Greets on an already connected descriptor's connection (`hello shell`) and keeps it, as a
+    // connection made here would be: it must answer as basecamp_shell. For tests and for a descriptor
+    // handed in.
+    bool adoptConnection(std::shared_ptr<logos::qt::uiview::Connection> conn, int timeoutMs,
+                         QString* errorOut = nullptr);
+
     // Connects and greets (`hello shell`) unless connected already.
     bool ensureConnected(int timeoutMs, QString* errorOut = nullptr);
     bool isConnected() const;
@@ -52,6 +60,15 @@ public:
         return m_generation;
     }
     std::optional<std::uint8_t> targetIndex(const QString& name) const;
+
+    // The target's contract, when the shell has it (the intents target's is intents_module's own
+    // description). A call to a method it marks sensitive, on its request or its response, goes
+    // flagged `sensitive: true`, and the call's request and answer bytes are wiped (S6; QML surface
+    // design §3.9, G1052). A target with no contract here flags nothing: logosd refuses an unflagged
+    // call to a marked method, so a mark the shell does not know fails closed.
+    void setTargetContract(const QString& target, std::shared_ptr<const logos::qt::ContractDescription> contract);
+    // Whether `method` (its bare name, as `call` takes it) is marked on either side in `target`'s contract.
+    bool isMarked(const QString& target, const QString& method) const;
 
     // One call to the named target, waiting up to `timeoutMs`. `params` is the request map
     // (deterministic CBOR through the schema-free codec); the answer is the response map.
@@ -70,6 +87,7 @@ private:
     QString m_socketPath;
     Activator m_activator;
     std::shared_ptr<logos::qt::uiview::Connection> m_conn;
+    std::map<QString, std::shared_ptr<const logos::qt::ContractDescription>> m_contracts;
     std::uint64_t m_generation = 0;
 };
 

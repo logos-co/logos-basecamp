@@ -774,6 +774,22 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
             QFileInfo(resolved.intentsLibPath).dir().filePath(QStringLiteral("logos_intents_module.root"));
         if (QFileInfo::exists(root)) resolved.intentsRootPath = root;
     }
+    // The shell flags its calls to intents_module's marked methods (S6, G1052) from the module's own
+    // description. Without one it flags nothing, and logosd refuses an unflagged call to a marked
+    // method: fail closed.
+    {
+        std::shared_ptr<const logos::qt::ContractDescription> intentsContract;
+        QFile desc(resolved.intentsDescriptionPath);
+        if (!resolved.intentsDescriptionPath.isEmpty() && desc.open(QIODevice::ReadOnly)) {
+            const QByteArray d = desc.readAll();
+            auto parsed = logos::qt::ContractDescription::parse_lcnbd(std::span<const std::uint8_t>(
+                reinterpret_cast<const std::uint8_t*>(d.constData()), static_cast<std::size_t>(d.size())));
+            if (parsed) intentsContract = *parsed;
+            else qWarning().noquote() << "LcnCoreRuntime: intents_module's description" << resolved.intentsDescriptionPath
+                                      << "does not parse:" << QString::fromStdString(parsed.error());
+        }
+        m_shell->setTargetContract(QLatin1String(kShellTargetIntents), std::move(intentsContract));
+    }
 
     const QString localStoreDir = QDir(daemonSessionDir).filePath(QStringLiteral("state/local-store"));
     const std::vector<std::uint8_t> catBytes = buildEmptyCatalogCbor();
