@@ -19,7 +19,7 @@
 //   - Applies optional Linux Landlock + `PR_SET_NO_NEW_PRIVS` confinement when
 //     `BASECAMP_QML_HOST_SANDBOX=1` (gracefully handling outer container/Nix
 //     sandboxes where nested Landlock may return ENOSYS/EOPNOTSUPP/EPERM).
-//   - Answers parent heartbeat `PING:<seq>` messages directly on the Qt GUI
+//   - Answers parent heartbeat `PING:<seq>:<word>` messages, echoed, directly on the Qt GUI
 //     event loop (`--control-fd`) alongside Wayland `xdg_wm_base.ping`, so a
 //     hostile QML `while(true){}` freezes only this child process while parent
 //     Logos Basecamp detects the hang within ~2 s and recovers cleanly.
@@ -520,8 +520,8 @@ int main(int argc, char* argv[]) {
                     // Shown as Host.active only: the shell answers each request itself.
                     if (viewContext) viewContext->setActive(line.mid(7) == QLatin1String("1"));
                 } else if (line.startsWith(QLatin1String("PING:"))) {
-                    const QString seq = line.mid(5);
-                    sendControlLine(controlFd, QStringLiteral("PONG:") + seq);
+                    // Echoed as sent: the shell's number and random word (`PING:<seq>:<word>`).
+                    sendControlLine(controlFd, QStringLiteral("PONG:") + line.mid(5));
                 } else if (line.startsWith(QLatin1String("RESIZE:"))) {
                     const QStringList parts = line.mid(7).split(QLatin1Char(':'));
                     if (parts.size() == 2) {

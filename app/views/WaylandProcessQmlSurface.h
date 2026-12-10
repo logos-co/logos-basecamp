@@ -84,6 +84,8 @@ public:
     // Tests only (wayland_isolation_test, subtest N; Q3): one control line, written as the shell
     // writes its own. Compiled into that test alone, never into the shell.
     void sendControlLineForTesting(const QString& line) { sendControlLine(line); }
+    // Tests only (subtest P): one line as if the view host had sent it.
+    void receiveControlLineForTesting(const QString& line) { handleControlMessage(line); }
 #endif
 
     // Programmatic fault-recovery controls (also wired to the overlay banners).
@@ -123,6 +125,7 @@ private:
     void sendControlBytes(const std::uint8_t* bytes, std::size_t size);
     void onControlReadable();
     void handleControlMessage(const QString& line);
+    void sendPing();
     void onWatchdogTick();
     void onChildFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void stopChildProcess(bool forceKill);
@@ -165,6 +168,7 @@ private:
     QTimer m_watchdogTimer;
     QElapsedTimer m_pingSentTimer;
     quint64 m_pingSeq = 0;
+    quint64 m_pingNonce = 0;  // the current ping's random word; its pong must carry it
     bool m_awaitingPong = false;
     int m_successfulPongs = 0;
     uint m_lastWaylandPingSerial = 0;

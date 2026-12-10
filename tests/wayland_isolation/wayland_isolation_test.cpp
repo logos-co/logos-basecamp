@@ -19,6 +19,8 @@
 //              without the gate written fails here.
 //   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
 //              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
+//   Subtest P: a pong counts only with its ping's random word: forged ones for every number are
+//              not taken, and a hung host is still seen.
 
 #include "views/WaylandProcessQmlSurface.h"
 
@@ -432,6 +434,56 @@ private slots:
                  qUtf8Printable(failSpy.first().at(1).toString()));
         QTRY_VERIFY_WITH_TIMEOUT(!surface.isChildRunning(), 5000);
         QCOMPARE(crashSpy.count(), 0);  // stopped by the shell, not reported as a crash
+        surface.unload();
+    }
+
+    // Fable's Q3/Q9 addendum: a pong proves the host read the ping only when it carries the ping's
+    // random word (PING:<seq>:<word>, echoed). The host here answers the first ping, then hangs (a
+    // `while (true)` a second after it is up), so a later ping goes unanswered. Pongs for every number
+    // a host could count up to, without the word or with a wrong one, are not taken: no pong is
+    // counted, and the hang is seen. Planted control (the number checked alone, as before): one of
+    // them is taken as the unanswered ping's pong.
+    void subtestP_aPongWithoutThePingsWordIsNotTaken()
+    {
+        const QString bin = hostBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), "basecamp-qml-host binary missing");
+        QTemporaryDir qmlDir;
+        QVERIFY(qmlDir.isValid());
+        const QString qmlPath = qmlDir.filePath(QStringLiteral("Main.qml"));
+        {
+            QFile f(qmlPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("import QtQuick\n"
+                    "Item { width: 100; height: 100\n"
+                    " Timer { interval: 1000; running: true; onTriggered: { while (true) {} } } }\n");
+        }
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        surface.setWatchdogIntervalMs(4000);  // a ping a second while answered; hung 4 s after one is not
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QSignalSpy hungSpy(&surface, &IViewSurfaceHost::surfaceHung);
+        QSignalSpy pongSpy(&surface, &WaylandProcessQmlSurface::heartbeatPongReceived);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("forged_pongs");
+        spec.installDir = qmlDir.path();
+        spec.qmlViewPath = qmlPath;
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
+        QTRY_VERIFY_WITH_TIMEOUT(pongSpy.count() >= 1, 3000);  // the real host's answer, with the word
+        QTest::qWait(2500);  // past the view's timer, and past the next ping: one ping is now unanswered
+        QCOMPARE(hungSpy.count(), 0);
+        const int real = pongSpy.count();
+
+        for (quint64 seq = 1; seq <= 20; ++seq) {
+            surface.receiveControlLineForTesting(QStringLiteral("PONG:%1").arg(seq));
+            surface.receiveControlLineForTesting(QStringLiteral("PONG:%1:0").arg(seq));
+            surface.receiveControlLineForTesting(QStringLiteral("PONG:%1:%2").arg(seq).arg(seq * 7919));
+        }
+        QCOMPARE(pongSpy.count(), real);
+        QTRY_VERIFY_WITH_TIMEOUT(hungSpy.count() == 1, 8000);
+        QCOMPARE(pongSpy.count(), real);
         surface.unload();
     }
 

@@ -31,6 +31,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QStackedWidget>
+#include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -739,10 +740,7 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
         // hang detection triggers promptly right after watchdogIntervalMs).
         m_watchdogTimer.start(qMax(100, m_watchdogIntervalMs / 4));
         // Send an immediate first heartbeat ping so callers can verify live responsiveness.
-        ++m_pingSeq;
-        m_awaitingPong = true;
-        m_pingSentTimer.restart();
-        sendControlLine(QStringLiteral("PING:%1").arg(m_pingSeq));
+        sendPing();
 #ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
         if (m_xdgShell && m_waylandClient) {
             m_lastWaylandPingSerial = m_xdgShell->ping(m_waylandClient);
@@ -754,9 +752,12 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
     }
 
     if (line.startsWith(QLatin1String("PONG:"))) {
-        bool ok = false;
-        const quint64 seq = line.mid(5).toULongLong(&ok);
-        if (ok && seq == m_pingSeq) {
+        // The ping's number and its random word, as sent: only a host that read the ping has both.
+        const QStringList parts = line.mid(5).split(QLatin1Char(':'));
+        bool seqOk = false, nonceOk = false;
+        const quint64 seq = parts.size() == 2 ? parts[0].toULongLong(&seqOk) : 0;
+        const quint64 nonce = parts.size() == 2 ? parts[1].toULongLong(&nonceOk) : 0;
+        if (seqOk && nonceOk && seq == m_pingSeq && nonce == m_pingNonce) {
             m_awaitingPong = false;
             ++m_successfulPongs;
             if (m_hung) {
@@ -848,6 +849,16 @@ void WaylandProcessQmlSurface::handlePickRequest(const QString& rest) {
                     });
 }
 
+void WaylandProcessQmlSurface::sendPing() {
+    // A random word in each ping (Fable's Q3/Q9 addendum): the host echoes the line, so a pong that
+    // carries it proves the host read this ping. The number alone could be counted up without reading.
+    ++m_pingSeq;
+    m_pingNonce = QRandomGenerator::system()->generate64();
+    m_awaitingPong = true;
+    m_pingSentTimer.restart();
+    sendControlLine(QStringLiteral("PING:%1:%2").arg(m_pingSeq).arg(m_pingNonce));
+}
+
 void WaylandProcessQmlSurface::onWatchdogTick() {
     if (!isChildRunning()) {
         m_watchdogTimer.stop();
@@ -878,10 +889,7 @@ void WaylandProcessQmlSurface::onWatchdogTick() {
         return;
     }
 
-    ++m_pingSeq;
-    m_awaitingPong = true;
-    m_pingSentTimer.restart();
-    sendControlLine(QStringLiteral("PING:%1").arg(m_pingSeq));
+    sendPing();
 #ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
     if (m_xdgShell && m_waylandClient) {
         m_lastWaylandPingSerial = m_xdgShell->ping(m_waylandClient);
