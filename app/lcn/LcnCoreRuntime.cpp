@@ -1790,6 +1790,24 @@ StoreOps LcnCoreRuntime::storeOps() const {
     const DaemonCtlClient* ctl = m_ctl.get();
 
     // The Package Manager's writes go through lcn_call (S14); basecamp_shell's target only reads.
+    ops.installedVersions = [cli](const QString& package, QString* err) -> std::optional<QStringList> {
+        if (!cli) {
+            setErr(err, QStringLiteral("lcn_call is not available"));
+            return std::nullopt;
+        }
+        const LcnCallResult r = cli->run(cliPackageCommand(QStringLiteral("list"), package), 60000);
+        if (!r.ok()) {
+            setErr(err, r.failureText());
+            return std::nullopt;
+        }
+        QStringList out;
+        for (const QJsonValue& v : r.result().toObject().value(QStringLiteral("packages")).toArray()) {
+            const QJsonObject id = v.toObject().value(QStringLiteral("identity")).toObject();
+            if (id.value(QStringLiteral("package")).toString() == package)
+                out << id.value(QStringLiteral("version")).toString();
+        }
+        return out;
+    };
     ops.installedRecord = [cli](const QString& package, const QString& version,
                                 QString* err) -> std::optional<QJsonObject> {
         if (!cli) {

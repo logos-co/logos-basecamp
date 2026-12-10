@@ -119,6 +119,17 @@ std::optional<QString> moduleToCreate(
     return std::nullopt;
 }
 
+QString noVersionChangeYet(const QString& package) {
+    return QStringLiteral("Logos Basecamp can't change the version of an installed app yet, so %1 stays at the "
+                          "version it has.")
+        .arg(package.isEmpty() ? QStringLiteral("the app") : package);
+}
+
+std::optional<QString> confirmationRefusal(const QString& intent, const QString& package, bool versionChangesOffered) {
+    if (!versionChangesOffered && intent == QLatin1String("basecamp.confirm_upgrade")) return noVersionChangeYet(package);
+    return std::nullopt;
+}
+
 InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                                   const std::function<void(InstallStep)>& progress) {
     InstallOutcome out;
@@ -135,6 +146,15 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     // Before anything is written: was this exact version here already? Only what this install
     // added is removed again on a failure.
     QString err;
+    // Another version installed: this one would move the module's pin to it, a version change the
+    // shell does not offer yet. Nothing is written.
+    const auto versions = ops.installedVersions(plan.package, &err);
+    if (!versions) return fail(QStringLiteral("failed"), QStringLiteral("The installed packages could not be read: %1").arg(err));
+    for (const QString& v : *versions) {
+        if (v == plan.version) continue;
+        out.otherVersionInstalled = v;
+        return fail(QStringLiteral("failed"), noVersionChangeYet(plan.package));
+    }
     const auto before = ops.installedRecord(plan.package, plan.version, &err);
     if (!before) return fail(QStringLiteral("failed"), QStringLiteral("The installed packages could not be read: %1").arg(err));
     const bool added = before->isEmpty();

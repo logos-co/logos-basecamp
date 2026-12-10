@@ -171,7 +171,8 @@ QVariant AppsModel::data(const QModelIndex& index, int role) const
     case InstalledVersionRole: return r.installedVersion;
     case LatestVersionRole:    return r.latestVersion;
     case HasUpdateRole:
-        return !r.installedVersion.isEmpty()
+        return m_versionChangesOffered
+            && !r.installedVersion.isEmpty()
             && !r.latestVersion.isEmpty()
             && r.installedVersion != r.latestVersion;
     case IsInstalledRole:      return !r.installedVersion.isEmpty()
@@ -229,6 +230,15 @@ static int versionCmp(const QString& a, const QString& b)
     return logos::semver::compare(a.toStdString(), b.toStdString());
 }
 
+void AppsModel::setVersionChangesOffered(bool offered)
+{
+    if (m_versionChangesOffered == offered) return;
+    m_versionChangesOffered = offered;
+    for (Row& r : m_rows) recomputeInstallStatus(r);
+    if (!m_rows.isEmpty())
+        emit dataChanged(index(0), index(int(m_rows.size()) - 1), {HasUpdateRole, InstallStatusRole});
+}
+
 void AppsModel::recomputeInstallStatus(Row& r)
 {
     if (r.installedVersion.isEmpty()) {
@@ -249,6 +259,7 @@ void AppsModel::recomputeInstallStatus(Row& r)
         return;
     }
     const int cmp = versionCmp(r.installedVersion, releaseVersion);
+    if (cmp != 0 && !m_versionChangesOffered) { r.installStatus = InstallStatus::Installed; return; }
     if (cmp < 0) { r.installStatus = InstallStatus::UpgradeAvailable;   return; }
     if (cmp > 0) { r.installStatus = InstallStatus::DowngradeAvailable; return; }
     if (!releaseHash.isEmpty() && !r.installedHash.isEmpty()
@@ -294,6 +305,7 @@ void AppsModel::recomputeInstallStatus(Row& r)
         const QString depRelease = release.value("manifest").toMap().value("version").toString();
         if (!depRelease.isEmpty() && !depRow.installedVersion.isEmpty()) {
             const int depCmp = versionCmp(depRow.installedVersion, depRelease);
+            if (depCmp != 0 && !m_versionChangesOffered) continue;
             if (depCmp < 0) {
                 if (isWorse(InstallStatus::UpgradeAvailable, worstDep))
                     worstDep = InstallStatus::UpgradeAvailable;

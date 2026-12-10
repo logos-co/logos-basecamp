@@ -778,12 +778,13 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
         // [Fable's (b)] From intents_module the shell makes the change itself, so the sheet is
         // shown for what the Package Manager says the package is now, and only that is installed.
         if (m_storeOrder && m_intentsHost && m_intentsHost->ownsShellDelivery(dispatchId)) {
-            if (intent == QLatin1String("basecamp.confirm_upgrade")) {
-                // Held with planning: an upgrade would not keep the app's data. Never update_package.
-                QTimer::singleShot(0, this, [this, dispatchId]() {
-                    respondToShellIntent(dispatchId, false, QVariant(),
-                                         QStringLiteral("Logos Basecamp does not upgrade apps yet: the app's data "
-                                                        "would not be kept."));
+            // The owner's "7 yes": no version change until Logos Core keeps an app's data across
+            // one. Never update_package.
+            if (const auto refusal = logos::lcn::confirmationRefusal(
+                    intent, params.value(QStringLiteral("package_name"), params.value(QStringLiteral("name"))).toString(),
+                    /*versionChangesOffered=*/false)) {
+                QTimer::singleShot(0, this, [this, dispatchId, reason = *refusal]() {
+                    respondToShellIntent(dispatchId, false, QVariant(), reason);
                 });
                 return 1;
             }
@@ -876,6 +877,10 @@ void MainUIBackend::wireIntentsModule()
     // [Fable's (b)] The store step for its confirmations, on the node's own calls (lcn_call for the
     // Package Manager's writes, logosctl.sock for the pin and the create).
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
+        // Under Logos Core the shell offers no version change yet (the owner's "7 yes"): no upgrade
+        // or downgrade is shown, and a confirm_upgrade on the screens' path is refused too.
+        if (m_appsModel) m_appsModel->setVersionChangesOffered(false);
+        if (m_packageCoordinator) m_packageCoordinator->setVersionChangesOffered(false);
         m_storeOrder = std::make_shared<logos::lcn::StoreOrderRunner>(
             this,
             [lcn](const QString& package, const QString& version,

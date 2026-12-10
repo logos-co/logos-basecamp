@@ -280,6 +280,53 @@ private slots:
                  InstallStatus::DowngradeAvailable);
     }
 
+    // The owner's "7 yes": under Logos Core no version change is offered until its work (b) keeps
+    // an app's data across one. An upgrade and a downgrade show as installed, with no update; a
+    // different build at the same version still shows (a reinstall changes no version). Planted
+    // control: the same rows with version changes on, before and after.
+    void versionChangesOffNoUpgradeOrDowngradeIsShown()
+    {
+        AppsModel model;
+        model.replaceCatalog({
+            makeCatalogRow("repo1", "wallet_ui", "2.0", "H_v2"),
+            makeCatalogRow("repo1", "chat_ui", "1.0", "H_c1"),
+            makeCatalogRow("repo1", "notes_ui", "1.0", "H_n1"),
+        });
+        model.markInstalled("wallet_ui", "1.0", "H_v1");
+        model.markInstalled("chat_ui", "2.0", "H_c2");
+        model.markInstalled("notes_ui", "1.0", "H_otherBuild");
+        auto hasUpdate = [&](const QString& name) {
+            int role = -1, nameRole = -1;
+            const auto roles = model.roleNames();
+            for (auto it = roles.cbegin(); it != roles.cend(); ++it) {
+                if (it.value() == "hasUpdate") role = it.key();
+                if (it.value() == "name") nameRole = it.key();
+            }
+            for (int i = 0; i < model.rowCount(); ++i)
+                if (model.data(model.index(i), nameRole).toString() == name)
+                    return model.data(model.index(i), role).toBool();
+            return false;
+        };
+        QCOMPARE(statusOf(model, "wallet_ui", "repo1"), InstallStatus::UpgradeAvailable);
+        QCOMPARE(statusOf(model, "chat_ui", "repo1"), InstallStatus::DowngradeAvailable);
+        QVERIFY(hasUpdate("wallet_ui"));
+
+        QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
+        model.setVersionChangesOffered(false);
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(statusOf(model, "wallet_ui", "repo1"), InstallStatus::Installed);
+        QCOMPARE(statusOf(model, "chat_ui", "repo1"), InstallStatus::Installed);
+        QVERIFY(!hasUpdate("wallet_ui"));
+        QCOMPARE(statusOf(model, "notes_ui", "repo1"), InstallStatus::DifferentHash);
+        // A release that arrives while they are off is not offered either.
+        model.markInstalled("wallet_ui", "0.9", "H_v09");
+        QCOMPARE(statusOf(model, "wallet_ui", "repo1"), InstallStatus::Installed);
+
+        model.setVersionChangesOffered(true);
+        QCOMPARE(statusOf(model, "wallet_ui", "repo1"), InstallStatus::UpgradeAvailable);
+        QCOMPARE(statusOf(model, "chat_ui", "repo1"), InstallStatus::DowngradeAvailable);
+    }
+
     void singleRepoDifferentHash_topLevel()
     {
         AppsModel model;

@@ -17,7 +17,11 @@
 //   4. creates the instance (`create_module`); for a UI app logosd pairs its view (G975) and issues
 //      the automatic grants.
 //
-// Never `update_package`: an upgrade is not built (planning holds it). The uninstall order is
+// Never `update_package`, and never a version change: an installed app keeps its data across an
+// upgrade only through Logos Core work (b), which comes later (the owner's decision, 2026-12-10, "7
+// yes"). Until then the shell offers no upgrade: confirm_upgrade is refused (confirmationRefusal),
+// no upgrade or downgrade is shown, and an install of another version of a package that is
+// installed already is refused before anything is written. The uninstall order is
 // LcnCoreRuntime::uninstallModuleCleanup's (G979, with Fable's stop first). Where the package comes
 // from is the confirmation's `source` when it has one (intents 4fd7529, Fable's condition 1),
 // passed to the inspection and the install as it is; without one the catalog resolves the name. Everything here is pure over StoreOps, so the
@@ -26,6 +30,7 @@
 #include <QByteArray>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 
 #include <functional>
 #include <optional>
@@ -91,6 +96,9 @@ std::optional<QString> moduleToCreate(
 // The calls the store step makes, so tests can stand in for logosd. Each returns false or nullopt,
 // with `err` set, when it fails.
 struct StoreOps {
+    // The versions of `package` that are installed (lcn_call `package list`); nullopt when the list
+    // could not be read.
+    std::function<std::optional<QStringList>(const QString& package, QString* err)> installedVersions;
     // package@version's installed record, or an empty object when it is not installed (lcn_call
     // `package list`); nullopt when the list could not be read.
     std::function<std::optional<QJsonObject>(const QString& package, const QString& version, QString* err)>
@@ -137,9 +145,20 @@ struct InstallOutcome {
     bool removedAgain = false;
     // An instance of the module runs already, so its pin was left as it is (an upgrade's case).
     bool alreadyRunning = false;
+    // Another version of the package is installed: this install would change it, so nothing was
+    // written. That version.
+    QString otherVersionInstalled;
     QString module;
     QString instance;
 };
+
+// What the person and the requester are told while version changes are off.
+QString noVersionChangeYet(const QString& package);
+
+// The refusal for a package confirmation the shell does not take while it offers no version
+// change (`versionChangesOffered` false: under Logos Core): `basecamp.confirm_upgrade`. Nullopt for
+// any other, so install and uninstall go on.
+std::optional<QString> confirmationRefusal(const QString& intent, const QString& package, bool versionChangesOffered);
 
 // The approved install, in the order above. `progress` is told each step as it starts.
 InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,

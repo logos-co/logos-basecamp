@@ -6,6 +6,7 @@
 #include "RepositorySource.h"
 #include "UIPluginManager.h"
 #include "lcn/LcnCoreRuntime.h"
+#include "lcn/StoreOrder.h"
 #include "utils/BasecampAppMeta.h"
 #include "utils/InstallTrust.h"
 #include "utils/LogosBasecampPaths.h"
@@ -192,6 +193,10 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
     }
 
     if (intent == QLatin1String("basecamp.confirm_upgrade")) {
+        if (const auto refusal = logos::lcn::confirmationRefusal(intent, name, m_versionChangesOffered)) {
+            finishIntent(dispatchId, false, *refusal);
+            return;
+        }
         if (m_pendingAction.op != PendingOp::None) {
             finishIntent(dispatchId, false, QStringLiteral("busy"));
             return;

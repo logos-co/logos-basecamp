@@ -60,9 +60,15 @@ struct FakeNode {
     QByteArray pinnedRoot;
     std::optional<PackageSource> installedFrom;
     QStringList asked;            // hasInstance's calls
+    // The package's installed versions before the install; nullopt: the list cannot be read.
+    std::optional<QStringList> versionsBefore = QStringList{};
 
     StoreOps ops() {
         StoreOps o;
+        o.installedVersions = [this](const QString&, QString* err) -> std::optional<QStringList> {
+            if (!versionsBefore) *err = QStringLiteral("unreachable");
+            return versionsBefore;
+        };
         o.installedRecord = [this](const QString& p, const QString& v, QString* err) -> std::optional<QJsonObject> {
             calls << QStringLiteral("list %1@%2").arg(p, v);
             if (!installedBefore) *err = QStringLiteral("unreachable");
@@ -137,6 +143,9 @@ private slots:
     void aRunningAppKeepsItsPin();
     void theSourceGoesToTheInspectionAndTheInstallAsItIs();
     void aSourceIsReadAsTheModuleSentIt();
+    void anInstalledAppIsNotMovedToAnotherVersion();
+    void anUnreadableVersionListChangesNothing();
+    void anUpgradeRequestIsRefusedWhileVersionChangesAreOff();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -440,6 +449,51 @@ void TestStoreOrder::aSourceIsReadAsTheModuleSentIt() {
         QVERIFY(!sourceFromJson(bad, &err));
         QVERIFY(!err.isEmpty());
     }
+}
+
+// The owner's "7 yes": no version change until Logos Core keeps an app's data across one. An
+// install of another version of an installed package would move its module's pin: refused before
+// anything is written. Planted control: the same version installed goes on.
+void TestStoreOrder::anInstalledAppIsNotMovedToAnotherVersion() {
+    FakeNode n;
+    n.versionsBefore = QStringList{QStringLiteral("1.0.0")};
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QCOMPARE(o.errorCode, QStringLiteral("failed"));
+    QCOMPARE(o.otherVersionInstalled, QStringLiteral("1.0.0"));
+    QCOMPARE(o.message, noVersionChangeYet(QStringLiteral("chat_ui")));
+    QVERIFY2(n.calls.isEmpty(), qUtf8Printable(n.calls.join(QLatin1Char('|'))));
+    QVERIFY(n.pinnedRoot.isEmpty());
+
+    FakeNode same;
+    same.versionsBefore = QStringList{QStringLiteral("1.2.0")};
+    same.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('a', 32));
+    const InstallOutcome control = runApprovedInstall(same.ops(), plan());
+    QVERIFY2(control.ok, qUtf8Printable(control.message));
+    QVERIFY(control.otherVersionInstalled.isEmpty());
+}
+
+void TestStoreOrder::anUnreadableVersionListChangesNothing() {
+    FakeNode n;
+    n.versionsBefore = std::nullopt;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY2(o.message.contains(QStringLiteral("unreachable")), qUtf8Printable(o.message));
+    QVERIFY(n.calls.isEmpty());
+}
+
+// confirm_upgrade is refused with a reason that names the package while version changes are off.
+// Planted controls: install and uninstall go on with them off, and an upgrade with them on.
+void TestStoreOrder::anUpgradeRequestIsRefusedWhileVersionChangesAreOff() {
+    const auto refused = confirmationRefusal(QStringLiteral("basecamp.confirm_upgrade"), QStringLiteral("chat_ui"), false);
+    QVERIFY(refused.has_value());
+    QCOMPARE(*refused, noVersionChangeYet(QStringLiteral("chat_ui")));
+    QVERIFY2(refused->contains(QStringLiteral("chat_ui")) && refused->contains(QStringLiteral("version")),
+             qUtf8Printable(*refused));
+    QVERIFY(!confirmationRefusal(QStringLiteral("basecamp.confirm_install"), QStringLiteral("chat_ui"), false));
+    QVERIFY(!confirmationRefusal(QStringLiteral("basecamp.confirm_uninstall"), QStringLiteral("chat_ui"), false));
+    QVERIFY(!confirmationRefusal(QStringLiteral("basecamp.confirm_upgrade"), QStringLiteral("chat_ui"), true));
+    QVERIFY(noVersionChangeYet(QString()).contains(QStringLiteral("the app")));
 }
 
 QTEST_MAIN(TestStoreOrder)
