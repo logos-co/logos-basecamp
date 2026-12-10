@@ -143,6 +143,13 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
         m_coreModuleManager->setInstalledModulesRoot(LogosBasecampPaths::modulesDirectory());
     m_uiPluginManager   = new UIPluginManager(m_coreModuleManager, m_hostProfile, this);
     m_packageCoordinator    = new PackageCoordinator(m_coreModuleManager, m_uiPluginManager, m_appsModel, m_hostProfile, this);
+    // Version changes: off unless the runtime is the legacy one. Under Logos Core they stay off whatever
+    // else does or does not start (the owner's "7 yes"; Fable's F2: no intents_module claim needed).
+    {
+        const bool legacyRuntime = !m_coreModuleManager->lcnRuntime();
+        m_appsModel->setVersionChangesOffered(legacyRuntime);
+        m_packageCoordinator->setVersionChangesOffered(legacyRuntime);
+    }
     // It shows each one, or answers it at once.
     m_confirmations->setBegin([this](const ConfirmationQueue::Request& r) {
         m_packageCoordinator->beginPackageConfirmation(r.id, r.intent, r.params, r.requester);
@@ -874,10 +881,6 @@ void MainUIBackend::wireIntentsModule()
     // [Fable's (b)] The store step for its confirmations, on the node's own calls (lcn_call for the
     // Package Manager's writes, logosctl.sock for the pin and the create).
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
-        // Under Logos Core the shell offers no version change yet (the owner's "7 yes"): no upgrade
-        // or downgrade is shown, and a confirm_upgrade on the screens' path is refused too.
-        if (m_appsModel) m_appsModel->setVersionChangesOffered(false);
-        if (m_packageCoordinator) m_packageCoordinator->setVersionChangesOffered(false);
         m_storeOrder = std::make_shared<logos::lcn::StoreOrderRunner>(
             this,
             [lcn](const QString& package, const QString& version,

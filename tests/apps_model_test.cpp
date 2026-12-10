@@ -20,6 +20,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <memory>
+
 namespace {
 
 // ── DSL: small builders so each test reads like its scenario ──────────────
@@ -177,6 +179,12 @@ int reasonOf(const AppsModel& model, const QString& name)
 }
 
 // Read InstallStatus for a (name, repo) row through the public role API.
+// The legacy runtime's model: it offers version changes. The model itself starts with them off
+// (Fable's F2), so every case written for the legacy profile turns them on first.
+struct LegacyAppsModel : AppsModel {
+    LegacyAppsModel() { setVersionChangesOffered(true); }
+};
+
 InstallStatus::Value statusOf(const AppsModel& model,
                                   const QString& name,
                                   const QString& repo)
@@ -238,7 +246,7 @@ private slots:
     // ── Fresh state ─────────────────────────────────────────────────────
     void notInstalledByDefault()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui"),
         });
@@ -249,7 +257,7 @@ private slots:
     // ── Single repo, identity & version ─────────────────────────────────
     void singleRepoInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui"),
         });
@@ -260,7 +268,7 @@ private slots:
 
     void singleRepoUpgradeAvailable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "2.0", "H_v2"),
         });
@@ -271,7 +279,7 @@ private slots:
 
     void singleRepoDowngradeAvailable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_v1"),
         });
@@ -286,7 +294,7 @@ private slots:
     // control: the same rows with version changes on, before and after.
     void versionChangesOffNoUpgradeOrDowngradeIsShown()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "2.0", "H_v2"),
             makeCatalogRow("repo1", "chat_ui", "1.0", "H_c1"),
@@ -327,9 +335,31 @@ private slots:
         QCOMPARE(statusOf(model, "chat_ui", "repo1"), InstallStatus::DowngradeAvailable);
     }
 
+    // Fable's F2: a model nobody switched offers no version change, so a Basecamp whose intents_module
+    // was never claimed cannot offer one. Planted control: the legacy runtime's model, with the same
+    // rows, does.
+    void aModelNobodySwitchedOffersNoVersionChange()
+    {
+        for (const bool legacy : {false, true}) {
+            std::unique_ptr<AppsModel> model = legacy ? std::make_unique<LegacyAppsModel>()
+                                                      : std::make_unique<AppsModel>();
+            model->replaceCatalog({
+                makeCatalogRow("repo1", "wallet_ui", "2.0", "H_v2"),
+                makeCatalogRow("repo1", "chat_ui", "1.0", "H_c1"),
+            });
+            model->markInstalled("wallet_ui", "1.0", "H_v1");
+            model->markInstalled("chat_ui", "2.0", "H_c2");
+            QCOMPARE(model->versionChangesOffered(), legacy);
+            QCOMPARE(statusOf(*model, "wallet_ui", "repo1"),
+                     legacy ? InstallStatus::UpgradeAvailable : InstallStatus::Installed);
+            QCOMPARE(statusOf(*model, "chat_ui", "repo1"),
+                     legacy ? InstallStatus::DowngradeAvailable : InstallStatus::Installed);
+        }
+    }
+
     void singleRepoDifferentHash_topLevel()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_repo1"),
         });
@@ -342,7 +372,7 @@ private slots:
     // ── Multi-repo: identical builds → both Installed ───────────────────
     void twoReposSameHash_bothInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_shared"),
             makeCatalogRow("repo2", "wallet_ui", "1.0", "H_shared"),
@@ -357,7 +387,7 @@ private slots:
     // ── Multi-repo: different top-level hash ────────────────────────────
     void twoReposDifferentTopLevelHash()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H1"),
             makeCatalogRow("repo2", "wallet_ui", "1.0", "H2"),
@@ -374,7 +404,7 @@ private slots:
     // differs. Installing from repo1 must mark repo2's tile Reinstall.
     void twoReposDifferentDepHash()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui_shared",
                            { makeDep("wallet_modules") }),
@@ -413,7 +443,7 @@ private slots:
     // Dependency on an older build → the fix is an update, not a reinstall.
     void outdatedDependencyMakesParentUpgradeable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "radicle", "0.2.3", "H_radicle_023",
                            { makeDep("radicle_module") }),
@@ -433,7 +463,7 @@ private slots:
     // release was what counted.
     void dependencyHeldBackByItsRangeLeavesParentInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap lez = makeCatalogRow("repo1", "lez_core", "0.5.1", "H_051");
         QVariantList versions = lez.value("versions").toList();
         versions.append(makeCatalogRow("repo1", "lez_core", "0.4.3", "H_043").value("versions").toList().first());
@@ -456,7 +486,7 @@ private slots:
     // newer-version case.
     void newerDependencyMakesParentDowngradeable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "radicle", "0.2.3", "H_radicle_023",
                            { makeDep("radicle_module") }),
@@ -476,7 +506,7 @@ private slots:
     // is the one case the old blanket DifferentHash got right.
     void corruptDependencyKeepsParentReinstallable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "radicle", "0.2.3", "H_radicle_023",
                            { makeDep("radicle_module") }),
@@ -494,7 +524,7 @@ private slots:
     // Everything current → nothing to offer but Launch.
     void healthyDependencyLeavesParentInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "radicle", "0.2.3", "H_radicle_023",
                            { makeDep("radicle_module") }),
@@ -510,7 +540,7 @@ private slots:
     // change, because no version change repairs a bad payload.
     void worstDependencyStateWins()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "radicle", "0.2.3", "H_radicle_023",
                            { makeDep("mod_old"), makeDep("mod_broken") }),
@@ -529,7 +559,7 @@ private slots:
     // a dependency can never mask a problem with the package itself.
     void parentOwnStateOutranksItsDependencies()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "radicle", "0.2.3", "H_radicle_023",
                            { makeDep("radicle_module") }),
@@ -546,7 +576,7 @@ private slots:
     // ── Partial install (deps missing) ──────────────────────────────────
     void missingDepsForcesNotInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui",
                            { makeDep("wallet_modules") }),
@@ -567,7 +597,7 @@ private slots:
     // ── markInstalled cascades to dependents ────────────────────────────
     void markInstalledCascadesToDependents()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui",
                            { makeDep("wallet_modules") }),
@@ -599,7 +629,7 @@ private slots:
     // ── Uninstall ───────────────────────────────────────────────────────
     void uninstallReturnsToNotInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui"),
             makeCatalogRow("repo2", "wallet_ui", "1.0", "H_ui"),
@@ -618,7 +648,7 @@ private slots:
     // ── Resolver-fallback: dep only in one repo ─────────────────────────
     void resolverFallbackDepNotInThisRepo()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui",
                            { makeDep("wallet_modules") }),
@@ -663,7 +693,7 @@ private slots:
         row.insert(QStringLiteral("repositoryUrl"), "repo1");
         row.insert(QStringLiteral("versions"), QVariantList{versionEntry});
 
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({ row });
 
         // Installed at older version. With the bug, latestVersion was ""
@@ -724,7 +754,7 @@ private slots:
             return row;
         };
 
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             // repo1's wallet_ui depends on wallet_module — strings, like
             // the real manifest uses (["wallet_module"]).
@@ -766,7 +796,7 @@ private slots:
     // ── missingDeps cleared → flips back to Installed ───────────────────
     void missingDepsClearedFlipsBackToInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui",
                            { makeDep("wallet_modules") }),
@@ -791,7 +821,7 @@ private slots:
     // values that are already URLs may reach the model.
     void catalogIconRejectsBareFilename()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap row = makeCatalogRow("repo1", "wallet_ui", "1.0", "H");
         row.insert(QStringLiteral("icon"), QStringLiteral("modules.png"));
         model.replaceCatalog({row});
@@ -800,7 +830,7 @@ private slots:
 
     void catalogIconAcceptsResolvedUrl()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap row = makeCatalogRow("repo1", "wallet_ui", "1.0", "H");
         row.insert(QStringLiteral("icon"),
                    QStringLiteral("file:///cache/logos/icons/abc123.png"));
@@ -814,7 +844,7 @@ private slots:
     // not wipe it.
     void catalogRefreshDoesNotClobberResolvedIcon()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({makeCatalogRow("repo1", "wallet_ui", "1.0", "H")});
         model.markInstalled("wallet_ui", "1.0", "H");
         model.setIconUrl("wallet_ui", "file:///installed/assets/icon.png", "0.3.0");
@@ -828,7 +858,7 @@ private slots:
 
     void catalogRefreshClearsStaleIconWhenNotInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap withIcon = makeCatalogRow("repo1", "wallet_ui", "1.0", "H");
         withIcon.insert(QStringLiteral("icon"),
                         QStringLiteral("file:///cache/abc.png"));
@@ -865,7 +895,7 @@ private slots:
 
     void catalogRowCarriesFullBleedFlag()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap legacy = makeCatalogRow("repo1", "legacy_ui", "1.0", "H1");
         legacy.insert(QStringLiteral("manifestVersion"), QStringLiteral("0.3.0"));
         QVariantMap modern = makeCatalogRow("repo1", "modern_ui", "1.0", "H2");
@@ -896,7 +926,7 @@ private slots:
     // field) must not claim full-bleed support — inset is the safe default.
     void missingManifestVersionDefaultsToInset()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({makeCatalogRow("repo1", "wallet_ui", "1.0", "H")});
         int flagRole = -1;
         const auto& roles = model.roleNames();
@@ -912,7 +942,7 @@ private slots:
     // getInstalledPackages carries the field; this locks that it is used.
     void mergeLocalOnly_carriesFullBleedFlag()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({});
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("modern_ui", "1.0", "H1", "misc", "user", "0.5.0"),
@@ -947,7 +977,7 @@ private slots:
     // otherwise a stale catalog entry keeps a 0.4.0+ icon rendering inset.
     void setIconUrl_updatesFullBleedFlagWithIcon()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap stale = makeCatalogRow("repo1", "wallet_ui", "1.0", "H");
         stale.insert(QStringLiteral("manifestVersion"), QStringLiteral("0.3.0"));
         model.replaceCatalog({stale});
@@ -974,7 +1004,7 @@ private slots:
     // same file). The early-out used to key on iconUrl alone and skip the row.
     void setIconUrl_updatesFlagEvenWhenIconUnchanged()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap stale = makeCatalogRow("repo1", "wallet_ui", "1.0", "H");
         stale.insert(QStringLiteral("manifestVersion"), QStringLiteral("0.3.0"));
         stale.insert(QStringLiteral("icon"),
@@ -998,7 +1028,7 @@ private slots:
     // the setters used rowOf(name) and only updated the first match.
     void installTypeAndIconUrlPropagateAcrossRepos()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H"),
             makeCatalogRow("repo2", "wallet_ui", "1.0", "H"),
@@ -1045,7 +1075,7 @@ private slots:
     // effect.
     void dependentTileStaysInstalledWhenDepNotMarked()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0.0", "H_ui_same",
                            { makeDep("wallet_module") }),
@@ -1082,7 +1112,7 @@ private slots:
     // mismatched wallet_module).
     void userRuntimeData_walletMultiRepoDepWalk()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("logos-co", "wallet_ui", "1.0.0",
                            "831f345bd9c9...",
@@ -1122,7 +1152,7 @@ private slots:
 
     void markInstalled_idempotent_no_op_when_unchanged()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H"),
         });
@@ -1137,7 +1167,7 @@ private slots:
 
     void replaceCatalog_removes_rows_not_in_incoming()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui",     "1.0", "H1"),
             makeCatalogRow("repo1", "wallet_module", "1.0", "H2"),
@@ -1152,7 +1182,7 @@ private slots:
 
     void replaceCatalog_preserves_installState_on_existing_row_update()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H"),
         });
@@ -1172,7 +1202,7 @@ private slots:
 
     void setMissingDeps_unknownName_is_silent_noop()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H"),
         });
@@ -1187,7 +1217,7 @@ private slots:
         // Catalog row exists but has no usable version data (older publishers,
         // partial entries). Once installed, recomputeInstallStatus has nothing
         // to compare against — best-effort Installed, NOT NotInstalled.
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap row;
         row.insert("name",          "ghost_app");
         row.insert("repositoryUrl", "repo1");
@@ -1200,7 +1230,7 @@ private slots:
 
     void emptyCatalog_zero_rows_no_crash()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({});
         QCOMPARE(model.rowCount(), 0);
         // Mutators against empty model are no-ops — no row for AppsModel to
@@ -1216,7 +1246,7 @@ private slots:
     // role serialises to.
     void roleNames_stable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         const auto roles = model.roleNames();
         QHash<QByteArray, bool> seen;
         for (auto it = roles.cbegin(); it != roles.cend(); ++it) seen.insert(it.value(), true);
@@ -1238,7 +1268,7 @@ private slots:
     // detection downstream.
     void dependencies_normalise_string_and_object_inputs()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap manifestStr;
         manifestStr.insert("version",      "1.0");
         manifestStr.insert("dependencies", QVariantList{ QVariant("wallet_module") });
@@ -1287,7 +1317,7 @@ private slots:
 
     void mergeLocalOnly_adds_row_for_uncatalogued_installed()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({});   // no repos configured
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("side_loaded_module", "1.2.3", "H_side", "utilities"),
@@ -1322,7 +1352,7 @@ private slots:
 
     void mergeLocalOnly_skips_names_covered_by_catalog()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui",  "1.0", "H_repo"),
         });
@@ -1356,7 +1386,7 @@ private slots:
 
     void mergeLocalOnly_is_idempotent()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("orphan_mod", "1.0", "H", "misc"),
         });
@@ -1385,7 +1415,7 @@ private slots:
     // nothing recovered until an app restart.
     void mergeLocalOnly_removes_row_when_installed_set_drops_the_name()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({});
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("orphan_mod", "1.0", "H", "misc"),
@@ -1405,7 +1435,7 @@ private slots:
     // are dropped.
     void mergeLocalOnly_removes_only_local_rows_leaves_catalog_intact()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "wallet_ui", "1.0", "H_ui"),
         });
@@ -1438,7 +1468,7 @@ private slots:
     // installType == "user" packages become Local rows.
     void mergeLocalOnly_skips_embedded_installType()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("embedded_mod", "1.0", "H_emb", "misc",
                                  QStringLiteral("embedded")),
@@ -1458,7 +1488,7 @@ private slots:
 
     void replaceCatalog_preserves_local_row_when_catalog_still_lacks_it()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({});
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("orphan_mod", "1.0", "H", "misc"),
@@ -1492,7 +1522,7 @@ private slots:
 
     void replaceCatalog_drops_local_row_when_catalog_adopts_the_name()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({});
         model.mergeLocalOnlyInstalled({
             makeInstalledPackage("wallet_ui", "1.0", "H_installed", "wallet"),
@@ -1526,7 +1556,7 @@ private slots:
     // left as a permanently-empty field.
     void replaceCatalog_hasNoColorRole()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({makeCatalogRow("repo1", "storage_ui", "1.0", "H")});
 
         const auto& roles = model.roleNames();
@@ -1560,7 +1590,7 @@ private slots:
         versions[0] = entry;
         row.insert("versions", versions);
 
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({row});
         QCOMPARE(availabilityRole(model, "forum_ui", "provides").toStringList(),
                  (QStringList{"forum.open", "forum.post", "forum.admin", "forum.legacy"}));
@@ -1572,7 +1602,7 @@ private slots:
     {
         // getValidVariants is a separate round trip from the catalog. Starting
         // at "unavailable" would blank the grid until it lands.
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({variantRow("repo1", "a", {"windows-x86_64"})});
         QVERIFY2(availableOf(model, "a"),
                  "rows must stay available while the valid-variant list is unknown");
@@ -1580,7 +1610,7 @@ private slots:
 
     void availability_foreignPlatformIsUnavailable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         model.replaceCatalog({variantRow("repo1", "a", {"windows-x86_64"})});
 
@@ -1592,7 +1622,7 @@ private slots:
     // package is as uninstallable there as a foreign OS is.
     void availability_buildFlavorMismatchIsUnavailable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64-dev"});
         model.replaceCatalog({variantRow("repo1", "a", {"linux-x86_64"})});
 
@@ -1602,7 +1632,7 @@ private slots:
 
     void availability_matchingVariantIsAvailable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         model.replaceCatalog({variantRow("repo1", "a", {"linux-x86_64"})});
 
@@ -1612,7 +1642,7 @@ private slots:
 
     void availability_noVariantsPublished()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         model.replaceCatalog({variantRow("repo1", "a", {})});
 
@@ -1624,7 +1654,7 @@ private slots:
     // installs everywhere.
     void availability_uiQmlWithoutMainInstallsAnywhere()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         QVariantMap row = variantRow("repo1", "a", {});
         setManifestType(row, "ui_qml");
@@ -1638,7 +1668,7 @@ private slots:
     // this model never re-filter.
     void availability_lateVariantListRecomputesAndSignals()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({variantRow("repo1", "a", {"windows-x86_64"})});
         QVERIFY(availableOf(model, "a"));
 
@@ -1652,7 +1682,7 @@ private slots:
     // Idempotent: re-setting the same list must not churn the views.
     void availability_settingTheSameVariantListIsQuiet()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         model.replaceCatalog({variantRow("repo1", "a", {"windows-x86_64"})});
 
@@ -1665,7 +1695,7 @@ private slots:
     // newest alone would hide a package whose older release is installable.
     void availability_oneServableVersionKeepsThePackage()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         QVariantMap row = variantRow("repo1", "a", {"linux-x86_64"});
         QVariantList versions = row.value("versions").toList();
@@ -1683,7 +1713,7 @@ private slots:
 
     void availability_everyVersionRefusedByTheSourceIsUnavailable()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.setValidVariants({"linux-x86_64"});
         QVariantMap row = variantRow("repo1", "a", {"linux-x86_64"});
         QVariantList versions = row.value("versions").toList();
@@ -1704,7 +1734,7 @@ private slots:
     // Chat 0.4.0 needs Delivery 0.4.0 or newer, and the newest is 0.3.3.
     void blockedWhenNoReleaseFitsWhatItNeeds()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "chat_ui", "0.4.0", "C4", {makeDep("delivery_module", ">=0.4.0")}),
             makeCatalogRow("repo1", "delivery_module", "0.3.3", "D33"),
@@ -1720,7 +1750,7 @@ private slots:
     // What it needs needs what no release fits: Chat UI → Chat Module → Delivery.
     void blockedThroughWhatItsDependenciesNeed()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "chat_ui", "0.4.0", "C4", {makeDep("chat_module", ">=0.4.0")}),
             makeCatalogRow("repo1", "chat_module", "0.4.0", "CM4", {makeDep("delivery_module", ">=0.4.0")}),
@@ -1733,7 +1763,7 @@ private slots:
     // Two packages ask ranges no one release fits.
     void blockedWhenNoReleaseFitsEveryRangeAsked()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap shared = makeCatalogRow("repo1", "shared", "2.0.0", "S2");
         appendRelease(shared, "1.0.0");
         model.replaceCatalog({
@@ -1751,7 +1781,7 @@ private slots:
     // Manager plans that; a single pass said blocked.
     void aLaterRangeCanPickAReleaseThatFits()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         QVariantMap lib = makeCatalogRow("repo1", "lib", "2.0.0", "L2", {makeDep("ghost")});
         appendRelease(lib, "1.0.0");
         model.replaceCatalog({
@@ -1768,7 +1798,7 @@ private slots:
     // known, nothing is: a shipped module would read as missing.
     void aPackageListedNowhereBlocksUnlessInstalled()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         model.replaceCatalog({
             makeCatalogRow("repo1", "notes_ui", "1.0.0", "N1", {makeDep("capability_module")}),
         });
@@ -1787,7 +1817,7 @@ private slots:
     // changes nothing says nothing.
     void theCatalogCatchingUpUnblocksIt()
     {
-        AppsModel model;
+        LegacyAppsModel model;
         const QVariantMap chat =
             makeCatalogRow("repo1", "chat_ui", "0.4.0", "C4", {makeDep("delivery_module", ">=0.4.0")});
         model.mergeLocalOnlyInstalled({embedded("capability_module")});

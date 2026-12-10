@@ -52,8 +52,9 @@ public:
                              const QHash<QString, QString>& hashByName);
 
     void setInstallType(const QString& name, const QString& installType);
-    // Off under Logos Core until its work (b) keeps an app's data across a version change (the
-    // owner's "7 yes"): an installed app whose catalog release, or a dependency's, has another
+    // Off by default, and under Logos Core until its work (b) keeps an app's data across a version
+    // change (the owner's "7 yes"); only the legacy runtime turns it on (Fable's F2: off fails
+    // closed, whatever else did or did not start): an installed app whose catalog release, or a dependency's, has another
     // version shows as installed, with no upgrade or downgrade to offer, and `hasUpdate` is false.
     // A hash that differs at the same version still shows (a reinstall changes no version).
     void setVersionChangesOffered(bool offered);
@@ -126,5 +127,5 @@ private:
     // Until what is installed is known, nothing reads as blocked: the
     // modules Basecamp ships are in no catalogue.
     bool m_installedKnown = false;
-    bool m_versionChangesOffered = true;
+    bool m_versionChangesOffered = false;   // fails closed (Fable's F2)
 };

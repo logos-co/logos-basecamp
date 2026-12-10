@@ -64,8 +64,9 @@ public:
     using IntentResponder = std::function<void(const QString& requestId, bool ok, const QString& error,
                                                const QVariant& data, std::function<void(bool heard)> heard)>;
     void setIntentResponder(IntentResponder responder) { m_intentResponder = std::move(responder); }
-    // Off under Logos Core until its work (b) keeps an app's data across an upgrade (the owner's
-    // "7 yes"): a confirm_upgrade is refused with logos::lcn::noVersionChangeYet.
+    // Off by default, and under Logos Core until its work (b) keeps an app's data across an upgrade
+    // (the owner's "7 yes"): a confirm_upgrade is refused with logos::lcn::noVersionChangeYet. Only
+    // the legacy runtime turns it on (Fable's F2).
     void setVersionChangesOffered(bool offered) { m_versionChangesOffered = offered; }
     void setChangeInFlight(std::function<bool()> inFlight) { m_changeInFlight = std::move(inFlight); }
     void restoreAfterChange(const QString& change, bool made, std::function<void()> settled,
@@ -218,7 +219,7 @@ private:
     UIPluginManager* m_uiPluginManager = nullptr;
     AppsModel* m_appsModel = nullptr;
     IntentResponder m_intentResponder;
-    bool m_versionChangesOffered = true;
+    bool m_versionChangesOffered = false;   // fails closed (Fable's F2)
     std::function<bool()> m_changeInFlight;
 
     QString m_pendingInstallRequestId;
