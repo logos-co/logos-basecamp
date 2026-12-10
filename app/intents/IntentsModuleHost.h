@@ -18,6 +18,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <type_traits>
 
 class QTimer;
 class QWidget;
@@ -81,8 +82,12 @@ public:
     // link coordinator can make the key this takes, and shellRequest() never sets the field.
     class LinkKey {
         friend class ::LinkRequestCoordinator;
-        LinkKey() = default;
+        // A body, not `= default` (Q8, Fable's step-1 review): under C++17 a class whose constructor is
+        // only defaulted is still an aggregate, and `LinkKey{}` would compile anywhere.
+        LinkKey() {}
     };
+    static_assert(!std::is_aggregate_v<LinkKey> && !std::is_default_constructible_v<LinkKey>,
+                  "only the link coordinator makes a LinkKey");
     void linkRequest(LinkKey, const QString& intent, const QVariantMap& params, ResultFn done = {});
 
     // "bundled" (the default): a request from what ships with Basecamp opens
