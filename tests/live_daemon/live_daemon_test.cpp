@@ -276,8 +276,15 @@ private slots:
                  qUtf8Printable(status.value(QStringLiteral("shellSocket")).toString()));
         QString shellErr;
         QVERIFY2(managed.shellClient()->ensureConnected(10000, &shellErr), qUtf8Printable(shellErr));
-        QCOMPARE(managed.shellClient()->targetNames(), QStringList({QStringLiteral("package_manager")}));
-        QVERIFY(!managed.shellHasTarget(QStringLiteral("intents")));
+        // With intents_module's description staged, managed mode names the intents instance in
+        // `ui_views.intents` (G985), so the shell has both targets; without it, the PM's only.
+        QStringList targets = managed.shellClient()->targetNames();
+        targets.sort();
+        const bool intentsDescribed = !qEnvironmentVariable("TEST_INTENTS_LCNBD").isEmpty();
+        QCOMPARE(targets, intentsDescribed
+                              ? QStringList({QStringLiteral("intents"), QStringLiteral("package_manager")})
+                              : QStringList({QStringLiteral("package_manager")}));
+        QCOMPARE(managed.shellHasTarget(QStringLiteral("intents")), intentsDescribed);
         QString pmErr;
         const QVariantList installedPkgs = managed.listInstalledPackages(&pmErr);
         QVERIFY2(pmErr.isEmpty(), qUtf8Printable(pmErr));
