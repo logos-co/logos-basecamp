@@ -75,6 +75,14 @@ public:
     void setWatchdogIntervalMs(int ms) { m_watchdogIntervalMs = qMax(200, ms); }
     int watchdogIntervalMs() const { return m_watchdogIntervalMs; }
     void setAutoRecoverOnHang(bool enable) { m_autoRecoverOnHang = enable; }
+    // The person's density (planning's ruling on the theme finding, 2026-12-10): "compact",
+    // "comfortable", "touch", or "" for the platform's default. Sent to the view host as
+    // `DENSITY:<name>` now and at every start; the host's design system takes only its own names, and
+    // a view reads it as Theme.density. False, and nothing sent, for a name that is not one bare
+    // lowercase word, so it can never carry another control line.
+    bool setDensity(const QString& density);
+    // The same for every surface, now and made later (the shell's IShellHost::setViewDensity).
+    static void setPersonsDensity(const QString& density);
 
     qint64 childPid() const;
     bool isChildRunning() const;
@@ -161,6 +169,8 @@ private:
 
     ViewSurfaceSpec m_spec;
     QString m_hostExecutableOverride;
+    QString m_density;
+    bool m_densitySet = false;
     int m_watchdogIntervalMs = 2000;
     bool m_autoRecoverOnHang = false;
 

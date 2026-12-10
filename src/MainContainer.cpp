@@ -5,6 +5,7 @@
 #include "ThemeColours.h"
 #include "ShortcutBridge.h"
 #include <ThemeManager.h>
+#include <ThemeStore.h>
 #include "WorkspaceArea.h"
 
 #include <QQuickWidget>
@@ -81,6 +82,12 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
 
     // Before any QML loads, so the saved theme applies from the first frame.
     m_themeManager = new Logos::ThemeManager(m_host->themesDirectory(), this);
+    // Views in view hosts have no store to read: the host passes them the density, now and at each
+    // change. The theme itself does not reach them yet (a known limit, qml-surface-design.md §2).
+    m_host->setViewDensity(Logos::ThemeStore::instance()->density());
+    connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::densityChanged, this, [this] {
+        m_host->setViewDensity(Logos::ThemeStore::instance()->density());
+    });
 
     setupUi();
 

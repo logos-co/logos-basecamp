@@ -34,7 +34,7 @@ class QWidget;
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Bump on ANY vtable change to IShellHost or IShellObserver.
-constexpr int IShellHost_abi = 4;
+constexpr int IShellHost_abi = 5;
 
 // Host → shell notifications. Implemented shell-side by MainContainer.
 //
@@ -95,6 +95,11 @@ public:
     // Absolute directory for installed themes and the theme choice. The host
     // owns paths, so it follows --user-dir like the rest of the user's data.
     virtual QString themesDirectory() const = 0;
+
+    // The person's density ("compact", "comfortable", "touch"), as the shell's design system has it,
+    // now and at every change. The host passes it to views in view hosts, which have no store of
+    // their own to read (planning's ruling on the theme finding, 2026-12-10).
+    virtual void setViewDensity(const QString& density) = 0;
 
     // nullptr detaches. The shell MUST call setObserver(nullptr) before it is
     // destroyed: host-side callbacks are dispatched from a

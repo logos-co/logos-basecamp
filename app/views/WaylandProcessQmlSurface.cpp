@@ -25,6 +25,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QList>
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QQmlEngine>
@@ -54,6 +55,7 @@
 #include <cerrno>
 #include <cstring>
 #include <algorithm>
+#include <utility>
 
 #include <fcntl.h>
 #include <signal.h>
@@ -213,8 +215,31 @@ bool WaylandProcessQmlSurface::isAvailable(const QString& hostExecutableOverride
 #endif
 }
 
+namespace {
+// The person's density for every surface (setPersonsDensity), and the surfaces alive to tell. GUI
+// thread only, like the surfaces themselves.
+struct PersonsDensity {
+    bool set = false;
+    QString value;
+    QList<WaylandProcessQmlSurface*> surfaces;
+};
+PersonsDensity& personsDensity() {
+    static PersonsDensity d;
+    return d;
+}
+}  // namespace
+
+void WaylandProcessQmlSurface::setPersonsDensity(const QString& density) {
+    auto& d = personsDensity();
+    d.set = true;
+    d.value = density;
+    for (WaylandProcessQmlSurface* s : std::as_const(d.surfaces)) s->setDensity(density);
+}
+
 WaylandProcessQmlSurface::WaylandProcessQmlSurface(QObject* parent)
     : IViewSurfaceHost(parent) {
+    personsDensity().surfaces.append(this);
+    if (personsDensity().set) setDensity(personsDensity().value);
     m_watchdogTimer.setSingleShot(false);
     connect(&m_watchdogTimer, &QTimer::timeout, this, &WaylandProcessQmlSurface::onWatchdogTick);
     m_confinedTimer.setSingleShot(true);
@@ -225,6 +250,7 @@ WaylandProcessQmlSurface::WaylandProcessQmlSurface(QObject* parent)
 }
 
 WaylandProcessQmlSurface::~WaylandProcessQmlSurface() {
+    personsDensity().surfaces.removeAll(this);
     teardownAll();
 }
 
@@ -647,6 +673,8 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     m_refusing = false;
     ++m_spawnGeneration;
     startHost();
+    // Before the view's first frame: the line waits in the socket until the host reads its control.
+    if (m_densitySet) sendControlLine(QStringLiteral("DENSITY:") + m_density);
 
     m_childProcess->start();
     // Close parent's copies of child ends immediately after fork/exec.
@@ -1096,6 +1124,20 @@ void WaylandProcessQmlSurface::startHost() {
 void WaylandProcessQmlSurface::stopHost() {
     m_frames.reset();
     m_host.reset();
+}
+
+bool WaylandProcessQmlSurface::setDensity(const QString& density) {
+    static const QRegularExpression word(QStringLiteral("^[a-z]{0,32}$"));
+    if (!word.match(density).hasMatch()) {
+        qWarning().noquote() << "WaylandProcessQmlSurface: not passing a density that is not one word to"
+                             << m_spec.appName;
+        return false;
+    }
+    m_density = density;
+    m_densitySet = true;
+    if (m_childProcess && m_childProcess->state() != QProcess::NotRunning)
+        sendControlLine(QStringLiteral("DENSITY:") + m_density);
+    return true;
 }
 
 void WaylandProcessQmlSurface::sendActive() {

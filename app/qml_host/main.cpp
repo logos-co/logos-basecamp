@@ -40,6 +40,8 @@
 #include <logos/qt/view/context.hpp>
 #include <logos/qt/view/surface.hpp>
 
+#include <ThemeStore.h>
+
 #include <QByteArray>
 #include <QCommandLineOption>
 #include <QCommandLineParser>
@@ -538,7 +540,7 @@ int main(int argc, char* argv[]) {
     view.setTitle(appName);
     view.resize(initWidth, initHeight);
 
-    // Control socket reader on the Qt GUI thread: handles PING -> PONG, RESIZE, QUIT.
+    // Control socket reader on the Qt GUI thread: handles PING -> PONG, RESIZE, DENSITY, QUIT.
     // Because this runs strictly on the main GUI thread, a hostile QML `while(true){}`
     // wedges this notifier immediately and triggers parent Basecamp's 2-second watchdog.
     // Read into a buffer the reader owns, so a `HOST_SECRET` frame is never copied into a Qt string
@@ -556,6 +558,12 @@ int main(int argc, char* argv[]) {
                 } else if (line.startsWith(QLatin1String("ACTIVE:"))) {
                     // Shown as Host.active only: the shell answers each request itself.
                     if (viewContext) viewContext->setActive(line.mid(7) == QLatin1String("1"));
+                } else if (line.startsWith(QLatin1String("DENSITY:"))) {
+                    // The person's density, from the shell's own setting (planning's ruling on the
+                    // theme finding): the design system takes only its names, and saves nothing here.
+                    if (!Logos::ThemeStore::instance()->setDensity(line.mid(8)))
+                        qWarning().noquote() << "basecamp-qml-host: the shell sent a density the design system"
+                                                " does not have; keeping" << Logos::ThemeStore::instance()->density();
                 } else if (line.startsWith(QLatin1String("PING:"))) {
                     // Echoed as sent: the shell's number and random word (`PING:<seq>:<word>`).
                     sendControlLine(controlFd, QStringLiteral("PONG:") + line.mid(5));

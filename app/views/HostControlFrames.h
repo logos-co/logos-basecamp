@@ -11,6 +11,7 @@
 //   HOST_PROMPT:<seq>:<{title, text, fields}>  HOST_SECRET:<seq>:<n>\n<n raw bytes>
 //                                              HOST_FAILED:<seq>:<code>:<base64 message>
 //                                              ACTIVE:<0|1>  (Host.active, for the view to show)
+//                                              DENSITY:<name>  (the person's density, for Theme)
 //
 // `HOST_SECRET` is the one binary frame (§3.9, point 4): after its header line come n bytes, for each
 // value a 4-byte big-endian length and its UTF-8 bytes. Each end reads and writes it from a buffer it

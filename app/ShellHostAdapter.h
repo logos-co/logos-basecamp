@@ -37,6 +37,7 @@ public:
     void     setCurrentVisibleApp(const QString& name) override;
     QString  displayNameFor(const QString& name) const override;
     QString  themesDirectory() const override;
+    void     setViewDensity(const QString& density) override;
     void     setObserver(IShellObserver* observer) override;
 
 private:

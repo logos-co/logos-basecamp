@@ -34,6 +34,8 @@
 //   Subtest K: the host's resources are an exact list (the control host lists them).
 //   Subtest L: the view host's half of Q1 (S1): a backend whose route ends is reported once
 //              (BACKEND_CRASHED) from the confined host.
+//   Subtest M: the person's density reaches a view in the confined host (DENSITY), at once and on
+//              a change; a name that is not one word never leaves the shell.
 //   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
 //              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
 //   Subtest P: a pong counts only with its ping's random word: forged ones for every number are
@@ -996,6 +998,70 @@ private slots:
         QCOMPARE(crashedSpy.first().at(0).toString(), QStringLiteral("stopping"));
         QTest::qWait(500);
         QCOMPARE(crashedSpy.count(), 1);
+        surface.unload();
+    }
+
+    // Planning's ruling on the theme finding (2026-12-10): the person's density reaches a view in a view
+    // host on the control channel, never through a path (`DENSITY:<name>`, HostControlFrames.h). The
+    // host gives it to the design system's store, which takes only its own names; the view reads it as
+    // Theme.density, at once and on a change. A name that is not one bare word never leaves the shell,
+    // so it cannot carry another line (a QUIT here would end the host). The theme itself does not reach
+    // a view host yet (a known limit, qml-surface-design.md §2).
+    void subtestM_thePersonsDensityReachesTheConfinedHost()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        QVERIFY(QDir().mkpath(app));
+        const QString view = app + QStringLiteral("/Density.qml");
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.write("import QtQuick\nimport Logos.Theme\n"
+                            "Item { width: 100; height: 100\n"
+                            " Component.onCompleted: console.warn(\"VIEWDENSITY \" + Theme.density)\n"
+                            " Connections { target: Theme\n"
+                            "  function onDensityChanged() { console.warn(\"VIEWDENSITY \" + Theme.density) } } }\n")
+                    > 0);
+        }
+        static QStringList lines;
+        static QtMessageHandler previous = nullptr;
+        lines.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("VIEWDENSITY "))) lines << msg.mid(msg.indexOf(QLatin1String("VIEWDENSITY ")));
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+        const auto last = [] { return lines.isEmpty() ? QString() : lines.last(); };
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(hostBin());
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QVERIFY(surface.setDensity(QStringLiteral("touch")));  // before the host starts: sent at its start
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("density");
+        spec.installDir = app;
+        spec.qmlViewPath = view;
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ")
+                                                   + (failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString())));
+        QVERIFY2(surface.confinedAbi() >= kViewHostAbiFloor, "the host did not report CONFINED");
+        QTRY_VERIFY2_WITH_TIMEOUT(last() == QLatin1String("VIEWDENSITY touch"), qUtf8Printable(lines.join(u'|')), 10000);
+
+        QVERIFY(surface.setDensity(QStringLiteral("compact")));
+        QTRY_VERIFY2_WITH_TIMEOUT(last() == QLatin1String("VIEWDENSITY compact"), qUtf8Printable(lines.join(u'|')), 10000);
+
+        // Not one word: refused in the shell, and the host neither ends nor changes.
+        QVERIFY(!surface.setDensity(QStringLiteral("comfortable\nQUIT")));
+        // One word the design system does not have: the host keeps the one it has.
+        QVERIFY(surface.setDensity(QStringLiteral("huge")));
+        QTest::qWait(1000);
+        QVERIFY2(surface.isChildRunning(), "the view host ended");
+        QCOMPARE(last(), QStringLiteral("VIEWDENSITY compact"));
+        qWarning().noquote() << "Density in the confined host:" << lines.join(QStringLiteral(" | "));
         surface.unload();
     }
 
