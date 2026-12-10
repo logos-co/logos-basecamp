@@ -24,6 +24,8 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
     ${BASECAMP_APP}/views/WaylandProcessQmlSurface.h
     ${BASECAMP_APP}/views/WaylandProcessQmlSurface.cpp
+    ${BASECAMP_APP}/lcn/ViewConnection.cpp
+    ${BASECAMP_APP}/lcn/DaemonCtlClient.cpp
 )
 
 target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1)
