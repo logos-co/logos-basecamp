@@ -41,6 +41,7 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/restricted/SandboxLogging.cpp
     ${BASECAMP_APP}/views/ViewHostConfinement.h
     ${BASECAMP_APP}/views/ViewHostConfinement.cpp
+    ${BASECAMP_APP}/views/ViewHostEnvironment.cpp
 )
 
 # BASECAMP_VIEW_HOST_TESTING: the surface's test-only hooks, and the shell taking the control host's

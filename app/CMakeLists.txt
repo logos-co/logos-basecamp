@@ -119,6 +119,8 @@ set(VIEW_SURFACE_SOURCES
     views/InProcessQmlSurface.h
     views/InProcessQmlSurface.cpp
     views/ViewHostConfinement.cpp
+    views/ViewHostEnvironment.h
+    views/ViewHostEnvironment.cpp
     views/ShellViewHost.h
     views/ShellViewHost.cpp
     views/ShellFileFrames.h

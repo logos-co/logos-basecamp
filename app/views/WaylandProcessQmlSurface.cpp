@@ -10,6 +10,7 @@
 #include "restricted/RefusedModulesInterceptor.h"
 #include "restricted/ViewDrops.h"
 #include "views/ViewHostConfinement.h"
+#include "views/ViewHostEnvironment.h"
 
 
 #include <QCoreApplication>
@@ -576,22 +577,17 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     // Build a restricted environment for basecamp-qml-host:
     //   - Strip $HOME, DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, DBUS_SESSION_BUS_ADDRESS, and
     //     XDG_RUNTIME_DIR: there is no runtime directory (G1067)
+    //   - Qt's path variables with only the entries the confined host reads (ViewHostEnvironment.h);
+    //     the others are named in the log
     //   - Force QT_QPA_PLATFORM=wayland + inherited WAYLAND_SOCKET=<wlSv[1]>
     //   - wl_shm software rendering always (G1066). The host sets its Qt variables again itself,
     //     over these, once it is confined.
-    QProcessEnvironment childEnv;
-    const QProcessEnvironment curEnv = QProcessEnvironment::systemEnvironment();
-    const QStringList allowedPassThrough = {
-        QStringLiteral("QT_PLUGIN_PATH"),
-        QStringLiteral("QML2_IMPORT_PATH"),
-        QStringLiteral("QML_IMPORT_PATH"),
-        QStringLiteral("LD_LIBRARY_PATH"),
-        QStringLiteral("FONTCONFIG_FILE"),
-        QStringLiteral("FONTCONFIG_PATH"),
-        QStringLiteral("QT_LOGGING_RULES"),
-    };
-    for (const QString& key : allowedPassThrough) {
-        if (curEnv.contains(key)) childEnv.insert(key, curEnv.value(key));
+    QStringList notPassed;
+    QProcessEnvironment childEnv = viewHostPassedEnvironment(QProcessEnvironment::systemEnvironment(),
+                                                             viewHostReadableFor(hostExe), &notPassed);
+    if (!notPassed.isEmpty()) {
+        qWarning().noquote() << "WaylandProcessQmlSurface: not passed to the view host for" << m_spec.appName
+                             << "(outside what the confined host reads):" << notPassed.join(QStringLiteral("; "));
     }
     childEnv.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
     childEnv.insert(QStringLiteral("WAYLAND_SOCKET"), QString::number(wlSv[1]));
