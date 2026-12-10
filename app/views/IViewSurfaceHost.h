@@ -93,6 +93,12 @@ public:
     // Unmounts QML, cancels in-flight calls, and closes the 1:1 route session.
     virtual void unload() = 0;
 
+    // The view stops and its widget stays, empty, for the shell's stopped panel to stand in front of:
+    // in process its views' contexts, QML and route session go; out of process the view host stops.
+    // Its backend stopped or its view connection ended (Fable, 2026-12-10: "unload, don't cover").
+    // unload() still ends the rest, and the widget goes with the app.
+    virtual void stopView() = 0;
+
 signals:
     void surfaceReady(const QString& appName, QWidget* widget);
     void surfaceFailed(const QString& appName, const QString& error);

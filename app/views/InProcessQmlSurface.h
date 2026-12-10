@@ -42,6 +42,7 @@ public:
     void load(const ViewSurfaceSpec& spec) override;
     bool reload() override;
     void unload() override;
+    void stopView() override;
 
     // The view's `Host` services (QML surface design §3.1): null for a pack with no backend, or a
     // contract the new surface cannot be built from (the old bridge still serves it).
@@ -70,6 +71,8 @@ private:
     // One per engine (a hot reload makes a new engine); each is deleted before the host.
     QList<QPointer<logos::qt::view::ViewContext>> m_viewContexts;
     bool m_loaded = false;
+    // backendCrashed once per load: the old bridge reports the backend and then its alias, the app.
+    bool m_backendGoneReported = false;
 };
 
 }  // namespace logos::views

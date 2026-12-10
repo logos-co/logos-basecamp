@@ -54,12 +54,22 @@ UIPluginManager::UIPluginManager(CoreModuleManager* coreModuleManager,
             this, &UIPluginManager::loadingModulesChanged);
     connect(m_pluginLoader, &PluginLoader::moduleBackendStopped,
             this, [this](const QString& name) {
-                qWarning() << "The backend of" << name << "stopped; reopen the app to restart it";
+                qWarning() << "The backend of" << name << "stopped; its view is stopped too; reopen the app to restart it";
                 if (!m_stoppedApps.contains(name)) {
                     m_stoppedApps.append(name);
                     emit stoppedAppsChanged();
                 }
                 emit appBackendStopped(name, m_uiModuleWidgets.value(name));
+                // Unload, don't cover (Fable, 2026-12-10): the stopped panel stands in the view's place,
+                // and the view stops behind it, with its view connections and every file id they held.
+                // After this signal returns: it comes from inside the surface's own handlers.
+                QPointer<logos::views::IViewSurfaceHost> surface = m_surfaces.value(name);
+                QMetaObject::invokeMethod(this, [this, name, surface] {
+                    if (!surface || m_surfaces.value(name) != surface.data()) return;
+                    surface->stopView();
+                    if (m_coreModuleManager)
+                        if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(name);
+                }, Qt::QueuedConnection);
             });
 }
 

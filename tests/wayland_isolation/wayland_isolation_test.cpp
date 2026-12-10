@@ -22,6 +22,7 @@
 
 #include <QDir>
 #include <QDirIterator>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QElapsedTimer>
 #include <QFile>
@@ -283,8 +284,12 @@ private slots:
                  qUtf8Printable(QStringLiteral("Unexpected filesystem Wayland sockets: %1")
                                     .arg(wlSockets.join(QStringLiteral(", ")))));
 
-        surface.unload();
-
+        // A stopped backend stops the view and keeps its place (Fable, 2026-12-10: "unload, don't
+        // cover"): the view host goes, the container stays for the shell's stopped panel.
+        QPointer<QWidget> place = surface.widget();
+        QVERIFY(place);
+        surface.stopView();
+        QVERIFY(!surface.isLoaded());
         bool gone = false;
         for (int i = 0; i < 30; ++i) {
             if (::kill(static_cast<pid_t>(pid), 0) != 0) {
@@ -293,7 +298,10 @@ private slots:
             }
             QThread::msleep(50);
         }
-        QVERIFY2(gone, "basecamp-qml-host survived unload()");
+        QVERIFY2(gone, "basecamp-qml-host survived stopView()");
+        QVERIFY2(place && surface.widget() == place.data(), "stopView() took the view's place away");
+
+        surface.unload();
     }
 
     // Fable's ruling on A3 (planning workspace, tier5-plans/fable-checks/qml-textdocument-write.md):

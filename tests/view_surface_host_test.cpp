@@ -17,6 +17,7 @@
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/view/context.hpp>
 #include <QQuickWidget>
+#include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -41,13 +42,19 @@ public:
     void cancelCall(std::uint64_t) override {}
     std::uint64_t subscribe(std::string_view, EventCallback) override { return ++m_next; }
     void unsubscribe(std::uint64_t) override {}
-    void setSessionEndedCallback(SessionEndedCallback) override {}
+    void setSessionEndedCallback(SessionEndedCallback cb) override { m_ended = std::move(cb); }
     void close() override { m_open = false; }
     bool isOpen() const override { return m_open; }
+    // The backend stops: the session ends, as the relay ends it.
+    void end()
+    {
+        if (m_ended) m_ended(1, "the backend stopped");
+    }
 
 private:
     std::uint64_t m_next = 0;
     bool m_open = true;
+    SessionEndedCallback m_ended;
 };
 
 // A drag of `file` from outside, as the platform delivers it (spontaneous), onto `target`: enter,
@@ -127,6 +134,56 @@ private slots:
         surface.unload();
         QVERIFY(!surface.host());
         QVERIFY(!surface.isLoaded());
+    }
+
+    // Unload, don't cover (Fable, 2026-12-10). The session's end is what makes a surface report
+    // backendCrashed (today through the old bridge, which holds the session's one end callback); the
+    // shell then stops the view behind its stopped panel: the view's context, QML and route session go,
+    // and its widget stays in the workspace. (UIPluginManager makes the call; not driven here.)
+    void aStoppedBackendStopsTheViewAndKeepsItsPlace()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+        QFile f(qmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("import QtQuick\nimport Logos.View 1.0\nItem { width: 100; height: 100; property bool up: Backend.ready }\n");
+        f.close();
+
+        InProcessQmlSurface surface;
+        QSignalSpy failedSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QSignalSpy crashedSpy(&surface, &IViewSurfaceHost::backendCrashed);
+        auto session = std::make_shared<SilentSession>();
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("demo");
+        spec.backendModule = QStringLiteral("demo_backend");
+        spec.installDir = tmp.path();
+        spec.qmlViewPath = qmlPath;
+        spec.routeSession = session;
+        spec.contractDesc = std::make_shared<logos::qt::ContractDescription>();
+        surface.load(spec);
+        QTRY_VERIFY(surface.isLoaded() || failedSpy.count() > 0);
+        QVERIFY2(failedSpy.isEmpty(), failedSpy.isEmpty() ? "" : qPrintable(failedSpy.first().at(1).toString()));
+        QPointer<QWidget> place = surface.widget();
+        QPointer<QQuickWidget> quick = surface.quickWidget();
+        QVERIFY(place && quick && quick->rootObject());
+
+        session->end();
+        QTRY_COMPARE(crashedSpy.count(), 1);
+        QCOMPARE(crashedSpy.first().at(0).toString(), QStringLiteral("demo"));
+        QTest::qWait(50);
+        QCOMPARE(crashedSpy.count(), 1);  // once, though the old bridge reports the backend and its alias
+
+        surface.stopView();
+        QVERIFY(!surface.isLoaded());
+        QVERIFY(!surface.viewContext());
+        QVERIFY(!surface.host());
+        QVERIFY(!session->isOpen());
+        QVERIFY2(place, "stopView() took the view's place away");
+        QVERIFY2(quick && !quick->rootObject(), "the view's QML outlived stopView()");
+
+        surface.unload();
+        delete place.data();  // the workspace owns it in the shell
     }
 
     // §3.9, §7 "secrets": while the shell's prompt is up with a value typed in it, a planted view walks

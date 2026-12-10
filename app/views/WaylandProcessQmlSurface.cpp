@@ -383,6 +383,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
 #ifndef LOGOS_HAS_WAYLAND_COMPOSITOR
     return false;
 #else
+    m_backendGoneReported = false;
     const QString hostExe = resolveHostExecutable(m_hostExecutableOverride);
     if (hostExe.isEmpty()) {
         emit surfaceFailed(m_spec.appName, QStringLiteral("basecamp-qml-host executable not found"));
@@ -614,6 +615,13 @@ void WaylandProcessQmlSurface::unload() {
     teardownAll();
 }
 
+// The view host stops (its saves end, its dialogs answer nobody); the compositor and the container
+// stay, showing nothing, until the app goes.
+void WaylandProcessQmlSurface::stopView() {
+    stopChildProcess(/*forceKill=*/false);
+    m_loaded = false;
+}
+
 void WaylandProcessQmlSurface::killChild() {
     stopChildProcess(/*forceKill=*/true);
 }
@@ -772,7 +780,10 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
     if (m_frames && m_frames->handle(line)) return;
 
     if (line == QLatin1String("BACKEND_CRASHED")) {
-        emit backendCrashed(m_spec.appName);
+        if (!m_backendGoneReported) {
+            m_backendGoneReported = true;
+            emit backendCrashed(m_spec.appName);
+        }
         return;
     }
 

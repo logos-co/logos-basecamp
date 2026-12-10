@@ -97,6 +97,7 @@ public:
     void load(const ViewSurfaceSpec& spec) override;
     bool reload() override;
     void unload() override;
+    void stopView() override;
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
@@ -161,6 +162,8 @@ private:
     uint m_lastWaylandPingSerial = 0;
 
     bool m_loaded = false;
+    // backendCrashed once per view host: its old bridge reports the backend and then its alias.
+    bool m_backendGoneReported = false;
     bool m_hung = false;
     quint64 m_spawnGeneration = 0;
     QByteArray m_childOutputBuf;

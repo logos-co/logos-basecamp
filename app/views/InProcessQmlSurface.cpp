@@ -80,6 +80,7 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
     }
 
     m_bridge = new LogosQmlBridge(this);
+    m_backendGoneReported = false;
 
     // The new surface (QML surface design §3.1), beside the old bridge: one `Host` per view.
     if (m_spec.routeSession && m_spec.contractDesc) {
@@ -95,7 +96,8 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
     }
 
     connect(m_bridge, &LogosQmlBridge::viewModuleCrashed, this, [this](const QString& mod) {
-        if (mod == m_spec.backendModule || mod == m_spec.appName) {
+        if ((mod == m_spec.backendModule || mod == m_spec.appName) && !m_backendGoneReported) {
+            m_backendGoneReported = true;
             emit backendCrashed(m_spec.appName);
         }
     });
@@ -285,6 +287,11 @@ bool InProcessQmlSurface::reload() {
 }
 
 void InProcessQmlSurface::unload() {
+    teardownInternal();
+}
+
+// teardownInternal leaves the widget to its owner: the workspace keeps it, empty, until the app goes.
+void InProcessQmlSurface::stopView() {
     teardownInternal();
 }
 
