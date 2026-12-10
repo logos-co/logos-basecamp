@@ -48,7 +48,12 @@ public:
         return url;
     }
 
-    // The folders of the six under `importRoots` (Qt's import paths) that exist.
+    // The folders of the six under `importRoots` (Qt's import paths) that exist. Roots inside the
+    // program's resources (`qrc:`, `:`) are skipped (Fable's smaller point on f6fe657): every output
+    // the flake builds links a shared Qt, whose modules are folders, and the resources hold only
+    // Basecamp's own static modules (src/CMakeLists.txt's qt_import_qml_plugins). A static Qt would
+    // put the six there, out of this refusal's sight; qt-ios is the one such target, and no flake
+    // output builds it. QmlSandbox::refusedModulesInProcess() still checks before each view loads.
     static QHash<QString, QString> refusedDirsUnder(const QStringList& importRoots) {
         QHash<QString, QString> dirs;
         for (const QString& p : importRoots) {
