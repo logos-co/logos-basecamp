@@ -49,13 +49,15 @@ struct Chooser {
     std::optional<ShellFileDialogs::Chosen> pending;
     std::optional<ShellFileDialogs::Typed> typing;
     int opened = 0;
+    qv::PromptRequest lastPrompt;
     ShellFileDialogs dialogs()
     {
         ShellFileDialogs d;
         // The host's closes (Q5) answer as a cancel, as the platform's dialogs do.
-        d.prompt = [this](QWidget*, const QString&, const qv::PromptRequest&,
+        d.prompt = [this](QWidget*, const QString&, const qv::PromptRequest& r,
                           ShellFileDialogs::Typed t) -> ShellFileDialogs::Close {
             ++opened;
+            lastPrompt = r;
             typing = std::move(t);
             return [this] {
                 if (!typing) return;
@@ -285,7 +287,7 @@ private slots:
     {
         qv::PromptRequest req;
         req.title = QStringLiteral("Unlock");
-        req.fields = {qv::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), true, 64},
+        req.fields = {qv::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), true, 64, 8},
                       qv::PromptField{QStringLiteral("pin"), QStringLiteral("PIN"), false, 0}};
         std::optional<qv::HostError> refused;
         m_viewHost->prompt(req, [&](qv::SecretValues* v, qv::HostError e) {
@@ -304,6 +306,11 @@ private slots:
             for (const auto& x : *v) got << QByteArray(reinterpret_cast<const char*>(x.data()), qsizetype(x.size()));
         });
         QTRY_VERIFY(m_chooser.typing);
+        // The fields' sizes crossed too (Q4): the shell's sheet holds both ends.
+        QCOMPARE(m_chooser.lastPrompt.fields.size(), 2);
+        QCOMPARE(m_chooser.lastPrompt.fields[0].maxBytes, 64u);
+        QCOMPARE(m_chooser.lastPrompt.fields[0].minBytes, 8u);
+        QCOMPARE(m_chooser.lastPrompt.fields[1].minBytes, 0u);
         const QByteArray secret = QStringLiteral("pässwörd-0451").toUtf8();
         m_chooser.type({secret, QByteArray("8642")});
         QTRY_VERIFY(answered);

@@ -31,6 +31,18 @@ std::optional<QJsonObject> object(const QByteArray& b64Text)
     return doc.object();
 }
 
+// An optional whole number of bytes, 0 to 2^32-1, at `key`; false when it is there and is not one.
+bool sizeAt(const QJsonObject& o, const char* key, std::uint32_t* out)
+{
+    const QJsonValue v = o.value(QLatin1String(key));
+    if (v.isUndefined()) return true;
+    if (!v.isDouble() || v.toDouble() < 0 || v.toDouble() > 4294967295.0 ||
+        v.toDouble() != static_cast<double>(static_cast<qint64>(v.toDouble())))
+        return false;
+    *out = static_cast<std::uint32_t>(v.toDouble());
+    return true;
+}
+
 QJsonArray filtersJson(const QList<qv::FileFilter>& filters)
 {
     QJsonArray out;
@@ -150,7 +162,8 @@ QByteArray encodePrompt(const qv::PromptRequest& r)
         fields.append(QJsonObject{{QStringLiteral("field"), f.field},
                                   {QStringLiteral("label"), f.label},
                                   {QStringLiteral("confirm"), f.confirm},
-                                  {QStringLiteral("maxBytes"), static_cast<qint64>(f.maxBytes)}});
+                                  {QStringLiteral("maxBytes"), static_cast<qint64>(f.maxBytes)},
+                                  {QStringLiteral("minBytes"), static_cast<qint64>(f.minBytes)}});
     return b64(QJsonObject{{QStringLiteral("title"), r.title},
                            {QStringLiteral("text"), r.text},
                            {QStringLiteral("fields"), fields}});
@@ -171,13 +184,7 @@ std::optional<qv::PromptRequest> decodePrompt(const QByteArray& b64Text)
         const QJsonValue confirm = f.value(QStringLiteral("confirm"));
         if (!confirm.isUndefined() && !confirm.isBool()) return std::nullopt;
         field.confirm = confirm.toBool(false);
-        const QJsonValue max = f.value(QStringLiteral("maxBytes"));
-        if (!max.isUndefined()) {
-            if (!max.isDouble() || max.toDouble() < 0 || max.toDouble() > 4294967295.0 ||
-                max.toDouble() != static_cast<double>(static_cast<qint64>(max.toDouble())))
-                return std::nullopt;
-            field.maxBytes = static_cast<std::uint32_t>(max.toDouble());
-        }
+        if (!sizeAt(f, "maxBytes", &field.maxBytes) || !sizeAt(f, "minBytes", &field.minBytes)) return std::nullopt;
         r.fields.append(field);
     }
     return r;

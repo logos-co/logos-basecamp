@@ -41,13 +41,20 @@ QString ShellPromptDialog::checkRequest(const qv::PromptRequest& request)
 {
     if (QString why = checkText(request.title, 128, "the title", false); !why.isEmpty()) return why;
     if (QString why = checkText(request.text, 1024, "the text", true); !why.isEmpty()) return why;
+    // Q4: newlines alone would make the sheet taller than the screen.
+    if (request.text.count(QLatin1Char('\n')) >= kMaxTextLines)
+        return QStringLiteral("the text is over %1 lines").arg(kMaxTextLines);
     if (request.fields.isEmpty() || request.fields.size() > 4) return QStringLiteral("a prompt asks for 1 to 4 fields");
     QSet<QString> seen;
     for (const qv::PromptField& f : request.fields) {
         if (f.field.isEmpty()) return QStringLiteral("a prompt field has no name");
+        // Q4: with no label the sheet shows the name, so it is held to a label's rules.
+        if (QString why = checkText(f.field, 64, "a field's name", false); !why.isEmpty()) return why;
         if (seen.contains(f.field)) return QStringLiteral("a prompt field appears twice");
         seen.insert(f.field);
         if (QString why = checkText(f.label, 64, "a label", false); !why.isEmpty()) return why;
+        if (f.minBytes > static_cast<std::uint32_t>(limitOf(f)))
+            return QStringLiteral("a prompt field's least size is over what it may hold");
     }
     return {};
 }
@@ -75,6 +82,7 @@ ShellPromptDialog::ShellPromptDialog(QWidget* parent, const QString& appLabel, c
         const qv::PromptField& f = request.fields.at(i);
         Row row;
         row.limit = limitOf(f);
+        row.least = static_cast<int>(f.minBytes);  // at most limit: checkRequest
         row.value = new QLineEdit(this);
         row.value->setObjectName(QStringLiteral("value.%1").arg(i));
         row.value->setEchoMode(QLineEdit::Password);
@@ -112,11 +120,22 @@ ShellPromptDialog::~ShellPromptDialog()
 void ShellPromptDialog::recheck()
 {
     QString why;
+    bool tooShort = false;
     for (const Row& r : std::as_const(m_rows)) {
         const qsizetype bytes = r.value->text().toUtf8().size();
         if (bytes > r.limit) {
             why = tr("A value is over %1 bytes.").arg(r.limit);
             break;
+        }
+        // Q4: the field's least size, so a short value is not sent only to come back INVALID_PARAMS.
+        // An empty field keeps OK off without a word.
+        if (bytes < r.least) {
+            tooShort = true;
+            if (bytes > 0) {
+                why = tr("A value needs at least %1 bytes.").arg(r.least);
+                break;
+            }
+            continue;
         }
         if (r.again && r.again->text() != r.value->text()) {
             why = tr("The two entries do not match.");
@@ -125,7 +144,7 @@ void ShellPromptDialog::recheck()
     }
     m_problem->setText(why);
     m_problem->setVisible(!why.isEmpty());
-    m_buttons->button(QDialogButtonBox::Ok)->setEnabled(why.isEmpty());
+    m_buttons->button(QDialogButtonBox::Ok)->setEnabled(why.isEmpty() && !tooShort);
 }
 
 QString ShellPromptDialog::problem() const { return m_problem->text(); }
