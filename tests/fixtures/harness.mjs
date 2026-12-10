@@ -147,13 +147,16 @@ export function assertNoNewQmlErrors(text = null) {
 }
 
 // Adds the G-ERR/G-ALIVE epilogue and { xfail } support (loud on unexpected pass).
-export function makeTest(frameworkTest) {
+// `before` runs after the QML-error baseline and before the body, inside the
+// same try, so a setup failure fails the test and still gets the epilogue.
+export function makeTest(frameworkTest, { before } = {}) {
   return function test(name, body, opts = {}) {
     const { xfail, ...frameworkOpts } = opts;
     frameworkTest(name, async (app) => {
       markQmlErrorBaseline();
       let bodyError = null;
       try {
+        if (before) await before(app);
         await body(app);
       } catch (e) {
         bodyError = e;

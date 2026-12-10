@@ -69,7 +69,7 @@ pkgs.runCommand "logos-basecamp-integration-test" {
   # the same capability, and the real duplicate (wallet_ui) cannot be
   # co-installed.
   #
-  # Without this the intent cases in ui-tests.mjs find no requester and skip
+  # Without this the intent cases in tests/ui/intents.mjs find no requester and skip
   # themselves, which reads as a pass.
   PATH="${pkgs.nodejs}/bin:$PATH" \
     ${pkgs.bash}/bin/bash ${src}/tests/fixtures/intents/build-installed.sh "$LOGOS_USER_DIR"
@@ -102,7 +102,7 @@ pkgs.runCommand "logos-basecamp-integration-test" {
     done
   '') seedModules}
 
-  # QML-only ui_qml apps that fail to load, so ui-tests.mjs can assert that a
+  # QML-only ui_qml apps that fail to load, so tests/ui/load-failure.mjs can assert that a
   # load failure is surfaced to the user (loadFailed dialog) instead of a
   # spinner that silently disappears. broken_view_fixture fails to compile
   # (async pre-compile); required_prop_fixture compiles but fails when it is
