@@ -502,6 +502,10 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     }
     childEnv.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("wayland"));
     childEnv.insert(QStringLiteral("WAYLAND_SOCKET"), QString::number(wlSv[1]));
+    // The host's Qt messages (its QML's console output and errors included) go to the pipe the shell
+    // logs, as the shell's own do (main.cpp). Without it Qt sends them to the journal when stderr is
+    // not a terminal, and they are lost to Basecamp's log.
+    childEnv.insert(QStringLiteral("QT_FORCE_STDERR_LOGGING"), QStringLiteral("1"));
     // Never the user's own runtime directory, which holds the session's Wayland, D-Bus and agent
     // sockets: one of the view's own.
     childEnv.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtimeDir);
