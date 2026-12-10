@@ -144,6 +144,23 @@ std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8
     return snap;
 }
 
+QString openingStillHolds(const ViewPairsSnapshot& before, const ViewPairsSnapshot& after, const QString& app) {
+    if (before.revision == after.revision) return {};
+    auto pairOf = [&app](const ViewPairsSnapshot& s) -> const ViewPair* {
+        for (const ViewPair& p : s.pairs)
+            if (p.app == app) return &p;
+        return nullptr;
+    };
+    if (before.inProcess.contains(app) && !after.inProcess.contains(app))
+        return QStringLiteral("The node's operator removed the mark on %1 while it was opening.").arg(app);
+    const ViewPair* was = pairOf(before);
+    const ViewPair* now = pairOf(after);
+    const bool same = (!was && !now)
+                      || (was && now && was->pair == now->pair && was->backend == now->backend && was->view == now->view);
+    if (!same) return QStringLiteral("%1 was removed or installed again while it was opening.").arg(app);
+    return {};
+}
+
 QString viewNotOpenedMessage(const QString& app) {
     return QStringLiteral("%1 was not opened. Its screens would run with Logos Basecamp's own authority, since this "
                           "system has no confined view host. The node's operator has not marked %1 to run inside Logos "

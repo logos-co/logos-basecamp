@@ -106,6 +106,13 @@ ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfine
 // grabToImage's saveToFile). The sandbox is a second line; the boundary is a confined view host.
 QString viewNotOpenedMessage(const QString& app);
 
+// Whether the facts an app's view was opened on still hold once its files have loaded. The shell
+// reads view-pairs, then loads the app's files; a removal of the app and an install of another
+// package of the same name between the two (basecamp-fixes, with G1050's signer-bound mark) show
+// here as another pair for the app, a pair appearing or going, or the operator's mark gone. Empty
+// when they hold; otherwise why not, for the person.
+QString openingStillHolds(const ViewPairsSnapshot& before, const ViewPairsSnapshot& after, const QString& app);
+
 // daemon-config `ui_views`, as far as the shell needs it.
 struct UiViewsSettings {
     bool present = false;

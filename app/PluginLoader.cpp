@@ -331,10 +331,19 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     processHost = request.hotReloadDir.isEmpty() && logos::views::WaylandProcessQmlSurface::isAvailable();
     processHostConfined = processHost && logos::views::WaylandProcessQmlSurface::confinementAvailable();
 #endif
+    // The view-pairs this opening is decided on. It is read again once the view has loaded: a removal
+    // and a new install of the app between the two would otherwise load another publisher's files
+    // under this decision (openingStillHolds).
+    std::optional<logos::lcn::ViewPairsSnapshot> openedOn;
 #ifdef LOGOS_MOCK_BACKEND
     const bool marked = true;  // the fixture backend has no node and no operator (development only)
 #else
-    const bool marked = lcn && lcn->appMayRunInProcess(request.name);
+    if (lcn) {
+        QString pairsErr;
+        openedOn = lcn->viewPairs(&pairsErr);
+        if (!openedOn) qWarning().noquote() << "PluginLoader:" << pairsErr;
+    }
+    const bool marked = openedOn && openedOn->inProcess.contains(request.name);
 #endif
     const auto opening =
         logos::lcn::decideViewOpening(processHost, processHostConfined, marked, request.configuredPair);
@@ -433,8 +442,31 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     if (!surface) {
         surface = new logos::views::InProcessQmlSurface(this);
     }
+    // Whether the opening still stands on what it was decided on (openingStillHolds): empty, or why
+    // not. An unreadable view-pairs answer is a no.
+    auto stillHolds = [this, openedOn, appName]() -> QString {
+        if (!openedOn) return {};
+        auto* rt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+        QString pairsErr;
+        const auto now = rt ? rt->viewPairs(&pairsErr) : std::nullopt;
+        if (!now)
+            return QStringLiteral("Logos Basecamp could not confirm that %1 is still the app it was opening: %2")
+                .arg(appName, rt ? pairsErr : QStringLiteral("not connected to a node"));
+        return logos::lcn::openingStillHolds(*openedOn, *now, appName);
+    };
     connect(surface, &logos::views::IViewSurfaceHost::surfaceReady, this,
-            [this, surface, appName, backendMod](const QString& name, QWidget*) {
+            [this, surface, appName, backendMod, stillHolds](const QString& name, QWidget*) {
+                // Once more after the files have loaded: a change while they were read shows here.
+                // The surface is torn down after this signal returns, not inside it.
+                if (const QString changed = stillHolds(); !changed.isEmpty()) {
+                    QTimer::singleShot(0, surface, [surface] {
+                        surface->unload();
+                        surface->deleteLater();
+                    });
+                    setLoading(name, false);
+                    emit pluginLoadFailed(name, changed + QStringLiteral(" It was closed; open it again."));
+                    return;
+                }
                 if (m_intentsHost && !backendMod.isEmpty())
                     m_intentsHost->registerBackend(appName, backendMod);
                 setLoading(name, false);
@@ -452,5 +484,11 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                 emit moduleBackendStopped(name);
             });
 
+    // Right before the files are read: the view instance's opening above can take seconds.
+    if (const QString changed = stillHolds(); !changed.isEmpty()) {
+        surface->deleteLater();
+        fail(changed + QStringLiteral(" It was not opened; open it again."));
+        return;
+    }
     surface->load(spec);
 }

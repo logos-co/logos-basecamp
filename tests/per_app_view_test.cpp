@@ -491,6 +491,56 @@ private slots:
         QVERIFY2(!m.contains(QStringLiteral("sandboxed")), qPrintable(m));
     }
 
+    // basecamp-fixes on G1050: the shell reads view-pairs, then loads the app's files. A removal and a
+    // new install between the two show once the view has loaded. Planted control: the same record, or
+    // a change to another app only, keeps the view.
+    void anOpeningIsCheckedAgainOnceTheViewHasLoaded()
+    {
+        auto pair = [](const char* id, const char* app, const char* backend, const char* view) {
+            ViewPair p;
+            p.pair = QString::fromLatin1(id);
+            p.app = QString::fromLatin1(app);
+            p.backend = QString::fromLatin1(backend);
+            p.view = QString::fromLatin1(view);
+            p.state = QStringLiteral("ready");
+            p.usable = true;
+            return p;
+        };
+        ViewPairsSnapshot before;
+        before.revision = 7;
+        before.inProcess = {QStringLiteral("chat_ui")};
+        before.pairs = {pair("0000000a", "chat_ui", "b1", "v1"), pair("0000000b", "storage_ui", "b2", "v2")};
+        const QString app = QStringLiteral("chat_ui");
+
+        QVERIFY(openingStillHolds(before, before, app).isEmpty());
+        ViewPairsSnapshot other = before;  // another app installed: the revision moves, chat_ui's facts do not
+        other.revision = 8;
+        other.pairs.push_back(pair("0000000c", "openmetrics_ui", "b3", "v3"));
+        QVERIFY(openingStillHolds(before, other, app).isEmpty());
+
+        ViewPairsSnapshot reinstalled = before;  // removed, then another package of the same name
+        reinstalled.revision = 9;
+        reinstalled.pairs[0] = pair("0000000d", "chat_ui", "b4", "v4");
+        const QString why = openingStillHolds(before, reinstalled, app);
+        QVERIFY2(why.contains(QStringLiteral("installed again")), qPrintable(why));
+
+        ViewPairsSnapshot gone = before;
+        gone.revision = 9;
+        gone.pairs.erase(gone.pairs.begin());
+        QVERIFY(!openingStillHolds(before, gone, app).isEmpty());
+
+        ViewPairsSnapshot unmarked = before;
+        unmarked.revision = 9;
+        unmarked.inProcess.clear();
+        QVERIFY(openingStillHolds(before, unmarked, app).contains(QStringLiteral("mark")));
+
+        ViewPairsSnapshot appeared = before;  // no pair when it opened, one now
+        appeared.pairs.erase(appeared.pairs.begin());
+        ViewPairsSnapshot appearedAfter = before;
+        appearedAfter.revision = 9;
+        QVERIFY(!openingStillHolds(appeared, appearedAfter, app).isEmpty());
+    }
+
     // G1050 (basecamp-fixes): managed mode marks a built-in app in `in_process` only when the bundle
     // completed its pair; logosd refuses an `in_process` name that is no built-in app. Planted
     // control: with both pairs, both are marked, once each, after what the operator listed.
