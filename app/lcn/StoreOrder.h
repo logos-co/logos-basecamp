@@ -177,6 +177,13 @@ struct InstallOutcome {
     QString instance;
 };
 
+// Text for a requester, with every local file path taken out (Fable's smaller point on 70b4d0a): the
+// Package Manager's, lcn_call's and logosd's failure text can name a socket, a store file or a home
+// directory, and none of that is the requester's to know. An absolute POSIX path of two segments or
+// more, a `~/` path, a Windows drive path and a file: URL each become "<local path>"; an https URL's
+// path is not one.
+QString withoutPaths(const QString& text);
+
 // What the person and the requester are told while version changes are off.
 QString noVersionChangeYet(const QString& package);
 

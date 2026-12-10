@@ -162,6 +162,21 @@ QString noVersionChangeYet(const QString& package) {
         .arg(package.isEmpty() ? QStringLiteral("the app") : package);
 }
 
+QString withoutPaths(const QString& text) {
+    // Not after a word character, a dot, a colon or a slash, so `https://host/a/b`, `a/b` and
+    // `x.y/z` are left as they are.
+    static const QRegularExpression posix(QStringLiteral(R"((?<![\w.:/~])/[^\s/:'"`,;()]+(?:/[^\s/:'"`,;()]*)+)"));
+    static const QRegularExpression home(QStringLiteral(R"((?<![\w.:/])~/[^\s'"`,;()]*)"));
+    static const QRegularExpression windows(QStringLiteral(R"((?<![\w])[A-Za-z]:\\[^\s'"`,;()]*)"));
+    static const QRegularExpression fileUrl(QStringLiteral(R"(file://[^\s'"`,;()]*)"), QRegularExpression::CaseInsensitiveOption);
+    QString out = text;
+    out.replace(fileUrl, QStringLiteral("<local path>"));
+    out.replace(posix, QStringLiteral("<local path>"));
+    out.replace(home, QStringLiteral("<local path>"));
+    out.replace(windows, QStringLiteral("<local path>"));
+    return out;
+}
+
 ChangeNotice withdrawnBeforeChange(const QString& package, bool install) {
     const QString name = package.isEmpty() ? QStringLiteral("The app") : package;
     return install ? ChangeNotice{QStringLiteral("Not installed"),
@@ -203,7 +218,7 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     auto fail = [&](const QString& code, const QString& message) {
         out.ok = false;
         out.errorCode = code;
-        out.message = message;
+        out.message = withoutPaths(message);  // display-safe: it carries the node's own failure text
         return out;
     };
 

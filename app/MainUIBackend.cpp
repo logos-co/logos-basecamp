@@ -1171,10 +1171,13 @@ bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const Q
                         ? data.value<QJSValue>().toVariant()
                         : data;
 
+    // The node's failure text (the Package Manager's, lcn_call's, logosd's) never takes a local
+    // path to the requester (Fable's smaller point on 70b4d0a).
+    const QString shown = logos::lcn::withoutPaths(error);
     if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId))
-        return m_intentsHost->respondShell(requestId, ok, flat, error, std::move(heard));
+        return m_intentsHost->respondShell(requestId, ok, flat, shown, std::move(heard));
     const bool taken = m_intentBroker && m_shellEndpoint
-        && m_intentBroker->submitResponse(m_shellEndpoint.get(), requestId, ok, flat, error);
+        && m_intentBroker->submitResponse(m_shellEndpoint.get(), requestId, ok, flat, shown);
     if (heard) heard(taken);
     return taken;
 }

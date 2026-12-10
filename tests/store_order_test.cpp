@@ -53,6 +53,7 @@ struct FakeNode {
     QString installedRoot = hex('a', 32);                        // what install_package installs
     QString installedVersion = QStringLiteral("1.2.0");
     QString installedPackage;   // what install_package's record names; empty: the package asked for
+    QString installError;       // install_package fails with this, when set
     QString metaBackend = QStringLiteral("chat_ui_backend");
     bool createRefused = false;
     int createRefusals = 0;       // this many creates are refused, then they answer
@@ -78,9 +79,13 @@ struct FakeNode {
             return installedBefore;
         };
         o.install = [this](const QString& p, const QString& v, const std::optional<PackageSource>& from,
-                           QString*) -> std::optional<QJsonObject> {
+                           QString* err) -> std::optional<QJsonObject> {
             calls << QStringLiteral("install %1@%2").arg(p, v);
             installedFrom = from;
+            if (!installError.isEmpty()) {
+                *err = installError;
+                return std::nullopt;
+            }
             return record(installedPackage.isEmpty() ? p : installedPackage, installedVersion, installedRoot);
         };
         o.remove = [this](const QString& p, const QString& v, QString*) {
@@ -159,6 +164,7 @@ private slots:
     void anApprovalWithNoPlanFailsClosed();
     void anUndoRemovesWhatWasInstalled();
     void aRefusedCreateClearsThePinItSet();
+    void localPathsNeverReachTheRequester();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -658,6 +664,30 @@ void TestStoreOrder::aRefusedCreateClearsThePinItSet() {
     QVERIFY(!c.ok && c.startUnconfirmed);
     QVERIFY(!control.calls.join(QLatin1Char('|')).contains(QStringLiteral("unpin")));
     QVERIFY(!control.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
+}
+
+// Fable's smaller point on 70b4d0a: the Package Manager's, lcn_call's and logosd's failure text went
+// to the requester as it was. Planted controls: text with no local path, an https URL and relative
+// names are left as they are.
+void TestStoreOrder::localPathsNeverReachTheRequester() {
+    QCOMPARE(withoutPaths(QStringLiteral("cannot open /Users/someone/.local/state/lcn/store/abc.lgx")),
+             QStringLiteral("cannot open <local path>"));
+    QCOMPARE(withoutPaths(QStringLiteral("connect /run/user/501/logosd/logosctl.sock: refused")),
+             QStringLiteral("connect <local path>: refused"));
+    QCOMPARE(withoutPaths(QStringLiteral("at '~/x/y.lgx' and (C:\\Users\\me\\x.lgx)")),
+             QStringLiteral("at '<local path>' and (<local path>)"));
+    QCOMPARE(withoutPaths(QStringLiteral("from file:///Users/someone/x.lgx")), QStringLiteral("from <local path>"));
+    for (const QString& kept : {QStringLiteral("invalid-params: the handoff carries another commitment"),
+                                QStringLiteral("from https://packages.example.org/a/b.lgx"),
+                                QStringLiteral("chat_ui/1.2.0 and 1/2 of x.y/z"), QStringLiteral("NOT_READY")})
+        QCOMPARE(withoutPaths(kept), kept);
+
+    FakeNode n;
+    n.installError = QStringLiteral("package-unavailable: cannot read /home/someone/.cache/lcn/chat_ui.lgx");
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY2(!o.message.contains(QStringLiteral("/home/")), qUtf8Printable(o.message));
+    QVERIFY2(o.message.contains(QStringLiteral("package-unavailable: cannot read <local path>")), qUtf8Printable(o.message));
 }
 
 QTEST_MAIN(TestStoreOrder)
