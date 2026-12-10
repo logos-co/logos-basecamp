@@ -107,6 +107,11 @@ QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overrideP
 
 bool WaylandProcessQmlSurface::confinementAvailable() {
     // Core's sandbox library confines a view host; until it is wired in, none is confined.
+    //
+    // The gate (Fable's ruling on A3, planning workspace tier5-plans/fable-checks/
+    // qml-textdocument-write.md): this stays false until evil_app/FileReach.qml's writes fail inside
+    // the confined host, in wayland_isolation_test. A skip of that probe is a failure. True here makes
+    // PluginLoader open any app's view in a view host, unmarked, so the probe is what stands behind it.
     return false;
 }
 

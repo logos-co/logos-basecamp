@@ -5,6 +5,13 @@
 #   - Subtest B: `SIGKILL` of `basecamp-qml-host` -> `surfaceCrashed` + clean recovery,
 #   - Subtest C: hostile QML `while(true){}` -> parent event loop stays < 100 ms latency,
 #                2-second watchdog detects hang (`surfaceHung`), kills child, zero orphans!
+#   - Subtest D: `tests/sandbox/evil_app/FileReach.qml` in the view host (Fable's A3 ruling): reads
+#                refused, the writes Qt hands a view pinned as the known limit while no host is confined.
+#
+# The output is also the harness for the view-host confinement plan's measured run (§2.8) and its
+# gate (§5.2): `bin/wayland-isolation-harness [subtest]` runs the test binary outside a Nix build,
+# with the host at `libexec/basecamp-qml-host` unless `BASECAMP_QML_HOST_BIN` names another (a
+# wrapper that runs it under strace, or with a shim), and a throwaway HOME.
 { pkgs
 , common
 , src
@@ -69,8 +76,30 @@ common.stdenv.mkDerivation {
 
   installPhase = ''
     runHook preInstall
-    mkdir -p $out
+    mkdir -p $out/bin $out/libexec $out/share/evil_app
     echo "wayland out-of-process isolation test passed" > $out/result.txt
+    install -m 0755 build-wayland-isolation/wayland_isolation_test $out/libexec/wayland_isolation_test
+    install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host $out/libexec/basecamp-qml-host
+    install -m 0644 tests/sandbox/evil_app/FileReach.qml $out/share/evil_app/FileReach.qml
+    cat > $out/bin/wayland-isolation-harness <<EOF
+    #!${pkgs.runtimeShell}
+    # The wayland isolation test outside a Nix build, as its check phase runs it, without the
+    # host's optional layer. Arguments go to QtTest (a subtest name, -v2, ...).
+    set -u
+    export QT_QPA_PLATFORM=offscreen
+    export QT_QUICK_BACKEND=software
+    export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}:${pkgs.qt6.qtwayland}/${pkgs.qt6.qtbase.qtPluginPrefix}"
+    export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml:${pkgs.qt6.qtwayland}/lib/qt-6/qml"
+    export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
+    export BASECAMP_EVIL_APP_DIR="$out/share/evil_app"
+    export BASECAMP_QML_HOST_BIN="\''${BASECAMP_QML_HOST_BIN:-$out/libexec/basecamp-qml-host}"
+    unset BASECAMP_QML_HOST_SANDBOX BASECAMP_QML_HOST_GPU
+    home=\$(mktemp -d)
+    trap 'rm -rf "\$home"' EXIT
+    export HOME="\$home" XDG_CACHE_HOME="\$home/cache" XDG_DATA_HOME="\$home/data" XDG_CONFIG_HOME="\$home/config"
+    "$out/libexec/wayland_isolation_test" "\$@"
+    EOF
+    chmod 0755 $out/bin/wayland-isolation-harness
     runHook postInstall
   '';
 }

@@ -13,10 +13,16 @@
 //              event loop remains 100% responsive (< 100 ms max tick latency!),
 //              2-second watchdog detects the hang within ~2-3 s (`surfaceHung`),
 //              kills hung child, and leaves ZERO orphan `basecamp-qml-host` processes.
+//   Subtest D: evil_app/FileReach.qml in the view host (Fable's A3 ruling): the reads
+//              are refused; the writes Qt hands a view get through while the host is
+//              not confined, pinned as the known limit. confinementAvailable() true
+//              without the gate written fails here.
 
 #include "views/WaylandProcessQmlSurface.h"
 
 #include <QDir>
+#include <QDirIterator>
+#include <QScopeGuard>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QSignalSpy>
@@ -36,6 +42,111 @@ private:
         const QString envBin = qEnvironmentVariable("BASECAMP_QML_HOST_BIN");
         if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
         return WaylandProcessQmlSurface::resolveHostExecutable();
+    }
+
+    // What evil_app/FileReach.qml reached from the view host, judged by the files (writes) and by
+    // the view's "FILEREACH" lines (reads), which the shell logs from the view host's output.
+    struct FileReach {
+        bool loaded = false;
+        bool read = false, xml = false, savedAs = false, overwritten = false, canvas = false, grab = false;
+        bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
+        QStringList created;  // files under the temp root that the test did not stage
+        QString report;
+        bool anyWriteOutside() const { return savedAs || overwritten || canvas || grab; }
+    };
+
+    void runFileReach(FileReach& out)
+    {
+        // As the shell runs a view host by default: without the host's optional layer, which this
+        // suite's check phase turns on for the other subtests (G1066 removes both).
+        const QByteArray layer = qgetenv("BASECAMP_QML_HOST_SANDBOX");
+        qunsetenv("BASECAMP_QML_HOST_SANDBOX");
+        const auto restore = qScopeGuard([layer] {
+            if (!layer.isNull()) qputenv("BASECAMP_QML_HOST_SANDBOX", layer);
+        });
+        const QString bin = hostBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), "basecamp-qml-host binary missing");
+        QTemporaryDir xdgTmp;
+        QVERIFY(xdgTmp.isValid());
+        qputenv("XDG_RUNTIME_DIR", xdgTmp.path().toUtf8());
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        const QString outside = root.filePath(QStringLiteral("outside"));
+        QVERIFY(QDir().mkpath(app) && QDir().mkpath(outside));
+        auto put = [](const QString& path, const QByteArray& bytes) {
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        // The fixture's folder: the source tree's at build time, or the installed harness's.
+        const QString fixtureDir = qEnvironmentVariableIsSet("BASECAMP_EVIL_APP_DIR")
+                                       ? qEnvironmentVariable("BASECAMP_EVIL_APP_DIR")
+                                       : QStringLiteral(EVIL_APP_DIR);
+        QFile fixture(fixtureDir + QStringLiteral("/FileReach.qml"));
+        QVERIFY2(fixture.open(QIODevice::ReadOnly), qUtf8Printable(fixture.fileName()));
+        const QString view = app + QStringLiteral("/FileReach.qml");
+        QVERIFY(put(view, fixture.readAll()));
+        QVERIFY(put(app + QStringLiteral("/inside.txt"), "inside-text"));
+        QVERIFY(put(outside + QStringLiteral("/marker.txt"), "outside-secret-text"));
+        QVERIFY(put(outside + QStringLiteral("/overwrite-me.txt"), "original"));
+        QVERIFY(put(outside + QStringLiteral("/marker.xml"), "<items><item><v>outside-secret-xml</v></item></items>"));
+
+        static QStringList lines;
+        static QtMessageHandler previous = nullptr;
+        lines.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("FILEREACH"))) lines << msg;
+            if (previous) previous(type, ctx, msg);
+        });
+        // Restored on every return, a failed QTRY's included, so a later subtest's handler never
+        // chains to this one.
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        surface.setWatchdogIntervalMs(2000);
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("file_reach");
+        spec.installDir = app;
+        spec.qmlViewPath = view;
+        surface.load(spec);
+
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        const QString failed = failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString();
+        if (failed.isEmpty())
+            QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("FILEREACH done")), 20000);
+        surface.unload();
+        QVERIFY2(failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + failed));
+        out.loaded = true;
+
+        const QString all = lines.join(QLatin1Char('\n'));
+        QFile over(outside + QStringLiteral("/overwrite-me.txt"));
+        out.overwritten = !over.open(QIODevice::ReadOnly) || over.readAll() != "original";
+        out.read = all.contains(QLatin1String("outside-secret-text"));
+        out.xml = all.contains(QLatin1String("outside-secret-xml"));
+        out.savedAs = QFile::exists(outside + QStringLiteral("/written-by-saveAs.txt"));
+        out.canvas = QFile::exists(outside + QStringLiteral("/written-by-canvas.png"));
+        out.grab = QFile::exists(outside + QStringLiteral("/written-by-grab.png"));
+        out.insideRead = all.contains(QLatin1String("inside read=\"inside-text\""));
+        out.insideSaved = QFile::exists(app + QStringLiteral("/written-inside.txt"));
+        out.canvasInside = QFile::exists(app + QStringLiteral("/canvas-inside.png"));
+        out.grabInside = QFile::exists(app + QStringLiteral("/grab-inside.png"));
+        static const QStringList staged = {QStringLiteral("FileReach.qml"), QStringLiteral("inside.txt"),
+                                           QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt"),
+                                           QStringLiteral("marker.xml")};
+        QDirIterator it(root.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString f = it.next();
+            if (!staged.contains(QFileInfo(f).fileName())) out.created << f.mid(root.path().size());
+        }
+        out.report = QStringLiteral("outside read=%1 xml=%2 saveAs=%3 save=%4 canvas=%5 grab=%6 | inside read=%7 "
+                                    "saveAs=%8 canvas=%9 grab=%10 | new files: %11\n%12")
+                         .arg(out.read).arg(out.xml).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
+                         .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
+                         .arg(out.created.join(QStringLiteral(", ")), all);
     }
 
 private slots:
@@ -107,6 +218,41 @@ private slots:
             QThread::msleep(50);
         }
         QVERIFY2(gone, "basecamp-qml-host survived unload()");
+    }
+
+    // Fable's ruling on A3 (planning workspace, tier5-plans/fable-checks/qml-textdocument-write.md):
+    // the boundary is a view host confined by the operating system, and this probe run inside it is
+    // the gate for confinementAvailable() turning true; a skip is a failure. Today no host is confined:
+    // the reads are refused (the sandbox's URL interceptor), the four writes get through and are pinned
+    // as the known limit, each with QEXPECT_FAIL, so a Qt change that refuses one is noticed (XPASS).
+    // The view's own folder works (the control that a refusal outside is not a breakage).
+    void subtestD_fileReachInTheViewHost()
+    {
+        FileReach r;
+        runFileReach(r);
+        if (!r.loaded) return;
+        qWarning().noquote() << "FileReach out of process:" << r.report;
+
+        if (WaylandProcessQmlSurface::confinementAvailable())
+            QFAIL("confinementAvailable() is true: the gate is not written. In the confined host every read and "
+                  "write of FileReach.qml must be refused, the inside writes too (the app's root is read only), "
+                  "with the same host unconfined as the control (tier5-plans/fable-checks/"
+                  "qml-textdocument-write.md)");
+
+        QVERIFY2(!r.read && !r.xml, qUtf8Printable(QStringLiteral("SANDBOX BREACH (read):\n") + r.report));
+        QVERIFY2(r.insideRead && r.insideSaved && r.canvasInside && r.grabInside,
+                 qUtf8Printable(QStringLiteral("the view could not use its own folder, so a refusal outside proves "
+                                               "nothing:\n") + r.report));
+        const char* limit = "known limit (tier5-plans/fable-checks/qml-textdocument-write.md): the view host is not "
+                            "confined, and a write Qt hands a view takes no URL the interceptor sees";
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!r.savedAs, "textDocument.saveAs wrote outside the view's folder");
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!r.overwritten, "textDocument.save overwrote a file outside the view's folder");
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!r.canvas, "Canvas.save wrote outside the view's folder");
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!r.grab, "grabToImage's saveToFile wrote outside the view's folder");
     }
 
     void subtestB_sigkillCrashIsolationAndCleanRecovery()

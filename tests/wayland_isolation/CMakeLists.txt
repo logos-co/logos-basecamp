@@ -28,7 +28,8 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/lcn/DaemonCtlClient.cpp
 )
 
-target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1)
+target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1
+    EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/evil_app")
 
 target_include_directories(wayland_isolation_test PRIVATE
     ${BASECAMP_APP}
