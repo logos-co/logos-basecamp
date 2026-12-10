@@ -2067,6 +2067,55 @@ results.push(await runTest("pick: the version picked in App Manager for what an 
   }, pinned.skip ? { skip: pinned.skip } : { env: pinned.repo.env }));
 if (pinned.repo) await pinned.repo.close();
 
+// B5b. The first install after a start: the gate's rows name the repository
+// and give an optional package its own name and description. They come from
+// Basecamp's catalogue, which nothing read before this install; the gate used
+// to come first and show the repository's URL and the optional's bare name.
+let first = null;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-first-"));
+  const lgxDir = join(dir, "lgx");
+  mkdirSync(lgxDir);
+  const pkg = (name, file, version, extra = {}) => makeLgx({
+    outFile: join(lgxDir, file), name, version, variant: process.env.LGX_VARIANT, ...extra });
+  const packages = [pkg("first_dep", "first_dep-1.0.0.lgx", "1.0.0"),
+                    pkg("first_dep", "first_dep-1.1.0.lgx", "1.1.0"),
+                    pkg("first_opt", "first_opt.lgx", "1.0.0",
+                        { displayName: "First Optional", description: "What the optional adds" }),
+                    pkg("first_app", "first_app.lgx", "1.0.0",
+                        { dependencies: ["first_dep"], optionalDependencies: ["first_opt"] })];
+  first = { repo: await serveRepository(join(dir, "repo"), packages) };
+} catch (e) {
+  first = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("first gate: its rows name the repository and the optional package",
+  async ({ app }) => {
+    const { repo } = first;
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+
+    const tile = await app.requireObject("appManager.app.first_app", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await clickDetailsInstall(app);
+    const gate = await app.requireObject(INSTALL_GATE);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+    }, { timeout: 30000, interval: 300, description: "the install gate to open" });
+    const change = await app.requireObject("confirmationDialog.change.first_dep", 30000);
+    await app.waitFor(async () => {
+      assertEq(String(await app.evalOn(change, "text")), "first_dep (Local Test Repo)  v1.1.0",
+               "the gate's first_dep row");
+    }, { timeout: 30000, interval: 300, description: "first_dep's row" });
+    const optional = await app.requireObject("packageRow.name.first_opt", 30000);
+    assertEq(await app.evalOn(optional, "text"), "First Optional", "the optional's name");
+    assertEq(await app.evalOn(gate,
+      "(optionalPackages.find(function(c) { return c.name === 'first_opt'; }) || {}).description"),
+      "What the optional adds", "the optional's description");
+  }, first.skip ? { skip: first.skip } : { env: first.repo.env }));
+if (first.repo) await first.repo.close();
+
 // B6. Leaving Applications or Package Manager for another section starts it
 // afresh next time: its details closed and its search empty. Each app sees
 // the leaving only as its view hidden behind the section Basecamp shows.
