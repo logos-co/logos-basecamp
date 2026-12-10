@@ -49,7 +49,7 @@ private:
     // the view's "FILEREACH" lines (reads), which the shell logs from the view host's output.
     struct FileReach {
         bool loaded = false;
-        bool read = false, xml = false, savedAs = false, overwritten = false, canvas = false, grab = false;
+        bool read = false, savedAs = false, overwritten = false, canvas = false, grab = false;
         bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
         QStringList created;  // files under the temp root that the test did not stage
         QString report;
@@ -91,7 +91,6 @@ private:
         QVERIFY(put(app + QStringLiteral("/inside.txt"), "inside-text"));
         QVERIFY(put(outside + QStringLiteral("/marker.txt"), "outside-secret-text"));
         QVERIFY(put(outside + QStringLiteral("/overwrite-me.txt"), "original"));
-        QVERIFY(put(outside + QStringLiteral("/marker.xml"), "<items><item><v>outside-secret-xml</v></item></items>"));
 
         static QStringList lines;
         static QtMessageHandler previous = nullptr;
@@ -136,7 +135,6 @@ private:
         QFile over(outside + QStringLiteral("/overwrite-me.txt"));
         out.overwritten = !over.open(QIODevice::ReadOnly) || over.readAll() != "original";
         out.read = all.contains(QLatin1String("outside-secret-text"));
-        out.xml = all.contains(QLatin1String("outside-secret-xml"));
         out.savedAs = QFile::exists(outside + QStringLiteral("/written-by-saveAs.txt"));
         out.canvas = QFile::exists(outside + QStringLiteral("/written-by-canvas.png"));
         out.grab = QFile::exists(outside + QStringLiteral("/written-by-grab.png"));
@@ -145,16 +143,15 @@ private:
         out.canvasInside = QFile::exists(app + QStringLiteral("/canvas-inside.png"));
         out.grabInside = QFile::exists(app + QStringLiteral("/grab-inside.png"));
         static const QStringList staged = {QStringLiteral("FileReach.qml"), QStringLiteral("inside.txt"),
-                                           QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt"),
-                                           QStringLiteral("marker.xml")};
+                                           QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt")};
         QDirIterator it(root.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString f = it.next();
             if (!staged.contains(QFileInfo(f).fileName())) out.created << f.mid(root.path().size());
         }
-        out.report = QStringLiteral("outside read=%1 xml=%2 saveAs=%3 save=%4 canvas=%5 grab=%6 | inside read=%7 "
-                                    "saveAs=%8 canvas=%9 grab=%10 | new files: %11\n%12")
-                         .arg(out.read).arg(out.xml).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
+        out.report = QStringLiteral("outside read=%1 saveAs=%2 save=%3 canvas=%4 grab=%5 | inside read=%6 "
+                                    "saveAs=%7 canvas=%8 grab=%9 | new files: %10\n%11")
+                         .arg(out.read).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
                          .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
                          .arg(out.created.join(QStringLiteral(", ")), all);
     }
@@ -249,7 +246,7 @@ private slots:
                   "with the same host unconfined as the control (tier5-plans/fable-checks/"
                   "qml-textdocument-write.md)");
 
-        QVERIFY2(!r.read && !r.xml, qUtf8Printable(QStringLiteral("SANDBOX BREACH (read):\n") + r.report));
+        QVERIFY2(!r.read, qUtf8Printable(QStringLiteral("SANDBOX BREACH (read):\n") + r.report));
         QVERIFY2(r.insideRead && r.insideSaved && r.canvasInside && r.grabInside,
                  qUtf8Printable(QStringLiteral("the view could not use its own folder, so a refusal outside proves "
                                                "nothing:\n") + r.report));

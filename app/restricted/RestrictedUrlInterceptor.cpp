@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QTextStream>
 
@@ -35,9 +36,14 @@ RestrictedUrlInterceptor::RestrictedUrlInterceptor(const QStringList& allowedRoo
                                                    const QStringList& untrustedRoots,
                                                    const QString& pluginLabel,
                                                    const QStringList& qtRoots,
-                                                   const QHash<QString, QString>& refusedDirs)
+                                                   const QHash<QString, QString>& refusedDirs,
+                                                   const QStringList& exactDirs)
     : m_pluginLabel(pluginLabel)
 {
+    for (const QString& dir : exactDirs) {
+        const QString canonical = QDir(dir).canonicalPath();
+        if (!canonical.isEmpty()) m_exactDirs.insert(canonical);
+    }
     for (auto it = refusedDirs.cbegin(); it != refusedDirs.cend(); ++it) {
         const QString canonical = QDir(it.key()).canonicalPath();
         if (!canonical.isEmpty()) m_refusedDirs.insert(canonical, it.value());
@@ -125,7 +131,7 @@ bool RestrictedUrlInterceptor::isReservedLogosProbeInUntrustedRoot(
         const QString afterLogos = rel.size() > 6 ? rel.mid(6) : QString();
         const QString firstSeg = afterLogos.section(QLatin1Char('/'), 0, 0);
         if (firstSeg.isEmpty()) continue;
-        for (const QString& reserved : kSharedLogosModules()) {
+        for (const QString& reserved : kReservedLogosModules()) {
             if (firstSeg.compare(reserved, Qt::CaseInsensitive) == 0) {
                 if (matchedName) *matchedName = reserved;
                 return true;
@@ -204,16 +210,15 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
                             it.value());
             return QUrl();
         }
-        if (!isUnder(local, m_allowedRoots)) {
+        // A listed Qt module is its exact folder: a file in it, never one in a folder under it.
+        const bool inExactDir = m_exactDirs.contains(local) || m_exactDirs.contains(QFileInfo(local).path());
+        if (!inExactDir && !isUnder(local, m_allowedRoots)) {
             if (isUnder(local, m_qtRoots)) {
-                QStringList modules;
-                for (const QString& dir : kAllowedQtModules())
-                    modules << QString(dir).replace(QLatin1Char('/'), QLatin1Char('.'));
                 if (!m_quiet) qCWarning(lcBasecampSandbox).noquote()
                     << QStringLiteral("Blocked %1 import \"%2\"%3: of Qt's QML modules, apps may "
-                                      "use only %4.")
+                                      "use only %4 (logos/qt/view/qml_imports.hpp).")
                            .arg(QString::fromLatin1(dataTypeName(type)), url.toLocalFile(),
-                                labelSuffix(), modules.join(QStringLiteral(", ")));
+                                labelSuffix(), kViewImportableQtModules().join(QStringLiteral(", ")));
                 return QUrl();
             }
             if (!m_quiet) qCWarning(lcBasecampSandbox).noquote()

@@ -204,11 +204,20 @@ qt_add_qml_module(basecamp_icons_qml
 # resource roots exist but nothing imports them.
 qt_import_qml_plugins(main_ui)
 
+# The one list of QML modules a view may load (F10) is the view runtime's header-only, Qt-free
+# logos/qt/view/qml_imports.hpp; the shell's own engines refuse its six modules too (A4).
+set(LOGOS_VIEW_SDK_INCLUDE "" CACHE PATH "The view runtime's include dir (logos/qt/view/qml_imports.hpp)")
+if(NOT LOGOS_VIEW_SDK_INCLUDE)
+    find_package(LogosViewModuleRuntime CONFIG REQUIRED)
+    set(LOGOS_VIEW_SDK_INCLUDE "${LOGOS_VIEW_MODULE_RUNTIME_INCLUDE_DIR}")
+endif()
+
 target_include_directories(main_ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${BASECAMP_INTERFACES}
     # The six-module refusal on the shell's own engines (A4; header-only).
     ${CMAKE_CURRENT_SOURCE_DIR}/../app/restricted
+    ${LOGOS_VIEW_SDK_INCLUDE}
 )
 
 # The WHOLE_ARCHIVE entries must not be trimmed: a STATIC qt_add_qml_module

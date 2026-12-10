@@ -78,31 +78,33 @@ QStringList configure(QQmlEngine* engine,
                 allowedRoots << modDir;
         }
     }
-    // Of Qt's own modules, only the allowlisted ones (AllowedQtModules.h). The
+    // Of Qt's own modules, only the listed ones (AllowedQtModules.h, the view runtime's list). The
     // app's own dirs are on the import path too, but hold no Qt modules.
     const QStringList appRoots = {
         appLibDir.isEmpty() ? QString() : QDir(appLibDir).canonicalPath(),
         QDir(QCoreApplication::applicationDirPath()).canonicalPath()};
     QStringList qtRoots;
+    QStringList exactDirs;
     QHash<QString, QString> refusedDirs;
     for (const QString& p : qtDefaultPaths) {
         if (p.startsWith(QStringLiteral("qrc:"))) continue;
         const QString root = QDir(p).canonicalPath();
         if (root.isEmpty() || appRoots.contains(root) || qtRoots.contains(root)) continue;
         qtRoots << root;
+        // Each listed module's own folder, exact (F10): QtQml does not let QtQml/XmlListModel in.
         for (const QString& module : kAllowedQtModules()) {
             const QString dir = QDir(root + QLatin1Char('/') + module).canonicalPath();
-            if (!dir.isEmpty() && !allowedRoots.contains(dir))
-                allowedRoots << dir;
+            if (!dir.isEmpty() && !exactDirs.contains(dir))
+                exactDirs << dir;
         }
-        // Refused even inside an allowed module's tree (QtQuick.Dialogs, QtQuick.LocalStorage).
+        // Named in the log, and refused even if a listed folder held them.
         for (const RefusedQtModule& refused : kRefusedQtModules()) {
             const QString dir = QDir(root + QLatin1Char('/') + refused.dir).canonicalPath();
             if (!dir.isEmpty()) refusedDirs.insert(dir, refused.uri);
         }
     }
     engine->addUrlInterceptor(
-        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs));
+        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs, exactDirs));
 
     // One-line summary so a post-mortem log always shows what the sandbox
     // was configured with for this plugin (install/entry dirs, whether the

@@ -44,6 +44,7 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQmlError>
+#include <QQuickStyle>
 #include <QQuickView>
 #include <QSocketNotifier>
 #include <QTimer>
@@ -317,6 +318,9 @@ int main(int argc, char* argv[]) {
 #endif
 
     QGuiApplication app(argc, argv);
+    // The style the shell sets (MainContainer), and the one the sandbox's list admits (F10): its folders
+    // are on it as QtQuick.Controls' own, a platform style's (Fusion, macOS) are not.
+    QQuickStyle::setStyle(QStringLiteral("Basic"));
     QCoreApplication::setApplicationName(QStringLiteral("basecamp-qml-host"));
     QCoreApplication::setOrganizationName(QStringLiteral("Logos"));
 

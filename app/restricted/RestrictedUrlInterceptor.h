@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QSet>
 #include <QQmlAbstractUrlInterceptor>
 #include <QString>
 #include <QStringList>
@@ -20,8 +21,10 @@
 //                        it, regardless of what they contain or how the
 //                        filesystem case-folds names.
 //   * allowedRoots   — only qrc: URLs and local files under one of these
-//                      canonical roots are resolved; everything else (other
-//                      schemes, files outside the roots) is blocked.
+//                      canonical roots, or directly in one of `exactDirs`
+//                      (Qt's listed modules, each its own folder only; F10),
+//                      are resolved; everything else (other schemes, files
+//                      outside them) is blocked.
 //   * untrustedRoots — a subset of the allowed roots whose qmldir files may NOT
 //                      declare a native `plugin` directive. A qmldir under an
 //                      untrusted root that lists a C++ plugin is rejected, which
@@ -47,7 +50,8 @@ public:
                                       const QStringList& untrustedRoots = {},
                                       const QString& pluginLabel = QString(),
                                       const QStringList& qtRoots = {},
-                                      const QHash<QString, QString>& refusedDirs = {});
+                                      const QHash<QString, QString>& refusedDirs = {},
+                                      const QStringList& exactDirs = {});
     QUrl intercept(const QUrl& url, DataType type) override;
 
     // While quiet, blocks are not logged (QmlSandbox::refusedModulesInProcess's own imports).
@@ -61,6 +65,7 @@ private:
     QString labelSuffix() const;
 
     QStringList m_allowedRoots;
+    QSet<QString> m_exactDirs;
     QStringList m_untrustedRoots;
     QStringList m_qtRoots;
     // Canonical dirs of Qt's refused modules (AllowedQtModules.h), with their names: refused even

@@ -41,11 +41,26 @@ add_executable(tst_qml_sandbox
     ${BASECAMP_SRC}/restricted/DenyAllReply.cpp
     ${BASECAMP_SRC}/restricted/SandboxLogging.cpp
 )
-target_include_directories(tst_qml_sandbox PRIVATE ${BASECAMP_SRC})
+# The one list (F10): the view runtime's header-only, Qt-free logos/qt/view/qml_imports.hpp, and
+# logos-qml-check (T1), which reads it too.
+set(LOGOS_VIEW_SDK_INCLUDE "" CACHE PATH "The view runtime's include dir")
+set(LOGOS_QML_CHECK "" CACHE FILEPATH "The view runtime's logos-qml-check")
+if(NOT LOGOS_VIEW_SDK_INCLUDE OR NOT LOGOS_QML_CHECK)
+    find_package(LogosViewModuleRuntime CONFIG REQUIRED)
+    if(NOT LOGOS_VIEW_SDK_INCLUDE)
+        set(LOGOS_VIEW_SDK_INCLUDE "${LOGOS_VIEW_MODULE_RUNTIME_INCLUDE_DIR}")
+    endif()
+    if(NOT LOGOS_QML_CHECK)
+        get_filename_component(LOGOS_QML_CHECK "${LOGOS_QT_GEN}" DIRECTORY)
+        set(LOGOS_QML_CHECK "${LOGOS_QML_CHECK}/logos-qml-check")
+    endif()
+endif()
+target_include_directories(tst_qml_sandbox PRIVATE ${BASECAMP_SRC} ${LOGOS_VIEW_SDK_INCLUDE})
 target_compile_definitions(tst_qml_sandbox PRIVATE
     EVIL_PLUGIN_PATH="${EVIL_PLUGIN_PATH}"
     EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app"
-    BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../..")
+    BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
+    LOGOS_QML_CHECK="${LOGOS_QML_CHECK}")
 target_link_libraries(tst_qml_sandbox PRIVATE
     Qt6::Core Qt6::Qml Qt6::Quick Qt6::Network Qt6::Test)
 add_dependencies(tst_qml_sandbox evil_plugin)
@@ -68,10 +83,12 @@ foreach(slot
     sandboxPassesThroughNonExistentProbe
     sandboxShadowsSharedLogosModules
     sandboxAllowsQrcScheme
-    sandboxAllowsOnlyListedQtModules
+    sandboxRefusesQtModulesOffTheList
     qtModuleFixturesLoadUnsandboxed
     sandboxBlocksQtModuleCreatedFromString
     sandboxAllowsQtImportsAppsUse
+    xmlListModelIsOffTheExactList
+    workerScriptIsHeldByTheInterceptorNotTheList
     sandboxSupportsScopedInMemoryImages
     sandboxClampsRequestedSize
     sandboxDecodesAtDisplaySizeAndTurnsPhotosUpright

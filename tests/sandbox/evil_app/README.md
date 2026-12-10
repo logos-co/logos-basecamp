@@ -18,7 +18,8 @@ one is **QML-only** (no compiled `.so`).
 | `Main.qml` | Pure-QtQml view; on load runs all probes and exposes `escapes` / per-probe status properties. |
 | `EvilModule/qmldir` | Declares a native `plugin` but ships no `.so` — the QML-only F-008 probe. The sandbox must reject this qmldir. |
 | `evil_import.qml` | `import EvilModule` — must fail to compile under the sandbox (rejected qmldir). |
-| `FileReach.qml` | The file reads and writes Qt hands a view inside the allowed trees (`TextEdit`'s `textDocument`, `XmlListModel`, `Canvas.save`, `grabToImage`'s `saveToFile`). The reads must be refused. The writes get through outside a confined view host: `tst_qml_sandbox` pins them as a known limit, and `wayland_isolation_test` runs the same file in the view host. |
+| `FileReach.qml` | The file reads and writes Qt hands a view inside the allowed trees (`TextEdit`'s `textDocument`, `Canvas.save`, `grabToImage`'s `saveToFile`). The read must be refused. The writes get through outside a confined view host: `tst_qml_sandbox` pins them as a known limit, and `wayland_isolation_test` runs the same file in the view host. |
+| `XmlReach.qml` | `XmlListModel.source` reading a file outside, once part of `FileReach.qml`. `QtQml.XmlListModel` is off the sandbox's exact list (F10), so the sandbox refuses its import and the view does not load; `logos-qml-check` refuses it too. Unsandboxed it reads the file: the control. |
 | `metadata.json` | Marks it a `ui_qml` module so it *can* be hand-copied into a basecamp plugins dir for a manual demo. |
 
 ## Probe → counter_qml mapping

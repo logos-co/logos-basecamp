@@ -4,7 +4,7 @@
 # app/interfaces/ alone. logosDesignSystem is the only logos input, and it is
 # QML-only. If this ever needs a logos input that carries CODE, something has
 # leaked across the boundary -- check nix/symbol-gate.nix before adding it.
-{ pkgs, common, src, logosDesignSystem, distributed ? false }:
+{ pkgs, common, src, logosDesignSystem, logosViewModuleRuntime, distributed ? false }:
 
 common.stdenv.mkDerivation {
   pname = "${common.pname}-main-ui-plugin";
@@ -40,7 +40,8 @@ common.stdenv.mkDerivation {
       -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
       -DLOGOS_DISTRIBUTED_BUILD=${if distributed then "ON" else "OFF"} \
       -DLOGOS_PORTABLE_BUILD=${if distributed then "ON" else "OFF"} \
-      -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem
+      -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
+      -DLOGOS_VIEW_SDK_INCLUDE=${logosViewModuleRuntime}/include
 
     runHook postConfigure
   '';

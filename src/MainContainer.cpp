@@ -75,6 +75,8 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
     }
 
     // Set QML style
+    // The one style the sandbox's list admits (F10; AllowedQtModules.h): a view's QtQuick.Controls
+    // loads Basic's folders, never a platform style's. The view host sets it too.
     QQuickStyle::setStyle("Basic");
 
     // Before any QML loads, so the saved theme applies from the first frame.

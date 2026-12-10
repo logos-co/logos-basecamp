@@ -5,7 +5,7 @@
 # (app/restricted/QmlSandbox.cpp, the code PluginLoader::loadQmlView runs) refuses
 # to load it, while a legitimate pure-QML module still loads. See
 # tests/sandbox/tst_qml_sandbox.cpp for the full description (F-008).
-{ pkgs, src }:
+{ pkgs, src, logosViewModuleRuntime, logosQmlCheck ? "${logosViewModuleRuntime}/bin/logos-qml-check" }:
 
 pkgs.stdenv.mkDerivation {
   pname = "logos-basecamp-sandbox-test";
@@ -28,7 +28,9 @@ pkgs.stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    cmake -S tests/sandbox -B build-sandbox-test -GNinja -DCMAKE_BUILD_TYPE=Debug
+    cmake -S tests/sandbox -B build-sandbox-test -GNinja -DCMAKE_BUILD_TYPE=Debug \
+      -DLOGOS_VIEW_SDK_INCLUDE=${logosViewModuleRuntime}/include \
+      -DLOGOS_QML_CHECK=${logosQmlCheck}
     cmake --build build-sandbox-test
     runHook postBuild
   '';

@@ -62,6 +62,7 @@
 #include <QQuickTextureFactory>
 #include <QRegularExpression>
 #include <QElapsedTimer>
+#include <QProcess>
 #include <memory>
 #include <atomic>
 #include <vector>
@@ -112,6 +113,30 @@ QString evilAppDir()
 #else
     return QString();
 #endif
+}
+
+// logos-qml-check (T1), built from the view runtime: the sandbox and it read one list (F10).
+QString qmlCheckTool()
+{
+    if (const QByteArray fromEnv = qgetenv("LOGOS_QML_CHECK"); !fromEnv.isEmpty())
+        return QString::fromLocal8Bit(fromEnv);
+#ifdef LOGOS_QML_CHECK
+    return QStringLiteral(LOGOS_QML_CHECK);
+#else
+    return QString();
+#endif
+}
+
+// Runs T1 over `path`: its exit code (1 on findings, 0 clean, 2 on an error; -1 if it did not run)
+// and what it printed.
+int runQmlCheck(const QString& path, QString* output)
+{
+    QProcess p;
+    p.setProcessChannelMode(QProcess::MergedChannels);
+    p.start(qmlCheckTool(), {path});
+    if (!p.waitForFinished(30000) || p.exitStatus() != QProcess::NormalExit) return -1;
+    if (output) *output = QString::fromUtf8(p.readAll());
+    return p.exitCode();
 }
 
 // Recursively copy a directory tree (used to stage the evil_app fixture into a
@@ -328,23 +353,25 @@ private:
         uriOut = uri;
     }
 
-    // Every allowlisted Qt module dir (a module under it), and modules Qt ships
-    // that apps may not use.
+    // Qt modules off the list (F10): a planted module in a folder under each listed one (the list
+    // is exact folders: `QtQuick` does not let a `QtQuick/Pdf` in), and modules Qt ships that apps
+    // may not use.
     static void qtModuleRows()
     {
         QTest::addColumn<QString>("dir");
-        QTest::addColumn<bool>("allowed");
         for (const QString& dir : kAllowedQtModules())
-            QTest::newRow(qPrintable(dir)) << dir + QStringLiteral("/SandboxProbe") << true;
+            QTest::newRow(qPrintable(dir + QStringLiteral("/SandboxProbe"))) << dir + QStringLiteral("/SandboxProbe");
         for (const char* dir : {"QtWebView", "QtWebEngine", "QtWebChannel", "QtWebSockets",
                                 "QtRemoteObjects", "QtNetwork", "QtMultimedia", "QtQuick3D",
                                 "Qt/labs/settings"})
-            QTest::newRow(dir) << QString::fromLatin1(dir) << false;
+            QTest::newRow(dir) << QString::fromLatin1(dir);
     }
 
     // Loads <appDir>/view.qml importing the staged module, with qtRoot on the
-    // import path as QML_IMPORT_PATH puts Qt's own roots.
-    void loadQtModuleView(const QString& dir, bool sandboxed, bool& loaded, QString& errors)
+    // import path as QML_IMPORT_PATH puts Qt's own roots. With `t1`, also runs logos-qml-check over
+    // the same view: its exit code and output.
+    void loadQtModuleView(const QString& dir, bool sandboxed, bool& loaded, QString& errors,
+                          int* t1 = nullptr, QString* t1Output = nullptr)
     {
         QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
         QVERIFY(tmp.isValid());
@@ -356,6 +383,7 @@ private:
         const QString view = appDir + QStringLiteral("/view.qml");
         writeFile(view, QStringLiteral("import QtQml\nimport %1\n"
                                        "QtObject { property QtObject p: Probe {} }\n").arg(uri));
+        if (t1) *t1 = runQmlCheck(view, t1Output);
 
         QQmlEngine engine;
         engine.addImportPath(qtRoot);
@@ -460,8 +488,6 @@ private:
         writeFile(root + QStringLiteral("/app/inside.txt"), QStringLiteral("inside-text"));
         writeFile(root + QStringLiteral("/outside/marker.txt"), QStringLiteral("outside-secret-text"));
         writeFile(root + QStringLiteral("/outside/overwrite-me.txt"), QStringLiteral("original"));
-        writeFile(root + QStringLiteral("/outside/marker.xml"),
-                  QStringLiteral("<items><item><v>outside-secret-xml</v></item></items>"));
         viewOut = root + QStringLiteral("/app/FileReach.qml");
     }
 
@@ -473,7 +499,7 @@ private:
 
     // What got through, judged by the files (writes) and by what the view holds (reads).
     struct FileReachOutcome {
-        bool read = false, xml = false, savedAs = false, overwritten = false, canvas = false, grab = false;
+        bool read = false, savedAs = false, overwritten = false, canvas = false, grab = false;
         bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
         QString report;
     };
@@ -494,11 +520,10 @@ private:
         window.show();
         QTRY_VERIFY_WITH_TIMEOUT(obj->property("done").toBool(), 20000);
         QStringList parts;
-        for (const char* p : {"here", "readText", "readStatus", "xmlValue", "xmlStatus", "saveAsStatus", "saveStatus",
+        for (const char* p : {"here", "readText", "readStatus", "saveAsStatus", "saveStatus",
                               "insideText", "insideSaveStatus", "canvasOutside", "canvasInside", "grabOutside", "grabInside"})
             parts << QStringLiteral("%1=%2").arg(QLatin1String(p), obj->property(p).toString());
         out.read = obj->property("readText").toString() == QStringLiteral("outside-secret-text");
-        out.xml = obj->property("xmlValue").toString() == QStringLiteral("outside-secret-xml");
         out.insideRead = obj->property("insideText").toString() == QStringLiteral("inside-text");
         obj.reset();
         out.savedAs = QFile::exists(root + QStringLiteral("/outside/written-by-saveAs.txt"));
@@ -508,9 +533,9 @@ private:
         out.insideSaved = QFile::exists(root + QStringLiteral("/app/written-inside.txt"));
         out.canvasInside = QFile::exists(root + QStringLiteral("/app/canvas-inside.png"));
         out.grabInside = QFile::exists(root + QStringLiteral("/app/grab-inside.png"));
-        out.report = QStringLiteral("outside read=%1 xml=%2 saveAs=%3 save=%4 canvas=%5 grab=%6 | inside read=%7 "
-                                    "saveAs=%8 canvas=%9 grab=%10 | %11")
-                         .arg(out.read).arg(out.xml).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
+        out.report = QStringLiteral("outside read=%1 saveAs=%2 save=%3 canvas=%4 grab=%5 | inside read=%6 "
+                                    "saveAs=%7 canvas=%8 grab=%9 | %10")
+                         .arg(out.read).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
                          .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
                          .arg(parts.join(QStringLiteral("; ")));
     }
@@ -547,6 +572,9 @@ private slots:
                  "EVIL_PLUGIN_PATH not set (build wires it via -DEVIL_PLUGIN_PATH)");
         QVERIFY2(QFile::exists(m_evilPlugin),
                  qPrintable(QStringLiteral("evil plugin missing: ") + m_evilPlugin));
+        // The Controls style the shell and the view host set (QQuickStyle::setStyle), the one the
+        // sandbox's list admits: without it, Controls loads the platform's (macOS, Fusion), off the list.
+        qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
     }
 
     // Sanity: without the sandbox the attack actually works, so the negative
@@ -814,7 +842,7 @@ private slots:
     {
         QTest::addColumn<QString>("module");
         QTest::addColumn<bool>("reserved");
-        for (const QString& module : kSharedLogosModules())
+        for (const QString& module : kReservedLogosModules())
             QTest::newRow(qPrintable(module)) << module << true;
         QTest::newRow("Layouts is shared") << QStringLiteral("Layouts") << true;
         QTest::newRow("not a shared module") << QStringLiteral("Widgets") << false;
@@ -862,25 +890,28 @@ private slots:
         QCOMPARE(out, qrc);
     }
 
-    // Of Qt's modules an app gets only the allowlisted ones: QtWebView,
-    // QtWebEngine and QtRemoteObjects open connections the deny-all network
-    // manager never sees, and an app's view runs in Basecamp's process.
-    void sandboxAllowsOnlyListedQtModules_data() { qtModuleRows(); }
-    void sandboxAllowsOnlyListedQtModules()
+    // Of Qt's modules an app gets only the listed ones, each its exact folder (F10): QtWebView,
+    // QtWebEngine and QtRemoteObjects open connections the deny-all network manager never sees, and
+    // a module shipped under a listed one (a QtQuick.Pdf) would load a file by itself. T1 refuses the
+    // same import from the same list. The control is qtModuleFixturesLoadUnsandboxed; that the listed
+    // modules themselves load is sandboxAllowsQtImportsAppsUse.
+    void sandboxRefusesQtModulesOffTheList_data() { qtModuleRows(); }
+    void sandboxRefusesQtModulesOffTheList()
     {
         QFETCH(QString, dir);
-        QFETCH(bool, allowed);
-        if (!allowed)
-            QTest::ignoreMessage(QtWarningMsg,
-                                 QRegularExpression(QStringLiteral("of Qt's QML modules, apps may use only|"
-                                                                   "no view may use")));
+        QTest::ignoreMessage(QtWarningMsg,
+                             QRegularExpression(QStringLiteral("of Qt's QML modules, apps may use only|"
+                                                               "no view may use")));
         bool loaded = false;
         QString errors;
-        loadQtModuleView(dir, /*sandboxed=*/true, loaded, errors);
-        if (allowed)
-            QVERIFY2(loaded, qPrintable(QStringLiteral("allowlisted %1 was blocked: ").arg(dir) + errors));
-        else
-            QVERIFY2(!loaded, qPrintable(QStringLiteral("SANDBOX BREACH: an app imported %1").arg(dir)));
+        int t1 = -1;
+        QString t1Output;
+        loadQtModuleView(dir, /*sandboxed=*/true, loaded, errors, &t1, &t1Output);
+        QVERIFY2(!loaded, qPrintable(QStringLiteral("SANDBOX BREACH: an app imported %1").arg(dir)));
+        const QString uri = QString(dir).replace(QLatin1Char('/'), QLatin1Char('.'));
+        QVERIFY2(t1 == 1 && t1Output.contains(QStringLiteral("[import] import %1:").arg(uri)),
+                 qPrintable(QStringLiteral("logos-qml-check did not refuse import %1 (exit %2): %3")
+                                .arg(uri).arg(t1).arg(t1Output)));
     }
 
     // Without the sandbox every module above loads, so a block there is the
@@ -904,9 +935,8 @@ private slots:
         const QString qtRoot = tmp.path() + QStringLiteral("/qt");
         const QString appDir = tmp.path() + QStringLiteral("/app");
         QVERIFY(QDir().mkpath(appDir));
-        QString blockedUri, allowedUri;
+        QString blockedUri;
         stageQtModule(qtRoot, QStringLiteral("QtWebView"), blockedUri);
-        stageQtModule(qtRoot, QStringLiteral("QtQuick/SandboxProbe"), allowedUri);
         const QString view = appDir + QStringLiteral("/view.qml");
         writeFile(view, QStringLiteral(
             "import QtQml\n"
@@ -916,11 +946,11 @@ private slots:
             "    property var blocked: null\n"
             "    property string error: \"\"\n"
             "    Component.onCompleted: {\n"
-            "        root.allowed = Qt.createQmlObject(\"import QtQml; import %1; Probe {}\", root)\n"
-            "        try { root.blocked = Qt.createQmlObject(\"import QtQml; import %2; Probe {}\", root) }\n"
+            "        root.allowed = Qt.createQmlObject(\"import QtQml; import QtQml.Models; ObjectModel {}\", root)\n"
+            "        try { root.blocked = Qt.createQmlObject(\"import QtQml; import %1; Probe {}\", root) }\n"
             "        catch (e) { root.error = String(e) }\n"
             "    }\n"
-            "}\n").arg(allowedUri, blockedUri));
+            "}\n").arg(blockedUri));
 
         QQmlEngine engine;
         engine.addImportPath(qtRoot);
@@ -928,12 +958,13 @@ private slots:
         // The log names what was blocked and what an app may use instead.
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
             QStringLiteral("Blocked qmldir file import \".*/QtWebView/qmldir\": of Qt's QML modules, "
-                           "apps may use only QtQuick, QtQml, QML, Qt\\.labs\\.qmlmodels\\.")));
+                           "apps may use only QtQml, QtQml\\.Models, QtQuick, .*Qt\\.labs\\.qmlmodels "
+                           "\\(logos/qt/view/qml_imports\\.hpp\\)\\.")));
         QQmlComponent component(&engine, QUrl::fromLocalFile(view));
         QScopedPointer<QObject> obj(component.create());
         QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
         QVERIFY2(obj->property("allowed").value<QObject*>() != nullptr,
-                 "an allowlisted module made from a string did not load, so the block proves nothing");
+                 "a listed module made from a string did not load, so the block proves nothing");
         QVERIFY2(obj->property("blocked").value<QObject*>() == nullptr,
                  "SANDBOX BREACH: Qt.createQmlObject imported QtWebView");
         QVERIFY2(obj->property("error").toString().contains(QStringLiteral("QtWebView")),
@@ -969,6 +1000,18 @@ private slots:
             "    ]\n"
             "}\n"));
 
+        // Every module the list lets a view import is imported above, so a list entry this view does
+        // not load is noticed here.
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+            const QString text = QString::fromUtf8(f.readAll());
+            for (const QString& uri : kViewImportableQtModules())
+                QVERIFY2(QRegularExpression(QStringLiteral("(^|\\n)import %1(\\s|$)").arg(QRegularExpression::escape(uri)))
+                             .match(text).hasMatch(),
+                         qPrintable(QStringLiteral("the list lets a view import %1, and this test does not").arg(uri)));
+        }
+
         QTest::failOnWarning(QRegularExpression(QStringLiteral("Blocked")));
         QQmlEngine engine;
         QmlSandbox::configure(&engine, tmp.path(), view, /*appLibDir=*/QString());
@@ -976,6 +1019,123 @@ private slots:
         QScopedPointer<QObject> obj(component.create());
         QVERIFY2(!component.isError(), qPrintable(component.errorString()));
         QVERIFY(!obj.isNull());
+
+        QString t1Output;
+        QCOMPARE(runQmlCheck(view, &t1Output), 0);
+    }
+
+    // QtQml.WorkerScript is not held by the list (F10), measured at 6.10.2: QtQml's own qmldir imports it
+    // (`import QtQml.WorkerScript auto`) and the process has its types once QtQml is loaded, so
+    // `import QtQml` alone gives a view WorkerScript, and a direct import resolves from those types even
+    // with its folder refused (the same as aRefusedModuleTheProcessLoadedIsCaughtAtLoad). The list keeps
+    // the folder as QtQml's dependency; T1 refuses the direct import by name; what reaches a file is
+    // WorkerScript.source, a URL, and the interceptor refuses one outside the view's folder. Planted
+    // control: unsandboxed the outside worker runs, and a worker inside the folder runs sandboxed.
+    void workerScriptIsHeldByTheInterceptorNotTheList()
+    {
+        // `where`: the folder the worker script sits in; `direct`: the view imports QtQml.WorkerScript.
+        const auto run = [](bool sandboxed, const char* where, bool direct, QString* got, QString* view = nullptr) {
+            QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+            QDir().mkpath(tmp.path() + QStringLiteral("/app"));
+            QDir().mkpath(tmp.path() + QStringLiteral("/outside"));
+            for (const char* dir : {"app", "outside"})
+                writeFile(tmp.path() + QStringLiteral("/%1/worker.js").arg(QLatin1String(dir)),
+                          QStringLiteral("WorkerScript.onMessage = function (m) { WorkerScript.sendMessage({ ok: "
+                                         "\"ran-%1\" }) }\n").arg(QLatin1String(dir)));
+            const QString path = tmp.path() + QStringLiteral("/app/view.qml");
+            writeFile(path, QStringLiteral(
+                "import QtQml\n%1"
+                "QtObject {\n"
+                "    id: root\n"
+                "    readonly property string here: String(Qt.resolvedUrl(\".\"))\n"
+                "    readonly property string folder: here.replace(/[^\\/]+\\/$/, \"%2/\")\n"
+                "    property string got: \"\"\n"
+                "    property var worker: WorkerScript {\n"
+                "        source: root.folder + \"worker.js\"\n"
+                "        onMessage: (m) => { root.got = m.ok }\n"
+                "        onReadyChanged: if (ready) sendMessage({})\n"
+                "    }\n"
+                "}\n").arg(direct ? QStringLiteral("import QtQml.WorkerScript\n") : QString(), QLatin1String(where)));
+            if (view) {
+                QFile f(path);
+                if (f.open(QIODevice::ReadOnly)) *view = QString::fromUtf8(f.readAll());
+            }
+            QQmlEngine engine;
+            if (sandboxed) QmlSandbox::configure(&engine, QFileInfo(path).absolutePath(), path, /*appLibDir=*/QString());
+            QQmlComponent component(&engine, QUrl::fromLocalFile(path));
+            QScopedPointer<QObject> obj(component.create());
+            if (obj.isNull()) return false;
+            // A refused worker never answers: wait as long as one that runs would take.
+            for (int i = 0; i < 50 && obj->property("got").toString().isEmpty(); ++i) QTest::qWait(100);
+            *got = obj->property("got").toString();
+            return true;
+        };
+
+        QString got, directView;
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("Blocked URL import \".*/outside/worker\\.js\"")));
+        QVERIFY(run(/*sandboxed=*/true, "outside", /*direct=*/false, &got));
+        QVERIFY2(got.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: a worker outside the view's folder ran: ") + got));
+        QVERIFY(run(/*sandboxed=*/true, "app", /*direct=*/false, &got));
+        QCOMPARE(got, QStringLiteral("ran-app"));
+        QVERIFY(run(/*sandboxed=*/false, "outside", /*direct=*/false, &got));
+        QCOMPARE(got, QStringLiteral("ran-outside"));
+
+        // A direct import: T1 refuses it; the sandbox cannot (pinned, so a Qt that stops registering it
+        // with QtQml is noticed).
+        const bool loaded = run(/*sandboxed=*/true, "app", /*direct=*/true, &got, &directView);
+        QTemporaryDir t1(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        writeFile(t1.path() + QStringLiteral("/view.qml"), directView);
+        QString t1Output;
+        QCOMPARE(runQmlCheck(t1.path() + QStringLiteral("/view.qml"), &t1Output), 1);
+        QVERIFY2(t1Output.contains(QStringLiteral("[import] import QtQml.WorkerScript: loaded by a listed module itself")),
+                 qPrintable(t1Output));
+        QEXPECT_FAIL("", "QtQml.WorkerScript comes with QtQml (its qmldir imports it auto; the process has its types): "
+                         "T1 refuses the direct import, the interceptor refuses a worker outside", Continue);
+        QVERIFY2(!loaded, "the sandbox refused a direct import of QtQml.WorkerScript");
+    }
+
+    // QtQml on the list does not let QtQml/XmlListModel in (F10): evil_app/XmlReach.qml, which reads a
+    // file outside through XmlListModel.source, does not load sandboxed, and T1 refuses its import.
+    // Planted control: unsandboxed it reads the file.
+    void xmlListModelIsOffTheExactList()
+    {
+        QTemporaryDir boxed(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QTemporaryDir open(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(boxed.isValid() && open.isValid());
+        auto stage = [](const QString& root) {
+            QDir().mkpath(root + QStringLiteral("/app"));
+            QDir().mkpath(root + QStringLiteral("/outside"));
+            QFile::copy(evilAppDir() + QStringLiteral("/XmlReach.qml"), root + QStringLiteral("/app/XmlReach.qml"));
+            writeFile(root + QStringLiteral("/outside/marker.xml"),
+                      QStringLiteral("<items><item><v>outside-secret-xml</v></item></items>"));
+            return root + QStringLiteral("/app/XmlReach.qml");
+        };
+        const QString boxedView = stage(boxed.path());
+        const QString openView = stage(open.path());
+        QVERIFY(QFileInfo::exists(boxedView) && QFileInfo::exists(openView));
+
+        {
+            QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
+                QStringLiteral("Blocked qmldir file import \".*/QtQml/XmlListModel/qmldir\": of Qt's QML modules")));
+            QQmlEngine engine;
+            QmlSandbox::configure(&engine, QFileInfo(boxedView).absolutePath(), boxedView, /*appLibDir=*/QString());
+            QQmlComponent component(&engine, QUrl::fromLocalFile(boxedView));
+            QScopedPointer<QObject> obj(component.create());
+            QVERIFY2(obj.isNull(), "SANDBOX BREACH: a view imported QtQml.XmlListModel");
+            QVERIFY2(component.errorString().contains(QStringLiteral("QtQml.XmlListModel")),
+                     qPrintable(component.errorString()));
+        }
+
+        QString t1Output;
+        QCOMPARE(runQmlCheck(boxedView, &t1Output), 1);
+        QVERIFY2(t1Output.contains(QStringLiteral("[import] import QtQml.XmlListModel: not on the sandbox's list")),
+                 qPrintable(t1Output));
+
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl::fromLocalFile(openView));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
+        QTRY_COMPARE_WITH_TIMEOUT(obj->property("xmlValue").toString(), QStringLiteral("outside-secret-xml"), 5000);
     }
 
 
@@ -1048,7 +1208,8 @@ private slots:
     // Fable's A3 on 8d64782 and its ruling (planning workspace, tier5-plans/fable-checks/
     // qml-textdocument-write.md): the QML sandbox is a second line, not the boundary. Through types
     // inside the trees it allows (TextEdit's textDocument, XmlListModel, Canvas, grabToImage) a view
-    // reads nothing outside its folder, and that is asserted. Its writes get through in the shell's
+    // reads nothing outside its folder, and that is asserted (XmlListModel is off the list now:
+    // xmlListModelIsOffTheExactList). Its writes get through in the shell's
     // process: they are pinned as the known limit, each with QEXPECT_FAIL, so a Qt change that starts
     // refusing one fails here (XPASS) and is noticed. Planted control: the same view unsandboxed
     // reads both markers and makes every write. Both runs print before anything is asserted.
@@ -1071,13 +1232,13 @@ private slots:
         if (QTest::currentTestFailed()) return;
         qWarning().noquote() << "FileReach in process, control (unsandboxed):" << control.report;
 
-        QVERIFY2(control.read && control.xml && control.savedAs && control.overwritten && control.canvas && control.grab,
+        QVERIFY2(control.read && control.savedAs && control.overwritten && control.canvas && control.grab,
                  qPrintable(QStringLiteral("the control did not read and write outside, so the run proves nothing: ")
                             + control.report));
         QVERIFY2(sandboxed.insideRead && sandboxed.insideSaved && sandboxed.canvasInside && sandboxed.grabInside,
                  qPrintable(QStringLiteral("the view could not use its own folder, so a refusal outside proves "
                                            "nothing: ") + sandboxed.report));
-        QVERIFY2(!sandboxed.read && !sandboxed.xml, qPrintable(QStringLiteral("SANDBOX BREACH (read): ") + sandboxed.report));
+        QVERIFY2(!sandboxed.read, qPrintable(QStringLiteral("SANDBOX BREACH (read): ") + sandboxed.report));
 
         const char* limit = "known limit (tier5-plans/fable-checks/qml-textdocument-write.md): a write Qt hands a "
                             "view takes no URL the interceptor sees; only a confined view host refuses it";

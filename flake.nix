@@ -271,7 +271,7 @@
           src = ./.;
 
           mainUIPlugin = import ./nix/main-ui.nix {
-            inherit pkgs common src logosDesignSystem;
+            inherit pkgs common src logosDesignSystem logosViewModuleRuntime;
           };
 
           # Stages an LGX v1 built-in UI app (resources + ui/basecamp-app.cbor +
@@ -432,7 +432,7 @@ PY
           };
 
           mockTests = import ./nix/mock-tests.nix { inherit pkgs src; };
-          sandboxTest = import ./nix/sandbox-test.nix { inherit pkgs src; };
+          sandboxTest = import ./nix/sandbox-test.nix { inherit pkgs src logosViewModuleRuntime; };
 
           liveDaemonTest = import ./nix/live-daemon-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
