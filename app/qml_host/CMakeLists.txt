@@ -80,4 +80,9 @@ option(BASECAMP_QML_HOST_UNCONFINED_CONTROL_TARGET "Build the gate's unconfined 
 if(BASECAMP_QML_HOST_UNCONFINED_CONTROL_TARGET)
     basecamp_qml_host_target(basecamp-qml-host-unconfined-control)
     target_compile_definitions(basecamp-qml-host-unconfined-control PRIVATE BASECAMP_QML_HOST_UNCONFINED_CONTROL=1)
+    # Fable's row (qml-surface-design-review.md, "Addendum: the worker probes, and the opener"): the
+    # confined host with Qt Quick's own GUI provider kept, so the test sees what confinement alone does
+    # to Qt.openUrlExternally. It says QT-OPENER-KEPT at its start; no shipped binary carries that.
+    basecamp_qml_host_target(basecamp-qml-host-qt-opener)
+    target_compile_definitions(basecamp-qml-host-qt-opener PRIVATE BASECAMP_QML_HOST_KEEP_QT_OPENER=1)
 endif()

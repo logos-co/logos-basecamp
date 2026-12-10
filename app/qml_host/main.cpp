@@ -46,6 +46,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -75,6 +76,7 @@
 
 #ifdef Q_OS_LINUX
 #include <climits>
+#include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <string>
@@ -341,6 +343,22 @@ private:
 
 }  // namespace
 
+#ifdef BASECAMP_QML_HOST_UNCONFINED_CONTROL
+// wayland_isolation_test's subtest K (Fable's addendum to the confinement plan review, "the host's
+// resources hold the design system and nothing else"): the control, which is the host's build but for
+// the confinement call and is never shipped, lists the program's resources once a view is up, for the
+// app named host_resource_list only.
+void listResourcesForTheGate() {
+    QStringList paths;
+    QDirIterator it(QStringLiteral(":/"), QDir::Files | QDir::Hidden | QDir::System, QDirIterator::Subdirectories);
+    while (it.hasNext()) paths << it.next();
+    paths.sort();
+    for (const QString& p : paths) std::fprintf(stderr, "HOSTRESOURCE %s\n", qPrintable(p));
+    std::fprintf(stderr, "HOSTRESOURCE done %lld\n", static_cast<long long>(paths.size()));
+    std::fflush(stderr);
+}
+#endif
+
 int main(int argc, char* argv[]) {
 #ifdef Q_OS_LINUX
     ::signal(SIGPIPE, SIG_IGN);
@@ -351,7 +369,12 @@ int main(int argc, char* argv[]) {
     // Before any engine: nothing the environment carries widens what the view's QML reaches.
     logos::restricted::clearViewWideningVariables();
     // Before any engine: Qt.openUrlExternally answers false in every engine and thread (probe 2).
+#ifndef BASECAMP_QML_HOST_KEEP_QT_OPENER
     logos::restricted::installQmlOpenUrlRefusal();
+#else
+    // wayland_isolation_test's build only (qml_host/CMakeLists.txt): Qt Quick's own provider, confined.
+    std::fputs("QT-OPENER-KEPT: a test build of the view host that keeps Qt's own opener\n", stderr);
+#endif
 
     QGuiApplication app(argc, argv);
     // The style the shell sets (MainContainer), and the one the sandbox's list admits (F10): its folders
@@ -617,6 +640,9 @@ int main(int argc, char* argv[]) {
         bridge->replayViewModuleState();
         view.show();
         sendControlLine(controlFd, QStringLiteral("READY"));
+#ifdef BASECAMP_QML_HOST_UNCONFINED_CONTROL
+        if (appName == QLatin1String("host_resource_list")) listResourcesForTheGate();
+#endif
     };
 
     if (!backendModule.isEmpty() && contractDesc && routeSession) {

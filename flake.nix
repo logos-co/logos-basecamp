@@ -435,7 +435,7 @@ PY
           };
 
           mockTests = import ./nix/mock-tests.nix { inherit pkgs src; };
-          sandboxTest = import ./nix/sandbox-test.nix { inherit pkgs src logosViewModuleRuntime; };
+          sandboxTest = import ./nix/sandbox-test.nix { inherit pkgs src logosViewModuleRuntime logosDesignSystem; };
 
           liveDaemonTest = import ./nix/live-daemon-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime

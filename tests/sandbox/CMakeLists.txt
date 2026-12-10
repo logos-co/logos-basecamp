@@ -67,6 +67,37 @@ target_link_libraries(tst_qml_sandbox PRIVATE
     Qt6::Core Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test)
 add_dependencies(tst_qml_sandbox evil_plugin)
 
+# ---- The design system in a view's sandbox (tst_logos_reach.cpp) ----------
+# Its own executable: it links the design system's static QML plugins as the shell does, and a module
+# the process has registered is imported without its qmldir being read, which would change what
+# tst_qml_sandbox's slots measure.
+find_package(LogosDesignSystem CONFIG REQUIRED)
+find_package(Qt6 REQUIRED COMPONENTS QuickControls2)
+add_executable(tst_logos_reach
+    tst_logos_reach.cpp
+    ${BASECAMP_SRC}/restricted/QmlSandbox.cpp
+    ${BASECAMP_SRC}/restricted/SandboxImages.cpp
+    ${BASECAMP_SRC}/restricted/SandboxImages.h
+    ${BASECAMP_SRC}/restricted/RestrictedUrlInterceptor.cpp
+    ${BASECAMP_SRC}/restricted/DenyAllNAMFactory.cpp
+    ${BASECAMP_SRC}/restricted/DenyAllNetworkAccessManager.cpp
+    ${BASECAMP_SRC}/restricted/DenyAllReply.cpp
+    ${BASECAMP_SRC}/restricted/SandboxLogging.cpp
+)
+target_include_directories(tst_logos_reach PRIVATE ${BASECAMP_SRC} ${LOGOS_VIEW_SDK_INCLUDE})
+target_compile_definitions(tst_logos_reach PRIVATE EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app")
+target_link_libraries(tst_logos_reach PRIVATE
+    Qt6::Core Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Test Logos::DesignSystem)
+qt_import_qml_plugins(tst_logos_reach)
+foreach(slot
+    aPlantedViewReachesNothingThroughLogosTypes
+    theLogosProbeReachesUnsandboxed
+    theProbeCoversEveryUrlPropertyOfTheDesignSystem
+    anAppTreesLogosFoldersDoNotAnswer)
+  add_test(NAME logos_reach.${slot} COMMAND tst_logos_reach ${slot})
+  set_tests_properties(logos_reach.${slot} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endforeach()
+
 # Register each test slot as its OWN ctest case (separate process). Qt caches
 # loaded QML plugins process-wide (modulesForWhichPluginsHaveBeenLoaded), so
 # running every slot in one process could let an earlier load mask a later

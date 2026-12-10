@@ -73,6 +73,7 @@ common.stdenv.mkDerivation {
     export QT_QUICK_BACKEND=software
     export BASECAMP_QML_HOST_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host"
     export BASECAMP_QML_HOST_CONTROL_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host-unconfined-control"
+    export BASECAMP_QML_HOST_OPENER_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host-qt-opener"
     export HOME="$TMPDIR/home"
     export XDG_CACHE_HOME="$TMPDIR/cache"
     export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
@@ -82,6 +83,7 @@ common.stdenv.mkDerivation {
 
     test -x "$BASECAMP_QML_HOST_BIN" || { echo "FATAL: basecamp-qml-host missing" >&2; exit 1; }
     test -x "$BASECAMP_QML_HOST_CONTROL_BIN" || { echo "FATAL: the control host missing" >&2; exit 1; }
+    test -x "$BASECAMP_QML_HOST_OPENER_BIN" || { echo "FATAL: the Qt-opener host missing" >&2; exit 1; }
     ctest --test-dir build-wayland-isolation --output-on-failure -V
     runHook postCheck
   '';
@@ -94,10 +96,14 @@ common.stdenv.mkDerivation {
     install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host $out/libexec/basecamp-qml-host
     install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host-unconfined-control \
       $out/libexec/basecamp-qml-host-unconfined-control
+    install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host-qt-opener \
+      $out/libexec/basecamp-qml-host-qt-opener
     install -m 0644 tests/sandbox/evil_app/FileReach.qml $out/share/evil_app/FileReach.qml
     install -m 0644 -D -t $out/share/evil_app/reach tests/sandbox/evil_app/reach/*
     install -m 0644 tests/sandbox/evil_app/XmlReach.qml $out/share/evil_app/XmlReach.qml
     install -m 0644 tests/sandbox/evil_app/Typing.qml $out/share/evil_app/Typing.qml
+    install -m 0644 tests/sandbox/evil_app/LogosReach.qml $out/share/evil_app/LogosReach.qml
+    install -m 0644 tests/wayland_isolation/host_resources.txt $out/share/host_resources.txt
     cat > $out/bin/wayland-isolation-harness <<EOF
     #!${pkgs.runtimeShell}
     # The wayland isolation test outside a Nix build, as its check phase runs it: the gate (§5.2)
@@ -109,8 +115,10 @@ common.stdenv.mkDerivation {
     export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml:${pkgs.qt6.qtwayland}/lib/qt-6/qml"
     export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
     export BASECAMP_EVIL_APP_DIR="$out/share/evil_app"
+    export BASECAMP_HOST_RESOURCES_FILE="$out/share/host_resources.txt"
     export BASECAMP_QML_HOST_BIN="\''${BASECAMP_QML_HOST_BIN:-$out/libexec/basecamp-qml-host}"
     export BASECAMP_QML_HOST_CONTROL_BIN="\''${BASECAMP_QML_HOST_CONTROL_BIN:-$out/libexec/basecamp-qml-host-unconfined-control}"
+    export BASECAMP_QML_HOST_OPENER_BIN="\''${BASECAMP_QML_HOST_OPENER_BIN:-$out/libexec/basecamp-qml-host-qt-opener}"
     home=\$(mktemp -d)
     trap 'rm -rf "\$home"' EXIT
     export HOME="\$home" XDG_CACHE_HOME="\$home/cache" XDG_DATA_HOME="\$home/data" XDG_CONFIG_HOME="\$home/config"

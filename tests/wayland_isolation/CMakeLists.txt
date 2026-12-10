@@ -48,7 +48,8 @@ add_executable(wayland_isolation_test
 # UNCONFINED-CONTROL report, compiled here only.
 target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1
     BASECAMP_VIEW_HOST_TESTING=1
-    EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/evil_app")
+    EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/evil_app"
+    HOST_RESOURCES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/host_resources.txt")
 
 target_include_directories(wayland_isolation_test PRIVATE
     ${BASECAMP_APP}

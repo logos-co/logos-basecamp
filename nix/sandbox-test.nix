@@ -5,7 +5,8 @@
 # (app/restricted/QmlSandbox.cpp, the code PluginLoader::loadQmlView runs) refuses
 # to load it, while a legitimate pure-QML module still loads. See
 # tests/sandbox/tst_qml_sandbox.cpp for the full description (F-008).
-{ pkgs, src, logosViewModuleRuntime, logosQmlCheck ? "${logosViewModuleRuntime}/bin/logos-qml-check" }:
+{ pkgs, src, logosViewModuleRuntime, logosDesignSystem
+, logosQmlCheck ? "${logosViewModuleRuntime}/bin/logos-qml-check" }:
 
 pkgs.stdenv.mkDerivation {
   pname = "logos-basecamp-sandbox-test";
@@ -22,6 +23,8 @@ pkgs.stdenv.mkDerivation {
   buildInputs = [
     pkgs.qt6.qtbase
     pkgs.qt6.qtdeclarative
+    # tst_logos_reach: the shared Logos modules, linked as the shell links them.
+    logosDesignSystem
   ];
 
   dontUseCmakeConfigure = true;
@@ -29,6 +32,7 @@ pkgs.stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     cmake -S tests/sandbox -B build-sandbox-test -GNinja -DCMAKE_BUILD_TYPE=Debug \
+      -DCMAKE_PREFIX_PATH="${logosDesignSystem}" \
       -DLOGOS_VIEW_SDK_INCLUDE=${logosViewModuleRuntime}/include \
       -DLOGOS_QML_CHECK=${logosQmlCheck}
     cmake --build build-sandbox-test
@@ -63,6 +67,7 @@ pkgs.stdenv.mkDerivation {
     runHook preInstall
     mkdir -p $out
     cp build-sandbox-test/tst_qml_sandbox $out/ 2>/dev/null || true
+    cp build-sandbox-test/tst_logos_reach $out/ 2>/dev/null || true
     echo "ui_qml sandbox-escape regression test passed" > $out/result.txt
     runHook postInstall
   '';

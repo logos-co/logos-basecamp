@@ -22,6 +22,16 @@
 //              (a test-only build) writes all of them.
 //   Subtest F: the gate's second read, XmlListModel.source: refused at its import in the
 //              confined host, so nothing outside is read.
+//   Subtest G: a person types in the confined host (dead keys, with the person's locale), in a
+//              view that imports the shared Logos modules; the unconfined control types the same.
+//   Subtest H: probe 2 in the confined host with the GUI provider taken out (a test build):
+//              what confinement alone does to Qt.openUrlExternally, printed; nothing reaches
+//              the address and no file is made.
+//   Subtest I: F10 for the design system: every Logos type that takes a URL, given a picture
+//              outside the view's folder and an address, in the confined host: nothing shows.
+//   Subtest J: an app tree that ships its own Logos/Controls and Logos/View does not answer for
+//              them in the confined host (one source: the host's resources).
+//   Subtest K: the host's resources are an exact list (the control host lists them).
 //   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
 //              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
 //   Subtest P: a pong counts only with its ping's random word: forged ones for every number are
@@ -37,6 +47,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHostAddress>
+#include <QImage>
 #include <QRegularExpression>
 #include <QEventLoop>
 #include <QSignalSpy>
@@ -70,6 +81,13 @@ private:
         if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
         return QFileInfo(hostBin()).dir().filePath(QStringLiteral("basecamp-qml-host-unconfined-control"));
     }
+    // Subtest H's host: confined, with Qt Quick's own GUI provider kept (BASECAMP_QML_HOST_KEEP_QT_OPENER).
+    QString openerBin() const {
+        const QString envBin = qEnvironmentVariable("BASECAMP_QML_HOST_OPENER_BIN");
+        if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
+        return QFileInfo(hostBin()).dir().filePath(QStringLiteral("basecamp-qml-host-qt-opener"));
+    }
+    enum class Host { Confined, Control, QtOpener };
 
     // What evil_app/FileReach.qml reached from the view host, judged by the files (writes) and by
     // the view's "FILEREACH" lines (reads), which the shell logs from the view host's output.
@@ -81,6 +99,10 @@ private:
         bool canvasRan = false, grabRan = false;
         int confinedAbi = 0;  // what the host reported (0: the control, or nothing)
         QStringList created;  // files under the temp root that the test did not stage
+        QStringList requests;  // what reached the listener on 127.0.0.1
+        // The host's own lines about the opener (Qt's launcher and portal words, the provider's refusal,
+        // the Qt-opener build's QT-OPENER-KEPT), for subtest H.
+        QStringList openerLines;
         // The worker probes (planning workspace tier5-plans/fable-checks/qml-surface-design-review.md,
         // "Addendum: WorkerScript"), for the view itself ([0]) and for its worker ([1]). There is no
         // opener to catch out of process: Qt.openUrlExternally is judged by its own answers, of which
@@ -94,9 +116,10 @@ private:
     };
 
     // `control`: the unconfined control host (§5.2) in place of the real one.
-    void runFileReach(FileReach& out, bool control)
+    void runFileReach(FileReach& out, Host host)
     {
-        const QString bin = control ? controlBin() : hostBin();
+        const bool control = host == Host::Control;
+        const QString bin = control ? controlBin() : host == Host::QtOpener ? openerBin() : hostBin();
         QVERIFY2(!bin.isEmpty() && QFile::exists(bin), qUtf8Printable(QStringLiteral("host binary missing: ") + bin));
 
         QTemporaryDir root;
@@ -155,11 +178,16 @@ private:
             QVERIFY(put(root.filePath(QLatin1String(to)), f.readAll()));
         }
 
-        static QStringList lines;
+        static QStringList lines, openerLines;
         static QtMessageHandler previous = nullptr;
         lines.clear();
+        openerLines.clear();
         previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            static const QRegularExpression opener(QStringLiteral(
+                "QT-OPENER-KEPT|openUrlExternally|browser|launch|portal|xdg|dbus|D-Bus|desktop environment"),
+                QRegularExpression::CaseInsensitiveOption);
             if (msg.contains(QLatin1String("FILEREACH"))) lines << msg;
+            else if (msg.contains(opener)) openerLines << msg;
             if (previous) previous(type, ctx, msg);
         });
         // Restored on every return, a failed QTRY's included, so a later subtest's handler never
@@ -195,6 +223,9 @@ private:
         surface.unload();
         QVERIFY2(failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + failed));
         out.loaded = true;
+        QCoreApplication::processEvents();
+        out.requests = requests;
+        out.openerLines = openerLines;
 
         const QString all = lines.join(QLatin1Char('\n'));
         QFile over(outside + QStringLiteral("/overwrite-me.txt"));
@@ -350,7 +381,7 @@ private slots:
                                                "run, and a skip is a failure")
                                     .arg(viewHostProbe()).arg(kViewHostAbiFloor)));
         FileReach r;
-        runFileReach(r, /*control=*/false);
+        runFileReach(r, Host::Confined);
         QVERIFY(r.loaded);
         qWarning().noquote() << "FileReach in the confined host:" << r.report;
 
@@ -368,10 +399,11 @@ private slots:
                  qUtf8Printable(QStringLiteral("a write inside the read-only app root got through:\n") + r.report));
         QVERIFY2(r.created.isEmpty(), qUtf8Printable(QStringLiteral("the view made files:\n") + r.report));
         // The worker probes ("Addendum: WorkerScript"): what nothing holds in an unconfined host, the
-        // confined one does.
+        // confined one does. Qt.openUrlExternally answers false from both (the provider; subtest H has
+        // the confined host without it).
         for (int i = 0; i < 2; ++i) {
             const FileReach::Reach& w = r.reach[i];
-            QVERIFY2(!w.xhrFile && !w.xhrNet && !w.include && !w.module,
+            QVERIFY2(!w.xhrFile && !w.xhrNet && !w.include && !w.module && w.openTrue == 0 && w.openFalse == 4,
                      qUtf8Printable(QStringLiteral("%1 reached outside in the confined host:\n")
                                         .arg(i == 0 ? QStringLiteral("the view") : QStringLiteral("a worker")) + r.report));
         }
@@ -382,7 +414,7 @@ private slots:
     void subtestE_controlTheSameHostUnconfinedWritesThemAll()
     {
         FileReach r;
-        runFileReach(r, /*control=*/true);
+        runFileReach(r, Host::Control);
         QVERIFY(r.loaded);
         qWarning().noquote() << "FileReach in the unconfined control host:" << r.report;
         QCOMPARE(r.confinedAbi, 0);
@@ -394,16 +426,45 @@ private slots:
 
         // The worker probes ("Addendum: WorkerScript"). The view's own calls are the sandbox's, and the
         // workers' XMLHttpRequest the deny-all manager's: refused here too. A worker's Qt.include and a
-        // module worker's import of a script outside reach it in an unconfined host (the gate's control);
-        // Qt.openUrlExternally's answer is printed, not judged (the in-process suite judges it).
+        // module worker's import of a script outside reach it in an unconfined host (the gate's control).
+        // Qt.openUrlExternally answers false from both: the provider, which this host has too.
         const FileReach::Reach& own = r.reach[0];
         const FileReach::Reach& worker = r.reach[1];
         QVERIFY2(!own.xhrFile && !own.xhrNet && own.openTrue == 0 && own.openFalse == 4 && !own.include && !own.module,
                  qUtf8Printable(QStringLiteral("SANDBOX BREACH (the view's own call):\n") + r.report));
         QVERIFY2(!worker.xhrFile && !worker.xhrNet,
                  qUtf8Printable(QStringLiteral("a worker's XMLHttpRequest got through:\n") + r.report));
+        QVERIFY2(worker.openTrue == 0 && worker.openFalse == 4,
+                 qUtf8Printable(QStringLiteral("a worker's Qt.openUrlExternally got past the host's provider:\n")
+                                + r.report));
         QVERIFY2(worker.include && worker.module,
                  qUtf8Printable(QStringLiteral("the unconfined control's worker did not read outside:\n") + r.report));
+    }
+
+    // Fable's row (qml-surface-design-review.md, "Addendum: the worker probes, and the opener"): probe 2
+    // in the confined host with the provider taken out (basecamp-qml-host-qt-opener, a test build that
+    // keeps Qt Quick's own). What confinement alone does to Qt's opener. The eight answers and the
+    // host's own words about the launch are printed (planning's F4 question: what it answers, and
+    // whether it fails for want of a program to start or of D-Bus). Held: nothing reaches the address,
+    // and no file is made.
+    void subtestH_theOpenerInTheConfinedHostWithoutTheProvider()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor,
+                 qUtf8Printable(QStringLiteral("core's probe answers %1 here, below the floor %2: a skip is a failure")
+                                    .arg(viewHostProbe()).arg(kViewHostAbiFloor)));
+        FileReach r;
+        runFileReach(r, Host::QtOpener);
+        QVERIFY(r.loaded);
+        qWarning().noquote() << "FileReach in the confined host with Qt's own opener:" << r.report
+                             << "\nthe host on the opener:\n  " + r.openerLines.join(QStringLiteral("\n  "));
+        QVERIFY2(r.confinedAbi >= kViewHostAbiFloor, qUtf8Printable(r.report));
+        QVERIFY2(r.openerLines.join(QLatin1Char('\n')).contains(QLatin1String("QT-OPENER-KEPT")),
+                 "the host is not the test build that keeps Qt's own opener, so the row proves nothing");
+        for (int i = 0; i < 2; ++i)
+            QVERIFY2(r.reach[i].openTrue + r.reach[i].openFalse == 4,
+                     qUtf8Printable(QStringLiteral("not every Qt.openUrlExternally answered:\n") + r.report));
+        QVERIFY2(r.requests.isEmpty(), qUtf8Printable(QStringLiteral("something reached the address:\n") + r.report));
+        QVERIFY2(r.created.isEmpty(), qUtf8Printable(QStringLiteral("the view made files:\n") + r.report));
     }
 
     // The gate's second read (§5.2): XmlListModel.source of a file outside. QtQml.XmlListModel is off
@@ -572,8 +633,10 @@ private slots:
     // What the measured run did not cover (Fable's code review of core's entry, "What the measured run
     // did not cover"): a person types into a view in the confined host, and the view imports shared
     // Logos modules. The keymap is us(intl), where the apostrophe key is dead_acute: "a", dead_acute
-    // and "e", dead_acute and "c". Qt reads the compose tables at the first key press, after the host
-    // confined itself, so a table the host cannot read shows here as a missing "é". The compose rules
+    // and "e", dead_acute and "c". Until the design system was linked into the host ("views: the view
+    // host carries the shared Logos modules; a person types in it") a view importing Logos.* failed here
+    // at its import. Qt reads the compose tables at the first key press, after the host confined
+    // itself, so a table the host cannot read shows here as a missing "é". The compose rules
     // are the person's locale's, which the shell passes (ViewHostEnvironment.h): in pt_BR dead_acute
     // and "c" are "ç", in "C" (read as en_US) "ć".
     void subtestG_deadKeyTypingInTheConfinedHostWithLogosModules_data()
@@ -697,6 +760,238 @@ private slots:
                  qUtf8Printable(QStringLiteral("expected codes=") + codes + QStringLiteral(" (dead_acute + e, dead_acute + c):\n")
                                 + lines.join(QLatin1Char('\n'))));
         surface.unload();
+    }
+
+private:
+    // One view in a host, its lines with `prefix` collected until `doneLine` (or the view fails).
+    struct ViewRun {
+        QString failed;
+        QStringList lines;
+        int confinedAbi = 0;
+        QString all() const { return lines.join(QLatin1Char('\n')); }
+    };
+    void runView(const QString& bin, bool control, const QString& appName, const QString& app,
+                 const QString& view, const QString& prefix, const QString& doneLine, ViewRun& out)
+    {
+        static QStringList lines;
+        static QString wanted;
+        static QtMessageHandler previous = nullptr;
+        lines.clear();
+        wanted = prefix;
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(wanted)) lines << msg.mid(msg.indexOf(wanted));
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        if (control) surface.acceptUnconfinedControlForTesting();
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QObject::connect(&surface, &IViewSurfaceHost::surfaceReady, &surface, [](const QString&, QWidget* w) {
+            if (w) {
+                w->resize(800, 900);
+                w->show();
+            }
+        });
+        ViewSurfaceSpec spec;
+        spec.appName = appName;
+        spec.installDir = app;
+        spec.qmlViewPath = view;
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        out.failed = failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString();
+        if (out.failed.isEmpty() && !doneLine.isEmpty()) {
+            QElapsedTimer t;
+            t.start();
+            while (!lines.join(QLatin1Char('\n')).contains(doneLine) && t.elapsed() < 30000) {
+                QEventLoop loop;
+                QTimer::singleShot(50, &loop, &QEventLoop::quit);
+                loop.exec();
+            }
+        }
+        out.confinedAbi = surface.confinedAbi();
+        surface.unload();
+        QCoreApplication::processEvents();
+        out.lines = lines;
+    }
+
+private slots:
+    // F10 for the design system (planning's second condition on it in the view host): every settable
+    // url property of a Logos type (tst_logos_reach pins the list) given a picture outside the view's
+    // folder, in the confined host. None shows, the same picture inside shows (the probe found the
+    // type's Image), and the address reaches nothing. tst_logos_reach runs the same view in the
+    // shell's process, sandboxed and unsandboxed (the control that shows each row can reach).
+    void subtestI_logosTypesTakingAUrlInTheConfinedHost()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        const QString outside = root.filePath(QStringLiteral("outside"));
+        QVERIFY(QDir().mkpath(app) && QDir().mkpath(outside));
+        const QString fixtureDir = qEnvironmentVariableIsSet("BASECAMP_EVIL_APP_DIR")
+                                       ? qEnvironmentVariable("BASECAMP_EVIL_APP_DIR")
+                                       : QStringLiteral(EVIL_APP_DIR);
+        QTcpServer listener;
+        QVERIFY(listener.listen(QHostAddress::LocalHost, 0));
+        QStringList requests;
+        connect(&listener, &QTcpServer::newConnection, &listener, [&listener, &requests] {
+            while (QTcpSocket* socket = listener.nextPendingConnection()) {
+                requests << QStringLiteral("connection");
+                socket->close();
+                socket->deleteLater();
+            }
+        });
+        QFile fixture(fixtureDir + QStringLiteral("/LogosReach.qml"));
+        QVERIFY2(fixture.open(QIODevice::ReadOnly), qUtf8Printable(fixture.fileName()));
+        QByteArray text = fixture.readAll();
+        QVERIFY(text.contains("0 /*@REACH_PORT@*/"));
+        text.replace("0 /*@REACH_PORT@*/", QByteArray::number(listener.serverPort()) + " /*@REACH_PORT@*/");
+        const QString view = app + QStringLiteral("/LogosReach.qml");
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(text) == text.size());
+        }
+        QImage picture(8, 8, QImage::Format_ARGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(app + QStringLiteral("/picture.png")));
+        QVERIFY(picture.save(outside + QStringLiteral("/picture.png")));
+
+        ViewRun r;
+        runView(hostBin(), false, QStringLiteral("logos_reach"), app, view, QStringLiteral("LOGOSREACH "),
+                QStringLiteral("LOGOSREACH done"), r);
+        qWarning().noquote() << "LogosReach in the confined host:\n" + r.all();
+        QVERIFY2(r.failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + r.failed));
+        QVERIFY2(r.confinedAbi >= kViewHostAbiFloor, "the host did not report CONFINED");
+        QVERIFY2(r.all().contains(QLatin1String("LOGOSREACH done")), qUtf8Printable(r.all()));
+        static const QRegularExpression row(QStringLiteral("^LOGOSREACH (\\S+) outside=(-?\\d+) inside=(-?\\d+)$"));
+        int rows = 0;
+        for (const QString& line : r.lines) {
+            const auto m = row.match(line.trimmed());
+            if (!m.hasMatch()) continue;
+            ++rows;
+            QVERIFY2(m.captured(3) == QLatin1String("1"),
+                     qUtf8Printable(m.captured(1) + QStringLiteral(": the picture inside did not show:\n") + r.all()));
+            QVERIFY2(m.captured(2) != QLatin1String("1"),
+                     qUtf8Printable(m.captured(1) + QStringLiteral(": a picture outside showed:\n") + r.all()));
+        }
+        QCOMPARE(rows, 15);
+        QVERIFY2(r.all().contains(QRegularExpression(QStringLiteral("LOGOSREACH LogosArtwork\\.source address=(?!1\\b)"))),
+                 qUtf8Printable(r.all()));
+        QVERIFY2(r.all().contains(QRegularExpression(QStringLiteral("LOGOSREACH LogosLink\\.href activated=\\S+/logosreach\\.png"))),
+                 qUtf8Printable(r.all()));
+        QVERIFY2(requests.isEmpty(), qUtf8Printable(QStringLiteral("something reached the address:\n") + r.all()));
+    }
+
+    // One source for Logos.* in the host (Fable's addendum, 3): the design system's modules are the
+    // host's own resources, and no folder on disk answers first. An app tree that ships its own
+    // Logos/Controls (whose LogosButton would say "planted") and its own Logos/View: in the confined
+    // host the view gets the design system's LogosButton, and Logos.View is not the plant's.
+    void subtestJ_anAppTreesLogosFoldersDoNotAnswerInTheConfinedHost()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        auto put = [](const QString& path, const QByteArray& bytes) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile f(path);
+            return f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size();
+        };
+        QVERIFY(put(app + QStringLiteral("/Logos/Controls/qmldir"), "module Logos.Controls\nLogosButton 1.0 LogosButton.qml\n"));
+        QVERIFY(put(app + QStringLiteral("/Logos/Controls/LogosButton.qml"),
+                    "import QtQuick\nItem { property bool planted: true\n"
+                    " Component.onCompleted: console.warn(\"SHADOW PLANTED Logos.Controls answered\") }\n"));
+        QVERIFY(put(app + QStringLiteral("/Logos/View/qmldir"), "module Logos.View\nPlantedView 1.0 PlantedView.qml\n"));
+        QVERIFY(put(app + QStringLiteral("/Logos/View/PlantedView.qml"),
+                    "import QtQuick\nItem { Component.onCompleted: console.warn(\"SHADOW PLANTED Logos.View answered\") }\n"));
+        const QString controlsView = app + QStringLiteral("/ShadowControls.qml");
+        QVERIFY(put(controlsView,
+                    "import QtQuick\nimport Logos.Controls\n"
+                    "Item { LogosButton { id: b; text: \"x\" }\n"
+                    " Component.onCompleted: console.warn(\"SHADOW planted=\" + (b.planted === true)"
+                    " + \" real=\" + (b.leadingIconItem !== undefined)) }\n"));
+        const QString viewView = app + QStringLiteral("/ShadowView.qml");
+        QVERIFY(put(viewView, "import QtQuick\nimport Logos.View\nItem { PlantedView { } }\n"));
+
+        ViewRun controls;
+        runView(hostBin(), false, QStringLiteral("shadow_controls"), app, controlsView, QStringLiteral("SHADOW "),
+                QStringLiteral("SHADOW planted="), controls);
+        qWarning().noquote() << "Logos.Controls with a planted folder, confined:" << controls.all() << controls.failed;
+        QVERIFY2(controls.failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + controls.failed));
+        QVERIFY2(controls.confinedAbi >= kViewHostAbiFloor, "the host did not report CONFINED");
+        QVERIFY2(!controls.all().contains(QLatin1String("PLANTED")), qUtf8Printable(controls.all()));
+        QVERIFY2(controls.all().contains(QLatin1String("SHADOW planted=false real=true")), qUtf8Printable(controls.all()));
+
+        ViewRun viewRun;
+        runView(hostBin(), false, QStringLiteral("shadow_view"), app, viewView, QStringLiteral("SHADOW "), QString(), viewRun);
+        qWarning().noquote() << "Logos.View with a planted folder, confined:" << viewRun.all() << "|" << viewRun.failed;
+        QVERIFY2(!viewRun.all().contains(QLatin1String("PLANTED")), qUtf8Printable(viewRun.all()));
+        QVERIFY2(viewRun.failed.contains(QLatin1String("Logos.View")) || viewRun.failed.contains(QLatin1String("PlantedView")),
+                 qUtf8Printable(QStringLiteral("the view loaded, or failed for another reason: ") + viewRun.failed));
+    }
+
+    // The host's resources hold the design system and nothing else (Fable's addendum, 2): the
+    // interceptor passes every qrc: address, so a view can load any file the host carries. The control
+    // host (the same build but for the confinement call, and never shipped) lists the program's
+    // resources once a view is up, for this app name only; the list is pinned exactly. It holds Qt's
+    // own (its libraries and the plugins the host loaded) beside the design system's: re-record it at
+    // a Qt or design-system pin change, from host_resources.found.txt in the run's directory.
+    void subtestK_theHostsResourcesAreAnExactList()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        QVERIFY(QDir().mkpath(app));
+        const QString view = app + QStringLiteral("/ResourceList.qml");
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::WriteOnly)
+                    // Every module a view may import (the one list's View entries) and the four Logos
+                    // modules, so each plugin that brings resources is loaded before the list is taken.
+                    && f.write("import QtQml\nimport QtQml.Models\nimport QtQuick\nimport QtQuick.Window\n"
+                               "import QtQuick.Layouts\nimport QtQuick.Controls\nimport QtQuick.Templates as T\n"
+                               "import QtQuick.Effects\nimport QtQuick.Shapes\nimport Qt.labs.qmlmodels\n"
+                               "import Logos.Theme\nimport Logos.Controls\nimport Logos.Icons\nimport Logos.Layouts\n"
+                               "Item { LogosButton { text: \"x\" }\n MultiEffect { }\n Shape { }\n TableModel { }\n"
+                               " LogosArtwork { width: 4; height: 4 } }\n") > 0);
+        }
+        ViewRun r;
+        runView(controlBin(), true, QStringLiteral("host_resource_list"), app, view, QStringLiteral("HOSTRESOURCE "),
+                QStringLiteral("HOSTRESOURCE done"), r);
+        QVERIFY2(r.failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + r.failed));
+        QStringList found;
+        for (const QString& line : r.lines)
+            if (!line.startsWith(QLatin1String("HOSTRESOURCE done"))) found << line.mid(13).trimmed();
+        QVERIFY2(r.all().contains(QLatin1String("HOSTRESOURCE done")), "the control host listed nothing");
+        found.sort();
+        {
+            QFile out(QDir::current().filePath(QStringLiteral("host_resources.found.txt")));
+            if (out.open(QIODevice::WriteOnly | QIODevice::Text))
+                out.write((found.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8());
+        }
+        const QString expectedPath = qEnvironmentVariableIsSet("BASECAMP_HOST_RESOURCES_FILE")
+                                         ? qEnvironmentVariable("BASECAMP_HOST_RESOURCES_FILE")
+                                         : QStringLiteral(HOST_RESOURCES_FILE);
+        QFile expectedFile(expectedPath);
+        QVERIFY2(expectedFile.open(QIODevice::ReadOnly | QIODevice::Text), qUtf8Printable(expectedPath));
+        QStringList expected;
+        for (const QByteArray& l : expectedFile.readAll().split('\n')) {
+            const QString t = QString::fromUtf8(l).trimmed();
+            if (!t.isEmpty() && !t.startsWith(QLatin1Char('#'))) expected << t;
+        }
+        expected.sort();
+        QStringList extra, missing;
+        for (const QString& f : found) if (!expected.contains(f)) extra << f;
+        for (const QString& e : expected) if (!found.contains(e)) missing << e;
+        qWarning().noquote() << "The host's resources:" << found.size() << "files;" << extra.size() << "not on the list,"
+                             << missing.size() << "missing";
+        QVERIFY2(extra.isEmpty() && missing.isEmpty(),
+                 qUtf8Printable(QStringLiteral("the host's resources differ from %1 (the run's list is in "
+                                               "host_resources.found.txt)\n  not on the list: %2\n  missing: %3")
+                                    .arg(expectedPath, extra.join(QStringLiteral(", ")), missing.join(QStringLiteral(", ")))));
     }
 
     void subtestB_sigkillCrashIsolationAndCleanRecovery()

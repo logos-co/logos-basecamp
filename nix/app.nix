@@ -205,6 +205,10 @@ WRAPPER_EOF
       if grep -l "UNCONFINED-CONTROL" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
         echo "Error: a shipped binary carries the unconfined control's marker" >&2; exit 1
       fi
+      # The same for the test build that keeps Qt's own opener (wayland-isolation-test, subtest H).
+      if grep -l "QT-OPENER-KEPT" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
+        echo "Error: a shipped binary keeps Qt's own opener" >&2; exit 1
+      fi
     ''}
 
     # Stage privilege-free main_ui shell plugin (zero Logos symbols)
