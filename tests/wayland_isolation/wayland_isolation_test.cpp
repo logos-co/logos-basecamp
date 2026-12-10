@@ -38,8 +38,10 @@
 //              a change; a name that is not one word never leaves the shell.
 //   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
 //              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
+//   Subtest O: an app's text cannot choose the folder its view host is confined to (V1).
 //   Subtest P: a pong counts only with its ping's random word: forged ones for every number are
 //              not taken, and a hung host is still seen.
+//   Subtest Q: a schema the host cannot read ends the host, as one that does not parse does.
 
 #include "fake_view_instance.h"
 #include "lcn/ViewConnection.h"
@@ -1082,6 +1084,54 @@ private slots:
         QCOMPARE(crashedSpy.first().at(0).toString(), QStringLiteral("stopping"));
         QTest::qWait(500);
         QCOMPARE(crashedSpy.count(), 1);
+        surface.unload();
+    }
+
+    // Fable's step-7 review, smaller point: the host's schema read failed silently. A schema the shell
+    // let through (a path inside the app root) that the host cannot read left the view with no
+    // contract, and the view loaded. Here the schema's path is a folder: the host now ends, saying so.
+    // Planted control (the host before): the view loads.
+    void subtestQ_aSchemaTheHostCannotReadEndsIt()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        fakeview::FakeViewInstance fake("view:no_schema");
+        QVERIFY(fake.listen());
+        QString err;
+        auto connection = logos::lcn::ViewConnection::open(QStringLiteral("no_schema"), fake.path(),
+                                                           QStringLiteral("view:no_schema"), 3000, &err);
+        QVERIFY2(connection, qPrintable(err));
+
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        QVERIFY(QDir().mkpath(app));
+        const QString view = app + QStringLiteral("/NoSchema.qml");
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            QVERIFY(f.write("import QtQuick\nItem { width: 100; height: 100 }\n") > 0);
+        }
+        const QString schema = app + QStringLiteral("/no_schema_backend.lcnbd");
+        QVERIFY(QDir().mkpath(schema));  // inside the root, so the shell passes it; not a file
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(hostBin());
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("no_schema");
+        spec.backendModule = QStringLiteral("no_schema_backend");
+        spec.installDir = app;
+        spec.qmlViewPath = view;
+        spec.schemaPath = schema;
+        spec.viewConnection = connection;
+        spec.expectedTargetRoot = QByteArray(32, 7);  // the fake's one target
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        const QString failed = failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString();
+        qWarning().noquote() << "A schema the host cannot read:" << (failed.isEmpty() ? QStringLiteral("loaded") : failed);
+        QCOMPARE(readySpy.count(), 0);
+        QVERIFY2(failed.contains(QLatin1String("Cannot read schema")), qUtf8Printable(failed));
         surface.unload();
     }
 

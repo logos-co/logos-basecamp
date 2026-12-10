@@ -517,19 +517,25 @@ int main(int argc, char* argv[]) {
             return failAndExit(QStringLiteral("No view connection (--view-fd) for %1").arg(backendModule));
         }
         std::vector<std::uint8_t> schemaBytes;
-        if (!schemaPath.isEmpty() && QFileInfo::exists(schemaPath)) {
+        if (!schemaPath.isEmpty()) {
+            // The shell checked that the schema is a path inside the app root. One the host cannot read
+            // ends it, as one that does not parse does (Fable's step-7 review): the view would otherwise
+            // load with no contract.
             QFile sf(schemaPath);
-            if (sf.open(QIODevice::ReadOnly)) {
-                const QByteArray raw = sf.readAll();
-                schemaBytes.assign(reinterpret_cast<const std::uint8_t*>(raw.constData()),
-                                   reinterpret_cast<const std::uint8_t*>(raw.constData()) + raw.size());
-                auto parsed = logos::qt::ContractDescription::parse_lcnbd(schemaBytes);
-                if (!parsed) {
-                    return failAndExit(QStringLiteral("Failed to parse schema %1: %2")
-                                           .arg(schemaPath, QString::fromStdString(parsed.error())));
-                }
-                contractDesc = std::move(*parsed);
+            if (!QFileInfo(schemaPath).isFile() || !sf.open(QIODevice::ReadOnly)) {
+                return failAndExit(QStringLiteral("Cannot read schema %1: %2")
+                                       .arg(schemaPath, QFileInfo(schemaPath).isFile() ? sf.errorString()
+                                                                                      : QStringLiteral("not a file")));
             }
+            const QByteArray raw = sf.readAll();
+            schemaBytes.assign(reinterpret_cast<const std::uint8_t*>(raw.constData()),
+                               reinterpret_cast<const std::uint8_t*>(raw.constData()) + raw.size());
+            auto parsed = logos::qt::ContractDescription::parse_lcnbd(schemaBytes);
+            if (!parsed) {
+                return failAndExit(QStringLiteral("Failed to parse schema %1: %2")
+                                       .arg(schemaPath, QString::fromStdString(parsed.error())));
+            }
+            contractDesc = std::move(*parsed);
         }
 
         // The shell greeted this connection and checked the instance, its one target and the
