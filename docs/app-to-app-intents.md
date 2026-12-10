@@ -354,6 +354,14 @@ What Basecamp does as the presenter:
 - **Closes a package confirmation whose request ended** (expired, its requester gone, the module restarted), so it can't block the next one or answer nobody (#570). It closes the dialog showing that request, by its ID, and the dialog answers nothing: a cancel goes by package name, and would cancel a retry for the same package.
 - **Restarts the module** if it stops, up to three times, and claims the new instance. Requests in flight fail; the apps' backends keep running. Past the third it stays off, and so does one Basecamp can't claim again: the Welcome page's Details and Install open the Package Manager and Applications sections instead, and what apps and links ask through it fails.
 
+**Under the LCN wire** (managed mode, `ui_views.intents`), the module is the LCN `intents_module` and Basecamp reaches it through `basecamp_shell`'s `intents` target. That module has no work items, so the presenter reads its pending list (`list_pending_intents`) instead:
+
+- It reads that list **once right after the claim, on every `intent_requested_event` and `intent_resolved_event`, and again whenever `basecamp_shell`'s connection is made again**, since subscriptions end with the connection they were made on. A 15 second timer is only the fallback (`app/intents/IntentsEventFeed.h`).
+- **A `general` request that names the shell among its providers** (its `presenter_id`) is one of the shell's own intents, such as `basecamp.apps.launch`. It goes to the shell's handlers once and is answered with `respond_intent`. A request for another provider is that module's to list and answer, and Basecamp leaves it alone.
+- **A `confirm-*` request** goes to the package sheet, and the shell makes the change itself (§4).
+- **A request that leaves the list** (answered, cancelled, expired) closes what is showing it.
+- **Basecamp's own requests** (the Welcome page and search box asks, the launcher's installs, install offers the person clicked, links) go out as `invoke_intent` with their params. Their outcome comes from `get_intent_result` when the module says something was resolved. The shell asks as itself only for what the person did in the shell. A view's request is never sent as the shell's: an app asks through its backend. `invoke_intent` cannot mark a link, so links stay limited, in the shell, to the web-reachable intents.
+
 Known gaps:
 
 - **No pending list in the UI yet.** A request that doesn't open (one with no click behind it, so any core module's that doesn't ship with Basecamp) waits until it expires, after 30 minutes, as `cancelled`.
