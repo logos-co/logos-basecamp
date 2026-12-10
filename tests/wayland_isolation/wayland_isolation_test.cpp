@@ -73,6 +73,17 @@
 
 using namespace logos::views;
 
+// S4: a probe's Qt.openUrlExternally that answered true (FileReach.qml's line), and Qt's own line on a
+// launch it could not make (qt.qpa.services: no browser or no launcher for the URL).
+const QRegularExpression kOpenAnsweredTrue(QStringLiteral("FILEREACH probe (view|worker) open(File|Net|Mail|Odd) returned true"));
+const QRegularExpression kLaunchNotMade(QStringLiteral("Unable to detect a (web browser to launch|launcher for) '"));
+static qsizetype launchesNotMade(const QStringList& openerLines) {
+    qsizetype n = 0;
+    for (const QString& l : openerLines)
+        if (l.contains(kLaunchNotMade)) ++n;
+    return n;
+}
+
 class WaylandIsolationTest : public QObject {
     Q_OBJECT
 private:
@@ -233,6 +244,12 @@ private:
         const QString failed = failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString();
         if (failed.isEmpty())
             QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("FILEREACH done")), 40000);
+        // S4 (Fable): with Qt's own opener (subtest H), each answer of true is followed by Qt's line on
+        // the launch it could not make. They are waited for before the host goes, so H judges them.
+        if (failed.isEmpty() && host == Host::QtOpener) {
+            const qsizetype trues = lines.join(QLatin1Char('\n')).count(kOpenAnsweredTrue);
+            QTest::qWaitFor([&trues] { return launchesNotMade(openerLines) >= trues; }, 10000);
+        }
         out.confinedAbi = surface.confinedAbi();
         surface.unload();
         out.failed = failed;
@@ -464,6 +481,10 @@ private slots:
     // and no file is made.
     void subtestH_theOpenerInTheConfinedHostWithoutTheProvider()
     {
+        // S4 (Fable's step-7 addendum): what tells held from not held is Qt's line on each launch it
+        // could not make; nothing reaching the address could also be a browser's request arriving
+        // after the list was read. So each answer of true must have its line. Planted control (the
+        // lines left out of the count, as if Qt had started a program and said nothing): H fails.
         QVERIFY2(viewHostProbe() >= kViewHostAbiFloor,
                  qUtf8Printable(QStringLiteral("core's probe answers %1 here, below the floor %2: a skip is a failure")
                                     .arg(viewHostProbe()).arg(kViewHostAbiFloor)));
@@ -480,6 +501,12 @@ private slots:
                      qUtf8Printable(QStringLiteral("not every Qt.openUrlExternally answered:\n") + r.report));
         QVERIFY2(r.requests.isEmpty(), qUtf8Printable(QStringLiteral("something reached the address:\n") + r.report));
         QVERIFY2(r.created.isEmpty(), qUtf8Printable(QStringLiteral("the view made files:\n") + r.report));
+        const int trues = r.reach[0].openTrue + r.reach[1].openTrue;
+        QVERIFY2(launchesNotMade(r.openerLines) == trues,
+                 qUtf8Printable(QStringLiteral("%1 answers of true, %2 launches Qt said it could not make:\n  ")
+                                    .arg(trues)
+                                    .arg(launchesNotMade(r.openerLines))
+                                + r.openerLines.join(QStringLiteral("\n  "))));
     }
 
     // V1 (Fable's confinement review): an app's own text cannot choose the folder its view host is
