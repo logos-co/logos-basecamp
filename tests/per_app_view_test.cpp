@@ -560,9 +560,9 @@ private slots:
     }
 
     // A built-in app the bundle does not complete gets no pair.
-    // G985: basecamp_shell's `ui_views.intents` from intents_module's description: the primary
-    // document's root and the four presenter methods' roots, nothing else.
-    void intentsTargetFromTheModulesDescription()
+    // G985: intents_module's description (its package's lcnbd and root): basecamp_shell's
+    // `ui_views.intents` and the built-in backends' intents rules, every root from it.
+    void intentsTargetAndRulesFromTheModulesDescription()
     {
         auto root = [](std::uint8_t b) { return std::vector<std::uint8_t>(32, b); };
         auto decl = [&](const char* kind, const std::string& name, std::uint8_t b) {
@@ -586,39 +586,104 @@ private slots:
                                                         Entry{Value::text("version"), Value::uint(1)},
                                                         Entry{Value::text("documents"), Value::array(std::move(docs))}}));
         };
-        std::vector<Value> full{
-            decl("method", "intents.respond_intent", 0x04),     decl("method", "intents.register_presenter", 0x01),
-            decl("method-request", "intents.invoke_intent_request", 0x50),
-            decl("method", "intents.list_pending_intents", 0x02), decl("method", "intents.invoke_intent", 0x03),
-            decl("method", "intents.confirm_install", 0x60),     decl("event", "intents.intent_requested_event", 0x70),
+        auto full = [&]() {
+            return std::vector<Value>{
+                decl("method", "intents.respond_intent", 0x03),      decl("method", "intents.register_presenter", 0x01),
+                decl("method", "intents.list_pending_intents", 0x02), decl("method-request", "intents.invoke_intent_request", 0x50),
+                decl("method", "intents.invoke_intent", 0x26),        decl("method", "intents.confirm_install", 0x21),
+                decl("method", "intents.confirm_upgrade", 0x22),      decl("method", "intents.confirm_uninstall", 0x23),
+                decl("method", "intents.get_intent_result", 0x24),    decl("method", "intents.cancel_intent", 0x25),
+                decl("method", "intents.register_handler", 0x30),
+                decl("event", "intents.intent_resolved_event", 0x12), decl("event", "intents.intent_requested_event", 0x11),
+            };
         };
-        const auto bytes = describe(full);
+        const QString rootHex = QString::fromLatin1(QByteArray(32, char(0xc0)).toHex()) + QLatin1Char('\n');
         QString why;
-        const auto t = intentsTargetFromDescription(QStringLiteral("intents"), bytes, &why);
-        QVERIFY2(t.has_value(), qUtf8Printable(why));
-        QCOMPARE(t->contractRoot[0], std::uint8_t{0xc0});
-        QCOMPARE(t->methodRoots.size(), std::size_t(4));
-        for (std::size_t i = 0; i < 4; ++i) QCOMPARE(t->methodRoots[i][0], static_cast<std::uint8_t>(i + 1));  // sorted
+        const auto d = readIntentsDescription(describe(full()), rootHex, &why);
+        QVERIFY2(d.has_value(), qUtf8Printable(why));
+        QCOMPARE(d->contractRoot[0], std::uint8_t{0xc0});
 
-        const Value uv = uiViewsIntents(*t);
-        QCOMPARE(uv.entries().size(), std::size_t(3));  // instance, contract_root, presenter_methods: no events
-        QCOMPARE(textAt(uv, "instance"), QStringLiteral("intents"));
-        const Value* cr = uv.find("contract_root");
+        // The shell: three presenter methods and two events, sorted; invoke_intent held out.
+        const auto uv = uiViewsIntents(*d, QStringLiteral("intents"), &why);
+        QVERIFY2(uv.has_value(), qUtf8Printable(why));
+        QCOMPARE(uv->entries().size(), std::size_t(4));
+        QCOMPARE(textAt(*uv, "instance"), QStringLiteral("intents"));
+        const Value* cr = uv->find("contract_root");
         QVERIFY(cr && cr->is(Kind::Bytes) && cr->data().size() == 32 && cr->data()[0] == 0xc0);
-        const Value* pm = uv.find("presenter_methods");
-        QVERIFY(pm && pm->is(Kind::Array) && pm->items().size() == 4);
-        for (const Value& r : pm->items()) QVERIFY(r.is(Kind::Bytes) && r.data().size() == 32 && r.data()[0] <= 4);
+        auto firstBytes = [](const Value* arr) {
+            std::vector<int> out;
+            if (arr && arr->is(Kind::Array))
+                for (const Value& r : arr->items()) out.push_back(r.is(Kind::Bytes) && r.data().size() == 32 ? r.data()[0] : -1);
+            return out;
+        };
+        QCOMPARE(firstBytes(uv->find("presenter_methods")), (std::vector<int>{0x01, 0x02, 0x03}));
+        QCOMPARE(firstBytes(uv->find("presenter_events")), (std::vector<int>{0x11, 0x12}));
 
-        // A presenter method missing, a method only as an event, another format, not CBOR: no target.
-        std::vector<Value> missing{decl("method", "intents.register_presenter", 0x01),
-                                   decl("method", "intents.list_pending_intents", 0x02),
-                                   decl("method", "intents.respond_intent", 0x04),
-                                   decl("event", "intents.invoke_intent", 0x03)};
-        QVERIFY(!intentsTargetFromDescription(QStringLiteral("intents"), describe(missing), &why));
-        QVERIFY2(why.contains(QStringLiteral("intents.invoke_intent")), qUtf8Printable(why));
-        QVERIFY(!intentsTargetFromDescription(QStringLiteral("intents"), describe(full, "logos-contract"), &why));
+        // The backends: one allow each at the intents instance; App Manager's alone also invokes.
+        BuiltInAppSpec pm, am;
+        pm.app = QStringLiteral("package_manager_ui");
+        pm.backend = QStringLiteral("package_manager_ui_backend");
+        am.app = QStringLiteral("app_manager_ui");
+        am.backend = QStringLiteral("app_manager_ui_backend");
+        const auto rules = builtInIntentsRules(*d, QStringLiteral("intents"), {pm, am}, &why);
+        QVERIFY2(rules.has_value(), qUtf8Printable(why));
+        QCOMPARE(rules->size(), std::size_t(2));
+        auto methodsOf = [&](const QString& backend) {
+            for (const Value& r : *rules) {
+                const Value* subj = r.find("subject");
+                const Value* inst = subj ? subj->find("instances") : nullptr;
+                if (!inst || inst->items().size() != 1 ||
+                    QString::fromStdString(std::string(inst->items().at(0).text_view())) != backend)
+                    continue;
+                if (textAt(r, "kind") != QLatin1String("allow")) return std::vector<int>{-2};
+                const Value* scopes = r.find("scopes");
+                if (!scopes || scopes->items().size() != 2) return std::vector<int>{-3};
+                for (const Value& sc : scopes->items()) {
+                    if (textAt(sc, "kind") != QLatin1String("provider-access")) return std::vector<int>{-4};
+                    const Value* c = sc.find("contract");
+                    const Value* sr = c ? c->find("schema_root") : nullptr;
+                    if (!sr || sr->data().size() != 32 || sr->data()[0] != 0xc0) return std::vector<int>{-5};
+                    const Value* acts = sc.find("actions");
+                    if (acts->items().size() == 1) {  // discover: no provider, no access
+                        if (acts->items().at(0).text_view() != "discover" || sc.find("providers") || sc.find("access"))
+                            return std::vector<int>{-6};
+                        continue;
+                    }
+                    const Value* provs = sc.find("providers");
+                    const Value* pi = provs ? provs->find("instances") : nullptr;
+                    if (!pi || pi->items().size() != 1 || pi->items().at(0).text_view() != "intents")
+                        return std::vector<int>{-7};
+                    const Value* access = sc.find("access");
+                    return firstBytes(access ? access->find("methods") : nullptr);
+                }
+            }
+            return std::vector<int>{-1};
+        };
+        QCOMPARE(methodsOf(pm.backend), (std::vector<int>{0x21, 0x22, 0x23, 0x24, 0x25}));
+        QCOMPARE(methodsOf(am.backend), (std::vector<int>{0x21, 0x22, 0x23, 0x24, 0x25, 0x26}));
+        QVERIFY(builtInIntentsRules(*d, QStringLiteral("intents"), {}, &why)->empty());
+
+        // Fail closed: another root in the package's root file, no root file, a presenter method or
+        // event missing (or only as another kind), a requester method missing, another format, junk.
+        QVERIFY(!readIntentsDescription(describe(full()), QString::fromLatin1(QByteArray(32, char(0xc1)).toHex()), &why));
+        QVERIFY2(why.contains(QStringLiteral("not the package's")), qUtf8Printable(why));
+        QVERIFY(!readIntentsDescription(describe(full()), QString(), &why));
+        auto without = [&](const std::string& name, const char* asKind = nullptr) {
+            std::vector<Value> v;
+            for (Value& x : full())
+                if (x.find("name")->text_view() != name) v.push_back(std::move(x));
+            if (asKind) v.push_back(decl(asKind, name, 0x77));
+            return *readIntentsDescription(describe(std::move(v)), rootHex, &why);
+        };
+        QVERIFY(!uiViewsIntents(without("intents.list_pending_intents", "event"), QStringLiteral("intents"), &why));
+        QVERIFY2(why.contains(QStringLiteral("list_pending_intents")), qUtf8Printable(why));
+        QVERIFY(!uiViewsIntents(without("intents.intent_resolved_event"), QStringLiteral("intents"), &why));
+        QVERIFY(!builtInIntentsRules(without("intents.cancel_intent"), QStringLiteral("intents"), {pm}, &why));
+        QVERIFY(builtInIntentsRules(without("intents.invoke_intent"), QStringLiteral("intents"), {pm}, &why));
+        QVERIFY(!builtInIntentsRules(without("intents.invoke_intent"), QStringLiteral("intents"), {am}, &why));
+        QVERIFY(!readIntentsDescription(describe(full(), "logos-contract"), rootHex, &why));
         const std::vector<std::uint8_t> junk{0xff, 0x00};
-        QVERIFY(!intentsTargetFromDescription(QStringLiteral("intents"), junk, &why));
+        QVERIFY(!readIntentsDescription(junk, rootHex, &why));
     }
 
     void builtInAppNeedsItsLibraryAndContract()

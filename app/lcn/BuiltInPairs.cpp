@@ -6,6 +6,7 @@
 #include <logos/qt/contract_desc.hpp>
 
 #include <QFile>
+#include <QRegularExpression>
 
 #include <algorithm>
 #include <string>
@@ -129,12 +130,39 @@ Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs) {
     return Value::map(std::move(out));
 }
 
-std::optional<IntentsTargetSpec> intentsTargetFromDescription(const QString& instance,
-                                                              std::span<const std::uint8_t> lcnbd,
-                                                              QString* errorOut) {
+namespace {
+// A canonical set: sorted by encoded bytes (GrantBuilder::canonicalLess's order).
+std::vector<Value> canonicalSet(std::vector<Value> v) {
+    std::sort(v.begin(), v.end(), [](const Value& a, const Value& b) {
+        const auto ea = logos::sdk::cbor::encode(a);
+        const auto eb = logos::sdk::cbor::encode(b);
+        return std::lexicographical_compare(ea.begin(), ea.end(), eb.begin(), eb.end());
+    });
+    return v;
+}
+
+template <std::size_t N>
+std::optional<std::vector<Value>> rootsOf(const std::map<std::string, std::array<std::uint8_t, 32>>& table,
+                                          const std::array<const char*, N>& names, const char* what,
+                                          QString* errorOut) {
+    std::vector<Value> out;
+    for (const char* n : names) {
+        const auto it = table.find(n);
+        if (it == table.end()) {
+            if (errorOut) *errorOut = QStringLiteral("intents_module has no %1 %2").arg(QLatin1String(what), QLatin1String(n));
+            return std::nullopt;
+        }
+        out.push_back(Value::bytes(std::vector<std::uint8_t>(it->second.begin(), it->second.end())));
+    }
+    return canonicalSet(std::move(out));
+}
+}  // namespace
+
+std::optional<IntentsDescription> readIntentsDescription(std::span<const std::uint8_t> lcnbd,
+                                                         const QString& rootHex, QString* errorOut) {
     using logos::sdk::cbor::Kind;
-    auto fail = [&](const QString& why) -> std::optional<IntentsTargetSpec> {
-        if (errorOut) *errorOut = QStringLiteral("basecamp_shell gets no intents target: %1").arg(why);
+    auto fail = [&](const QString& why) -> std::optional<IntentsDescription> {
+        if (errorOut) *errorOut = QStringLiteral("intents_module's description is refused: %1").arg(why);
         return std::nullopt;
     };
     auto isText = [](const Value* v, std::string_view s) { return v && v->is(Kind::Text) && v->text_view() == s; };
@@ -143,11 +171,16 @@ std::optional<IntentsTargetSpec> intentsTargetFromDescription(const QString& ins
         std::copy(v->data().begin(), v->data().end(), out.begin());
         return true;
     };
+    const QString hex = rootHex.trimmed();
+    static const QRegularExpression kHex64(QStringLiteral("^[0-9a-fA-F]{64}$"));
+    if (!kHex64.match(hex).hasMatch()) return fail(QStringLiteral("its root file holds no 32-byte root"));
+    const QByteArray expected = QByteArray::fromHex(hex.toLatin1());
+
     auto decoded = logos::sdk::cbor::decode(lcnbd);
-    if (!decoded) return fail(QStringLiteral("intents_module's description is not CBOR"));
+    if (!decoded) return fail(QStringLiteral("not CBOR"));
     const Value& top = *decoded;
     if (!top.is(Kind::Map) || !isText(top.find("format"), "logos-binding-description"))
-        return fail(QStringLiteral("intents_module's description is not a binding description"));
+        return fail(QStringLiteral("not a binding description"));
     const Value* docs = top.find("documents");
     const Value* primary = nullptr;
     if (docs && docs->is(Kind::Array)) {
@@ -158,42 +191,82 @@ std::optional<IntentsTargetSpec> intentsTargetFromDescription(const QString& ins
             }
         }
     }
-    if (!primary) return fail(QStringLiteral("intents_module's description has no primary contract"));
-    IntentsTargetSpec t;
-    t.instance = instance;
-    if (!root32(primary->find("root"), t.contractRoot))
-        return fail(QStringLiteral("intents_module's contract has no 32-byte root"));
+    if (!primary) return fail(QStringLiteral("no primary contract"));
+    IntentsDescription out;
+    if (!root32(primary->find("root"), out.contractRoot)) return fail(QStringLiteral("its contract has no 32-byte root"));
+    if (QByteArray(reinterpret_cast<const char*>(out.contractRoot.data()), 32) != expected)
+        return fail(QStringLiteral("its contract root is not the package's %1").arg(hex.toLower()));
     const Value* ns = primary->find("namespace");
     const Value* decls = primary->find("declarations");
     if (!ns || !ns->is(Kind::Text) || !decls || !decls->is(Kind::Array))
-        return fail(QStringLiteral("intents_module's contract lists no declarations"));
-    for (const char* method : kPresenterMethods) {
-        const std::string name = std::string(ns->text_view()) + "." + method;
-        std::optional<std::array<std::uint8_t, 32>> found;
-        for (const Value& d : decls->items()) {
-            if (!d.is(Kind::Map) || !isText(d.find("kind"), "method") || !isText(d.find("name"), name)) continue;
-            std::array<std::uint8_t, 32> r{};
-            if (!root32(d.find("subtree"), r))
-                return fail(QStringLiteral("%1 has no 32-byte root").arg(QString::fromStdString(name)));
-            found = r;
-            break;
-        }
-        if (!found) return fail(QStringLiteral("intents_module has no method %1").arg(QString::fromStdString(name)));
-        t.methodRoots.push_back(*found);
+        return fail(QStringLiteral("its contract lists no declarations"));
+    const std::string prefix = std::string(ns->text_view()) + ".";
+    for (const Value& d : decls->items()) {
+        if (!d.is(Kind::Map)) continue;
+        const Value* kind = d.find("kind");
+        const Value* name = d.find("name");
+        const bool isMethod = isText(kind, "method");
+        if ((!isMethod && !isText(kind, "event")) || !name || !name->is(Kind::Text)) continue;
+        const std::string full(name->text_view());
+        if (full.rfind(prefix, 0) != 0) continue;
+        std::array<std::uint8_t, 32> r{};
+        if (!root32(d.find("subtree"), r)) return fail(QStringLiteral("%1 has no 32-byte root").arg(QString::fromStdString(full)));
+        (isMethod ? out.methods : out.events)[full.substr(prefix.size())] = r;
     }
-    std::sort(t.methodRoots.begin(), t.methodRoots.end());
-    return t;
+    return out;
 }
 
-Value uiViewsIntents(const IntentsTargetSpec& target) {
-    std::vector<Value> methods;
-    for (const auto& r : target.methodRoots) methods.push_back(Value::bytes(std::vector<std::uint8_t>(r.begin(), r.end())));
+std::optional<Value> uiViewsIntents(const IntentsDescription& d, const QString& instance, QString* errorOut) {
+    auto methods = rootsOf(d.methods, kPresenterMethods, "method", errorOut);
+    auto events = rootsOf(d.events, kPresenterEvents, "event", errorOut);
+    if (!methods || !events) return std::nullopt;
     return Value::map({
         Entry{Value::text("contract_root"),
-              Value::bytes(std::vector<std::uint8_t>(target.contractRoot.begin(), target.contractRoot.end()))},
-        Entry{Value::text("instance"), Value::text(target.instance.toStdString())},
-        Entry{Value::text("presenter_methods"), Value::array(std::move(methods))},
+              Value::bytes(std::vector<std::uint8_t>(d.contractRoot.begin(), d.contractRoot.end()))},
+        Entry{Value::text("instance"), Value::text(instance.toStdString())},
+        Entry{Value::text("presenter_events"), Value::array(std::move(*events))},
+        Entry{Value::text("presenter_methods"), Value::array(std::move(*methods))},
     });
+}
+
+std::optional<std::vector<Value>> builtInIntentsRules(const IntentsDescription& d, const QString& intentsInstance,
+                                                      const std::vector<BuiltInAppSpec>& specs, QString* errorOut) {
+    std::vector<Value> rules;
+    for (const BuiltInAppSpec& s : specs) {
+        auto methods = rootsOf(d.methods, kRequesterMethods, "method", errorOut);
+        if (!methods) return std::nullopt;
+        if (s.app == QLatin1String(kLauncherApp)) {
+            auto launch = rootsOf(d.methods, std::array<const char*, 1>{kLauncherMethod}, "method", errorOut);
+            if (!launch) return std::nullopt;
+            methods->push_back(std::move(launch->front()));
+            *methods = canonicalSet(std::move(*methods));
+        }
+        const Value contract = schemaCommitment(d.contractRoot);
+        std::vector<Value> scopes{
+            Value::map({
+                Entry{Value::text("actions"), Value::array({Value::text("discover")})},
+                Entry{Value::text("contract"), contract},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+            }),
+            Value::map({
+                Entry{Value::text("access"), Value::map({Entry{Value::text("methods"), Value::array(std::move(*methods))}})},
+                Entry{Value::text("actions"), Value::array(canonicalSet({Value::text("call"), Value::text("establish-route"),
+                                                                         Value::text("renew-route")}))},
+                Entry{Value::text("contract"), contract},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+                Entry{Value::text("providers"),
+                      Value::map({Entry{Value::text("instances"),
+                                        Value::array({Value::text(intentsInstance.toStdString())})}})},
+            }),
+        };
+        rules.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("allow")},
+            Entry{Value::text("scopes"), Value::array(canonicalSet(std::move(scopes)))},
+            Entry{Value::text("subject"),
+                  Value::map({Entry{Value::text("instances"), Value::array({Value::text(s.backend.toStdString())})}})},
+        }));
+    }
+    return rules;
 }
 
 Value packageManagerReaders(const std::vector<BuiltInAppSpec>& specs) {

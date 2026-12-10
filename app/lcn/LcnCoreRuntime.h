@@ -63,6 +63,9 @@ struct NodeConnectionConfig {
     // intents_module's description (its package's `intents_module.lcnbd`), for basecamp_shell's
     // `ui_views.intents` target; resolved beside the library as `logos_intents_module.lcnbd`.
     QString intentsDescriptionPath;
+    // Its package's `intents_module.root` (the contract root, hex), which the description's must
+    // equal; resolved beside the library as `logos_intents_module.root`.
+    QString intentsRootPath;
     QString remoteEndpoint;   // Mode T2-Remote: host:port
     QString remoteNodeName;   // Mode T2-Remote: friendly name
     QString remoteRuntimeId;  // Mode T2-Remote: remote runtime UUID v4

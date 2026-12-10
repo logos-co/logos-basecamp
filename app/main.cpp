@@ -387,8 +387,9 @@ int main(int argc, char* argv[])
                             QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
                     };
 
-                    // Every rpcMethod here is one of BuiltInPairs.h's kPresenterMethods: the shell's
-                    // `ui_views.intents` grant names only those (G985).
+                    // basecamp_shell's `ui_views.intents` grant names BuiltInPairs.h's kPresenterMethods
+                    // (G985). shell_request's invoke_intent is not among them: a requester method,
+                    // held out until planning and Fable rule, so it is refused until then.
                     QString rpcMethod = method;
                     QVariantMap params;
                     if (method == QLatin1String("claim")) {

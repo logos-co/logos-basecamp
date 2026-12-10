@@ -402,23 +402,37 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
             }));
             for (Entry& e : intentsCfg) modules.back().entries().push_back(std::move(e));
             // G985: basecamp_shell's `intents` target is this `modules` entry's instance, so logosd's
-            // S21 applies; its roots come from the module's own description.
-            if (!cfg.intentsDescriptionPath.isEmpty()) {
+            // S21 applies, and the built-in backends' rules name it; every root comes from the
+            // module's own description, checked against its package's root. Fail closed: without
+            // them the shell has no intents target and the backends no intents rule.
+            if (!cfg.intentsDescriptionPath.isEmpty() || !cfg.intentsRootPath.isEmpty()) {
                 QFile desc(cfg.intentsDescriptionPath);
+                QFile rootFile(cfg.intentsRootPath);
                 QString why;
-                std::optional<IntentsTargetSpec> target;
-                if (desc.open(QIODevice::ReadOnly)) {
+                std::optional<IntentsDescription> described;
+                if (!desc.open(QIODevice::ReadOnly)) {
+                    why = QStringLiteral("cannot read intents_module's description %1: %2")
+                              .arg(cfg.intentsDescriptionPath, desc.errorString());
+                } else if (!rootFile.open(QIODevice::ReadOnly)) {
+                    why = QStringLiteral("cannot read intents_module's root %1: %2")
+                              .arg(cfg.intentsRootPath, rootFile.errorString());
+                } else {
                     const QByteArray d = desc.readAll();
-                    target = intentsTargetFromDescription(
-                        QStringLiteral("intents"),
+                    described = readIntentsDescription(
                         std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(d.constData()),
                                                       static_cast<std::size_t>(d.size())),
-                        &why);
-                } else {
-                    why = QStringLiteral("cannot read %1: %2").arg(cfg.intentsDescriptionPath, desc.errorString());
+                        QString::fromLatin1(rootFile.readAll()), &why);
                 }
-                if (target) uvEntries.push_back(Entry{Value::text("intents"), uiViewsIntents(*target)});
-                else qWarning().noquote() << "LcnCoreRuntime:" << why;
+                std::optional<Value> target;
+                std::optional<std::vector<Value>> backendRules;
+                if (described) target = uiViewsIntents(*described, QStringLiteral("intents"), &why);
+                if (target) backendRules = builtInIntentsRules(*described, QStringLiteral("intents"), cfg.builtInApps, &why);
+                if (target && backendRules) {
+                    uvEntries.push_back(Entry{Value::text("intents"), std::move(*target)});
+                    for (Value& r : *backendRules) rules.push_back(std::move(r));
+                } else {
+                    qWarning().noquote() << "LcnCoreRuntime:" << why;
+                }
             }
         }
     }
@@ -724,6 +738,11 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
         const QString desc =
             QFileInfo(resolved.intentsLibPath).dir().filePath(QStringLiteral("logos_intents_module.lcnbd"));
         if (QFileInfo::exists(desc)) resolved.intentsDescriptionPath = desc;
+    }
+    if (resolved.intentsRootPath.isEmpty() && !resolved.intentsLibPath.isEmpty()) {
+        const QString root =
+            QFileInfo(resolved.intentsLibPath).dir().filePath(QStringLiteral("logos_intents_module.root"));
+        if (QFileInfo::exists(root)) resolved.intentsRootPath = root;
     }
 
     const QString localStoreDir = QDir(daemonSessionDir).filePath(QStringLiteral("state/local-store"));

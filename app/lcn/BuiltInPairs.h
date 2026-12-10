@@ -14,8 +14,10 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace logos::lcn {
@@ -60,33 +62,52 @@ logos::sdk::cbor::Value packageManagerReaders(const std::vector<BuiltInAppSpec>&
 // (builtInBackendModule) whenever it is listed here.
 logos::sdk::cbor::Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs);
 
-// The methods basecamp_shell calls on intents_module (main.cpp's presenter: claim and declare_shell
-// are register_presenter, next_work is list_pending_intents, answer is respond_intent, shell_request
-// is invoke_intent). A method added there needs its name here, or the relay refuses it.
-inline constexpr std::array<const char*, 4> kPresenterMethods{
-    "register_presenter", "list_pending_intents", "respond_intent", "invoke_intent"};
-
-// basecamp_shell's `intents` target, daemon-config `ui_views.intents` (G985; logosd scopes the shell
-// to these methods at that instance, S17, and keeps `logosctl` off the module's settings, S21): the
-// instance of the `modules` entry managed mode writes for intents_module, the module's primary
-// contract root and the declaration roots of kPresenterMethods. Each root is read from the module's
-// own description (its package's `intents_module.lcnbd`, generated, every `subtree` checked by the
-// module's describe-check), never typed. No events: the shell asks for its work.
-struct IntentsTargetSpec {
-    QString instance;
+// intents_module's description as managed mode reads it (G985): its package's `intents_module.lcnbd`
+// (a `logos-binding-description` v1, generated; the module's describe-check recomputes every
+// declaration's `subtree`), staged beside the library with the package's `intents_module.root`. The
+// primary document (`place: "primary"`) gives the contract root, which must equal the root file's,
+// and each `method` and `event` declaration's root (its `subtree`), by bare name. No root is typed.
+struct IntentsDescription {
     std::array<std::uint8_t, 32> contractRoot{};
-    std::vector<std::array<std::uint8_t, 32>> methodRoots;  // one per kPresenterMethods, sorted
+    std::map<std::string, std::array<std::uint8_t, 32>> methods;  // "register_presenter" → root
+    std::map<std::string, std::array<std::uint8_t, 32>> events;   // "intent_requested_event" → root
 };
 
-// The target from the module's description (a `logos-binding-description`, lcnbd v1): its primary
-// document's `root`, and the `subtree` of each `method` declaration named `<namespace>.<method>`.
-// Nullopt, with `errorOut` saying why, when the bytes are not such a description or a method is
-// missing: then the shell has no intents target, as before.
-std::optional<IntentsTargetSpec> intentsTargetFromDescription(const QString& instance,
-                                                              std::span<const std::uint8_t> lcnbd,
-                                                              QString* errorOut = nullptr);
+// Nullopt, with `errorOut` saying why, when the bytes are not such a description, or its contract
+// root is not `rootHex` (the package's `intents_module.root`, 64 hex digits): fail closed, so the
+// shell gets no intents target and the backends no intents rules.
+std::optional<IntentsDescription> readIntentsDescription(std::span<const std::uint8_t> lcnbd,
+                                                         const QString& rootHex, QString* errorOut = nullptr);
 
-// `ui_views.intents`: `{instance, contract_root, presenter_methods}`.
-logos::sdk::cbor::Value uiViewsIntents(const IntentsTargetSpec& target);
+// basecamp_shell's side (logosd's S17 at the `ui_views.intents` instance): the presenter's methods
+// and events (basecamp-fixes' wire, from Fable's table). invoke_intent is a requester method, held
+// out until planning and Fable rule on the shell's own requests (main.cpp's shell_request).
+inline constexpr std::array<const char*, 3> kPresenterMethods{"register_presenter", "list_pending_intents",
+                                                              "respond_intent"};
+inline constexpr std::array<const char*, 2> kPresenterEvents{"intent_requested_event", "intent_resolved_event"};
+
+// A built-in backend's side (Fable's table): every built-in backend asks the three confirmations and
+// follows or cancels its own requests; App Manager's also invokes intents (basecamp.apps.launch,
+// which the module restricts to it, intentsConfiguration).
+inline constexpr std::array<const char*, 5> kRequesterMethods{"confirm_install", "confirm_upgrade",
+                                                              "confirm_uninstall", "get_intent_result",
+                                                              "cancel_intent"};
+inline constexpr const char* kLauncherApp = "app_manager_ui";
+inline constexpr const char* kLauncherMethod = "invoke_intent";
+
+// `ui_views.intents`: `{instance, contract_root, presenter_methods, presenter_events}`, the roots
+// sorted. Nullopt when the description lacks one of them.
+std::optional<logos::sdk::cbor::Value> uiViewsIntents(const IntentsDescription& d, const QString& instance,
+                                                      QString* errorOut = nullptr);
+
+// The operator rules managed mode writes for the built-in backends at the intents instance, one
+// `allow` per backend: `discover` on the module's contract (no provider), and `call`,
+// `establish-route`, `renew-route` at that instance, its `access.methods` the roots above. Nullopt
+// when the description lacks one of them. The Package Manager's and the storage fetch's rules are
+// logosd's (S22): managed mode lists the backends in `package_manager.readers` and writes no rule.
+std::optional<std::vector<logos::sdk::cbor::Value>> builtInIntentsRules(const IntentsDescription& d,
+                                                                         const QString& intentsInstance,
+                                                                         const std::vector<BuiltInAppSpec>& specs,
+                                                                         QString* errorOut = nullptr);
 
 }  // namespace logos::lcn

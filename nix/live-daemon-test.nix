@@ -107,6 +107,7 @@ common.stdenv.mkDerivation {
     fi
     if [ -f "${intentsModule}/intents_module.lcnbd" ]; then
       export TEST_INTENTS_LCNBD="${intentsModule}/intents_module.lcnbd"
+      export TEST_INTENTS_ROOT="${intentsModule}/intents_module.root"
     fi
 
     # The two-app case: the apps' staged packages, signed by a key made here (its anchor is

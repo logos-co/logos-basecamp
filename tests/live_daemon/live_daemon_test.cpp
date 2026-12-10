@@ -47,6 +47,7 @@ NodeConnectionConfig managedConfig(const QString& dataDir) {
     cfg.intentsLibPath = qEnvironmentVariable("TEST_INTENTS_LIB");
     cfg.intentsConfigDeclPath = qEnvironmentVariable("TEST_INTENTS_CONFIG_DECL");
     cfg.intentsDescriptionPath = qEnvironmentVariable("TEST_INTENTS_LCNBD");
+    cfg.intentsRootPath = qEnvironmentVariable("TEST_INTENTS_ROOT");
     return cfg;
 }
 
@@ -505,7 +506,8 @@ private slots:
             // basecamp_shell's intents target (ui_views.intents, roots from the module's description):
             // the configured presenter claims through it; a method of the module outside the presenter's
             // is refused as a call (the grant's scope), not answered with the module's own `failure`.
-            QVERIFY2(!qEnvironmentVariable("TEST_INTENTS_LCNBD").isEmpty(), "TEST_INTENTS_LCNBD missing");
+            QVERIFY2(!qEnvironmentVariable("TEST_INTENTS_LCNBD").isEmpty() && !qEnvironmentVariable("TEST_INTENTS_ROOT").isEmpty(),
+                     "TEST_INTENTS_LCNBD or TEST_INTENTS_ROOT missing");
             QVERIFY(managed.shellHasTarget(QLatin1String(kShellTargetIntents)));
             QString callErr;
             const QVariantMap claimed = managed.callShellTarget(
@@ -527,6 +529,13 @@ private slots:
                      qUtf8Printable(callErr + QLatin1Char(' ') +
                                     QString::fromUtf8(QJsonDocument::fromVariant(notThePresenters).toJson())));
             qInfo() << "confirm_install from basecamp_shell:" << callErr;
+            // invoke_intent is a requester method, held out of the presenter's scope (G985).
+            callErr.clear();
+            const QVariantMap invoked = managed.callShellTarget(
+                QLatin1String(kShellTargetIntents), QStringLiteral("invoke_intent"),
+                {{QStringLiteral("intent"), QStringLiteral("basecamp.apps.open")}}, &callErr);
+            QVERIFY2(invoked.isEmpty() && !callErr.isEmpty() && !callErr.contains(QStringLiteral("timed out")),
+                     qUtf8Printable(callErr));
 
             // Basecamp does not uninstall a built-in app; it changes with the bundle.
             QString err;
