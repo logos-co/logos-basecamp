@@ -4,6 +4,7 @@
 #include "lcn/ViewConnection.h"
 #include "lcn/ViewPairs.h"
 #include "views/InProcessQmlSurface.h"
+#include "views/ShellViewHost.h"
 
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
@@ -165,6 +166,27 @@ logos::qt::CallResult callOn(uv::Connection& conn, std::optional<std::uint8_t> t
         return none;
     }
     return answer.get();
+}
+
+logos::qt::FileWriteResult writeOn(uv::Connection& conn, std::uint64_t fileId, const QByteArray& bytes) {
+    auto done = std::make_shared<std::promise<logos::qt::FileWriteResult>>();
+    auto answer = done->get_future();
+    conn.writeFile(fileId,
+                   std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                                                 static_cast<std::size_t>(bytes.size())),
+                   false, [done](logos::qt::FileWriteResult r) { done->set_value(std::move(r)); });
+    if (answer.wait_for(std::chrono::seconds(20)) != std::future_status::ready) {
+        logos::qt::FileWriteResult none;
+        none.code = 0xff;
+        none.message = "no answer in 20 s";
+        return none;
+    }
+    return answer.get();
+}
+
+QByteArray fileBytes(const QString& path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
 
 logos::qt::FileReadResult readOn(uv::Connection& conn, std::uint64_t fileId, std::uint32_t length) {
@@ -922,6 +944,63 @@ private slots:
         QVERIFY(readByB.code != 0);
         QVERIFY2(QString::fromStdString(readByB.message).contains(QStringLiteral("unknown file_id")),
                  readByB.message.c_str());
+
+        // 6b. A save through the relay's write frame (G1051) lands in the chosen file (QML surface design
+        //     §7, live). The shell makes the new file and passes it as a file to write; A's view
+        //     connection writes into it; the shell renames it once file_closed says it is whole (W2).
+        //     B's view cannot write it, and until the commit the chosen file is as it was.
+        {
+            namespace qv = logos::qt::view;
+            using logos::views::SaveRecords;
+            using logos::views::ShellFileDialogs;
+            using logos::views::ShellViewHost;
+            const QString chosen = dataDir + QStringLiteral("/saved.bin");
+            {
+                QFile f(chosen);
+                QVERIFY(f.open(QIODevice::WriteOnly) && f.write("old") == 3);
+            }
+            SaveRecords records(dataDir + QStringLiteral("/view-saves.json"));
+            ShellFileDialogs dialogs;
+            dialogs.save = [chosen](QWidget*, const qv::SaveRequest&, ShellFileDialogs::Chosen c) { c(chosen); };
+            ShellViewHost host(a.name, va, &records, dialogs);
+            host.setActive(true);
+            qv::SaveRequest req;
+            req.name = QStringLiteral("saved.bin");
+            std::optional<qv::SaveTargetInfo> target;
+            qv::HostError se;
+            host.saveFile(req, [&](std::optional<qv::SaveTargetInfo> t, qv::HostError e) {
+                target = t;
+                se = e;
+            });
+            QVERIFY2(target, qUtf8Printable(se.code + QLatin1Char(' ') + se.message));
+            const QString temp = host.pendingSavePath(target->id);
+            QVERIFY(QFile::exists(temp));
+            QCOMPARE(QFileInfo(temp).permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther), QFileDevice::Permissions());
+
+            const auto byB = writeOn(*cb, target->id, content.left(10));
+            QVERIFY(byB.code != 0);
+            QVERIFY2(QString::fromStdString(byB.message).contains(QStringLiteral("unknown file_id")), byB.message.c_str());
+            logos::qt::FileWriteResult last;
+            for (qsizetype at = 0; at < content.size(); at += 1000) {
+                last = writeOn(*ca, target->id, content.mid(at, 1000));
+                QVERIFY2(last.code == 0, last.message.c_str());
+            }
+            QVERIFY(last.has_written);
+            QCOMPARE(last.written, std::uint64_t(content.size()));
+            QCOMPARE(fileBytes(chosen), QByteArray("old"));
+
+            bool committed = false;
+            qv::HostError ce;
+            host.commitSave(target->id, [&](qv::HostError e) {
+                committed = true;
+                ce = e;
+            });
+            QVERIFY(committed);
+            QVERIFY2(!ce.isError(), qUtf8Printable(ce.code + QLatin1Char(' ') + ce.message));
+            QCOMPARE(fileBytes(chosen), content);
+            QVERIFY(!QFile::exists(temp));
+            QVERIFY(records.recorded().isEmpty());
+        }
 
         // 7. The id is dead once A's view connection ends. (logosd closes the instance's files as it
         //    tears the connection down, so the next connection may come in just before that.)
