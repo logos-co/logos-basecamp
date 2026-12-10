@@ -155,6 +155,15 @@ Note the asymmetry that makes this workable: from a link there is no oracle at a
 
 **The confirmations were `basecamp.packages.confirm_*` until intents_module's names became the contract (G985), and no alias is carried for those either.** The module routes `basecamp.confirm_install`, `basecamp.confirm_upgrade` and `basecamp.confirm_uninstall` to the presenter, so the shell's names, its restrictions included, had matched nothing the module sent.
 
+**From intents_module, the shell makes the change it confirms; the app that asked only asks.** Under Fable's (b) the built-in backends read and request, and nothing else (`app/lcn/StoreOrder.h`). A confirmation arrives as one of the module's pending records and goes to the sheet once. The sheet names the requester as the Runtime authenticated it and shows the package as the Package Manager describes it; the requester's own `signer_kid`, `permissions` and `summary` are not shown. Before the sheet, the shell inspects the package and keeps its manifest commitment. Once the person approves, the shell:
+
+1. installs the package through `lcn_call`;
+2. checks that what was installed is what the sheet showed (same identity and commitment), and otherwise creates nothing, removes what this install added, and answers failed so the requester asks again;
+3. pins the module with that root (`expected_manifest_root`);
+4. creates the instance.
+
+The answer carries `{module, instance}`. A sheet that is denied, withdrawn or expires changes nothing. An upgrade is refused for now: its app's data would not be kept. An uninstall follows logosd's order for the package's real instances.
+
 ---
 
 ## 5. Calling one
