@@ -7,6 +7,7 @@
 #include "intents/IntentsModuleHost.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/ViewConnection.h"
+#include "lcn/WorkerThreads.h"
 #include "utils/BasecampAppMeta.h"
 #include "utils/DependencyEntry.h"
 #include "utils/InstalledIntegrity.h"
@@ -40,6 +41,7 @@
 namespace {
 
 constexpr int kBackendReadyTimeoutMs = 30000;
+constexpr int kOpenViewsCheckMs = 3000;
 
 int spinnerPaintDelayMs()
 {
@@ -84,6 +86,9 @@ PluginLoader::PluginLoader(CoreModuleManager* coreModuleManager, QObject* parent
     , m_coreModuleManager(coreModuleManager)
 {
     m_depLoader = new CoreDependencyLoader(this);
+    m_openViewsCheck = new QTimer(this);
+    m_openViewsCheck->setInterval(kOpenViewsCheckMs);
+    connect(m_openViewsCheck, &QTimer::timeout, this, &PluginLoader::pollOpenViews);
 }
 
 void PluginLoader::load(const PluginLoadRequest& request)
@@ -342,6 +347,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         QString pairsErr;
         openedOn = lcn->viewPairs(&pairsErr);
         if (!openedOn) qWarning().noquote() << "PluginLoader:" << pairsErr;
+        else checkOpenViews(*openedOn);  // the views already open, on the same read
     }
     const bool marked = openedOn && openedOn->inProcess.contains(request.name);
 #endif
@@ -455,7 +461,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         return logos::lcn::openingStillHolds(*openedOn, *now, appName);
     };
     connect(surface, &logos::views::IViewSurfaceHost::surfaceReady, this,
-            [this, surface, appName, backendMod, stillHolds](const QString& name, QWidget*) {
+            [this, surface, appName, backendMod, stillHolds, openedOn](const QString& name, QWidget*) {
                 // Once more after the files have loaded: a change while they were read shows here.
                 // The surface is torn down after this signal returns, not inside it.
                 if (const QString changed = stillHolds(); !changed.isEmpty()) {
@@ -469,6 +475,11 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                 }
                 if (m_intentsHost && !backendMod.isEmpty())
                     m_intentsHost->registerBackend(appName, backendMod);
+                if (openedOn) {
+                    m_openViews.opened(appName, *openedOn);
+                    ++m_viewsOpened;
+                    if (!m_openViewsCheck->isActive()) m_openViewsCheck->start();
+                }
                 setLoading(name, false);
                 emit surfaceLoaded(name, surface);
             });
@@ -491,4 +502,62 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         return;
     }
     surface->load(spec);
+}
+
+void PluginLoader::viewClosed(const QString& name)
+{
+    m_openViews.closed(name);
+    if (m_openViews.empty()) m_openViewsCheck->stop();
+}
+
+void PluginLoader::recheckOpenViews()
+{
+    if (m_openViews.empty()) return;
+#ifndef LOGOS_MOCK_BACKEND  // the fixture backend has no node, so no view-pairs
+    auto* rt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+    if (!rt) return;
+    QString err;
+    const auto now = rt->viewPairs(&err);
+    if (!now) {
+        qWarning().noquote() << "PluginLoader: open views not checked again:" << err;
+        return;
+    }
+    checkOpenViews(*now);
+#endif
+}
+
+void PluginLoader::pollOpenViews()
+{
+    if (m_openViews.empty() || m_pollInFlight) return;
+#ifndef LOGOS_MOCK_BACKEND
+    auto* rt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+    if (!rt) return;
+    m_pollInFlight = true;
+    const quint64 opened = m_viewsOpened;
+    QPointer<PluginLoader> self(this);
+    // A worker the shell waits for at quit, before the runtime it reads goes.
+    logos::lcn::workers::start([self, rt, opened]() {
+        QString err;
+        auto now = rt->viewPairs(&err);
+        QMetaObject::invokeMethod(qApp, [self, now = std::move(now), err, opened]() {
+            if (!self) return;
+            self->m_pollInFlight = false;
+            if (self->m_viewsOpened != opened) return;
+            if (!now) {
+                qWarning().noquote() << "PluginLoader: open views not checked again:" << err;
+                return;
+            }
+            self->checkOpenViews(*now);
+        }, Qt::QueuedConnection);
+    });
+#endif
+}
+
+void PluginLoader::checkOpenViews(const logos::lcn::ViewPairsSnapshot& now)
+{
+    for (const auto& [name, why] : m_openViews.noLongerHolding(now)) {
+        viewClosed(name);  // reported once
+        qWarning().noquote() << "PluginLoader:" << why << "Its view is closed.";
+        emit openViewNoLongerHolds(name, why);
+    }
 }

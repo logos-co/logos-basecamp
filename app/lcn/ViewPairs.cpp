@@ -8,6 +8,8 @@
 #include <QDebug>
 #include <QHash>
 
+#include <algorithm>
+
 namespace logos::lcn {
 
 namespace {
@@ -144,21 +146,43 @@ std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8
     return snap;
 }
 
-QString openingStillHolds(const ViewPairsSnapshot& before, const ViewPairsSnapshot& after, const QString& app) {
+QString openingStillHolds(const ViewPairsSnapshot& before, const ViewPairsSnapshot& after, const QString& app,
+                          bool open) {
     if (before.revision == after.revision) return {};
+    const QString when = open ? QStringLiteral("while it was open") : QStringLiteral("while it was opening");
     auto pairOf = [&app](const ViewPairsSnapshot& s) -> const ViewPair* {
         for (const ViewPair& p : s.pairs)
             if (p.app == app) return &p;
         return nullptr;
     };
     if (before.inProcess.contains(app) && !after.inProcess.contains(app))
-        return QStringLiteral("The node's operator removed the mark on %1 while it was opening.").arg(app);
+        return QStringLiteral("The node's operator removed the mark on %1 %2.").arg(app, when);
     const ViewPair* was = pairOf(before);
     const ViewPair* now = pairOf(after);
     const bool same = (!was && !now)
                       || (was && now && was->pair == now->pair && was->backend == now->backend && was->view == now->view);
-    if (!same) return QStringLiteral("%1 was removed or installed again while it was opening.").arg(app);
+    if (!same) return QStringLiteral("%1 was removed or installed again %2.").arg(app, when);
     return {};
+}
+
+void OpenViewDecisions::opened(const QString& app, const ViewPairsSnapshot& on) {
+    closed(app);
+    m_open.emplace_back(app, on);
+}
+
+void OpenViewDecisions::closed(const QString& app) {
+    std::erase_if(m_open, [&app](const auto& e) { return e.first == app; });
+}
+
+bool OpenViewDecisions::isOpen(const QString& app) const {
+    return std::any_of(m_open.begin(), m_open.end(), [&app](const auto& e) { return e.first == app; });
+}
+
+std::vector<std::pair<QString, QString>> OpenViewDecisions::noLongerHolding(const ViewPairsSnapshot& now) const {
+    std::vector<std::pair<QString, QString>> out;
+    for (const auto& [app, on] : m_open)
+        if (QString why = openingStillHolds(on, now, app, /*open=*/true); !why.isEmpty()) out.emplace_back(app, why);
+    return out;
 }
 
 QString viewNotOpenedMessage(const QString& app) {

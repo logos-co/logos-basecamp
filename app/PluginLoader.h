@@ -1,5 +1,7 @@
 #pragma once
 
+#include "lcn/ViewPairs.h"
+
 #include <QMutex>
 #include <QObject>
 #include <QSet>
@@ -7,6 +9,7 @@
 #include <QVariantList>
 
 class CoreModuleManager;
+class QTimer;
 class CoreDependencyLoader;
 class IntentBridgeAdapter;
 class IntentsModuleHost;
@@ -65,10 +68,19 @@ public:
 
     bool isRegisteredBackend(const QString& module) const { return m_registeredBackends.contains(module); }
 
+    // Re-check open views (Fable, 2026-12-10): reads view-pairs and reports, by
+    // openViewNoLongerHolds, each open view whose opening no longer holds. The shell calls it when the
+    // installed set may have changed; every opening's own read checks them too.
+    void recheckOpenViews();
+    // The view is gone (closed, unloaded or stopped for good): nothing to re-check.
+    void viewClosed(const QString& name);
+
 signals:
     void surfaceLoaded(const QString& name, logos::views::IViewSurfaceHost* surface);
     void pluginLoadFailed(const QString& name, const QString& error);
     void moduleBackendStopped(const QString& name);
+    // `why` is for the person, in f2feba2's words ("… while it was open."). The shell closes the view.
+    void openViewNoLongerHolds(const QString& name, const QString& why);
     void loadingChanged();
 
 private:
@@ -77,6 +89,8 @@ private:
     void loadCoreDependencies(const PluginLoadRequest& request);
     void mountSurface(const PluginLoadRequest& request);
     void setLoading(const QString& name, bool loading);
+    void checkOpenViews(const logos::lcn::ViewPairsSnapshot& now);
+    void pollOpenViews();
 
     IntentBridgeAdapter* m_intentAdapter = nullptr;
     IntentsModuleHost* m_intentsHost = nullptr;
@@ -88,4 +102,12 @@ private:
 
     mutable QMutex m_mutex;
     QSet<QString> m_loading;
+    logos::lcn::OpenViewDecisions m_openViews;
+    // [IMPL] Nothing tells the shell that logosctl changed the installed set: while a view is open,
+    // view-pairs is read again every kOpenViewsCheckMs, off the GUI thread (one ctl call, up to 10 s
+    // when logosd does not answer). A read that started before a view opened is dropped, since it
+    // may predate what that view was opened on; the next one checks it.
+    QTimer* m_openViewsCheck = nullptr;
+    bool m_pollInFlight = false;
+    quint64 m_viewsOpened = 0;
 };

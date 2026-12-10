@@ -541,6 +541,52 @@ private slots:
         QVERIFY(!openingStillHolds(appeared, appearedAfter, app).isEmpty());
     }
 
+    // Re-check open views (Fable, 2026-12-10): each open view keeps what it was opened on; a later
+    // view-pairs read names the ones whose opening no longer holds, in words for an open view.
+    // Planted control: a change to another app, or the same revision, closes nothing; a closed view
+    // is not checked.
+    void anOpenViewIsClosedWhenItsPairChanges()
+    {
+        auto pair = [](const char* id, const char* app, const char* backend, const char* view) {
+            ViewPair p;
+            p.pair = QString::fromLatin1(id);
+            p.app = QString::fromLatin1(app);
+            p.backend = QString::fromLatin1(backend);
+            p.view = QString::fromLatin1(view);
+            p.state = QStringLiteral("ready");
+            p.usable = true;
+            return p;
+        };
+        ViewPairsSnapshot on;
+        on.revision = 3;
+        on.pairs = {pair("0000000a", "chat_ui", "b1", "v1"), pair("0000000b", "storage_ui", "b2", "v2")};
+        OpenViewDecisions open;
+        QVERIFY(open.empty());
+        open.opened(QStringLiteral("chat_ui"), on);
+        open.opened(QStringLiteral("storage_ui"), on);
+        QVERIFY(open.isOpen(QStringLiteral("chat_ui")));
+
+        QVERIFY(open.noLongerHolding(on).empty());
+        ViewPairsSnapshot other = on;  // another app installed
+        other.revision = 4;
+        other.pairs.push_back(pair("0000000c", "openmetrics_ui", "b3", "v3"));
+        QVERIFY(open.noLongerHolding(other).empty());
+
+        ViewPairsSnapshot reinstalled = other;  // chat_ui removed and installed again
+        reinstalled.revision = 6;
+        reinstalled.pairs[0] = pair("0000000d", "chat_ui", "b4", "v4");
+        const auto gone = open.noLongerHolding(reinstalled);
+        QCOMPARE(gone.size(), std::size_t(1));
+        QCOMPARE(gone[0].first, QStringLiteral("chat_ui"));
+        QCOMPARE(gone[0].second, QStringLiteral("chat_ui was removed or installed again while it was open."));
+
+        open.closed(QStringLiteral("chat_ui"));
+        QVERIFY(!open.isOpen(QStringLiteral("chat_ui")));
+        QVERIFY(open.noLongerHolding(reinstalled).empty());
+        open.closed(QStringLiteral("storage_ui"));
+        QVERIFY(open.empty());
+    }
+
     // G1050 (basecamp-fixes): managed mode marks a built-in app in `in_process` only when the bundle
     // completed its pair; logosd refuses an `in_process` name that is no built-in app. Planted
     // control: with both pairs, both are marked, once each, after what the operator listed.

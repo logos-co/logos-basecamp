@@ -63,12 +63,24 @@ UIPluginManager::UIPluginManager(CoreModuleManager* coreModuleManager,
                 // Unload, don't cover (Fable, 2026-12-10): the stopped panel stands in the view's place,
                 // and the view stops behind it, with its view connections and every file id they held.
                 // After this signal returns: it comes from inside the surface's own handlers.
+                m_pluginLoader->viewClosed(name);  // reopening it is a new opening, checked as such
                 QPointer<logos::views::IViewSurfaceHost> surface = m_surfaces.value(name);
                 QMetaObject::invokeMethod(this, [this, name, surface] {
                     if (!surface || m_surfaces.value(name) != surface.data()) return;
                     surface->stopView();
                     if (m_coreModuleManager)
                         if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(name);
+                }, Qt::QueuedConnection);
+            });
+    // Re-check open views (Fable, 2026-12-10): an open view whose pair changed (removed, installed
+    // again, its mark gone) is closed, and the person is told why, in f2feba2's words. After the
+    // signal returns: it can come from inside an opening's own handlers.
+    connect(m_pluginLoader, &PluginLoader::openViewNoLongerHolds,
+            this, [this](const QString& name, const QString& why) {
+                QMetaObject::invokeMethod(this, [this, name, why] {
+                    if (!m_surfaces.contains(name)) return;
+                    teardownUiPluginWidget(name);
+                    emit pluginLoadFailedNotice(name, why + QStringLiteral(" It was closed; open it again."));
                 }, Qt::QueuedConnection);
             });
 }
@@ -117,6 +129,8 @@ void UIPluginManager::setIntentsModuleHost(IntentsModuleHost* host)
 
 void UIPluginManager::onUiPluginsFetched(const QVariantList& uiPlugins)
 {
+    // The installed set was read again: the open views are checked on the same moment.
+    if (m_pluginLoader) m_pluginLoader->recheckOpenViews();
     m_uiPluginMetadata.clear();
     for (const QVariant& item : uiPlugins) {
         const QVariantMap pluginInfo = item.toMap();
@@ -637,6 +651,7 @@ bool UIPluginManager::isBackendNameFor(const QString& appName, const QString& ba
 void UIPluginManager::unloadModuleBackendOf(const QString& appName)
 {
     // [G967 on] The app's view connections end with it, and every file id it was given.
+    if (m_pluginLoader) m_pluginLoader->viewClosed(appName);
     if (m_coreModuleManager) {
         if (auto* lcn = m_coreModuleManager->lcnRuntime()) lcn->closeAppView(appName);
     }

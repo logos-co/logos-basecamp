@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace logos::lcn {
@@ -110,8 +111,26 @@ QString viewNotOpenedMessage(const QString& app);
 // reads view-pairs, then loads the app's files; a removal of the app and an install of another
 // package of the same name between the two (basecamp-fixes, with G1050's signer-bound mark) show
 // here as another pair for the app, a pair appearing or going, or the operator's mark gone. Empty
-// when they hold; otherwise why not, for the person.
-QString openingStillHolds(const ViewPairsSnapshot& before, const ViewPairsSnapshot& after, const QString& app);
+// when they hold; otherwise why not, for the person. `open`: the view had loaded (an open view
+// checked again), and the words say "while it was open".
+QString openingStillHolds(const ViewPairsSnapshot& before, const ViewPairsSnapshot& after, const QString& app,
+                          bool open = false);
+
+// What each open view was opened on (Fable, 2026-12-10: "re-check open views"). When the installed set
+// may have changed, the shell reads view-pairs and closes each open view whose opening no longer holds.
+class OpenViewDecisions {
+public:
+    void opened(const QString& app, const ViewPairsSnapshot& on);
+    void closed(const QString& app);
+    bool isOpen(const QString& app) const;
+    bool empty() const { return m_open.empty(); }
+    // The open views whose opening no longer holds against `now`, with why, for the person. None when
+    // view-pairs' revision is the one a view was opened on.
+    std::vector<std::pair<QString, QString>> noLongerHolding(const ViewPairsSnapshot& now) const;
+
+private:
+    std::vector<std::pair<QString, ViewPairsSnapshot>> m_open;
+};
 
 // daemon-config `ui_views`, as far as the shell needs it.
 struct UiViewsSettings {
