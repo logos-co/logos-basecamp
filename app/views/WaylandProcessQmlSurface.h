@@ -95,6 +95,9 @@ public:
     // The gate's control only (§5.2): takes `UNCONFINED-CONTROL` from the test's unconfined host in
     // place of `CONFINED`. Compiled into wayland_isolation_test alone, never into the shell.
     void acceptUnconfinedControlForTesting() { m_acceptUnconfinedControl = true; }
+    // Tests only (wayland_isolation_test, subtest O): arguments put on the host's command line after
+    // the shell's own, as they are and past the shell's checks, as a planted command line.
+    void plantHostArgumentsForTesting(const QStringList& args) { m_plantedHostArguments = args; }
     // Tests only (wayland_isolation_test, subtest G): the compositor's seat and the view's surface, to
     // type into the view as a person's keyboard would.
     QWaylandSeat* seatForTesting() const;
@@ -200,6 +203,9 @@ private:
     bool m_refusing = false;  // a refusal of this host is queued: one reason, said once
     QTimer m_confinedTimer;
     bool m_acceptUnconfinedControl = false;
+#ifdef BASECAMP_VIEW_HOST_TESTING
+    QStringList m_plantedHostArguments;
+#endif
 
     std::unique_ptr<QProcess> m_childProcess;
     QTimer m_watchdogTimer;

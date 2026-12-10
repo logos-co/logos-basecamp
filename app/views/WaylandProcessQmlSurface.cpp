@@ -95,6 +95,22 @@ void setNonBlocking(int fd) {
     if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
+// [V1 of Fable's confinement review] A backend name and a prefetch model come from the app's own
+// metadata and are put on the view host's command line, so each must be a name. A backend is a module:
+// the Module Runtime's rule, `[a-z][a-z0-9_]*`, at most 64 bytes (spec-module-runtime §1.3). A model is
+// a schema name: the interface's rule, lowercase snake_case segments joined by dots, at most 128 bytes
+// (spec-module-interface, schema identifiers). Neither starts with `-`.
+bool isModuleName(const QString& s) {
+    static const QRegularExpression re(QStringLiteral("\\A[a-z][a-z0-9_]*\\z"));
+    return s.size() <= 64 && re.match(s).hasMatch();
+}
+
+bool isModelName(const QString& s) {
+    static const QRegularExpression re(
+        QStringLiteral("\\A[a-z](?:[a-z0-9]|_(?=[a-z0-9]))*(?:\\.[a-z](?:[a-z0-9]|_(?=[a-z0-9]))*)*\\z"));
+    return s.size() <= 128 && re.match(s).hasMatch();
+}
+
 // How long a started host has to report `CONFINED` (G1063). It confines before Qt starts, so this is
 // far more than it needs, even on a loaded machine.
 constexpr int kConfinedReportMs = 10000;
@@ -492,6 +508,18 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         emit surfaceFailed(m_spec.appName, QStringLiteral("%1's schema is outside its app root").arg(m_spec.appName));
         return false;
     }
+    // 0b. [V1] The app's own texts that go on the command line are names, or no view opens.
+    if (!m_spec.backendModule.isEmpty() && !isModuleName(m_spec.backendModule)) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("%1's backend is not a module name").arg(m_spec.appName));
+        return false;
+    }
+    for (const QString& model : m_spec.prefetchModels) {
+        if (!isModelName(model)) {
+            emit surfaceFailed(m_spec.appName,
+                               QStringLiteral("%1 names a prefetch model that is not a model name").arg(m_spec.appName));
+            return false;
+        }
+    }
     const QString qmlPath = QFileInfo(m_spec.qmlViewPath).canonicalFilePath();
     const QString schemaPath = m_spec.schemaPath.isEmpty() ? QString() : QFileInfo(m_spec.schemaPath).canonicalFilePath();
 
@@ -599,24 +627,27 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
                          ? m_hostQuickWidget->size()
                          : QSize(800, 600);
 
+    // [V1] One argument per option, `--name=value`, the only form the host reads: no reader of the
+    // command line, however it scans (Qt's parser, the host's own before Qt, QGuiApplication's), can
+    // take a value for an option.
     QStringList args;
-    args << QStringLiteral("--app-name") << m_spec.appName
-         << QStringLiteral("--qml") << qmlPath
-         << QStringLiteral("--width") << QString::number(sz.width())
-         << QStringLiteral("--height") << QString::number(sz.height())
-         << QStringLiteral("--control-fd") << QString::number(ctrlSv[1])
-         << QStringLiteral("--install-dir") << appRoot;
-    if (!appLibDir.isEmpty())
-        args << QStringLiteral("--app-lib-dir") << appLibDir;
-    if (!m_spec.backendModule.isEmpty())
-        args << QStringLiteral("--backend-module") << m_spec.backendModule;
-    if (viewFd >= 0)
-        args << QStringLiteral("--view-fd") << QString::number(viewFd);
-    if (!schemaPath.isEmpty())
-        args << QStringLiteral("--schema") << schemaPath;
-    for (const QString& model : m_spec.prefetchModels) {
-        args << QStringLiteral("--prefetch-model") << model;
-    }
+    const auto opt = [&args](const char* name, const QString& value) {
+        args << QStringLiteral("--") + QLatin1String(name) + QLatin1Char('=') + value;
+    };
+    opt("app-name", m_spec.appName);
+    opt("qml", qmlPath);
+    opt("width", QString::number(sz.width()));
+    opt("height", QString::number(sz.height()));
+    opt("control-fd", QString::number(ctrlSv[1]));
+    opt("install-dir", appRoot);
+    if (!appLibDir.isEmpty()) opt("app-lib-dir", appLibDir);
+    if (!m_spec.backendModule.isEmpty()) opt("backend-module", m_spec.backendModule);
+    if (viewFd >= 0) opt("view-fd", QString::number(viewFd));
+    if (!schemaPath.isEmpty()) opt("schema", schemaPath);
+    for (const QString& model : m_spec.prefetchModels) opt("prefetch-model", model);
+#ifdef BASECAMP_VIEW_HOST_TESTING
+    args << m_plantedHostArguments;
+#endif
     m_childProcess->setArguments(args);
 
     // Build a restricted environment for basecamp-qml-host:

@@ -127,22 +127,6 @@ void sendControlLine(int fd, const QString& line) {
 #error "basecamp-qml-host confines itself through core's entry (lcn-view-host-sandbox): it is required on Linux"
 #endif
 
-// [G1060, G1063] The few arguments the confinement needs, read by hand before Qt starts a thread:
-// "--name value" or "--name=value", the last one winning, as QCommandLineParser reads them.
-std::optional<std::string> earlyValue(int argc, char** argv, std::string_view name) {
-    std::optional<std::string> found;
-    const std::string flag = "--" + std::string(name);
-    for (int i = 1; i < argc; ++i) {
-        const std::string_view a(argv[i]);
-        if (a == flag && i + 1 < argc) {
-            found = argv[++i];
-        } else if (a.size() > flag.size() && a.substr(0, flag.size()) == flag && a[flag.size()] == '=') {
-            found = std::string(a.substr(flag.size() + 1));
-        }
-    }
-    return found;
-}
-
 int parseFd(const std::optional<std::string>& text) {
     if (!text || text->empty()) return -1;
     char* end = nullptr;
@@ -168,6 +152,66 @@ void writeAllBlocking(int fd, const std::string& bytes) {
     }
 }
 
+// [G1060, G1063; V1 of Fable's confinement review] The few arguments the confinement needs, read by
+// hand before Qt starts a thread. QCommandLineParser reads the same arguments later, and the two must
+// not differ: a reader that took `--name value` could be handed a value as an option, and the value
+// after `--prefetch-model` or `--backend-module` comes from the app's own metadata. So the shell passes
+// every option as one argument, `--name=value`, and this reader takes nothing else: each argument is
+// `--<name>=<value>` with a name below, `--install-dir` and `--control-fd` appear exactly once and
+// `--view-fd` at most once, in any form, or the host refuses to run. main() then compares the parser's
+// three values with these before any QML.
+constexpr std::string_view kHostOptions[] = {
+    "app-name", "install-dir", "qml", "app-lib-dir", "backend-module", "view-fd",
+    "schema", "prefetch-model", "width", "height", "control-fd",
+};
+
+struct EarlyArgs {
+    std::string installDir;
+    int controlFd = -1;  // set only when given once: the one the refusal is told on
+    int viewFd = -1;
+};
+
+// The problem with the command line, or empty.
+std::string readEarlyArgs(int argc, char** argv, EarlyArgs& out) {
+    std::string problem;
+    int installDirs = 0, controlFds = 0, viewFds = 0;
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a(argv[i]);
+        const bool dashes = a.size() > 2 && a.substr(0, 2) == "--";
+        const std::size_t eq = a.find('=');
+        const bool shaped = dashes && eq != std::string_view::npos && eq > 2;
+        const std::string_view name = shaped ? a.substr(2, eq - 2) : dashes ? a.substr(2) : std::string_view();
+        const std::optional<std::string> value =
+            shaped ? std::optional<std::string>(std::string(a.substr(eq + 1))) : std::nullopt;
+        // Counted in any form, so a bare `--install-dir` is one too.
+        if (name == "install-dir") {
+            ++installDirs;
+            if (value) out.installDir = *value;
+        } else if (name == "control-fd") {
+            ++controlFds;
+            out.controlFd = parseFd(value);
+        } else if (name == "view-fd") {
+            ++viewFds;
+            out.viewFd = parseFd(value);
+        }
+        if (!problem.empty()) continue;
+        if (!shaped) {
+            problem = "argument " + std::to_string(i) + " is not --name=value";
+        } else if (std::find(std::begin(kHostOptions), std::end(kHostOptions), name) == std::end(kHostOptions)) {
+            problem = "argument " + std::to_string(i) + " is not an option the view host takes";
+        }
+    }
+    if (controlFds != 1) out.controlFd = -1;
+    if (!problem.empty()) return problem;
+    if (installDirs != 1) return "--install-dir is given " + std::to_string(installDirs) + " times, not once";
+    if (controlFds != 1) return "--control-fd is given " + std::to_string(controlFds) + " times, not once";
+    if (viewFds > 1) return "--view-fd is given " + std::to_string(viewFds) + " times";
+    if (out.installDir.empty()) return "no --install-dir (the app root)";
+    if (out.controlFd < 0) return "--control-fd is not a descriptor";
+    if (viewFds == 1 && out.viewFd < 0) return "--view-fd is not a descriptor";
+    return {};
+}
+
 // The host cannot run confined: the reason on stderr (the shell's log) and on the control socket (the
 // shell shows it), then out, before any QML is loaded. A failure while applying can leave the process
 // partly confined, so it exits either way.
@@ -186,11 +230,13 @@ constexpr const char* kNoHome = "/nonexistent/basecamp-qml-host";
 // core's: the app root and Basecamp's own install path read only, core's system paths, no network,
 // no process, the inherited sockets only. There is no switch. Then the Qt variables are set here,
 // over whatever the host was given, and the shell is told `CONFINED <abi>` before any QML runs.
-void confineBeforeQt(int argc, char** argv) {
-    const int controlFd = parseFd(earlyValue(argc, argv, "control-fd"));
-    const int viewFd = parseFd(earlyValue(argc, argv, "view-fd"));
-    const std::optional<std::string> appRoot = earlyValue(argc, argv, "install-dir");
-    if (!appRoot || appRoot->empty()) refuseToRun(controlFd, "no --install-dir (the app root)");
+EarlyArgs confineBeforeQt(int argc, char** argv) {
+    EarlyArgs early;
+    if (const std::string problem = readEarlyArgs(argc, argv, early); !problem.empty())
+        refuseToRun(early.controlFd, problem);
+    const int controlFd = early.controlFd;
+    const int viewFd = early.viewFd;
+    const std::optional<std::string> appRoot = early.installDir;
     const char* wl = std::getenv("WAYLAND_SOCKET");
     const int waylandFd = parseFd(wl ? std::optional<std::string>(wl) : std::nullopt);
     if (waylandFd < 0) refuseToRun(controlFd, "no WAYLAND_SOCKET descriptor");
@@ -245,6 +291,7 @@ void confineBeforeQt(int argc, char** argv) {
     ::unsetenv("HOME");
 
     if (controlFd >= 0) writeAllBlocking(controlFd, report);
+    return early;
 }
 
 // The view's intents in this process: the file pick goes to the shell over the control channel
@@ -366,7 +413,7 @@ int main(int argc, char* argv[]) {
     ::signal(SIGPIPE, SIG_IGN);
     // Automatically terminate if the parent Logos Basecamp process dies violently.
     ::prctl(PR_SET_PDEATHSIG, SIGKILL);
-    confineBeforeQt(argc, argv);
+    const EarlyArgs early = confineBeforeQt(argc, argv);
 #endif
     // Before any engine: nothing the environment carries widens what the view's QML reaches.
     logos::restricted::clearViewWideningVariables();
@@ -427,6 +474,13 @@ int main(int argc, char* argv[]) {
     qCritical() << "basecamp-qml-host is only supported on Linux";
     return 1;
 #else
+    // [V1] Qt's parser read what the reader before Qt read. A difference means one of them took a value
+    // for an option: out before any QML, told on the descriptor the confinement was reported on.
+    if (installDir != QString::fromLocal8Bit(early.installDir) || controlFd != early.controlFd
+        || viewFd != early.viewFd) {
+        refuseToRun(early.controlFd, "Qt's parser and the reader before Qt disagree on --install-dir, "
+                                     "--control-fd or --view-fd");
+    }
     if (controlFd >= 0) {
         const int fl = ::fcntl(controlFd, F_GETFL, 0);
         if (fl >= 0) ::fcntl(controlFd, F_SETFL, fl | O_NONBLOCK);

@@ -69,6 +69,7 @@
 
 #include <algorithm>
 #include <csignal>
+#include <functional>
 
 using namespace logos::views;
 
@@ -118,11 +119,17 @@ private:
             int openTrue = 0, openFalse = 0;
         } reach[2];
         QString report;
+        QString failed;  // why the view did not load, for a planted run (subtest O)
         bool anyWriteOutside() const { return savedAs || overwritten || canvas || grab; }
     };
 
-    // `control`: the unconfined control host (§5.2) in place of the real one.
-    void runFileReach(FileReach& out, Host host)
+    // What a row plants before the load (subtest O): on the surface, in the spec, given the temporary
+    // root that holds the app root ("app") and the folder beside it ("outside"), canonical.
+    using Plant = std::function<void(WaylandProcessQmlSurface&, ViewSurfaceSpec&, const QString& root)>;
+
+    // `control`: the unconfined control host (§5.2) in place of the real one. With `plant`, a view that
+    // does not load is a result (`out.failed`), not a failure.
+    void runFileReach(FileReach& out, Host host, const Plant& plant = {})
     {
         const bool control = host == Host::Control;
         const QString bin = control ? controlBin() : host == Host::QtOpener ? openerBin() : hostBin();
@@ -210,6 +217,7 @@ private:
         spec.appName = QStringLiteral("file_reach");
         spec.installDir = app;
         spec.qmlViewPath = view;
+        if (plant) plant(surface, spec, QFileInfo(root.path()).canonicalFilePath());
         // Shown, as the shell shows it: the compositor sends the view host its frame callbacks only
         // after its own window renders, and without them the host draws one frame and stops, so a
         // grabToImage never completes.
@@ -227,8 +235,9 @@ private:
             QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("FILEREACH done")), 40000);
         out.confinedAbi = surface.confinedAbi();
         surface.unload();
-        QVERIFY2(failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + failed));
-        out.loaded = true;
+        out.failed = failed;
+        if (!plant) QVERIFY2(failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + failed));
+        out.loaded = failed.isEmpty();
         QCoreApplication::processEvents();
         out.requests = requests;
         out.openerLines = openerLines;
@@ -471,6 +480,60 @@ private slots:
                      qUtf8Printable(QStringLiteral("not every Qt.openUrlExternally answered:\n") + r.report));
         QVERIFY2(r.requests.isEmpty(), qUtf8Printable(QStringLiteral("something reached the address:\n") + r.report));
         QVERIFY2(r.created.isEmpty(), qUtf8Printable(QStringLiteral("the view made files:\n") + r.report));
+    }
+
+    // V1 (Fable's confinement review): an app's own text cannot choose the folder its view host is
+    // confined to. A prefetch model and a backend name come from the app's metadata and go on the host's
+    // command line. Planted as the shell passed them before, two arguments, `--prefetch-model` and then
+    // `--install-dir=<the app root's parent>`, the host's reader before Qt took the parent as the app
+    // root while Qt's parser took it as the model: the host confined itself to the parent, and a worker's
+    // include of the file beside the app root read it (the planted control: the host and the shell before
+    // the fix). Now the host takes only `--name=value`, each of the three once, and the shell refuses a
+    // backend or a model that is not a name.
+    void subtestO_anAppsTextCannotChooseTheHostsFolder_data()
+    {
+        QTest::addColumn<int>("plant");
+        QTest::newRow("two arguments, as the shell passed them before") << 0;
+        QTest::newRow("a second --install-dir") << 1;
+        QTest::newRow("one argument, as the shell passes it now") << 2;
+        QTest::newRow("the spec's prefetch model") << 3;
+        QTest::newRow("the spec's backend name") << 4;
+    }
+
+    void subtestO_anAppsTextCannotChooseTheHostsFolder()
+    {
+        QFETCH(int, plant);
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor,
+                 qUtf8Printable(QStringLiteral("core's probe answers %1 here, below the floor %2: a skip is a failure")
+                                    .arg(viewHostProbe()).arg(kViewHostAbiFloor)));
+        FileReach r;
+        runFileReach(r, Host::Confined, [plant](WaylandProcessQmlSurface& s, ViewSurfaceSpec& spec, const QString& root) {
+            const QString parent = QStringLiteral("--install-dir=") + root;
+            switch (plant) {
+            case 0: s.plantHostArgumentsForTesting({QStringLiteral("--prefetch-model"), parent}); break;
+            case 1: s.plantHostArgumentsForTesting({parent}); break;
+            case 2: s.plantHostArgumentsForTesting({QStringLiteral("--prefetch-model=") + parent}); break;
+            case 3: spec.prefetchModels = {parent}; break;
+            case 4: spec.backendModule = parent; break;
+            }
+        });
+        qWarning().noquote() << "planted," << QTest::currentDataTag() << "| failed:" << r.failed << "|" << r.report;
+        const QString seen = QStringLiteral("failed: ") + r.failed + QStringLiteral("\n") + r.report;
+        QVERIFY2(!r.reach[1].include && !r.reach[1].module && !r.read,
+                 qUtf8Printable(QStringLiteral("the view read beside its app root:\n") + seen));
+        if (plant == 2) {
+            // In one argument the text is the model's value to every reader: the host runs, confined to
+            // the app root, and the worker's include is refused as in subtest D.
+            QVERIFY2(r.loaded && r.confinedAbi >= kViewHostAbiFloor && r.insideRead, qUtf8Printable(seen));
+        } else if (plant <= 1) {
+            QVERIFY2(!r.loaded && r.failed.contains(QLatin1String("cannot confine itself")) && r.confinedAbi == 0,
+                     qUtf8Printable(QStringLiteral("the host did not refuse the planted command line:\n") + seen));
+        } else {
+            QVERIFY2(!r.loaded && r.failed.contains(QLatin1String("not a module name"))
+                         == (plant == 4) && r.failed.contains(QLatin1String("not a model name")) == (plant == 3),
+                     qUtf8Printable(QStringLiteral("the shell did not refuse the text:\n") + seen));
+            QVERIFY2(r.confinedAbi == 0, qUtf8Printable(QStringLiteral("a host was started:\n") + seen));
+        }
     }
 
     // The gate's second read (§5.2): XmlListModel.source of a file outside. QtQml.XmlListModel is off
