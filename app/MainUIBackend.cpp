@@ -803,7 +803,20 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
                 }
                 QVariantMap shown = params;
                 shown.remove(QStringLiteral("source"));
-                if (source) shown.insert(QStringLiteral("sourceLabel"), logos::lcn::sourceLabel(*source));
+                if (source) {
+                    // The owner's "5 yes": an address source shows its host; a URL its provider
+                    // would refuse is refused here.
+                    auto* lcnRt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+                    const auto label = logos::lcn::sourceLabel(
+                        *source, lcnRt ? lcnRt->storageBindingKind(source->storage) : logos::lcn::BindingKind::Unknown);
+                    if (!label) {
+                        QTimer::singleShot(0, this, [this, dispatchId]() {
+                            respondToShellIntent(dispatchId, false, QVariant(), QStringLiteral("bad_request"));
+                        });
+                        return 1;
+                    }
+                    shown.insert(QStringLiteral("sourceLabel"), *label);
+                }
                 // Under (b) the approval is what installs: the sheet names who asked, App Manager
                 // included (Fable's condition 3).
                 shown.insert(QStringLiteral("namesRequester"), true);

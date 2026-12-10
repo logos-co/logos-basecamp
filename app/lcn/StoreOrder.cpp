@@ -41,10 +41,40 @@ std::optional<PackageSource> sourceFromJson(const QJsonObject& source, QString* 
     return out;
 }
 
-QString sourceLabel(const PackageSource& source) {
+std::optional<QString> httpsHost(const QByteArray& url) {
+    static const QByteArray scheme("https://");
+    if (url.size() > 4096 || !url.startsWith(scheme) || url.contains('#')) return std::nullopt;
+    for (const char c : url)
+        if (static_cast<unsigned char>(c) < 0x21 || static_cast<unsigned char>(c) > 0x7e) return std::nullopt;
+    const QByteArray rest = url.mid(scheme.size());
+    qsizetype end = rest.size();
+    for (const char stop : {'/', '?', ':'}) {
+        const qsizetype at = rest.indexOf(stop);
+        if (at >= 0 && at < end) end = at;
+    }
+    const QByteArray authority = rest.left(rest.indexOf('/') >= 0 ? rest.indexOf('/') : rest.size());
+    if (authority.contains('@')) return std::nullopt;  // userinfo
+    const QString host = QString::fromLatin1(rest.left(end)).toLower();
+    static const QRegularExpression dns(QStringLiteral("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$"));
+    if (host.isEmpty() || host.size() > 253 || !dns.match(host).hasMatch()) return std::nullopt;
+    return host;
+}
+
+std::optional<QString> sourceLabel(const PackageSource& source, BindingKind kind) {
     const QString locator = QString::fromLatin1(source.object.toHex());
-    return QStringLiteral("%1, %2").arg(source.storage,
-                                        locator.size() > 16 ? locator.left(16) + QStringLiteral("…") : locator);
+    const QString shortLocator = locator.size() > 16 ? locator.left(16) + QStringLiteral("…") : locator;
+    switch (kind) {
+    case BindingKind::Https: {
+        const auto host = httpsHost(source.object);
+        if (!host) return std::nullopt;
+        return QStringLiteral("%1 (%2)").arg(*host, QString::fromLatin1(source.object));
+    }
+    case BindingKind::LocalStore:
+        return QStringLiteral("the package store on this device (%1)").arg(shortLocator);
+    case BindingKind::Unknown:
+        break;
+    }
+    return QStringLiteral("%1, %2").arg(source.storage, shortLocator);
 }
 
 std::optional<ManifestCommitment> commitmentFromJson(const QJsonObject& c, QString* errorOut) {

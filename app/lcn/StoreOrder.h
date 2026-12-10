@@ -70,8 +70,20 @@ struct PackageSource {
 // byte strings as lower-case hex). Nullopt with `errorOut` set when it is not an `lgx` source of the
 // sizes above; an absent source is the caller's to tell apart (an empty object).
 std::optional<PackageSource> sourceFromJson(const QJsonObject& source, QString* errorOut = nullptr);
-// What the sheet shows for it: the storage binding and the locator, shortened, never a local path.
-QString sourceLabel(const PackageSource& source);
+// What kind of provider a Package Manager storage binding is, as managed mode wrote the bindings:
+// the sheet shows a locator the way that provider reads it.
+enum class BindingKind { Unknown, LocalStore, Https };
+// The host of an https_fetch locator (the URL's UTF-8 bytes), in lower case, under that provider's
+// rules (basecamp-fixes, 2026-12-10): `https://` only, at most 4096 bytes, no userinfo, no
+// fragment; the host is the text between `https://` and the first `/`, `?` or `:`, the same host its
+// allowlist checks. A DNS name only (letters, digits, `-`, `.`; an IDN as its xn-- form), at most
+// 253 characters. Nullopt when the URL breaks one of these: the provider would refuse it.
+std::optional<QString> httpsHost(const QByteArray& url);
+// What the sheet shows for it, never a local path: for an HTTPS binding the host, then the whole
+// URL (the owner's "5 yes": the sheet shows the source's host); for the local store, its digest
+// shortened; for any other, the binding and the locator shortened. Nullopt when an HTTPS locator
+// breaks the provider's rules: the confirmation is refused as bad-request.
+std::optional<QString> sourceLabel(const PackageSource& source, BindingKind kind);
 
 // What `package inspect` says before the sheet: the commitment the person approves, and the
 // verified signer's public key (the Package Manager's `signer`, never the requester's `signer_kid`).

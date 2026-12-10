@@ -146,6 +146,7 @@ private slots:
     void anInstalledAppIsNotMovedToAnotherVersion();
     void anUnreadableVersionListChangesNothing();
     void anUpgradeRequestIsRefusedWhileVersionChangesAreOff();
+    void anAddressSourceShowsItsHost();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -430,9 +431,10 @@ void TestStoreOrder::aSourceIsReadAsTheModuleSentIt() {
     QCOMPARE(src->storage, QStringLiteral("local"));
     QCOMPARE(src->object, QByteArray::fromHex("00ff10"));
     QVERIFY(src->provenance.isEmpty());
-    QCOMPARE(sourceLabel(*src), QStringLiteral("local, 00ff10"));
+    QCOMPARE(*sourceLabel(*src, BindingKind::Unknown), QStringLiteral("local, 00ff10"));
+    QCOMPARE(*sourceLabel(*src, BindingKind::LocalStore), QStringLiteral("the package store on this device (00ff10)"));
     src->object = QByteArray(20, '\x11');
-    QCOMPARE(sourceLabel(*src), QStringLiteral("local, 1111111111111111…"));
+    QCOMPARE(*sourceLabel(*src, BindingKind::Unknown), QStringLiteral("local, 1111111111111111…"));
     // Not an lgx source, no storage, an empty or odd locator: refused.
     for (const auto& bad : {QJsonObject{{QStringLiteral("kind"), QStringLiteral("url")},
                                         {QStringLiteral("storage"), QStringLiteral("local")},
@@ -494,6 +496,35 @@ void TestStoreOrder::anUpgradeRequestIsRefusedWhileVersionChangesAreOff() {
     QVERIFY(!confirmationRefusal(QStringLiteral("basecamp.confirm_uninstall"), QStringLiteral("chat_ui"), false));
     QVERIFY(!confirmationRefusal(QStringLiteral("basecamp.confirm_upgrade"), QStringLiteral("chat_ui"), true));
     QVERIFY(noVersionChangeYet(QString()).contains(QStringLiteral("the app")));
+}
+
+// The owner's "5 yes": an address source (an https_fetch binding's locator, the URL's bytes) shows
+// its host on the sheet, then the whole URL; a URL the provider would refuse is no label at all, so
+// the confirmation is refused. Planted controls: the same URL under another binding kind is shown
+// as a locator, and the rules' edges are taken.
+void TestStoreOrder::anAddressSourceShowsItsHost() {
+    PackageSource src;
+    src.storage = QStringLiteral("https");
+    src.object = QByteArrayLiteral("https://Packages.Example.org:8443/chat_ui-1.2.0.lgx?x=1");
+    QCOMPARE(httpsHost(src.object).value_or(QString()), QStringLiteral("packages.example.org"));
+    QCOMPARE(*sourceLabel(src, BindingKind::Https),
+             QStringLiteral("packages.example.org (https://Packages.Example.org:8443/chat_ui-1.2.0.lgx?x=1)"));
+    QVERIFY(sourceLabel(src, BindingKind::Unknown)->startsWith(QStringLiteral("https, 68747470")));
+    QCOMPARE(httpsHost(QByteArrayLiteral("https://xn--bcher-kva.example")).value_or(QString()), QStringLiteral("xn--bcher-kva.example"));
+    QCOMPARE(httpsHost(QByteArrayLiteral("https://a.example?q")).value_or(QString()), QStringLiteral("a.example"));
+    for (const QByteArray& bad : {QByteArrayLiteral("http://a.example/x"), QByteArrayLiteral("HTTPS://a.example/x"),
+                                  QByteArrayLiteral("https://user@a.example/x"), QByteArrayLiteral("https://a.example/x#f"),
+                                  QByteArrayLiteral("https:///x"), QByteArrayLiteral("https://[::1]/x"),
+                                  QByteArrayLiteral("https://a_b.example/x"), QByteArrayLiteral("https://a.example/ x"),
+                                  QByteArray("https://a.example/") + QByteArray(4096, 'x')}) {
+        QVERIFY2(!httpsHost(bad), bad.left(64).constData());
+        PackageSource s2;
+        s2.storage = QStringLiteral("https");
+        s2.object = bad;
+        QVERIFY(!sourceLabel(s2, BindingKind::Https));
+    }
+    // A user part after the host's path is not userinfo.
+    QCOMPARE(httpsHost(QByteArrayLiteral("https://a.example/x@y")).value_or(QString()), QStringLiteral("a.example"));
 }
 
 QTEST_MAIN(TestStoreOrder)

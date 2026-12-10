@@ -246,6 +246,10 @@ public:
     bool uninstallPackage(const QString& package, const QString& version, QString* errorOut = nullptr);
 
     // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────
+    // What provider a Package Manager storage binding of this session is, as managed mode writes
+    // the bindings: `local` is the local store. No HTTPS binding is written yet (basecamp-fixes'
+    // item (F)); any other name is Unknown.
+    BindingKind storageBindingKind(const QString& binding) const;
     // lcn_call `package inspect`: what the sheet is shown for. Blocking. A `source` is refused:
     // lcn_call's `package` command takes none yet (logosd 72533e2), and the catalog's package is not
     // the one the requester named.

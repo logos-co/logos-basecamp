@@ -1765,6 +1765,11 @@ void setErr(QString* errorOut, const QString& text) {
 const QString kNoSourceYet = QStringLiteral(
     "installing from a given source is not supported yet; only the catalog's packages install");
 
+BindingKind LcnCoreRuntime::storageBindingKind(const QString& binding) const {
+    if (binding == QLatin1String("local")) return BindingKind::LocalStore;  // package_manager.storage's one binding
+    return BindingKind::Unknown;
+}
+
 std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& package, const QString& version,
                                                                  const std::optional<PackageSource>& source,
                                                                  QString* errorOut) const {
