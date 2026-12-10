@@ -51,6 +51,14 @@ QList<Package> judgePlan(const QString& name, const QVariantList& resolved,
 Package asReplacement(Package package, const QVariantMap& record, const QStringList& bundled,
                       const OfficialNames& official = {}, const LogosKeys& logos = logosKeys());
 
+// `step` (trusting a publisher: the keyring written, then read back) answers
+// an error, or "" once done, now or later. `then` gets that answer, but ""
+// only if what was judged still `stands()` when it comes, `stale` otherwise:
+// an install goes by no verdict that went stale while it waited.
+void afterStepIfItStands(const std::function<void(std::function<void(const QString&)>)>& step,
+                         std::function<bool()> stands, const QString& stale,
+                         std::function<void(const QString&)> then);
+
 // Who may call package_manager and package_downloader, which hold the keyring
 // and install packages: Basecamp (`core`) and the backends of the default-app
 // slots allowed to (DefaultApps.h; main.cpp's restrictPackageModules()).

@@ -492,6 +492,9 @@ private:
     // Logos's names grew: the dialog on screen, once judged, is judged again
     // by them, and says "checking" until then.
     void judgeGateAgain();
+    // Logos's names held now are the ones a verdict judged by `namesJudgedBy`
+    // of them went by: an install it approved may be authorised.
+    bool namesAsJudged(qsizetype namesJudgedBy) const { return namesJudgedBy == m_logosNames.size(); }
     // `then` once they are read; with none yet, once a catalogue read has
     // taught them, or failed. At once where they don't count.
     void whenLogosNamesRead(std::function<void()> then);
@@ -694,7 +697,7 @@ private:
     static QString releaseOf(const QVariantList& installed, const QString& name);
     // A ticket for the install or upgrade on screen, approved now with
     // `answer`; "" when it is to go ahead now.
-    QString approveForLater(const QString& name, const QVariantMap& answer);
+    QString approveForLater(const QString& name, const QVariantMap& answer, qsizetype namesJudgedBy);
     // The same for the uninstall `requestId` on screen, approved to remove
     // `batch`.
     QString approveUninstallForLater(const QString& requestId, const QStringList& batch);
@@ -784,7 +787,10 @@ private:
     QVariantMap gateAnswer(const QString& name, const QStringList& optionalNames,
                            const QVariantMap& optionalVersionPins) const;
     // Unloads, then answers the pending uninstall or upgrade with `answer`.
-    void runUninstallCascade(const QString& moduleName, const QVariantMap& answer);
+    // An upgrade's `namesJudgedBy`: its verdict's, checked again right before
+    // it's authorised (namesAsJudged()).
+    void runUninstallCascade(const QString& moduleName, const QVariantMap& answer,
+                             qsizetype namesJudgedBy = -1);
     // Refuses `requestId`: what is installed could not be read for it.
     void refuseUnread(const QString& requestId, const QString& name);
     // Answers a confirmed package_manager_ui request that may not go ahead.

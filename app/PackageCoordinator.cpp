@@ -464,6 +464,12 @@ uninstallplan::Input PackageCoordinator::planInput(const QStringList& targets) c
 
 namespace {
 
+// An install or update whose verdict Logos's names outgrew before it was
+// authorised: while its publisher was trusted (admitTrust()), or a turn of the
+// event loop later (namesAsJudged()).
+const QString kNamesChanged =
+    QStringLiteral("Logos's package names changed while it was being approved. Try again.");
+
 QVariantMap removableRowToMap(const uninstallplan::Row& r)
 {
     return {
@@ -629,6 +635,8 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName, cons
         return;
     }
     const QVariantMap answer = gateAnswer(moduleName, optionalNames, optionalVersionPins);
+    // What its verdict was judged by, checked again before it's authorised.
+    const qsizetype judgedBy = m_gateTrust.namesJudgedBy;
     const QString requestId = m_pendingAction.intentRequestId;
     if (!m_pendingAction.isUpgrade) {
         const QString ticket = approveUninstallForLater(requestId, {moduleName});
@@ -642,7 +650,7 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName, cons
     }
     QPointer<PackageCoordinator> self(this);
     admitTrust(moduleName, requestId, trustPublishers,
-               [self, moduleName, requestId, answer](const QString& refused) {
+               [self, moduleName, requestId, answer, judgedBy](const QString& refused) {
         if (!self || self->m_pendingAction.intentRequestId != requestId) return;
         if (!refused.isEmpty()) {
             self->endGatePreview(moduleName);
@@ -650,18 +658,19 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName, cons
             self->refuseConfirmed(requestId, moduleName, refused);
             return;
         }
-        const QString ticket = self->approveForLater(moduleName, answer);
+        const QString ticket = self->approveForLater(moduleName, answer, judgedBy);
         if (!ticket.isEmpty()) {
             self->endGatePreview(moduleName);
             self->m_pendingAction = {};
             self->finishIntent(requestId, true, QString(), QVariantMap{{QStringLiteral("ticket"), ticket}});
             return;
         }
-        self->runUninstallCascade(moduleName, answer);
+        self->runUninstallCascade(moduleName, answer, judgedBy);
     });
 }
 
-void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QVariantMap& answer)
+void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QVariantMap& answer,
+                                             qsizetype namesJudgedBy)
 {
     const QString requestId = m_pendingAction.intentRequestId;
     const bool    isUpgrade = m_pendingAction.isUpgrade;
@@ -673,8 +682,14 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
     if (!isUpgrade) approved.insert(QStringLiteral("names"), QStringList{moduleName});
 
     QPointer<PackageCoordinator> selfDefer(this);
-    QMetaObject::invokeMethod(this, [this, selfDefer, moduleName, requestId, isUpgrade, approved]() {
+    QMetaObject::invokeMethod(this, [this, selfDefer, moduleName, requestId, isUpgrade, approved,
+                                     namesJudgedBy]() {
         if (!selfDefer) return;
+        // Logos's names that arrived since its verdict was judged: not authorised.
+        if (isUpgrade && !namesAsJudged(namesJudgedBy)) {
+            refuseConfirmed(requestId, moduleName, kNamesChanged);
+            return;
+        }
 
         if (isUpgrade) {
             // An upgrade swaps what its plan replaces too, and what it stops
@@ -1234,9 +1249,11 @@ void PackageCoordinator::confirmInstallGate(const QString& name, const QStringLi
     }
     const QString requestId = m_pendingInstallRequestId;
     const QVariantMap answer = gateAnswer(name, optionalNames, optionalVersionPins);
+    // What its verdict was judged by, checked again before it's authorised.
+    const qsizetype judgedBy = m_gateTrust.namesJudgedBy;
     QPointer<PackageCoordinator> self(this);
     admitTrust(name, requestId, trustPublishers,
-               [self, name, requestId, answer](const QString& refused) {
+               [self, name, requestId, answer, judgedBy](const QString& refused) {
         if (!self || self->m_pendingInstallRequestId != requestId) return;
         self->m_pendingInstallRequestId.clear();
         self->m_pendingInstallName.clear();
@@ -1245,15 +1262,20 @@ void PackageCoordinator::confirmInstallGate(const QString& name, const QStringLi
             self->refuseConfirmed(requestId, name, refused);
             return;
         }
-        const QString ticket = self->approveForLater(name, answer);
+        const QString ticket = self->approveForLater(name, answer, judgedBy);
         if (!ticket.isEmpty()) {
             self->finishIntent(requestId, true, QString(), QVariantMap{{QStringLiteral("ticket"), ticket}});
             return;
         }
         // What it replaces stops first, off the click stack: the installer
         // swaps the files under it once it hears.
-        QMetaObject::invokeMethod(self, [self, name, requestId, answer]() {
+        QMetaObject::invokeMethod(self, [self, name, requestId, answer, judgedBy]() {
             if (!self) return;
+            // Logos's names that arrived since its verdict was judged: not authorised.
+            if (!self->namesAsJudged(judgedBy)) {
+                self->refuseConfirmed(requestId, name, kNamesChanged);
+                return;
+            }
             self->stopForUpdate(requestId, [self, name, answer]() { self->unloadReplaced(name, answer); });
             self->finishIntent(requestId, true, QString(), answer, [self, requestId](bool heard) {
                 // An answer can land after its timeout: what it stopped stays off.
@@ -2843,7 +2865,8 @@ void PackageCoordinator::snapshotGateBasis()
     m_gateDuringChange = m_changeInFlight && m_changeInFlight();
 }
 
-QString PackageCoordinator::approveForLater(const QString& name, const QVariantMap& answer)
+QString PackageCoordinator::approveForLater(const QString& name, const QVariantMap& answer,
+                                            qsizetype namesJudgedBy)
 {
     if (!m_gateParams.value(QStringLiteral("waits")).toBool()) return {};
     // Planned while a change was being made, it may be planned on what that
@@ -2857,7 +2880,7 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
     for (const char* key : {"name", "version", "repositoryUrl", "mode"})
         ticket.request.insert(QLatin1String(key), m_gateParams.value(QLatin1String(key)));
     ticket.answer = answer;
-    ticket.namesJudgedBy = m_gateTrust.namesJudgedBy;
+    ticket.namesJudgedBy = namesJudgedBy;
     for (const QString& planned : m_gateTrust.plannedOn)
         ticket.basis.releases.insert(planned, releaseOf(m_gateInstalled, planned));
     // What runs on a package it replaces was told it closes, and may break.
@@ -2990,7 +3013,7 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
             if (install ? self->m_pendingInstallRequestId != dispatchId
                         : self->m_pendingAction.intentRequestId != dispatchId)
                 return;
-            if (held.namesJudgedBy != self->m_logosNames.size()) {
+            if (!self->namesAsJudged(held.namesJudgedBy)) {
                 qInfo().noquote() << "PackageCoordinator: Logos's names grew since" << name
                                   << "was approved; asking again";
                 letGo();
@@ -2998,14 +3021,20 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
                 return;
             }
             if (!install) {
-                self->runUninstallCascade(name, held.answer);
+                self->runUninstallCascade(name, held.answer, held.namesJudgedBy);
                 return;
             }
             self->m_pendingInstallRequestId.clear();
             self->m_pendingInstallName.clear();
             // What it replaces stops first, as at once.
-            QMetaObject::invokeMethod(self, [self, name, dispatchId, answer = held.answer]() {
+            QMetaObject::invokeMethod(self, [self, name, dispatchId, answer = held.answer,
+                                             judgedBy = held.namesJudgedBy]() {
                 if (!self) return;
+                // Logos's names that arrived since it was judged: not authorised.
+                if (!self->namesAsJudged(judgedBy)) {
+                    self->refuseConfirmed(dispatchId, name, kNamesChanged);
+                    return;
+                }
                 self->stopForUpdate(dispatchId, [self, name, answer]() { self->unloadReplaced(name, answer); });
                 self->finishIntent(dispatchId, true, QString(), answer, [self, dispatchId](bool heard) {
                     if (self && !heard) self->m_stoppedByChange.remove(dispatchId);
@@ -3231,5 +3260,17 @@ void PackageCoordinator::admitTrust(const QString& name, const QString& about,
         then({});
         return;
     }
-    m_publisherKeyring->trust(publisher, std::move(then));
+    // Writing the keyring takes a while: the dialog may be judged again by
+    // then, Logos's names having grown. The publisher stays trusted.
+    const int epoch = verdict.epoch;
+    const qsizetype judgedBy = verdict.namesJudgedBy;
+    QPointer<PackageCoordinator> self(this);
+    logos::trust::afterStepIfItStands(
+        [this, publisher](std::function<void(const QString&)> done) {
+            m_publisherKeyring->trust(publisher, std::move(done));
+        },
+        [self, epoch, judgedBy]() {
+            return self && self->m_gateTrust.epoch == epoch && self->namesAsJudged(judgedBy);
+        },
+        kNamesChanged, std::move(then));
 }

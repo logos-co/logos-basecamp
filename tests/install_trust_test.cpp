@@ -572,6 +572,58 @@ private slots:
         QVERIFY(noIndex.official && !noIndex.listedByLogos);
     }
 
+    // Trusting a publisher writes the keyring and reads it back, which takes a
+    // while: what was judged may go stale meanwhile (Logos's names grow, the
+    // dialog is judged again), and then the install doesn't go by it. Judged
+    // when the step answers, not when it starts.
+    void aStepThatAnswersLaterGoesByNoStaleVerdict()
+    {
+        std::function<void(const QString&)> pending;
+        const auto later = [&pending](std::function<void(const QString&)> done) { pending = std::move(done); };
+        bool stands = true;
+        const auto standing = [&stands]() { return stands; };
+        QStringList answers;
+        const auto record = [&answers](const QString& answer) { answers << answer; };
+        const QString stale = QStringLiteral("stale");
+
+        afterStepIfItStands(later, standing, stale, record);
+        QVERIFY(answers.isEmpty());
+        pending({});
+        QCOMPARE(answers, QStringList{QString()});
+
+        // Names that grow while it waits.
+        answers.clear();
+        afterStepIfItStands(later, standing, stale, record);
+        stands = false;
+        pending({});
+        QCOMPARE(answers, QStringList{stale});
+
+        // What counts is whether it stands when the step answers, not when it
+        // starts. (admitTrust() takes its verdict's epoch at the click, so a
+        // dialog judged again meanwhile never stands there.)
+        answers.clear();
+        afterStepIfItStands(later, standing, stale, record);
+        stands = true;
+        pending({});
+        QCOMPARE(answers, QStringList{QString()});
+
+        // The step's own failure is said as it is.
+        answers.clear();
+        stands = false;
+        afterStepIfItStands(later, standing, stale, record);
+        pending(QStringLiteral("couldn't write the keyring"));
+        QCOMPARE(answers, QStringList{QStringLiteral("couldn't write the keyring")});
+
+        // A step that answers at once is judged at once.
+        answers.clear();
+        afterStepIfItStands([](std::function<void(const QString&)> done) { done({}); }, standing, stale, record);
+        QCOMPARE(answers, QStringList{stale});
+        stands = true;
+        answers.clear();
+        afterStepIfItStands([](std::function<void(const QString&)> done) { done({}); }, standing, stale, record);
+        QCOMPARE(answers, QStringList{QString()});
+    }
+
     // Around Logos's names: an app whose backend would take one, Logos's
     // package taking one back, a signer nobody could tell, and the time before
     // Basecamp knows them.

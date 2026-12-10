@@ -58,6 +58,19 @@ Package asReplacement(Package package, const QVariantMap& record, const QStringL
     return package;
 }
 
+void afterStepIfItStands(const std::function<void(std::function<void(const QString&)>)>& step,
+                         std::function<bool()> stands, const QString& stale,
+                         std::function<void(const QString&)> then)
+{
+    step([stands = std::move(stands), stale, then = std::move(then)](const QString& error) {
+        if (!error.isEmpty()) {
+            then(error);
+            return;
+        }
+        then(stands() ? QString() : stale);
+    });
+}
+
 QStringList packageModuleCallers()
 {
     return defaultapps::packageModuleCallers();

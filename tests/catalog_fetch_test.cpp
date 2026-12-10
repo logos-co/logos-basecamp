@@ -102,14 +102,24 @@ private slots:
         QVERIFY(begin.contains(QStringLiteral("m_gateTrust.judgeAgain = {};")));
         QVERIFY(bodyOf(QStringLiteral("publishTrust"))
                     .contains(QStringLiteral("m_gateTrust.namesJudgedBy = m_logosNames.size();")));
-        QVERIFY(bodyOf(QStringLiteral("assessPlanTrust"))
-                    .contains(QStringLiteral("self->assessPlanTrust(name, resolved);")));
-        QVERIFY(bodyOf(QStringLiteral("assessLocalFileTrust"))
-                    .contains(QStringLiteral("self->assessLocalFileTrust(name, version, path);")));
+        // Each judgement can run again: set once beginTrust() has cleared it.
+        for (const auto& [function, rerun] :
+             {std::pair{"assessPlanTrust", "self->assessPlanTrust(name, resolved);"},
+              std::pair{"assessLocalFileTrust", "self->assessLocalFileTrust(name, version, path);"}}) {
+            const QString body = bodyOf(QLatin1String(function));
+            const int begun = body.indexOf(QStringLiteral("beginTrust(name)"));
+            const int set = body.indexOf(QStringLiteral("m_gateTrust.judgeAgain = "));
+            QVERIFY(begun >= 0);
+            QVERIFY(set > begun);
+            QVERIFY(body.indexOf(QLatin1String(rerun)) > set);
+        }
 
         // Names that grow judge the dialog on screen again, once it's judged.
         QVERIFY(bodyOf(QStringLiteral("readLogosNames")).contains(QStringLiteral("if (grew) self->judgeGateAgain();")));
         const QString again = bodyOf(QStringLiteral("judgeGateAgain"));
+        // A copy: running it replaces the one stored.
+        QVERIFY(again.contains(QStringLiteral("const auto again = m_gateTrust.judgeAgain;")));
+        QVERIFY(again.contains(QStringLiteral("gateDispatchId(m_gateTrust.name) != m_gateTrust.about")));
         QVERIFY(again.contains(QStringLiteral("m_gateTrust.trust.value(QStringLiteral(\"pending\")).toBool()")));
         QVERIFY(again.contains(QStringLiteral("m_gateTrust.namesJudgedBy == m_logosNames.size()")));
         QVERIFY(again.contains(QStringLiteral("again();")));
@@ -122,14 +132,63 @@ private slots:
 
         // An approval for later keeps them, and goes ahead only on them.
         QVERIFY(bodyOf(QStringLiteral("approveForLater"), QStringLiteral("QString"))
-                    .contains(QStringLiteral("ticket.namesJudgedBy = m_gateTrust.namesJudgedBy;")));
+                    .contains(QStringLiteral("ticket.namesJudgedBy = namesJudgedBy;")));
         const QString go = bodyOf(QStringLiteral("goAhead"));
         const int read = go.indexOf(QStringLiteral("self->readLogosNames("));
-        const int check = go.indexOf(QStringLiteral("held.namesJudgedBy != self->m_logosNames.size()"));
+        const int check = go.indexOf(QStringLiteral("!self->namesAsJudged(held.namesJudgedBy)"));
         QVERIFY(read >= 0);
         QVERIFY(check > read);
-        QVERIFY(check < go.indexOf(QStringLiteral("finishIntent(dispatchId, true")));
-        QVERIFY(check < go.indexOf(QStringLiteral("runUninstallCascade(name, held.answer)")));
+        // Uninstalls take no names, and go before the read.
+        for (const char* uninstall : {"self->confirmUninstallMultiCascade(batch)",
+                                      "self->runUninstallCascade(batch.value(0), {})"}) {
+            const int at = go.indexOf(QLatin1String(uninstall));
+            QVERIFY(at >= 0);
+            QVERIFY(at < read);
+        }
+        // A request withdrawn while the names are read doesn't go ahead.
+        const int stillHeld = go.indexOf(QStringLiteral("self->m_pendingInstallRequestId != dispatchId"), read);
+        QVERIFY(stillHeld > read);
+        QVERIFY(stillHeld < check);
+        QVERIFY(check < go.indexOf(QStringLiteral("runUninstallCascade(name, held.answer, held.namesJudgedBy)")));
+        // And again right before it's authorised, a turn of the event loop later.
+        const int last = go.indexOf(QStringLiteral("!self->namesAsJudged(judgedBy)"));
+        QVERIFY(last > check);
+        QVERIFY(last < go.indexOf(QStringLiteral("finishIntent(dispatchId, true")));
+    }
+
+    // An install or update is authorised only on the names its verdict was
+    // judged by: after trusting its publisher, which takes a while, and right
+    // before it's authorised, a turn of the event loop after the click.
+    void an_install_is_authorised_only_on_the_names_its_verdict_was_judged_by()
+    {
+        const QString admit = bodyOf(QStringLiteral("admitTrust"));
+        QVERIFY(admit.contains(QStringLiteral("logos::trust::afterStepIfItStands(")));
+        QVERIFY(admit.contains(
+            QStringLiteral("self->m_gateTrust.epoch == epoch && self->namesAsJudged(judgedBy)")));
+        QVERIFY(!admit.contains(QStringLiteral("m_publisherKeyring->trust(publisher, std::move(then))")));
+        QVERIFY(admit.contains(QStringLiteral("kNamesChanged, std::move(then));")));
+
+        const QString install = bodyOf(QStringLiteral("confirmInstallGate"));
+        const int judged = install.indexOf(QStringLiteral("const qsizetype judgedBy = m_gateTrust.namesJudgedBy;"));
+        QVERIFY(judged >= 0);
+        QVERIFY(judged < install.indexOf(QStringLiteral("admitTrust(")));
+        QVERIFY(install.contains(QStringLiteral("self->approveForLater(name, answer, judgedBy)")));
+        const int last = install.indexOf(QStringLiteral("!self->namesAsJudged(judgedBy)"));
+        QVERIFY(last >= 0);
+        QVERIFY(last < install.indexOf(QStringLiteral("self->stopForUpdate(")));
+        QVERIFY(last < install.indexOf(QStringLiteral("self->finishIntent(requestId, true, QString(), answer")));
+
+        const QString upgrade = bodyOf(QStringLiteral("confirmUninstallCascade"));
+        const int upgradeJudged = upgrade.indexOf(QStringLiteral("const qsizetype judgedBy = m_gateTrust.namesJudgedBy;"));
+        QVERIFY(upgradeJudged >= 0);
+        QVERIFY(upgradeJudged < upgrade.indexOf(QStringLiteral("admitTrust(")));
+        QVERIFY(upgrade.contains(QStringLiteral("self->approveForLater(moduleName, answer, judgedBy)")));
+        QVERIFY(upgrade.contains(QStringLiteral("self->runUninstallCascade(moduleName, answer, judgedBy)")));
+        const QString cascade = bodyOf(QStringLiteral("runUninstallCascade"));
+        const int upgradeLast = cascade.indexOf(QStringLiteral("isUpgrade && !namesAsJudged(namesJudgedBy)"));
+        QVERIFY(upgradeLast >= 0);
+        QVERIFY(upgradeLast < cascade.indexOf(QStringLiteral("stopForUpdate(")));
+        QVERIFY(upgradeLast < cascade.indexOf(QStringLiteral("finishIntent(requestId, true")));
     }
 
     // With package_downloader not loaded, nothing waits for a start and a
