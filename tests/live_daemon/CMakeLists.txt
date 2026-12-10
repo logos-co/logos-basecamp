@@ -34,6 +34,13 @@ add_executable(live_daemon_test
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.cpp
+    # Basecamp's Host services for Logos.View (QML step 1): InProcessQmlSurface holds a ShellViewHost.
+    ${BASECAMP_APP}/views/ShellViewHost.h
+    ${BASECAMP_APP}/views/ShellViewHost.cpp
+    ${BASECAMP_APP}/views/ShellPromptDialog.h
+    ${BASECAMP_APP}/views/ShellPromptDialog.cpp
+    ${BASECAMP_APP}/views/HostControlFrames.h
+    ${BASECAMP_APP}/views/HostControlFrames.cpp
     ${BASECAMP_APP}/QmlHotReload.cpp
     ${BASECAMP_APP}/restricted/QmlSandbox.cpp
     ${BASECAMP_APP}/restricted/DenyAllNAMFactory.cpp
