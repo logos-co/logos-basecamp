@@ -402,6 +402,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                 Entry{Value::text("state_assignment"), Value::text("intents")},
             }));
             for (Entry& e : intentsCfg) modules.back().entries().push_back(std::move(e));
+            const std::size_t intentsEntry = modules.size() - 1;
             // G985: basecamp_shell's `intents` target is this `modules` entry's instance, so logosd's
             // S21 applies, and the built-in backends' rules name it; every root comes from the
             // module's own description, checked against its package's root. Fail closed: without
@@ -424,6 +425,12 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                                                       static_cast<std::size_t>(d.size())),
                         QString::fromLatin1(rootFile.readAll()), &why);
                 }
+                // The record states the module's contract root, as each backend's does: a route is
+                // made only to a provider whose record expects the root it asks for (RUNTIME §9.3),
+                // so without it basecamp_shell's target finds no provider.
+                if (described)
+                    modules[intentsEntry].entries().push_back(
+                        Entry{Value::text("primary_contract"), makeSchemaCommitment(described->contractRoot)});
                 std::optional<Value> target;
                 std::optional<std::vector<Value>> backendRules;
                 if (described) target = uiViewsIntents(*described, QStringLiteral("intents"), &why);
