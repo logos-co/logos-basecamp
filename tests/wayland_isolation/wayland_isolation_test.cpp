@@ -27,6 +27,7 @@
 #include <QFile>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QWidget>
 #include <QThread>
 #include <QTimer>
 #include <QtTest>
@@ -112,6 +113,15 @@ private:
         spec.appName = QStringLiteral("file_reach");
         spec.installDir = app;
         spec.qmlViewPath = view;
+        // Shown, as the shell shows it: the compositor sends the view host its frame callbacks only
+        // after its own window renders, and without them the host draws one frame and stops, so a
+        // grabToImage never completes.
+        QObject::connect(&surface, &IViewSurfaceHost::surfaceReady, &surface, [](const QString&, QWidget* w) {
+            if (w) {
+                w->resize(800, 600);
+                w->show();
+            }
+        });
         surface.load(spec);
 
         QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
