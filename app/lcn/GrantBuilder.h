@@ -141,12 +141,13 @@ public:
                                                   std::optional<std::uint64_t> maxFileSizeBytes = std::nullopt,
                                                   std::optional<std::uint64_t> maxCpuSeconds = std::nullopt);
 
-    // Produces the normative ordered uninstall teardown sequence ([O2/G728], [BC-C5]):
-    //   1. stop_module
-    //   2. retire_module
-    //   3. revoke_grant (every non-protected grant issued to/for instance)
-    //   4. logosctl revoke-auto-grants (clears Option 2 AutoGrantSource protected grants)
-    //   5. logosctl clear-package-pin (clears runtime package pin)
+    // Produces the ordered uninstall teardown sequence ([BC-C5]; [G975] logosd's uninstall order):
+    //   1. logosctl revoke-auto-grants (Option 2 protected grants; for a UI app logosd first marks
+    //      its pair removing, retires the view and revokes the view's grant, and removes the pair last)
+    //   2. logosctl clear-package-pin (the runtime package pin; the same view steps if a pair is left)
+    //   3. stop_module
+    //   4. retire_module
+    //   5. revoke_grant (every non-protected grant issued to/for instance; retirement leaves them, G728)
     //   6. logos_package_manager.remove_package
     static std::vector<UninstallTeardownStep> planUninstallTeardown(
         std::string_view instanceId,

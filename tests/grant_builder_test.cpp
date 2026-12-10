@@ -141,12 +141,14 @@ private slots:
             "storage_ui_backend", "storage_ui_backend", "storage_ui", "1.0.0",
             {"grant-1", "grant-2"});
         QCOMPARE(steps.size(), std::size_t(7));
-        QCOMPARE(steps[0].kind, UninstallTeardownStep::Kind::StopModule);
-        QCOMPARE(steps[1].kind, UninstallTeardownStep::Kind::RetireModule);
-        QCOMPARE(steps[2].kind, UninstallTeardownStep::Kind::RevokeGrant);
-        QCOMPARE(steps[3].kind, UninstallTeardownStep::Kind::RevokeGrant);
-        QCOMPARE(steps[4].kind, UninstallTeardownStep::Kind::RevokeAutoGrants);
-        QCOMPARE(steps[5].kind, UninstallTeardownStep::Kind::ClearPackagePin);
+        // [G975] logosd's order: its view-pair removal rides on revoke-auto-grants, first.
+        QCOMPARE(steps[0].kind, UninstallTeardownStep::Kind::RevokeAutoGrants);
+        QCOMPARE(steps[0].extra, std::string("storage_ui"));
+        QCOMPARE(steps[1].kind, UninstallTeardownStep::Kind::ClearPackagePin);
+        QCOMPARE(steps[2].kind, UninstallTeardownStep::Kind::StopModule);
+        QCOMPARE(steps[3].kind, UninstallTeardownStep::Kind::RetireModule);
+        QCOMPARE(steps[4].kind, UninstallTeardownStep::Kind::RevokeGrant);
+        QCOMPARE(steps[5].kind, UninstallTeardownStep::Kind::RevokeGrant);
         QCOMPARE(steps[6].kind, UninstallTeardownStep::Kind::RemovePackage);
     }
 };

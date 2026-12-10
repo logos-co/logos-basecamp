@@ -1485,11 +1485,9 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
                                             const QString& packageVersion,
                                             QString* errorOut) {
     // 0. [G967 on] The app's view: its connections end (and with them every file id it held) and
-    //    its view instance stops. The pair itself is logosd's to remove with the package (S2-4).
-    if (!packageName.isEmpty()) {
-        closeAppView(packageName);
-        if (const auto pair = viewPairFor(packageName)) (void)unloadModule(pair->view);  // if never opened
-    }
+    //    its view instance stops. logosd retires the view and removes the pair during
+    //    revoke-auto-grants (G975); a view is never retired from here.
+    if (!packageName.isEmpty()) closeAppView(packageName);
 
     // 1. Collect active grants targeting this instance for explicit revocation ([O2/G728]).
     std::vector<std::string> grantIds;

@@ -331,6 +331,15 @@ std::vector<UninstallTeardownStep> GrantBuilder::planUninstallTeardown(
     std::string_view packageVersion,
     const std::vector<std::string>& grantIdsToRevoke) {
     std::vector<UninstallTeardownStep> steps;
+    // [G975] logosd's order: revoke-auto-grants first (for a UI app it removes the app's view pair
+    // around its own steps), then clear-package-pin, then the backend's retirement.
+    if (!instanceId.empty() || !packageName.empty()) {
+        steps.push_back({UninstallTeardownStep::Kind::RevokeAutoGrants, std::string(instanceId),
+                         std::string(packageName)});
+    }
+    if (!moduleName.empty()) {
+        steps.push_back({UninstallTeardownStep::Kind::ClearPackagePin, std::string(moduleName), {}});
+    }
     if (!instanceId.empty()) {
         steps.push_back({UninstallTeardownStep::Kind::StopModule, std::string(instanceId), {}});
         steps.push_back({UninstallTeardownStep::Kind::RetireModule, std::string(instanceId), {}});
@@ -339,13 +348,6 @@ std::vector<UninstallTeardownStep> GrantBuilder::planUninstallTeardown(
         if (!gid.empty()) {
             steps.push_back({UninstallTeardownStep::Kind::RevokeGrant, std::string(instanceId), gid});
         }
-    }
-    if (!instanceId.empty() || !packageName.empty()) {
-        steps.push_back({UninstallTeardownStep::Kind::RevokeAutoGrants, std::string(instanceId),
-                         std::string(packageName)});
-    }
-    if (!moduleName.empty()) {
-        steps.push_back({UninstallTeardownStep::Kind::ClearPackagePin, std::string(moduleName), {}});
     }
     if (!packageName.empty()) {
         steps.push_back({UninstallTeardownStep::Kind::RemovePackage, std::string(packageName),

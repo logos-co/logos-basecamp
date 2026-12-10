@@ -49,9 +49,8 @@ QString fingerprintOfKey(const QString& publicKeyHex) {
 Package asReplacement(Package package, const QVariantMap& record, const QStringList& bundled,
                       const LogosKeys& logos) {
     const QString qName = QString::fromStdString(package.name);
-    // [G967 on] logosd reserves `logos_view_` for the view instances it pairs with apps.
-    if (builtin::isBuiltIn(qName) || isReservedName(qName, identityNames()) ||
-        qName.startsWith(QLatin1String("logos_view_"), Qt::CaseInsensitive)) {
+    // (logosd reserves no view-id prefix: a view instance's id is the Runtime's, G975.)
+    if (builtin::isBuiltIn(qName) || isReservedName(qName, identityNames())) {
         package.status = Status::Invalid;
         package.built_in = true;
         return package;
