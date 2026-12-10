@@ -289,6 +289,10 @@ EarlyArgs confineBeforeQt(int argc, char** argv) {
     ::setenv("XDG_DATA_HOME", kNoHome, 1);
     ::unsetenv("XDG_RUNTIME_DIR");
     ::unsetenv("HOME");
+    // V4: the bundle's launcher sets QT_QPA_PLATFORMTHEME=xdgdesktopportal for the shell's dialogs. A
+    // view host has no dialogs of its own (a pick or a save goes to the shell), so it chooses its theme
+    // as a host run from the store does, not by what its launcher set.
+    ::unsetenv("QT_QPA_PLATFORMTHEME");
 
     if (controlFd >= 0) writeAllBlocking(controlFd, report);
     return early;

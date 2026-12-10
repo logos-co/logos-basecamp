@@ -178,6 +178,13 @@ QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overrideP
     }
 #endif
     const QString appDir = QCoreApplication::applicationDirPath();
+    // V4 (Fable's confinement review): the order picks the host's Compose tables in the portable
+    // bundle. There the shell's own folder is bin/, and bin/basecamp-qml-host is the bundler's
+    // /bin/sh launcher over bin/.basecamp-qml-host.elf: it exports XLOCALEDIR (the bundle's
+    // lib/X11/locale, G1054) and XKB_CONFIG_ROOT, worked out from its own place, then execs the host
+    // (the pid the kernel check reads is the host's). libexec/basecamp-qml-host has no launcher: if it
+    // came first, a dead key would not compose in the bundle, and nothing would say so. The shell
+    // passes neither variable itself.
     const QStringList candidates = {
         QDir(appDir).filePath(QStringLiteral("basecamp-qml-host")),
         QDir::cleanPath(appDir + QStringLiteral("/../libexec/basecamp-qml-host")),
