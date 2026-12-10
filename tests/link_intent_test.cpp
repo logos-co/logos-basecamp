@@ -127,7 +127,8 @@ private slots:
     void testUrlIsParkedUntilTheRegistryIsReady();
     void testParkedUrlFailsAfterTheDeadline();
     void testOnlyOneLinkRequestInFlight();
-    void testWithASubmitterALinkGoesThereOneAtATime();
+    void testUnderLogosCoreALinkReachesNoAppsIntent();
+    void testUnderLogosCoreANavigationLinkIsServedInTheShell();
     void testBareUrlRaisesWithoutSubmitting();
     void testSurvivesTheBrokerBeingDestroyedFirst();
     void testCatalogWebOptInReachesTheInstallOffer();
@@ -419,47 +420,79 @@ void TestLinkIntent::testOnlyOneLinkRequestInFlight()
     QVERIFY2(failures.count() >= 1, "the dropped links were dropped silently");
 }
 
-// With intents_module a link goes there instead of the broker, still one at a
-// time: the next is taken only once the result of the last came back.
-void TestLinkIntent::testWithASubmitterALinkGoesThereOneAtATime()
+// Fable's F1: under Logos Core a link never becomes the shell's own request. A link to an app's
+// intent is refused before anything is sent, even one the app opted in with `"web": true`, and even
+// the install intents a web page must never reach. Planted control: the same coordinator without the
+// switch takes the same link to the app's chooser, so the refusal is the switch's doing.
+void TestLinkIntent::testUnderLogosCoreALinkReachesNoAppsIntent()
+{
+    for (const bool shellOnly : {true, false}) {
+        LinkUrlInbox::instance().takeAll();
+        QObject owner;
+        QTemporaryDir root;
+        const QString dir = makeApp(root, QStringLiteral("wallet"),
+            R"({"provides":[{"intent":"wallet.send","web":true},{"intent":"apps.install","web":true}]})");
+        IntentRegistry* registry = wired(&owner);
+        registry->rebuild({ { QStringLiteral("wallet_ui"), plugin(dir) } }, nullptr, nullptr);
+
+        FakePresenter presenter;
+        FakeChooser chooser;
+        IntentBroker broker(registry, &presenter, &owner);
+        broker.setChooser(&chooser);
+        FakeEndpoint provider;
+        broker.registerEndpoint(QStringLiteral("wallet_ui"), &provider);
+
+        LinkRequestCoordinator coordinator(&broker, registry, &owner);
+        coordinator.setShellIntentsOnly(shellOnly);
+        coordinator.onRegistryReady();
+        QSignalSpy failures(&coordinator, &LinkRequestCoordinator::linkFailed);
+
+        LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/apps.install"));
+        spin(200);
+        if (shellOnly) {
+            QCOMPARE(failures.count(), 1);
+            QCOMPARE(chooser.presented.size(), 0);
+            QVERIFY(provider.delivered.isEmpty());
+            // Refused before it was in flight: the next link is not "another link in flight".
+            LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
+            spin(200);
+            QCOMPARE(failures.count(), 2);
+            QCOMPARE(chooser.presented.size(), 0);
+        } else {
+            QCOMPARE(failures.count(), 0);
+            QCOMPARE(chooser.presented.size(), 1);
+        }
+    }
+}
+
+// ...and the shell's own web-reachable intents are still served, in the shell, through the broker.
+void TestLinkIntent::testUnderLogosCoreANavigationLinkIsServedInTheShell()
 {
     QObject owner;
-    QTemporaryDir root;
-    const QString dir = makeApp(root, QStringLiteral("wallet"),
-        R"({"provides":[{"intent":"wallet.send","web":true}]})");
     IntentRegistry* registry = wired(&owner);
-    registry->rebuild({ { QStringLiteral("wallet_ui"), plugin(dir) } }, nullptr, nullptr);
-
+    registry->rebuild({}, nullptr, nullptr);
     FakePresenter presenter;
     FakeChooser chooser;
     IntentBroker broker(registry, &presenter, &owner);
     broker.setChooser(&chooser);
+    QStringList served;
+    QString requester;
+    ShellIntentEndpoint shell([&](const QString&, const QString& intent, const QVariantMap&, const QString& from) {
+        served << intent;
+        requester = from;
+        return 1;
+    });
+    broker.registerEndpoint(QStringLiteral("main_ui"), &shell);
 
     LinkRequestCoordinator coordinator(&broker, registry, &owner);
-    QStringList submitted;
-    QString lastId;
-    coordinator.setSubmitter([&](const QString& id, const QString& intent, const QVariantMap&) {
-        submitted << intent;
-        lastId = id;
-        return true;
-    });
+    coordinator.setShellIntentsOnly(true);
     coordinator.onRegistryReady();
     QSignalSpy failures(&coordinator, &LinkRequestCoordinator::linkFailed);
-
-    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
+    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/basecamp.settings.open"));
     spin(200);
-    QCOMPARE(submitted, QStringList{QStringLiteral("wallet.send")});
-    QCOMPARE(chooser.presented.size(), 0);   // not through the broker
-
-    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
-    spin(200);
-    QCOMPARE(submitted.size(), 1);
-    QCOMPARE(failures.count(), 1);
-
-    coordinator.resultArrived(lastId, {{QStringLiteral("ok"), true}});
-    LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
-    spin(200);
-    QCOMPARE(submitted.size(), 2);
+    QCOMPARE(served, QStringList{QStringLiteral("basecamp.settings.open")});
+    QCOMPARE(requester, LinkRequestCoordinator::requesterName());
+    QCOMPARE(failures.count(), 0);
 }
 
 void TestLinkIntent::testBareUrlRaisesWithoutSubmitting()

@@ -84,8 +84,9 @@ inline QString shellErrorOf(const QString& code) {
 
 // `invoke_intent`'s parameters for one of the shell's own requests: the intent and its params as
 // `params_cbor` (deterministic CBOR; none when there are none). Nullopt when the params do not
-// encode. `invoke_intent_request` has no field saying a request came from a link: the shell's
-// LinkRequestCoordinator keeps links to the web-reachable intents before anything is sent.
+// encode. `invoke_intent_request` has no field saying a request came from a link, so no link is
+// ever sent this way (Fable's F1): under Logos Core the LinkRequestCoordinator serves a link to one
+// of the shell's web-reachable intents in the shell and refuses any other (setShellIntentsOnly).
 inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, const QVariantMap& params) {
     QVariantMap p{{QStringLiteral("intent"), intent}};
     if (!params.isEmpty()) {

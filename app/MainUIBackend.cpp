@@ -653,26 +653,10 @@ void MainUIBackend::wireIntents()
             m_packageCoordinator->whenCatalogLoaded(std::move(then));
         });
     }
-    // With intents_module, links go through it alone, as the link requester.
-    if (m_intentsHost) {
-        m_linkRequests->setSubmitter([this](const QString& requestId, const QString& intent,
-                                            const QVariantMap& params) {
-            QPointer<LinkRequestCoordinator> links(m_linkRequests);
-            // A refusal comes back as a `failed` result, like any other.
-            m_intentsHost->shellRequest(intent, params, /*asLink=*/true,
-                [this, links, requestId, intent](const QVariantMap& envelope) {
-                    // Nothing installed publishes it to the web; a package not installed yet may.
-                    if (envelope.value(QStringLiteral("error")).toString() == QStringLiteral("not_declared")
-                        && m_intentRegistry) {
-                        const QStringList candidates = m_intentRegistry->installableFor(
-                            LinkRequestCoordinator::requesterName(), intent);
-                        if (!candidates.isEmpty()) m_intentInstaller->offerInstall(intent, candidates);
-                    }
-                    if (links) links->resultArrived(requestId, envelope);
-                });
-            return true;
-        });
-    }
+    // Under Logos Core a link never goes to intents_module: `invoke_intent` cannot mark a link, so it
+    // would be the shell's own request (Fable's F1). Links reach only the shell's own web-reachable
+    // intents, here, with or without intents_module; an app's intent is refused.
+    if (m_coreModuleManager && m_coreModuleManager->lcnRuntime()) m_linkRequests->setShellIntentsOnly(true);
 
     rebuildIntentRegistry();
     m_intentRegistryBootstrapped = true;
@@ -1312,7 +1296,7 @@ void MainUIBackend::askInstallerApp(const QString& intent, const QVariantMap& pa
     // Refused, nothing it knows provides it, or it is gone; a cancel is the
     // person's answer.
     m_intentsHost->shellRequest(
-        intent, params, /*asLink=*/false,
+        intent, params,
         [fallBack](const QVariantMap& result) {
             const QString error = result.value(QStringLiteral("error")).toString();
             if (error == QLatin1String("unavailable") || error == QLatin1String("failed")) fallBack();

@@ -56,12 +56,13 @@ public:
     void setParkDeadlineMs(int ms);
 
     void setCatalogGate(std::function<void(std::function<void()>)> whenCatalogLoaded);
-    // With intents_module: a link's request goes there instead of the broker,
-    // and its result comes back through resultArrived(). False = refused at once.
-    using Submitter = std::function<bool(const QString& requestId, const QString& intent,
-                                         const QVariantMap& params)>;
-    void setSubmitter(Submitter submit) { m_submit = std::move(submit); }
-    void resultArrived(const QString& requestId, const QVariantMap& envelope) { onResult(requestId, envelope); }
+    // Under Logos Core (Fable's F1): intents_module's `invoke_intent` cannot mark a link, so a link
+    // sent there would be the shell's own request. A link may then reach only the shell's own
+    // web-reachable intents (ShellIntents::kWebReachableIntents), served in the shell by the broker
+    // after the link requester's `uses` check; a link to any other intent, an app's `"web": true` one
+    // included, is refused before anything is sent, until intents_module's wire can carry a link
+    // requester (basecamp-fixes' part).
+    void setShellIntentsOnly(bool on) { m_shellIntentsOnly = on; }
 
 signals:
     // For the shell to show. `reason` is developer-facing text, never anything
@@ -92,7 +93,7 @@ private:
 
     std::function<void()> m_raise;
     std::function<void(std::function<void()>)> m_whenCatalogLoaded;
-    Submitter m_submit;
+    bool m_shellIntentsOnly = false;
 
     bool m_ready = false;
     bool m_inFlight = false;

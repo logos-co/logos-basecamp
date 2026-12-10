@@ -209,7 +209,7 @@ void IntentsModuleHost::sync()
     if (std::exchange(m_reclaimed, false)) qInfo() << "intents_module: claimed again after it restarted";
     take({});
     for (ShellAsk& ask : std::exchange(m_asksWaiting, {}))
-        sendShellRequest(ask.intent, ask.params, ask.asLink, std::move(ask.done));
+        sendShellRequest(ask.intent, ask.params, std::move(ask.done));
     if (m_workWaiting) pullWork();
 }
 
@@ -284,17 +284,16 @@ void IntentsModuleHost::setInstalled(const QJsonArray& packages)
     if (!m_syncTimer->isActive()) sync();
 }
 
-void IntentsModuleHost::shellRequest(const QString& intent, const QVariantMap& params, bool asLink,
-                                     ResultFn done)
+void IntentsModuleHost::shellRequest(const QString& intent, const QVariantMap& params, ResultFn done)
 {
     if (isReady()) {
-        sendShellRequest(intent, params, asLink, std::move(done));
+        sendShellRequest(intent, params, std::move(done));
         return;
     }
     // Being told what it needs right now, as when a link that launched
     // Basecamp goes right after the installed list: it waits for that.
     if (isClaimed() && m_syncing) {
-        m_asksWaiting.append({intent, params, asLink, std::move(done)});
+        m_asksWaiting.append({intent, params, std::move(done)});
         return;
     }
     if (done) done(failedEnvelope());
@@ -306,20 +305,18 @@ void IntentsModuleHost::failWaitingRequests()
         if (ask.done) ask.done(failedEnvelope());
 }
 
-void IntentsModuleHost::sendShellRequest(const QString& intent, const QVariantMap& params, bool asLink,
-                                         ResultFn done)
+void IntentsModuleHost::sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done)
 {
     const auto failed = [done]() {
         if (done) done(failedEnvelope());
     };
     callJson(QStringLiteral("shell_request"),
-             {m_secret, intent, compact(QJsonObject::fromVariantMap(params)), asLink},
-             [this, intent, asLink, done, failed](const QJsonObject& r) {
+             {m_secret, intent, compact(QJsonObject::fromVariantMap(params))},
+             [this, intent, done, failed](const QJsonObject& r) {
                  const QString handle = r.value(QStringLiteral("handle")).toString();
                  if (!r.value(QStringLiteral("ok")).toBool() || handle.isEmpty()) {
                      const QString error = r.value(QStringLiteral("error")).toString();
-                     qWarning().noquote() << "intents_module refused" << intent << "from"
-                                          << (asLink ? "a link" : "Basecamp") << ":" << error;
+                     qWarning().noquote() << "intents_module refused" << intent << "from Basecamp:" << error;
                      // Its code, so a link that nothing installed publishes can offer an install.
                      if (done && !error.isEmpty())
                          done({{QStringLiteral("ok"), false}, {QStringLiteral("error"), error}});

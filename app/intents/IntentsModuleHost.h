@@ -62,13 +62,15 @@ public:
     void setRequesterBundled(RequesterBundled bundled) { m_requesterBundled = std::move(bundled); }
     void setDefaultProvider(DefaultProvider provider) { m_defaultProvider = std::move(provider); }
 
-    // Basecamp's own request, or a link's (`asLink`), through intents_module.
-    // `done` gets the result envelope {ok, data, error} once it settles; it is
+    // Basecamp's own request through intents_module, as the shell: only for what the person did in the
+    // shell (Fable's condition on the shell's own intents). A link never comes here: `invoke_intent`
+    // cannot mark one, so the module would take it as the shell's (Fable's F1); links stay in the
+    // shell (LinkRequestCoordinator::setShellIntentsOnly). `done` gets the result envelope {ok, data, error} once it settles; it is
     // `failed` when the module refuses it, restarts first, or doesn't hold the
     // shell's declaration and what is installed. While those are on their way
     // to it, the request waits for them to land.
     using ResultFn = std::function<void(const QVariantMap& envelope)>;
-    void shellRequest(const QString& intent, const QVariantMap& params, bool asLink, ResultFn done = {});
+    void shellRequest(const QString& intent, const QVariantMap& params, ResultFn done = {});
 
     // "bundled" (the default): a request from what ships with Basecamp opens
     // at once, any other only when the person just clicked in the asking
@@ -196,7 +198,7 @@ private:
     void finishShellRequest(const QString& handle, const QVariantMap& envelope);
     void forgetInstance();
     void reclaim();
-    void sendShellRequest(const QString& intent, const QVariantMap& params, bool asLink, ResultFn done);
+    void sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done);
     void failWaitingRequests();
     void sync();
     void syncStep(const QString& method, const QString& payload, quint64 version, const quint64* current,
@@ -252,7 +254,6 @@ private:
     struct ShellAsk {
         QString intent;
         QVariantMap params;
-        bool asLink = false;
         ResultFn done;
     };
     QList<ShellAsk> m_asksWaiting;              // until the sync on its way lands

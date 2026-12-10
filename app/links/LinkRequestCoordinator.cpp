@@ -6,6 +6,7 @@
 #include "LinkUrl.h"
 #include "LinkUrlInbox.h"
 #include "LogosIntent.h"
+#include "ShellIntents.h"
 
 #include <QDebug>
 #include <QPointer>
@@ -150,6 +151,15 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         return;
     }
 
+    // Under Logos Core, only the shell's own web-reachable intents (setShellIntentsOnly). The intent
+    // name only in the log, never the URL's parameters.
+    if (m_shellIntentsOnly && !ShellIntents::kWebReachableIntents.contains(request.intent)) {
+        qWarning().noquote() << "LinkRequestCoordinator: refusing a link to" << request.intent
+                             << "— under Logos Core a link reaches only Basecamp's own pages";
+        fail(QStringLiteral("A link could not be opened: links to an app are not available yet."));
+        return;
+    }
+
     // Raise first. The user clicked a link and is looking at their browser;
     // arriving at a consent dialog on a window that never came forward is
     // worse than arriving at a window that then asks.
@@ -176,12 +186,6 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         if (!m_broker) return;
         qInfo().noquote() << "LinkRequestCoordinator: dispatching link request"
                           << requestId << "for intent" << intent;
-        if (m_submit) {
-            if (!m_submit(requestId, intent, params))
-                onResult(requestId, QVariantMap{{QStringLiteral("ok"), false},
-                                                {QStringLiteral("error"), QStringLiteral("failed")}});
-            return;
-        }
         m_broker->submit(m_endpoint.get(), requestId, intent, params);
     };
 

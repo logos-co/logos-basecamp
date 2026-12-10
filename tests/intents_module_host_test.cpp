@@ -285,12 +285,12 @@ bool claimNow(IntentsModuleHost& host)
 
 // Whether shellRequest() was taken: false when it was refused before it
 // returned. A result that comes later goes to `done`.
-bool asks(IntentsModuleHost& host, const QString& intent, const QVariantMap& params = {}, bool asLink = false,
+bool asks(IntentsModuleHost& host, const QString& intent, const QVariantMap& params = {},
           IntentsModuleHost::ResultFn done = {})
 {
     auto inCall = std::make_shared<bool>(true);
     auto refused = std::make_shared<bool>(false);
-    host.shellRequest(intent, params, asLink, [inCall, refused, done](const QVariantMap& envelope) {
+    host.shellRequest(intent, params, [inCall, refused, done](const QVariantMap& envelope) {
         if (*inCall) *refused = true;
         else if (done) done(envelope);
     });
@@ -439,13 +439,14 @@ void TestIntentsModuleHost::basecampsOwnRequestGoesThroughTheModule()
     makeReady(host);
     QVariantMap got;
     QVERIFY(asks(host, QStringLiteral("wallet.send"), {{QStringLiteral("to"), QStringLiteral("x")}},
-                              /*asLink=*/true, [&](const QVariantMap& envelope) { got = envelope; }));
+                              [&](const QVariantMap& envelope) { got = envelope; }));
     const QList<Sent> sent = m.calls(QStringLiteral("shell_request"));
     QCOMPARE(sent.size(), 1);
     QCOMPARE(sent[0].args.value(1).toString(), QStringLiteral("wallet.send"));
     QCOMPARE(QJsonDocument::fromJson(sent[0].args.value(2).toString().toUtf8()).object()
                  .value(QStringLiteral("to")).toString(), QStringLiteral("x"));
-    QCOMPARE(sent[0].args.value(3).toBool(), true);
+    // The shell's own request carries no link flag: no link goes out under the shell's name (F1).
+    QCOMPARE(sent[0].args.size(), 3);
 
     // Its result comes back as a work item, to whoever asked.
     m.work.append(item("result", "w1", {{QStringLiteral("handle"), QStringLiteral("h1")},
@@ -543,7 +544,7 @@ void TestIntentsModuleHost::aRestartFailsBasecampsOwnRequestsInFlight()
     IntentsModuleHost host(m.call());
     makeReady(host);
     QVariantMap got;
-    QVERIFY(asks(host, QStringLiteral("packages.show"), {}, false,
+    QVERIFY(asks(host, QStringLiteral("packages.show"), {},
                               [&](const QVariantMap& envelope) { got = envelope; }));
     m.restart();
     host.restarted();
@@ -583,7 +584,7 @@ void TestIntentsModuleHost::nothingIsSentBeforeTheClaim()
     host.setInstalled(QJsonArray());
     host.declareShell(QJsonObject());
     host.pullWork();
-    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}));
     QVERIFY(m.sent.isEmpty());
 }
 
@@ -1359,7 +1360,7 @@ void TestIntentsModuleHost::basecampsOwnRequestGetsItsOutcomeFromGetIntentResult
     int heard = 0;
     QVariantMap got;
     QVERIFY(asks(host, QStringLiteral("apps.install"), {{QStringLiteral("name"), QStringLiteral("chat_ui")}},
-                 /*asLink=*/false, [&](const QVariantMap& envelope) {
+                 [&](const QVariantMap& envelope) {
                      ++heard;
                      got = envelope;
                  }));
@@ -1384,7 +1385,7 @@ void TestIntentsModuleHost::basecampsOwnRequestGetsItsOutcomeFromGetIntentResult
 
     // One the module no longer knows fails, once.
     QVERIFY(asks(host, QStringLiteral("apps.search"), {{QStringLiteral("query"), QStringLiteral("x")}},
-                 /*asLink=*/false, [&](const QVariantMap& envelope) {
+                 [&](const QVariantMap& envelope) {
                      ++heard;
                      got = envelope;
                  }));
@@ -1415,7 +1416,7 @@ void TestIntentsModuleHost::aRefusedOwnRequestKeepsItsCode()
     });
     makeReady(host);
     QVariantMap got;
-    host.shellRequest(QStringLiteral("wallet.send"), {}, /*asLink=*/true,
+    host.shellRequest(QStringLiteral("wallet.send"), {},
                       [&](const QVariantMap& envelope) { got = envelope; });
     QCOMPARE(got.value(QStringLiteral("ok"), true).toBool(), false);
     QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("not_declared"));
@@ -1768,13 +1769,13 @@ void TestIntentsModuleHost::pastTheLastReloadNothingIsAskedOfIt()
         host.reloadFinished(true);
     }
     QVariantMap got;
-    QVERIFY(asks(host, QStringLiteral("packages.show"), {}, false,
+    QVERIFY(asks(host, QStringLiteral("packages.show"), {},
                               [&](const QVariantMap& envelope) { got = envelope; }));
     QVERIFY(!host.takeReload(false));
     QVERIFY(!host.isClaimed());
     QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("failed"));
     const qsizetype sent = m.sent.size();
-    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}));
     host.pullWork();
     QCOMPARE(m.sent.size(), sent);
 }
@@ -1786,14 +1787,14 @@ void TestIntentsModuleHost::aFailedReloadLeavesNothingToAsk()
     IntentsModuleHost host(m.call());
     makeReady(host);
     QVariantMap got;
-    QVERIFY(asks(host, QStringLiteral("packages.show"), {}, false,
+    QVERIFY(asks(host, QStringLiteral("packages.show"), {},
                               [&](const QVariantMap& envelope) { got = envelope; }));
     QVERIFY(host.takeReload(false));
     m.restart();
     host.reloadFinished(false);
     QVERIFY(!host.isClaimed());
     QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("failed"));
-    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}));
 }
 
 // A failed reload is tried again on the next change to what runs, within the
@@ -1823,12 +1824,12 @@ void TestIntentsModuleHost::basecampAsksNothingBeforeTheModuleHoldsItsShell()
     FakeModule m;
     IntentsModuleHost host(m.call());
     QVERIFY(claimNow(host));
-    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}));
     host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
-    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}));
     host.setInstalled(QJsonArray());
     QVERIFY(host.isReady());
-    QVERIFY(asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(asks(host, QStringLiteral("packages.show"), {}));
 }
 
 // A call that failed leaves the module behind: it is sent again until taken.
@@ -2253,7 +2254,7 @@ void TestIntentsModuleHost::aModuleThatCantBeClaimedAgainIsGivenUp()
     QCOMPARE(lost.size(), 1);
     QVERIFY(!host.isClaimed());
     QVERIFY(!host.takeReload(false));
-    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}, false));
+    QVERIFY(!asks(host, QStringLiteral("packages.show"), {}));
 }
 
 // Basecamp never waits on the module: a call goes out and Basecamp carries
@@ -2323,7 +2324,7 @@ void TestIntentsModuleHost::aRequestOnItsWayFailsWhenTheModuleGoes()
     m.defer = true;
     QVariantMap got;
     int heard = 0;
-    host.shellRequest(QStringLiteral("packages.show"), {}, false, [&](const QVariantMap& envelope) {
+    host.shellRequest(QStringLiteral("packages.show"), {}, [&](const QVariantMap& envelope) {
         got = envelope;
         ++heard;
     });
@@ -2373,7 +2374,7 @@ void TestIntentsModuleHost::anAnswerOnItsWayIsNotHeardWhenTheModuleGoes()
     QVERIFY(heard.has_value() && !*heard);
 }
 
-// A link that launched Basecamp goes right after the installed list: while
+// A request made right at start-up goes right after the installed list: while
 // the list is on its way, the request waits for it, then goes.
 void TestIntentsModuleHost::aRequestWhileTheListIsOnItsWayWaitsForIt()
 {
@@ -2383,7 +2384,7 @@ void TestIntentsModuleHost::aRequestWhileTheListIsOnItsWayWaitsForIt()
     m.defer = true;
     host.setInstalled(QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("wallet")}}});
     QVariantMap got;
-    host.shellRequest(QStringLiteral("basecamp.apps.open"), {}, /*asLink=*/true,
+    host.shellRequest(QStringLiteral("basecamp.apps.open"), {},
                       [&got](const QVariantMap& envelope) { got = envelope; });
     QVERIFY(got.isEmpty());
     QVERIFY(m.calls(QStringLiteral("shell_request")).isEmpty());
@@ -2402,7 +2403,7 @@ void TestIntentsModuleHost::aRequestWaitingForARefusedListFails()
     m.refuseSetInstalled = 1;
     host.setInstalled(QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("wallet")}}});
     QVariantMap got;
-    host.shellRequest(QStringLiteral("packages.show"), {}, false,
+    host.shellRequest(QStringLiteral("packages.show"), {},
                       [&got](const QVariantMap& envelope) { got = envelope; });
     QVERIFY(got.isEmpty());
     m.release();
