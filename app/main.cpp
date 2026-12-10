@@ -463,6 +463,11 @@ int main(int argc, char* argv[])
                         rpcMethod = QStringLiteral("get_intent_result");
                         params.insert(QStringLiteral("handle"), args.value(0).toString());
                         params.insert(QStringLiteral("receipt"), args.value(1).toString());
+                    } else if (method == QLatin1String("cancel_request")) {
+                        // One of the shell's own requests, still pending as Basecamp quits.
+                        rpcMethod = QStringLiteral("cancel_intent");
+                        params.insert(QStringLiteral("handle"), args.value(0).toString());
+                        params.insert(QStringLiteral("receipt"), args.value(1).toString());
                     } else {
                         for (int i = 0; i < args.size(); ++i)
                             params.insert(QStringLiteral("arg%1").arg(i), args.at(i));

@@ -85,6 +85,10 @@ public:
             return reply(r);
         }
         // A requester's call: by handle and receipt, no secret.
+        if (method == QStringLiteral("cancel_request")) {
+            r[QStringLiteral("cancelled")] = true;
+            return reply(r);
+        }
         if (method == QStringLiteral("request_result")) {
             const QString handle = args.value(0).toString();
             if (results.contains(handle)) return reply(results.take(handle));
@@ -332,6 +336,7 @@ private slots:
     void aGeneralRequestThatLeavesTheListClosesItsDelivery();
     void aGeneralRequestWithUnreadableParamsIsRefused();
     void aConfirmationCarriesItsSource();
+    void theShellCancelsItsPendingRequestsAsItQuits();
     void basecampsOwnRequestGetsItsOutcomeFromGetIntentResult();
     void aRefusedOwnRequestKeepsItsCode();
     void pendingRecordsAndOutcomesCrossTheWire();
@@ -1396,6 +1401,36 @@ void TestIntentsModuleHost::aConfirmationCarriesItsSource()
     host.pullWork();
     // As the module checked it, for the sheet and the install (StoreOrder's sourceFromJson).
     QCOMPARE(QJsonObject::fromVariantMap(gotParams.value(QStringLiteral("source")).toMap()), source);
+}
+
+// Fable's smaller point on 70b4d0a: cancel_intent was granted to the shell and never called. As
+// Basecamp quits, its own requests still pending are cancelled in the module, each once, by handle and
+// receipt. Planted control: one already resolved is not.
+void TestIntentsModuleHost::theShellCancelsItsPendingRequestsAsItQuits()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    int heard = 0;
+    QVERIFY(asks(host, QStringLiteral("apps.install"), {{QStringLiteral("name"), QStringLiteral("chat_ui")}},
+                 [&](const QVariantMap&) { ++heard; }));
+    QVERIFY(asks(host, QStringLiteral("apps.search"), {{QStringLiteral("query"), QStringLiteral("x")}},
+                 [&](const QVariantMap&) { ++heard; }));
+    m.results.insert(QStringLiteral("h2"),
+                     QJsonObject{{QStringLiteral("ok"), true},
+                                 {QStringLiteral("state"), QStringLiteral("resolved")},
+                                 {QStringLiteral("result"), QJsonObject{{QStringLiteral("ok"), true}}}});
+    host.checkShellRequests();
+    QCOMPARE(heard, 1);
+    QVERIFY(m.calls(QStringLiteral("cancel_request")).isEmpty());
+
+    host.shutdown();
+    const QList<Sent> cancelled = m.calls(QStringLiteral("cancel_request"));
+    QCOMPARE(cancelled.size(), 1);
+    QCOMPARE(cancelled.first().args, (QVariantList{QStringLiteral("h1"), QStringLiteral("r1")}));
+    QCOMPARE(heard, 1);
+    host.shutdown();
+    QCOMPARE(m.calls(QStringLiteral("cancel_request")).size(), 1);
 }
 
 void TestIntentsModuleHost::basecampsOwnRequestGetsItsOutcomeFromGetIntentResult()

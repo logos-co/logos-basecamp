@@ -284,6 +284,17 @@ void IntentsModuleHost::setInstalled(const QJsonArray& packages)
     if (!m_syncTimer->isActive()) sync();
 }
 
+void IntentsModuleHost::shutdown()
+{
+    m_shuttingDown = true;
+    // By handle and receipt, as get_intent_result: a requester's call, no secret. Their results are
+    // heard by nobody now; what waits for them is going too.
+    const QHash<QString, QString> receipts = std::exchange(m_shellReceipts, {});
+    m_shellRequests.clear();
+    for (auto it = receipts.cbegin(); it != receipts.cend(); ++it)
+        callJson(QStringLiteral("cancel_request"), {it.key(), it.value()});
+}
+
 void IntentsModuleHost::shellRequest(const QString& intent, const QVariantMap& params, ResultFn done)
 {
     if (isReady()) {

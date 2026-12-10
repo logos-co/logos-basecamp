@@ -105,7 +105,10 @@ public:
     // the module are off for the session.
     bool takeReload(bool moduleRunning);
     void reloadFinished(bool loaded);
-    void shutdown() { m_shuttingDown = true; }
+    // Basecamp is quitting: nothing restarts the module, and the shell's own requests still pending
+    // are cancelled in it (cancel_intent, which G1032's requester_methods grant the shell; Fable's
+    // smaller point on 70b4d0a): nobody is left to hear their outcome.
+    void shutdown();
 
     void declareShell(const QJsonObject& shell);
     // [{ name, installDir, displayName, iconSource }]. Sent when it or a
