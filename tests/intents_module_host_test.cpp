@@ -1190,29 +1190,31 @@ void TestIntentsModuleHost::aDeliveryIsCarriedOutOnlyWhileStillListed()
     host.pullWork();
     QVERIFY(host.ownsShellDelivery(QStringLiteral("h1")) && host.ownsShellDelivery(QStringLiteral("h2")));
 
+    using logos::lcn::PendingCheck;
     auto ask = [&host](const char* id) {
-        std::optional<bool> got;
-        host.stillPending(QLatin1String(id), [&got](bool listed) { got = listed; });
+        std::optional<PendingCheck> got;
+        host.stillPending(QLatin1String(id), [&got](PendingCheck c) { got = c; });
         return got;
     };
     // Listed: it goes on, and the listing is one call.
     const int before = m.calls(QStringLiteral("next_work")).size();
     m.work = QJsonArray{pendingConfirm("h1"), pendingConfirm("h2")};
-    QVERIFY(ask("h1") == std::optional<bool>(true));
+    QVERIFY(ask("h1") == std::optional<PendingCheck>(PendingCheck::Listed));
     QCOMPARE(m.calls(QStringLiteral("next_work")).size(), before + 1);
     QVERIFY(ended.isEmpty());
-    // A listing that fails counts as not listed, and closes nothing.
+    // A1 on 8d64782: a listing that fails is "could not tell", not "gone", and closes nothing.
     m.dropNextWork = 1;
-    QVERIFY(ask("h1") == std::optional<bool>(false));
+    QVERIFY(ask("h1") == std::optional<PendingCheck>(PendingCheck::Unknown));
     QVERIFY(host.ownsShellDelivery(QStringLiteral("h1")));
-    // Cancelled or expired meanwhile: not listed, and its sheet closes.
+    QVERIFY(ended.isEmpty());
+    // Cancelled or expired meanwhile: gone, and its sheet closes.
     m.work = QJsonArray{pendingConfirm("h2")};
-    QVERIFY(ask("h1") == std::optional<bool>(false));
+    QVERIFY(ask("h1") == std::optional<PendingCheck>(PendingCheck::Gone));
     QCOMPARE(ended, QStringList{QStringLiteral("h1")});
     QVERIFY(!host.ownsShellDelivery(QStringLiteral("h1")));
-    // A delivery that ended already is not asked about.
+    // A delivery that ended already is gone, and not asked about.
     const int calls = m.calls(QStringLiteral("next_work")).size();
-    QVERIFY(ask("h1") == std::optional<bool>(false));
+    QVERIFY(ask("h1") == std::optional<PendingCheck>(PendingCheck::Gone));
     QCOMPARE(m.calls(QStringLiteral("next_work")).size(), calls);
 }
 

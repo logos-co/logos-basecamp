@@ -197,6 +197,9 @@ struct ChangeNotice {
 };
 // The request was no longer pending: nothing was done.
 ChangeNotice withdrawnBeforeChange(const QString& package, bool install);
+// A1 on 8d64782: the pending list could not be read, so nothing was done and the request was answered
+// failed. It does not say the app withdrew: that is not known.
+ChangeNotice uncheckedBeforeChange(const QString& package, bool install);
 // The change was made (`made`) and its answer was not taken (`taken` false): what to tell the person.
 // Nullopt when there is nothing to tell.
 std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken);

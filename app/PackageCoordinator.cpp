@@ -300,16 +300,28 @@ void PackageCoordinator::whenStillAsked(const QString& requestId, const QString&
         return;
     }
     QPointer<PackageCoordinator> self(this);
-    m_beforeChange(requestId, [self, requestId, name, change](bool go) {
+    m_beforeChange(requestId, [self, requestId, name, change](logos::lcn::PendingCheck check) {
         if (!self) return;
-        if (go) {
+        switch (logos::lcn::routePending(check)) {
+        case logos::lcn::PendingRoute::Run:
             change();
             return;
+        case logos::lcn::PendingRoute::Ended: {
+            qWarning().noquote() << "Uninstall of" << name << "not carried out: the request is no longer pending";
+            const auto n = logos::lcn::withdrawnBeforeChange(name, false);
+            emit self->changeNotice(n.title, name, n.message);
+            self->finishIntent(requestId, false, QStringLiteral("cancelled"));
+            return;
         }
-        qWarning().noquote() << "Uninstall of" << name << "not carried out: the request is no longer pending";
-        const auto n = logos::lcn::withdrawnBeforeChange(name, false);
-        emit self->changeNotice(n.title, name, n.message);
-        self->finishIntent(requestId, false, QStringLiteral("cancelled"));
+        case logos::lcn::PendingRoute::AnswerFailed: {
+            // A1 on 8d64782: the list could not be read, so the request may still be pending.
+            qWarning().noquote() << "Uninstall of" << name << "not carried out: the pending list could not be read";
+            const auto n = logos::lcn::uncheckedBeforeChange(name, false);
+            emit self->changeNotice(n.title, name, n.message);
+            self->finishIntent(requestId, false, QStringLiteral("failed"));
+            return;
+        }
+        }
     });
 }
 

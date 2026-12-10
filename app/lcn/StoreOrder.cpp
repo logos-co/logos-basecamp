@@ -187,6 +187,14 @@ ChangeNotice withdrawnBeforeChange(const QString& package, bool install) {
                                                  "%1 was not uninstalled.").arg(name)};
 }
 
+ChangeNotice uncheckedBeforeChange(const QString& package, bool install) {
+    const QString name = package.isEmpty() ? QStringLiteral("The app") : package;
+    const QString what = install ? QStringLiteral("installed") : QStringLiteral("uninstalled");
+    return ChangeNotice{install ? QStringLiteral("Not installed") : QStringLiteral("Not uninstalled"),
+                        QStringLiteral("Logos Basecamp could not check that the request was still open, so %1 was "
+                                       "not %2. The app that asked was told it failed.").arg(name, what)};
+}
+
 std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken) {
     if (!made || taken) return std::nullopt;
     const QString name = package.isEmpty() ? QStringLiteral("The app") : package;

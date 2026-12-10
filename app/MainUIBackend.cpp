@@ -638,18 +638,36 @@ void MainUIBackend::wireIntents()
                     // Fable's F5: one of intents_module's requests is carried out only if it is still
                     // pending right before the store step; a failed listing counts as not.
                     if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId)) {
-                        m_intentsHost->stillPending(requestId, [self, requestId, package, run, heard](bool listed) {
+                        m_intentsHost->stillPending(requestId, [self, requestId, package, run,
+                                                                heard](logos::lcn::PendingCheck check) {
                             if (!self) return;
-                            if (listed) {
+                            const auto route = logos::lcn::routePending(check);
+                            if (route == logos::lcn::PendingRoute::Run) {
                                 run();
                                 return;
                             }
-                            qWarning().noquote() << "Store step for" << requestId
-                                                 << "not run: the request is no longer pending";
                             if (self->m_storeOrder) self->m_storeOrder->forget(requestId);
-                            const auto n = logos::lcn::withdrawnBeforeChange(package, true);
+                            if (route == logos::lcn::PendingRoute::Ended) {
+                                // Its delivery ended (noteListed), and the queue moved on with it.
+                                qWarning().noquote() << "Store step for" << requestId
+                                                     << "not run: the request is no longer pending";
+                                const auto n = logos::lcn::withdrawnBeforeChange(package, true);
+                                emit self->startupNoticeRequested(n.title, package, n.message);
+                                if (heard) heard(false);
+                                return;
+                            }
+                            // A1 on 8d64782: the list could not be read, so the request may still be
+                            // pending. It is answered failed, and the queue is told, as when no plan is held.
+                            qWarning().noquote() << "Store step for" << requestId
+                                                 << "not run: the pending list could not be read; answered failed";
+                            const auto n = logos::lcn::uncheckedBeforeChange(package, true);
                             emit self->startupNoticeRequested(n.title, package, n.message);
-                            if (heard) heard(false);
+                            self->answerShellIntent(requestId, false, QVariant(), QStringLiteral("failed"),
+                                                    [self, requestId, heard](bool taken) {
+                                                        if (!self) return;
+                                                        self->m_confirmations->answered(requestId, false, QVariant());
+                                                        if (heard) heard(taken);
+                                                    });
                         });
                         return;
                     }
@@ -668,10 +686,13 @@ void MainUIBackend::wireIntents()
     // Fable's F5: one of intents_module's requests is carried out only if it is still pending right
     // before the change; a failed listing counts as not. Anything else goes on.
     if (m_packageCoordinator) {
-        m_packageCoordinator->setBeforeChange([this](const QString& requestId, std::function<void(bool)> go) {
-            if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId)) m_intentsHost->stillPending(requestId, go);
-            else go(true);
-        });
+        m_packageCoordinator->setBeforeChange(
+            [this](const QString& requestId, std::function<void(logos::lcn::PendingCheck)> go) {
+                if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId))
+                    m_intentsHost->stillPending(requestId, go);
+                else
+                    go(logos::lcn::PendingCheck::Listed);
+            });
         connect(m_packageCoordinator, &PackageCoordinator::changeNotice, this, &MainUIBackend::startupNoticeRequested);
         // Fable's F7: the sheet shows who signed what was inspected.
         m_packageCoordinator->setInspectedSigner([this](const QString& requestId) {

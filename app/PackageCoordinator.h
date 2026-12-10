@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InstallEnums.h"
+#include "lcn/PendingCheck.h"
 #include "ResolverRequest.h"
 #include "UninstallPlan.h"
 #include "utils/FreshReads.h"
@@ -79,7 +80,8 @@ public:
     void setInspectedSigner(std::function<QByteArray(const QString& requestId)> signer) {
         m_inspectedSigner = std::move(signer);
     }
-    using BeforeChange = std::function<void(const QString& requestId, std::function<void(bool go)> go)>;
+    using BeforeChange =
+        std::function<void(const QString& requestId, std::function<void(logos::lcn::PendingCheck)> go)>;
     void setBeforeChange(BeforeChange before) { m_beforeChange = std::move(before); }
     void restoreAfterChange(const QString& change, bool made, std::function<void()> settled,
                             std::function<void()> moving);

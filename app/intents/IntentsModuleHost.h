@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IntentBroker.h"
+#include "lcn/PendingCheck.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -153,10 +154,10 @@ public:
     bool ownsShellDelivery(const QString& id) const { return m_shellDeliveries.contains(id); }
     // Fable's F5 ruling: right before the shell carries out one of its deliveries (the store step of
     // an approved install, an approved uninstall), it lists the pending requests once and goes on
-    // only if the handle is still there. `done(listed)`: false when it is no longer listed, when the
-    // call fails, or when the delivery ended already. What the listing shows ended goes, as on any
-    // pull (its sheet closes).
-    void stillPending(const QString& id, std::function<void(bool listed)> done);
+    // only if the handle is still there. `done`: Listed; Gone when it is no longer listed or its
+    // delivery ended already; Unknown when the module is not ready or the call fails (A1: the request
+    // may still be pending). What the listing shows ended goes, as on any pull (its sheet closes).
+    void stillPending(const QString& id, std::function<void(logos::lcn::PendingCheck)> done);
     // Answers a delivery to the shell, once. False when it is none the shell
     // owes. `taken` learns whether the module took the answer: false when the
     // request already ended, or the module went first, and nobody heard it.

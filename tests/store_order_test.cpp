@@ -5,6 +5,7 @@
 // stand-in node that records every call, with planted controls: a package that changed between the
 // sheet and the store, one installed before, a create logosd refuses, a sheet denied or withdrawn.
 
+#include "lcn/PendingCheck.h"
 #include "lcn/StoreOrder.h"
 #include "lcn/StoreOrderRunner.h"
 
@@ -162,6 +163,7 @@ private slots:
     void anAddressSourceShowsItsHost();
     void theNoticesForARequestThatEnded();
     void anApprovalWithNoPlanFailsClosed();
+    void aPendingCheckThatCannotBeReadAnswersFailed();
     void anUndoRemovesWhatWasInstalled();
     void aRefusedCreateClearsThePinItSet();
     void localPathsNeverReachTheRequester();
@@ -610,6 +612,27 @@ void TestStoreOrder::anApprovalWithNoPlanFailsClosed() {
     QCOMPARE(routeAnswer(true, false, false), ConfirmRoute::AsIs);
     QCOMPARE(routeAnswer(false, true, false), ConfirmRoute::AsIs);
     QCOMPARE(routeAnswer(false, true, true), ConfirmRoute::AsIs);
+}
+
+// A1 on 8d64782: right before the store step (and an uninstall), a pending list that could not be read
+// was taken as "withdrawn": the request was left unanswered and the notice said the app withdrew. Now it
+// stops the change and answers `failed`, and the notice says what is known. Planted controls: still
+// listed runs; gone ends without an answer (its delivery is over) and keeps the "withdrew" notice.
+void TestStoreOrder::aPendingCheckThatCannotBeReadAnswersFailed() {
+    using logos::lcn::PendingCheck;
+    using logos::lcn::PendingRoute;
+    QCOMPARE(logos::lcn::routePending(PendingCheck::Unknown), PendingRoute::AnswerFailed);
+    QCOMPARE(logos::lcn::routePending(PendingCheck::Listed), PendingRoute::Run);
+    QCOMPARE(logos::lcn::routePending(PendingCheck::Gone), PendingRoute::Ended);
+    for (const bool install : {true, false}) {
+        const auto unchecked = uncheckedBeforeChange(QStringLiteral("chat_ui"), install);
+        QVERIFY2(!unchecked.message.contains(QStringLiteral("withdr")), qPrintable(unchecked.message));
+        QVERIFY(unchecked.message.contains(install ? QStringLiteral("chat_ui was not installed")
+                                                   : QStringLiteral("chat_ui was not uninstalled")));
+        QVERIFY(unchecked.message.contains(QStringLiteral("could not check")));
+        QVERIFY(unchecked.message.contains(QStringLiteral("told it failed")));
+        QVERIFY(withdrawnBeforeChange(QStringLiteral("chat_ui"), install).message.contains(QStringLiteral("withdrew")));
+    }
 }
 
 // Fable's smaller point on 70b4d0a: the undo removed the plan's identity, so a record naming another
