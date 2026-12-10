@@ -3,12 +3,20 @@
 #ifdef Q_OS_LINUX
 
 #include "lcn/ViewConnection.h"
+#include "InProcessQmlSurface.h"
+#include "views/HostControlFrames.h"
+#include "views/ShellFileFrames.h"
+#include "views/ShellViewHost.h"
 #include "restricted/RefusedModulesInterceptor.h"
 #include "restricted/ViewDrops.h"
+
+#include <poll.h>
 
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -210,6 +218,9 @@ void WaylandProcessQmlSurface::buildContainerWidget() {
     // Minimal empty root Item so QWaylandQuickShellSurfaceItem can parent directly to rootObject().
     m_hostQuickWidget->setSource(QUrl(QStringLiteral("data:text/plain,import QtQuick; Item {}")));
     m_container->addWidget(m_hostQuickWidget);
+    // The workspace says whether this tab is in front on the widget it knows (appQuickWidget): the
+    // shell's Host follows it, and the view host is told only so that Host.active shows it.
+    m_hostQuickWidget->installEventFilter(this);
 
     // Page 1: Unresponsive view overlay banner (§1B.2).
     auto* hungPage = new QWidget(m_container);
@@ -552,6 +563,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     m_waylandSurfaceMapped = false;
     m_pingSeq = 0;
     ++m_spawnGeneration;
+    startHost();
 
     m_childProcess->start();
     // Close parent's copies of child ends immediately after fork/exec.
@@ -635,6 +647,39 @@ void WaylandProcessQmlSurface::sendControlLine(const QString& line) {
     }
 }
 
+void WaylandProcessQmlSurface::sendControlBytes(const std::uint8_t* bytes, std::size_t size) {
+    if (m_controlFd < 0) return;
+    // The descriptor is non-blocking. A secret frame is at most a few KiB, so it waits for room at most
+    // 2 s. A frame cut short would leave the view host reading the next lines as its payload, so a view
+    // host that does not take it is stopped (later: this runs inside its Host's prompt answer).
+    QElapsedTimer waited;
+    waited.start();
+    std::size_t at = 0;
+    while (at < size) {
+        const ssize_t n = ::write(m_controlFd, bytes + at, size - at);
+        if (n > 0) {
+            at += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && waited.elapsed() < 2000) {
+            pollfd p{m_controlFd, POLLOUT, 0};
+            ::poll(&p, 1, 100);
+            continue;
+        }
+        break;
+    }
+    if (at == size) return;
+    QPointer<WaylandProcessQmlSurface> self(this);
+    const quint64 generation = m_spawnGeneration;
+    QMetaObject::invokeMethod(this, [self, generation] {
+        if (!self || self->m_spawnGeneration != generation) return;
+        self->m_stoppingIntentionally = true;
+        self->stopChildProcess(/*forceKill=*/true);
+        emit self->surfaceFailed(self->m_spec.appName, QStringLiteral("the view host did not take a secret frame"));
+    }, Qt::QueuedConnection);
+}
+
 void WaylandProcessQmlSurface::onControlReadable() {
     if (m_controlFd < 0) return;
     char buf[1024];
@@ -652,9 +697,26 @@ void WaylandProcessQmlSurface::onControlReadable() {
         break;
     }
 
+    // A line longer than any frame is the view host's fault: it is stopped, not buffered without end.
+    if (m_controlReadBuf.indexOf('\n') < 0 && m_controlReadBuf.size() > frames::kMaxLine) {
+        m_controlReadBuf.clear();
+        m_stoppingIntentionally = true;
+        stopChildProcess(/*forceKill=*/true);
+        emit surfaceFailed(m_spec.appName, QStringLiteral("the view host sent a control line over %1 bytes")
+                                               .arg(frames::kMaxLine));
+        return;
+    }
     while (true) {
         const qsizetype nl = m_controlReadBuf.indexOf('\n');
         if (nl < 0) break;
+        if (nl > frames::kMaxLine) {
+            m_controlReadBuf.clear();
+            m_stoppingIntentionally = true;
+            stopChildProcess(/*forceKill=*/true);
+            emit surfaceFailed(m_spec.appName, QStringLiteral("the view host sent a control line over %1 bytes")
+                                                   .arg(frames::kMaxLine));
+            return;
+        }
         const QString line = QString::fromUtf8(m_controlReadBuf.left(nl)).trimmed();
         m_controlReadBuf.remove(0, nl + 1);
         if (!line.isEmpty()) {
@@ -682,6 +744,7 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
             m_lastWaylandPingSerial = m_xdgShell->ping(m_waylandClient);
         }
 #endif
+        sendActive();
         emit surfaceReady(m_spec.appName, m_container.data());
         return;
     }
@@ -705,6 +768,8 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
         handlePickRequest(line.mid(5));
         return;
     }
+
+    if (m_frames && m_frames->handle(line)) return;
 
     if (line == QLatin1String("BACKEND_CRASHED")) {
         emit backendCrashed(m_spec.appName);
@@ -839,6 +904,46 @@ void WaylandProcessQmlSurface::onChildFinished(int exitCode, QProcess::ExitStatu
     emit surfaceCrashed(m_spec.appName, reportedCode);
 }
 
+void WaylandProcessQmlSurface::startHost() {
+    stopHost();
+    if (m_spec.backendModule.isEmpty() || !m_spec.viewConnection) return;
+    m_host = std::make_unique<ShellViewHost>(m_spec.appName, m_spec.viewConnection, SaveRecords::shared());
+    m_host->setDialogParent(m_hostQuickWidget.data());
+    if (m_hostQuickWidget)
+        m_host->setActive(m_hostQuickWidget->property(InProcessQmlSurface::kActiveProperty).toBool());
+    QPointer<WaylandProcessQmlSurface> self(this);
+    const quint64 generation = m_spawnGeneration;
+    m_frames = std::make_unique<ShellFileFrames>(
+        m_host.get(),
+        [self, generation](const QString& line) {
+            if (self && self->m_spawnGeneration == generation) self->sendControlLine(line);
+        },
+        [self, generation](const std::vector<std::uint8_t>& frame) {
+            if (self && self->m_spawnGeneration == generation) self->sendControlBytes(frame.data(), frame.size());
+        });
+}
+
+void WaylandProcessQmlSurface::stopHost() {
+    m_frames.reset();
+    m_host.reset();
+}
+
+void WaylandProcessQmlSurface::sendActive() {
+    if (m_host) sendControlLine(QStringLiteral("ACTIVE:%1").arg(m_host->isActive() ? 1 : 0));
+}
+
+bool WaylandProcessQmlSurface::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == m_hostQuickWidget && event->type() == QEvent::DynamicPropertyChange &&
+        static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName() == InProcessQmlSurface::kActiveProperty) {
+        const bool active = m_hostQuickWidget->property(InProcessQmlSurface::kActiveProperty).toBool();
+        if (m_host && m_host->isActive() != active) {
+            m_host->setActive(active);
+            sendActive();
+        }
+    }
+    return IViewSurfaceHost::eventFilter(watched, event);
+}
+
 void WaylandProcessQmlSurface::closeControlSocket() {
     if (m_controlNotifier) {
         m_controlNotifier->setEnabled(false);
@@ -872,6 +977,8 @@ void WaylandProcessQmlSurface::stopChildProcess(bool forceKill) {
         m_childProcess.reset();
     }
 
+    // Its saves end (their new files removed) and its dialogs answer nobody.
+    stopHost();
     closeControlSocket();
 #ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
     if (m_shellItem) {

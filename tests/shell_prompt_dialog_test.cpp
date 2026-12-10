@@ -1,0 +1,145 @@
+// srcdeps: views/ShellPromptDialog.cpp views/ShellViewHost.cpp views/HostControlFrames.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp
+//
+// The shell-drawn sheet itself (QML surface design §3.9, S1; step 1), its real widgets offscreen:
+// - the shell names the app; the view's title, text and labels show as plain text, markup letter for
+//   letter;
+// - `confirm` asks twice and OK stays off on a mismatch; a value over its field's size keeps OK off;
+// - the values leave as bytes and the line edits are emptied;
+// - the platform hook (ShellFileDialogs::platform) opens it window-modal and hands the values over,
+//   or nothing on a cancel.
+
+#include "../app/views/ShellPromptDialog.h"
+#include "../app/views/ShellViewHost.h"
+
+#include <QApplication>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QtTest>
+
+namespace qv = logos::qt::view;
+using logos::views::ShellFileDialogs;
+using logos::views::ShellPromptDialog;
+
+namespace {
+
+qv::PromptRequest request()
+{
+    qv::PromptRequest r;
+    r.title = QStringLiteral("<b>Unlock</b>");
+    r.text = QStringLiteral("<a href=\"https://example.invalid\">click</a>\nsecond line");
+    r.fields = {qv::PromptField{QStringLiteral("passphrase"), QStringLiteral("<i>Passphrase</i>"), true, 8},
+                qv::PromptField{QStringLiteral("pin"), QStringLiteral("PIN"), false, 0}};
+    return r;
+}
+
+QPushButton* okOf(QDialog* d) { return d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok); }
+
+ShellPromptDialog* openSheet()
+{
+    for (QWidget* w : QApplication::topLevelWidgets())
+        if (auto* d = qobject_cast<ShellPromptDialog*>(w); d && d->isVisible()) return d;
+    return nullptr;
+}
+
+}  // namespace
+
+class ShellPromptDialogTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void theSheetShowsTheViewsWordsAsPlainText()
+    {
+        ShellPromptDialog d(nullptr, QStringLiteral("delivery_demo"), request());
+        auto* app = d.findChild<QLabel*>(QStringLiteral("app"));
+        auto* title = d.findChild<QLabel*>(QStringLiteral("title"));
+        auto* text = d.findChild<QLabel*>(QStringLiteral("text"));
+        auto* label = d.findChild<QLabel*>(QStringLiteral("label.0"));
+        QVERIFY(app && title && text && label);
+        QVERIFY(app->text().contains(QStringLiteral("delivery_demo")));
+        for (QLabel* l : {app, title, text, label}) {
+            QCOMPARE(l->textFormat(), Qt::PlainText);
+            QVERIFY(!l->openExternalLinks());
+        }
+        QCOMPARE(title->text(), QStringLiteral("<b>Unlock</b>"));
+        QVERIFY(text->text().startsWith(QStringLiteral("<a href=")));
+        QCOMPARE(label->text(), QStringLiteral("<i>Passphrase</i>"));
+        QCOMPARE(d.findChild<QLineEdit*>(QStringLiteral("value.0"))->echoMode(), QLineEdit::Password);
+        QVERIFY(d.findChild<QLineEdit*>(QStringLiteral("again.0")));
+        QVERIFY(!d.findChild<QLineEdit*>(QStringLiteral("again.1")));
+    }
+
+    void theSheetRefusesAMismatchAndAnOversizedValue()
+    {
+        ShellPromptDialog d(nullptr, QStringLiteral("demo"), request());
+        auto* value = d.findChild<QLineEdit*>(QStringLiteral("value.0"));
+        auto* again = d.findChild<QLineEdit*>(QStringLiteral("again.0"));
+        auto* pin = d.findChild<QLineEdit*>(QStringLiteral("value.1"));
+        QVERIFY(okOf(&d)->isEnabled());  // both empty: equal, within size
+        value->setText(QStringLiteral("abcd"));
+        QVERIFY(!okOf(&d)->isEnabled());
+        QVERIFY(!d.problem().isEmpty());
+        again->setText(QStringLiteral("abcd"));
+        QVERIFY(okOf(&d)->isEnabled());
+        // The field declares 8 bytes: 9 are refused; 4 two-byte letters fit.
+        value->setText(QStringLiteral("123456789"));
+        again->setText(QStringLiteral("123456789"));
+        QVERIFY(!okOf(&d)->isEnabled());
+        value->setText(QStringLiteral("éééé"));
+        again->setText(QStringLiteral("éééé"));
+        QVERIFY(okOf(&d)->isEnabled());
+        // No size declared: held to kMaxSecretBytes.
+        pin->setText(QString(logos::views::kMaxSecretBytes + 1, QLatin1Char('1')));
+        QVERIFY(!okOf(&d)->isEnabled());
+        pin->setText(QStringLiteral("4321"));
+        QVERIFY(okOf(&d)->isEnabled());
+
+        const qv::SecretValues values = d.takeValues();
+        QCOMPARE(values.size(), std::size_t{2});
+        QCOMPARE(QByteArray(reinterpret_cast<const char*>(values[0].data()), qsizetype(values[0].size())),
+                 QStringLiteral("éééé").toUtf8());
+        QCOMPARE(QByteArray(reinterpret_cast<const char*>(values[1].data()), qsizetype(values[1].size())),
+                 QByteArray("4321"));
+        QVERIFY(value->text().isEmpty() && again->text().isEmpty() && pin->text().isEmpty());
+    }
+
+    void thePlatformHookHandsOverTheValuesOrNothing()
+    {
+        const ShellFileDialogs dialogs = ShellFileDialogs::platform();
+        QWidget window;
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+        std::optional<QByteArray> got;
+        bool called = false;
+        dialogs.prompt(&window, QStringLiteral("demo"), request(), [&](qv::SecretValues* v) {
+            called = true;
+            if (v) got = QByteArray(reinterpret_cast<const char*>(v->at(1).data()), qsizetype(v->at(1).size()));
+        });
+        ShellPromptDialog* sheet = nullptr;
+        QTRY_VERIFY((sheet = openSheet()));
+        QCOMPARE(sheet->windowModality(), Qt::WindowModal);
+        QCOMPARE(sheet->parentWidget(), &window);
+        sheet->findChild<QLineEdit*>(QStringLiteral("value.0"))->setText(QStringLiteral("pw"));
+        sheet->findChild<QLineEdit*>(QStringLiteral("again.0"))->setText(QStringLiteral("pw"));
+        sheet->findChild<QLineEdit*>(QStringLiteral("value.1"))->setText(QStringLiteral("9999"));
+        okOf(sheet)->click();
+        QTRY_VERIFY(called);
+        QCOMPARE(got, std::optional<QByteArray>(QByteArray("9999")));
+
+        called = false;
+        got.reset();
+        dialogs.prompt(&window, QStringLiteral("demo"), request(), [&](qv::SecretValues* v) {
+            called = true;
+            QVERIFY(!v);
+        });
+        QTRY_VERIFY((sheet = openSheet()));
+        sheet->reject();
+        QTRY_VERIFY(called);
+        QVERIFY(!got);
+    }
+};
+
+QTEST_MAIN(ShellPromptDialogTest)
+#include "shell_prompt_dialog_test.moc"

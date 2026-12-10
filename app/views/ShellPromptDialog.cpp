@@ -1,0 +1,148 @@
+#include "views/ShellPromptDialog.h"
+
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSet>
+#include <QVBoxLayout>
+
+namespace logos::views {
+
+namespace qv = logos::qt::view;
+
+namespace {
+
+QString checkText(const QString& text, int maxBytes, const char* what, bool newlines)
+{
+    if (text.toUtf8().size() > maxBytes) return QStringLiteral("%1 is over %2 bytes").arg(QLatin1String(what)).arg(maxBytes);
+    for (const QChar c : text) {
+        if (newlines && c == QLatin1Char('\n')) continue;
+        if (c.category() == QChar::Other_Control) return QStringLiteral("%1 holds a control character").arg(QLatin1String(what));
+    }
+    return {};
+}
+
+QLabel* plainLabel(const QString& text, QWidget* parent, const char* name)
+{
+    auto* label = new QLabel(parent);
+    label->setObjectName(QLatin1String(name));
+    label->setTextFormat(Qt::PlainText);
+    label->setTextInteractionFlags(Qt::NoTextInteraction);
+    label->setWordWrap(true);
+    label->setText(text);
+    return label;
+}
+
+}  // namespace
+
+QString ShellPromptDialog::checkRequest(const qv::PromptRequest& request)
+{
+    if (QString why = checkText(request.title, 128, "the title", false); !why.isEmpty()) return why;
+    if (QString why = checkText(request.text, 1024, "the text", true); !why.isEmpty()) return why;
+    if (request.fields.isEmpty() || request.fields.size() > 4) return QStringLiteral("a prompt asks for 1 to 4 fields");
+    QSet<QString> seen;
+    for (const qv::PromptField& f : request.fields) {
+        if (f.field.isEmpty()) return QStringLiteral("a prompt field has no name");
+        if (seen.contains(f.field)) return QStringLiteral("a prompt field appears twice");
+        seen.insert(f.field);
+        if (QString why = checkText(f.label, 64, "a label", false); !why.isEmpty()) return why;
+    }
+    return {};
+}
+
+int ShellPromptDialog::limitOf(const qv::PromptField& field)
+{
+    return field.maxBytes > 0 && field.maxBytes < static_cast<std::uint32_t>(kMaxSecretBytes)
+               ? static_cast<int>(field.maxBytes)
+               : kMaxSecretBytes;
+}
+
+ShellPromptDialog::ShellPromptDialog(QWidget* parent, const QString& appLabel, const qv::PromptRequest& request)
+    : QDialog(parent)
+{
+    setObjectName(QStringLiteral("shellPrompt"));
+    setWindowTitle(tr("Logos Basecamp"));
+    auto* layout = new QVBoxLayout(this);
+    // The shell's own words first: which app asks, from the pair record, not from the view.
+    layout->addWidget(plainLabel(tr("%1 asks for this:").arg(appLabel), this, "app"));
+    if (!request.title.isEmpty()) layout->addWidget(plainLabel(request.title, this, "title"));
+    if (!request.text.isEmpty()) layout->addWidget(plainLabel(request.text, this, "text"));
+
+    auto* form = new QFormLayout();
+    for (int i = 0; i < request.fields.size(); ++i) {
+        const qv::PromptField& f = request.fields.at(i);
+        Row row;
+        row.limit = limitOf(f);
+        row.value = new QLineEdit(this);
+        row.value->setObjectName(QStringLiteral("value.%1").arg(i));
+        row.value->setEchoMode(QLineEdit::Password);
+        connect(row.value, &QLineEdit::textChanged, this, &ShellPromptDialog::recheck);
+        auto* label = plainLabel(f.label.isEmpty() ? f.field : f.label, this, "label");
+        label->setObjectName(QStringLiteral("label.%1").arg(i));
+        form->addRow(label, row.value);
+        if (f.confirm) {
+            row.again = new QLineEdit(this);
+            row.again->setObjectName(QStringLiteral("again.%1").arg(i));
+            row.again->setEchoMode(QLineEdit::Password);
+            connect(row.again, &QLineEdit::textChanged, this, &ShellPromptDialog::recheck);
+            form->addRow(plainLabel(tr("Again"), this, "againLabel"), row.again);
+        }
+        m_rows.append(row);
+    }
+    layout->addLayout(form);
+    m_problem = plainLabel(QString(), this, "problem");
+    layout->addWidget(m_problem);
+    m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    connect(m_buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    layout->addWidget(m_buttons);
+    recheck();
+}
+
+ShellPromptDialog::~ShellPromptDialog()
+{
+    for (Row& r : m_rows) {
+        if (r.value) r.value->clear();
+        if (r.again) r.again->clear();
+    }
+}
+
+void ShellPromptDialog::recheck()
+{
+    QString why;
+    for (const Row& r : std::as_const(m_rows)) {
+        const qsizetype bytes = r.value->text().toUtf8().size();
+        if (bytes > r.limit) {
+            why = tr("A value is over %1 bytes.").arg(r.limit);
+            break;
+        }
+        if (r.again && r.again->text() != r.value->text()) {
+            why = tr("The two entries do not match.");
+            break;
+        }
+    }
+    m_problem->setText(why);
+    m_problem->setVisible(!why.isEmpty());
+    m_buttons->button(QDialogButtonBox::Ok)->setEnabled(why.isEmpty());
+}
+
+QString ShellPromptDialog::problem() const { return m_problem->text(); }
+
+qv::SecretValues ShellPromptDialog::takeValues()
+{
+    qv::SecretValues out;
+    out.reserve(static_cast<std::size_t>(m_rows.size()));
+    for (Row& r : m_rows) {
+        QByteArray bytes = r.value->text().toUtf8();
+        out.emplace_back(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                         reinterpret_cast<const std::uint8_t*>(bytes.constData()) + bytes.size());
+        bytes.fill('\0');
+        r.value->clear();
+        if (r.again) r.again->clear();
+    }
+    return out;
+}
+
+}  // namespace logos::views

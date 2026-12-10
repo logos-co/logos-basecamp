@@ -1,4 +1,4 @@
-// srcdeps: views/ShellViewHost.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp
+// srcdeps: views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
 //
 // Basecamp's `Host` services (QML surface design §3.1, §3.8; step 1), against a fake view instance on a
 // unix socket that takes the shell connection's `file` and `close_file` frames, receives each
@@ -15,6 +15,7 @@
 #include "../app/lcn/ViewConnection.h"
 #include "../app/lcn/ViewPairs.h"
 #include "../app/views/ShellViewHost.h"
+#include "fake_view_instance.h"
 
 #include <logos/qt/ui_view_client.hpp>
 #include <logos/sdk/cbor.hpp>
@@ -34,22 +35,18 @@
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <functional>
 #include <optional>
 #include <thread>
 
 namespace uv = logos::qt::uiview;
 namespace qv = logos::qt::view;
-using logos::sdk::cbor::Entry;
-using logos::sdk::cbor::Kind;
-using logos::sdk::cbor::Value;
+using fakeview::FakeViewInstance;
 using logos::views::SaveRecords;
 using logos::views::ShellFileDialogs;
 using logos::views::ShellViewHost;
 
 namespace {
-
-Value t(std::string_view s) { return Value::text(s); }
-Value u(std::uint64_t n) { return Value::uint(n); }
 
 QByteArray fileBytes(const QString& path)
 {
@@ -64,194 +61,24 @@ void put(const QString& path, const QByteArray& bytes)
     f.write(bytes);
 }
 
-// A view instance's shell side: greets as `instance`, opens each file it is passed, closes on
-// `close_file`. Each descriptor it gets is kept until the close, as the relay's.
-class FakeViewInstance {
-public:
-    struct Opened {
-        std::uint64_t id = 0;
-        int fd = -1;
-        bool write = false;
-        int accessMode = -1;
-        struct stat st{};
-    };
-
-    explicit FakeViewInstance(std::string instance) : m_instance(std::move(instance)) {}
-    ~FakeViewInstance()
-    {
-        m_stop = true;
-        if (m_thread.joinable()) m_thread.join();
-        if (m_listen >= 0) ::close(m_listen);
-        for (auto& o : m_opened)
-            if (o.fd >= 0) ::close(o.fd);
-        ::unlink(m_path.c_str());
-        ::rmdir(m_dir.c_str());
-    }
-
-    bool listen()
-    {
-        char dir[] = "/tmp/bcsvh-XXXXXX";
-        if (!::mkdtemp(dir)) return false;
-        m_dir = dir;
-        m_path = m_dir + "/v.sock";
-        m_listen = ::socket(AF_UNIX, SOCK_STREAM, 0);
-        sockaddr_un a{};
-        a.sun_family = AF_UNIX;
-        std::snprintf(a.sun_path, sizeof(a.sun_path), "%s", m_path.c_str());
-        if (::bind(m_listen, reinterpret_cast<sockaddr*>(&a), sizeof(a)) != 0 || ::listen(m_listen, 4) != 0) return false;
-        m_thread = std::thread([this] { run(); });
-        return true;
-    }
-
-    QString path() const { return QString::fromStdString(m_path); }
-
-    std::vector<Opened> opened()
-    {
-        std::lock_guard<std::mutex> l(m_mu);
-        return m_opened;
-    }
-    std::vector<std::uint64_t> closed()
-    {
-        std::lock_guard<std::mutex> l(m_mu);
-        return m_closed;
-    }
-    // Writes into an open write file, as the relay does for a download (`pwrite` at its own position).
-    bool writeInto(std::uint64_t id, const QByteArray& bytes)
-    {
-        std::lock_guard<std::mutex> l(m_mu);
-        for (auto& o : m_opened)
-            if (o.id == id && o.fd >= 0)
-                return ::pwrite(o.fd, bytes.constData(), bytes.size(), 0) == bytes.size();
-        return false;
-    }
-
-private:
-    bool send(int fd, Value msg)
-    {
-        const auto body = logos::sdk::cbor::encode(
-            Value::map({Entry{t("msg"), std::move(msg)}, Entry{t("protocol"), t(uv::kProtocol)}}));
-        const auto bytes = uv::withLengthPrefix(body);
-        return ::write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size());
-    }
-
-    void handle(int conn, const Value& msg)
-    {
-        const Value* op = msg.find("op");
-        const std::string o = op && op->is(Kind::Text) ? std::string(op->text_view()) : std::string();
-        const Value* req = msg.find("req_id");
-        const std::uint64_t reqId = req ? req->arg() : 0;
-        if (o == "hello") {
-            send(conn, Value::map({Entry{t("ev"), t("ready")}, Entry{t("role"), t("shell")},
-                                   Entry{t("targets"), Value::array({Value::map(
-                                                           {Entry{t("name"), t("app_backend")},
-                                                            Entry{t("contract_root"),
-                                                                  Value::bytes(std::vector<std::uint8_t>(32, 7))}})})},
-                                   Entry{t("instance"), t(m_instance)}}));
-        } else if (o == "file") {
-            Opened rec;
-            {
-                std::lock_guard<std::mutex> l(m_mu);
-                rec.fd = m_fds.empty() ? -1 : m_fds.front();
-                if (!m_fds.empty()) m_fds.pop_front();
-                rec.id = m_next++;
-            }
-            rec.write = msg.find("write") != nullptr;
-            if (rec.fd >= 0) {
-                rec.accessMode = ::fcntl(rec.fd, F_GETFL) & O_ACCMODE;
-                ::fstat(rec.fd, &rec.st);
-            }
-            {
-                std::lock_guard<std::mutex> l(m_mu);
-                m_opened.push_back(rec);
-            }
-            send(conn, Value::map({Entry{t("ev"), t("file_opened")}, Entry{t("req_id"), u(reqId)},
-                                   Entry{t("file_id"), u(rec.id)}, Entry{t("size"), u(rec.st.st_size)}}));
-        } else if (o == "close_file") {
-            const Value* id = msg.find("file_id");
-            const std::uint64_t fileId = id ? id->arg() : 0;
-            {
-                std::lock_guard<std::mutex> l(m_mu);
-                m_closed.push_back(fileId);
-                for (auto& rec : m_opened)
-                    if (rec.id == fileId && rec.fd >= 0) {
-                        ::close(rec.fd);
-                        rec.fd = -1;
-                    }
-            }
-            send(conn, Value::map({Entry{t("ev"), t("file_closed")}, Entry{t("req_id"), u(reqId)},
-                                   Entry{t("file_id"), u(fileId)}}));
-        }
-    }
-
-    void serve(int conn)
-    {
-        std::vector<std::uint8_t> rx;
-        while (!m_stop) {
-            pollfd p{conn, POLLIN, 0};
-            if (::poll(&p, 1, 50) <= 0) continue;
-            std::uint8_t buf[4096];
-            alignas(cmsghdr) char ctrl[CMSG_SPACE(sizeof(int) * 4)];
-            iovec iov{buf, sizeof(buf)};
-            msghdr m{};
-            m.msg_iov = &iov;
-            m.msg_iovlen = 1;
-            m.msg_control = ctrl;
-            m.msg_controllen = sizeof(ctrl);
-            const ssize_t n = ::recvmsg(conn, &m, 0);
-            if (n <= 0) return;
-            for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c)) {
-                if (c->cmsg_level != SOL_SOCKET || c->cmsg_type != SCM_RIGHTS) continue;
-                const int count = static_cast<int>((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
-                std::lock_guard<std::mutex> l(m_mu);
-                for (int i = 0; i < count; ++i) {
-                    int fd;
-                    std::memcpy(&fd, CMSG_DATA(c) + i * sizeof(int), sizeof(int));
-                    m_fds.push_back(fd);
-                }
-            }
-            rx.insert(rx.end(), buf, buf + n);
-            while (rx.size() >= 4) {
-                const auto len = uv::decodeLengthPrefix(std::span<const std::uint8_t>(rx.data(), 4));
-                if (!len || rx.size() < 4 + *len) break;
-                std::vector<std::uint8_t> body(rx.begin() + 4, rx.begin() + 4 + *len);
-                rx.erase(rx.begin(), rx.begin() + 4 + *len);
-                auto dec = logos::sdk::cbor::decode(body);
-                if (dec && dec->is(Kind::Map) && dec->find("msg")) handle(conn, *dec->find("msg"));
-            }
-        }
-    }
-
-    void run()
-    {
-        while (!m_stop) {
-            pollfd p{m_listen, POLLIN, 0};
-            if (::poll(&p, 1, 50) <= 0) continue;
-            const int conn = ::accept(m_listen, nullptr, nullptr);
-            if (conn < 0) continue;
-            serve(conn);
-            ::close(conn);
-        }
-    }
-
-    std::string m_instance;
-    std::string m_dir;
-    std::string m_path;
-    int m_listen = -1;
-    std::thread m_thread;
-    std::atomic<bool> m_stop{false};
-    std::mutex m_mu;
-    std::deque<int> m_fds;
-    std::vector<Opened> m_opened;
-    std::vector<std::uint64_t> m_closed;
-    std::uint64_t m_next = 41;
-};
-
 // Dialogs the test answers: each request waits until answer() is called.
+qv::PromptRequest onePassphrase()
+{
+    qv::PromptRequest r;
+    r.title = QStringLiteral("Unlock");
+    r.fields = {qv::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), false, 64}};
+    return r;
+}
+
 struct ScriptedDialogs {
     std::optional<ShellFileDialogs::Chosen> pending;
+    std::optional<ShellFileDialogs::Typed> typing;
     int opened = 0;
+    int prompts = 0;
+    QString lastAppLabel;
     qv::PickRequest lastPick;
     qv::SaveRequest lastSave;
+    qv::PromptRequest lastPrompt;
 
     ShellFileDialogs dialogs()
     {
@@ -266,7 +93,28 @@ struct ScriptedDialogs {
             lastSave = r;
             pending = std::move(c);
         };
+        d.prompt = [this](QWidget*, const QString& app, const qv::PromptRequest& r, ShellFileDialogs::Typed t) {
+            ++prompts;
+            lastAppLabel = app;
+            lastPrompt = r;
+            typing = std::move(t);
+        };
         return d;
+    }
+    // The person types `values` (or cancels, with none); they are wiped after, as the sheet does.
+    void type(std::optional<QStringList> values)
+    {
+        QVERIFY(typing);
+        auto t = std::move(*typing);
+        typing.reset();
+        if (!values) return t(nullptr);
+        qv::SecretValues v;
+        for (const QString& s : *values) {
+            const QByteArray b = s.toUtf8();
+            v.emplace_back(b.begin(), b.end());
+        }
+        t(&v);
+        for (auto& x : v) std::fill(x.begin(), x.end(), 0);
     }
     void answer(const QString& path)
     {
@@ -368,7 +216,7 @@ private slots:
         });
         QCOMPARE(s.error.code, QStringLiteral("NOT_ACTIVE"));
         bool prompted = false;
-        host.prompt({}, [&prompted](qv::SecretValues* v, qv::HostError e) {
+        host.prompt(onePassphrase(), [&prompted](qv::SecretValues* v, qv::HostError e) {
             prompted = true;
             QVERIFY(!v);
             QCOMPARE(e.code, QStringLiteral("NOT_ACTIVE"));
@@ -540,6 +388,39 @@ private slots:
         QFile::remove(temp);
     }
 
+    // Relay-write-frame draft 3 (Fable's W2): the shell renames only a file whose write did not fail
+    // and whose length by its own descriptor is what the instance wrote. Planted, each: a failed
+    // write, a length the file does not have, and an end the relay no longer keeps. The chosen file
+    // stays, and the new file goes. Control: aSaveIsANewFileRenamedOverTheChosenOne.
+    void aSaveIsRenamedOnlyWhole()
+    {
+        ScriptedDialogs script;
+        ShellViewHost host(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+        host.setActive(true);
+        const QString chosen = m_dir.filePath(QStringLiteral("whole.txt"));
+        put(chosen, "original");
+        const auto plant = [&](const std::function<void(std::uint64_t)>& how, const QString& expected) {
+            SaveResult s;
+            host.saveFile({}, [&s](std::optional<qv::SaveTargetInfo> t, qv::HostError) { s.target = t; });
+            script.answer(chosen);
+            QVERIFY(s.target);
+            const QString temp = host.pendingSavePath(s.target->id);
+            QVERIFY(m_fake->writeInto(s.target->id, "partial download"));
+            how(s.target->id);
+            qv::HostError ce;
+            host.commitSave(s.target->id, [&](qv::HostError e) { ce = e; });
+            QCOMPARE(ce.code, QStringLiteral("BAD_FILE"));
+            QVERIFY2(ce.message.contains(expected), qPrintable(ce.message));
+            QCOMPARE(fileBytes(chosen), QByteArray("original"));
+            QVERIFY(!QFile::exists(temp));
+            QVERIFY(m_records->recorded().isEmpty());
+            QVERIFY(host.pendingSavePath(s.target->id).isEmpty());
+        };
+        plant([this](std::uint64_t id) { m_fake->markFailed(id); }, QStringLiteral("failed"));
+        plant([this](std::uint64_t id) { m_fake->claimWritten(id, 4); }, QStringLiteral("holds 16 bytes, but the view instance wrote 4"));
+        plant([this](std::uint64_t id) { m_fake->forgetEnd(id); }, QStringLiteral("did not say how long"));
+    }
+
     void theCleanupAtStartRemovesOnlyTheShellsFiles()
     {
         const QString ours = m_dir.filePath(QStringLiteral(".a.txt.logos-basecamp-save-0123456789ab"));
@@ -608,6 +489,71 @@ private slots:
         QCOMPARE(pickCode(p), QStringLiteral("<none>"));
         QCOMPARE(script.opened, 1);
         script.answer(QString());
+    }
+
+    // The shell-drawn prompt (§3.9): its shape checked again, the in-front rule, one at a time, the app
+    // named by the shell, a cancel, and the values handed over only for the call.
+    void thePromptIsTheShells()
+    {
+        ScriptedDialogs script;
+        ShellViewHost host(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+        host.setActive(true);
+        const auto codeOf = [&host](const qv::PromptRequest& r) {
+            QString code = QStringLiteral("<none>");
+            host.prompt(r, [&code](qv::SecretValues* v, qv::HostError e) {
+                code = v ? QStringLiteral("<values>") : e.code;
+            });
+            return code;
+        };
+        qv::PromptRequest r = onePassphrase();
+        r.fields.clear();
+        QCOMPARE(codeOf(r), QStringLiteral("INVALID_PARAMS"));
+        r = onePassphrase();
+        for (int i = 0; i < 4; ++i) r.fields << qv::PromptField{QStringLiteral("f%1").arg(i), QString(), false, 0};
+        QCOMPARE(codeOf(r), QStringLiteral("INVALID_PARAMS"));
+        r = onePassphrase();
+        r.fields << r.fields.first();
+        QCOMPARE(codeOf(r), QStringLiteral("INVALID_PARAMS"));
+        r = onePassphrase();
+        r.fields[0].label = QString(65, QLatin1Char('x'));
+        QCOMPARE(codeOf(r), QStringLiteral("INVALID_PARAMS"));
+        r = onePassphrase();
+        r.text = QString(1025, QLatin1Char('x'));
+        QCOMPARE(codeOf(r), QStringLiteral("INVALID_PARAMS"));
+        r = onePassphrase();
+        r.title = QString::fromLatin1("a\x1b" "b");
+        QCOMPARE(codeOf(r), QStringLiteral("INVALID_PARAMS"));
+        QCOMPARE(script.prompts, 0);
+
+        host.setActive(false);
+        QCOMPARE(codeOf(onePassphrase()), QStringLiteral("NOT_ACTIVE"));
+        host.setActive(true);
+
+        // Typed: the call gets the values, as bytes, while it runs.
+        QByteArray seen;
+        bool answered = false;
+        host.prompt(onePassphrase(), [&](qv::SecretValues* v, qv::HostError e) {
+            answered = true;
+            QVERIFY2(v, qPrintable(e.code));
+            QCOMPARE(v->size(), std::size_t{1});
+            seen = QByteArray(reinterpret_cast<const char*>(v->at(0).data()), static_cast<qsizetype>(v->at(0).size()));
+        });
+        QCOMPARE(script.prompts, 1);
+        QCOMPARE(script.lastAppLabel, QStringLiteral("demo"));
+        QCOMPARE(script.lastPrompt.title, QStringLiteral("Unlock"));
+        QCOMPARE(codeOf(onePassphrase()), QStringLiteral("BUSY"));
+        script.type(QStringList{QStringLiteral("correct horse")});
+        QVERIFY(answered);
+        QCOMPARE(seen, QByteArray("correct horse"));
+
+        // Cancelled; and a sheet that gives the wrong number of values.
+        QString code;
+        host.prompt(onePassphrase(), [&](qv::SecretValues*, qv::HostError e) { code = e.code; });
+        script.type(std::nullopt);
+        QCOMPARE(code, QStringLiteral("CANCELLED"));
+        host.prompt(onePassphrase(), [&](qv::SecretValues*, qv::HostError e) { code = e.code; });
+        script.type(QStringList{QStringLiteral("a"), QStringLiteral("b")});
+        QCOMPARE(code, QStringLiteral("UNAVAILABLE"));
     }
 
     void theFilterTextKeepsNoSmuggledPattern()

@@ -2,6 +2,9 @@
 
 #include "lcn/ViewConnection.h"
 #include "restricted/SandboxImages.h"
+#include "views/ShellPromptDialog.h"
+
+#include <logos/sdk/wipe.hpp>
 
 #include <QDebug>
 #include <QDir>
@@ -147,6 +150,18 @@ ShellFileDialogs ShellFileDialogs::platform()
         if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);
         if (!r.name.isEmpty()) dialog->selectFile(r.name);
         openDialog(dialog, std::move(chosen));
+    };
+    d.prompt = [](QWidget* parent, const QString& appLabel, const qv::PromptRequest& r, Typed typed) {
+        auto* dialog = new ShellPromptDialog(parent ? parent->window() : nullptr, appLabel, r);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->setWindowModality(Qt::WindowModal);
+        QObject::connect(dialog, &QDialog::finished, dialog, [dialog, typed](int result) {
+            if (result != QDialog::Accepted) return typed(nullptr);
+            qv::SecretValues values = dialog->takeValues();
+            typed(&values);
+            for (auto& v : values) ::logos::sdk::wipe(v);
+        });
+        dialog->open();
     };
     return d;
 }
@@ -328,22 +343,36 @@ void ShellViewHost::commitSave(std::uint64_t id, CommitDone done)
         dropSave(id);
         done(hostError("BAD_FILE", why));
     };
-    // 1. The write id closed, `file_closed` answered: no write lands after it (every close is a barrier).
+    // The order of relay-write-frame draft 3 ("The shell's order at SAVED").
+    // 1. The write id closed, `file_closed` answered within the shell's deadline: no write lands after
+    //    it (every close is a barrier; Fable's W3).
     QString err;
-    if (!m_connection->closeFile(id, &err)) return fail(QStringLiteral("the view instance did not close the new file: ") + err);
-    // 2. The new file is still the one the shell made.
+    logos::qt::uiview::FileEnd end;
+    if (!m_connection->closeFile(id, &err, &end))
+        return fail(QStringLiteral("the view instance did not close the new file: ") + err);
+    // 2. Whole, as the instance wrote it (Fable's W2): not failed, and its length by the shell's own
+    //    descriptor is what the instance says it wrote.
+    if (end.failed) return fail(QStringLiteral("a write into the new file failed"));
+    if (!end.has_written) return fail(QStringLiteral("the view instance did not say how long the new file is"));
+    struct stat st{};
+    if (::fstat(s.fd, &st) != 0) return fail(QStringLiteral("cannot read the new file's length: ") + errnoText());
+    if (static_cast<std::uint64_t>(st.st_size) != end.written)
+        return fail(QStringLiteral("the new file holds %1 bytes, but the view instance wrote %2")
+                        .arg(static_cast<qulonglong>(st.st_size))
+                        .arg(static_cast<qulonglong>(end.written)));
+    // 3. The new file is still the one the shell made (fstat of its descriptor against lstat of the name).
     if (!sameFile(s.fd, s.tempPath)) return fail(QStringLiteral("the new file is no longer the shell's own"));
-    // 3. Its bytes on the disk.
+    // 4. Its bytes on the disk.
 #ifdef F_FULLFSYNC
     if (::fcntl(s.fd, F_FULLFSYNC) != 0 && ::fsync(s.fd) != 0)
 #else
     if (::fsync(s.fd) != 0)
 #endif
         return fail(QStringLiteral("cannot sync the new file: ") + errnoText());
-    // 4. Over the chosen file.
+    // 5. Over the chosen file.
     if (::rename(QFile::encodeName(s.tempPath).constData(), QFile::encodeName(s.chosenPath).constData()) != 0)
         return fail(QStringLiteral("cannot replace the chosen file: ") + errnoText());
-    // 5. The folder's entry on the disk.
+    // 6. The folder's entry on the disk.
     const int dir = ::open(QFile::encodeName(QFileInfo(s.chosenPath).absolutePath()).constData(),
                            O_RDONLY | O_CLOEXEC | O_DIRECTORY);
     if (dir < 0 || ::fsync(dir) != 0)
@@ -381,10 +410,23 @@ void ShellViewHost::closeFile(std::uint64_t id)
 
 void ShellViewHost::prompt(const qv::PromptRequest& request, PromptDone done)
 {
-    (void)request;
+    if (QString why = ShellPromptDialog::checkRequest(request); !why.isEmpty())
+        return done(nullptr, hostError("INVALID_PARAMS", why));
     if (!m_active) return done(nullptr, hostError("NOT_ACTIVE", QStringLiteral("the view is not in front")));
     if (m_prompting) return done(nullptr, hostError("BUSY", QStringLiteral("a prompt of this view is open")));
-    done(nullptr, hostError("UNAVAILABLE", QStringLiteral("the shell's prompt is not built yet")));
+    if (!m_dialogs.prompt) return done(nullptr, hostError("UNAVAILABLE", QStringLiteral("no prompt for this view")));
+    m_prompting = true;
+    std::weak_ptr<bool> alive = m_alive;
+    const int fields = static_cast<int>(request.fields.size());
+    // The values are the dialog's: they are wiped after this returns, whoever got them.
+    m_dialogs.prompt(m_dialogParent, m_appName, request, [this, alive, done, fields](qv::SecretValues* values) {
+        if (auto a = alive.lock(); !a || !*a) return;
+        m_prompting = false;
+        if (!values) return done(nullptr, hostError("CANCELLED"));
+        if (static_cast<int>(values->size()) != fields)
+            return done(nullptr, hostError("UNAVAILABLE", QStringLiteral("the prompt gave the wrong number of values")));
+        done(values, {});
+    });
 }
 
 QString ShellViewHost::imageSource(const QString& dataUrl)

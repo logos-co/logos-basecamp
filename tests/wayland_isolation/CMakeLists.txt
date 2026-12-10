@@ -26,6 +26,15 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/views/WaylandProcessQmlSurface.cpp
     ${BASECAMP_APP}/lcn/ViewConnection.cpp
     ${BASECAMP_APP}/lcn/DaemonCtlClient.cpp
+    ${BASECAMP_APP}/views/ShellViewHost.h
+    ${BASECAMP_APP}/views/ShellViewHost.cpp
+    ${BASECAMP_APP}/views/ShellFileFrames.cpp
+    ${BASECAMP_APP}/views/ShellPromptDialog.h
+    ${BASECAMP_APP}/views/ShellPromptDialog.cpp
+    ${BASECAMP_APP}/views/HostControlFrames.cpp
+    ${BASECAMP_APP}/restricted/SandboxImages.h
+    ${BASECAMP_APP}/restricted/SandboxImages.cpp
+    ${BASECAMP_APP}/restricted/SandboxLogging.cpp
 )
 
 target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1

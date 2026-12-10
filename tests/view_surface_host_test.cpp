@@ -1,12 +1,15 @@
-// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
 
 #include "../app/views/InProcessQmlSurface.h"
+#include "../app/views/ShellPromptDialog.h"
 #include "../app/views/ShellViewHost.h"
 
 #include <LogosQmlBridge.h>
 
+#include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
 #include <QMimeData>
 #include <QQuickItem>
 
@@ -124,6 +127,97 @@ private slots:
         surface.unload();
         QVERIFY(!surface.host());
         QVERIFY(!surface.isLoaded());
+    }
+
+    // §3.9, §7 "secrets": while the shell's prompt is up with a value typed in it, a planted view walks
+    // its window, its overlay and every parent and child, and finds no item that holds the text. The
+    // sheet is the shell's widget, outside the view's scene. Control: a value the view itself holds is
+    // found by the same walk. (The prompt form's path from `Backend` to `HostServices::prompt` is the
+    // SDK's own test, tst_view_backend; here the host is asked directly, as that path asks it.)
+    void thePromptIsNotInTheViewsTree()
+    {
+        // The Controls style the shell sets (MainContainer.cpp, QQuickStyle): only Basic's folders are
+        // on the list. Set as tst_qml_sandbox sets it, before Controls first loads in this process.
+        qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+        QFile f(qmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("import QtQuick\nimport QtQuick.Controls\nimport Logos.View 1.0\n"
+                "Item { id: root; width: 200; height: 200\n"
+                "  TextInput { id: own; objectName: 'own' }\n"
+                "  function holds(item, s, seen) {\n"
+                "    if (!item || seen.indexOf(item) >= 0) return 0; seen.push(item);\n"
+                "    let n = ['text', 'displayText', 'preeditText', 'title', 'placeholderText'].some(p =>\n"
+                "      item[p] !== undefined && item[p] !== null && String(item[p]).indexOf(s) >= 0) ? 1 : 0;\n"
+                "    for (const c of (item.children || [])) n += holds(c, s, seen);\n"
+                "    for (const c of (item.data || [])) n += holds(c, s, seen);\n"
+                "    return n; }\n"
+                "  function walk(s) {\n"
+                "    const seen = []; let n = 0;\n"
+                "    for (let p = root; p; p = p.parent) n += holds(p, s, seen);\n"
+                "    const w = root.Window.window;\n"
+                "    if (w) { n += holds(w.contentItem, s, seen); n += holds(w.activeFocusItem, s, seen); }\n"
+                "    n += holds(Overlay.overlay, s, seen);\n"
+                "    return n; }\n"
+                "  function plant(s) { own.text = s } }\n");
+        f.close();
+
+        InProcessQmlSurface surface;
+        QSignalSpy failedSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("demo");
+        spec.backendModule = QStringLiteral("demo_backend");
+        spec.installDir = tmp.path();
+        spec.qmlViewPath = qmlPath;
+        spec.routeSession = std::make_shared<SilentSession>();
+        spec.contractDesc = std::make_shared<logos::qt::ContractDescription>();
+        surface.load(spec);
+        QTRY_VERIFY(surface.isLoaded() || failedSpy.count() > 0);
+        QVERIFY2(failedSpy.isEmpty(), failedSpy.isEmpty() ? "" : qPrintable(failedSpy.first().at(1).toString()));
+        QQuickWidget* widget = surface.quickWidget();
+        QVERIFY(widget && widget->rootObject());
+        widget->show();
+        QVERIFY(QTest::qWaitForWindowExposed(widget));
+        widget->setProperty(InProcessQmlSurface::kActiveProperty, true);
+        QObject* root = widget->rootObject();
+        const auto walk = [root](const QString& s) {
+            QVariant n;
+            QMetaObject::invokeMethod(root, "walk", Q_RETURN_ARG(QVariant, n), Q_ARG(QVariant, s));
+            return n.toInt();
+        };
+        const QString secret = QStringLiteral("hunter2-correct-horse");
+
+        logos::qt::view::PromptRequest req;
+        req.title = QStringLiteral("Unlock");
+        req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), false, 0}};
+        QByteArray got;
+        bool answered = false;
+        surface.host()->prompt(req, [&](logos::qt::view::SecretValues* v, logos::qt::view::HostError e) {
+            answered = true;
+            QVERIFY2(v, qPrintable(e.code));
+            got = QByteArray(reinterpret_cast<const char*>(v->at(0).data()), qsizetype(v->at(0).size()));
+        });
+        ShellPromptDialog* sheet = nullptr;
+        QTRY_VERIFY((sheet = [] {
+            for (QWidget* w : QApplication::topLevelWidgets())
+                if (auto* d = qobject_cast<ShellPromptDialog*>(w); d && d->isVisible()) return d;
+            return static_cast<ShellPromptDialog*>(nullptr);
+        }()));
+        sheet->findChild<QLineEdit*>(QStringLiteral("value.0"))->setText(secret);
+        QCOMPARE(walk(secret), 0);
+        // Control: the same walk finds the text when the view holds it, in exactly one item.
+        QMetaObject::invokeMethod(root, "plant", Q_ARG(QVariant, secret));
+        QCOMPARE(walk(secret), 1);
+        QMetaObject::invokeMethod(root, "plant", Q_ARG(QVariant, QString()));
+        QCOMPARE(walk(secret), 0);
+
+        sheet->accept();
+        QTRY_VERIFY(answered);
+        QCOMPARE(got, secret.toUtf8());
+        QCOMPARE(walk(secret), 0);
+        surface.unload();
     }
 
     void loadsReloadsAndUnloadsPureQmlAssetPackWithZeroRoutes()

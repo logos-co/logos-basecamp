@@ -30,6 +30,9 @@ class QWaylandXdgToplevel;
 
 namespace logos::views {
 
+class ShellFileFrames;
+class ShellViewHost;
+
 // Linux Out-of-Process UI View Surface (`Mode V1`, §1B.2):
 //
 // Embeds an in-process `QWaylandQuickCompositor` + `QWaylandXdgShell`
@@ -95,6 +98,9 @@ public:
     bool reload() override;
     void unload() override;
 
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
 signals:
     void heartbeatPongReceived(quint64 seq);
     void waylandSurfaceMapped(const QString& appName);
@@ -104,12 +110,19 @@ private:
     void buildContainerWidget();
     bool spawnHostProcess();
     void sendControlLine(const QString& line);
+    // Writes `bytes` as they are (the `HOST_SECRET` frame): no Qt string, no copy.
+    void sendControlBytes(const std::uint8_t* bytes, std::size_t size);
     void onControlReadable();
     void handleControlMessage(const QString& line);
     void onWatchdogTick();
     void onChildFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void stopChildProcess(bool forceKill);
     void handlePickRequest(const QString& rest);
+    // The view's Host for one view host process (QML surface design §3.1, §3.8): made at each spawn,
+    // gone with the process, so a dialog or save of an old one answers nobody and its saves end.
+    void startHost();
+    void stopHost();
+    void sendActive();
     void onChildOutput();
     // Where core's sandbox library confines the child (no-op until it is wired in).
     void confineChild(QProcess& child, const QString& runtimeDir);
@@ -154,6 +167,8 @@ private:
     qint64 m_childOutputLogged = 0;
     bool m_waylandSurfaceMapped = false;
     bool m_stoppingIntentionally = false;
+    std::unique_ptr<ShellViewHost> m_host;
+    std::unique_ptr<ShellFileFrames> m_frames;
 };
 
 }  // namespace logos::views

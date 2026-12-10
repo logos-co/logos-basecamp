@@ -178,7 +178,7 @@ uv::FileOpened ViewConnection::sendWriteFile(int fileFd, int timeoutMs) {
     return shell->sendWriteFile(fileFd, std::nullopt, timeoutMs);
 }
 
-bool ViewConnection::closeFile(std::uint64_t fileId, QString* errorOut) {
+bool ViewConnection::closeFile(std::uint64_t fileId, QString* errorOut, uv::FileEnd* end) {
     std::shared_ptr<uv::Connection> shell;
     {
         std::lock_guard<std::mutex> lock(m_mu);
@@ -189,7 +189,7 @@ bool ViewConnection::closeFile(std::uint64_t fileId, QString* errorOut) {
         return false;
     }
     std::string err;
-    const bool ok = shell->closeFile(fileId, 5000, &err);
+    const bool ok = shell->closeFile(fileId, 5000, &err, end);
     if (!ok && errorOut) *errorOut = QString::fromStdString(err);
     return ok;
 }

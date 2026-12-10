@@ -22,6 +22,10 @@ set(BASECAMP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
 add_executable(basecamp-qml-host
     main.cpp
+    ControlHostServices.h
+    ControlHostServices.cpp
+    ${BASECAMP_APP_ROOT}/views/HostControlFrames.h
+    ${BASECAMP_APP_ROOT}/views/HostControlFrames.cpp
     ${BASECAMP_APP_ROOT}/restricted/DenyAllReply.cpp
     ${BASECAMP_APP_ROOT}/restricted/DenyAllNetworkAccessManager.cpp
     ${BASECAMP_APP_ROOT}/restricted/DenyAllNAMFactory.cpp

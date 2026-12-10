@@ -117,6 +117,12 @@ set(VIEW_SURFACE_SOURCES
     views/InProcessQmlSurface.cpp
     views/ShellViewHost.h
     views/ShellViewHost.cpp
+    views/ShellFileFrames.h
+    views/ShellFileFrames.cpp
+    views/ShellPromptDialog.h
+    views/ShellPromptDialog.cpp
+    views/HostControlFrames.h
+    views/HostControlFrames.cpp
 )
 if(UNIX AND NOT APPLE)
     list(APPEND VIEW_SURFACE_SOURCES

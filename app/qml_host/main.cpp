@@ -13,6 +13,9 @@
 //   - Asks the shell for a file pick over the control channel (`PICK`); the shell passes the
 //     picked file to the view instance and answers with its `file_id` (`PICKED`), which the view
 //     reads through its own connection. It never sees a path or a descriptor of the file.
+//   - Gives the view `Logos.View` beside the old bridge (QML surface design, step 1). Its `Host`
+//     goes to the shell over the same channel (views/HostControlFrames.h); the shell decides whether
+//     the view is in front (`ACTIVE`, shown as Host.active) and answers each request.
 //   - Applies optional Linux Landlock + `PR_SET_NO_NEW_PRIVS` confinement when
 //     `BASECAMP_QML_HOST_SANDBOX=1` (gracefully handling outer container/Nix
 //     sandboxes where nested Landlock may return ENOSYS/EOPNOTSUPP/EPERM).
@@ -24,10 +27,14 @@
 #include "LogosIntent.h"
 #include "LogosIntentRouter.h"
 #include "LogosQmlBridge.h"
+#include "qml_host/ControlHostServices.h"
 #include "restricted/QmlSandbox.h"
+#include "restricted/SandboxImages.h"
 
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
+#include <logos/qt/view/context.hpp>
+#include <logos/qt/view/surface.hpp>
 
 #include <QByteArray>
 #include <QCommandLineOption>
@@ -39,6 +46,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHash>
+#include <QPointer>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlContext>
@@ -393,6 +401,10 @@ int main(int argc, char* argv[]) {
     auto* bridge = new LogosQmlBridge(&app);
     ControlIntentRouter intentRouter(controlFd);
     bridge->setIntentRouter(&intentRouter);
+    logos::views::ControlHostServices hostServices(
+        [controlFd](const QString& line) { sendControlLine(controlFd, line); });
+    std::shared_ptr<const logos::qt::view::Surface> viewSurface;
+    QPointer<logos::qt::view::ViewContext> viewContext;
     std::shared_ptr<logos::qt::uiview::RouteSession> routeSession;
     std::shared_ptr<logos::qt::ContractDescription> contractDesc;
 
@@ -430,6 +442,14 @@ int main(int argc, char* argv[]) {
             if (appName != backendModule) {
                 bridge->registerViewModuleAlias(appName, backendModule);
             }
+            auto built = logos::qt::view::Surface::build(contractDesc);
+            if (built) {
+                viewSurface = *built;
+            } else {
+                qWarning().noquote() << "basecamp-qml-host:" << appName
+                                     << "has no Logos.View: its contract has no surface:"
+                                     << QString::fromStdString(built.error());
+            }
         }
     }
 
@@ -450,34 +470,21 @@ int main(int argc, char* argv[]) {
     // Control socket reader on the Qt GUI thread: handles PING -> PONG, RESIZE, QUIT.
     // Because this runs strictly on the main GUI thread, a hostile QML `while(true){}`
     // wedges this notifier immediately and triggers parent Basecamp's 2-second watchdog.
-    QByteArray ctrlBuf;
+    // Read into a buffer the reader owns, so a `HOST_SECRET` frame is never copied into a Qt string
+    // and is wiped where it lies (views/HostControlFrames.h; §3.9 point 4).
+    logos::views::ControlReader ctrlReader;
     std::unique_ptr<QSocketNotifier> ctrlNotifier;
     if (controlFd >= 0) {
         ctrlNotifier = std::make_unique<QSocketNotifier>(controlFd, QSocketNotifier::Read);
         QObject::connect(ctrlNotifier.get(), &QSocketNotifier::activated, &app, [&]() {
-            char tmp[512];
-            while (true) {
-                const ssize_t n = ::read(controlFd, tmp, sizeof(tmp));
-                if (n > 0) {
-                    ctrlBuf.append(tmp, static_cast<qsizetype>(n));
-                    continue;
-                }
-                if (n == 0) {
-                    // Parent closed control pipe -> exit cleanly with zero orphans.
-                    ctrlNotifier->setEnabled(false);
-                    app.quit();
+            bool quit = false;
+            const auto onLine = [&](const QString& line) {
+                if (quit) return;
+                if (intentRouter.handleControlLine(line) || hostServices.handleLine(line)) {
                     return;
-                }
-                if (errno == EINTR) continue;
-                break;
-            }
-            while (true) {
-                const qsizetype nl = ctrlBuf.indexOf('\n');
-                if (nl < 0) break;
-                const QString line = QString::fromUtf8(ctrlBuf.left(nl)).trimmed();
-                ctrlBuf.remove(0, nl + 1);
-                if (intentRouter.handleControlLine(line)) {
-                    continue;
+                } else if (line.startsWith(QLatin1String("ACTIVE:"))) {
+                    // Shown as Host.active only: the shell answers each request itself.
+                    if (viewContext) viewContext->setActive(line.mid(7) == QLatin1String("1"));
                 } else if (line.startsWith(QLatin1String("PING:"))) {
                     const QString seq = line.mid(5);
                     sendControlLine(controlFd, QStringLiteral("PONG:") + seq);
@@ -489,10 +496,37 @@ int main(int argc, char* argv[]) {
                         if (w >= 16 && h >= 16) view.resize(w, h);
                     }
                 } else if (line == QLatin1String("QUIT")) {
+                    quit = true;
+                }
+            };
+            const auto onSecret = [&](quint64 seq, const std::uint8_t* data, std::size_t size) {
+                hostServices.takeSecret(seq, data, size);
+            };
+            const auto broken = [&](const QString& why) {
+                ctrlNotifier->setEnabled(false);
+                hostServices.failPending(why);
+                qCritical().noquote() << "basecamp-qml-host:" << why;
+                app.exit(4);
+            };
+            while (!quit) {
+                const auto got = ctrlReader.readFrom(controlFd);
+                if (got == logos::views::ControlReader::Read::Some) {
+                    if (!ctrlReader.drain(onLine, onSecret))
+                        return broken(QStringLiteral("the shell sent a secret frame that cannot be taken"));
+                    continue;
+                }
+                if (got == logos::views::ControlReader::Read::End) {
+                    // Parent closed control pipe -> exit cleanly with zero orphans.
+                    ctrlNotifier->setEnabled(false);
+                    hostServices.failPending(QStringLiteral("the shell closed the control channel"));
                     app.quit();
                     return;
                 }
+                if (got == logos::views::ControlReader::Read::Overflow)
+                    return broken(QStringLiteral("the shell sent more than a control frame holds"));
+                break;  // nothing more to read now
             }
+            if (quit) app.quit();
         });
     }
 
@@ -513,6 +547,16 @@ int main(int argc, char* argv[]) {
         QQmlEngine::setObjectOwnership(bridge, QQmlEngine::CppOwnership);
         view.rootContext()->setContextProperty(QStringLiteral("logos"), bridge);
         view.rootContext()->setContextProperty(QStringLiteral("isActiveTab"), true);
+        if (viewSurface && routeSession) {
+            QQmlEngine* engine = view.engine();
+            hostServices.setImages(qobject_cast<SandboxImages*>(
+                engine->rootContext()->contextProperty(QStringLiteral("SandboxImages")).value<QObject*>()));
+            logos::qt::view::registerLogosView();
+            viewContext = new logos::qt::view::ViewContext(engine, viewSurface, routeSession, &hostServices, &view);
+            // Not in front until the shell says so.
+            viewContext->setActive(false);
+            viewContext->start();
+        }
 
         view.setSource(QUrl::fromLocalFile(qmlPath));
         if (view.status() == QQuickView::Error) {
@@ -543,6 +587,8 @@ int main(int argc, char* argv[]) {
     }
 
     const int rc = app.exec();
+    // The view's files and saves go back through the host before the channel closes.
+    delete viewContext.data();
     bridge->setIntentRouter(nullptr);
     if (routeSession) routeSession->close();
     if (controlFd >= 0) ::close(controlFd);

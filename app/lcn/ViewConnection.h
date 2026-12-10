@@ -59,9 +59,12 @@ public:
     logos::qt::uiview::FileOpened sendFile(int fileFd, int timeoutMs = 10000);
     // Passes `fileFd` as a write file (`file` with `write`, relay-write-frame draft 2, G1051): a new
     // regular file of size 0 the shell made owner-only, one link, open O_WRONLY. The relay checks all
-    // of it; the caller keeps its copy and renames the file only after `closeFile` answered.
+    // but the mode (draft 3, Fable's W1); the caller keeps its copy and renames the file only after
+    // `closeFile` answered, and only as its `end` allows.
     logos::qt::uiview::FileOpened sendWriteFile(int fileFd, int timeoutMs = 10000);
-    bool closeFile(std::uint64_t fileId, QString* errorOut = nullptr);
+    // Waits for `file_closed` at most 5 s, the shell's own deadline (draft 3, Fable's W3). `end`, when
+    // given, gets what it says of a file to write: its length and whether a write on it failed.
+    bool closeFile(std::uint64_t fileId, QString* errorOut = nullptr, logos::qt::uiview::FileEnd* end = nullptr);
     // Opens `path` read-only (a regular file only: a FIFO, device or directory is refused without
     // blocking on it), passes it, and answers what a view's pick returns: `fileId` (decimal
     // text, exact past 2^53), `filename` (the last path element only) and `totalBytes`.

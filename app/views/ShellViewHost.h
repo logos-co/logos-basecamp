@@ -35,10 +35,14 @@ class ViewConnection;
 namespace logos::views {
 
 // The dialogs, which tests replace. `chosen` gets the path, or an empty one when the person cancelled.
+// `typed` gets the values (the caller of `typed` wipes them after it returns), or null on a cancel.
 struct ShellFileDialogs {
     using Chosen = std::function<void(const QString& path)>;
+    using Typed = std::function<void(logos::qt::view::SecretValues* values)>;
     std::function<void(QWidget* parent, const logos::qt::view::PickRequest&, Chosen)> pick;
     std::function<void(QWidget* parent, const logos::qt::view::SaveRequest&, Chosen)> save;
+    // The shell-drawn sheet (ShellPromptDialog); `appLabel` is the shell's own name for the app.
+    std::function<void(QWidget* parent, const QString& appLabel, const logos::qt::view::PromptRequest&, Typed)> prompt;
 
     // QFileDialog, window-modal over `parent`'s window, opened with open() (no nested event loop).
     static ShellFileDialogs platform();
