@@ -104,6 +104,18 @@ QString recordOf(const QString& sessionDir, const QString& instance) {
     return QStringLiteral("(no record)");
 }
 
+// The shell's own invoke_intent through basecamp_shell's intents target.
+QVariantMap invokeAsShell(LcnCoreRuntime& rt, const QString& intent, QString* err) {
+    err->clear();
+    return rt.callShellTarget(QLatin1String(logos::lcn::kShellTargetIntents), QStringLiteral("invoke_intent"),
+                              {{QStringLiteral("intent"), intent}}, err);
+}
+
+// The module's own refusal code in an answer ({failure: {code, detail}}), empty when none.
+QString failureCode(const QVariantMap& answer) {
+    return answer.value(QStringLiteral("failure")).toMap().value(QStringLiteral("code")).toString();
+}
+
 bool reaches(const QString& sessionDir, const QString& instance, const QString& state, int timeoutMs = 60000) {
     for (int waited = 0; waited < timeoutMs; waited += 200) {
         if (stateOf(sessionDir, instance) == state) return true;
@@ -546,10 +558,15 @@ private slots:
             QStringList errors;
             do {
                 callErr.clear();
+                // The shell provides basecamp.apps.open and uses it and a confirmation, for
+                // Fable's condition 4 below.
                 claimed = managed.callShellTarget(
                     QLatin1String(kShellTargetIntents), QStringLiteral("register_presenter"),
                     {{QStringLiteral("display_name"), QStringLiteral("Logos Basecamp")},
-                     {QStringLiteral("reserved_prefix"), QStringLiteral("basecamp.")}},
+                     {QStringLiteral("reserved_prefix"), QStringLiteral("basecamp.")},
+                     {QStringLiteral("provides"), QVariantList{QStringLiteral("basecamp.apps.open")}},
+                     {QStringLiteral("uses"), QVariantList{QStringLiteral("basecamp.apps.open"),
+                                                          QStringLiteral("basecamp.confirm_install")}}},
                     &callErr);
                 if (callErr.isEmpty()) break;
                 if (errors.isEmpty() || errors.last() != callErr) errors << callErr;
@@ -577,13 +594,37 @@ private slots:
                      qUtf8Printable(callErr + QLatin1Char(' ') +
                                     QString::fromUtf8(QJsonDocument::fromVariant(notThePresenters).toJson())));
             qInfo() << "confirm_install from basecamp_shell:" << callErr;
-            // invoke_intent is a requester method, held out of the presenter's scope (G985).
-            callErr.clear();
-            const QVariantMap invoked = managed.callShellTarget(
-                QLatin1String(kShellTargetIntents), QStringLiteral("invoke_intent"),
-                {{QStringLiteral("intent"), QStringLiteral("basecamp.apps.open")}}, &callErr);
-            QVERIFY2(invoked.isEmpty() && !callErr.isEmpty() && !callErr.contains(QStringLiteral("timed out")),
-                     qUtf8Printable(callErr));
+            // Fable's condition 4, with requester_methods (G1032): the shell's own invoke_intent of
+            // a declared intent is accepted, an undeclared one is not-declared, and a confirmation
+            // is unauthorised (the presenter never asks one). Its outcome and its cancel go by
+            // handle and receipt. The control, without the list, is the third run below.
+            const QVariantMap accepted = invokeAsShell(managed, QStringLiteral("basecamp.apps.open"), &callErr);
+            QVERIFY2(callErr.isEmpty() && !accepted.contains(QStringLiteral("failure"))
+                         && !accepted.value(QStringLiteral("handle")).toString().isEmpty()
+                         && !accepted.value(QStringLiteral("receipt")).toString().isEmpty(),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(accepted).toJson())));
+            const QVariantMap byReceipt{{QStringLiteral("handle"), accepted.value(QStringLiteral("handle"))},
+                                        {QStringLiteral("receipt"), accepted.value(QStringLiteral("receipt"))}};
+            const QVariantMap waiting = managed.callShellTarget(QLatin1String(kShellTargetIntents),
+                                                                QStringLiteral("get_intent_result"), byReceipt, &callErr);
+            QVERIFY2(callErr.isEmpty() && waiting.value(QStringLiteral("state")).toString() == QLatin1String("pending"),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(waiting).toJson())));
+            const QVariantMap cancelled = managed.callShellTarget(QLatin1String(kShellTargetIntents),
+                                                                  QStringLiteral("cancel_intent"), byReceipt, &callErr);
+            QVERIFY2(callErr.isEmpty() && cancelled.value(QStringLiteral("cancelled")).toBool(),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(cancelled).toJson())));
+            const QVariantMap ended = managed.callShellTarget(QLatin1String(kShellTargetIntents),
+                                                              QStringLiteral("get_intent_result"), byReceipt, &callErr);
+            QVERIFY2(callErr.isEmpty() && ended.value(QStringLiteral("state")).toString() == QLatin1String("resolved")
+                         && ended.value(QStringLiteral("outcome")).toMap().value(QStringLiteral("resolution")).toString()
+                                == QLatin1String("cancelled"),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(ended).toJson())));
+            const QVariantMap undeclared = invokeAsShell(managed, QStringLiteral("basecamp.apps.search"), &callErr);
+            QVERIFY2(callErr.isEmpty() && failureCode(undeclared) == QLatin1String("not-declared"),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(undeclared).toJson())));
+            const QVariantMap confirmation = invokeAsShell(managed, QStringLiteral("basecamp.confirm_install"), &callErr);
+            QVERIFY2(callErr.isEmpty() && failureCode(confirmation) == QLatin1String("unauthorised"),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(confirmation).toJson())));
 
             // Basecamp does not uninstall a built-in app; it changes with the bundle.
             QString err;
@@ -611,6 +652,42 @@ private slots:
         QVERIFY2(again.isConnected(), qUtf8Printable(again.lastError()));
         opensAndReachesOnlyItsBackend(again);
         again.stop();
+
+        // The control for condition 4: a node whose settings give the shell no requester_methods.
+        // The presenter still claims; the shell's own invoke_intent is refused by the Capability
+        // Authority as a call (no answer of the module's), whatever the intent.
+        QTemporaryDir controlTmp(QStringLiteral("/tmp/bct-XXXXXX"));
+        QVERIFY(controlTmp.isValid());
+        const QString controlDir = QDir(controlTmp.path()).canonicalPath();
+        NodeConnectionConfig withoutRequests = cfg;
+        withoutRequests.sessionDir = controlDir;
+        withoutRequests.shellIntentRequests = false;
+        LcnCoreRuntime control(withoutRequests);
+        control.start();
+        QVERIFY2(control.isConnected(), qUtf8Printable(control.lastError()));
+        const QString controlNode = controlDir + QStringLiteral("/node");
+        QVERIFY2(control.loadModule(QStringLiteral("intents")), qUtf8Printable(stateOf(controlNode, QStringLiteral("intents"))));
+        QVERIFY(reaches(controlNode, QStringLiteral("intents"), QStringLiteral("ready")));
+        QString controlErr;
+        QVariantMap controlClaim;
+        for (int i = 0; i < 40; ++i) {
+            controlClaim = control.callShellTarget(
+                QLatin1String(kShellTargetIntents), QStringLiteral("register_presenter"),
+                {{QStringLiteral("display_name"), QStringLiteral("Logos Basecamp")},
+                 {QStringLiteral("reserved_prefix"), QStringLiteral("basecamp.")},
+                 {QStringLiteral("provides"), QVariantList{QStringLiteral("basecamp.apps.open")}},
+                 {QStringLiteral("uses"), QVariantList{QStringLiteral("basecamp.apps.open")}}},
+                &controlErr);
+            if (controlErr.isEmpty()) break;
+            QThread::msleep(250);
+        }
+        QVERIFY2(controlErr.isEmpty() && !controlClaim.value(QStringLiteral("secret")).toString().isEmpty(),
+                 qUtf8Printable(controlErr));
+        const QVariantMap refused = invokeAsShell(control, QStringLiteral("basecamp.apps.open"), &controlErr);
+        QVERIFY2(refused.isEmpty() && !controlErr.isEmpty() && !controlErr.contains(QStringLiteral("timed out")),
+                 qUtf8Printable(controlErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(refused).toJson())));
+        qInfo() << "invoke_intent from basecamp_shell without requester_methods:" << controlErr;
+        control.stop();
     }
 
     void twoAppsStaySeparate()

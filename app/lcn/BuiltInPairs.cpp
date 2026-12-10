@@ -216,17 +216,24 @@ std::optional<IntentsDescription> readIntentsDescription(std::span<const std::ui
     return out;
 }
 
-std::optional<Value> uiViewsIntents(const IntentsDescription& d, const QString& instance, QString* errorOut) {
+std::optional<Value> uiViewsIntents(const IntentsDescription& d, const QString& instance, bool shellRequests,
+                                    QString* errorOut) {
     auto methods = rootsOf(d.methods, kPresenterMethods, "method", errorOut);
     auto events = rootsOf(d.events, kPresenterEvents, "event", errorOut);
     if (!methods || !events) return std::nullopt;
-    return Value::map({
+    std::vector<Entry> out{
         Entry{Value::text("contract_root"),
               Value::bytes(std::vector<std::uint8_t>(d.contractRoot.begin(), d.contractRoot.end()))},
         Entry{Value::text("instance"), Value::text(instance.toStdString())},
         Entry{Value::text("presenter_events"), Value::array(std::move(*events))},
         Entry{Value::text("presenter_methods"), Value::array(std::move(*methods))},
-    });
+    };
+    if (shellRequests) {
+        auto requester = rootsOf(d.methods, kShellRequesterMethods, "method", errorOut);
+        if (!requester) return std::nullopt;
+        out.push_back(Entry{Value::text("requester_methods"), Value::array(std::move(*requester))});
+    }
+    return Value::map(std::move(out));
 }
 
 std::optional<std::vector<Value>> builtInIntentsRules(const IntentsDescription& d, const QString& intentsInstance,

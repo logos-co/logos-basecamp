@@ -80,11 +80,15 @@ std::optional<IntentsDescription> readIntentsDescription(std::span<const std::ui
                                                          const QString& rootHex, QString* errorOut = nullptr);
 
 // basecamp_shell's side (logosd's S17 at the `ui_views.intents` instance): the presenter's methods
-// and events (basecamp-fixes' wire, from Fable's table). invoke_intent is a requester method, held
-// out until planning and Fable rule on the shell's own requests (main.cpp's shell_request).
+// and events (basecamp-fixes' wire, from Fable's table).
 inline constexpr std::array<const char*, 3> kPresenterMethods{"register_presenter", "list_pending_intents",
                                                               "respond_intent"};
 inline constexpr std::array<const char*, 2> kPresenterEvents{"intent_requested_event", "intent_resolved_event"};
+// The shell's own requests (Fable's ruling (D), G1032's `requester_methods`): what the person did in
+// the shell's own surface, never a view's request. Never a confirmation method: the presenter does
+// not ask confirmations, and intents_module refuses its invoke_intent of one (`unauthorised`).
+inline constexpr std::array<const char*, 3> kShellRequesterMethods{"invoke_intent", "get_intent_result",
+                                                                   "cancel_intent"};
 
 // A built-in backend's side (Fable's table): every built-in backend asks the three confirmations and
 // follows or cancels its own requests; App Manager's also invokes intents (basecamp.apps.launch,
@@ -95,10 +99,12 @@ inline constexpr std::array<const char*, 5> kRequesterMethods{"confirm_install",
 inline constexpr const char* kLauncherApp = "app_manager_ui";
 inline constexpr const char* kLauncherMethod = "invoke_intent";
 
-// `ui_views.intents`: `{instance, contract_root, presenter_methods, presenter_events}`, the roots
-// sorted. Nullopt when the description lacks one of them.
+// `ui_views.intents`: `{instance, contract_root, presenter_methods, presenter_events, ?
+// requester_methods}`, the roots sorted. `requester_methods` (the shell's own requests) only with
+// `shellRequests`; without it the Capability Authority refuses the shell's invoke_intent. Nullopt
+// when the description lacks one of them.
 std::optional<logos::sdk::cbor::Value> uiViewsIntents(const IntentsDescription& d, const QString& instance,
-                                                      QString* errorOut = nullptr);
+                                                      bool shellRequests, QString* errorOut = nullptr);
 
 // The operator rules managed mode writes for the built-in backends at the intents instance, one
 // `allow` per backend: `discover` on the module's contract (no provider), and `call`,

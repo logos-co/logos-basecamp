@@ -68,6 +68,11 @@ struct NodeConnectionConfig {
     // Its package's `intents_module.root` (the contract root, hex), which the description's must
     // equal; resolved beside the library as `logos_intents_module.root`.
     QString intentsRootPath;
+    // Whether basecamp_shell may ask intents of its own (`ui_views.intents.requester_methods`,
+    // G1032): the search box, launcher and install offers the person used in the shell. Off, the
+    // Capability Authority refuses the shell's invoke_intent and those asks open the app's section
+    // instead; the live test's control turns it off.
+    bool shellIntentRequests = true;
     QString remoteEndpoint;   // Mode T2-Remote: host:port
     QString remoteNodeName;   // Mode T2-Remote: friendly name
     QString remoteRuntimeId;  // Mode T2-Remote: remote runtime UUID v4

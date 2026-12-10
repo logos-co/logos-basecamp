@@ -603,10 +603,11 @@ private slots:
         QVERIFY2(d.has_value(), qUtf8Printable(why));
         QCOMPARE(d->contractRoot[0], std::uint8_t{0xc0});
 
-        // The shell: three presenter methods and two events, sorted; invoke_intent held out.
-        const auto uv = uiViewsIntents(*d, QStringLiteral("intents"), &why);
+        // The shell: three presenter methods and two events, sorted, and its own requests'
+        // (invoke_intent, get_intent_result, cancel_intent: G1032), never a confirmation method.
+        const auto uv = uiViewsIntents(*d, QStringLiteral("intents"), true, &why);
         QVERIFY2(uv.has_value(), qUtf8Printable(why));
-        QCOMPARE(uv->entries().size(), std::size_t(4));
+        QCOMPARE(uv->entries().size(), std::size_t(5));
         QCOMPARE(textAt(*uv, "instance"), QStringLiteral("intents"));
         const Value* cr = uv->find("contract_root");
         QVERIFY(cr && cr->is(Kind::Bytes) && cr->data().size() == 32 && cr->data()[0] == 0xc0);
@@ -618,6 +619,12 @@ private slots:
         };
         QCOMPARE(firstBytes(uv->find("presenter_methods")), (std::vector<int>{0x01, 0x02, 0x03}));
         QCOMPARE(firstBytes(uv->find("presenter_events")), (std::vector<int>{0x11, 0x12}));
+        QCOMPARE(firstBytes(uv->find("requester_methods")), (std::vector<int>{0x24, 0x25, 0x26}));
+        // Off: the same target with no requester methods at all (the field absent, not empty).
+        const auto presenterOnly = uiViewsIntents(*d, QStringLiteral("intents"), false, &why);
+        QVERIFY2(presenterOnly.has_value(), qUtf8Printable(why));
+        QCOMPARE(presenterOnly->entries().size(), std::size_t(4));
+        QVERIFY(!presenterOnly->find("requester_methods"));
 
         // The backends: one allow each at the intents instance; App Manager's alone also invokes.
         BuiltInAppSpec pm, am;
@@ -675,9 +682,11 @@ private slots:
             if (asKind) v.push_back(decl(asKind, name, 0x77));
             return *readIntentsDescription(describe(std::move(v)), rootHex, &why);
         };
-        QVERIFY(!uiViewsIntents(without("intents.list_pending_intents", "event"), QStringLiteral("intents"), &why));
+        QVERIFY(!uiViewsIntents(without("intents.list_pending_intents", "event"), QStringLiteral("intents"), true, &why));
         QVERIFY2(why.contains(QStringLiteral("list_pending_intents")), qUtf8Printable(why));
-        QVERIFY(!uiViewsIntents(without("intents.intent_resolved_event"), QStringLiteral("intents"), &why));
+        QVERIFY(!uiViewsIntents(without("intents.intent_resolved_event"), QStringLiteral("intents"), true, &why));
+        QVERIFY(!uiViewsIntents(without("intents.invoke_intent"), QStringLiteral("intents"), true, &why));
+        QVERIFY(uiViewsIntents(without("intents.invoke_intent"), QStringLiteral("intents"), false, &why));
         QVERIFY(!builtInIntentsRules(without("intents.cancel_intent"), QStringLiteral("intents"), {pm}, &why));
         QVERIFY(builtInIntentsRules(without("intents.invoke_intent"), QStringLiteral("intents"), {pm}, &why));
         QVERIFY(!builtInIntentsRules(without("intents.invoke_intent"), QStringLiteral("intents"), {am}, &why));

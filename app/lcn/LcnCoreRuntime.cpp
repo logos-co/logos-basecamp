@@ -433,7 +433,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                         Entry{Value::text("primary_contract"), makeSchemaCommitment(described->contractRoot)});
                 std::optional<Value> target;
                 std::optional<std::vector<Value>> backendRules;
-                if (described) target = uiViewsIntents(*described, QStringLiteral("intents"), &why);
+                if (described) target = uiViewsIntents(*described, QStringLiteral("intents"), cfg.shellIntentRequests, &why);
                 if (target) backendRules = builtInIntentsRules(*described, QStringLiteral("intents"), cfg.builtInApps, &why);
                 if (target && backendRules) {
                     uvEntries.push_back(Entry{Value::text("intents"), std::move(*target)});
