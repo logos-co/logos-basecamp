@@ -201,7 +201,12 @@ bool WaylandProcessQmlSurface::confinementAvailable() {
     // wayland_isolation_test, with the same host unconfined as the control. A skip of that probe is a
     // failure. True here makes PluginLoader open any app's view in a view host, unmarked, so the
     // probe is what stands behind it.
-    return false;
+    //
+    // Passed: subtests D (the writes refused in the confined host, Landlock ABI 8) and E (the same
+    // host unconfined writes them all), Linux (Linux 7.0, Qt 6.10.2), 2026-12-10, on the
+    // tree just below this line's commit, over core's view-host-confine 90e15715. Where core's probe
+    // is below the floor there is still no host (ViewHostFacts::canRun).
+    return true;
 }
 
 #ifdef BASECAMP_VIEW_HOST_TESTING
