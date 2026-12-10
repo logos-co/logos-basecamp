@@ -1029,12 +1029,6 @@ private slots:
                  qUtf8Printable(QStringLiteral("the view loaded, or failed for another reason: ") + viewRun.failed));
     }
 
-    // The host's resources hold the design system and nothing else (Fable's addendum, 2): the
-    // interceptor passes every qrc: address, so a view can load any file the host carries. The control
-    // host (the same build but for the confinement call, and never shipped) lists the program's
-    // resources once a view is up, for this app name only; the list is pinned exactly. It holds Qt's
-    // own (its libraries and the plugins the host loaded) beside the design system's: re-record it at
-    // a Qt or design-system pin change, from host_resources.found.txt in the run's directory.
     // S1 (Fable's QML step-1 addendum, l.262): the view host's half of Q1, in the confined host. The
     // host is given a view connection to a fake instance (tests/fake_view_instance.h), greeted by the
     // shell as for a pair's backend; when the instance ends it, as the relay does when the backend
@@ -1155,6 +1149,12 @@ private slots:
         surface.unload();
     }
 
+    // The host's resources hold the design system and nothing else (Fable's addendum, 2): the
+    // interceptor passes every qrc: address, so a view can load any file the host carries. The control
+    // host (the same build but for the confinement call, and never shipped) lists the program's
+    // resources once a view is up, for this app name only; the list is pinned exactly. It holds Qt's
+    // own (its libraries and the plugins the host loaded) beside the design system's: re-record it at
+    // a Qt or design-system pin change, from host_resources.found.txt in the run's directory.
     void subtestK_theHostsResourcesAreAnExactList()
     {
         QTemporaryDir root;
