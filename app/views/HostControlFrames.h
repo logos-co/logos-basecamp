@@ -69,6 +69,19 @@ std::optional<logos::qt::view::HostError> decodeFailed(const QString& rest, quin
 // `<seq>:<arg>` -> seq and arg; false when seq is not a number.
 bool splitSeq(const QString& rest, quint64* seq, QString* arg);
 
+// The one writer of the shell's control descriptor (Q3, Fable's step-1 review): a line and the secret
+// frame both go through it, whole. The descriptor does not block, so a full socket is waited on for
+// room, `waitMs` in all.
+//   Written: all of it.
+//   NoRoom:  the view host did not take it in time. Part of it may be in the socket, so nothing may
+//            follow it there: the caller stops the view host.
+//   Gone:    the view host's end is closed (or the descriptor failed); nothing more can be written.
+enum class Write { Written, NoRoom, Gone };
+Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int waitMs);
+// How long the shell waits for room for one line or frame [IMPL]: the 2 s the secret frame waited (Q3: "within
+// the wait ... as the secret frame does").
+constexpr int kWriteWaitMs = 2000;
+
 }  // namespace frames
 
 }  // namespace logos::views

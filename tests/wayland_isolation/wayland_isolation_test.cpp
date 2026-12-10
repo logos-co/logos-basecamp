@@ -17,6 +17,8 @@
 //              are refused; the writes Qt hands a view get through while the host is
 //              not confined, pinned as the known limit. confinementAvailable() true
 //              without the gate written fails here.
+//   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
+//              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
 
 #include "views/WaylandProcessQmlSurface.h"
 
@@ -36,6 +38,7 @@
 #include <QTimer>
 #include <QtTest>
 
+#include <algorithm>
 #include <csignal>
 
 using namespace logos::views;
@@ -369,6 +372,67 @@ private slots:
         QVERIFY2(!worker.include, "a worker's Qt.include read a script outside the view's folder");
         QEXPECT_FAIL("", workerLimit, Continue);
         QVERIFY2(!worker.module, "a module worker imported a module outside the view's folder");
+    }
+
+    // Q3 (Fable's step-1 review): the shell wrote a control line that did not fit whole and dropped
+    // the rest, so the next line joined the cut one, and a secret frame after it was read as lines.
+    // Now one writer writes every line and frame whole, waiting for room up to 2 s; one that does not
+    // fit stops the view host, and nothing is written after it. The host here stops reading (a
+    // `while (true)` after it is up), and the shell keeps sending lines: the host is stopped once, with
+    // the reason, after one wait. The watchdog is set long, so it is not what stops it.
+    void subtestN_aViewHostThatStopsReadingIsStopped()
+    {
+        const QString bin = hostBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), "basecamp-qml-host binary missing");
+        QTemporaryDir qmlDir;
+        QVERIFY(qmlDir.isValid());
+        const QString qmlPath = qmlDir.filePath(QStringLiteral("Main.qml"));
+        {
+            QFile f(qmlPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("import QtQuick\n"
+                    "Item { width: 100; height: 100\n"
+                    " Timer { interval: 300; running: true; onTriggered: { while (true) {} } } }\n");
+        }
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        surface.setWatchdogIntervalMs(120000);
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QSignalSpy crashSpy(&surface, &IViewSurfaceHost::surfaceCrashed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("stops_reading");
+        spec.installDir = qmlDir.path();
+        spec.qmlViewPath = qmlPath;
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
+        QTest::qWait(1000);  // past the view's timer: the host reads nothing from here on
+
+        // Lines of 8 KiB, which the host would ignore (no such verb), until far more than a socket holds.
+        const QString line = QStringLiteral("NOOP:") + QString(8000, QLatin1Char('x'));
+        QElapsedTimer sending;
+        sending.start();
+        qint64 longest = 0;
+        for (int i = 0; i < 200; ++i) {
+            QElapsedTimer one;
+            one.start();
+            surface.sendControlLineForTesting(line);
+            longest = std::max(longest, one.elapsed());
+        }
+        const qint64 total = sending.elapsed();
+        qWarning().noquote() << "200 lines to a host that stopped reading:" << total << "ms, the longest" << longest << "ms";
+        // One wait of about 2 s, for the line that did not fit; none after it.
+        QVERIFY2(longest >= 1800 && total < longest + 1500,
+                 qUtf8Printable(QStringLiteral("total %1 ms, longest %2 ms").arg(total).arg(longest)));
+        QTRY_VERIFY_WITH_TIMEOUT(failSpy.count() > 0, 5000);
+        QCOMPARE(failSpy.count(), 1);
+        QCOMPARE(failSpy.first().at(0).toString(), QStringLiteral("stops_reading"));
+        QVERIFY2(failSpy.first().at(1).toString().contains(QLatin1String("did not take a control line")),
+                 qUtf8Printable(failSpy.first().at(1).toString()));
+        QTRY_VERIFY_WITH_TIMEOUT(!surface.isChildRunning(), 5000);
+        QCOMPARE(crashSpy.count(), 0);  // stopped by the shell, not reported as a crash
+        surface.unload();
     }
 
     void subtestB_sigkillCrashIsolationAndCleanRecovery()

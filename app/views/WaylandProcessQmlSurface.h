@@ -80,6 +80,12 @@ public:
     bool isWaylandSurfaceMapped() const { return m_waylandSurfaceMapped; }
     int successfulHeartbeatCount() const { return m_successfulPongs; }
 
+#ifdef BASECAMP_VIEW_HOST_TESTING
+    // Tests only (wayland_isolation_test, subtest N; Q3): one control line, written as the shell
+    // writes its own. Compiled into that test alone, never into the shell.
+    void sendControlLineForTesting(const QString& line) { sendControlLine(line); }
+#endif
+
     // Programmatic fault-recovery controls (also wired to the overlay banners).
     void killChild();
     void recover();
@@ -111,6 +117,8 @@ private:
     void buildContainerWidget();
     bool spawnHostProcess();
     void sendControlLine(const QString& line);
+    // The one writer for both (Q3): whole, or the view host is stopped and nothing more is written.
+    void writeControl(const std::uint8_t* bytes, std::size_t size, const QString& what);
     // Writes `bytes` as they are (the `HOST_SECRET` frame): no Qt string, no copy.
     void sendControlBytes(const std::uint8_t* bytes, std::size_t size);
     void onControlReadable();
@@ -170,6 +178,9 @@ private:
     qint64 m_childOutputLogged = 0;
     bool m_waylandSurfaceMapped = false;
     bool m_stoppingIntentionally = false;
+    // A write to the control descriptor failed: part of a frame may be in the socket, so nothing may
+    // follow it (Q3). Until the next start.
+    bool m_controlBroken = false;
     std::unique_ptr<ShellViewHost> m_host;
     std::unique_ptr<ShellFileFrames> m_frames;
 };

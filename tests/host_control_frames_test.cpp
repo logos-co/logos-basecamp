@@ -12,12 +12,21 @@
 #include "../app/views/ShellViewHost.h"
 #include "fake_view_instance.h"
 
+#include <QElapsedTimer>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <algorithm>
+#include <csignal>
 #include <optional>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace qv = logos::qt::view;
 using fakeview::FakeViewInstance;
@@ -419,6 +428,65 @@ private slots:
         m_viewHost->failPending(QStringLiteral("gone"));
         QVERIFY(e3);
         QCOMPARE(e3->code, QStringLiteral("UNAVAILABLE"));
+    }
+
+    // Q3: the shell's one writer of the control descriptor writes a line or frame whole, or says it
+    // could not. A peer that reads takes 1 MiB whole; a peer that stopped reading gets whole lines until
+    // the socket is full, then NoRoom after the wait, and every line before it arrived whole; a closed
+    // peer is Gone. (In the shell, NoRoom stops the view host: wayland_isolation_test, subtest N.)
+    void theControlWriterWritesWholeOrSaysItCouldNot()
+    {
+        namespace frames = logos::views::frames;
+        ::signal(SIGPIPE, SIG_IGN);  // as the shell does (main.cpp): macOS has no MSG_NOSIGNAL
+        int sv[2] = {-1, -1};
+        QCOMPARE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+        const auto closeBoth = qScopeGuard([&] {
+            for (int fd : sv)
+                if (fd >= 0) ::close(fd);
+        });
+        QVERIFY(::fcntl(sv[0], F_SETFL, ::fcntl(sv[0], F_GETFL) | O_NONBLOCK) == 0);
+
+        std::vector<std::uint8_t> big(1 << 20);
+        for (std::size_t i = 0; i < big.size(); ++i) big[i] = static_cast<std::uint8_t>(i % 251);
+        std::vector<std::uint8_t> got;
+        std::thread reader([&] {
+            std::uint8_t buf[65536];
+            while (got.size() < big.size()) {
+                const ssize_t n = ::read(sv[1], buf, sizeof buf);
+                if (n <= 0) break;
+                got.insert(got.end(), buf, buf + n);
+            }
+        });
+        QCOMPARE(frames::writeWhole(sv[0], big.data(), big.size(), 2000), frames::Write::Written);
+        reader.join();
+        QVERIFY(got == big);
+
+        const QByteArray line = QByteArray(1000, 'x') + '\n';
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(line.constData());
+        int whole = 0;
+        frames::Write w = frames::Write::Written;
+        qint64 lastMs = 0;
+        while (whole < 100000) {
+            QElapsedTimer t;
+            t.start();
+            w = frames::writeWhole(sv[0], bytes, static_cast<std::size_t>(line.size()), 300);
+            lastMs = t.elapsed();
+            if (w != frames::Write::Written) break;
+            ++whole;
+        }
+        QCOMPARE(w, frames::Write::NoRoom);
+        QVERIFY(whole > 0);
+        QVERIFY2(lastMs >= 250, qPrintable(QString::number(lastMs)));
+        QVERIFY(::fcntl(sv[1], F_SETFL, ::fcntl(sv[1], F_GETFL) | O_NONBLOCK) == 0);
+        QByteArray drained;
+        char buf[65536];
+        for (ssize_t n; (n = ::read(sv[1], buf, sizeof buf)) > 0;) drained.append(buf, n);
+        QCOMPARE(drained.count('\n'), whole);  // every line before the one that did not fit, whole
+        QVERIFY(drained.size() - qsizetype(whole) * line.size() < line.size());
+
+        ::close(sv[1]);
+        sv[1] = -1;
+        QCOMPARE(frames::writeWhole(sv[0], bytes, static_cast<std::size_t>(line.size()), 300), frames::Write::Gone);
     }
 };
 

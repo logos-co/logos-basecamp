@@ -38,7 +38,9 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/restricted/SandboxLogging.cpp
 )
 
+# BASECAMP_VIEW_HOST_TESTING: the surface's test-only hooks, compiled here only.
 target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1
+    BASECAMP_VIEW_HOST_TESTING=1
     EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/evil_app")
 
 target_include_directories(wayland_isolation_test PRIVATE

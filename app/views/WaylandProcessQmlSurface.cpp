@@ -10,7 +10,6 @@
 #include "restricted/RefusedModulesInterceptor.h"
 #include "restricted/ViewDrops.h"
 
-#include <poll.h>
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -559,6 +558,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
             &WaylandProcessQmlSurface::onChildFinished);
 
     m_stoppingIntentionally = false;
+    m_controlBroken = false;
     m_hung = false;
     m_awaitingPong = false;
     m_waylandSurfaceMapped = false;
@@ -639,52 +639,36 @@ void WaylandProcessQmlSurface::killAndRecover() {
 }
 
 void WaylandProcessQmlSurface::sendControlLine(const QString& line) {
-    if (m_controlFd < 0) return;
     const QByteArray bytes = line.toUtf8() + '\n';
-    const char* ptr = bytes.constData();
-    qsizetype rem = bytes.size();
-    while (rem > 0) {
-        const ssize_t n = ::write(m_controlFd, ptr, static_cast<std::size_t>(rem));
-        if (n > 0) {
-            ptr += n;
-            rem -= n;
-            continue;
-        }
-        if (n < 0 && errno == EINTR) continue;
-        break;
-    }
+    writeControl(reinterpret_cast<const std::uint8_t*>(bytes.constData()), static_cast<std::size_t>(bytes.size()),
+                 QStringLiteral("a control line"));
 }
 
 void WaylandProcessQmlSurface::sendControlBytes(const std::uint8_t* bytes, std::size_t size) {
-    if (m_controlFd < 0) return;
-    // The descriptor is non-blocking. A secret frame is at most a few KiB, so it waits for room at most
-    // 2 s. A frame cut short would leave the view host reading the next lines as its payload, so a view
-    // host that does not take it is stopped (later: this runs inside its Host's prompt answer).
-    QElapsedTimer waited;
-    waited.start();
-    std::size_t at = 0;
-    while (at < size) {
-        const ssize_t n = ::write(m_controlFd, bytes + at, size - at);
-        if (n > 0) {
-            at += static_cast<std::size_t>(n);
-            continue;
-        }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && waited.elapsed() < 2000) {
-            pollfd p{m_controlFd, POLLOUT, 0};
-            ::poll(&p, 1, 100);
-            continue;
-        }
-        break;
-    }
-    if (at == size) return;
+    writeControl(bytes, size, QStringLiteral("a secret frame"));
+}
+
+void WaylandProcessQmlSurface::writeControl(const std::uint8_t* bytes, std::size_t size, const QString& what) {
+    if (m_controlFd < 0 || m_controlBroken) return;
+    // Q3 (Fable's step-1 review): a line cut short joined the next one, and a secret frame after it was
+    // read as lines. Every line and frame is written whole, waiting for room up to 2 s; one that is not
+    // leaves part of itself in the socket, so nothing more is written and the view host is stopped.
+    const frames::Write written = frames::writeWhole(m_controlFd, bytes, size, frames::kWriteWaitMs);
+    if (written == frames::Write::Written) return;
+    m_controlBroken = true;
+    if (written == frames::Write::Gone) return;  // its end is closed: its exit is reported as such
+    qWarning().noquote() << "WaylandProcessQmlSurface: the view host for" << m_spec.appName << "did not take" << what
+                         << "within" << frames::kWriteWaitMs / 1000 << "s; stopping it";
     QPointer<WaylandProcessQmlSurface> self(this);
     const quint64 generation = m_spawnGeneration;
-    QMetaObject::invokeMethod(this, [self, generation] {
+    QMetaObject::invokeMethod(this, [self, generation, what] {
         if (!self || self->m_spawnGeneration != generation) return;
         self->m_stoppingIntentionally = true;
         self->stopChildProcess(/*forceKill=*/true);
-        emit self->surfaceFailed(self->m_spec.appName, QStringLiteral("the view host did not take a secret frame"));
+        emit self->surfaceFailed(self->m_spec.appName,
+                                 QStringLiteral("the view host did not take %1 within %2 s")
+                                     .arg(what)
+                                     .arg(frames::kWriteWaitMs / 1000));
     }, Qt::QueuedConnection);
 }
 

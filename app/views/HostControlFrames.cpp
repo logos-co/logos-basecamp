@@ -1,8 +1,15 @@
 #include "views/HostControlFrames.h"
 
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+
+#include <algorithm>
+#include <cerrno>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace logos::views {
 
@@ -242,6 +249,36 @@ std::optional<qv::HostError> decodeFailed(const QString& rest, quint64* seq)
     if (e.code.isEmpty()) return std::nullopt;
     if (colon >= 0) e.message = QString::fromUtf8(QByteArray::fromBase64(arg.mid(colon + 1).toLatin1()));
     return e;
+}
+
+Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int waitMs)
+{
+    if (fd < 0) return Write::Gone;
+#ifdef MSG_NOSIGNAL
+    constexpr int kFlags = MSG_NOSIGNAL;  // a closed host is Gone, never a SIGPIPE
+#else
+    constexpr int kFlags = 0;  // macOS: the shell and its tests ignore SIGPIPE
+#endif
+    QElapsedTimer waited;
+    waited.start();
+    std::size_t at = 0;
+    while (at < size) {
+        const ssize_t n = ::send(fd, bytes + at, size - at, kFlags);
+        if (n > 0) {
+            at += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            const qint64 left = waitMs - waited.elapsed();
+            if (left <= 0) return Write::NoRoom;
+            pollfd p{fd, POLLOUT, 0};
+            ::poll(&p, 1, static_cast<int>(std::min<qint64>(left, 100)));
+            continue;
+        }
+        return Write::Gone;
+    }
+    return Write::Written;
 }
 
 }  // namespace frames
