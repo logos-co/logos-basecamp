@@ -4,7 +4,7 @@
 #include <memory>
 
 namespace logos { class OptionalDependencyPreview; }
-namespace logos::trust { struct Package; class PublisherKeyring; }
+namespace logos::trust { struct Package; struct OfficialNames; class PublisherKeyring; }
 
 #include "InstallEnums.h"
 #include "utils/HostProfile.h"
@@ -485,6 +485,23 @@ private:
     void tryFetchCatalog(const QHash<QString, QString>& installedByName, int retriesLeft);
     void fetchValidVariants();
     void buildCatalogIndexes(const QVariantList& catalog);
+    // Adds the names only Logos may publish under, as package_downloader
+    // holds them (getLogosNames()), to m_logosNames, then `then`. A read that
+    // fails keeps the last ones.
+    void readLogosNames(std::function<void()> then);
+    // Logos's names grew: the dialog on screen, once judged, is judged again
+    // by them, and says "checking" until then.
+    void judgeGateAgain();
+    // Logos's names held now are the ones a verdict judged by `namesJudgedBy`
+    // of them went by: an install it approved may be authorised.
+    bool namesAsJudged(qsizetype namesJudgedBy) const { return namesJudgedBy == m_logosNames.size(); }
+    // `then` once they are read; with none yet, once a catalogue read has
+    // taught them, or failed. At once where they don't count.
+    void whenLogosNamesRead(std::function<void()> then);
+    // The names a package is judged against (InstallTrust.h), with Logos's own
+    // index from the last repository list: none where they don't count, or
+    // until package_downloader has read them.
+    logos::trust::OfficialNames officialNames() const;
     static void logCatalog(const QVariantList& catalog);
     void populateAppsModel(const QVariantList& catalog,
                            const QHash<QString, QString>& installedByName);
@@ -659,6 +676,7 @@ private:
         QVariantMap answer;                // as approved
         logos::planbasis::Basis basis;     // releaseOf() each, as it was planned
         QDateTime expires;
+        qsizetype namesJudgedBy = -1;      // an install's: TrustVerdict's, when approved
     };
     QHash<QString, Ticket> m_tickets;
     std::function<bool()> m_changeInFlight;
@@ -679,7 +697,7 @@ private:
     static QString releaseOf(const QVariantList& installed, const QString& name);
     // A ticket for the install or upgrade on screen, approved now with
     // `answer`; "" when it is to go ahead now.
-    QString approveForLater(const QString& name, const QVariantMap& answer);
+    QString approveForLater(const QString& name, const QVariantMap& answer, qsizetype namesJudgedBy);
     // The same for the uninstall `requestId` on screen, approved to remove
     // `batch`.
     QString approveUninstallForLater(const QString& requestId, const QStringList& batch);
@@ -688,6 +706,9 @@ private:
                  const QString& requesterName);
     // The names only Logos may install under (reservedNames()).
     QStringList m_bundledNames;
+    // And the ones Logos's catalogue holds (CatalogNames.h), when they count.
+    bool m_reservesCatalogNames = true;
+    QStringList m_logosNames;
     QSet<QString>            m_installedNameSet;
     QHash<QString, QString>  m_installedVersionByName;
     QHash<QString, QString>  m_installedHashByName;   // name → rootHash of
@@ -724,6 +745,12 @@ private:
         QVariantMap approval;
         // Every package it was planned over, and each app's backend.
         QStringList plannedOn;
+        // How many of Logos's names were held when it was judged. They only
+        // grow, so a verdict or an approval judged by fewer may let in a
+        // package under one that is Logos's now.
+        qsizetype namesJudgedBy = -1;
+        // The same judgement, run again (judgeGateAgain()).
+        std::function<void()> judgeAgain;
     };
     TrustVerdict m_gateTrust;
     logos::trust::PublisherKeyring* m_publisherKeyring = nullptr;
@@ -760,7 +787,10 @@ private:
     QVariantMap gateAnswer(const QString& name, const QStringList& optionalNames,
                            const QVariantMap& optionalVersionPins) const;
     // Unloads, then answers the pending uninstall or upgrade with `answer`.
-    void runUninstallCascade(const QString& moduleName, const QVariantMap& answer);
+    // An upgrade's `namesJudgedBy`: its verdict's, checked again right before
+    // it's authorised (namesAsJudged()).
+    void runUninstallCascade(const QString& moduleName, const QVariantMap& answer,
+                             qsizetype namesJudgedBy = -1);
     // Refuses `requestId`: what is installed could not be read for it.
     void refuseUnread(const QString& requestId, const QString& name);
     // Answers a confirmed package_manager_ui request that may not go ahead.

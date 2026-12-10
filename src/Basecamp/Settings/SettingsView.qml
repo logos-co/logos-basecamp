@@ -24,6 +24,8 @@ Rectangle {
     // The build, for the Dashboard.
     property string buildVersion:        ""
     property bool   portableBuild:       false
+    property bool   devPortableBuild:    false
+    property bool   reservesCatalogNames: true
     property var    buildCommits:        []
     property string userDirectory:       ""
 
@@ -138,6 +140,8 @@ Rectangle {
                 id: dashboardView
                 buildVersion:  root.buildVersion
                 portableBuild: root.portableBuild
+                devPortableBuild: root.devPortableBuild
+                reservesCatalogNames: root.reservesCatalogNames
                 buildCommits:  root.buildCommits
                 userDirectory: root.userDirectory
 

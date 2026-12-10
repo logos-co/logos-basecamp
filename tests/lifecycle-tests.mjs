@@ -235,7 +235,7 @@ async function passOnboarding(app) {
 // ---------------------------------------------------------------------------
 // Runner. Body-return protocol: throw = FAIL; return skipTest(reason) = SKIP;
 // else PASS. opts: { xfail } — loud on unexpected pass; { skip } — not run;
-// { env } — for the app.
+// { env } — for the app; { keepOnboarding } — onboarding left open.
 // ---------------------------------------------------------------------------
 class SkipTest {
   constructor(reason) { this.reason = reason; }
@@ -283,7 +283,7 @@ async function runTest(name, body, opts = {}) {
     await inspector.connect();
     connected = true;
     const app = new App(inspector);
-    await passOnboarding(app);
+    if (!opts.keepOnboarding) await passOnboarding(app);
     const ret = await body({ app, child, userDir, log, note });
     if (ret instanceof SkipTest) {
       outcome = "skip";
@@ -1618,6 +1618,99 @@ results.push(await runTest("install: unresolvable dependency is surfaced",
     }
   }));
 
+// L8. A name Logos's catalogue holds installs only if Logos signed it.
+// package_downloader learns the names from that catalogue and keeps them with
+// its repositories (its instance's repositories.json, `logosNames`); they are
+// seeded there, and LOGOS_RESERVE_CATALOG_NAMES=1 holds this dev build to
+// them. The unsigned fixture takes such a name: the gate says why, can't be
+// confirmed, and nothing installs.
+const holdingLogosNames = (names) => (userDir) => {
+  const instance = join(userDir, "module_data", "package_downloader", "seeded");
+  mkdirSync(instance, { recursive: true });
+  writeFileSync(join(instance, "repositories.json"), JSON.stringify({ logosNames: names }));
+};
+const OFFICIAL_CLAUSE = "which uses the name of a Logos package but isn't signed by Logos";
+const LOGOS_CATALOG_URL =
+  "https://raw.githubusercontent.com/logos-co/logos-modules-release/refs/heads/main/logos-repo.json";
+// Logos's catalogue out of reach, wherever this runs; the local repository not.
+const LOGOS_CATALOG_UNREACHABLE = {
+  https_proxy: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9",
+  no_proxy: "127.0.0.1,localhost", NO_PROXY: "127.0.0.1,localhost",
+};
+
+// The local file's gate, until it has judged the file: says `clause` (or,
+// with `absent`, doesn't) and offers Install or not.
+async function localGateSays(app, { clause, absent = false, installEnabled, note }) {
+  await openPackageManager(app);
+  await installViaPmu(app, FIXTURES.A_0_1_1, {
+    confirm: false,
+    whileOpen: async (open) => {
+      const install = await app.requireObject(`${INSTALL_GATE}.confirm`);
+      await app.waitFor(async () => {
+        const { body } = await gateTexts(app, open);
+        if (body.includes(clause) === absent) throw new Error(`gate body ${JSON.stringify(body)}`);
+        assertEq(await app.evalOn(install, "enabled"), installEnabled, "the gate's Install");
+      }, { timeout: 60000, interval: 300, description: "the gate's trust check" });
+      if (note) note(`gate body: ${(await gateTexts(app, open)).body}`);
+    },
+  });
+  await waitGateHidden(app, 5000);
+}
+
+results.push(await runTest("trust: a name in Logos's catalogue installs only if Logos signed it",
+  async ({ app, userDir, note }) => {
+    await localGateSays(app, { clause: OFFICIAL_CLAUSE, installEnabled: false, note });
+    if (existsSync(join(userDir, "plugins", "test_qml_only")))
+      throw new Error("test_qml_only was installed");
+  }, { env: { LOGOS_RESERVE_CATALOG_NAMES: "1" }, seed: holdingLogosNames(["test_qml_only"]) }));
+
+// L9. A build its developer made (this dev build, as built) installs under
+// those names whoever signed them: the same file asks only as any unsigned
+// package does.
+results.push(await runTest("trust: a build its developer made installs under Logos's names",
+  async ({ app }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    if (await app.evalOn(greeting, "backend.reservesCatalogNames") !== false)
+      return skipTest("a build Logos publishes reserves the names");
+    await localGateSays(app, { clause: OFFICIAL_CLAUSE, absent: true, installEnabled: true });
+  }, { env: { LOGOS_RESERVE_CATALOG_NAMES: "" }, seed: holdingLogosNames(["test_qml_only"]) }));
+
+// L10. Until package_downloader has read Logos's catalogue, no name is held:
+// with the catalogue out of reach and none saved, the read fails and a
+// package Logos didn't sign asks as any unsigned one does.
+results.push(await runTest("trust: until Logos's catalogue has been read, no name is held",
+  async ({ app, note }) => {
+    await localGateSays(app, { clause: OFFICIAL_CLAUSE, absent: true, installEnabled: true, note });
+  }, { env: { LOGOS_RESERVE_CATALOG_NAMES: "1", ...LOGOS_CATALOG_UNREACHABLE } }));
+
+// L11. Nothing reads the catalogue before onboarding has chosen where
+// downloads come from: a file installed before then is judged at once, by no
+// names, not left checking forever.
+results.push(await runTest("trust: before onboarding, a package is judged at once",
+  async ({ app, note }) => {
+    await app.requireObject("onboardingView", FIRST_RUN_WAIT_MS);
+    await localGateSays(app, { clause: OFFICIAL_CLAUSE, absent: true, installEnabled: true, note });
+  }, { env: { LOGOS_RESERVE_CATALOG_NAMES: "1" }, keepOnboarding: true }));
+
+// L12. Names package_downloader holds stay Logos's with Logos's catalogue
+// turned off: turning it off goes ahead though its names can't be read
+// first, and the package is still refused.
+results.push(await runTest("trust: with Logos's catalogue off, the names held stay Logos's",
+  async ({ app, userDir, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, "backend.refreshRepositories()");
+    await app.evalOn(greeting, `backend.setRepositoryEnabled(${JSON.stringify(LOGOS_CATALOG_URL)}, false)`);
+    await app.waitFor(async () => {
+      const off = await app.evalOn(greeting, `backend.repositories.some(r =>
+        r.url === ${JSON.stringify(LOGOS_CATALOG_URL)} && r.enabled === false)`);
+      assertEq(off, true, "Logos's catalogue off");
+    }, { timeout: 30000, interval: 300, description: "Logos's catalogue to be off" });
+    await localGateSays(app, { clause: OFFICIAL_CLAUSE, installEnabled: false, note });
+    if (existsSync(join(userDir, "plugins", "test_qml_only")))
+      throw new Error("test_qml_only was installed");
+  }, { env: { LOGOS_RESERVE_CATALOG_NAMES: "1", ...LOGOS_CATALOG_UNREACHABLE },
+       seed: holdingLogosNames(["test_qml_only"]) }));
+
 // A click on an app that isn't installed shows its details beside the list;
 // their Install asks Basecamp. The panel's button is there, hidden, before the
 // details come: wait until it offers Install.
@@ -1732,6 +1825,82 @@ results.push(await runTest("install and uninstall: App Manager asks, Basecamp's 
         throw new Error("test_qml_only is still in the sidebar");
     }, { timeout: 60000, interval: 500, description: "test_qml_only to be removed" });
   }, repo.skip ? { skip: repo.skip } : { env: repo.env }));
+
+// L13. From a catalogue too, and as App Manager asks: a name in Logos's
+// catalogue (seeded, as in L8) installs from another one only if Logos
+// signed it. App Manager's details say so first: Basecamp tells its backend
+// it holds the names (BASECAMP_RESERVES_LOGOS_NAMES), which it reads from
+// package_downloader too.
+const OFFICIAL_LINE = "Uses the name of a Logos package but isn't signed by Logos";
+results.push(await runTest("trust: another catalogue's package under a name in Logos's installs only if Logos signed it",
+  async ({ app, userDir, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const tile = await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await app.requireObject("trust.lineWords"), "text"), OFFICIAL_LINE,
+               "App Manager's signer line");
+    }, { timeout: 30000, interval: 300, description: "App Manager's details to say the name is Logos's" });
+    await clickDetailsInstall(app);
+
+    const gate = await app.requireObject(INSTALL_GATE);
+    const install = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+      const { body } = await gateTexts(app, gate);
+      if (!body.includes(OFFICIAL_CLAUSE)) throw new Error(`gate body ${JSON.stringify(body)}`);
+      assertEq(await app.evalOn(install, "enabled"), false, "the gate's Install");
+    }, { timeout: 30000, interval: 300, description: "the gate to say the name is Logos's" });
+    note(`gate body: ${(await gateTexts(app, gate)).body}`);
+    const cancel = await app.requireObject(`${INSTALL_GATE}.cancel`);
+    await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+    if (existsSync(join(userDir, "plugins", "test_qml_only")))
+      throw new Error("test_qml_only was installed");
+  }, repo.skip ? { skip: repo.skip }
+               : { env: { ...repo.env, LOGOS_RESERVE_CATALOG_NAMES: "1" },
+                   seed: holdingLogosNames(["test_qml_only"]) }));
+
+// L14. A build its developer made holds none of them (L9), and tells App
+// Manager none: its details say what they say of any unsigned package, and
+// the gate lets it install.
+const UNSIGNED_LINE = "Not signed: nobody vouches for it";
+results.push(await runTest("trust: App Manager in a build its developer made doesn't hold Logos's names",
+  async ({ app, userDir, note }) => {
+    const greeting = await app.requireObject("welcomePage.greeting");
+    if (await app.evalOn(greeting, "backend.reservesCatalogNames") !== false)
+      return skipTest("a build Logos publishes reserves the names");
+    await app.evalOn(greeting, `backend.setDownloadSource("http")`);
+    await app.evalOn(greeting, `backend.addRepository(${JSON.stringify(repo.url)})`);
+    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    const tile = await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
+    await app.send("callMethod", { objectId: tile.id, method: "clicked" });
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(await app.requireObject("trust.lineWords"), "text"), UNSIGNED_LINE,
+               "App Manager's signer line");
+    }, { timeout: 30000, interval: 300, description: "App Manager's details to say it isn't signed" });
+    await clickDetailsInstall(app);
+
+    const gate = await app.requireObject(INSTALL_GATE);
+    const install = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
+      assertEq(await app.evalOn(install, "enabled"), true, "the gate's Install");
+    }, { timeout: 30000, interval: 300, description: "the gate's trust check" });
+    const { body } = await gateTexts(app, gate);
+    if (body.includes(OFFICIAL_CLAUSE)) throw new Error(`gate body ${JSON.stringify(body)}`);
+    note(`gate body: ${body}`);
+    const cancel = await app.requireObject(`${INSTALL_GATE}.cancel`);
+    await app.send("callMethod", { objectId: cancel.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+    if (existsSync(join(userDir, "plugins", "test_qml_only")))
+      throw new Error("test_qml_only was installed");
+  }, repo.skip ? { skip: repo.skip }
+               : { env: { ...repo.env, LOGOS_RESERVE_CATALOG_NAMES: "" },
+                   seed: holdingLogosNames(["test_qml_only"]) }));
 if (repo.close) await repo.close();
 
 // B3. An app App Manager removes takes with it what only it needed: Basecamp

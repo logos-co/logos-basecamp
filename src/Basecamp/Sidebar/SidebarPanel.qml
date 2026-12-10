@@ -209,7 +209,8 @@ Control {
             horizontalAlignment: TextEdit.AlignHCenter
             text: {
                 const base = (backend.buildVersion.length > 0 ? backend.buildVersion + " · " : "")
-                    + (backend.isPortableBuild ? qsTr("Portable") : qsTr("Dev"))
+                    + (backend.isDevPortableBuild === true ? qsTr("Dev portable")
+                       : backend.isPortableBuild ? qsTr("Portable") : qsTr("Dev"))
                     + (backend.devHost ? " · " + qsTr("Standalone") : "")
                 return backend.isMockBackend
                     ? base + " " + qsTr("(Mocked)")

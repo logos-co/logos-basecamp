@@ -3,13 +3,16 @@
 // Who signed a package, in words and a mark, the same in Basecamp's install
 // dialogs and the installer apps. A verdict is Trust.h's
 // summary().byName[name]: {status, publisher, impersonates, installed,
-// builtIn, reserved, backendTaken, replaces, replacesUnverified}.
+// builtIn, reserved, official, listedByLogos, revoked, backendTaken, replaces,
+// replacesUnverified}.
 
 // The verdict in words; "" without one.
 function description(verdict) {
     if (!verdict || !verdict.status)
         return ""
     if (verdict.installed === true) {
+        if (verdict.revoked === true)
+            return qsTr("Already installed, signed with an old Logos key that's no longer valid")
         switch (verdict.status) {
         case "bundled":
             return qsTr("Ships with Basecamp")
@@ -26,10 +29,18 @@ function description(verdict) {
         return qsTr("Comes with Basecamp and updates only with it")
     if (verdict.reserved === true)
         return qsTr("Comes with Basecamp, so only Logos can update it")
+    // Logos's own release, not signed yet, or another's under Logos's name:
+    // refused alike, worded apart.
+    if (verdict.official === true)
+        return verdict.listedByLogos === true
+               ? qsTr("In Logos's catalogue, but Logos hasn't signed this release yet")
+               : qsTr("Uses the name of a Logos package but isn't signed by Logos")
     if (verdict.backendTaken === true)
         return qsTr("Another installed package has the name its backend needs")
     if (verdict.checkFailed === true)
         return qsTr("Couldn't check who signed it. Try again")
+    if (verdict.revoked === true)
+        return qsTr("Signed with an old Logos key that's no longer valid")
     if (verdict.replaces)
         return qsTr("Not signed by %1, who signed the version you have").arg(verdict.replaces)
     if (verdict.replacesUnverified === true)
@@ -58,7 +69,8 @@ function tone(verdict) {
         return ""
     if (verdict.installed === true)
         return "muted"
-    if (verdict.builtIn === true || verdict.reserved === true || verdict.backendTaken === true
+    if (verdict.builtIn === true || verdict.reserved === true || verdict.official === true
+            || verdict.backendTaken === true
             || !!verdict.replaces || verdict.replacesUnverified === true)
         return "danger"
     switch (verdict.status) {

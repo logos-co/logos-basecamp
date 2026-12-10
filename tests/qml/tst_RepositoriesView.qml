@@ -41,6 +41,30 @@ TestCase {
         compare(removeSpy.count, 1)
     }
 
+    // Logos's catalogue, off or removed, brings nothing of Logos's and
+    // teaches none of its new names: its row says so while it is off, and
+    // the dialog before it is removed.
+    function test_logoss_catalogue_off_or_removed_says_what_stops() {
+        var view = createTemporaryObject(viewComp, testCase, { repositories: [
+            { url: "https://default/", displayName: "Logos", isDefault: true, enabled: false },
+            { url: "https://added/", displayName: "Added", enabled: false }] })
+        var off = findChild(view, "repositories.off.https://default/")
+        tryVerify(function() { return !!off && off.visible })
+        compare(off.text, "Off: Basecamp gets no apps or updates from Logos, and doesn't learn "
+                          + "the names of new Logos packages.")
+        verify(!findChild(view, "repositories.off.https://added/").visible, "only Logos's says it")
+        view.repositories = [{ url: "https://default/", displayName: "Logos", isDefault: true, enabled: true }]
+        tryVerify(function() { return !findChild(view, "repositories.off.https://default/").visible })
+
+        compare(findChild(view, "repositories.removeConfirm").message,
+                "The default repository is Logos's catalogue. Without it, Basecamp gets no apps "
+                + "or updates from Logos, and doesn't learn the names of new Logos packages, so "
+                + "another publisher could use one. The names it has learned stay Logos's. "
+                + "Copy the URL first if you want to restore it later — you can re-add it "
+                + "by pasting it into the \"Add a repository\" field. If you just want to "
+                + "stop it for a while, turn it off with the switch instead.")
+    }
+
     // A read that failed leaves the rows shown and says why; the next read
     // that works clears it, but not a change the downloader refused.
     function test_a_failed_read_keeps_the_rows_and_says_why() {

@@ -10,6 +10,10 @@ Item {
 
     property string buildVersion: ""
     property bool portableBuild: false
+    property bool devPortableBuild: false
+    // False in a build its developer made: it installs packages under Logos's
+    // names whoever signed them.
+    property bool reservesCatalogNames: true
     property var buildCommits: []   // [{ name, commit }]
     property string userDirectory: ""
 
@@ -71,9 +75,21 @@ Item {
                 }
 
                 LogosText {
-                    text: root.portableBuild ? qsTr("Portable build") : qsTr("Dev build")
+                    objectName: "dashboard.buildType"
+                    text: root.devPortableBuild ? qsTr("Dev portable build")
+                        : root.portableBuild ? qsTr("Portable build") : qsTr("Dev build")
                     font.pixelSize: Theme.typography.primaryText
                     color: Theme.palette.textSecondary
+                }
+
+                LogosText {
+                    objectName: "dashboard.catalogNames"
+                    Layout.fillWidth: true
+                    visible: !root.reservesCatalogNames
+                    text: qsTr("Self-built: installs packages under Logos's names, whoever signed them")
+                    font.pixelSize: Theme.typography.primaryText
+                    color: Theme.palette.textSecondary
+                    wrapMode: Text.Wrap
                 }
             }
 

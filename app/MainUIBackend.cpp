@@ -25,6 +25,7 @@
 #include "PackageCoordinator.h"
 #include "BuildInfo.h"
 #include "utils/BuiltInApps.h"
+#include "utils/CatalogNames.h"
 #include "utils/InstalledPlacement.h"
 #include "utils/LogosBasecampPaths.h"
 #include "utils/RevealInFileManager.h"
@@ -1319,6 +1320,8 @@ QString MainUIBackend::callCoreModuleMethod(const QString& n,
 
 QString      MainUIBackend::buildVersion() const    { return LogosBasecampBuildInfo::version(); }
 bool         MainUIBackend::isPortableBuild() const { return LogosBasecampBuildInfo::isPortableBuild(); }
+bool         MainUIBackend::isDevPortableBuild() const { return LogosBasecampBuildInfo::isDevPortableBuild(); }
+bool         MainUIBackend::reservesCatalogNames() const { return logos::trust::reservesCatalogNames(); }
 bool         MainUIBackend::packageCatalog() const { return m_hostProfile.packageCatalog; }
 bool         MainUIBackend::repositoryManagement() const { return m_hostProfile.repositoryManagement; }
 bool         MainUIBackend::devHost() const { return m_hostProfile.devHost; }

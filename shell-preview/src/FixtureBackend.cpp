@@ -24,6 +24,8 @@ QString FixtureBackend::currentVisibleApp() const { return m_currentVisibleApp; 
 QStringList FixtureBackend::loadingModules() const { QStringList o; for (const auto& v : m_fixture.value("loadingModules").toArray()) o << v.toString(); return o; }
 QString FixtureBackend::buildVersion() const { return m_fixture.value("buildVersion").toString(); }
 bool FixtureBackend::isPortableBuild() const { return m_fixture.value("isPortableBuild").toBool(); }
+bool FixtureBackend::isDevPortableBuild() const { return m_fixture.value("isDevPortableBuild").toBool(); }
+bool FixtureBackend::reservesCatalogNames() const { return m_fixture.value("reservesCatalogNames").toBool(); }
 bool FixtureBackend::isMockBackend() const { return m_fixture.value("isMockBackend").toBool(); }
 QVariantList FixtureBackend::buildCommits() const { return m_fixture.value("buildCommits").toArray().toVariantList(); }
 QString FixtureBackend::userDirectory() const { return m_fixture.value("userDirectory").toString(); }

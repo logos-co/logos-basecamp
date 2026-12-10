@@ -42,6 +42,13 @@ nix bundle --bundler github:logos-co/nix-bundle-lgx#portable github:your-user/yo
 | `bin-bundle-dir` | Linux, macOS | Flat directory with `bin/` and `lib/` |
 | `bin-appimage` | Linux | Single-file `.AppImage` executable |
 | `bin-macos-app` | macOS | `.app` bundle (ad-hoc signed, unsigned for distribution) |
+| `bin-bundle-dir-dev-portable` | Linux, macOS | `bin-bundle-dir`, as a developer's own build (below) |
+
+These are the builds Logos publishes, built as it builds them: a package under a
+name in Logos's catalogue installs only if Logos signed it, wherever it comes
+from, even when you build one yourself. `bin-bundle-dir-dev-portable` is the
+one that doesn't, for trying your own build of such a package; it keeps its data
+in `…/Logos/LogosBasecampDevPortable` (see "Hot reloading Basecamp's own QML").
 
 ##### Self-contained directory bundle (all platforms)
 ```bash
@@ -98,7 +105,7 @@ Unlike the mock build it ships no `liblogos_protocol`, spawns no `ui-host` and l
 From the repo root:
 
 ```bash
-nix run .#ui-dev-portable           # the portable build: the catalogue's apps install
+nix run .#ui-dev-portable           # the dev portable build: the catalogue's apps install
 nix run .#ui-dev                    # the dev build
 # arguments pass through: nix run .#ui-dev-portable -- --user-dir /tmp/bc
 ```
@@ -110,11 +117,22 @@ dev build lists it but can install nothing from it.
 
 | | Build | Installs | Data dir |
 |---|---|---|---|
-| `ui-dev-portable` | `.#bin-bundle-dir-inspector` | portable variants (the catalogue, `#install-portable`) | the real one (`…/Logos/LogosBasecamp`) |
+| `ui-dev-portable` | `.#bin-bundle-dir-dev-portable` | portable variants (the catalogue, `#install-portable`) | its own (`…/Logos/LogosBasecampDevPortable`) |
 | `ui-dev` | `.#app` | `-dev` variants (`#install`) | `…/Logos/LogosBasecampDev` |
 
-`ui-dev-portable` works on your real Basecamp data; pass `--user-dir` to keep it
-apart. Setting `DEV_QML_PATH` by hand works on any build,
+Both are builds you make yourself, so they install a package under a name in
+Logos's catalogue whoever signed it: your own build of one of its apps, say.
+Every build Logos publishes installs those only if Logos signed them, and so
+does `.#bin-bundle-dir-inspector`, the published build with the inspector that
+the doc-tests drive. Settings → Dashboard says which kind of build is running.
+The dev portable build keeps its own data, so what it installs never runs in the
+published app. `LOGOS_RESERVE_CATALOG_NAMES=1` holds either build to those
+names as a published one is held; nothing turns that off. Set it if you point a
+build at your real Basecamp data (`--user-dir` with its folder,
+`…/Logos/LogosBasecamp`): the published app runs what is installed there
+without judging it again.
+
+Setting `DEV_QML_PATH` by hand works on any build,
 `.#bin-bundle-dir` included. It is never on by default: the shell's QML runs
 outside the sandbox, so a default would run whatever `src/` the app was started
 from.

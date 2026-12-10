@@ -1,5 +1,6 @@
 #pragma once
 
+#include <logos/installer/LogosNames.h>
 #include <logos/installer/Trust.h>
 
 #include <QList>
@@ -28,21 +29,35 @@ QList<Package> judgePlan(const QString& name, const QVariantList& resolved,
                          const std::function<QVariantList(const QVariantMap&)>& versionsOf,
                          const std::function<QVariantMap(const QVariantMap&)>& installedOf,
                          const QStringList& trusted, const QStringList& bundled = {},
-                         const LogosKeys& logos = logosKeys());
+                         const OfficialNames& official = {}, const LogosKeys& logos = logosKeys());
 
 // `package`, as it would replace what is installed as `record`
 // (package_manager's, or empty): one of Basecamp's own apps, or a name it
 // calls modules under (identityNames()), never installs (Invalid, `builtIn`),
 // a reserved name (`bundled`: reservedNames(), or
 // reservedFor() for one install) may only come from Logos
-// (otherwise Invalid, `reserved`), and one
-// signed by another publisher than the copy it replaces says so
-// (`replacesSignedBy`; Basecamp's own copy is Logos's), as does one
+// (otherwise Invalid, `reserved`), as may a name Logos's catalogue holds, the
+// package's own or its backend's (`<name>_backend`, whatever type it claims: a
+// catalogue's word for that isn't its file's), LogosNames.h's
+// underLogosNames() (otherwise Invalid: `official`, `listedByLogos` too when
+// unsigned and listed only in Logos's own index, or `checkFailed` when
+// nobody could tell who signed it), and one signed by another publisher than
+// the copy it replaces says so
+// (`replacesSignedBy`; Basecamp's own copy is Logos's, and Logos's package
+// replaces any copy of a name in its catalogue), as does one
 // replacing a copy no checkable key signed,
 // unless Logos signed it (`replacesUnverified`). Logos's keys are one
 // publisher; names compare case-insensitively.
 Package asReplacement(Package package, const QVariantMap& record, const QStringList& bundled,
-                      const LogosKeys& logos = logosKeys());
+                      const OfficialNames& official = {}, const LogosKeys& logos = logosKeys());
+
+// `step` (trusting a publisher: the keyring written, then read back) answers
+// an error, or "" once done, now or later. `then` gets that answer, but ""
+// only if what was judged still `stands()` when it comes, `stale` otherwise:
+// an install goes by no verdict that went stale while it waited.
+void afterStepIfItStands(const std::function<void(std::function<void(const QString&)>)>& step,
+                         std::function<bool()> stands, const QString& stale,
+                         std::function<void(const QString&)> then);
 
 // Who may call package_manager and package_downloader, which hold the keyring
 // and install packages: Basecamp (`core`) and the backends of the default-app
@@ -56,7 +71,13 @@ QStringList packageModuleCallers();
 // (the package, its dependencies, its upgrades) and a local file.
 Package asInstall(Package package, const QString& type, const QVariantMap& record,
                   const QVariantMap& backendRecord, const QStringList& bundled,
-                  const LogosKeys& logos = logosKeys());
+                  const OfficialNames& official = {}, const LogosKeys& logos = logosKeys());
+
+// `resolved` with each row's `type` (package_downloader's resolver gives
+// none) from the release of `versionsOf(row)` it resolved to: the same
+// manifest version and rootHash. A row with none to go by keeps none.
+QVariantList withTypes(const QVariantList& resolved,
+                       const std::function<QVariantList(const QVariantMap&)>& versionsOf);
 
 // The names Basecamp and the runtime call modules under, and intents_module
 // knows them by: Basecamp (`core`), the runtime's `core_service`, which may
@@ -67,7 +88,8 @@ QStringList identityNames();
 
 // The modules Basecamp ships that the person may update themselves, judged
 // like any package: Logos Storage. Nothing Basecamp checks relies on it; what
-// it downloads is checked after.
+// it downloads is checked after. Where Logos's catalogue holds its name, as
+// in every build Logos publishes, only Logos's copy installs.
 QStringList updatableBundledModules();
 
 // The names only Logos may install under (asReplacement()'s `bundled`): the

@@ -37,7 +37,7 @@
     # installed: one scan for both, or the list names a copy that does not run.
     logos-package-manager-module.inputs.logos-package-manager.follows = "logos-package-manager";
     logos-package-downloader-module.url = "github:logos-co/logos-package-downloader-module";
-    logos-storage-module.url = "github:logos-co/logos-storage-module/v3.1.0";
+    logos-storage-module.url = "github:logos-co/logos-storage-module/v3.1.1";
     logos-package-downloader-module.inputs.storage_module.follows = "logos-storage-module";
     logos-capability-module.url = "github:logos-co/logos-capability-module";
     logos-intents-module.url = "github:logos-co/logos-intents-module";
@@ -354,6 +354,25 @@
             enableInspector = true;
           };
 
+          # A developer's own portable build (.#bin-bundle-dir-dev-portable,
+          # what `nix run .#ui-dev-portable` runs): the inspector build, but it
+          # installs packages under Logos's names whoever signed them, and keeps
+          # its data in …/Logos/LogosBasecampDevPortable. Never published.
+          appDevPortable = import ./nix/app.nix {
+            inherit pkgs common src basecampInstallerCommon logosModule logosSdk logosProtocolPkg logosQtHost logosQtSdk logosDesignSystem logosViewModuleRuntime logosPackageManagerModule logosPackageDownloaderModule logosPackageHeaders buildInfo logosSdkBuild;
+            inherit logosQtMcp mainUIPlugin;
+            logosLiblogos = logosLiblogosPortable;
+            installedModules = installedDistributed;
+            portable = true;
+            devPortable = true;
+            enableInspector = true;
+          };
+
+          # What Logos publishes, and the bundles its tests run, hold Logos's
+          # names to its signature (app/utils/CatalogNames.h): never a dev
+          # portable build. `devPortable` sets the CMake option too (nix/app.nix).
+          published = drv: assert !(drv.passthru.devPortable or false); drv;
+
           # appStandalone's portable twin: the three modules standalone mode
           # loads, portable variants, inspector on (developers and UI tests
           # drive it). Bundled below as app-standalone-portable.
@@ -374,9 +393,9 @@
           # macOS app for testing (distributed build with inspector enabled)
           macosAppTest = if pkgs.stdenv.isDarwin then
             nix-bundle-macos-app.lib.${system}.mkMacOSApp {
-              drv = appDistributedWithInspector;
+              drv = published appDistributedWithInspector;
               name = "LogosBasecamp";
-              bundle = dirBundler appDistributedWithInspector;
+              bundle = dirBundler (published appDistributedWithInspector);
               icon = ./app/macos/logos.icns;
               infoPlist = ./app/macos/Info.plist.in;
               entitlements = ./app/macos/LogosBasecamp.entitlements;
@@ -385,9 +404,9 @@
 
           macosApp = if pkgs.stdenv.isDarwin then
             nix-bundle-macos-app.lib.${system}.mkMacOSApp {
-              drv = appDistributed;
+              drv = published appDistributed;
               name = "LogosBasecamp";
-              bundle = dirBundler appDistributed;
+              bundle = dirBundler (published appDistributed);
               icon = ./app/macos/logos.icns;
               infoPlist = ./app/macos/Info.plist.in;
               entitlements = ./app/macos/LogosBasecamp.entitlements;
@@ -504,7 +523,7 @@
           #    (The cross build needs an x86_64-linux builder: logos_build_info.h
           #    is an x86_64-linux derivation, so it cannot run on an
           #    aarch64-darwin host without one.)
-          binBundleDir = withMainProgram (dirBundler appDistributed);
+          binBundleDir = withMainProgram (dirBundler (published appDistributed));
 
           # The Windows installer wraps the SAME tree bin-bundle-dir ships --
           # it is a delivery format, not a second build. Its two modes (install
@@ -518,7 +537,8 @@
             icon = ./app/icons/logos.png;
           };
           binBundleDirMock = withMainProgram (dirBundler appMockPortable);
-          binBundleDirInspector = withMainProgram (dirBundler appDistributedWithInspector);
+          binBundleDirInspector = withMainProgram (dirBundler (published appDistributedWithInspector));
+          binBundleDirDevPortable = withMainProgram (dirBundler appDevPortable);
           appStandalonePortableBundle = withMainProgram (dirBundler appStandalonePortable);
           mkUiDev = name: basecamp: pkgs.writeShellApplication {
             inherit name;
@@ -629,6 +649,12 @@
           # the real bundled UI; it is not a release artifact.
           # Build: nix build .#bin-bundle-dir-inspector
           bin-bundle-dir-inspector = binBundleDirInspector;
+
+          # A developer's own portable build: the inspector one, but it
+          # installs packages under Logos's names whoever signed them, in its
+          # own folder (…/Logos/LogosBasecampDevPortable). Never published.
+          # Run: nix run .#bin-bundle-dir-dev-portable
+          bin-bundle-dir-dev-portable = binBundleDirDevPortable;
 
           # Portable dev host for one app: loads `#install-portable` output.
           #   ./result/bin/LogosBasecamp --module <app>/result-install-portable
@@ -951,19 +977,19 @@
           # the repo root: `nix run .#ui-dev`; arguments pass through. Never a
           # default of the app itself: shell QML runs unsandboxed.
           #   ui-dev           the dev build (.#app): -dev module variants
-          #   ui-dev-portable  the portable build with the inspector: the
+          #   ui-dev-portable  the dev portable build (bin-bundle-dir-dev-portable): the
           #                    variants the published catalogue ships
           ui-dev = mkUiDev "logos-basecamp-ui-dev" "${app}/bin/LogosBasecamp";
           ui-dev-portable = mkUiDev "logos-basecamp-ui-dev-portable"
-            "${binBundleDirInspector}/bin/LogosBasecamp";
+            "${binBundleDirDevPortable}/bin/LogosBasecamp";
         } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isWindows {
           # nix build .#packages.x86_64-windows.bin-installer
           bin-installer = windowsInstaller;
         } // pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
-            drv = appDistributed;
+            drv = published appDistributed;
             name = "logos-basecamp";
-            bundle = dirBundler appDistributed;
+            bundle = dirBundler (published appDistributed);
             desktopFile = ./assets/logos-basecamp.desktop;
             icon = ./app/icons/logos.png;
           };

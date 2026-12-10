@@ -12,7 +12,7 @@
 namespace logos::trust {
 
 Package asReplacement(Package package, const QVariantMap& record, const QStringList& bundled,
-                      const LogosKeys& logos)
+                      const OfficialNames& official, const LogosKeys& logos)
 {
     // Names compare as a case-insensitive file system does, where Wallet_UI
     // lands on wallet_ui.
@@ -26,9 +26,16 @@ Package asReplacement(Package package, const QVariantMap& record, const QStringL
         package.reserved = true;
         return package;
     }
+    // A module may let a caller in by a name in Logos's catalogue, a package's
+    // or its backend's: whoever else took it would pass for Logos's package.
+    // The rule the installer apps' details say too (LogosNames.h).
+    if (takesLogosName(package, official, logos))
+        return onlyLogos(std::move(package), logos, official.indexUrl);
+    const bool logosSigned = logos.dids.contains(package.did);
+    const bool officialName = official.holds(package.name);
     const QString installType = record.value(QStringLiteral("installType")).toString();
-    // Basecamp's own copy, Logos Storage's the one any publisher may replace,
-    // is Logos's.
+    // Basecamp's own copy, Logos Storage's the one a person may replace, is
+    // Logos's.
     if (installType == QLatin1String("embedded")) {
         if (!logos.dids.isEmpty() && !logos.dids.contains(package.did))
             package.replacesSignedBy = logos.dids.first();
@@ -44,10 +51,24 @@ Package asReplacement(Package package, const QVariantMap& record, const QStringL
             package.replacesUnverified = true;
         return package;
     }
+    // Logos's package takes a name in its catalogue back from whoever had it.
     const bool logosBefore = logos.dids.contains(had) || logos.revoked.contains(had);
-    if (had != package.did && !(logosBefore && logos.dids.contains(package.did)))
+    if (had != package.did && !((logosBefore || officialName) && logosSigned))
         package.replacesSignedBy = had;
     return package;
+}
+
+void afterStepIfItStands(const std::function<void(std::function<void(const QString&)>)>& step,
+                         std::function<bool()> stands, const QString& stale,
+                         std::function<void(const QString&)> then)
+{
+    step([stands = std::move(stands), stale, then = std::move(then)](const QString& error) {
+        if (!error.isEmpty()) {
+            then(error);
+            return;
+        }
+        then(stands() ? QString() : stale);
+    });
 }
 
 QStringList packageModuleCallers()
@@ -56,9 +77,10 @@ QStringList packageModuleCallers()
 }
 
 Package asInstall(Package package, const QString& type, const QVariantMap& record,
-                  const QVariantMap& backendRecord, const QStringList& bundled, const LogosKeys& logos)
+                  const QVariantMap& backendRecord, const QStringList& bundled,
+                  const OfficialNames& official, const LogosKeys& logos)
 {
-    package = asReplacement(std::move(package), record, bundled, logos);
+    package = asReplacement(std::move(package), record, bundled, official, logos);
     // An app's backend runs as `<name>_backend`. A package installed under
     // that name would keep it from running, and pass for it.
     if (type == QLatin1String("ui_qml") && !backendRecord.isEmpty()) {
@@ -66,6 +88,31 @@ Package asInstall(Package package, const QString& type, const QVariantMap& recor
         package.backendTaken = true;
     }
     return package;
+}
+
+QVariantList withTypes(const QVariantList& resolved,
+                       const std::function<QVariantList(const QVariantMap&)>& versionsOf)
+{
+    QVariantList typed;
+    for (const QVariant& v : resolved) {
+        QVariantMap row = v.toMap();
+        if (!row.contains(QStringLiteral("type")) && !row.contains(QStringLiteral("error"))) {
+            // Releases that disagree: an app if any says so, the stricter.
+            QString type;
+            for (const QVariant& r : versionsOf(row)) {
+                const QVariantMap release = r.toMap();
+                const QVariantMap manifest = release.value(QStringLiteral("manifest")).toMap();
+                if (manifest.value(QStringLiteral("version")).toString() != row.value(QStringLiteral("version")).toString()
+                    || release.value(QStringLiteral("rootHash")).toString() != row.value(QStringLiteral("rootHash")).toString())
+                    continue;
+                const QString said = manifest.value(QStringLiteral("type")).toString();
+                if (type.isEmpty() || said == QLatin1String("ui_qml")) type = said;
+            }
+            if (!type.isEmpty()) row.insert(QStringLiteral("type"), type);
+        }
+        typed << row;
+    }
+    return typed;
 }
 
 QStringList identityNames()
@@ -114,7 +161,7 @@ QList<Package> judgePlan(const QString& name, const QVariantList& resolved,
                          const std::function<QVariantList(const QVariantMap&)>& versionsOf,
                          const std::function<QVariantMap(const QVariantMap&)>& installedOf,
                          const QStringList& trusted, const QStringList& bundled,
-                         const LogosKeys& logos)
+                         const OfficialNames& official, const LogosKeys& logos)
 {
     // A planned row: what is on disk already, judged by that copy, or what
     // the install would fetch, by the catalogue. `name` is always fetched: a
@@ -127,7 +174,7 @@ QList<Package> judgePlan(const QString& name, const QVariantList& resolved,
                                          versionsOf(row), trusted),
                              row.value(QStringLiteral("type")).toString(), installedOf(row),
                              installedOf({{QStringLiteral("name"), rowName + QStringLiteral("_backend")}}),
-                             bundled, logos);
+                             bundled, official, logos);
         return fromInstalled(rowName, version, installedOf(row), trusted);
     };
 

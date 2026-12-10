@@ -23,6 +23,8 @@ class FixtureBackend : public QObject {
     Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
     Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
     Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
+    Q_PROPERTY(bool isDevPortableBuild READ isDevPortableBuild CONSTANT)
+    Q_PROPERTY(bool reservesCatalogNames READ reservesCatalogNames CONSTANT)
     Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
     Q_PROPERTY(QVariantList buildCommits READ buildCommits CONSTANT)
     Q_PROPERTY(QString userDirectory READ userDirectory CONSTANT)
@@ -44,6 +46,8 @@ public:
     QStringList loadingModules() const;
     QString buildVersion() const;
     bool isPortableBuild() const;
+    bool isDevPortableBuild() const;
+    bool reservesCatalogNames() const;
     bool isMockBackend() const;
     QVariantList buildCommits() const;
     QString userDirectory() const;

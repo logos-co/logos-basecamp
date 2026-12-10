@@ -246,10 +246,16 @@ LogosWarningDialog {
                 return ", which comes with Basecamp and updates only with it";
             if (v.reserved)
                 return ", which comes with Basecamp, so only Logos can update it";
+            if (v.official)
+                return v.listedByLogos
+                       ? ", which is in Logos's catalogue, but Logos hasn't signed this release yet"
+                       : ", which uses the name of a Logos package but isn't signed by Logos";
             if (v.backendTaken)
                 return ", whose backend's name another installed package already has";
             if (v.checkFailed)
                 return ", whose signature couldn't be checked. Try again";
+            if (v.revoked)
+                return ", which is signed with an old Logos key that's no longer valid";
             if (v.replaces)
                 return ", which isn't signed by " + v.replaces + ", who signed the version you have";
             if (v.replacesUnverified)
