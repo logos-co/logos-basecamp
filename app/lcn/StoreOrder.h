@@ -171,6 +171,20 @@ struct InstallOutcome {
 // What the person and the requester are told while version changes are off.
 QString noVersionChangeYet(const QString& package);
 
+// Fable's F5 ruling on a request that ends while the person decides. Right before the shell carries
+// out an approved install or uninstall it lists the pending requests once and goes on only if the
+// request is still there; a change the person approved that was made while the app that asked
+// withdrew is told on screen, since nobody else hears of it.
+struct ChangeNotice {
+    QString title;
+    QString message;
+};
+// The request was no longer pending: nothing was done.
+ChangeNotice withdrawnBeforeChange(const QString& package, bool install);
+// The change was made (`made`) and its answer was not taken (`taken` false): what to tell the person.
+// Nullopt when there is nothing to tell.
+std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken);
+
 // The refusal for a package confirmation the shell does not take while it offers no version
 // change (`versionChangesOffered` false: under Logos Core): `basecamp.confirm_upgrade`. Nullopt for
 // any other, so install and uninstall go on.

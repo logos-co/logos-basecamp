@@ -637,6 +637,30 @@ void IntentsModuleHost::checkShellRequests()
 // A full pending list: a confirmation or a general request for the shell that it no longer holds
 // was answered, cancelled by its requester, or expired. Its sheet, if still up, goes; answering it
 // now would change nothing.
+void IntentsModuleHost::stillPending(const QString& id, std::function<void(bool listed)> done)
+{
+    if (!done) return;
+    if (!m_shellDeliveries.contains(id) || !isReady()) {
+        done(false);
+        return;
+    }
+    QPointer<IntentsModuleHost> self(this);
+    callJson(QStringLiteral("next_work"), {m_secret},
+             [self, id, done](const QJsonObject& r) {
+                 if (!self || !r.value(QStringLiteral("ok")).toBool()) {
+                     done(false);
+                     return;
+                 }
+                 const QJsonArray items = r.value(QStringLiteral("items")).toArray();
+                 bool listed = false;
+                 for (const QJsonValue& v : items)
+                     if (v.toObject().value(QStringLiteral("handle")).toString() == id) listed = true;
+                 self->noteListed(items);
+                 done(listed && self->m_shellDeliveries.contains(id));
+             },
+             [done]() { done(false); });
+}
+
 void IntentsModuleHost::noteListed(const QJsonArray& items)
 {
     QSet<QString> listed;

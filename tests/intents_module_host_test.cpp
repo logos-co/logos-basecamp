@@ -48,6 +48,7 @@ public:
     int handles = 0;
     int refuseSetInstalled = 0;   // this many set_installed fail, as a call that times out
     int refuseDeclareShell = 0;   // and declare_shell
+    int dropNextWork = 0;         // this many next_work calls get no answer, as a call that times out
     bool defer = false;           // replies wait for release(), as over IPC
     // get_intent_result's answers by handle (the LCN module's), once each; pending until set.
     QHash<QString, QJsonObject> results;
@@ -102,6 +103,10 @@ public:
         if (method == QStringLiteral("shell_request")) {
             r[QStringLiteral("handle")] = QStringLiteral("h%1").arg(++handles);
             r[QStringLiteral("receipt")] = QStringLiteral("r%1").arg(handles);
+        }
+        if (method == QStringLiteral("next_work") && dropNextWork > 0) {
+            --dropNextWork;
+            return QString();
         }
         if (method == QStringLiteral("next_work")) {
             r[QStringLiteral("items")] = work;
@@ -319,6 +324,7 @@ class TestIntentsModuleHost : public QObject {
 
 private slots:
     void aModuleConfirmationGoesToTheSheetOnce();
+    void aDeliveryIsCarriedOutOnlyWhileStillListed();
     void aConfirmationThatLeavesTheListClosesItsSheet();
     void aConfirmationRecordThatDoesNotMatchItsKindIsRefused();
     void theAnswerCarriesResultOrErrorForRespondIntent();
@@ -1163,6 +1169,46 @@ void TestIntentsModuleHost::aModuleConfirmationGoesToTheSheetOnce()
     m.work = QJsonArray{pendingConfirm("h1")};
     host.pullWork();
     QCOMPARE(got.size(), 1);
+}
+
+// Fable's F5 ruling: right before the shell carries out a delivery it lists the pending requests
+// once, and goes on only if the handle is still there. Planted control: still listed, it goes on.
+void TestIntentsModuleHost::aDeliveryIsCarriedOutOnlyWhileStillListed()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    host.setShellProvider([](const QString&, const QString&, const QVariantMap&, const QString&) { return 1; });
+    QStringList ended;
+    connect(&host, &IntentsModuleHost::shellDeliveryEnded, this, [&](const QString& id) { ended << id; });
+    m.work = QJsonArray{pendingConfirm("h1"), pendingConfirm("h2")};
+    host.pullWork();
+    QVERIFY(host.ownsShellDelivery(QStringLiteral("h1")) && host.ownsShellDelivery(QStringLiteral("h2")));
+
+    auto ask = [&host](const char* id) {
+        std::optional<bool> got;
+        host.stillPending(QLatin1String(id), [&got](bool listed) { got = listed; });
+        return got;
+    };
+    // Listed: it goes on, and the listing is one call.
+    const int before = m.calls(QStringLiteral("next_work")).size();
+    m.work = QJsonArray{pendingConfirm("h1"), pendingConfirm("h2")};
+    QVERIFY(ask("h1") == std::optional<bool>(true));
+    QCOMPARE(m.calls(QStringLiteral("next_work")).size(), before + 1);
+    QVERIFY(ended.isEmpty());
+    // A listing that fails counts as not listed, and closes nothing.
+    m.dropNextWork = 1;
+    QVERIFY(ask("h1") == std::optional<bool>(false));
+    QVERIFY(host.ownsShellDelivery(QStringLiteral("h1")));
+    // Cancelled or expired meanwhile: not listed, and its sheet closes.
+    m.work = QJsonArray{pendingConfirm("h2")};
+    QVERIFY(ask("h1") == std::optional<bool>(false));
+    QCOMPARE(ended, QStringList{QStringLiteral("h1")});
+    QVERIFY(!host.ownsShellDelivery(QStringLiteral("h1")));
+    // A delivery that ended already is not asked about.
+    const int calls = m.calls(QStringLiteral("next_work")).size();
+    QVERIFY(ask("h1") == std::optional<bool>(false));
+    QCOMPARE(m.calls(QStringLiteral("next_work")).size(), calls);
 }
 
 void TestIntentsModuleHost::aConfirmationThatLeavesTheListClosesItsSheet()

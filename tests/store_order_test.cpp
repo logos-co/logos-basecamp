@@ -154,6 +154,7 @@ private slots:
     void anUnreadableVersionListChangesNothing();
     void anUpgradeRequestIsRefusedWhileVersionChangesAreOff();
     void anAddressSourceShowsItsHost();
+    void theNoticesForARequestThatEnded();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -552,6 +553,21 @@ void TestStoreOrder::anAddressSourceShowsItsHost() {
     }
     // A user part after the host's path is not userinfo.
     QCOMPARE(httpsHost(QByteArrayLiteral("https://a.example/x@y")).value_or(QString()), QStringLiteral("a.example"));
+}
+
+// Fable's F5 ruling: a change that was made while the app that asked withdrew is told on screen;
+// planted controls: one that was heard, and one that was not made, tell nothing.
+void TestStoreOrder::theNoticesForARequestThatEnded() {
+    const auto installed = madeButNotHeard(QStringLiteral("chat_ui"), true, true, false);
+    QVERIFY(installed.has_value());
+    QVERIFY(installed->message.contains(QStringLiteral("chat_ui was installed")));
+    QVERIFY(installed->message.contains(QStringLiteral("withdrawn")));
+    const auto removed = madeButNotHeard(QStringLiteral("chat_ui"), false, true, false);
+    QVERIFY(removed.has_value() && removed->message.contains(QStringLiteral("chat_ui was uninstalled")));
+    QVERIFY(!madeButNotHeard(QStringLiteral("chat_ui"), true, true, true));
+    QVERIFY(!madeButNotHeard(QStringLiteral("chat_ui"), true, false, false));
+    QVERIFY(withdrawnBeforeChange(QStringLiteral("chat_ui"), true).message.contains(QStringLiteral("chat_ui was not installed")));
+    QVERIFY(withdrawnBeforeChange(QStringLiteral("chat_ui"), false).message.contains(QStringLiteral("chat_ui was not uninstalled")));
 }
 
 QTEST_MAIN(TestStoreOrder)

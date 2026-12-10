@@ -425,7 +425,9 @@ signals:
     void loadFailureNoticeRequested(const QString& name, const QString& errorMessage);
 
     // Something found while Basecamp started -- a module refused, or the
-    // installed modules left out -- shown once the window is up.
+    // installed modules left out -- shown once the window is up. Also what the
+    // person must be told about a change they approved that nobody else heard
+    // of, or that was not carried out (Fable's F5).
     void startupNoticeRequested(const QString& title, const QString& name,
                                 const QString& message);
 

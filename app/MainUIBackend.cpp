@@ -599,21 +599,49 @@ void MainUIBackend::wireIntents()
                 // its outcome is the answer. A denied one is forgotten and changes nothing.
                 if (m_storeOrder && ok && m_storeOrder->prepared(requestId)) {
                     QPointer<MainUIBackend> self(this);
-                    m_storeOrder->runApproved(requestId, [self, requestId, heard](
-                                                             const logos::lcn::InstallOutcome& o) {
-                        if (!self) return;
-                        if (!o.ok)
-                            qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message;
-                        const QVariant result = o.ok
-                            ? QVariant(QVariantMap{{QStringLiteral("module"), o.module},
-                                                   {QStringLiteral("instance"), o.instance}})
-                            : QVariant();
-                        self->answerShellIntent(requestId, o.ok, result, o.ok ? QString() : o.message,
-                                                [self, requestId, made = o.ok, result, heard](bool taken) {
-                                                    if (self) self->m_confirmations->answered(requestId, made && taken, result);
-                                                    if (heard) heard(taken);
-                                                });
-                    });
+                    const QString package = m_storeOrder->packageOf(requestId);
+                    auto run = [self, requestId, package, heard]() {
+                        if (!self || !self->m_storeOrder) return;
+                        self->m_storeOrder->runApproved(requestId, [self, requestId, package, heard](
+                                                                       const logos::lcn::InstallOutcome& o) {
+                            if (!self) return;
+                            if (!o.ok)
+                                qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message;
+                            const QVariant result = o.ok
+                                ? QVariant(QVariantMap{{QStringLiteral("module"), o.module},
+                                                       {QStringLiteral("instance"), o.instance}})
+                                : QVariant();
+                            self->answerShellIntent(
+                                requestId, o.ok, result, o.ok ? QString() : o.message,
+                                [self, requestId, package, made = o.ok, result, heard](bool taken) {
+                                    if (!self) return;
+                                    self->m_confirmations->answered(requestId, made && taken, result);
+                                    // Fable's F5: made, and nobody heard it: the person is told.
+                                    if (const auto n = logos::lcn::madeButNotHeard(package, true, made, taken))
+                                        emit self->startupNoticeRequested(n->title, package, n->message);
+                                    if (heard) heard(taken);
+                                });
+                        });
+                    };
+                    // Fable's F5: one of intents_module's requests is carried out only if it is still
+                    // pending right before the store step; a failed listing counts as not.
+                    if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId)) {
+                        m_intentsHost->stillPending(requestId, [self, requestId, package, run, heard](bool listed) {
+                            if (!self) return;
+                            if (listed) {
+                                run();
+                                return;
+                            }
+                            qWarning().noquote() << "Store step for" << requestId
+                                                 << "not run: the request is no longer pending";
+                            if (self->m_storeOrder) self->m_storeOrder->forget(requestId);
+                            const auto n = logos::lcn::withdrawnBeforeChange(package, true);
+                            emit self->startupNoticeRequested(n.title, package, n.message);
+                            if (heard) heard(false);
+                        });
+                        return;
+                    }
+                    run();
                     return;
                 }
                 if (m_storeOrder) m_storeOrder->forget(requestId);
@@ -623,6 +651,16 @@ void MainUIBackend::wireIntents()
                                       if (heard) heard(taken);
                                   });
             });
+    }
+
+    // Fable's F5: one of intents_module's requests is carried out only if it is still pending right
+    // before the change; a failed listing counts as not. Anything else goes on.
+    if (m_packageCoordinator) {
+        m_packageCoordinator->setBeforeChange([this](const QString& requestId, std::function<void(bool)> go) {
+            if (m_intentsHost && m_intentsHost->ownsShellDelivery(requestId)) m_intentsHost->stillPending(requestId, go);
+            else go(true);
+        });
+        connect(m_packageCoordinator, &PackageCoordinator::changeNotice, this, &MainUIBackend::startupNoticeRequested);
     }
 
     // The shell's own provided capabilities, its `uses`, and the requester

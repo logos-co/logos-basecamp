@@ -286,6 +286,26 @@ void PackageCoordinator::openApp(const QString& name,
     emit installRequested(name, repositoryUrl);
 }
 
+void PackageCoordinator::whenStillAsked(const QString& requestId, const QString& name, std::function<void()> change)
+{
+    if (!m_beforeChange || requestId.isEmpty()) {
+        change();
+        return;
+    }
+    QPointer<PackageCoordinator> self(this);
+    m_beforeChange(requestId, [self, requestId, name, change](bool go) {
+        if (!self) return;
+        if (go) {
+            change();
+            return;
+        }
+        qWarning().noquote() << "Uninstall of" << name << "not carried out: the request is no longer pending";
+        const auto n = logos::lcn::withdrawnBeforeChange(name, false);
+        emit self->changeNotice(n.title, name, n.message);
+        self->finishIntent(requestId, false, QStringLiteral("cancelled"));
+    });
+}
+
 void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
                                                  const QStringList& optionalNames,
                                                  const QVariantMap& optionalVersionPins,
@@ -296,21 +316,32 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
     const PendingAction action = m_pendingAction;
     m_pendingAction = {};
 
-    // An uninstall that didn't finish is not approved as done: the requester hears why.
-    QString err;
-    if (!cascadeUnloadForPackage(moduleName, &err)) {
-        finishIntent(action.intentRequestId, false,
-                     QStringLiteral("%1 was not uninstalled: %2")
-                         .arg(moduleName, err.isEmpty() ? QStringLiteral("a step failed") : err));
-        return;
-    }
+    QPointer<PackageCoordinator> self(this);
+    whenStillAsked(action.intentRequestId, moduleName,
+                   [self, action, moduleName, optionalNames, optionalVersionPins, trustPublishers]() {
+        if (!self) return;
+        // An uninstall that didn't finish is not approved as done: the requester hears why.
+        QString err;
+        if (!self->cascadeUnloadForPackage(moduleName, &err)) {
+            self->finishIntent(action.intentRequestId, false,
+                               QStringLiteral("%1 was not uninstalled: %2")
+                                   .arg(moduleName, err.isEmpty() ? QStringLiteral("a step failed") : err));
+            return;
+        }
 
-    QVariantMap answer;
-    answer.insert(QStringLiteral("approved"), true);
-    answer.insert(QStringLiteral("optionalNames"), optionalNames);
-    answer.insert(QStringLiteral("optionalVersionPins"), optionalVersionPins);
-    answer.insert(QStringLiteral("trustPublishers"), trustPublishers);
-    finishIntent(action.intentRequestId, true, QString(), answer);
+        QVariantMap answer;
+        answer.insert(QStringLiteral("approved"), true);
+        answer.insert(QStringLiteral("optionalNames"), optionalNames);
+        answer.insert(QStringLiteral("optionalVersionPins"), optionalVersionPins);
+        answer.insert(QStringLiteral("trustPublishers"), trustPublishers);
+        self->finishIntent(action.intentRequestId, true, QString(), answer,
+                           [self, moduleName, asked = !action.intentRequestId.isEmpty()](bool taken) {
+                               // Fable's F5: made, and nobody heard it: the person is told.
+                               if (!self || !asked) return;
+                               if (const auto n = logos::lcn::madeButNotHeard(moduleName, false, true, taken))
+                                   emit self->changeNotice(n->title, moduleName, n->message);
+                           });
+    });
 }
 
 void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleNames)
@@ -319,19 +350,28 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleN
     const PendingAction action = m_pendingAction;
     m_pendingAction = {};
 
-    QStringList failed;
-    for (const QString& n : moduleNames) {
-        QString err;
-        if (!cascadeUnloadForPackage(n, &err)) failed << QStringLiteral("%1 (%2)").arg(n, err);
-    }
-    if (!failed.isEmpty()) {
-        finishIntent(action.intentRequestId, false,
-                     QStringLiteral("Not uninstalled: %1").arg(failed.join(QStringLiteral(", "))));
-        return;
-    }
+    QPointer<PackageCoordinator> self(this);
+    const QString names = moduleNames.join(QStringLiteral(", "));
+    whenStillAsked(action.intentRequestId, names, [self, action, moduleNames, names]() {
+        if (!self) return;
+        QStringList failed;
+        for (const QString& n : moduleNames) {
+            QString err;
+            if (!self->cascadeUnloadForPackage(n, &err)) failed << QStringLiteral("%1 (%2)").arg(n, err);
+        }
+        if (!failed.isEmpty()) {
+            self->finishIntent(action.intentRequestId, false,
+                               QStringLiteral("Not uninstalled: %1").arg(failed.join(QStringLiteral(", "))));
+            return;
+        }
 
-    finishIntent(action.intentRequestId, true, QString(),
-                 QVariantMap{{QStringLiteral("approved"), true}});
+        self->finishIntent(action.intentRequestId, true, QString(), QVariantMap{{QStringLiteral("approved"), true}},
+                           [self, names, asked = !action.intentRequestId.isEmpty()](bool taken) {
+                               if (!self || !asked) return;
+                               if (const auto n = logos::lcn::madeButNotHeard(names, false, true, taken))
+                                   emit self->changeNotice(n->title, names, n->message);
+                           });
+    });
 }
 
 void PackageCoordinator::cancelMultiUninstall(const QStringList&)

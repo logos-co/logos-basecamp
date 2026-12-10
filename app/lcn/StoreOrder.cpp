@@ -155,6 +155,27 @@ QString noVersionChangeYet(const QString& package) {
         .arg(package.isEmpty() ? QStringLiteral("the app") : package);
 }
 
+ChangeNotice withdrawnBeforeChange(const QString& package, bool install) {
+    const QString name = package.isEmpty() ? QStringLiteral("The app") : package;
+    return install ? ChangeNotice{QStringLiteral("Not installed"),
+                                  QStringLiteral("The app that asked withdrew its request before it was carried out, so "
+                                                 "%1 was not installed.").arg(name)}
+                   : ChangeNotice{QStringLiteral("Not uninstalled"),
+                                  QStringLiteral("The app that asked withdrew its request before it was carried out, so "
+                                                 "%1 was not uninstalled.").arg(name)};
+}
+
+std::optional<ChangeNotice> madeButNotHeard(const QString& package, bool install, bool made, bool taken) {
+    if (!made || taken) return std::nullopt;
+    const QString name = package.isEmpty() ? QStringLiteral("The app") : package;
+    return install ? ChangeNotice{QStringLiteral("Installed"),
+                                  QStringLiteral("%1 was installed and started as you approved. The app that asked had "
+                                                 "withdrawn its request by then, so it was not told.").arg(name)}
+                   : ChangeNotice{QStringLiteral("Uninstalled"),
+                                  QStringLiteral("%1 was uninstalled as you approved. The app that asked had withdrawn "
+                                                 "its request by then, so it was not told.").arg(name)};
+}
+
 std::optional<QString> confirmationRefusal(const QString& intent, const QString& package, bool versionChangesOffered) {
     if (!versionChangesOffered && intent == QLatin1String("basecamp.confirm_upgrade")) return noVersionChangeYet(package);
     return std::nullopt;

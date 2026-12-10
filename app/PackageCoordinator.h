@@ -69,6 +69,11 @@ public:
     // the legacy runtime turns it on (Fable's F2).
     void setVersionChangesOffered(bool offered) { m_versionChangesOffered = offered; }
     void setChangeInFlight(std::function<bool()> inFlight) { m_changeInFlight = std::move(inFlight); }
+    // Fable's F5: asked right before an approved uninstall is carried out, with the request it
+    // answers; `go(false)` (the request is no longer pending, or that cannot be told) stops it and
+    // nothing is changed. Unset: it goes on.
+    using BeforeChange = std::function<void(const QString& requestId, std::function<void(bool go)> go)>;
+    void setBeforeChange(BeforeChange before) { m_beforeChange = std::move(before); }
     void restoreAfterChange(const QString& change, bool made, std::function<void()> settled,
                             std::function<void()> moving);
 
@@ -133,6 +138,8 @@ signals:
     void uiPluginsFetched(const QVariantList& uiPlugins);
 
     void launchAppRequested(const QString& name);
+    // Something the person must be told about a change they approved (Fable's F5).
+    void changeNotice(const QString& title, const QString& name, const QString& message);
     void installRequested(const QString& name, const QString& repositoryUrl);
     void installedPackagesRead(const QVariantList& packages);
     void packageOnItsWay(const QString& name);
@@ -221,6 +228,9 @@ private:
     IntentResponder m_intentResponder;
     bool m_versionChangesOffered = false;   // fails closed (Fable's F2)
     std::function<bool()> m_changeInFlight;
+    BeforeChange m_beforeChange;
+    // Runs `change` once m_beforeChange lets it; else tells the person and answers the request.
+    void whenStillAsked(const QString& requestId, const QString& name, std::function<void()> change);
 
     QString m_pendingInstallRequestId;
     QString m_pendingInstallName;
