@@ -48,7 +48,10 @@ QString ShellPromptDialog::checkRequest(const qv::PromptRequest& request)
     QSet<QString> seen;
     for (const qv::PromptField& f : request.fields) {
         if (f.field.isEmpty()) return QStringLiteral("a prompt field has no name");
-        // Q4: with no label the sheet shows the name, so it is held to a label's rules.
+        // Q4: with no label the sheet shows the name, so it is held to a label's rules, with a label
+        // too. [IMPL] The 64 bytes are Basecamp's own limit: the interface sets no length for a field
+        // name (spec-module-interface l.268-271 at 6cac8335) and asks tooling to document its limits
+        // and fail explicitly past them (l.853-854). Here a longer name is refused as INVALID_PARAMS.
         if (QString why = checkText(f.field, 64, "a field's name", false); !why.isEmpty()) return why;
         if (seen.contains(f.field)) return QStringLiteral("a prompt field appears twice");
         seen.insert(f.field);
