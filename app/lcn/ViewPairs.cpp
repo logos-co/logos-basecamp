@@ -185,6 +185,31 @@ std::vector<std::pair<QString, QString>> OpenViewDecisions::noLongerHolding(cons
     return out;
 }
 
+void OpenViewDecisions::readSucceeded(qint64 atMs) {
+    m_failedReads = 0;
+    m_lastGoodReadMs = atMs;
+}
+
+std::vector<std::pair<QString, QString>> OpenViewDecisions::readFailed(qint64 atMs, const QString& error) {
+    std::vector<std::pair<QString, QString>> out;
+    if (m_open.empty()) {
+        m_failedReads = 0;
+        return out;
+    }
+    ++m_failedReads;
+    const qint64 sinceGood = atMs - m_lastGoodReadMs;
+    if (m_failedReads < kFailedReadsToClose || sinceGood < kNoGoodReadToCloseMs) return out;
+    for (const auto& open : m_open)
+        out.emplace_back(open.first, QStringLiteral("Logos Basecamp could not check that %1 is still the app it "
+                                                    "opened, %2 times in %3 s: %4")
+                                         .arg(open.first)
+                                         .arg(m_failedReads)
+                                         .arg(sinceGood / 1000)
+                                         .arg(error));
+    m_failedReads = 0;
+    return out;
+}
+
 QString viewNotOpenedMessage(const QString& app) {
     return QStringLiteral("%1 was not opened. Its screens would run with Logos Basecamp's own authority, since this "
                           "system has no confined view host. The node's operator has not marked %1 to run inside Logos "

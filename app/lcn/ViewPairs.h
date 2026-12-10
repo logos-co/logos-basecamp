@@ -130,8 +130,21 @@ public:
     // view-pairs' revision is the one a view was opened on.
     std::vector<std::pair<QString, QString>> noLongerHolding(const ViewPairsSnapshot& now) const;
 
+    // Q9 (Fable's step-1 review): a re-check that cannot read view-pairs. An opening needs a read, so
+    // a view is not kept open on no check either: once kFailedReadsToClose reads in a row have failed
+    // and no read has been good for kNoGoodReadToCloseMs, every open view is to close, with why. A
+    // good read starts it again. `atMs` is a monotonic clock in milliseconds.
+    static constexpr int kFailedReadsToClose = 3;           // [IMPL]
+    static constexpr qint64 kNoGoodReadToCloseMs = 30000;   // [IMPL] past a slow logosd's 10 s answers
+    void readSucceeded(qint64 atMs);
+    // The open views to close, with why, once both thresholds are passed; none before, and none when
+    // no view is open.
+    std::vector<std::pair<QString, QString>> readFailed(qint64 atMs, const QString& error);
+
 private:
     std::vector<std::pair<QString, ViewPairsSnapshot>> m_open;
+    int m_failedReads = 0;
+    qint64 m_lastGoodReadMs = 0;
 };
 
 // daemon-config `ui_views`, as far as the shell needs it.

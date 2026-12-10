@@ -589,6 +589,46 @@ private slots:
         QVERIFY(open.empty());
     }
 
+    // Q9 (Fable's step-1 review): a re-check that cannot read view-pairs. The open views close only
+    // after kFailedReadsToClose failures in a row spanning kNoGoodReadToCloseMs since the last good
+    // read, with why; a good read starts the count again. Planted controls: fewer failures over a long
+    // time, or many in a short one, close nothing; with no view open nothing is counted.
+    void openViewsCloseAfterReadsFailInARow()
+    {
+        ViewPairsSnapshot on;
+        on.revision = 3;
+        OpenViewDecisions open;
+        constexpr int n = OpenViewDecisions::kFailedReadsToClose;
+        constexpr qint64 window = OpenViewDecisions::kNoGoodReadToCloseMs;
+        static_assert(n >= 2);
+
+        // No view open: failures are not counted.
+        for (int i = 0; i < 2 * n; ++i) QVERIFY(open.readFailed(window * (i + 1), QStringLiteral("down")).empty());
+
+        open.opened(QStringLiteral("chat_ui"), on);
+        open.opened(QStringLiteral("storage_ui"), on);
+        open.readSucceeded(1000);
+        // Many failures in a short time: the window is not passed.
+        for (int i = 0; i < 3 * n; ++i) QVERIFY(open.readFailed(1000 + 100 * (i + 1), QStringLiteral("down")).empty());
+        // A good read starts it again; then fewer than n failures over a long time.
+        open.readSucceeded(5000);
+        for (int i = 1; i < n; ++i) QVERIFY(open.readFailed(5000 + i * window, QStringLiteral("down")).empty());
+        // The n-th, past the window: both views, with why.
+        const auto gone = open.readFailed(5000 + n * window, QStringLiteral("logosd did not answer view-pairs: timeout"));
+        QCOMPARE(gone.size(), std::size_t(2));
+        QCOMPARE(gone[0].first, QStringLiteral("chat_ui"));
+        QCOMPARE(gone[1].first, QStringLiteral("storage_ui"));
+        QCOMPARE(gone[0].second,
+                 QStringLiteral("Logos Basecamp could not check that chat_ui is still the app it opened, %1 times in "
+                                "%2 s: logosd did not answer view-pairs: timeout")
+                     .arg(n)
+                     .arg(n * window / 1000));
+        // The caller closes them (PluginLoader::viewClosed); none is left to count.
+        open.closed(QStringLiteral("chat_ui"));
+        open.closed(QStringLiteral("storage_ui"));
+        QVERIFY(open.readFailed(5000 + (n + 1) * window, QStringLiteral("down")).empty());
+    }
+
     // G1050 (basecamp-fixes): managed mode marks a built-in app in `in_process` only when the bundle
     // completed its pair; logosd refuses an `in_process` name that is no built-in app. Planted
     // control: with both pairs, both are marked, once each, after what the operator listed.

@@ -2,6 +2,7 @@
 
 #include "lcn/ViewPairs.h"
 
+#include <QElapsedTimer>
 #include <QMutex>
 #include <QObject>
 #include <QSet>
@@ -90,6 +91,8 @@ private:
     void mountSurface(const PluginLoadRequest& request);
     void setLoading(const QString& name, bool loading);
     void checkOpenViews(const logos::lcn::ViewPairsSnapshot& now);
+    // A view-pairs read failed: logged, and the open views close after a few in a row (Q9).
+    void recheckFailed(const QString& error);
     void pollOpenViews();
 
     IntentBridgeAdapter* m_intentAdapter = nullptr;
@@ -110,4 +113,5 @@ private:
     QTimer* m_openViewsCheck = nullptr;
     bool m_pollInFlight = false;
     quint64 m_viewsOpened = 0;
+    QElapsedTimer m_clock;  // for OpenViewDecisions' failed reads
 };

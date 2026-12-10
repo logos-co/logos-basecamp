@@ -86,6 +86,7 @@ PluginLoader::PluginLoader(CoreModuleManager* coreModuleManager, QObject* parent
     , m_coreModuleManager(coreModuleManager)
 {
     m_depLoader = new CoreDependencyLoader(this);
+    m_clock.start();
     m_openViewsCheck = new QTimer(this);
     m_openViewsCheck->setInterval(kOpenViewsCheckMs);
     connect(m_openViewsCheck, &QTimer::timeout, this, &PluginLoader::pollOpenViews);
@@ -343,13 +344,21 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
 #ifdef LOGOS_MOCK_BACKEND
     const bool marked = true;  // the fixture backend has no node and no operator (development only)
 #else
-    if (lcn) {
+    {
         QString pairsErr;
-        openedOn = lcn->viewPairs(&pairsErr);
-        if (!openedOn) qWarning().noquote() << "PluginLoader:" << pairsErr;
-        else checkOpenViews(*openedOn);  // the views already open, on the same read
+        openedOn = lcn ? lcn->viewPairs(&pairsErr) : std::nullopt;
+        if (!openedOn) {
+            // Q9 (Fable's step-1 review): a view opened with no read would never be checked again,
+            // and an unreadable answer is a no for every other check here too.
+            const QString why = lcn ? pairsErr : QStringLiteral("not connected to a node");
+            recheckFailed(why);
+            fail(QStringLiteral("Logos Basecamp could not confirm that %1 is the app it is opening: %2")
+                     .arg(request.name, why));
+            return;
+        }
+        checkOpenViews(*openedOn);  // the views already open, on the same read
     }
-    const bool marked = openedOn && openedOn->inProcess.contains(request.name);
+    const bool marked = openedOn->inProcess.contains(request.name);
 #endif
     const auto opening =
         logos::lcn::decideViewOpening(processHost, processHostConfined, marked, request.configuredPair);
@@ -451,7 +460,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     // Whether the opening still stands on what it was decided on (openingStillHolds): empty, or why
     // not. An unreadable view-pairs answer is a no.
     auto stillHolds = [this, openedOn, appName]() -> QString {
-        if (!openedOn) return {};
+        if (!openedOn) return {};  // the fixture backend only: every other opening has its read
         auto* rt = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
         QString pairsErr;
         const auto now = rt ? rt->viewPairs(&pairsErr) : std::nullopt;
@@ -519,7 +528,7 @@ void PluginLoader::recheckOpenViews()
     QString err;
     const auto now = rt->viewPairs(&err);
     if (!now) {
-        qWarning().noquote() << "PluginLoader: open views not checked again:" << err;
+        recheckFailed(err);
         return;
     }
     checkOpenViews(*now);
@@ -544,7 +553,7 @@ void PluginLoader::pollOpenViews()
             self->m_pollInFlight = false;
             if (self->m_viewsOpened != opened) return;
             if (!now) {
-                qWarning().noquote() << "PluginLoader: open views not checked again:" << err;
+                self->recheckFailed(err);
                 return;
             }
             self->checkOpenViews(*now);
@@ -553,8 +562,20 @@ void PluginLoader::pollOpenViews()
 #endif
 }
 
+void PluginLoader::recheckFailed(const QString& error)
+{
+    qWarning().noquote() << "PluginLoader: open views not checked again:" << error;
+    // Q9: past a few failed reads in a row, the open views close as a changed pair's would.
+    for (const auto& [name, why] : m_openViews.readFailed(m_clock.elapsed(), error)) {
+        viewClosed(name);
+        qWarning().noquote() << "PluginLoader:" << why << "Its view is closed.";
+        emit openViewNoLongerHolds(name, why);
+    }
+}
+
 void PluginLoader::checkOpenViews(const logos::lcn::ViewPairsSnapshot& now)
 {
+    m_openViews.readSucceeded(m_clock.elapsed());
     for (const auto& [name, why] : m_openViews.noLongerHolding(now)) {
         viewClosed(name);  // reported once
         qWarning().noquote() << "PluginLoader:" << why << "Its view is closed.";
