@@ -3191,7 +3191,7 @@ test("intents: a package confirmation closes when its request ends, and the next
     store = await findByObjectName(app.inspector, "pmui.BackendStore");
     if (!store) throw new Error("Package Manager's view is not up yet");
   }, { timeout: 30000, interval: 500, description: "Package Manager's view" });
-  await evalOn(app, store.id, '(logos.request("basecamp.packages.confirm_install", ' +
+  await evalOn(app, store.id, '(logos.request("basecamp.confirm_install", ' +
                               '{ name: "probe_pkg" }, function () {}), "sent")');
   await app.waitFor(async () => {
     if ((await visibilityOf(app, "confirmationDialog.installGate")) !== true)
@@ -3207,7 +3207,7 @@ test("intents: a package confirmation closes when its request ends, and the next
     appManager = await findByObjectName(app.inspector, "appManager");
     if (!appManager) throw new Error("App Manager's view is not up yet");
   }, { timeout: 30000, interval: 500, description: "App Manager's view" });
-  await evalOn(app, appManager.id, '(logos.request("basecamp.packages.confirm_install", ' +
+  await evalOn(app, appManager.id, '(logos.request("basecamp.confirm_install", ' +
                                    '{ name: "probe_next" }, function () {}), "sent")');
   const gate = await findByObjectName(app.inspector, "confirmationDialog.installGate");
   await evalOn(app, welcome.id, '(backend.unloadUiModule("package_manager_ui"), "unloaded")');

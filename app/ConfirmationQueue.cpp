@@ -7,9 +7,9 @@
 
 namespace {
 
-const QString kConfirmInstall = QStringLiteral("basecamp.packages.confirm_install");
-const QString kConfirmUpgrade = QStringLiteral("basecamp.packages.confirm_upgrade");
-const QString kConfirmUninstall = QStringLiteral("basecamp.packages.confirm_uninstall");
+const QString kConfirmInstall = QStringLiteral("basecamp.confirm_install");
+const QString kConfirmUpgrade = QStringLiteral("basecamp.confirm_upgrade");
+const QString kConfirmUninstall = QStringLiteral("basecamp.confirm_uninstall");
 
 // Shown while another change is made, as its app holds what is approved
 // until its turn.

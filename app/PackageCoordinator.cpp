@@ -168,7 +168,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
     const QString name = params.value(QStringLiteral("name")).toString();
     const bool bundled = requesterIsBundled(requesterName);
 
-    if (intent == QLatin1String("basecamp.packages.confirm_install")) {
+    if (intent == QLatin1String("basecamp.confirm_install")) {
         if (!m_pendingInstallRequestId.isEmpty()) {
             finishIntent(dispatchId, false, QStringLiteral("busy"));
             return;
@@ -189,7 +189,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         return;
     }
 
-    if (intent == QLatin1String("basecamp.packages.confirm_upgrade")) {
+    if (intent == QLatin1String("basecamp.confirm_upgrade")) {
         if (m_pendingAction.op != PendingOp::None) {
             finishIntent(dispatchId, false, QStringLiteral("busy"));
             return;
@@ -208,7 +208,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         return;
     }
 
-    if (intent == QLatin1String("basecamp.packages.confirm_uninstall")) {
+    if (intent == QLatin1String("basecamp.confirm_uninstall")) {
         if (m_pendingAction.op != PendingOp::None) {
             finishIntent(dispatchId, false, QStringLiteral("busy"));
             return;

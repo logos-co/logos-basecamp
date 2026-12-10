@@ -196,7 +196,12 @@ void TestShellIntents::testPreRenameNamesAreGone()
     for (const QString& old : { QStringLiteral("logos.repositories.manage"),
                                 QStringLiteral("logos.packages.confirm_install"),
                                 QStringLiteral("logos.packages.confirm_uninstall"),
-                                QStringLiteral("logos.packages.confirm_upgrade") }) {
+                                QStringLiteral("logos.packages.confirm_upgrade"),
+                                // The intents module's names are the contract (G985), so these went
+                                // the same way, with no alias either.
+                                QStringLiteral("basecamp.packages.confirm_install"),
+                                QStringLiteral("basecamp.packages.confirm_uninstall"),
+                                QStringLiteral("basecamp.packages.confirm_upgrade") }) {
         QVERIFY2(registry->resolve(old).status == IntentRegistry::None,
                  qPrintable(QStringLiteral("pre-rename name still resolves: %1")
                                 .arg(old)));

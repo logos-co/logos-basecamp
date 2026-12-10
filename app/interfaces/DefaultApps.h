@@ -41,9 +41,9 @@ inline QString backendOf(const QString& app)
 inline const QList<DefaultApp>& table()
 {
     static const QList<DefaultApp> rows = [] {
-        const QStringList confirm{QStringLiteral("basecamp.packages.confirm_install"),
-                                  QStringLiteral("basecamp.packages.confirm_uninstall"),
-                                  QStringLiteral("basecamp.packages.confirm_upgrade")};
+        const QStringList confirm{QStringLiteral("basecamp.confirm_install"),
+                                  QStringLiteral("basecamp.confirm_uninstall"),
+                                  QStringLiteral("basecamp.confirm_upgrade")};
         return QList<DefaultApp>{
             {Slot::Apps, QStringLiteral("app_manager_ui"), ShellSection::AppManager, confirm,
              false, true, {QStringLiteral("apps.install"), QStringLiteral("apps.search")}},

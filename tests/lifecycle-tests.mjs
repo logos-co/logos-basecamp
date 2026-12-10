@@ -643,7 +643,7 @@ async function pickVersion(app, row, version) {
 }
 
 // B2. The first install from App Manager, end to end: its backend asks
-// Basecamp (basecamp.packages.confirm_install, through intents_module), the
+// Basecamp (basecamp.confirm_install, through intents_module), the
 // gate names App Manager as the asker, and on Install the backend downloads
 // exactly the approved release from the repository and installs it. Then the
 // way back: App Manager asks to uninstall it (confirm_uninstall), Basecamp
@@ -1070,7 +1070,7 @@ results.push(await runTest("fresh plan: a removal let through after an install i
     // Package Manager asks to remove dep_lib; it waits behind the install.
     await openPackageManager(app);
     const store = await app.requireObject("pmui.BackendStore", APP_MANAGER_WAIT_MS);
-    await app.evalOn(store, '(logos.request("basecamp.packages.confirm_uninstall", ' +
+    await app.evalOn(store, '(logos.request("basecamp.confirm_uninstall", ' +
                             '{ names: ["dep_lib"] }, function () {}), "sent")');
     await confirm();
 
@@ -1278,7 +1278,7 @@ async function endedChangeLetsTheNextThrough(app, userDir, { repo, keep, then, a
 
   await openPackageManager(app);
   const store = await app.requireObject("pmui.BackendStore", APP_MANAGER_WAIT_MS);
-  await app.evalOn(store, '(logos.request("basecamp.packages.confirm_uninstall", ' +
+  await app.evalOn(store, '(logos.request("basecamp.confirm_uninstall", ' +
                           `{ names: [${JSON.stringify(keep)}] }, function () {}), "sent")`);
   // Well inside the two minutes.
   const dialog = await app.requireObject("uninstallDialog", 20000);

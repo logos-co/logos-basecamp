@@ -9,9 +9,9 @@ class IntentRegistry;
 namespace ShellIntents {
 
 inline const QStringList kPackageConfirmIntents = {
-    QStringLiteral("basecamp.packages.confirm_install"),
-    QStringLiteral("basecamp.packages.confirm_uninstall"),
-    QStringLiteral("basecamp.packages.confirm_upgrade"),
+    QStringLiteral("basecamp.confirm_install"),
+    QStringLiteral("basecamp.confirm_uninstall"),
+    QStringLiteral("basecamp.confirm_upgrade"),
 };
 
 // Host-mediated interactive consent capabilities (native OS/C++ dialogs — NEVER

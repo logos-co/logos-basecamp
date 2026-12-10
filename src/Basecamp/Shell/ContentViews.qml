@@ -29,7 +29,7 @@ Item {
         // answered, or the requester waits out the full deadline for a reply
         // never coming.
         //
-        // NOT EVERY SHELL INTENT REACHES HERE. `basecamp.packages.confirm_*` is
+        // NOT EVERY SHELL INTENT REACHES HERE. `basecamp.confirm_*` is
         // intercepted in C++ before this signal is emitted — see
         // kPackageConfirmIntents in MainUIBackend.cpp. Those need the
         // cascade-unload, the dependent caches and a pending dispatch id, and

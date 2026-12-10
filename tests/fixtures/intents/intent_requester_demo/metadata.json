@@ -24,7 +24,7 @@
       "intent": "test.handoff"
     },
     {
-      "intent": "basecamp.packages.confirm_install"
+      "intent": "basecamp.confirm_install"
     }
   ]
 }

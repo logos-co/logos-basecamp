@@ -111,7 +111,7 @@ Rectangle {
                 Text { anchors.centerIn: parent; text: "Ask to install" }
                 MouseArea {
                     anchors.fill: parent
-                    onClicked: root.backend.ask("basecamp.packages.confirm_install", "", true)
+                    onClicked: root.backend.ask("basecamp.confirm_install", "", true)
                 }
             }
         }

@@ -153,12 +153,12 @@ private slots:
     {
         const QList<DefaultApp> rows{
             {Slot::Packages, QStringLiteral("package_manager_ui"), ShellSection::PackageManager,
-             {QStringLiteral("basecamp.packages.confirm_install")}, true, true},
+             {QStringLiteral("basecamp.confirm_install")}, true, true},
             {Slot::Packages, QStringLiteral("viewer_ui"), ShellSection::Settings,
-             {QStringLiteral("basecamp.packages.confirm_install")}, false, false},
+             {QStringLiteral("basecamp.confirm_install")}, false, false},
         };
         QCOMPARE(apps(rows), (QStringList{QStringLiteral("package_manager_ui"), QStringLiteral("viewer_ui")}));
-        QCOMPARE(requestersFor(QStringLiteral("basecamp.packages.confirm_install"), rows),
+        QCOMPARE(requestersFor(QStringLiteral("basecamp.confirm_install"), rows),
                  (QStringList{QStringLiteral("package_manager_ui"), QStringLiteral("package_manager_ui_backend"),
                               QStringLiteral("viewer_ui"), QStringLiteral("viewer_ui_backend")}));
         QCOMPARE(packageModuleCallers(rows),

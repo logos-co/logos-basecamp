@@ -631,7 +631,7 @@ sections:
       between the shell's own sections: nothing crosses a boundary, nothing is
       destructive, and confirming a navigation the user just asked for is a
       dialog answering itself. It stops being right the moment an entry mutates
-      state — which is why the three `basecamp.packages.confirm_*` intents are
+      state — which is why the three `basecamp.confirm_*` intents are
       deliberately absent, and must stay absent.
 
       Each launch below is a separate cold start, because the OS hands a URL to
@@ -704,7 +704,7 @@ sections:
         ui_test:
           setup:
             - 'mkdir -p "$PWD/testdata/links-home"'
-          launch: 'env HOME="$PWD/testdata/links-home" USERPROFILE="$PWD/testdata/links-home" LOGOS_NO_SCHEME_REGISTER=1 ./bin-bundle-dir-inspector/bin/LogosBasecamp{exe} --user-dir "$PWD/testdata/links-user" --uri=basecamp://intent/basecamp.packages.confirm_uninstall'
+          launch: 'env HOME="$PWD/testdata/links-home" USERPROFILE="$PWD/testdata/links-home" LOGOS_NO_SCHEME_REGISTER=1 ./bin-bundle-dir-inspector/bin/LogosBasecamp{exe} --user-dir "$PWD/testdata/links-user" --uri=basecamp://intent/basecamp.confirm_uninstall'
           qt_mcp: "logos-qt-mcp"
           launch_timeout: 300
           tests:

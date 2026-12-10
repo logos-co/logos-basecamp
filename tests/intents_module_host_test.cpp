@@ -1084,12 +1084,12 @@ void TestIntentsModuleHost::theShellsOwnIntentGoesToTheShellProvider()
         return 1;
     });
     m.work.append(item("deliver", "w1", {
-        {QStringLiteral("intent"), QStringLiteral("basecamp.packages.confirm_install")},
+        {QStringLiteral("intent"), QStringLiteral("basecamp.confirm_install")},
         {QStringLiteral("requester"), QStringLiteral("package_manager_ui_backend")},
         {QStringLiteral("params"), QJsonObject{{QStringLiteral("name"), QStringLiteral("chat_ui")}}}}));
     host.pullWork();
 
-    QCOMPARE(got, (QStringList{QStringLiteral("w1"), QStringLiteral("basecamp.packages.confirm_install"),
+    QCOMPARE(got, (QStringList{QStringLiteral("w1"), QStringLiteral("basecamp.confirm_install"),
                                QStringLiteral("package_manager_ui")}));
     QCOMPARE(gotParams.value(QStringLiteral("name")).toString(), QStringLiteral("chat_ui"));
     QVERIFY(host.ownsShellDelivery(QStringLiteral("w1")));
@@ -1127,7 +1127,7 @@ void TestIntentsModuleHost::aWithdrawnShellDeliveryIsNotAnswered()
     IntentsModuleHost host(m.call());
     makeReady(host);
     host.setShellProvider([](const QString&, const QString&, const QVariantMap&, const QString&) { return 1; });
-    m.work.append(item("deliver", "w1", {{QStringLiteral("intent"), QStringLiteral("basecamp.packages.confirm_uninstall")}}));
+    m.work.append(item("deliver", "w1", {{QStringLiteral("intent"), QStringLiteral("basecamp.confirm_uninstall")}}));
     host.pullWork();
     m.work.append(item("dismiss", "w2", {{QStringLiteral("work"), QStringLiteral("w1")}}));
     host.pullWork();
@@ -1737,7 +1737,7 @@ void TestIntentsModuleHost::aRestartForgetsUnspentClicks()
 
 QJsonObject deliverConfirm(const char* id)
 {
-    return item("deliver", id, {{QStringLiteral("intent"), QStringLiteral("basecamp.packages.confirm_install")},
+    return item("deliver", id, {{QStringLiteral("intent"), QStringLiteral("basecamp.confirm_install")},
                                 {QStringLiteral("requester"), QStringLiteral("package_manager_ui_backend")}});
 }
 

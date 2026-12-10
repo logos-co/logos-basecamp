@@ -153,7 +153,7 @@ test("intents_module: the pending list holds 4 per app, and cancelling empties i
 test("intents_module: only the Package Manager may ask to confirm an install", async (app) => {
   await click(app, "requester.confirmInstall");
   await waitForText(app, "requester.status", "Status: #8 clicked: error: unavailable");
-  if (!sessionLog().includes("refused basecamp.packages.confirm_install from intent_module_requester_backend"))
+  if (!sessionLog().includes("refused basecamp.confirm_install from intent_module_requester_backend"))
     throw new Error("the confirmation was not refused by the restriction");
   if (await shellEval(app, "backend.currentActiveSectionIndex") !== 0)
     throw new Error("the refused confirmation moved the shell");

@@ -45,7 +45,7 @@ Nothing is signed yet, so a name is a claim rather than an identity. §6 sets ou
 | Payload is the wrong shape | `bad_request` — fix what you sent rather than retrying |
 | User dismisses the chooser | `cancelled`, distinct from "nobody was there" |
 | Provider declares but ships no handler | `timeout` after 20s, with a log warning naming it |
-| The shell is the provider | `basecamp.repositories.manage`, `basecamp.settings.open`, `basecamp.apps.open`, `basecamp.apps.launch` and the three `basecamp.packages.confirm_*` are serviced by Basecamp itself |
+| The shell is the provider | `basecamp.repositories.manage`, `basecamp.settings.open`, `basecamp.apps.open`, `basecamp.apps.launch` and the three `basecamp.confirm_*` are serviced by Basecamp itself |
 | A `basecamp://` link is clicked | Becomes an intent from a requester the shell mints — never the shell itself, so the chooser still applies (§7) |
 | Requester is not on a restricted intent's list | `unavailable`, floored — indistinguishable from "nothing provides it" |
 
@@ -135,9 +135,9 @@ Registered in code (`registerShellProvider`), because the shell has no `metadata
 | `basecamp.settings.open` | navigation | yes |
 | `basecamp.apps.open` | navigation | yes |
 | `basecamp.apps.launch` | navigation, takes `{ "app": … }` | yes |
-| `basecamp.packages.confirm_install` | dialog | no |
-| `basecamp.packages.confirm_uninstall` | dialog, restricted | no |
-| `basecamp.packages.confirm_upgrade` | dialog, restricted | no |
+| `basecamp.confirm_install` | dialog | no |
+| `basecamp.confirm_uninstall` | dialog, restricted | no |
+| `basecamp.confirm_upgrade` | dialog, restricted | no |
 
 The navigation group is all hand-offs: `ok` means "you are there", not "we are done", so returning the user would undo the request.
 
@@ -152,6 +152,8 @@ The answer is constant because "launch X, tell me if it worked" is otherwise an 
 Note the asymmetry that makes this workable: from a link there is no oracle at all, because nothing returns to the browser and the user clicked it themselves. The constant answer is what makes the app-to-app case safe as well.
 
 **These were `logos.*` before the namespace split, and no alias is carried.** `package_manager_ui` is the only consumer and was never released declaring the old names, so no installed copy asks for them. That makes a compatibility window pure cost: restrictions are keyed on the name as submitted and checked before delivery, so a surviving `logos.packages.confirm_uninstall` would be a second live path to a restricted, destructive capability — and one nothing on disk would ever have used.
+
+**The confirmations were `basecamp.packages.confirm_*` until intents_module's names became the contract (G985), and no alias is carried for those either.** The module routes `basecamp.confirm_install`, `basecamp.confirm_upgrade` and `basecamp.confirm_uninstall` to the presenter, so the shell's names, its restrictions included, had matched nothing the module sent.
 
 ---
 
@@ -182,7 +184,7 @@ Anything else a provider returns is coerced to `failed` — free text in the cal
 
 **Some intents restrict who may ask.** A provider-side allow-list, declared in code beside the shell's own `provides` (`IntentRegistry::restrictIntentToRequesters`). Absent = unrestricted, which is every intent except the three package confirmations.
 
-It exists because attribution is not always enough. Showing who asked works when the user has context to judge against — they clicked something, and "Chat App wants to send funds" is a question they can answer. An *unsolicited* prompt to remove or downgrade one of your packages has no such context, and its correct answer is always no. A dialog whose right answer is unconditional can only cost you: it trains dismissal, and one mis-click is destructive and not undoable. So all three `basecamp.packages.confirm_*` are restricted to the installer apps (the `apps` and `packages` slots, `app/interfaces/DefaultApps.h`) and their backends. An app saying "you need X" is still legitimate: it asks for `apps.install` (App Manager shows the app X) or `packages.install` (Package Manager shows the package X), and the person's click on Install there raises the confirmation. App Manager asks on the request itself only when Basecamp made it (the person's click there), so another app's request can't open a dialog worded as App Manager's.
+It exists because attribution is not always enough. Showing who asked works when the user has context to judge against — they clicked something, and "Chat App wants to send funds" is a question they can answer. An *unsolicited* prompt to remove or downgrade one of your packages has no such context, and its correct answer is always no. A dialog whose right answer is unconditional can only cost you: it trains dismissal, and one mis-click is destructive and not undoable. So all three `basecamp.confirm_*` are restricted to the installer apps (the `apps` and `packages` slots, `app/interfaces/DefaultApps.h`) and their backends. An app saying "you need X" is still legitimate: it asks for `apps.install` (App Manager shows the app X) or `packages.install` (Package Manager shows the package X), and the person's click on Install there raises the confirmation. App Manager asks on the request itself only when Basecamp made it (the person's click there), so another app's request can't open a dialog worded as App Manager's.
 
 The install and upgrade confirmations resolve optional packages throughout the
 required dependency tree. Available options start checked; unavailable options

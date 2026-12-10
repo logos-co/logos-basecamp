@@ -351,16 +351,16 @@ void TestIntentBroker::testRestrictedRequesterIsDeniedIndistinguishably()
     // would hand an app an oracle for what the shell can do.
     QTemporaryDir root;
     const QString evil = writeApp(root, QStringLiteral("evil"),
-        R"({"uses":[{"intent":"basecamp.packages.confirm_uninstall"}]})");
+        R"({"uses":[{"intent":"basecamp.confirm_uninstall"}]})");
     IntentRegistry registry;
     registry.rebuild({ { QStringLiteral("evil_ui"), plugin(evil) } }, nullptr, nullptr);
 
     // The shell really does provide it — so a leak here would be observable.
     registry.registerShellProvider(QStringLiteral("main_ui"),
-        { QStringLiteral("basecamp.packages.confirm_uninstall") }, {},
+        { QStringLiteral("basecamp.confirm_uninstall") }, {},
         QStringLiteral("Logos"), QString());
     registry.restrictIntentToRequesters(
-        QStringLiteral("basecamp.packages.confirm_uninstall"),
+        QStringLiteral("basecamp.confirm_uninstall"),
         { QStringLiteral("package_manager_ui") });
 
     FakePresenter presenter;
@@ -372,7 +372,7 @@ void TestIntentBroker::testRestrictedRequesterIsDeniedIndistinguishably()
 
     QElapsedTimer timer; timer.start();
     broker.submit(&evilEndpoint, QStringLiteral("req-1"),
-                  QStringLiteral("basecamp.packages.confirm_uninstall"), {});
+                  QStringLiteral("basecamp.confirm_uninstall"), {});
     spin(500);
 
     QCOMPARE(evilEndpoint.results.size(), 1);
@@ -2124,7 +2124,7 @@ void TestIntentBroker::testChooserAnsweringDuringDismissIsSafe()
 
 namespace {
 
-// chat_ui may ask for the shell's basecamp.packages.confirm_install.
+// chat_ui may ask for the shell's basecamp.confirm_install.
 struct ShellConfirmWorld {
     QTemporaryDir root;
     IntentRegistry registry;
@@ -2136,7 +2136,7 @@ struct ShellConfirmWorld {
     {
         const QString requester = writeApp(root, QStringLiteral("chat_ui"), R"({
             "name": "chat_ui", "type": "ui_qml",
-            "uses": [ { "intent": "basecamp.packages.confirm_install" } ]
+            "uses": [ { "intent": "basecamp.confirm_install" } ]
         })");
         QMap<QString, QVariantMap> plugins;
         plugins.insert(QStringLiteral("chat_ui"),
@@ -2145,14 +2145,14 @@ struct ShellConfirmWorld {
         registry.rebuild(plugins, [](const QString& n) { return n; },
                          [](const QString&) { return QString(); });
         registry.registerShellProvider(QStringLiteral("main_ui"),
-                                       {QStringLiteral("basecamp.packages.confirm_install")}, {},
+                                       {QStringLiteral("basecamp.confirm_install")}, {},
                                        QStringLiteral("Logos"), QString());
         broker = std::make_unique<IntentBroker>(&registry, &presenter);
         broker->setTimeouts(5000, 5000, 20);
         broker->registerEndpoint(QStringLiteral("chat_ui"), &chatEndpoint);
         broker->registerEndpoint(QStringLiteral("main_ui"), &shellEndpoint);
         broker->submit(&chatEndpoint, QStringLiteral("req-1"),
-                       QStringLiteral("basecamp.packages.confirm_install"), {});
+                       QStringLiteral("basecamp.confirm_install"), {});
         spin(80);
     }
 };

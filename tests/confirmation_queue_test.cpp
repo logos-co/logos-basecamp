@@ -10,8 +10,8 @@
 
 namespace {
 
-const QString kInstall = QStringLiteral("basecamp.packages.confirm_install");
-const QString kUninstall = QStringLiteral("basecamp.packages.confirm_uninstall");
+const QString kInstall = QStringLiteral("basecamp.confirm_install");
+const QString kUninstall = QStringLiteral("basecamp.confirm_uninstall");
 const QString kAppManager = QStringLiteral("app_manager_ui");
 const QString kPackageManager = QStringLiteral("package_manager_ui");
 

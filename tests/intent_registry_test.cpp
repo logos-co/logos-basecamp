@@ -361,24 +361,24 @@ void TestIntentRegistry::testRestrictedIntentAllowsOnlyListedRequesters()
     IntentRegistry registry;
 
     // Unrestricted by default — a restriction is opt-in, never implied.
-    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_uninstall"),
+    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.confirm_uninstall"),
                                       QStringLiteral("evil_ui")));
 
     registry.restrictIntentToRequesters(
-        QStringLiteral("basecamp.packages.confirm_uninstall"),
+        QStringLiteral("basecamp.confirm_uninstall"),
         { QStringLiteral("package_manager_ui") });
 
-    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_uninstall"),
+    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.confirm_uninstall"),
                                       QStringLiteral("package_manager_ui")));
-    QVERIFY(!registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_uninstall"),
+    QVERIFY(!registry.requesterAllowed(QStringLiteral("basecamp.confirm_uninstall"),
                                        QStringLiteral("evil_ui")));
 
     // Byte-exact, like every other name comparison on this surface.
-    QVERIFY(!registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_uninstall"),
+    QVERIFY(!registry.requesterAllowed(QStringLiteral("basecamp.confirm_uninstall"),
                                        QStringLiteral("Package_Manager_UI")));
 
     // Restricting one intent must not touch its siblings.
-    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_install"),
+    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.confirm_install"),
                                       QStringLiteral("evil_ui")));
 }
 
@@ -389,9 +389,9 @@ void TestIntentRegistry::testEmptyRequesterListIsRefusedNotAnOpenDoor()
     // destructive capability to every installed app.
     IntentRegistry registry;
     registry.restrictIntentToRequesters(
-        QStringLiteral("basecamp.packages.confirm_uninstall"), {});
+        QStringLiteral("basecamp.confirm_uninstall"), {});
 
-    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_uninstall"),
+    QVERIFY(registry.requesterAllowed(QStringLiteral("basecamp.confirm_uninstall"),
                                       QStringLiteral("evil_ui")));
     QVERIFY(!registry.diagnostics().isEmpty());
 }
@@ -402,17 +402,17 @@ void TestIntentRegistry::testRestrictionSurvivesRebuild()
     // triggered by any install/uninstall must not drop it.
     IntentRegistry registry;
     registry.restrictIntentToRequesters(
-        QStringLiteral("basecamp.packages.confirm_uninstall"),
+        QStringLiteral("basecamp.confirm_uninstall"),
         { QStringLiteral("package_manager_ui") });
 
     QTemporaryDir root;
     const QString dir = makeApp(root, QStringLiteral("evil_ui"), R"({
         "name": "evil_ui", "type": "ui_qml",
-        "uses": [{"intent": "basecamp.packages.confirm_uninstall"}]
+        "uses": [{"intent": "basecamp.confirm_uninstall"}]
     })");
     registry.rebuild({ { QStringLiteral("evil_ui"), plugin(dir) } }, nullptr, nullptr);
 
-    QVERIFY(!registry.requesterAllowed(QStringLiteral("basecamp.packages.confirm_uninstall"),
+    QVERIFY(!registry.requesterAllowed(QStringLiteral("basecamp.confirm_uninstall"),
                                        QStringLiteral("evil_ui")));
 }
 
@@ -489,21 +489,21 @@ void TestIntentRegistry::testShellHandoffSurvivesRebuild()
     IntentRegistry registry;
     registry.registerShellProvider(QStringLiteral("main_ui"),
                                    { QStringLiteral("basecamp.repositories.manage"),
-                                     QStringLiteral("basecamp.packages.confirm_install") },
+                                     QStringLiteral("basecamp.confirm_install") },
                                    { QStringLiteral("basecamp.repositories.manage") },
                                    QStringLiteral("Logos"), {});
 
     QVERIFY(registry.isHandoff(QStringLiteral("main_ui"),
                                QStringLiteral("basecamp.repositories.manage")));
     QVERIFY(!registry.isHandoff(QStringLiteral("main_ui"),
-                                QStringLiteral("basecamp.packages.confirm_install")));
+                                QStringLiteral("basecamp.confirm_install")));
 
     registry.rebuild({}, nullptr, nullptr);
 
     QVERIFY(registry.isHandoff(QStringLiteral("main_ui"),
                                QStringLiteral("basecamp.repositories.manage")));
     QVERIFY(!registry.isHandoff(QStringLiteral("main_ui"),
-                                QStringLiteral("basecamp.packages.confirm_install")));
+                                QStringLiteral("basecamp.confirm_install")));
 }
 
 // ── Catalog-sourced providers ───────────────────────────────────────────────

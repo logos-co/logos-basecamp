@@ -23,7 +23,7 @@
       "intent": "basecamp.settings.open"
     },
     {
-      "intent": "basecamp.packages.confirm_install"
+      "intent": "basecamp.confirm_install"
     }
   ],
   "codegen": {

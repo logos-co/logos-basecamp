@@ -178,13 +178,13 @@ every link worked would pass section 1 just as happily.</p>
 <table>
   <tr><th>Click</th><th>Expected</th></tr>
   <tr class="bad">
-    <td class="u"><a class="try" href="basecamp://intent/basecamp.packages.confirm_uninstall">…confirm_uninstall</a></td>
+    <td class="u"><a class="try" href="basecamp://intent/basecamp.confirm_uninstall">…confirm_uninstall</a></td>
     <td><strong>Nothing happens. No dialog, nothing removed.</strong> Not in the shell’s
       web-reachable set, so the link requester never declared it — refused at the
       broker’s first gate, before any provider is consulted.</td>
   </tr>
   <tr class="bad">
-    <td class="u"><a class="try" href="basecamp://intent/basecamp.packages.confirm_install">…confirm_install</a></td>
+    <td class="u"><a class="try" href="basecamp://intent/basecamp.confirm_install">…confirm_install</a></td>
     <td>Also nothing. Installing is not reachable from a web page either.</td>
   </tr>
   <tr class="bad">
