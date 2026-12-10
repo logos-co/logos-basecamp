@@ -83,6 +83,11 @@ std::optional<QString> httpsHost(const QByteArray& url);
 // URL (the owner's "5 yes": the sheet shows the source's host); for the local store, its digest
 // shortened; for any other, the binding and the locator shortened. Nullopt when an HTTPS locator
 // breaks the provider's rules: the confirmation is refused as bad-request.
+// How much of an address the sheet shows: whole up to kShownUrlChars, else its first kShownUrlHead and
+// last kShownUrlTail characters around an ellipsis.
+inline constexpr int kShownUrlChars = 96;
+inline constexpr int kShownUrlHead = 64;
+inline constexpr int kShownUrlTail = 24;
 std::optional<QString> sourceLabel(const PackageSource& source, BindingKind kind);
 
 // What `package inspect` says before the sheet: the commitment the person approves, and the

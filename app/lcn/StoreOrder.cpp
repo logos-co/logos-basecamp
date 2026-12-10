@@ -67,7 +67,14 @@ std::optional<QString> sourceLabel(const PackageSource& source, BindingKind kind
     case BindingKind::Https: {
         const auto host = httpsHost(source.object);
         if (!host) return std::nullopt;
-        return QStringLiteral("%1 (%2)").arg(*host, QString::fromLatin1(source.object));
+        // The host first, then the URL, shortened in the middle past kShownUrlChars (Fable's smaller
+        // point on 70b4d0a): its start and its end (the file) stay. Printable ASCII, so any cut is
+        // between characters.
+        const QString url = QString::fromLatin1(source.object);
+        const QString shown = url.size() <= kShownUrlChars
+            ? url
+            : url.left(kShownUrlHead) + QStringLiteral("…") + url.right(kShownUrlTail);
+        return QStringLiteral("%1 (%2)").arg(*host, shown);
     }
     case BindingKind::LocalStore:
         return QStringLiteral("the package store on this device (%1)").arg(shortLocator);

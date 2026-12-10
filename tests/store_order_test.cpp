@@ -568,6 +568,17 @@ void TestStoreOrder::anAddressSourceShowsItsHost() {
     }
     // A user part after the host's path is not userinfo.
     QCOMPARE(httpsHost(QByteArrayLiteral("https://a.example/x@y")).value_or(QString()), QStringLiteral("a.example"));
+    // Fable's smaller point on 70b4d0a: a long URL went on the sheet whole, up to 4096 bytes. It is
+    // shortened in the middle, its start and its file kept. Planted control: the short one above is
+    // whole.
+    PackageSource longSrc;
+    longSrc.storage = QStringLiteral("https");
+    longSrc.object = QByteArray("https://packages.example.org/") + QByteArray(3000, 'a') + QByteArray("/chat_ui-1.2.0.lgx");
+    const QString label = sourceLabel(longSrc, BindingKind::Https).value_or(QString());
+    QVERIFY(label.startsWith(QStringLiteral("packages.example.org (https://packages.example.org/aaa")));
+    QVERIFY(label.endsWith(QStringLiteral("/chat_ui-1.2.0.lgx)")));
+    QVERIFY(label.contains(QStringLiteral("…")));
+    QVERIFY2(label.size() <= QStringLiteral("packages.example.org ()").size() + kShownUrlChars, qUtf8Printable(label));
 }
 
 // Fable's F5 ruling: a change that was made while the app that asked withdrew is told on screen;
