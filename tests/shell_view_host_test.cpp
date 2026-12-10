@@ -530,8 +530,9 @@ private slots:
     // A view whose instance holds its answers asks to close 200 ids. Another app's pick, on its own
     // instance, is answered at once, and one close of the first view is on the wire. Let go, the
     // closes run in order, each id once, up to the 64 that wait; the rest are dropped. Planted control
-    // (each close straight to the pool, as Q7 had it): eight closes are on the wire, and the other
-    // app's pick waits behind them.
+    // (each close straight to the pool, as Q7 had it): the other app's pick waits behind the held
+    // closes and is not answered within 3 s; the test fails there. The bound is per view: eight slow
+    // views open at once can still hold the pool (a known limit, written at ViewCloses).
     void aViewsClosesTakeOneOfThePoolsThreads()
     {
         ScriptedDialogs script;

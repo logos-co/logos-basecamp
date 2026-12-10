@@ -100,6 +100,9 @@ void offTheWindowThread(Work work, Then then)
 // time, the next going to the back of the pool's queue after it; at most kWaitingCloses more wait,
 // each id once [IMPL]. A close past that is dropped: the instance keeps that id open until the
 // view's connection ends, which closes every id.
+// A known limit (planning, 2026-12-10, on Fable's note): the bound is per view. Eight views open at
+// once whose instances are all slow, each with its one close on the pool, still take all eight
+// threads, and another app's pass or commit waits behind them, up to 5 s for each.
 struct ViewCloses {
     static constexpr std::size_t kWaitingCloses = 64;
 
