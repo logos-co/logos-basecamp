@@ -75,6 +75,16 @@ QProcessEnvironment viewHostPassedEnvironment(const QProcessEnvironment& from, c
     }
     if (from.contains(QStringLiteral("QT_LOGGING_RULES")))
         out.insert(QStringLiteral("QT_LOGGING_RULES"), from.value(QStringLiteral("QT_LOGGING_RULES")));
+    for (const char* k : kViewHostLocaleKeys) {
+        const QString key = QLatin1String(k);
+        if (!from.contains(key)) continue;
+        const QString value = from.value(key);
+        if (value.contains(QLatin1Char('/'))) {
+            if (droppedOut) *droppedOut << key + QStringLiteral(": ") + value;
+        } else {
+            out.insert(key, value);
+        }
+    }
     return out;
 }
 

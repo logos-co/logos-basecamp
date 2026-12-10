@@ -571,22 +571,41 @@ private slots:
 
     // What the measured run did not cover (Fable's code review of core's entry, "What the measured run
     // did not cover"): a person types into a view in the confined host, and the view imports shared
-    // Logos modules. The keymap is us(intl), where the apostrophe key is dead_acute: "a", then
-    // dead_acute and "e", must read "aé". Qt reads the compose tables at the first key press, after
-    // the host confined itself, so a table the host cannot read shows here as a missing "é".
+    // Logos modules. The keymap is us(intl), where the apostrophe key is dead_acute: "a", dead_acute
+    // and "e", dead_acute and "c". Qt reads the compose tables at the first key press, after the host
+    // confined itself, so a table the host cannot read shows here as a missing "é". The compose rules
+    // are the person's locale's, which the shell passes (ViewHostEnvironment.h): in pt_BR dead_acute
+    // and "c" are "ç", in "C" (read as en_US) "ć".
     void subtestG_deadKeyTypingInTheConfinedHostWithLogosModules_data()
     {
         QTest::addColumn<bool>("control");
-        QTest::newRow("confined") << false;
+        QTest::addColumn<QString>("lang");
+        QTest::addColumn<QString>("codes");
+        QTest::newRow("confined") << false << QString() << QStringLiteral("97,233,263");
+        QTest::newRow("confined-pt_BR") << false << QStringLiteral("pt_BR.UTF-8") << QStringLiteral("97,233,231");
         // The same view and keys in the unconfined control host: what the confined row must match.
-        QTest::newRow("control") << true;
+        QTest::newRow("control") << true << QString() << QStringLiteral("97,233,263");
     }
 
     void subtestG_deadKeyTypingInTheConfinedHostWithLogosModules()
     {
         QFETCH(bool, control);
+        QFETCH(QString, lang);
+        QFETCH(QString, codes);
         if (!control)
             QVERIFY2(viewHostProbe() >= kViewHostAbiFloor, "core's probe is below the floor here: a skip is a failure");
+        // The shell's own locale, which it passes to the view host.
+        const QByteArray oldLang = qgetenv("LANG"), oldAll = qgetenv("LC_ALL"), oldCtype = qgetenv("LC_CTYPE");
+        const bool hadLang = qEnvironmentVariableIsSet("LANG"), hadAll = qEnvironmentVariableIsSet("LC_ALL"),
+                   hadCtype = qEnvironmentVariableIsSet("LC_CTYPE");
+        qunsetenv("LC_ALL");
+        qunsetenv("LC_CTYPE");
+        if (lang.isEmpty()) qunsetenv("LANG"); else qputenv("LANG", lang.toUtf8());
+        const auto restoreLocale = qScopeGuard([=] {
+            hadLang ? qputenv("LANG", oldLang) : qunsetenv("LANG");
+            hadAll ? qputenv("LC_ALL", oldAll) : qunsetenv("LC_ALL");
+            hadCtype ? qputenv("LC_CTYPE", oldCtype) : qunsetenv("LC_CTYPE");
+        });
         QTemporaryDir root;
         QVERIFY(root.isValid());
         const QString app = root.filePath(QStringLiteral("app"));
@@ -649,7 +668,7 @@ private slots:
         settle(200);
         QVERIFY(seat->setKeyboardFocus(surface.viewSurfaceForTesting()));
         settle(200);
-        // xkb keycodes: the evdev code + 8. KEY_A 30, KEY_APOSTROPHE 40, KEY_E 18.
+        // xkb keycodes: the evdev code + 8. KEY_A 30, KEY_APOSTROPHE 40, KEY_E 18, KEY_C 46.
         const auto key = [seat, &settle](uint evdev) {
             seat->sendKeyPressEvent(evdev + 8);
             settle(30);
@@ -661,18 +680,22 @@ private slots:
                                   qUtf8Printable(QStringLiteral("\"a\" did not reach the text field:\n")
                                                  + lines.join(QLatin1Char('\n'))),
                                   10000);
-        key(40);
-        key(18);
         const auto last = [] {
             for (qsizetype i = lines.size() - 1; i >= 0; --i)
                 if (lines.at(i).contains(QLatin1String("TYPING text="))) return lines.at(i);
             return QString();
         };
-        QTRY_VERIFY_WITH_TIMEOUT(!last().contains(QLatin1String("codes=97 ")) && !last().endsWith(QLatin1String("codes=97")),
-                                 5000);
+        const auto typed = [&last] { return last().section(QStringLiteral("codes="), 1).split(QLatin1Char(',')).size(); };
+        key(40);
+        key(18);
+        QTRY_VERIFY_WITH_TIMEOUT(typed() >= 2, 5000);
+        key(40);
+        key(46);
+        QTRY_VERIFY_WITH_TIMEOUT(typed() >= 3, 5000);
         qWarning().noquote() << "Dead-key typing," << QTest::currentDataTag() << "host:" << last();
-        QVERIFY2(last().endsWith(QLatin1String("codes=97,233")),
-                 qUtf8Printable(QStringLiteral("dead_acute + e did not compose to é:\n") + lines.join(QLatin1Char('\n'))));
+        QVERIFY2(last().endsWith(QStringLiteral("codes=") + codes),
+                 qUtf8Printable(QStringLiteral("expected codes=") + codes + QStringLiteral(" (dead_acute + e, dead_acute + c):\n")
+                                + lines.join(QLatin1Char('\n'))));
         surface.unload();
     }
 

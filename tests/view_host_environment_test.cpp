@@ -2,7 +2,8 @@
 //
 // What the shell passes a view host from its own environment (ViewHostEnvironment.h; Fable's code
 // review of core's entry, "The variables the shell still passes"): Qt's path variables with only the
-// entries the confined host reads, the others named; fontconfig's within the store or /etc/fonts.
+// entries the confined host reads, the others named; fontconfig's within the store or /etc/fonts; the
+// person's locale, without paths.
 
 #include "views/ViewHostEnvironment.h"
 
@@ -91,6 +92,28 @@ private slots:
         const QProcessEnvironment out = viewHostPassedEnvironment(from, viewHostReadableFor(l.host), &dropped);
         QVERIFY(!out.contains(QStringLiteral("QT_PLUGIN_PATH")));
         QCOMPARE(dropped, QStringList{QStringLiteral("QT_PLUGIN_PATH: ") + l.plugins + QStringLiteral("/gone")});
+    }
+
+    void theLocalePassesWithoutPaths()
+    {
+        Layout l;
+        QProcessEnvironment from;
+        from.insert(QStringLiteral("LANG"), QStringLiteral("pt_BR.UTF-8"));
+        from.insert(QStringLiteral("LANGUAGE"), QStringLiteral("pt_BR:en"));
+        from.insert(QStringLiteral("LC_TIME"), QStringLiteral("en_GB.UTF-8"));
+        // glibc reads a name with a '/' as a path to locale data.
+        from.insert(QStringLiteral("LC_CTYPE"), QStringLiteral("/home/someone/locale/xx_XX"));
+        from.insert(QStringLiteral("LC_PAPER"), QStringLiteral("de_DE.UTF-8"));
+        from.insert(QStringLiteral("LOCPATH"), QStringLiteral("/home/someone/locale"));
+        QStringList dropped;
+        const QProcessEnvironment out = viewHostPassedEnvironment(from, viewHostReadableFor(l.host), &dropped);
+        QCOMPARE(out.value(QStringLiteral("LANG")), QStringLiteral("pt_BR.UTF-8"));
+        QCOMPARE(out.value(QStringLiteral("LANGUAGE")), QStringLiteral("pt_BR:en"));
+        QCOMPARE(out.value(QStringLiteral("LC_TIME")), QStringLiteral("en_GB.UTF-8"));
+        QVERIFY(!out.contains(QStringLiteral("LC_CTYPE")));
+        QVERIFY2(!out.contains(QStringLiteral("LC_PAPER")), "only the categories Qt reads");
+        QVERIFY2(!out.contains(QStringLiteral("LOCPATH")), "a path to locale data is not passed");
+        QCOMPARE(dropped, QStringList{QStringLiteral("LC_CTYPE: /home/someone/locale/xx_XX")});
     }
 
     void fontconfigsOwnFilesWithinTheirRoots()

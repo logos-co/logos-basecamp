@@ -17,6 +17,11 @@ namespace logos::views {
 
 // The folders the confined view host reads its own Qt from: the Nix store, the host's directory and
 // Basecamp's own install path beside it. Paths given here are canonical.
+inline constexpr const char* kViewHostLocaleKeys[] = {
+    "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "LC_NUMERIC", "LC_TIME",
+    "LC_MONETARY", "LC_MESSAGES", "LC_MEASUREMENT", "LC_COLLATE",
+};
+
 struct ViewHostReadable {
     QStringList qtRoots;
     // Where fontconfig's own configuration may be: the store, and the system's font configuration,
@@ -33,6 +38,11 @@ ViewHostReadable viewHostReadableFor(const QString& hostExecutable);
 //   development build's own folders, or a system Qt's, do not reach the view host.
 // - FONTCONFIG_FILE, FONTCONFIG_PATH: the same, within `readable.fontConfigRoots`.
 // - QT_LOGGING_RULES: as it is (no path).
+// - The person's locale: LANG, LANGUAGE, LC_ALL and the LC_* categories Qt reads (kViewHostLocaleKeys),
+//   as they are unless a value holds a '/' (glibc reads such a name as a path to locale data). Qt's
+//   compose table follows LC_ALL, LC_CTYPE, then LANG, and "C" without them, which xkbcommon reads as
+//   en_US: without these a view composes by en_US's rules for everyone (pt_BR's dead_acute + c is
+//   "ç", en_US's "ć"), and QLocale::system() is "C" in every view.
 // A variable left with no entry is not passed. Each entry left out is named in `droppedOut`
 // ("KEY: path").
 QProcessEnvironment viewHostPassedEnvironment(const QProcessEnvironment& from, const ViewHostReadable& readable,

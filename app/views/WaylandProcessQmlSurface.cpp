@@ -597,7 +597,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     //   - Strip $HOME, DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, DBUS_SESSION_BUS_ADDRESS, and
     //     XDG_RUNTIME_DIR: there is no runtime directory (G1067)
     //   - Qt's path variables with only the entries the confined host reads (ViewHostEnvironment.h);
-    //     the others are named in the log
+    //     the others are named in the log; the person's locale, for the compose rules and QLocale
     //   - Force QT_QPA_PLATFORM=wayland + inherited WAYLAND_SOCKET=<wlSv[1]>
     //   - wl_shm software rendering always (G1066). The host sets its Qt variables again itself,
     //     over these, once it is confined.
