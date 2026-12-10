@@ -171,20 +171,27 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
    - `https_fetch` (`liblogos_https_fetch_module.{dylib,so}`).
    - `intents_module` (`liblogos_intents_module.{dylib,so}`).
    - `chat` (`libchat_module.{dylib,so}`, `placement: "process"`, `permissions: [logos-core-nim.host-ambient]` so `libchat` can reach the contact registry at `https://devnet.chat-kc.logos.co` or `LOGOS_CHAT_CONTACT_REGISTRY_URL`, `configuration` from `./out-chat-module/configuration-declaration.cbor`, `provisioned_configuration: {}`, `primary_contract` root `3712b6419baacacb1b8748bcdbb0c49e3e5707211d67efb497ef5d84a7ca1a9d`).
-4. **Add the 7 sandboxed UI backends** (`placement: "sandbox"`, `strategy: "hosted_dynamic"`).
-   > With `ui_views`, Basecamp opens an app's view only through the app's view instance, which `logosctl module create --package` creates with the backend; `logosctl view-pairs --json` lists the pairs, as Basecamp reads them. A backend added to daemon-config by hand has no view instance, and Basecamp says so when its app is opened ("has no view pairing; install it again"). This step is to be replaced by the install command once logosd's pairing lands.
-   - Extract each backend library (`lib<backend>.{dylib,so}`) and its `primary_contract` commitment from `<out-ui-app>/staged/manifest.cbor` and add:
-     - `package_manager_ui_backend`
-     - `app_manager_ui_backend`
-     - `storage_ui_backend`
-     - `delivery_demo_backend`
-     - `blockchain_ui_backend`
-     - `openmetrics_ui_backend`
-     - `chat_ui_backend`
-   - Append all companion modules, `chat`, and all 7 UI backends to `orchestration.start`.
+4. **Install the UI apps by package** (`logosctl module create --package`; G975). A backend added to
+   daemon-config by hand has no view instance, and Basecamp refuses its app ("has no view pairing; install it
+   again").
+   - Sign each feature app's staged package and put it, with a catalog of them, in the local store, as
+     `live-daemon-test` does: `lcn-pkg sign`, `lcn-pkg lgx pack`, then `lcn-pkg repo-sync --dir:<repo>
+     --storage:local --sequence:N --objects-dir:<local_store root>`. Point `package_manager.catalog` at the
+     catalog's digest (on a running node, ctl `reload-package-catalog`).
+   - With logosd stopped, add the publisher's anchor: `logosctl --session-dir <session> trust anchor add --kid KID
+     --key HEX <package>…`.
+   - With logosd running, for each app: `logosctl package install NAME VERSION`, then `logosctl module create
+     BACKEND --package NAME@VERSION --expect-commitment ROOT --request-key KEY`, ROOT being
+     `result.inspection.manifest_commitment.value_root` of `logosctl --json package inspect NAME VERSION`. logosd
+     creates the backend and the app's view instance and records the pair; `logosctl view-pairs --json` lists the
+     pairs, as Basecamp reads them. Start the backend with `logosctl module start BACKEND --instance ID`. An
+     installed backend runs in `process` placement: logosd does not place installed apps in `sandbox` yet.
+   - Basecamp's own apps (`package_manager_ui`, `app_manager_ui`) are not installed this way yet. Basecamp refuses
+     them ("has no view pairing") until it is decided how their views reach their backends.
+   - Append the companion modules and `chat` to `orchestration.start`.
 5. **Add least-privilege Capability Authority policy rules (`policy.rules`)**:
    - `basecamp_shell`'s and the view instances' authority is logosd's own (rules S16 to S18 and the pairing's grant); add nothing for them.
-   - Grant `lcn_call` (the Module Inspector's path) `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to the modules the Inspector may call, an operator `inspect` rule so its `list_grants` shows the grants, a `revoke` rule (`targets: "issued"`), and `call` on `capability-authority`'s `list_grants`. Keep the operator rule for `logosctl`'s `update_permission_settings`.
+   - Grant `lcn_call` (the Module Inspector's path) `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to the modules the Inspector may call, an operator `inspect` rule so its `list_grants` shows the grants, and a `revoke` rule (`targets: "issued"`). The `list_grants` call itself is logosd's rule S15 (G978). Keep the operator rule for `logosctl`'s `update_permission_settings`.
    - Grant `chat` `publish-event` on `chat_module`, `runtime-control` route methods (`establish_route`, `renew_route`, `close_route`, `list_modules`), and `provider-access` (`discover`, `call`, `establish-route`, `renew-route`, `subscribe-event`) to `delivery`.
    - Grant each UI backend `publish-event` on its own primary contract, `runtime-control` route methods (`establish_route`, `renew_route`, `close_route`, `list_modules`), and `provider-access` strictly to the core module(s) it talks to:
      - `storage_ui_backend` → `storage`
@@ -220,7 +227,7 @@ In terminal 1, start `logosd`:
 ./out-logosd/bin/logosd --session-dir /tmp/lcn-bc/t/session
 ```
 
-Verify that all modules reach `ready` (`logosd` built-ins + 7 core modules + `chat` + 4 companion modules + `basecamp_shell` + 7 UI backends; `lcn_call` starts on first use, and an app's view instance when the app is opened):
+Verify that all modules reach `ready` (`logosd` built-ins + 7 core modules + `chat` + 4 companion modules + `basecamp_shell`, and each installed UI backend once started; `lcn_call` starts on first use, and an app's view instance when the app is opened):
 
 ```bash
 ./out-logosctl/bin/logosctl --session-dir /tmp/lcn-bc/t/session module ls
