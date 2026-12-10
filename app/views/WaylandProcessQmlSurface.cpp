@@ -94,16 +94,24 @@ QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overrideP
     if (!overridePath.isEmpty() && QFileInfo::exists(overridePath)) {
         return overridePath;
     }
+    // V3 (Fable's code review of the confinement branch): the shipped shell runs only the host
+    // installed beside it. The variable and the PATH come from the person's environment, not from a
+    // package, but what the shell's checks on a host prove rests on the binary being Basecamp's own.
+    // Test builds keep both (BASECAMP_VIEW_HOST_TESTING: wayland_isolation_test and its harness).
+#ifdef BASECAMP_VIEW_HOST_TESTING
     const QString envOverride = qEnvironmentVariable("BASECAMP_QML_HOST_BIN");
     if (!envOverride.isEmpty() && QFileInfo::exists(envOverride)) {
         return envOverride;
     }
+#endif
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
         QDir(appDir).filePath(QStringLiteral("basecamp-qml-host")),
         QDir::cleanPath(appDir + QStringLiteral("/../libexec/basecamp-qml-host")),
         QDir::cleanPath(appDir + QStringLiteral("/../bin/basecamp-qml-host")),
+#ifdef BASECAMP_VIEW_HOST_TESTING
         QStandardPaths::findExecutable(QStringLiteral("basecamp-qml-host")),
+#endif
     };
     for (const QString& c : candidates) {
         if (!c.isEmpty() && QFileInfo::exists(c)) {
