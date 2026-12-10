@@ -528,6 +528,20 @@ private slots:
         for (const Value& r : readers.items()) names << QString::fromStdString(std::string(r.text_view()));
         QCOMPARE(names, QStringList({QStringLiteral("app_manager_ui_backend"), QStringLiteral("basecamp_shell"),
                                      QStringLiteral("lcn_call"), QStringLiteral("package_manager_ui_backend")}));
+
+        // G985: intents_module's settings, `intents_config.config`: the shell's relay instance
+        // presents, and the built-in backends ask the confirmations.
+        const Value intents = intentsConfiguration({pm, am});
+        QCOMPARE(intents.entries().size(), std::size_t(2));
+        QCOMPARE(textAt(intents, "presenter"), QStringLiteral("basecamp_shell"));
+        const Value* req = intents.find("confirm_requesters");
+        QVERIFY(req && req->is(Kind::Array));
+        QStringList requesters;
+        for (const Value& r : req->items()) requesters << QString::fromStdString(std::string(r.text_view()));
+        QCOMPARE(requesters, QStringList({QStringLiteral("app_manager_ui_backend"),
+                                          QStringLiteral("package_manager_ui_backend")}));
+        const Value none = intentsConfiguration({});
+        QVERIFY(none.find("confirm_requesters") && none.find("confirm_requesters")->items().empty());
     }
 
     // A built-in app the bundle does not complete gets no pair.

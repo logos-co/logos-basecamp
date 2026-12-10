@@ -371,6 +371,23 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
     }
     if (!cfg.intentsLibPath.isEmpty()) {
         if (auto h = blake3File(cfg.intentsLibPath)) {
+            // G985: who may present and who may ask the confirmation intents, as protected input,
+            // with the module's own declaration (staged from its package, never typed here).
+            std::vector<Entry> intentsCfg;
+            if (!cfg.intentsConfigDeclPath.isEmpty()) {
+                QFile decl(cfg.intentsConfigDeclPath);
+                if (decl.open(QIODevice::ReadOnly)) {
+                    const QByteArray d = decl.readAll();
+                    intentsCfg.push_back(Entry{Value::text("configuration"),
+                                               Value::bytes(std::vector<std::uint8_t>(d.begin(), d.end()))});
+                    intentsCfg.push_back(Entry{Value::text("provisioned_configuration"),
+                                               Value::bytes(logos::sdk::cbor::encode(
+                                                   intentsConfiguration(cfg.builtInApps)))});
+                } else {
+                    qWarning().noquote() << "LcnCoreRuntime: cannot read intents_module's configuration declaration"
+                                         << cfg.intentsConfigDeclPath << ":" << decl.errorString();
+                }
+            }
             modules.push_back(Value::map({
                 Entry{Value::text("implementation"),
                       Value::map({
@@ -383,6 +400,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                 Entry{Value::text("module"), Value::text("intents_module")},
                 Entry{Value::text("state_assignment"), Value::text("intents")},
             }));
+            for (Entry& e : intentsCfg) modules.back().entries().push_back(std::move(e));
         }
     }
     // G984: each built-in app's backend, a configured module started when its app opens.
@@ -672,8 +690,17 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
 #endif
     resolved.pmLibPath = resolveCompanionLib(resolved.pmLibPath, QStringLiteral("logos_package_manager"));
     resolved.localStoreLibPath = resolveCompanionLib(resolved.localStoreLibPath, QStringLiteral("lcn_local_store"));
-    resolved.httpsFetchLibPath = resolveCompanionLib(resolved.httpsFetchLibPath, QStringLiteral("https_fetch_module"));
-    resolved.intentsLibPath = resolveCompanionLib(resolved.intentsLibPath, QStringLiteral("intents_module"));
+    // The packages' libraries are liblogos_<module> (the bundle copies them so); the module ids stay
+    // https_fetch_module and intents_module.
+    resolved.httpsFetchLibPath =
+        resolveCompanionLib(resolved.httpsFetchLibPath, QStringLiteral("logos_https_fetch_module"));
+    resolved.intentsLibPath = resolveCompanionLib(resolved.intentsLibPath, QStringLiteral("logos_intents_module"));
+    if (resolved.intentsConfigDeclPath.isEmpty() && !resolved.intentsLibPath.isEmpty()) {
+        const QString decl = QFileInfo(resolved.intentsLibPath)
+                                 .dir()
+                                 .filePath(QStringLiteral("logos_intents_module.configuration-declaration.cbor"));
+        if (QFileInfo::exists(decl)) resolved.intentsConfigDeclPath = decl;
+    }
 
     const QString localStoreDir = QDir(daemonSessionDir).filePath(QStringLiteral("state/local-store"));
     const std::vector<std::uint8_t> catBytes = buildEmptyCatalogCbor();

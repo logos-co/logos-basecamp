@@ -44,6 +44,7 @@ NodeConnectionConfig managedConfig(const QString& dataDir) {
     cfg.localStoreLibPath = qEnvironmentVariable("TEST_LOCAL_STORE_LIB");
     cfg.httpsFetchLibPath = qEnvironmentVariable("TEST_HTTPS_FETCH_LIB");
     cfg.intentsLibPath = qEnvironmentVariable("TEST_INTENTS_LIB");
+    cfg.intentsConfigDeclPath = qEnvironmentVariable("TEST_INTENTS_CONFIG_DECL");
     return cfg;
 }
 

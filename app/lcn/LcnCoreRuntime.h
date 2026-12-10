@@ -54,8 +54,12 @@ struct NodeConnectionConfig {
     QString viewLibPath;      // Optional override for libbasecamp_view.{so,dylib} (ui_views.artifact)
     QString pmLibPath;        // Optional override for liblogos_package_manager.{so,dylib}
     QString localStoreLibPath;// Optional override for liblcn_local_store.{so,dylib}
-    QString httpsFetchLibPath;// Optional override for libhttps_fetch_module.{so,dylib}
-    QString intentsLibPath;   // Optional override for libintents_module.{so,dylib}
+    QString httpsFetchLibPath;// Optional override for liblogos_https_fetch_module.{so,dylib}
+    QString intentsLibPath;   // Optional override for liblogos_intents_module.{so,dylib}
+    // Optional override for intents_module's configuration declaration (G985): the package's
+    // share/logos-core/configuration-declaration.cbor, staged beside its library. Absent, the
+    // module is configured without one, as a build before G985 needs.
+    QString intentsConfigDeclPath;
     QString remoteEndpoint;   // Mode T2-Remote: host:port
     QString remoteNodeName;   // Mode T2-Remote: friendly name
     QString remoteRuntimeId;  // Mode T2-Remote: remote runtime UUID v4

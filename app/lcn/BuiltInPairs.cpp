@@ -82,6 +82,19 @@ Value builtInAppsList(std::vector<BuiltInAppSpec> specs) {
     return Value::array(std::move(out));
 }
 
+Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs) {
+    std::vector<std::string> names;
+    for (const BuiltInAppSpec& s : specs) names.push_back(s.backend.toStdString());
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    std::vector<Value> requesters;
+    for (const std::string& n : names) requesters.push_back(Value::text(n));
+    return Value::map({
+        Entry{Value::text("confirm_requesters"), Value::array(std::move(requesters))},
+        Entry{Value::text("presenter"), Value::text(kShellReader)},
+    });
+}
+
 Value packageManagerReaders(const std::vector<BuiltInAppSpec>& specs) {
     std::vector<std::string> names{kCliReader, kShellReader};
     for (const BuiltInAppSpec& s : specs) names.push_back(s.backend.toStdString());

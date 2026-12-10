@@ -48,4 +48,11 @@ logos::sdk::cbor::Value builtInAppsList(std::vector<BuiltInAppSpec> specs);
 // logosd adds nothing to it.
 logos::sdk::cbor::Value packageManagerReaders(const std::vector<BuiltInAppSpec>& specs);
 
+// intents_module's provisioned configuration (G985; its `contracts/intents_config.cddl`,
+// `intents_config.config`): the one instance that may register as presenter, `basecamp_shell` (the
+// shell reaches the module through that relay instance), and the instances that may ask the three
+// confirmation intents, the built-in backends, sorted. The module compares both with the caller the
+// Runtime authenticated.
+logos::sdk::cbor::Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs);
+
 }  // namespace logos::lcn

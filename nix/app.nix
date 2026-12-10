@@ -240,6 +240,11 @@ WRAPPER_EOF
       for f in "${intentsModule}/lib/"liblogos_intents_module*.${ext}; do
         [ -f "$f" ] && cp -L "$f" "$out/lib/logos-core/"
       done
+      # G985: the module's configuration declaration, beside its library, for managed mode.
+      if [ -f "${intentsModule}/share/logos-core/configuration-declaration.cbor" ]; then
+        cp -L "${intentsModule}/share/logos-core/configuration-declaration.cbor" \
+          "$out/lib/logos-core/logos_intents_module.configuration-declaration.cbor"
+      fi
     ''}
 
     ${pkgs.lib.concatMapStringsSep "\n" (appDir: ''

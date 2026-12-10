@@ -100,6 +100,10 @@ common.stdenv.mkDerivation {
     export TEST_LOCAL_STORE_LIB="$STAGE/lib/logos-core/liblcn_local_store.${ext}"
     export TEST_HTTPS_FETCH_LIB="$STAGE/lib/logos-core/liblogos_https_fetch_module.${ext}"
     export TEST_INTENTS_LIB="$STAGE/lib/logos-core/liblogos_intents_module.${ext}"
+    # G985: the module's declaration, when its package carries one.
+    if [ -f "${intentsModule}/share/logos-core/configuration-declaration.cbor" ]; then
+      export TEST_INTENTS_CONFIG_DECL="${intentsModule}/share/logos-core/configuration-declaration.cbor"
+    fi
 
     # The two-app case: the apps' staged packages, signed by a key made here (its anchor is
     # added offline by the test), and a catalog of both in local-store layout.
