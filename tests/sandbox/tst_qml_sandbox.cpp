@@ -1635,6 +1635,11 @@ private slots:
         const auto child = [&](const QString& url, QString* out) {
             QProcess p;
             p.setProcessChannelMode(QProcess::MergedChannels);
+            // With no terminal (a Nix build), a Qt built with journald logs the child's ANSWER line there,
+            // not to this pipe.
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("QT_FORCE_STDERR_LOGGING"), QStringLiteral("1"));
+            p.setProcessEnvironment(env);
             p.start(QCoreApplication::applicationFilePath(), {QStringLiteral("--worker-include"), dir.path(), url});
             const bool ended = p.waitForFinished(30000);
             *out = QString::fromUtf8(p.readAll());
