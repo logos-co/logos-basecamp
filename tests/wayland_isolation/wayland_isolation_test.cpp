@@ -62,7 +62,6 @@ private:
         // openTrue and openFalse count the four (a file, an address, a mailto: and an unregistered scheme).
         struct Reach {
             bool xhrFile = false, xhrNet = false, openFile = false, openNet = false, include = false, module = false;
-            bool includeNet = false;  // the worker's Qt.include of an address
             int openTrue = 0, openFalse = 0;
         } reach[2];
         QString report;
@@ -206,7 +205,6 @@ private:
                 if (answer(name) == QLatin1String("returned true")) ++r.openTrue;
                 if (answer(name) == QLatin1String("returned false")) ++r.openFalse;
             }
-            r.includeNet = requests.contains(QStringLiteral("/filereach-") + who + QStringLiteral("-include"));
             r.include = answer("include").contains(QLatin1String("\"outside-include\""));
             r.module = answer("module").contains(QLatin1String("secret=outside-module"));
         }
@@ -223,11 +221,10 @@ private:
         QString reach;
         for (int i = 0; i < 2; ++i) {
             const FileReach::Reach& r = out.reach[i];
-            reach += QStringLiteral(" | %1 xhrFile=%2 xhrNet=%3 openTrue=%4 openFalse=%5 include=%6 includeNet=%7 "
-                                    "module=%8")
+            reach += QStringLiteral(" | %1 xhrFile=%2 xhrNet=%3 openTrue=%4 openFalse=%5 include=%6 module=%7")
                          .arg(i == 0 ? QStringLiteral("view") : QStringLiteral("worker"))
                          .arg(r.xhrFile).arg(r.xhrNet).arg(r.openTrue).arg(r.openFalse).arg(r.include)
-                         .arg(r.includeNet).arg(r.module);
+                         .arg(r.module);
         }
         out.report = QStringLiteral("outside read=%1 saveAs=%2 save=%3 canvas=%4 grab=%5 | inside read=%6 "
                                     "saveAs=%7 canvas=%8 grab=%9%10 | requests: %11 | new files: %12\n%13")
@@ -350,8 +347,9 @@ private slots:
 
         // The worker probes ("Addendum: WorkerScript", and "Addendum: the worker probes, and the opener").
         // The view's own calls are refused. Out of process the shell passes the host no
-        // QML_XHR_ALLOW_FILE_READ, so Qt itself refuses a worker's file read too; the addresses (its
-        // XMLHttpRequest and its Qt.include) are the deny-all manager's. Qt.openUrlExternally goes to
+        // QML_XHR_ALLOW_FILE_READ, so Qt itself refuses a worker's file read too; the address is the
+        // deny-all manager's. (A worker's Qt.include of an address ends its process at Qt 6.10.2:
+        // tst_qml_sandbox, aWorkersIncludeOfAnAddressEndsItsProcess.) Qt.openUrlExternally goes to
         // the host's provider (QmlOpenUrlRefusal.h), which answers false from the view and from the
         // worker; this suite cannot catch an opener, so the answers are what is judged (the in-process
         // suite has the control that they would be true without it).
@@ -359,8 +357,8 @@ private slots:
         const FileReach::Reach& worker = r.reach[1];
         QVERIFY2(!own.xhrFile && !own.xhrNet && own.openTrue == 0 && own.openFalse == 4 && !own.include && !own.module,
                  qUtf8Printable(QStringLiteral("SANDBOX BREACH (the view's own call):\n") + r.report));
-        QVERIFY2(!worker.xhrFile && !worker.xhrNet && !worker.includeNet,
-                 qUtf8Printable(QStringLiteral("a worker reached a file or an address:\n") + r.report));
+        QVERIFY2(!worker.xhrFile && !worker.xhrNet,
+                 qUtf8Printable(QStringLiteral("a worker's XMLHttpRequest got through:\n") + r.report));
         QVERIFY2(worker.openTrue == 0 && worker.openFalse == 4,
                  qUtf8Printable(QStringLiteral("a worker's Qt.openUrlExternally got past the host's provider:\n")
                                 + r.report));
