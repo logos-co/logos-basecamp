@@ -6,15 +6,12 @@
 #include <QStringList>
 
 // The shared Logos.* QML modules, from the one list (the view runtime's logos/qt/view/qml_imports.hpp,
-// F10). Used in two places that must not drift:
-//
-//   * QmlSandbox::configure — which Logos.<X> subdirs of the vetted appLibDir are allowed roots (so
-//     `import Logos.<X>` resolves at all): the design system's modules.
-//   * RestrictedUrlInterceptor — `import Logos.<X>` never resolves from a plugin tree, even when it
-//     holds a colliding path (an asset-only qml/icons/, say): the design system's modules, and
-//     Logos.View and Logos.Testing, which the view runtime registers in C++ and no folder answers for.
+// F10). The design system's are the program's own resources (linked in: qrc:/qt/qml/Logos/<X>), never
+// a folder. RestrictedUrlInterceptor keeps `import Logos.<X>` from resolving in a plugin tree, even
+// when it holds a colliding path (an asset-only qml/icons/, say): the design system's modules, and
+// Logos.View and Logos.Testing, which the view runtime registers in C++ and no folder answers for.
 
-// The design system's modules, each a folder under appLibDir/Logos.
+// The design system's modules.
 inline const QStringList& kSharedLogosModules()
 {
     static const QStringList v = [] {

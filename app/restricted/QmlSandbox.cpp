@@ -14,7 +14,6 @@
 #include "restricted/RestrictedUrlInterceptor.h"
 #include "restricted/SandboxImages.h"
 #include "restricted/SandboxLogging.h"
-#include "restricted/SharedLogosModules.h"
 #include "restricted/ViewDrops.h"
 
 namespace QmlSandbox {
@@ -27,17 +26,18 @@ QStringList configure(QQmlEngine* engine,
 {
     const QStringList qtDefaultPaths = engine->importPathList();
 
-    // Import paths: the module's own dir(s) first, then the vetted app lib dir,
-    // then Qt's defaults. The module needs its install dir on the import path so
-    // its own QML/JS resolves; the interceptor below is what keeps that from
-    // being abused to load native code.
+    // Import paths: the module's own dir(s) first, then Qt's defaults. The module
+    // needs its install dir on the import path so its own QML/JS resolves; the
+    // interceptor below is what keeps that from being abused to load native code.
+    // The shared Logos.* modules are the program's own resources (the design system
+    // linked in: qrc:/qt/qml/Logos/…, on Qt's defaults), never a folder: one source
+    // (Fable's conditions on the design system in the view host). So the app lib
+    // dir is not an import path, and no Logos/<module> folder under it is a root.
     QStringList importPaths = qtDefaultPaths;
     importPaths.prepend(installDir);
     const QString qmlEntryDir = QFileInfo(qmlViewPath).absolutePath();
     if (!qmlEntryDir.isEmpty() && qmlEntryDir != installDir)
         importPaths.prepend(qmlEntryDir);
-    if (!appLibDir.isEmpty())
-        importPaths.prepend(appLibDir);
     engine->setImportPathList(importPaths);
 
     // SECURITY: do NOT add the (untrusted) module install dir to the native
@@ -70,14 +70,6 @@ QStringList configure(QQmlEngine* engine,
             allowedRoots << qmlEntryDir;
         if (!untrustedRoots.contains(qmlEntryDir))
             untrustedRoots << qmlEntryDir;
-    }
-    // Allow only an explicit set of shared Logos QML modules.
-    if (!appLibDir.isEmpty()) {
-        for (const QString& mod : kSharedLogosModules()) {
-            const QString modDir = QDir(appLibDir + "/Logos/" + mod).canonicalPath();
-            if (!modDir.isEmpty() && !allowedRoots.contains(modDir))
-                allowedRoots << modDir;
-        }
     }
     // Of Qt's own modules, only the listed ones (AllowedQtModules.h, the view runtime's list). The
     // app's own dirs are on the import path too, but hold no Qt modules.

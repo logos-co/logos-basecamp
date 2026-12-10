@@ -109,7 +109,8 @@ bool RestrictedUrlInterceptor::qmldirDeclaresNativePlugin(const QString& qmldirP
 // A raw local path is checked against every untrusted root — if it lives under
 // one and the sub-path (case-folded) begins with "Logos/<Reserved>/…" or is
 // exactly "Logos/<Reserved>", the caller returns an invalid QUrl so Qt keeps
-// walking the import path and resolves the module from appLibDir instead.
+// walking the import path and resolves the module from the program's own
+// resources (qrc:/qt/qml/Logos) instead.
 //
 // Uses the raw (pre-canonicalisation) path on purpose: on case-insensitive
 // filesystems a leftover qml/icons/ inside the plugin can be Qt's probe target
@@ -164,8 +165,9 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
     if (url.isLocalFile()) {
         const QString raw   = url.toLocalFile();
 
-        // Force Logos.<Reserved> to resolve from the vetted appLibDir, never
-        // from a plugin tree. This runs before the canonicalise+allowedRoots
+        // Keep Logos.<Reserved> from resolving in a plugin tree: it resolves from
+        // the program's own resources (qrc:/qt/qml/Logos), further down the path.
+        // This runs before the canonicalise+allowedRoots
         // checks below because it uses the raw probe path — a leftover
         // qml/icons/ inside the plugin can shadow Logos.Icons on
         // case-insensitive filesystems (RCA for basecamp 0.2.2-RC1). By
@@ -176,7 +178,7 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
             if (isReservedLogosProbeInUntrustedRoot(raw, &reserved)) {
                 if (!m_quiet) qCWarning(lcBasecampSandbox).noquote()
                     << QStringLiteral("Redirected Logos.%1 probe away from plugin tree \"%2\"%3: "
-                                      "shared Logos.* modules resolve from the vetted design-system dir.")
+                                      "shared Logos.* modules resolve from the program's own resources.")
                            .arg(reserved, raw, labelSuffix());
                 return QUrl();
             }

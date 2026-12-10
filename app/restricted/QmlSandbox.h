@@ -11,14 +11,15 @@ class QQmlEngine;
 namespace QmlSandbox {
 
 // Applies the sandbox to a freshly-created QML engine:
-//   * import paths  — module dir(s) first, then the vetted appLibDir, then Qt's
-//                     defaults, so the module's own QML/JS resolves;
+//   * import paths  — module dir(s) first, then Qt's defaults, so the module's
+//                     own QML/JS resolves;
 //   * a deny-all QQmlNetworkAccessManagerFactory (no network);
 //   * a RestrictedUrlInterceptor confining file/qmldir resolution to the
-//     module's dir, the vetted Logos.* dirs and Qt's allowlisted modules
-//     (AllowedQtModules.h), forbidding a qmldir under the
-//     module's (untrusted) dir from declaring a native C++ plugin, and forcing
-//     `import Logos.<Reserved>` to always resolve from the vetted appLibDir.
+//     module's dir and Qt's allowlisted modules (AllowedQtModules.h),
+//     forbidding a qmldir under the module's (untrusted) dir from declaring a
+//     native C++ plugin, and keeping `import Logos.<Reserved>` from resolving in
+//     the module's tree: the shared Logos.* modules are the program's own
+//     resources (qrc:/qt/qml/Logos), never a folder.
 //
 // Deliberately does NOT add the untrusted installDir to the engine's native
 // plugin search path, and keeps Qt's default pluginPathList intact.
@@ -28,8 +29,9 @@ namespace QmlSandbox {
 // refuses the drag events Qt delivers from outside; Qt Quick's own Drag inside the view still works
 // (ViewDrops.h).
 //
-// `appLibDir` is the vetted application library dir (in production
-// <appDir>/../lib); tests pass an explicit value (often empty). `pluginLabel`
+// `appLibDir` is the application library dir (in production <appDir>/../lib); tests
+// pass an explicit value (often empty). It is kept off Qt's roots, and is no
+// import path: nothing under it answers for a module. `pluginLabel`
 // is an optional identifier (e.g. the module name) prefixed onto every sandbox
 // diagnostic — omit in tests. Returns the set of import roots that were treated
 // as untrusted — useful for assertions.
