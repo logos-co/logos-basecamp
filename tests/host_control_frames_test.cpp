@@ -243,11 +243,24 @@ private slots:
 
     void aSaveIsCommittedByTheShell()
     {
-        m_shellHost->setActive(true);
         const QString chosen = m_dir.filePath(QStringLiteral("out.bin"));
-        std::optional<qv::SaveTargetInfo> target;
         qv::SaveRequest req;
         req.name = QStringLiteral("out.bin");
+        // §7 l.708 (Fable's step-1 review: only the pick and the prompt had it out of process): not in
+        // front, the view host asks anyway and the shell refuses, before any dialog or new file.
+        std::optional<qv::HostError> refused;
+        m_viewHost->saveFile(req, [&](std::optional<qv::SaveTargetInfo> t, qv::HostError e) {
+            QVERIFY(!t);
+            refused = e;
+        });
+        QTRY_VERIFY(refused);
+        QCOMPARE(refused->code, QStringLiteral("NOT_ACTIVE"));
+        QCOMPARE(m_chooser.opened, 0);
+        QVERIFY(m_records->recorded().isEmpty());
+        QVERIFY(m_fake->opened().empty());
+
+        m_shellHost->setActive(true);
+        std::optional<qv::SaveTargetInfo> target;
         m_viewHost->saveFile(req, [&](std::optional<qv::SaveTargetInfo> t, qv::HostError e) {
             QVERIFY2(t, qPrintable(e.code));
             target = t;

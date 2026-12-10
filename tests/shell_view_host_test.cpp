@@ -444,6 +444,11 @@ private slots:
         const QString secondName = m_dir.filePath(QStringLiteral("b-second-name.txt"));
         const QString otherName = m_dir.filePath(QStringLiteral("notes.txt"));
         const QString folder = m_dir.filePath(QStringLiteral(".c.logos-basecamp-save-0123456789ab"));
+        // §7 l.705's control (Fable's step-1 review): a file with the pattern that the shell never
+        // recorded is not the shell's, and stays.
+        const QString unrecorded = m_dir.filePath(QStringLiteral(".d.txt.logos-basecamp-save-0123456789ab"));
+        put(unrecorded, "w");
+        QVERIFY(SaveRecords::isSaveFileName(QFileInfo(unrecorded).fileName()));
         put(ours, "x");
         put(linked, "y");
         QCOMPARE(::link(QFile::encodeName(linked).constData(), QFile::encodeName(secondName).constData()), 0);
@@ -457,6 +462,7 @@ private slots:
         QVERIFY(QFile::exists(linked));
         QVERIFY(QFile::exists(otherName));
         QVERIFY(QFileInfo(folder).isDir());
+        QVERIFY(QFile::exists(unrecorded));
         QVERIFY(m_records->recorded().isEmpty());
     }
 
