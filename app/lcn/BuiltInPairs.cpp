@@ -105,8 +105,20 @@ Value builtInAppsList(std::vector<BuiltInAppSpec> specs) {
 }
 
 Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs) {
+    // The confirmations are asked only by the backends of the apps that install (the default-app
+    // slots that may raise them, DefaultApps.h), as the legacy declaration names them
+    // (ShellIntents::moduleDeclaration); never every built-in backend (Fable's smaller point on
+    // 70b4d0a).
+    auto asksConfirmations = [](const QString& app) {
+        const logos::defaultapps::DefaultApp* row = logos::defaultapps::appNamed(app);
+        if (!row || row->app != app) return false;
+        for (const QString& intent : row->mayAsk)
+            if (intent.startsWith(QLatin1String("basecamp.confirm_"))) return true;
+        return false;
+    };
     std::vector<std::string> names;
-    for (const BuiltInAppSpec& s : specs) names.push_back(s.backend.toStdString());
+    for (const BuiltInAppSpec& s : specs)
+        if (asksConfirmations(s.app)) names.push_back(s.backend.toStdString());
     std::sort(names.begin(), names.end());
     names.erase(std::unique(names.begin(), names.end()), names.end());
     std::vector<Value> requesters;

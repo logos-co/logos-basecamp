@@ -554,6 +554,19 @@ private slots:
         QCOMPARE(QString::fromStdString(std::string(launchers->items().at(0).text_view())),
                  QStringLiteral("app_manager_ui_backend"));
         QVERIFY(!intentsConfiguration({pm}).find("restricted_intents"));
+        // Fable's smaller point on 70b4d0a: a built-in app that does not install (a third one, Wallet)
+        // is no confirmation requester. Planted control: App Manager and Package Manager are, above.
+        BuiltInAppSpec wallet = pm;
+        wallet.app = QStringLiteral("wallet_ui");
+        wallet.backend = QStringLiteral("wallet_ui_backend");
+        const Value three = intentsConfiguration({pm, am, wallet});
+        QStringList threeRequesters;
+        for (const Value& r : three.find("confirm_requesters")->items())
+            threeRequesters << QString::fromStdString(std::string(r.text_view()));
+        QCOMPARE(threeRequesters, QStringList({QStringLiteral("app_manager_ui_backend"),
+                                               QStringLiteral("package_manager_ui_backend")}));
+        const Value walletOnly = intentsConfiguration({wallet});
+        QVERIFY(walletOnly.find("confirm_requesters")->items().empty());
         const Value none = intentsConfiguration({});
         QVERIFY(none.find("confirm_requesters") && none.find("confirm_requesters")->items().empty());
         QVERIFY(!none.find("restricted_intents"));
