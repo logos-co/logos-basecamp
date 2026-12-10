@@ -484,7 +484,9 @@ private slots:
     void theRefusalSaysWhatTheMarkGives()
     {
         const QString m = viewNotOpenedMessage(QStringLiteral("chat_ui"));
-        QVERIFY2(m.contains(QStringLiteral("can write any file you can")), qPrintable(m));
+        QVERIFY2(m.contains(QStringLiteral("its screens are not confined: they can do what you can, such as read and "
+                                           "write your files, start programs and reach the network.")),
+                 qPrintable(m));
         QVERIFY(m.contains(QStringLiteral("ui_views.in_process")));
         QVERIFY(m.startsWith(QStringLiteral("chat_ui was not opened")));
         QVERIFY(!viewNotOpenedMessage(QStringLiteral("storage_ui")).contains(QStringLiteral("chat_ui")));

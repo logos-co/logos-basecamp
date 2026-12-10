@@ -102,9 +102,11 @@ ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfine
                               bool configuredPair);
 
 // What the person is told when an app's view is refused by that rule. It names the mark and what it
-// gives (Fable's ruling on A3, 2026-12-10): a marked app's screens can write any file the person can,
-// since Qt has file writes the QML sandbox cannot see (TextEdit's textDocument, Canvas.save,
-// grabToImage's saveToFile). The sandbox is a second line; the boundary is a confined view host.
+// gives (Fable's ruling on A3, 2026-12-10), in the words the owner approved for the mark (logosd's
+// DEPLOYMENT.md has the same): "its screens are not confined: they can do what you can, such as read
+// and write your files, start programs and reach the network". Qt has file writes the QML sandbox
+// cannot see (TextEdit's textDocument, Canvas.save, grabToImage's saveToFile), and a worker reads what
+// a file gives a JavaScript parser. The sandbox is a second line; the boundary is a confined view host.
 QString viewNotOpenedMessage(const QString& app);
 
 // Whether the facts an app's view was opened on still hold once its files have loaded. The shell

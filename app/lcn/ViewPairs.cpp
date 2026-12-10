@@ -188,8 +188,9 @@ std::vector<std::pair<QString, QString>> OpenViewDecisions::noLongerHolding(cons
 QString viewNotOpenedMessage(const QString& app) {
     return QStringLiteral("%1 was not opened. Its screens would run with Logos Basecamp's own authority, since this "
                           "system has no confined view host. The node's operator has not marked %1 to run inside Logos "
-                          "Basecamp (daemon-config ui_views.in_process). A marked app's screens can write any file you "
-                          "can.")
+                          "Basecamp (daemon-config ui_views.in_process). If marked, its screens are not confined: they "
+                          "can do what you can, such as read and write your files, start programs and reach the "
+                          "network.")
         .arg(app);
 }
 

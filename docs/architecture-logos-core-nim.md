@@ -195,7 +195,8 @@ intents presenter. Administration does not go through any view instance: it is `
 4. **Placement (Q-C (a))**: a view that runs in the shell's process, or in a view host that is not confined, has the
    shell's authority. Only apps the operator lists in daemon-config `ui_views.in_process` (protected, never a field of
    the package) open that way; any other app is refused and the shell says why. Basecamp's managed node lists the apps
-   that come with Basecamp. **A marked app's screens can write any file you can** (§7).
+   that come with Basecamp. **For a marked app, its screens are not confined: they can do what you can, such as read
+   and write your files, start programs and reach the network** (§7).
 
 ---
 
@@ -411,8 +412,9 @@ The view never sees a path or a descriptor, and its ids end with either of the i
 
 **No app view is confined today.** The boundary that keeps a hostile view from the person's files is meant to be the
 view host process, confined by the operating system; it is not built yet. Until it is, a view runs with Basecamp's
-authority, in Basecamp's process or in an unconfined view host, so only apps the operator marks open one (§4), and **a
-marked app's screens can write any file you can.**
+authority, in Basecamp's process or in an unconfined view host, so only apps the operator marks open one (§4). **For a
+marked app, its screens are not confined: they can do what you can, such as read and write your files, start programs
+and reach the network.**
 
 `QmlSandbox` is a second line inside the QML engine. It refuses network access, reads outside the app's folder,
 native plugins and the Qt modules that hand a view file paths. It cannot refuse every write: Qt has file writes that
