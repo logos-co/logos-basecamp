@@ -30,6 +30,7 @@
 #include "qml_host/ControlHostServices.h"
 #include "restricted/QmlSandbox.h"
 #include "restricted/SandboxImages.h"
+#include "restricted/ViewEnvironment.h"
 
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
@@ -324,6 +325,8 @@ int main(int argc, char* argv[]) {
     // Automatically terminate if the parent Logos Basecamp process dies violently.
     ::prctl(PR_SET_PDEATHSIG, SIGKILL);
 #endif
+    // Before any engine: nothing the environment carries widens what the view's QML reaches.
+    logos::restricted::clearViewWideningVariables();
 
     QGuiApplication app(argc, argv);
     // The style the shell sets (MainContainer), and the one the sandbox's list admits (F10): its folders

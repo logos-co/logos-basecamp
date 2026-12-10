@@ -80,6 +80,7 @@
 #include "restricted/RefusedModulesInterceptor.h"
 #include "restricted/SharedLogosModules.h"
 #include "restricted/SandboxImages.h"
+#include "restricted/ViewEnvironment.h"
 
 namespace {
 
@@ -1411,6 +1412,54 @@ private slots:
                   QStringLiteral("import QtQuick\n// import QtCore is not on this line's start\nItem { property string s: \"import QtCore\" }\n"));
         QCOMPARE(refusedImportsUnder(tmp.path()),
                  QStringList{tmp.path() + QStringLiteral("/a/Planted.qml: QtQuick.Dialogs")});
+    }
+
+    // The WorkerScript addendum's item 4: QML_XHR_ALLOW_FILE_READ and _WRITE are cleared at the start of
+    // the shell and of the view host, before their application objects and so before any engine. Qt
+    // reads each once, so the order is part of the rule. Then a plain engine, with no deny-all manager,
+    // reads no local file. The control that the variable matters is the FileReach probe's unsandboxed
+    // run, which sets it and reads (qtFileWritesAreAKnownLimitReadsAreRefused).
+    void theShellAndTheViewHostClearTheXhrFileVariables()
+    {
+        for (const char* file : {"app/main.cpp", "app/qml_host/main.cpp"}) {
+            QFile f(QStringLiteral(BASECAMP_REPO_DIR "/") + QLatin1String(file));
+            QVERIFY2(f.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(f.fileName()));
+            const QString text = QString::fromUtf8(f.readAll());
+            const qsizetype cleared = text.indexOf(QLatin1String("logos::restricted::clearViewWideningVariables();"));
+            static const QRegularExpression appObject(QStringLiteral("\\bQ(Gui)?Application app\\("));
+            const qsizetype app = text.indexOf(appObject);
+            QVERIFY2(cleared >= 0, qPrintable(QStringLiteral("%1 does not clear the variables").arg(QLatin1String(file))));
+            QVERIFY2(app > cleared, qPrintable(QStringLiteral("%1 clears them after its application object")
+                                                   .arg(QLatin1String(file))));
+        }
+
+        for (const char* name : logos::restricted::kViewWideningVariables) qputenv(name, "1");
+        logos::restricted::clearViewWideningVariables();
+        for (const char* name : logos::restricted::kViewWideningVariables)
+            QVERIFY2(!qEnvironmentVariableIsSet(name), name);
+
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        writeFile(tmp.path() + QStringLiteral("/secret.txt"), QStringLiteral("local-secret"));
+        writeFile(tmp.path() + QStringLiteral("/view.qml"), QStringLiteral(
+            "import QtQml\n"
+            "QtObject {\n"
+            "    property string got: \"\"\n"
+            "    Component.onCompleted: {\n"
+            "        const x = new XMLHttpRequest()\n"
+            "        x.onreadystatechange = function () { if (x.readyState === XMLHttpRequest.DONE) got = \"status=\" + x.status + \" text=\" + x.responseText }\n"
+            "        try { x.open(\"GET\", Qt.resolvedUrl(\"secret.txt\")); x.send() } catch (e) { got = \"threw \" + e }\n"
+            "    }\n"
+            "}\n"));
+        QQmlEngine engine;  // no sandbox: Qt's own network manager
+        // Qt's own refusal, which only the variables lift (the test fails if it is not said).
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral(
+                                               "^XMLHttpRequest: Using GET on a local file is disabled by default")));
+        QQmlComponent component(&engine, QUrl::fromLocalFile(tmp.path() + QStringLiteral("/view.qml")));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
+        QTest::qWait(500);  // a request Qt refuses never finishes: give one that runs the time to
+        const QString got = obj->property("got").toString();
+        QVERIFY2(!got.contains(QLatin1String("local-secret")), qPrintable(got));
     }
 
     // A4 on 8d64782: an engine of the shell's own refuses the six modules, and still imports what the

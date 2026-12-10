@@ -110,6 +110,7 @@ foreach(slot
     theShellsOwnQmlImportsNoRefusedModule
     theShellsOwnEnginesRefuseTheSixModules
     everyEngineOfTheShellRefusesTheSixModules
+    theShellAndTheViewHostClearTheXhrFileVariables
     qtFileWritesAreAKnownLimitReadsAreRefused)
   add_test(NAME qml_sandbox.${slot} COMMAND tst_qml_sandbox ${slot})
   # Headless: QML types are compiled and instantiated; the file-reach slot renders offscreen.

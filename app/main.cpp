@@ -13,6 +13,7 @@
 #include "lcn/WorkerThreads.h"
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
+#include "restricted/ViewEnvironment.h"
 #include "utils/BuiltInApps.h"
 #include "utils/InstallTrust.h"
 #include "utils/InstalledIntegrity.h"
@@ -105,6 +106,9 @@ int main(int argc, char* argv[])
     // Prevent SIGPIPE termination when a daemon socket closes during shutdown or crash ([BC-C1], R1).
     ::signal(SIGPIPE, SIG_IGN);
 #endif
+
+    // Before any engine: nothing a person's shell carries widens what a view's QML reaches.
+    logos::restricted::clearViewWideningVariables();
 
     // Disable on-disk QML bytecode cache so cross-version plugin upgrades never reuse stale .qmlc.
     qputenv("QML_DISABLE_DISK_CACHE", "1");
