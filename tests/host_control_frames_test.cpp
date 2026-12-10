@@ -21,6 +21,8 @@
 #include <algorithm>
 #include <csignal>
 #include <optional>
+#include <atomic>
+#include <chrono>
 #include <thread>
 #include <vector>
 
@@ -496,7 +498,8 @@ private slots:
                 got.insert(got.end(), buf, buf + n);
             }
         });
-        QCOMPARE(frames::writeWhole(sv[0], big.data(), big.size(), 2000), frames::Write::Written);
+        int budget = 2000;
+        QCOMPARE(frames::writeWhole(sv[0], big.data(), big.size(), budget), frames::Write::Written);
         reader.join();
         QVERIFY(got == big);
 
@@ -508,7 +511,8 @@ private slots:
         while (whole < 100000) {
             QElapsedTimer t;
             t.start();
-            w = frames::writeWhole(sv[0], bytes, static_cast<std::size_t>(line.size()), 300);
+            int each = 300;
+            w = frames::writeWhole(sv[0], bytes, static_cast<std::size_t>(line.size()), each);
             lastMs = t.elapsed();
             if (w != frames::Write::Written) break;
             ++whole;
@@ -525,7 +529,74 @@ private slots:
 
         ::close(sv[1]);
         sv[1] = -1;
-        QCOMPARE(frames::writeWhole(sv[0], bytes, static_cast<std::size_t>(line.size()), 300), frames::Write::Gone);
+        int last = 300;
+        QCOMPARE(frames::writeWhole(sv[0], bytes, static_cast<std::size_t>(line.size()), last), frames::Write::Gone);
+    }
+
+    // W1 (Fable's Q3/Q9 addendum): the wait for room is one budget for a view host's run, and only
+    // waiting spends it. A peer that leaves the socket full and takes one line at 1 s, then one every
+    // 1.5 s, is sent ten lines out of one 2 s budget: the first waits about 1 s, the second runs the
+    // budget out and is NoRoom, about 2 s in all. Planted control (a fresh 2 s for each line, as Q3 had
+    // it): all ten are written, about 14.5 s.
+    // The peer keeps a fixed schedule from the start. A sleeping thread wakes late in a busy or
+    // background-QoS process (the Mac's Nix build runs its tests so): fifteen 100 ms sleeps once added
+    // up past the 2 s, and nothing was written. Here only the last wake before each read is late.
+    void theWaitForRoomIsOneBudgetForTheHostsRun()
+    {
+        namespace frames = logos::views::frames;
+        ::signal(SIGPIPE, SIG_IGN);
+        int sv[2] = {-1, -1};
+        QCOMPARE(::socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+        const auto closeBoth = qScopeGuard([&] {
+            for (int fd : sv)
+                if (fd >= 0) ::close(fd);
+        });
+        QVERIFY(::fcntl(sv[0], F_SETFL, ::fcntl(sv[0], F_GETFL) | O_NONBLOCK) == 0);
+        const QByteArray line = QByteArray(1000, 'x') + '\n';
+        const auto* bytes = reinterpret_cast<const std::uint8_t*>(line.constData());
+        const auto n = static_cast<std::size_t>(line.size());
+        // The socket full, with nothing waited for.
+        int fill = 0;
+        while (frames::writeWhole(sv[0], bytes, n, fill) == frames::Write::Written) {}
+        QCOMPARE(fill, 0);
+        // A peer that takes one line at 1 s, then one every 1.5 s.
+        std::atomic<bool> done{false};
+        using Clock = std::chrono::steady_clock;
+        const Clock::time_point start = Clock::now();
+        std::thread slow([&] {
+            char buf[1001];
+            for (int k = 0; !done; ++k) {
+                const Clock::time_point at = start + std::chrono::milliseconds(1000 + 1500 * k);
+                for (Clock::time_point now = Clock::now(); !done && now < at; now = Clock::now())
+                    std::this_thread::sleep_for(std::min<Clock::duration>(at - now, std::chrono::milliseconds(100)));
+                if (done) break;
+                std::size_t got = 0;
+                while (got < sizeof buf) {
+                    const ssize_t r = ::read(sv[1], buf + got, sizeof buf - got);
+                    if (r <= 0) return;
+                    got += static_cast<std::size_t>(r);
+                }
+            }
+        });
+        const auto stop = qScopeGuard([&] {
+            done = true;
+            slow.join();
+        });
+        int budget = frames::kWriteWaitMs;
+        int written = 0;
+        frames::Write w = frames::Write::Written;
+        QElapsedTimer t;
+        t.start();
+        for (int i = 0; i < 10; ++i) {
+            w = frames::writeWhole(sv[0], bytes, n, budget);
+            if (w != frames::Write::Written) break;
+            ++written;
+        }
+        const qint64 took = t.elapsed();
+        const QString seen = QStringLiteral("%1 written, budget left %2 ms, %3 ms").arg(written).arg(budget).arg(took);
+        QCOMPARE(w, frames::Write::NoRoom);
+        QVERIFY2(written >= 1 && written <= 2, qPrintable(seen));  // the peer's read made room once
+        QVERIFY2(budget <= 0 && took >= 1900 && took < 3500, qPrintable(seen));
     }
 };
 

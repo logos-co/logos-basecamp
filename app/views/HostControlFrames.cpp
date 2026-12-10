@@ -258,7 +258,7 @@ std::optional<qv::HostError> decodeFailed(const QString& rest, quint64* seq)
     return e;
 }
 
-Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int waitMs)
+Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int& waitLeftMs)
 {
     if (fd < 0) return Write::Gone;
 #ifdef MSG_NOSIGNAL
@@ -266,8 +266,6 @@ Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int waitMs
 #else
     constexpr int kFlags = 0;  // macOS: the shell and its tests ignore SIGPIPE
 #endif
-    QElapsedTimer waited;
-    waited.start();
     std::size_t at = 0;
     while (at < size) {
         const ssize_t n = ::send(fd, bytes + at, size - at, kFlags);
@@ -277,10 +275,13 @@ Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int waitMs
         }
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            const qint64 left = waitMs - waited.elapsed();
-            if (left <= 0) return Write::NoRoom;
+            if (waitLeftMs <= 0) return Write::NoRoom;
+            QElapsedTimer waited;
+            waited.start();
             pollfd p{fd, POLLOUT, 0};
-            ::poll(&p, 1, static_cast<int>(std::min<qint64>(left, 100)));
+            ::poll(&p, 1, std::min(waitLeftMs, 100));
+            // At least 1 ms a wait, so a budget always runs out.
+            waitLeftMs -= static_cast<int>(std::max<qint64>(waited.elapsed(), 1));
             continue;
         }
         return Write::Gone;

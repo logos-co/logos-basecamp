@@ -559,6 +559,7 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
 
     m_stoppingIntentionally = false;
     m_controlBroken = false;
+    m_writeWaitLeftMs = frames::kWriteWaitMs;
     m_hung = false;
     m_awaitingPong = false;
     m_waylandSurfaceMapped = false;
@@ -651,14 +652,16 @@ void WaylandProcessQmlSurface::sendControlBytes(const std::uint8_t* bytes, std::
 void WaylandProcessQmlSurface::writeControl(const std::uint8_t* bytes, std::size_t size, const QString& what) {
     if (m_controlFd < 0 || m_controlBroken) return;
     // Q3 (Fable's step-1 review): a line cut short joined the next one, and a secret frame after it was
-    // read as lines. Every line and frame is written whole, waiting for room up to 2 s; one that is not
-    // leaves part of itself in the socket, so nothing more is written and the view host is stopped.
-    const frames::Write written = frames::writeWhole(m_controlFd, bytes, size, frames::kWriteWaitMs);
+    // read as lines. Every line and frame is written whole, waiting for room out of one 2 s budget for
+    // the host's run (W1: a budget per line let a host that reads slowly hold the window for every
+    // line); one that is not leaves part of itself in the socket, so nothing more is written and the
+    // view host is stopped.
+    const frames::Write written = frames::writeWhole(m_controlFd, bytes, size, m_writeWaitLeftMs);
     if (written == frames::Write::Written) return;
     m_controlBroken = true;
     if (written == frames::Write::Gone) return;  // its end is closed: its exit is reported as such
     qWarning().noquote() << "WaylandProcessQmlSurface: the view host for" << m_spec.appName << "did not take" << what
-                         << "within" << frames::kWriteWaitMs / 1000 << "s; stopping it";
+                         << "within the" << frames::kWriteWaitMs / 1000 << "s it may keep the shell waiting; stopping it";
     QPointer<WaylandProcessQmlSurface> self(this);
     const quint64 generation = m_spawnGeneration;
     QMetaObject::invokeMethod(this, [self, generation, what] {
@@ -666,7 +669,8 @@ void WaylandProcessQmlSurface::writeControl(const std::uint8_t* bytes, std::size
         self->m_stoppingIntentionally = true;
         self->stopChildProcess(/*forceKill=*/true);
         emit self->surfaceFailed(self->m_spec.appName,
-                                 QStringLiteral("the view host did not take %1 within %2 s")
+                                 QStringLiteral("the view host did not take %1 within the %2 s it may keep "
+                                                "Logos Basecamp waiting")
                                      .arg(what)
                                      .arg(frames::kWriteWaitMs / 1000));
     }, Qt::QueuedConnection);

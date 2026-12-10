@@ -181,6 +181,7 @@ private:
     // A write to the control descriptor failed: part of a frame may be in the socket, so nothing may
     // follow it (Q3). Until the next start.
     bool m_controlBroken = false;
+    int m_writeWaitLeftMs = 0;  // W1: what is left of the host's run's wait for room; set at each start
     std::unique_ptr<ShellViewHost> m_host;
     std::unique_ptr<ShellFileFrames> m_frames;
 };

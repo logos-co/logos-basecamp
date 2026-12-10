@@ -71,15 +71,17 @@ bool splitSeq(const QString& rest, quint64* seq, QString* arg);
 
 // The one writer of the shell's control descriptor (Q3, Fable's step-1 review): a line and the secret
 // frame both go through it, whole. The descriptor does not block, so a full socket is waited on for
-// room, `waitMs` in all.
+// room, out of `waitLeftMs`, which it lowers by the time it waited: only waiting counts. The caller
+// keeps one budget for a view host's whole run (W1 of Fable's Q3/Q9 addendum), so a host that takes a
+// line just before each wait ends cannot make every line wait anew and hold the shell's window.
 //   Written: all of it.
-//   NoRoom:  the view host did not take it in time. Part of it may be in the socket, so nothing may
-//            follow it there: the caller stops the view host.
+//   NoRoom:  the budget ran out before the view host took it. Part of it may be in the socket, so
+//            nothing may follow it there: the caller stops the view host.
 //   Gone:    the view host's end is closed (or the descriptor failed); nothing more can be written.
 enum class Write { Written, NoRoom, Gone };
-Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int waitMs);
-// How long the shell waits for room for one line or frame [IMPL]: the 2 s the secret frame waited (Q3: "within
-// the wait ... as the secret frame does").
+Write writeWhole(int fd, const std::uint8_t* bytes, std::size_t size, int& waitLeftMs);
+// How long the shell waits for room in all, over one view host's run [IMPL]: the 2 s the secret frame
+// waited (Q3), now for the run, not for each line (W1).
 constexpr int kWriteWaitMs = 2000;
 
 }  // namespace frames
