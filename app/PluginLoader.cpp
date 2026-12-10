@@ -14,6 +14,7 @@
 #include "views/FilePick.h"
 #include "views/IViewSurfaceHost.h"
 #include "views/InProcessQmlSurface.h"
+#include "views/ViewHostConfinement.h"
 #ifdef Q_OS_LINUX
 #include "views/WaylandProcessQmlSurface.h"
 #endif
@@ -325,17 +326,18 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         emit pluginLoadFailed(request.name, why);
     };
 
-    // Q-C (a) [G967 on], G984: where this app's view may run (decideViewOpening). A confined view
-    // host takes any app; until core's sandbox library confines one, a view host has the shell's
-    // authority as an in-process view has, so either runs only for an app the operator stated in
-    // protected input: `ui_views.in_process` (never a field of the package), or, in a view host, a
-    // built-in app's configured pair (`ui_views.builtin_apps`). There is no fallback.
+    // Q-C (a) [G967 on], G984, G1064: where this app's view may run (decideViewOpening). A view host
+    // confines itself through core's entry and exits when it cannot, so where core's probe is below
+    // the floor there is no host. Until the gate passed (confinementAvailable), a view host runs only
+    // an app the operator stated in protected input: `ui_views.in_process` (never a field of the
+    // package), or a built-in app's configured pair (`ui_views.builtin_apps`). Where no host can run,
+    // a listed app opens in the shell's process. There is no fallback.
     auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
-    bool processHost = false;
-    bool processHostConfined = false;
+    logos::lcn::ViewHostFacts hostFacts;
 #if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
-    processHost = request.hotReloadDir.isEmpty() && logos::views::WaylandProcessQmlSurface::isAvailable();
-    processHostConfined = processHost && logos::views::WaylandProcessQmlSurface::confinementAvailable();
+    hostFacts.built = request.hotReloadDir.isEmpty() && logos::views::WaylandProcessQmlSurface::isAvailable();
+    hostFacts.probeAbi = logos::views::viewHostProbe();
+    hostFacts.gatePassed = logos::views::WaylandProcessQmlSurface::confinementAvailable();
 #endif
     // The view-pairs this opening is decided on. It is read again once the view has loaded: a removal
     // and a new install of the app between the two would otherwise load another publisher's files
@@ -361,7 +363,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     const bool marked = openedOn->inProcess.contains(request.name);
 #endif
     const auto opening =
-        logos::lcn::decideViewOpening(processHost, processHostConfined, marked, request.configuredPair);
+        logos::lcn::decideViewOpening(hostFacts, marked, request.configuredPair);
     if (!opening.allowed) {
         fail(logos::lcn::viewNotOpenedMessage(request.name));
         return;

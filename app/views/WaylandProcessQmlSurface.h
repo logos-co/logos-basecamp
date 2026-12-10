@@ -58,16 +58,16 @@ public:
     ~WaylandProcessQmlSurface() override;
 
     // Returns true if QtWaylandCompositor support is compiled in AND the
-    // `basecamp-qml-host` executable can be located.
+    // `basecamp-qml-host` executable can be located. Whether the host can confine itself here is
+    // core's probe, asked apart (ViewHostConfinement.h): a host that cannot confine is no host.
     static bool isAvailable(const QString& hostExecutableOverride = {});
     static QString resolveHostExecutable(const QString& overridePath = {});
 
-    // [G967 on] Whether a view host is started confined, so that an app the operator did not mark
-    // in-process may run in one. The confinement comes from core's sandbox library, which is not
-    // wired in yet: false until it is, and the hook it fills is confineChild() (plan §2.5).
+    // [G967 on, G1065] Whether an app the operator did not state may open in a view host. Every
+    // view host confines itself (core's entry, G1060) and the shell takes none that did not report
+    // it; this answers true only once the gate, the probe inside the confined host
+    // (wayland_isolation_test, view-host confinement plan §5.2), has passed for this Qt and core.
     static bool confinementAvailable();
-    // The private runtime directory a view host gets as XDG_RUNTIME_DIR (0700, one per view).
-    static QString privateRuntimeDir(const QString& viewKey, QString* errorOut = nullptr);
 
     void setHostExecutableOverride(const QString& path) { m_hostExecutableOverride = path; }
     void setWatchdogIntervalMs(int ms) { m_watchdogIntervalMs = qMax(200, ms); }
@@ -79,6 +79,13 @@ public:
     bool isHung() const { return m_hung; }
     bool isWaylandSurfaceMapped() const { return m_waylandSurfaceMapped; }
     int successfulHeartbeatCount() const { return m_successfulPongs; }
+    // The Landlock ABI the running host reported with `CONFINED` (G1063); 0 until it has.
+    int confinedAbi() const { return m_confinedAbi; }
+#ifdef BASECAMP_VIEW_HOST_TESTING
+    // The gate's control only (§5.2): takes `UNCONFINED-CONTROL` from the test's unconfined host in
+    // place of `CONFINED`. Compiled into wayland_isolation_test alone, never into the shell.
+    void acceptUnconfinedControlForTesting() { m_acceptUnconfinedControl = true; }
+#endif
 
 #ifdef BASECAMP_VIEW_HOST_TESTING
     // Tests only (wayland_isolation_test, subtest N; Q3): one control line, written as the shell
@@ -136,9 +143,14 @@ private:
     void stopHost();
     void sendActive();
     void onChildOutput();
-    // Where core's sandbox library confines the child (no-op until it is wired in).
-    void confineChild(QProcess& child, const QString& runtimeDir);
+    // The first control line a host sends must be its `CONFINED <abi>` report (G1063): true when it
+    // was, and the host is taken; otherwise the host is ended and the view does not open.
+    bool takeConfinedReport(const QString& line);
+    // Ends a host that did not report its confinement, and says why. Queued, so it is safe from any
+    // handler, and it ends only the host it was meant for.
+    void refuseUnconfinedHost(const QString& why);
     void closeControlSocket();
+    void closeOutputSocket();
     void teardownAll();
 
     ViewSurfaceSpec m_spec;
@@ -163,6 +175,15 @@ private:
     int m_controlFd = -1;
     std::unique_ptr<QSocketNotifier> m_controlNotifier;
     QByteArray m_controlReadBuf;
+    // The host's stdout and stderr: one connected socket pair the shell reads into its log, since
+    // the host keeps only connected local stream sockets (G1062).
+    int m_outputFd = -1;
+    std::unique_ptr<QSocketNotifier> m_outputNotifier;
+    bool m_confined = false;
+    int m_confinedAbi = 0;
+    bool m_refusing = false;  // a refusal of this host is queued: one reason, said once
+    QTimer m_confinedTimer;
+    bool m_acceptUnconfinedControl = false;
 
     std::unique_ptr<QProcess> m_childProcess;
     QTimer m_watchdogTimer;

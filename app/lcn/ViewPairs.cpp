@@ -220,10 +220,9 @@ QString viewNotOpenedMessage(const QString& app) {
         .arg(app);
 }
 
-ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfined, bool listedInProcess,
-                              bool configuredPair) {
-    if (processHostAvailable && (processHostConfined || listedInProcess || configuredPair)) return {true, true};
-    if (!processHostAvailable && listedInProcess) return {true, false};
+ViewOpening decideViewOpening(const ViewHostFacts& host, bool listedInProcess, bool configuredPair) {
+    if (host.canRun() && (host.gatePassed || listedInProcess || configuredPair)) return {true, true};
+    if (!host.canRun() && listedInProcess) return {true, false};
     return {};
 }
 

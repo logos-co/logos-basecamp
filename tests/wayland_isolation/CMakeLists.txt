@@ -16,8 +16,11 @@ find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 enable_testing()
 
 set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+include(${BASECAMP_APP}/ViewHostSandbox.cmake)
 
-# Build the real `basecamp-qml-host` child binary alongside the test harness.
+# Build the real `basecamp-qml-host` child binary alongside the test harness, and the gate's
+# unconfined control host (view-host confinement plan §5.2), which only this test builds.
+set(BASECAMP_QML_HOST_UNCONFINED_CONTROL_TARGET ON CACHE BOOL "" FORCE)
 add_subdirectory(${BASECAMP_APP}/qml_host ${CMAKE_CURRENT_BINARY_DIR}/qml_host)
 
 add_executable(wayland_isolation_test
@@ -36,9 +39,12 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/restricted/SandboxImages.h
     ${BASECAMP_APP}/restricted/SandboxImages.cpp
     ${BASECAMP_APP}/restricted/SandboxLogging.cpp
+    ${BASECAMP_APP}/views/ViewHostConfinement.h
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
 )
 
-# BASECAMP_VIEW_HOST_TESTING: the surface's test-only hooks, compiled here only.
+# BASECAMP_VIEW_HOST_TESTING: the surface's test-only hooks, and the shell taking the control host's
+# UNCONFINED-CONTROL report, compiled here only.
 target_compile_definitions(wayland_isolation_test PRIVATE LOGOS_HAS_WAYLAND_COMPOSITOR=1
     BASECAMP_VIEW_HOST_TESTING=1
     EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../sandbox/evil_app")
@@ -63,5 +69,7 @@ target_link_libraries(wayland_isolation_test PRIVATE
     LogosSdkQt::qt
     LogosSdk::sdk
 )
+
+basecamp_use_view_host_sandbox(wayland_isolation_test)
 
 add_test(NAME wayland_isolation_test COMMAND wayland_isolation_test)

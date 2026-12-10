@@ -6,6 +6,7 @@
 #include "../utils/LogosBasecampPaths.h"
 #include "../interfaces/DefaultApps.h"
 #include "../utils/BasecampAppMeta.h"
+#include "../views/ViewHostConfinement.h"
 
 #include <logos/installer/core/Blake3.hpp>
 #include <logos/installer/core/Trust.hpp>
@@ -743,14 +744,15 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
             }
         }
     }
-    // Basecamp operates the node it starts. Where there is a view host (Linux), its own apps' views
-    // run in one, like any app's; elsewhere they run in its process, marked so (Q-C (a)). Only an
-    // app whose pair the bundle completed is marked (G1050). The operator adds other apps with
-    // `daemon config`.
-#if !(defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR))
-    resolved.inProcessApps =
-        markBuiltInsInProcess(resolved.builtInApps, logos::defaultapps::apps(), resolved.inProcessApps);
-#endif
+    // Basecamp operates the node it starts. Where a view host can run (Linux at Landlock ABI 3 or
+    // higher: core's probe, G1064), its own apps' views run in one, confined, like any app's;
+    // elsewhere (macOS, Windows, an older Linux kernel) they run in its process, marked so (Q-C (a),
+    // the confinement plan's F1). Only an app whose pair the bundle completed is marked (G1050). The
+    // operator adds other apps with `daemon config`.
+    if (!logos::views::viewHostCanRun()) {
+        resolved.inProcessApps =
+            markBuiltInsInProcess(resolved.builtInApps, logos::defaultapps::apps(), resolved.inProcessApps);
+    }
     resolved.pmLibPath = resolveCompanionLib(resolved.pmLibPath, QStringLiteral("logos_package_manager"));
     resolved.localStoreLibPath = resolveCompanionLib(resolved.localStoreLibPath, QStringLiteral("lcn_local_store"));
     // The packages' libraries are liblogos_<module> (the bundle copies them so); the module ids stay

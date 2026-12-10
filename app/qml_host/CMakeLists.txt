@@ -20,8 +20,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 set(BASECAMP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
+include(${BASECAMP_APP_ROOT}/ViewHostSandbox.cmake)
 
-add_executable(basecamp-qml-host
+set(BASECAMP_QML_HOST_SOURCES
     main.cpp
     ControlHostServices.h
     ControlHostServices.cpp
@@ -38,21 +39,38 @@ add_executable(basecamp-qml-host
     ${BASECAMP_APP_ROOT}/restricted/QmlOpenUrlRefusal.cpp
 )
 
-target_include_directories(basecamp-qml-host PRIVATE
-    ${BASECAMP_APP_ROOT}
-    ${BASECAMP_APP_ROOT}/lcn
-    ${BASECAMP_APP_ROOT}/restricted
-)
+# The view host confines itself through core's entry before Qt starts (G1060-G1069).
+function(basecamp_qml_host_target name)
+    add_executable(${name} ${BASECAMP_QML_HOST_SOURCES})
 
-target_link_libraries(basecamp-qml-host PRIVATE
-    Qt6::QmlPrivate
-    Qt6::Gui
-    Qt6::Quick
-    Qt6::Qml
-    Qt6::QuickControls2
-    Qt6::Network
-    LogosViewModuleRuntime::runtime
-    LogosSdkQt::qt
-    LogosViewModule::view_cbor
-    LogosSdk::sdk
-)
+    target_include_directories(${name} PRIVATE
+        ${BASECAMP_APP_ROOT}
+        ${BASECAMP_APP_ROOT}/lcn
+        ${BASECAMP_APP_ROOT}/restricted
+    )
+
+    target_link_libraries(${name} PRIVATE
+        Qt6::QmlPrivate
+        Qt6::Gui
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::QuickControls2
+        Qt6::Network
+        LogosViewModuleRuntime::runtime
+        LogosSdkQt::qt
+        LogosViewModule::view_cbor
+        LogosSdk::sdk
+    )
+    basecamp_use_view_host_sandbox(${name})
+endfunction()
+
+basecamp_qml_host_target(basecamp-qml-host)
+
+# The gate's control (view-host confinement plan §5.2): the same host with lcn_view_host_confine not
+# called, which reports UNCONFINED-CONTROL instead of CONFINED. Only wayland_isolation_test builds it;
+# it is never installed, and the app's build checks that no shipped binary carries that marker.
+option(BASECAMP_QML_HOST_UNCONFINED_CONTROL_TARGET "Build the gate's unconfined control host" OFF)
+if(BASECAMP_QML_HOST_UNCONFINED_CONTROL_TARGET)
+    basecamp_qml_host_target(basecamp-qml-host-unconfined-control)
+    target_compile_definitions(basecamp-qml-host-unconfined-control PRIVATE BASECAMP_QML_HOST_UNCONFINED_CONTROL=1)
+endif()

@@ -537,23 +537,27 @@ private slots:
         QCOMPARE(dropped, QStringList({QStringLiteral("0f0f0f0f"), QStringLiteral("10101010")}));
     }
 
-    // Q-C (a), G982, G984: a confined view host takes any app; an unconfined one only an app the
-    // operator stated (listed in-process, or a configured pair); in-process only a listed one.
+    // Q-C (a), G982, G984, G1064 (view-host confinement plan §2.6): a view host whose confinement
+    // passed the gate takes any app; before that, only an app the operator stated (listed in-process,
+    // or a configured pair); a host that cannot confine (probe below the floor) counts as no host,
+    // and then only a listed app opens, in the shell's process.
     void viewOpeningFollowsTheOperator()
     {
-        struct Case { bool host, confined, listed, configured, allowed, inHost; };
+        struct Case { bool built; int abi; bool gate, listed, configured, allowed, inHost; };
         const Case cases[] = {
-            {true, true, false, false, true, true},     // confined: any app
-            {true, false, false, false, false, false},  // unconfined, not stated: refused
-            {true, false, true, false, true, true},     // unconfined, listed: in the view host
-            {true, false, false, true, true, true},     // unconfined, configured pair: in the view host
-            {false, false, false, true, false, false},  // no view host, configured but not listed: refused
-            {false, false, true, false, true, false},   // no view host, listed: in-process
-            {false, false, true, true, true, false},    // no view host, both: in-process
-            {false, false, false, false, false, false},
+            {true, 8, true, false, false, true, true},     // confined, gate passed: any app
+            {true, 4, false, false, false, false, false},  // confined, before the gate, not stated: refused
+            {true, 3, false, true, false, true, true},     // before the gate, listed: in the view host
+            {true, 8, false, false, true, true, true},     // before the gate, configured pair: in the view host
+            {true, 2, false, false, true, false, false},   // below the floor: no host; configured alone: refused
+            {true, 0, false, true, false, true, false},    // no Landlock: no host; listed: in-process
+            {true, 2, true, false, false, false, false},   // a gate without a host opens nothing
+            {false, 8, false, true, true, true, false},    // no host binary (macOS): listed: in-process
+            {false, 0, false, false, true, false, false},  // no host, configured but not listed: refused
+            {false, 0, false, false, false, false, false},
         };
         for (const Case& c : cases) {
-            const ViewOpening o = decideViewOpening(c.host, c.confined, c.listed, c.configured);
+            const ViewOpening o = decideViewOpening(ViewHostFacts{c.built, c.abi, c.gate}, c.listed, c.configured);
             QCOMPARE(o.allowed, c.allowed);
             QCOMPARE(o.processHost, c.inHost);
         }

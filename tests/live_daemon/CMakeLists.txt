@@ -14,6 +14,7 @@ find_package(BasecampInstallerCommon CONFIG REQUIRED)
 enable_testing()
 
 set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+include(${BASECAMP_APP}/ViewHostSandbox.cmake)
 
 add_executable(live_daemon_test
     live_daemon_test.cpp
@@ -34,6 +35,8 @@ add_executable(live_daemon_test
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.cpp
+    ${BASECAMP_APP}/views/ViewHostConfinement.h
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
     # Basecamp's Host services for Logos.View (QML step 1): InProcessQmlSurface holds a ShellViewHost.
     ${BASECAMP_APP}/views/ShellViewHost.h
     ${BASECAMP_APP}/views/ShellViewHost.cpp
@@ -72,5 +75,7 @@ target_link_libraries(live_daemon_test PRIVATE
     BasecampInstaller::core
     LogosSdk::sdk
 )
+
+basecamp_use_view_host_sandbox(live_daemon_test)
 
 add_test(NAME live_daemon_test COMMAND live_daemon_test)

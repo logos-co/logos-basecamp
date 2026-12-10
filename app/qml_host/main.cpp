@@ -1,9 +1,13 @@
 // basecamp-qml-host — Linux out-of-process QML view host (§1B.2).
 //
 // Runs a single UI app's pure QML view inside an isolated Qt6 process:
+//   - Confines itself for good before Qt starts, through core's entry (`lcn_view_host_confine`,
+//     G1060-G1069; view-host confinement plan §2.4): the app root and Basecamp's own install path
+//     read only, core's system paths, no network, no process, the inherited sockets only. It tells
+//     the shell `CONFINED <abi>` before any QML runs, and exits when it cannot confine. There is no
+//     switch (G1066: the old optional Landlock layer and its variable are gone).
 //   - Connects to parent Logos Basecamp over an inherited socketless
-//     `WAYLAND_SOCKET=<fd>` (`QT_QPA_PLATFORM=wayland`, `wl_shm` software mode
-//     by default or GPU mode when explicitly enabled).
+//     `WAYLAND_SOCKET=<fd>` (`QT_QPA_PLATFORM=wayland`, `wl_shm` software rendering always).
 //   - Instantiates `QmlSandbox` + `LogosQmlBridge` v2 over the inherited view connection
 //     (`--view-fd`) to the app's own view instance ([G967 on]): its one
 //     target is the app's backend, and it names no app, module or instance. The shell greeted it
@@ -16,9 +20,6 @@
 //   - Gives the view `Logos.View` beside the old bridge (QML surface design, step 1). Its `Host`
 //     goes to the shell over the same channel (views/HostControlFrames.h); the shell decides whether
 //     the view is in front (`ACTIVE`, shown as Host.active) and answers each request.
-//   - Applies optional Linux Landlock + `PR_SET_NO_NEW_PRIVS` confinement when
-//     `BASECAMP_QML_HOST_SANDBOX=1` (gracefully handling outer container/Nix
-//     sandboxes where nested Landlock may return ENOSYS/EOPNOTSUPP/EPERM).
 //   - Answers parent heartbeat `PING:<seq>:<word>` messages, echoed, directly on the Qt GUI
 //     event loop (`--control-fd`) alongside Wayland `xdg_wm_base.ping`, so a
 //     hostile QML `while(true){}` freezes only this child process while parent
@@ -73,13 +74,16 @@
 #include <vector>
 
 #ifdef Q_OS_LINUX
+#include <climits>
+#include <cstdlib>
 #include <fcntl.h>
+#include <string>
+#include <string_view>
 #include <sys/prctl.h>
-#include <sys/syscall.h>
+#include <sys/stat.h>
 #include <unistd.h>
-#if __has_include(<linux/landlock.h>)
-#include <linux/landlock.h>
-#define BASECAMP_HAS_LINUX_LANDLOCK 1
+#ifdef BASECAMP_HAS_VIEW_HOST_SANDBOX
+#include <lcn/view_host_sandbox.h>
 #endif
 #endif
 
@@ -115,118 +119,128 @@ void sendControlLine(int fd, const QString& line) {
         QMetaObject::invokeMethod(app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 }
 
-#ifdef BASECAMP_HAS_LINUX_LANDLOCK
-int landlockCreateRuleset(const struct landlock_ruleset_attr* attr, std::size_t size, std::uint32_t flags) {
-    return static_cast<int>(::syscall(SYS_landlock_create_ruleset, attr, size, flags));
+#ifndef BASECAMP_HAS_VIEW_HOST_SANDBOX
+#error "basecamp-qml-host confines itself through core's entry (lcn-view-host-sandbox): it is required on Linux"
+#endif
+
+// [G1060, G1063] The few arguments the confinement needs, read by hand before Qt starts a thread:
+// "--name value" or "--name=value", the last one winning, as QCommandLineParser reads them.
+std::optional<std::string> earlyValue(int argc, char** argv, std::string_view name) {
+    std::optional<std::string> found;
+    const std::string flag = "--" + std::string(name);
+    for (int i = 1; i < argc; ++i) {
+        const std::string_view a(argv[i]);
+        if (a == flag && i + 1 < argc) {
+            found = argv[++i];
+        } else if (a.size() > flag.size() && a.substr(0, flag.size()) == flag && a[flag.size()] == '=') {
+            found = std::string(a.substr(flag.size() + 1));
+        }
+    }
+    return found;
 }
 
-int landlockAddRule(int rulesetFd, enum landlock_rule_type type, const void* ruleAttr, std::uint32_t flags) {
-    return static_cast<int>(::syscall(SYS_landlock_add_rule, rulesetFd, type, ruleAttr, flags));
+int parseFd(const std::optional<std::string>& text) {
+    if (!text || text->empty()) return -1;
+    char* end = nullptr;
+    errno = 0;
+    const long v = std::strtol(text->c_str(), &end, 10);
+    if (errno != 0 || !end || *end != '\0' || v < 0 || v > INT_MAX) return -1;
+    return static_cast<int>(v);
 }
 
-int landlockRestrictSelf(int rulesetFd, std::uint32_t flags) {
-    return static_cast<int>(::syscall(SYS_landlock_restrict_self, rulesetFd, flags));
+void writeAllBlocking(int fd, const std::string& bytes) {
+    const char* p = bytes.data();
+    std::size_t left = bytes.size();
+    while (left > 0) {
+        const ssize_t n = ::write(fd, p, left);
+        if (n > 0) {
+            p += n;
+            left -= static_cast<std::size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            return;
+        }
+    }
 }
 
-void allowLandlockPath(int rulesetFd, const QString& path, std::uint64_t access) {
-    if (path.isEmpty()) return;
-    const QByteArray encoded = QFile::encodeName(path);
-    const int fd = ::open(encoded.constData(), O_PATH | O_CLOEXEC);
-    if (fd < 0) return;
-    struct landlock_path_beneath_attr attr {};
-    attr.allowed_access = access;
-    attr.parent_fd = fd;
-    (void)landlockAddRule(rulesetFd, LANDLOCK_RULE_PATH_BENEATH, &attr, 0);
-    ::close(fd);
+// The host cannot run confined: the reason on stderr (the shell's log) and on the control socket (the
+// shell shows it), then out, before any QML is loaded. A failure while applying can leave the process
+// partly confined, so it exits either way.
+[[noreturn]] void refuseToRun(int controlFd, const std::string& why) {
+    writeAllBlocking(2, "basecamp-qml-host: the view host cannot confine itself: " + why + "\n");
+    if (controlFd >= 0) writeAllBlocking(controlFd, "ERROR:the view host cannot confine itself: " + why + "\n");
+    std::_Exit(3);
 }
-#endif  // BASECAMP_HAS_LINUX_LANDLOCK
 
-// [G967 on] The process's own optional Landlock layer. The confinement that makes a view host
-// safe for an app the operator did not mark in-process is applied by the shell when it starts
-// this process, through core's sandbox library (WaylandProcessQmlSurface::confinementAvailable);
-// this layer is no substitute.
-void applyOptionalLinuxSandbox(const QString& installDir,
-                               const QString& appLibDir,
-                               bool gpuMode) {
-    if (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_SANDBOX") != 1) {
-        return;
-    }
+// Where nothing is: the cache and config homes Qt would otherwise look for (§2.4). There is no
+// writable directory in this cut (G1067).
+constexpr const char* kNoHome = "/nonexistent/basecamp-qml-host";
 
-    if (::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-        qWarning() << "basecamp-qml-host: PR_SET_NO_NEW_PRIVS failed:" << std::strerror(errno);
-    }
+// [G1060-G1069] Confines this process for good through core's entry, before QGuiApplication and
+// before anything under the app root is opened (view-host confinement plan §2.4). The policy is
+// core's: the app root and Basecamp's own install path read only, core's system paths, no network,
+// no process, the inherited sockets only. There is no switch. Then the Qt variables are set here,
+// over whatever the host was given, and the shell is told `CONFINED <abi>` before any QML runs.
+void confineBeforeQt(int argc, char** argv) {
+    const int controlFd = parseFd(earlyValue(argc, argv, "control-fd"));
+    const int viewFd = parseFd(earlyValue(argc, argv, "view-fd"));
+    const std::optional<std::string> appRoot = earlyValue(argc, argv, "install-dir");
+    if (!appRoot || appRoot->empty()) refuseToRun(controlFd, "no --install-dir (the app root)");
+    const char* wl = std::getenv("WAYLAND_SOCKET");
+    const int waylandFd = parseFd(wl ? std::optional<std::string>(wl) : std::nullopt);
+    if (waylandFd < 0) refuseToRun(controlFd, "no WAYLAND_SOCKET descriptor");
 
-#ifdef BASECAMP_HAS_LINUX_LANDLOCK
-    const int abi = landlockCreateRuleset(nullptr, 0, LANDLOCK_CREATE_RULESET_VERSION);
-    if (abi < 0) {
-        qInfo() << "basecamp-qml-host: Landlock unavailable in this environment ("
-                << std::strerror(errno) << "); continuing with PR_SET_NO_NEW_PRIVS + QmlSandbox";
-        return;
-    }
-
-    const std::uint64_t readOnlyAccess =
-        LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
-    const std::uint64_t rwAccess =
-        readOnlyAccess | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_REG |
-        LANDLOCK_ACCESS_FS_REMOVE_FILE;
-
-    struct landlock_ruleset_attr attr {};
-    attr.handled_access_fs =
-        LANDLOCK_ACCESS_FS_EXECUTE |
-        LANDLOCK_ACCESS_FS_WRITE_FILE |
-        LANDLOCK_ACCESS_FS_READ_FILE |
-        LANDLOCK_ACCESS_FS_READ_DIR |
-        LANDLOCK_ACCESS_FS_REMOVE_DIR |
-        LANDLOCK_ACCESS_FS_REMOVE_FILE |
-        LANDLOCK_ACCESS_FS_MAKE_CHAR |
-        LANDLOCK_ACCESS_FS_MAKE_DIR |
-        LANDLOCK_ACCESS_FS_MAKE_REG |
-        LANDLOCK_ACCESS_FS_MAKE_SOCK |
-        LANDLOCK_ACCESS_FS_MAKE_FIFO |
-        LANDLOCK_ACCESS_FS_MAKE_BLOCK |
-        LANDLOCK_ACCESS_FS_MAKE_SYM;
-
-    const int rulesetFd = landlockCreateRuleset(&attr, sizeof(attr), 0);
-    if (rulesetFd < 0) {
-        qInfo() << "basecamp-qml-host: landlock_create_ruleset skipped:" << std::strerror(errno);
-        return;
+    std::vector<int> keep;
+    for (const int fd : {controlFd, viewFd, waylandFd}) {
+        if (fd >= 0 && std::find(keep.begin(), keep.end(), fd) == keep.end()) keep.push_back(fd);
     }
 
-    // Verified read-only QML root & vetted Logos.* QML libs
-    allowLandlockPath(rulesetFd, installDir, readOnlyAccess);
-    if (!appLibDir.isEmpty()) {
-        allowLandlockPath(rulesetFd, appLibDir, readOnlyAccess);
+    // Basecamp's own install path, found from this binary, never from the environment or a package:
+    // a portable bundle's lib/ (Qt's libraries, plugins and QML, the vetted Logos.* libraries) beside
+    // the host's directory. A host in the Nix store needs none: core grants the store read + execute.
+    std::vector<std::string> readOnly;
+    char exe[PATH_MAX];
+    if (::realpath("/proc/self/exe", exe) && std::string_view(exe).rfind("/nix/store/", 0) != 0) {
+        std::string dir(exe);
+        dir.erase(dir.rfind('/'));
+        char lib[PATH_MAX];
+        struct stat st {};
+        if (::realpath((dir + "/../lib").c_str(), lib) && ::stat(lib, &st) == 0 && S_ISDIR(st.st_mode))
+            readOnly.emplace_back(lib);
     }
-    // System / Nix shared libraries & Qt QML plugins (read-only + execute)
-    const std::uint64_t rxAccess = readOnlyAccess | LANDLOCK_ACCESS_FS_EXECUTE;
-    for (const char* sysDir : {"/nix/store", "/usr", "/lib", "/lib64", "/etc/fonts", "/etc/ld.so.cache", "/proc/self"}) {
-        allowLandlockPath(rulesetFd, QString::fromLatin1(sysDir), rxAccess);
-    }
-    // Minimal device nodes
-    for (const char* devPath : {"/dev/null", "/dev/zero", "/dev/urandom"}) {
-        allowLandlockPath(rulesetFd, QString::fromLatin1(devPath), readOnlyAccess | LANDLOCK_ACCESS_FS_WRITE_FILE);
-    }
-    if (gpuMode) {
-        allowLandlockPath(rulesetFd, QStringLiteral("/dev/dri"), readOnlyAccess | LANDLOCK_ACCESS_FS_WRITE_FILE);
-    }
-    // Optional private XDG_RUNTIME_DIR for wl_shm fallback buffers
-    const QString xdgRuntime = qEnvironmentVariable("XDG_RUNTIME_DIR");
-    if (!xdgRuntime.isEmpty()) {
-        allowLandlockPath(rulesetFd, xdgRuntime, rwAccess);
-    }
+    std::vector<const char*> readOnlyPtrs;
+    for (const std::string& r : readOnly) readOnlyPtrs.push_back(r.c_str());
 
-    if (landlockRestrictSelf(rulesetFd, 0) != 0) {
-        qInfo() << "basecamp-qml-host: landlock_restrict_self skipped ("
-                << std::strerror(errno) << "); outer sandbox/kernel may restrict nested Landlock";
-    } else {
-        qInfo() << "basecamp-qml-host: Landlock ABI v" << abi << "+ PR_SET_NO_NEW_PRIVS active";
-    }
-    ::close(rulesetFd);
+#ifdef BASECAMP_QML_HOST_UNCONFINED_CONTROL
+    // The gate's control only (wayland_isolation_test, §5.2): this build is never installed.
+    (void)viewFd;
+    const std::string report = "UNCONFINED-CONTROL\n";
 #else
-    (void)installDir;
-    (void)appLibDir;
-    (void)gpuMode;
-#endif  // BASECAMP_HAS_LINUX_LANDLOCK
+    // Asked before the apply: the filter that follows need not allow the question again.
+    const int abi = lcn_view_host_probe();
+    lcn_view_host_cfg_t cfg {};
+    cfg.app_root = appRoot->c_str();
+    cfg.read_only = readOnlyPtrs.empty() ? nullptr : readOnlyPtrs.data();
+    cfg.read_only_len = static_cast<int>(readOnlyPtrs.size());
+    cfg.runtime_dir = nullptr;
+    cfg.keep_fds = keep.data();
+    cfg.keep_fds_len = static_cast<int>(keep.size());
+    char err[512] = {0};
+    if (lcn_view_host_confine(&cfg, err, sizeof err) != 0) refuseToRun(controlFd, err[0] ? err : "refused");
+    const std::string report = "CONFINED " + std::to_string(abi) + "\n";
+#endif
+
+    // §2.4, §8.2: set by the host itself, over what it was given.
+    ::setenv("QML_DISABLE_DISK_CACHE", "1", 1);
+    ::setenv("QT_QUICK_BACKEND", "software", 1);
+    ::setenv("XDG_CACHE_HOME", kNoHome, 1);
+    ::setenv("XDG_CONFIG_HOME", kNoHome, 1);
+    ::setenv("XDG_DATA_HOME", kNoHome, 1);
+    ::unsetenv("XDG_RUNTIME_DIR");
+    ::unsetenv("HOME");
+
+    if (controlFd >= 0) writeAllBlocking(controlFd, report);
 }
 
 // The view's intents in this process: the file pick goes to the shell over the control channel
@@ -332,6 +346,7 @@ int main(int argc, char* argv[]) {
     ::signal(SIGPIPE, SIG_IGN);
     // Automatically terminate if the parent Logos Basecamp process dies violently.
     ::prctl(PR_SET_PDEATHSIG, SIGKILL);
+    confineBeforeQt(argc, argv);
 #endif
     // Before any engine: nothing the environment carries widens what the view's QML reaches.
     logos::restricted::clearViewWideningVariables();
@@ -370,9 +385,8 @@ int main(int argc, char* argv[]) {
 
     const QString appName = parser.value(appNameOpt);
     const QString qmlPath = parser.value(qmlOpt);
-    const QString installDir = parser.isSet(installDirOpt)
-                                   ? parser.value(installDirOpt)
-                                   : QFileInfo(qmlPath).absolutePath();
+    // Required: the confinement before Qt refused to run without it.
+    const QString installDir = parser.value(installDirOpt);
     const QString appLibDir = parser.value(appLibDirOpt);
     const QString backendModule = parser.value(backendOpt);
     const int viewFd = parser.value(viewFdOpt).toInt();
@@ -408,8 +422,6 @@ int main(int argc, char* argv[]) {
         // A passive asset package gets no connection; one it was given anyway is closed unused.
         ::close(viewFd);
     }
-
-    const bool gpuMode = (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1);
 
     auto* bridge = new LogosQmlBridge(&app);
     ControlIntentRouter intentRouter(controlFd);
@@ -465,11 +477,6 @@ int main(int argc, char* argv[]) {
             }
         }
     }
-
-    // Optional Landlock + PR_SET_NO_NEW_PRIVS (applied after the view connection is greeted and
-    // before any untrusted QML is parsed; the connection was inherited, so no socket directory is
-    // in the ruleset).
-    applyOptionalLinuxSandbox(installDir, appLibDir, gpuMode);
 
     // Q1 (Fable's QML step 1 review): the view host takes the route session's end itself, as the
     // in-process surface does: `Backend.stopped` in the view's context, the old bridge told, and

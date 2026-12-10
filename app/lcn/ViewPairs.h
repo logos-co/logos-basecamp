@@ -7,6 +7,7 @@
 // view instance's id, which is the Runtime's (G975).
 
 #include "DaemonCtlClient.h"
+#include "views/ViewHostConfinement.h"
 
 #include <QByteArray>
 #include <QString>
@@ -96,17 +97,25 @@ private:
 std::optional<ViewPair> readyPairFor(const std::vector<ViewPair>& pairs, const QString& app,
                                      QString* errorOut = nullptr);
 
-// Where an app's view may run (Q-C (a), G982; the built-in apps' ruling, G984). A confined view host
-// takes any app. Until core's sandbox library confines one, a view host has the shell's authority,
-// as an in-process view has, so the app must be one the operator stated in protected input: listed
-// in `ui_views.in_process`, or, in a view host, a built-in app's configured pair. In-process needs
-// the listing. Nothing else opens, and there is no fallback.
+// What the shell knows about a view host here (view-host confinement plan §2.6, G1064).
+struct ViewHostFacts {
+    bool built = false;       // the compositor and the host binary are there, and no hot reload
+    int probeAbi = 0;         // core's lcn_view_host_probe(): the Landlock ABI, or 0
+    bool gatePassed = false;  // confinementAvailable(): the probe inside the confined host passed (§5.2)
+    // A host that cannot confine counts as no host: it confines itself always, and exits when it cannot.
+    bool canRun() const { return built && probeAbi >= logos::views::kViewHostAbiFloor; }
+};
+
+// Where an app's view may run (Q-C (a), G982; the built-in apps' ruling, G984; G1064). A view host
+// whose confinement passed the gate takes any app. Before that, a view host is trusted only as far
+// as the operator: the app must be one stated in protected input, listed in `ui_views.in_process`,
+// or a built-in app's configured pair. Where no host can run, a listed app opens in the shell's
+// process. Nothing else opens, and there is no fallback.
 struct ViewOpening {
     bool allowed = false;
     bool processHost = false;  // in a view host of its own; otherwise in the shell's process
 };
-ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfined, bool listedInProcess,
-                              bool configuredPair);
+ViewOpening decideViewOpening(const ViewHostFacts& host, bool listedInProcess, bool configuredPair);
 
 // What the person is told when an app's view is refused by that rule. It names the mark and what it
 // gives (Fable's ruling on A3, 2026-12-10), in the words the owner approved for the mark (logosd's

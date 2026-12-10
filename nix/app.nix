@@ -27,6 +27,7 @@
 , portable ? false
 , enableInspector ? false
 , useMockBackend ? false
+, viewHostSandbox ? null  # [G1060] core's view-host confinement entry, Linux only (required there)
 }:
 
 let
@@ -57,7 +58,7 @@ stdenv.mkDerivation rec {
   ] ++ pkgs.lib.optionals stdenv.isLinux [
     pkgs.qt6.qtwayland
     pkgs.wayland
-  ];
+  ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
 
   qtLibPath = pkgs.lib.makeLibraryPath (
     [
@@ -199,6 +200,11 @@ WRAPPER_EOF
       cp build/qml_host/basecamp-qml-host $out/libexec/basecamp-qml-host
       chmod 0755 $out/libexec/basecamp-qml-host
       ln -s ../libexec/basecamp-qml-host $out/bin/basecamp-qml-host
+      # [§5.2] The gate's unconfined control host and the shell's acceptance of it are test builds
+      # only (wayland-isolation-test): no shipped binary carries their marker.
+      if grep -l "UNCONFINED-CONTROL" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
+        echo "Error: a shipped binary carries the unconfined control's marker" >&2; exit 1
+      fi
     ''}
 
     # Stage privilege-free main_ui shell plugin (zero Logos symbols)

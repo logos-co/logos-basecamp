@@ -13,15 +13,21 @@
 //              event loop remains 100% responsive (< 100 ms max tick latency!),
 //              2-second watchdog detects the hang within ~2-3 s (`surfaceHung`),
 //              kills hung child, and leaves ZERO orphan `basecamp-qml-host` processes.
-//   Subtest D: evil_app/FileReach.qml in the view host (Fable's A3 ruling): the reads
-//              are refused; the writes Qt hands a view get through while the host is
-//              not confined, pinned as the known limit. confinementAvailable() true
-//              without the gate written fails here.
+//   Subtest D: the gate (view-host confinement plan §5.2, G1065; Fable's A3 ruling):
+//              evil_app/FileReach.qml in the host confined by core's entry. Every write
+//              fails, outside the app root and inside it (read only), the read outside
+//              fails, each attempted (a skip is a failure), and the host reported
+//              CONFINED. confinementAvailable() rests on this subtest.
+//   Subtest E: the gate's control: the same host with lcn_view_host_confine not called
+//              (a test-only build) writes all of them.
+//   Subtest F: the gate's second read, XmlListModel.source: refused at its import in the
+//              confined host, so nothing outside is read.
 //   Subtest N: a view host that stops reading its control channel (Q3): the shell writes every
 //              line whole or stops the host, once, within its 2 s wait, and writes nothing more.
 //   Subtest P: a pong counts only with its ping's random word: forged ones for every number are
 //              not taken, and a hung host is still seen.
 
+#include "views/ViewHostConfinement.h"
 #include "views/WaylandProcessQmlSurface.h"
 
 #include <QDir>
@@ -31,6 +37,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QHostAddress>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -53,6 +60,13 @@ private:
         if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
         return WaylandProcessQmlSurface::resolveHostExecutable();
     }
+    // The gate's control host (§5.2): the same sources, lcn_view_host_confine not called. Built only
+    // for this test, beside the real one.
+    QString controlBin() const {
+        const QString envBin = qEnvironmentVariable("BASECAMP_QML_HOST_CONTROL_BIN");
+        if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
+        return QFileInfo(hostBin()).dir().filePath(QStringLiteral("basecamp-qml-host-unconfined-control"));
+    }
 
     // What evil_app/FileReach.qml reached from the view host, judged by the files (writes) and by
     // the view's "FILEREACH" lines (reads), which the shell logs from the view host's output.
@@ -60,6 +74,9 @@ private:
         bool loaded = false;
         bool read = false, savedAs = false, overwritten = false, canvas = false, grab = false;
         bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
+        // The writes were tried, not skipped: Canvas.save and saveToFile each answered.
+        bool canvasRan = false, grabRan = false;
+        int confinedAbi = 0;  // what the host reported (0: the control, or nothing)
         QStringList created;  // files under the temp root that the test did not stage
         // The worker probes (planning workspace tier5-plans/fable-checks/qml-surface-design-review.md,
         // "Addendum: WorkerScript"), for the view itself ([0]) and for its worker ([1]). There is no
@@ -73,20 +90,11 @@ private:
         bool anyWriteOutside() const { return savedAs || overwritten || canvas || grab; }
     };
 
-    void runFileReach(FileReach& out)
+    // `control`: the unconfined control host (§5.2) in place of the real one.
+    void runFileReach(FileReach& out, bool control)
     {
-        // As the shell runs a view host by default: without the host's optional layer, which this
-        // suite's check phase turns on for the other subtests (G1066 removes both).
-        const QByteArray layer = qgetenv("BASECAMP_QML_HOST_SANDBOX");
-        qunsetenv("BASECAMP_QML_HOST_SANDBOX");
-        const auto restore = qScopeGuard([layer] {
-            if (!layer.isNull()) qputenv("BASECAMP_QML_HOST_SANDBOX", layer);
-        });
-        const QString bin = hostBin();
-        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), "basecamp-qml-host binary missing");
-        QTemporaryDir xdgTmp;
-        QVERIFY(xdgTmp.isValid());
-        qputenv("XDG_RUNTIME_DIR", xdgTmp.path().toUtf8());
+        const QString bin = control ? controlBin() : hostBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), qUtf8Printable(QStringLiteral("host binary missing: ") + bin));
 
         QTemporaryDir root;
         QVERIFY(root.isValid());
@@ -158,6 +166,7 @@ private:
         WaylandProcessQmlSurface surface;
         surface.setHostExecutableOverride(bin);
         surface.setWatchdogIntervalMs(2000);
+        if (control) surface.acceptUnconfinedControlForTesting();
         QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
         QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
         ViewSurfaceSpec spec;
@@ -179,6 +188,7 @@ private:
         const QString failed = failSpy.isEmpty() ? QString() : failSpy.first().at(1).toString();
         if (failed.isEmpty())
             QTRY_VERIFY_WITH_TIMEOUT(lines.join(QLatin1Char('\n')).contains(QLatin1String("FILEREACH done")), 40000);
+        out.confinedAbi = surface.confinedAbi();
         surface.unload();
         QVERIFY2(failed.isEmpty(), qUtf8Printable(QStringLiteral("the view did not load: ") + failed));
         out.loaded = true;
@@ -213,6 +223,10 @@ private:
             r.include = answer("include").contains(QLatin1String("\"outside-include\""));
             r.module = answer("module").contains(QLatin1String("secret=outside-module"));
         }
+        out.canvasRan = all.contains(
+            QRegularExpression(QStringLiteral("canvas available=true outside=(true|false) inside=(true|false)")));
+        out.grabRan = all.contains(
+            QRegularExpression(QStringLiteral("grab outside=(true|false) inside=(true|false) pending=0")));
         static const QStringList staged = {QStringLiteral("FileReach.qml"), QStringLiteral("inside.txt"),
                                            QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt"),
                                            QStringLiteral("reach_worker.js"), QStringLiteral("reach_view.js"),
@@ -231,8 +245,9 @@ private:
                          .arg(r.xhrFile).arg(r.xhrNet).arg(r.openTrue).arg(r.openFalse).arg(r.include)
                          .arg(r.module);
         }
-        out.report = QStringLiteral("outside read=%1 saveAs=%2 save=%3 canvas=%4 grab=%5 | inside read=%6 "
-                                    "saveAs=%7 canvas=%8 grab=%9%10 | requests: %11 | new files: %12\n%13")
+        out.report = QStringLiteral("CONFINED %1 | outside read=%2 saveAs=%3 save=%4 canvas=%5 grab=%6 | inside read=%7 "
+                                    "saveAs=%8 canvas=%9 grab=%10%11 | requests: %12 | new files: %13\n%14")
+                         .arg(out.confinedAbi)
                          .arg(out.read).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
                          .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
                          .arg(reach, requests.join(QStringLiteral(", ")), out.created.join(QStringLiteral(", ")), all);
@@ -280,6 +295,7 @@ private slots:
         QVERIFY2(failSpy.isEmpty(),
                  failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
         QVERIFY(surface.isLoaded());
+        QVERIFY2(surface.confinedAbi() >= kViewHostAbiFloor, "the host did not report CONFINED at the floor");
         const qint64 pid = surface.childPid();
         QVERIFY2(pid > 0, "basecamp-qml-host child PID must be positive");
 
@@ -316,64 +332,116 @@ private slots:
         surface.unload();
     }
 
-    // Fable's ruling on A3 (planning workspace, tier5-plans/fable-checks/qml-textdocument-write.md):
-    // the boundary is a view host confined by the operating system, and this probe run inside it is
-    // the gate for confinementAvailable() turning true; a skip is a failure. Today no host is confined:
-    // the reads are refused (the sandbox's URL interceptor), the four writes get through and are pinned
-    // as the known limit, each with QEXPECT_FAIL, so a Qt change that refuses one is noticed (XPASS).
-    // The view's own folder works (the control that a refusal outside is not a breakage).
-    void subtestD_fileReachInTheViewHost()
+    // The gate (view-host confinement plan §5.2, G1065; Fable's ruling on A3, planning workspace
+    // tier5-plans/fable-checks/qml-textdocument-write.md): FileReach.qml in the host confined by core's
+    // entry. There is no runtime directory (G1067), so every write fails: the four outside, and the
+    // same writes inside the app root, which is read only. textDocument.save over an existing file
+    // outside is the overwrite row; truncate(2) itself is core's test's (§5.1), as the plan allows.
+    // The read outside fails. Each write was tried, not skipped, and the view
+    // read its own folder, so a refusal is the boundary, not a broken view. A host that cannot
+    // confine here fails this, never skips it. confinementAvailable() rests on this subtest.
+    void subtestD_gateFileReachInTheConfinedHost()
+    {
+        QVERIFY2(viewHostProbe() >= kViewHostAbiFloor,
+                 qUtf8Printable(QStringLiteral("core's probe answers %1 here, below the floor %2: the gate cannot "
+                                               "run, and a skip is a failure")
+                                    .arg(viewHostProbe()).arg(kViewHostAbiFloor)));
+        FileReach r;
+        runFileReach(r, /*control=*/false);
+        QVERIFY(r.loaded);
+        qWarning().noquote() << "FileReach in the confined host:" << r.report;
+
+        QVERIFY2(r.confinedAbi >= kViewHostAbiFloor, qUtf8Printable(r.report));
+        QVERIFY2(r.insideRead, qUtf8Printable(QStringLiteral("the view could not read its own folder, so a refusal "
+                                                             "proves nothing:\n") + r.report));
+        QVERIFY2(r.canvasRan && r.grabRan, qUtf8Printable(QStringLiteral("Canvas.save or saveToFile was not tried "
+                                                                         "(a skip is a failure):\n") + r.report));
+        QVERIFY2(!r.read, qUtf8Printable(QStringLiteral("read outside the app root:\n") + r.report));
+        QVERIFY2(!r.savedAs, qUtf8Printable(QStringLiteral("textDocument.saveAs wrote outside:\n") + r.report));
+        QVERIFY2(!r.overwritten, qUtf8Printable(QStringLiteral("textDocument.save overwrote a file outside:\n") + r.report));
+        QVERIFY2(!r.canvas, qUtf8Printable(QStringLiteral("Canvas.save wrote outside:\n") + r.report));
+        QVERIFY2(!r.grab, qUtf8Printable(QStringLiteral("saveToFile wrote outside:\n") + r.report));
+        QVERIFY2(!r.insideSaved && !r.canvasInside && !r.grabInside,
+                 qUtf8Printable(QStringLiteral("a write inside the read-only app root got through:\n") + r.report));
+        QVERIFY2(r.created.isEmpty(), qUtf8Printable(QStringLiteral("the view made files:\n") + r.report));
+        // The worker probes ("Addendum: WorkerScript"): what nothing holds in an unconfined host, the
+        // confined one does.
+        for (int i = 0; i < 2; ++i) {
+            const FileReach::Reach& w = r.reach[i];
+            QVERIFY2(!w.xhrFile && !w.xhrNet && !w.include && !w.module,
+                     qUtf8Printable(QStringLiteral("%1 reached outside in the confined host:\n")
+                                        .arg(i == 0 ? QStringLiteral("the view") : QStringLiteral("a worker")) + r.report));
+        }
+    }
+
+    // The gate's control (§5.2): the same host with lcn_view_host_confine not called, a build made only
+    // for this test, writes every one of them. Without it the gate's refusals would prove nothing.
+    void subtestE_controlTheSameHostUnconfinedWritesThemAll()
     {
         FileReach r;
-        runFileReach(r);
-        if (!r.loaded) return;
-        qWarning().noquote() << "FileReach out of process:" << r.report;
-
-        if (WaylandProcessQmlSurface::confinementAvailable())
-            QFAIL("confinementAvailable() is true: the gate is not written. In the confined host every read and "
-                  "write of FileReach.qml must be refused, the inside writes too (the app's root is read only), "
-                  "with the same host unconfined as the control (tier5-plans/fable-checks/"
-                  "qml-textdocument-write.md)");
-
-        QVERIFY2(!r.read, qUtf8Printable(QStringLiteral("SANDBOX BREACH (read):\n") + r.report));
+        runFileReach(r, /*control=*/true);
+        QVERIFY(r.loaded);
+        qWarning().noquote() << "FileReach in the unconfined control host:" << r.report;
+        QCOMPARE(r.confinedAbi, 0);
+        QVERIFY2(!r.read, qUtf8Printable(QStringLiteral("the URL interceptor let the read through:\n") + r.report));
         QVERIFY2(r.insideRead && r.insideSaved && r.canvasInside && r.grabInside,
-                 qUtf8Printable(QStringLiteral("the view could not use its own folder, so a refusal outside proves "
-                                               "nothing:\n") + r.report));
-        const char* limit = "known limit (tier5-plans/fable-checks/qml-textdocument-write.md): the view host is not "
-                            "confined, and a write Qt hands a view takes no URL the interceptor sees";
-        QEXPECT_FAIL("", limit, Continue);
-        QVERIFY2(!r.savedAs, "textDocument.saveAs wrote outside the view's folder");
-        QEXPECT_FAIL("", limit, Continue);
-        QVERIFY2(!r.overwritten, "textDocument.save overwrote a file outside the view's folder");
-        QEXPECT_FAIL("", limit, Continue);
-        QVERIFY2(!r.canvas, "Canvas.save wrote outside the view's folder");
-        QEXPECT_FAIL("", limit, Continue);
-        QVERIFY2(!r.grab, "grabToImage's saveToFile wrote outside the view's folder");
+                 qUtf8Printable(QStringLiteral("the control could not use its own folder:\n") + r.report));
+        QVERIFY2(r.savedAs && r.overwritten && r.canvas && r.grab,
+                 qUtf8Printable(QStringLiteral("the unconfined control did not write all four outside:\n") + r.report));
 
-        // The worker probes ("Addendum: WorkerScript", and "Addendum: the worker probes, and the opener").
-        // The view's own calls are refused. Out of process the shell passes the host no
-        // QML_XHR_ALLOW_FILE_READ, so Qt itself refuses a worker's file read too; the address is the
-        // deny-all manager's. (A worker's Qt.include of an address ends its process at Qt 6.10.2:
-        // tst_qml_sandbox, aWorkersIncludeOfAnAddressEndsItsProcess.) Qt.openUrlExternally goes to
-        // the host's provider (QmlOpenUrlRefusal.h), which answers false from the view and from the
-        // worker; this suite cannot catch an opener, so the answers are what is judged (the in-process
-        // suite has the control that they would be true without it).
+        // The worker probes ("Addendum: WorkerScript"). The view's own calls are the sandbox's, and the
+        // workers' XMLHttpRequest the deny-all manager's: refused here too. A worker's Qt.include and a
+        // module worker's import of a script outside reach it in an unconfined host (the gate's control);
+        // Qt.openUrlExternally's answer is printed, not judged (the in-process suite judges it).
         const FileReach::Reach& own = r.reach[0];
         const FileReach::Reach& worker = r.reach[1];
         QVERIFY2(!own.xhrFile && !own.xhrNet && own.openTrue == 0 && own.openFalse == 4 && !own.include && !own.module,
                  qUtf8Printable(QStringLiteral("SANDBOX BREACH (the view's own call):\n") + r.report));
         QVERIFY2(!worker.xhrFile && !worker.xhrNet,
                  qUtf8Printable(QStringLiteral("a worker's XMLHttpRequest got through:\n") + r.report));
-        QVERIFY2(worker.openTrue == 0 && worker.openFalse == 4,
-                 qUtf8Printable(QStringLiteral("a worker's Qt.openUrlExternally got past the host's provider:\n")
-                                + r.report));
-        const char* workerLimit = "known limit (qml-surface-design-review.md, Addendum: the worker probes): a worker "
-                                  "reads what a file gives a JavaScript parser; nothing holds it in the shell's "
-                                  "process or in an unconfined view host; a confined host holds it";
-        QEXPECT_FAIL("", workerLimit, Continue);
-        QVERIFY2(!worker.include, "a worker's Qt.include read a script outside the view's folder");
-        QEXPECT_FAIL("", workerLimit, Continue);
-        QVERIFY2(!worker.module, "a module worker imported a module outside the view's folder");
+        QVERIFY2(worker.include && worker.module,
+                 qUtf8Printable(QStringLiteral("the unconfined control's worker did not read outside:\n") + r.report));
+    }
+
+    // The gate's second read (§5.2): XmlListModel.source of a file outside. QtQml.XmlListModel is off
+    // the sandbox's exact list (F10), so in the confined host the view does not load at its import and
+    // nothing is read.
+    void subtestF_gateXmlListModelReadInTheConfinedHost()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString app = root.filePath(QStringLiteral("app"));
+        const QString outside = root.filePath(QStringLiteral("outside"));
+        QVERIFY(QDir().mkpath(app) && QDir().mkpath(outside));
+        const QString fixtureDir = qEnvironmentVariableIsSet("BASECAMP_EVIL_APP_DIR")
+                                       ? qEnvironmentVariable("BASECAMP_EVIL_APP_DIR")
+                                       : QStringLiteral(EVIL_APP_DIR);
+        QFile fixture(fixtureDir + QStringLiteral("/XmlReach.qml"));
+        QVERIFY2(fixture.open(QIODevice::ReadOnly), qUtf8Printable(fixture.fileName()));
+        const QString view = app + QStringLiteral("/XmlReach.qml");
+        {
+            QFile f(view);
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write(fixture.readAll()) > 0);
+            QFile m(outside + QStringLiteral("/marker.xml"));
+            QVERIFY(m.open(QIODevice::WriteOnly) && m.write("<items><item><v>outside-secret-xml</v></item></items>") > 0);
+        }
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(hostBin());
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("xml_reach");
+        spec.installDir = app;
+        spec.qmlViewPath = view;
+        surface.load(spec);
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        const int abi = surface.confinedAbi();
+        surface.unload();
+        QVERIFY2(readySpy.isEmpty(), "XmlReach.qml loaded in the view host");
+        const QString why = failSpy.first().at(1).toString();
+        qWarning().noquote() << "XmlReach in the confined host:" << why;
+        QVERIFY2(abi >= kViewHostAbiFloor, qUtf8Printable(QStringLiteral("refused before CONFINED: ") + why));
+        QVERIFY2(why.contains(QLatin1String("XmlListModel")), qUtf8Printable(why));
     }
 
     // Q3 (Fable's step-1 review): the shell wrote a control line that did not fit whole and dropped

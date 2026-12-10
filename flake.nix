@@ -229,6 +229,8 @@
           logosdPkg = logosd-nim.packages.${system}.logosd;
           logosctlPkg = logosd-nim.packages.${system}.logosctl;
           lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
+          # [G1060] Core's view-host confinement entry: Linux only (null elsewhere).
+          viewHostSandbox = logos-core-nim.packages.${system}.view-host-sandbox or null;
           httpsFetchModule = https-fetch-module.packages.${system}.default;
           intentsModule = logos-intents-module.packages.${system}.default;
           appPackageManagerUi = logos-package-manager-ui.packages.${system}.default;
@@ -254,6 +256,7 @@
         , logosdPkg
         , logosctlPkg
         , lcnPkg
+        , viewHostSandbox
         , httpsFetchModule
         , intentsModule
         , appPackageManagerUi
@@ -364,7 +367,7 @@ PY
           app = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem logosdPkg logosctlPkg
-                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
+                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin viewHostSandbox;
             preinstalledApps = embeddedBuiltInApps;
             enableInspector = false;
             useMockBackend = false;
@@ -373,7 +376,7 @@ PY
           appInspector = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem logosdPkg logosctlPkg
-                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
+                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin viewHostSandbox;
             preinstalledApps = embeddedBuiltInApps;
             enableInspector = true;
             useMockBackend = false;
@@ -381,7 +384,7 @@ PY
 
           appMock = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon logosDesignSystem buildInfo mainUIPlugin;
+                    basecampInstallerCommon logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
             enableInspector = false;
             useMockBackend = true;
           };
@@ -389,7 +392,7 @@ PY
           appDistributed = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem logosdPkg logosctlPkg
-                    httpsFetchModule intentsModule buildInfo mainUIPlugin;
+                    httpsFetchModule intentsModule buildInfo mainUIPlugin viewHostSandbox;
             preinstalledApps = embeddedBuiltInApps;
             portable = true;
             enableInspector = false;
@@ -398,7 +401,7 @@ PY
 
           appMockPortable = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon logosDesignSystem buildInfo mainUIPlugin;
+                    basecampInstallerCommon logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
             portable = true;
             enableInspector = false;
             useMockBackend = true;
@@ -437,7 +440,7 @@ PY
           liveDaemonTest = import ./nix/live-daemon-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosdPkg logosctlPkg lcnPkg httpsFetchModule intentsModule
-                    appOpenmetricsUi appDeliveryDemo;
+                    appOpenmetricsUi appDeliveryDemo viewHostSandbox;
             builtInApps = embeddedBuiltInApps;
           };
 
@@ -446,7 +449,7 @@ PY
                     basecampInstallerCommon logosdPkg logosctlPkg lcnPkg
                     httpsFetchModule intentsModule
                     appPackageManagerUi appAppManagerUi appStorageUi
-                    appDeliveryDemo appBlockchainUi appOpenmetricsUi;
+                    appDeliveryDemo appBlockchainUi appOpenmetricsUi viewHostSandbox;
           };
         in
         {
@@ -472,7 +475,7 @@ PY
         }
         // lib.optionalAttrs pkgs.stdenv.isLinux {
           wayland-isolation-test = import ./nix/wayland-isolation-test.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime;
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime viewHostSandbox;
           };
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
@@ -571,6 +574,7 @@ PY
         , logosDesignSystem
         , logosdPkg
         , logosctlPkg
+        , viewHostSandbox
         , ...
         }:
         {
@@ -587,7 +591,7 @@ PY
               logosViewModuleRuntime
               basecampInstallerCommon
               logosDesignSystem
-            ];
+            ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
           };
         }
       );

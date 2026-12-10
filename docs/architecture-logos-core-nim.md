@@ -99,7 +99,7 @@ flowchart TB
 | Process / Binary | Spawned & Supervised By | OS Isolation / Placement | Primary IPC Channels | Lifecycle Notes |
 |---|---|---|---|---|
 | **`LogosBasecamp`** | User / desktop launcher | Normal desktop user process | Connects to `logosctl.sock`, `lcn_call.sock`, `basecamp-shell.sock` and, per open app, the shell role of `run/views/v<pair>.sock`; embeds `QWaylandQuickCompositor` on Linux | Owns UI chrome, host-consent dialogs (`SensitivePrompt`, `QFileDialog`), and `LcnCoreRuntime` |
-| **`basecamp-qml-host`** *(Linux)* | `WaylandProcessQmlSurface` inside `LogosBasecamp` (1 child per opened UI app) | Separate Qt6 process. Not yet confined: until core's sandbox library confines it (`confineChild()`), it opens only apps in `ui_views.in_process` | Three inherited descriptors and nothing else: `WAYLAND_SOCKET=<fd>` (socketpair), `--control-fd` (2 s `PING`/`PONG` watchdog, file picks) and `--view-fd` (its app's view instance, view role). A private `XDG_RUNTIME_DIR`; output to a pipe the shell logs | Killed and respawned cleanly by parent shell on crash or QML infinite loop (`while(true){}`); a new start gets a new view connection |
+| **`basecamp-qml-host`** *(Linux)* | `WaylandProcessQmlSurface` inside `LogosBasecamp` (1 child per opened UI app) | Separate Qt6 process, confined by core's view-host entry (`lcn_view_host_confine`, G1060) before Qt starts: Landlock (ABI 3 or higher), seccomp, `NO_NEW_PRIVS`; read only to its app root and the system's fonts, no network, no programs, no writable folder. It reports `CONFINED <abi>` first or the shell ends it. Until the gate (§7.2) opens it to every app, it opens Basecamp's own apps and the apps in `ui_views.in_process` | Three inherited sockets and nothing else: `WAYLAND_SOCKET=<fd>` (socketpair), `--control-fd` (2 s `PING`/`PONG` watchdog, file picks) and `--view-fd` (its app's view instance, view role). Stdin is `/dev/null`; stdout and stderr are one socket the shell logs. No `XDG_RUNTIME_DIR`, no `HOME` | Killed and respawned cleanly by parent shell on crash or QML infinite loop (`while(true){}`); a new start gets a new view connection |
 | **`logosd`** | **Managed mode:** spawned & owned by `LcnCoreRuntime` inside `LogosBasecamp`<br/>**External Local mode:** spawned externally (e.g., `lcn-node` or user)<br/>**Remote mode:** runs on remote host | Daemon process (`0700` session dir, `0600` config & sockets) | Serves `ctl.sock` (`logosctl` / `DaemonCtlClient`), hosts Runtime Control, Capability Authority, and orchestrator | In Managed mode, torn down cleanly on Basecamp exit. In External/Remote mode, Basecamp never stops the daemon |
 | **`logos_keyholder`** | `logosd` | Dedicated child helper process | Internal authenticated IPC with `logosd` | Isolates runtime signing/identity keys from module code |
 | **`logos_remote`** | `logosd` | Dedicated child helper process | mTLS listener/connector + internal IPC with `logosd` | Handles remote Runtime enrollment and transported routes (`--node-mode remote`) |
@@ -430,9 +430,12 @@ Every UI app view loads through `QmlSandbox` (`logos-view-module-runtime` / `app
 - **URL Interception (`RestrictedUrlInterceptor`)**: Rejects all network schemes (`http:`, `https:`, `ftp:`, `ws:`, `wss:`) and limits the `file:` URLs Qt loads to the app's verified root directory plus allowlisted read-only shared imports (`Logos.Theme`, `Logos.Controls`, `Logos.Layouts`). It sees only what Qt loads by URL, not the writes named above.
 - **Network Blocking (`DenyAllNetworkAccessManager`)**: Replaces `QQmlEngine`'s network access manager factory so `XMLHttpRequest`, remote `Image.source`, and remote QML module imports fail immediately.
 
-### 7.2 Linux Out-of-Process View Host (`WaylandProcessQmlSurface`), Not Yet Confined
+### 7.2 Linux Out-of-Process View Host (`WaylandProcessQmlSurface`), Confined by Core
 
-On Linux (`Mode V1`), `PluginLoader` selects `WaylandProcessQmlSurface` whenever `QtWaylandCompositor` and `basecamp-qml-host` are available. Until core's sandbox library confines the view host (`WaylandProcessQmlSurface::confinementAvailable()` is false), it is treated like the shell's own process: only apps in `ui_views.in_process` open, there or in-process, and there is no fallback from one to the other.
+On Linux (`Mode V1`), the view host confines itself through core's entry (`lcn/view_host_sandbox.h`, Nix output `view-host-sandbox`; DECISIONS G1060-G1069) before `QGuiApplication` exists, and exits when it cannot. Two questions decide where a view opens (`decideViewOpening`, G1064):
+
+- **Can the host run?** `lcn_view_host_probe()` reaches the sandbox's floor (Landlock ABI 3, seccomp). Where it does not (macOS, Windows, Linux below 6.2, Landlock off), there is no host: an app in `ui_views.in_process` and Basecamp's own two apps open in the shell's process, and other apps are refused, as on macOS.
+- **May an app nobody stated open in it?** `WaylandProcessQmlSurface::confinementAvailable()`, true only once the gate passed: `tests/sandbox/evil_app/FileReach.qml` in the confined host, every write and the reads refused, with an unconfined control that writes them all (`wayland_isolation_test` subtests D-F, run on Linux for every Qt or core pin change). Until then the host opens Basecamp's own apps and the stated ones, confined.
 
 ```mermaid
 flowchart LR
@@ -443,8 +446,8 @@ flowchart LR
     end
 
     subgraph Child["basecamp-qml-host (Child Process, 1 per UI app)"]
-        QPA["QT_QPA_PLATFORM=wayland\n(wl_shm software or DMA-BUF)"]
-        SBX["QmlSandbox + LogosQmlBridge v2\nprivate XDG_RUNTIME_DIR"]
+        QPA["QT_QPA_PLATFORM=wayland\n(wl_shm software)"]
+        SBX["lcn_view_host_confine, then\nQmlSandbox + LogosQmlBridge v2"]
         CTRL["--control-fd QSocketNotifier\n(replies PONG on GUI event loop)"]
     end
 
@@ -457,8 +460,10 @@ flowchart LR
 Key properties of the Linux view host:
 - **Zero filesystem Wayland socket**: Uses an anonymous `socketpair(AF_UNIX, SOCK_STREAM)` inherited via `WAYLAND_SOCKET=<fd>`, so it works identically on Wayland desktops, X11 desktops, and headless `QT_QPA_PLATFORM=offscreen` CI.
 - **Hang & crash containment**: Because `PING:<seq>` responses are handled on the child's Qt GUI event loop, a hostile or buggy QML `while(true){}` freezes only `basecamp-qml-host`. Parent `LogosBasecamp` stays 100% responsive, detects the hang within ~2 s, displays a recovery banner, and can `SIGKILL` + respawn the view cleanly.
-- **Three descriptors, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` (already greeted and checked by the shell) and is given no socket path; its `XDG_RUNTIME_DIR` is a private `0700` directory under Basecamp's data directory, never the user's, and its output goes to a pipe the shell logs.
-- **Confinement**: core's sandbox library is to confine the view host where `confineChild()` is called; until then `BASECAMP_QML_HOST_SANDBOX=1` adds the host's own Landlock + `PR_SET_NO_NEW_PRIVS` layer, which is no substitute.
+- **Three sockets, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` (already greeted and checked by the shell) and is given no socket path. Stdin is `/dev/null`; stdout and stderr are one connected socket the shell logs. It has no `XDG_RUNTIME_DIR` and no `HOME`; its QML and schema must be inside its app root, or the shell does not start it.
+- **Confinement** (core's, G1061-G1063): one thread, before Qt; read only to the app root and core's system list (fonts, fontconfig, time zones); no network, no `execve`, no writable folder; the other descriptors closed. The host sets `QML_DISABLE_DISK_CACHE=1` and software rendering itself, then reports `CONFINED <abi>`. The shell takes nothing from it before that line (10 s), and checks `/proc/<pid>/status` for `NoNewPrivs: 1` and `Seccomp: 2`. There is no switch that turns it off, and no GPU mode.
+- **The compositor's globals** (G1068): a view host is offered `wl_compositor`, `wl_subcompositor`, `wl_shm`, `wl_seat`, `wl_output` and `xdg_wm_base` only. No clipboard or drop object, no other extension.
+- **Stated limits** (G1068): the three sockets are what is left to attack, the shell's Wayland server above all; a confined view is drawn without the GPU, and screen readers (AT-SPI over D-Bus) do not see it; code that runs before `main` (the loader, Qt's static constructors) is the host's own closure.
 
 ---
 

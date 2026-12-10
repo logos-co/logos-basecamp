@@ -35,6 +35,7 @@
 , appDeliveryDemo
 , appBlockchainUi
 , appOpenmetricsUi
+, viewHostSandbox ? null
 }:
 
 let
@@ -62,7 +63,7 @@ common.stdenv.mkDerivation {
     logosViewModule
     logosViewModuleRuntime
     basecampInstallerCommon
-  ];
+   ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
 
   dontUseCmakeConfigure = true;
   dontWrapQtApps = true;

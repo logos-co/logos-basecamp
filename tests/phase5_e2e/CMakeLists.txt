@@ -15,6 +15,7 @@ find_package(BasecampInstallerCommon CONFIG REQUIRED)
 enable_testing()
 
 set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+include(${BASECAMP_APP}/ViewHostSandbox.cmake)
 
 add_executable(phase5_e2e_test
     phase5_e2e_test.cpp
@@ -38,6 +39,8 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.cpp
+    ${BASECAMP_APP}/views/ViewHostConfinement.h
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
     # Basecamp's Host services for Logos.View (QML step 1): InProcessQmlSurface holds a ShellViewHost.
     ${BASECAMP_APP}/views/ShellViewHost.h
     ${BASECAMP_APP}/views/ShellViewHost.cpp
@@ -124,5 +127,6 @@ target_link_libraries(phase5_e2e_test PRIVATE
 
 # Q9 at the loader's level: PluginLoader's clock for its failed view-pairs reads, set by the test.
 target_compile_definitions(phase5_e2e_test PRIVATE BASECAMP_PLUGIN_LOADER_TESTING=1)
+basecamp_use_view_host_sandbox(phase5_e2e_test)
 
 add_test(NAME phase5_e2e_test COMMAND phase5_e2e_test)

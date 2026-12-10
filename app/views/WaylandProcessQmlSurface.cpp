@@ -9,6 +9,7 @@
 #include "views/ShellViewHost.h"
 #include "restricted/RefusedModulesInterceptor.h"
 #include "restricted/ViewDrops.h"
+#include "views/ViewHostConfinement.h"
 
 
 #include <QCoreApplication>
@@ -30,6 +31,7 @@
 #include <QQuickWidget>
 #include <QQuickWindow>
 #include <QRegularExpression>
+#include <QSet>
 #include <QStackedWidget>
 #include <QRandomGenerator>
 #include <QStandardPaths>
@@ -89,6 +91,56 @@ void setNonBlocking(int fd) {
     if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
 
+// How long a started host has to report `CONFINED` (G1063). It confines before Qt starts, so this is
+// far more than it needs, even on a loaded machine.
+constexpr int kConfinedReportMs = 10000;
+
+// The plan's optional second check (§2.4): the kernel shows the host under no_new_privs and a seccomp
+// filter. Empty when it does; otherwise what it shows.
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+// [§6, G1068] What the view hosts' compositor offers a client: the globals a view needs to draw and
+// take input, nothing else. No clipboard or drop object (`wl_data_device_manager`), no primary
+// selection, no other extension: a confined host's way out is this server, so it shows little.
+bool isViewGlobal(const char* name)
+{
+    static constexpr const char* kViewGlobals[] = {
+        "wl_compositor", "wl_subcompositor", "wl_shm", "wl_seat", "wl_output", "xdg_wm_base",
+    };
+    for (const char* g : kViewGlobals)
+        if (std::strcmp(g, name) == 0) return true;
+    return false;
+}
+
+bool viewGlobalFilter(const wl_client*, const wl_global* global, void*)
+{
+    const wl_interface* iface = wl_global_get_interface(global);
+    if (!iface || !iface->name) return false;
+    const bool offered = isViewGlobal(iface->name);
+    static QSet<QByteArray> said;  // the compositor's thread only; one line per global
+    const QByteArray name(iface->name);
+    if (!said.contains(name)) {
+        said.insert(name);
+        qInfo().noquote() << "WaylandProcessQmlSurface: the view hosts' compositor"
+                          << (offered ? "offers" : "does not offer") << name;
+    }
+    return offered;
+}
+#endif
+
+QString kernelConfinementProblem(qint64 pid) {
+    QFile f(QStringLiteral("/proc/%1/status").arg(pid));
+    if (pid <= 0 || !f.open(QIODevice::ReadOnly)) return QStringLiteral("its status cannot be read");
+    QByteArray noNewPrivs, seccomp;
+    for (const QByteArray& l : f.readAll().split('\n')) {
+        if (l.startsWith("NoNewPrivs:")) noNewPrivs = l.mid(11).trimmed();
+        else if (l.startsWith("Seccomp:")) seccomp = l.mid(8).trimmed();
+    }
+    if (noNewPrivs == "1" && seccomp == "2") return {};
+    return QStringLiteral("the kernel shows NoNewPrivs %1 and Seccomp %2")
+        .arg(QString::fromLatin1(noNewPrivs.isEmpty() ? QByteArray("?") : noNewPrivs),
+             QString::fromLatin1(seccomp.isEmpty() ? QByteArray("?") : seccomp));
+}
+
 }  // namespace
 
 QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overridePath) {
@@ -123,49 +175,13 @@ QString WaylandProcessQmlSurface::resolveHostExecutable(const QString& overrideP
 }
 
 bool WaylandProcessQmlSurface::confinementAvailable() {
-    // Core's sandbox library confines a view host; until it is wired in, none is confined.
-    //
     // The gate (Fable's ruling on A3, planning workspace tier5-plans/fable-checks/
-    // qml-textdocument-write.md): this stays false until evil_app/FileReach.qml's writes fail inside
-    // the confined host, in wayland_isolation_test. A skip of that probe is a failure. True here makes
-    // PluginLoader open any app's view in a view host, unmarked, so the probe is what stands behind it.
+    // qml-textdocument-write.md; view-host confinement plan §5.2, G1065): this stays false until
+    // evil_app/FileReach.qml's writes fail inside the host confined by core's entry, in
+    // wayland_isolation_test, with the same host unconfined as the control. A skip of that probe is a
+    // failure. True here makes PluginLoader open any app's view in a view host, unmarked, so the
+    // probe is what stands behind it.
     return false;
-}
-
-void WaylandProcessQmlSurface::confineChild(QProcess& child, const QString& runtimeDir) {
-    // The hook core's sandbox library fills: a filesystem view of the app's install directory,
-    // the vetted QML libraries, the Nix store and `runtimeDir`; no network; the three inherited
-    // descriptors only. Until then the child runs unconfined, which is why only apps the operator
-    // marked in-process open in one (PluginLoader).
-    Q_UNUSED(child);
-    Q_UNUSED(runtimeDir);
-}
-
-QString WaylandProcessQmlSurface::privateRuntimeDir(const QString& viewKey, QString* errorOut) {
-    QString key = viewKey;
-    key.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_.-]")), QStringLiteral("_"));
-    if (key.isEmpty() || key.startsWith(QLatin1Char('.'))) {
-        if (errorOut) *errorOut = QStringLiteral("no key for the view's runtime directory");
-        return {};
-    }
-    const QString base = QDir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation))
-                             .filePath(QStringLiteral("run/views"));
-    const QString dir = QDir(base).filePath(key);
-    if (!QDir().mkpath(dir)) {
-        if (errorOut) *errorOut = QStringLiteral("cannot create %1").arg(dir);
-        return {};
-    }
-    // Owner-only, every level Basecamp made: another user can neither list nor enter it.
-    for (const QString& p : {QDir(base).absolutePath(), QFileInfo(base).absolutePath(), dir}) {
-        ::chmod(QFile::encodeName(p).constData(), 0700);
-    }
-    struct stat st {};
-    if (::lstat(QFile::encodeName(dir).constData(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() ||
-        (st.st_mode & 0077) != 0) {
-        if (errorOut) *errorOut = QStringLiteral("%1 is not a private directory of this user").arg(dir);
-        return {};
-    }
-    return dir;
 }
 
 bool WaylandProcessQmlSurface::isAvailable(const QString& hostExecutableOverride) {
@@ -181,6 +197,11 @@ WaylandProcessQmlSurface::WaylandProcessQmlSurface(QObject* parent)
     : IViewSurfaceHost(parent) {
     m_watchdogTimer.setSingleShot(false);
     connect(&m_watchdogTimer, &QTimer::timeout, this, &WaylandProcessQmlSurface::onWatchdogTick);
+    m_confinedTimer.setSingleShot(true);
+    connect(&m_confinedTimer, &QTimer::timeout, this, [this]() {
+        if (!m_confined && isChildRunning())
+            refuseUnconfinedHost(QStringLiteral("it did not report its confinement within %1 s").arg(kConfinedReportMs / 1000));
+    });
 }
 
 WaylandProcessQmlSurface::~WaylandProcessQmlSurface() {
@@ -305,14 +326,8 @@ bool WaylandProcessQmlSurface::ensureCompositor() {
         (ephemeralSocketDir.path() + QStringLiteral("/s")).toUtf8();
 
     m_compositor = new QWaylandQuickCompositor(this);
-    const bool gpuMode =
-        (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1) &&
-        (QGuiApplication::platformName() != QLatin1String("offscreen")) &&
-        (qEnvironmentVariable("QT_QUICK_BACKEND") != QLatin1String("software"));
-    if (!gpuMode) {
-        // Profile L-SHM: wl_shm software buffers — zero DRM/EGL hardware integration needed!
-        m_compositor->setUseHardwareIntegrationExtension(false);
-    }
+    // wl_shm software buffers only: a confined host has no /dev/dri (G1066, G1068).
+    m_compositor->setUseHardwareIntegrationExtension(false);
 
     m_compositor->setSocketName(ephemeralSockPath);
 
@@ -330,6 +345,8 @@ bool WaylandProcessQmlSurface::ensureCompositor() {
         qWarning() << "WaylandProcessQmlSurface: QWaylandQuickCompositor::create() failed";
         return false;
     }
+    // Before any host connects: every client of this display is a view host.
+    wl_display_set_global_filter(m_compositor->display(), &viewGlobalFilter, nullptr);
 
     if (m_hostQuickWidget && m_hostQuickWidget->quickWindow()) {
         m_output = new QWaylandQuickOutput(m_compositor, m_hostQuickWidget->quickWindow());
@@ -340,6 +357,13 @@ bool WaylandProcessQmlSurface::ensureCompositor() {
     connect(m_xdgShell, &QWaylandXdgShell::toplevelCreated, this,
             [this](QWaylandXdgToplevel* toplevel, QWaylandXdgSurface* xdgSurface) {
                 if (!xdgSurface || !xdgSurface->surface()) return;
+                // Nothing a host draws is shown before it reported its confinement (G1063). The
+                // report may still wait on the control socket: read it first.
+                if (!m_confined) onControlReadable();
+                if (!m_confined) {
+                    refuseUnconfinedHost(QStringLiteral("it drew before it reported its confinement"));
+                    return;
+                }
                 m_xdgToplevel = toplevel;
                 m_waylandClient = xdgSurface->surface()->client();
                 m_waylandSurfaceMapped = true;
@@ -402,15 +426,31 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         return false;
     }
 
-    // 0. [G967 on] The view connection, fresh for each start (the previous one ended with the
-    //    previous child, and every file id with it), and the view's private runtime directory.
-    QString runtimeErr;
-    const QString runtimeDir =
-        privateRuntimeDir(m_spec.viewKey.isEmpty() ? m_spec.appName : m_spec.viewKey, &runtimeErr);
-    if (runtimeDir.isEmpty()) {
-        emit surfaceFailed(m_spec.appName, runtimeErr);
+    // 0. [G1069, F3] The app root is the one grant of the app's the host gets, read only, and core
+    //    takes it only canonical: the entry file and the schema must be inside it. `--schema` can
+    //    come from the app's own metadata, so a path a package named is never granted.
+    const QString appRoot = m_spec.installDir.isEmpty() ? QString() : QFileInfo(m_spec.installDir).canonicalFilePath();
+    if (appRoot.isEmpty() || !QFileInfo(appRoot).isDir()) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("%1 has no app root to run its view in").arg(m_spec.appName));
         return false;
     }
+    const auto insideRoot = [&appRoot](const QString& path) {
+        const QString c = QFileInfo(path).canonicalFilePath();
+        return !c.isEmpty() && c.startsWith(appRoot + QLatin1Char('/'));
+    };
+    if (!insideRoot(m_spec.qmlViewPath)) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("%1's view entry file is outside its app root").arg(m_spec.appName));
+        return false;
+    }
+    if (!m_spec.schemaPath.isEmpty() && !insideRoot(m_spec.schemaPath)) {
+        emit surfaceFailed(m_spec.appName, QStringLiteral("%1's schema is outside its app root").arg(m_spec.appName));
+        return false;
+    }
+    const QString qmlPath = QFileInfo(m_spec.qmlViewPath).canonicalFilePath();
+    const QString schemaPath = m_spec.schemaPath.isEmpty() ? QString() : QFileInfo(m_spec.schemaPath).canonicalFilePath();
+
+    //    [G967 on] The view connection, fresh for each start (the previous one ended with the
+    //    previous child, and every file id with it). There is no runtime directory (G1067).
     int viewFd = -1;
     if (!m_spec.backendModule.isEmpty()) {
         if (!m_spec.viewConnection) {
@@ -454,6 +494,24 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     setNonBlocking(ctrlSv[0]);
     setCloExec(ctrlSv[1], false);
 
+    // 3. The host's stdout and stderr: one connected socket pair read into the shell's log. A confined
+    //    host keeps only connected local stream sockets on 1 and 2 (G1062), never QProcess's pipes.
+    int outSv[2] = {-1, -1};
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, outSv) != 0) {
+        closeFd(viewFd);
+        ::close(wlSv[0]);
+        ::close(wlSv[1]);
+        ::close(ctrlSv[0]);
+        ::close(ctrlSv[1]);
+        emit surfaceFailed(m_spec.appName,
+                           QStringLiteral("Output socketpair failed: %1")
+                               .arg(QString::fromLocal8Bit(std::strerror(errno))));
+        return false;
+    }
+    setCloExec(outSv[0], true);
+    setNonBlocking(outSv[0]);
+    setCloExec(outSv[1], true);  // dup2'd onto 1 and 2 in the child, which clears the flag there
+
     // Register parent end of Wayland socketpair with libwayland-server (`wl_client_create`
     // takes ownership of `wlSv[0]`).
     ::wl_client* rawClient = ::wl_client_create(m_compositor->display(), wlSv[0]);
@@ -463,6 +521,8 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         ::close(wlSv[1]);
         ::close(ctrlSv[0]);
         ::close(ctrlSv[1]);
+        ::close(outSv[0]);
+        ::close(outSv[1]);
         emit surfaceFailed(m_spec.appName, QStringLiteral("wl_client_create failed"));
         return false;
     }
@@ -473,16 +533,19 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     connect(m_controlNotifier.get(), &QSocketNotifier::activated,
             this, &WaylandProcessQmlSurface::onControlReadable);
 
+    m_outputFd = outSv[0];
+    m_outputNotifier = std::make_unique<QSocketNotifier>(m_outputFd, QSocketNotifier::Read, this);
+    connect(m_outputNotifier.get(), &QSocketNotifier::activated, this, &WaylandProcessQmlSurface::onChildOutput);
+
     m_childProcess = std::make_unique<QProcess>();
     m_childProcess->setProgram(hostExe);
-    // Its output goes to a pipe read into Basecamp's log, line by line and bounded, never to an
-    // inherited terminal (plan §2.5, "Output"); its input is the null device.
-    m_childProcess->setProcessChannelMode(QProcess::MergedChannels);
+    // Its output goes to the socket pair read into Basecamp's log, line by line and bounded, never to
+    // an inherited terminal (per-app plan §2.5, "Output"): QProcess makes no pipe, and the modifier
+    // below puts the pair on 1 and 2. Its input is the null device, as core requires (G1062).
+    m_childProcess->setProcessChannelMode(QProcess::ForwardedChannels);
     m_childProcess->setStandardInputFile(QProcess::nullDevice());
     m_childOutputLogged = 0;
     m_childOutputBuf.clear();
-    connect(m_childProcess.get(), &QProcess::readyReadStandardOutput, this,
-            &WaylandProcessQmlSurface::onChildOutput);
 
     const QString appLibDir =
         QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../lib")).canonicalPath();
@@ -492,29 +555,30 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
 
     QStringList args;
     args << QStringLiteral("--app-name") << m_spec.appName
-         << QStringLiteral("--qml") << m_spec.qmlViewPath
+         << QStringLiteral("--qml") << qmlPath
          << QStringLiteral("--width") << QString::number(sz.width())
          << QStringLiteral("--height") << QString::number(sz.height())
-         << QStringLiteral("--control-fd") << QString::number(ctrlSv[1]);
-    if (!m_spec.installDir.isEmpty())
-        args << QStringLiteral("--install-dir") << m_spec.installDir;
+         << QStringLiteral("--control-fd") << QString::number(ctrlSv[1])
+         << QStringLiteral("--install-dir") << appRoot;
     if (!appLibDir.isEmpty())
         args << QStringLiteral("--app-lib-dir") << appLibDir;
     if (!m_spec.backendModule.isEmpty())
         args << QStringLiteral("--backend-module") << m_spec.backendModule;
     if (viewFd >= 0)
         args << QStringLiteral("--view-fd") << QString::number(viewFd);
-    if (!m_spec.schemaPath.isEmpty())
-        args << QStringLiteral("--schema") << m_spec.schemaPath;
+    if (!schemaPath.isEmpty())
+        args << QStringLiteral("--schema") << schemaPath;
     for (const QString& model : m_spec.prefetchModels) {
         args << QStringLiteral("--prefetch-model") << model;
     }
     m_childProcess->setArguments(args);
 
     // Build a restricted environment for basecamp-qml-host:
-    //   - Strip $HOME, DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, DBUS_SESSION_BUS_ADDRESS
+    //   - Strip $HOME, DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, DBUS_SESSION_BUS_ADDRESS, and
+    //     XDG_RUNTIME_DIR: there is no runtime directory (G1067)
     //   - Force QT_QPA_PLATFORM=wayland + inherited WAYLAND_SOCKET=<wlSv[1]>
-    //   - Use wl_shm software backend unless GPU mode is explicitly requested.
+    //   - wl_shm software rendering always (G1066). The host sets its Qt variables again itself,
+    //     over these, once it is confined.
     QProcessEnvironment childEnv;
     const QProcessEnvironment curEnv = QProcessEnvironment::systemEnvironment();
     const QStringList allowedPassThrough = {
@@ -524,8 +588,6 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
         QStringLiteral("LD_LIBRARY_PATH"),
         QStringLiteral("FONTCONFIG_FILE"),
         QStringLiteral("FONTCONFIG_PATH"),
-        QStringLiteral("BASECAMP_QML_HOST_SANDBOX"),
-        QStringLiteral("BASECAMP_QML_HOST_GPU"),
         QStringLiteral("QT_LOGGING_RULES"),
     };
     for (const QString& key : allowedPassThrough) {
@@ -537,29 +599,21 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     // logs, as the shell's own do (main.cpp). Without it Qt sends them to the journal when stderr is
     // not a terminal, and they are lost to Basecamp's log.
     childEnv.insert(QStringLiteral("QT_FORCE_STDERR_LOGGING"), QStringLiteral("1"));
-    // Never the user's own runtime directory, which holds the session's Wayland, D-Bus and agent
-    // sockets: one of the view's own.
-    childEnv.insert(QStringLiteral("XDG_RUNTIME_DIR"), runtimeDir);
-
-    const bool gpuMode =
-        (qEnvironmentVariableIntValue("BASECAMP_QML_HOST_GPU") == 1) &&
-        (QGuiApplication::platformName() != QLatin1String("offscreen")) &&
-        (qEnvironmentVariable("QT_QUICK_BACKEND") != QLatin1String("software"));
-    if (!gpuMode) {
-        childEnv.insert(QStringLiteral("QT_QUICK_BACKEND"), QStringLiteral("software"));
-    }
+    childEnv.insert(QStringLiteral("QT_QUICK_BACKEND"), QStringLiteral("software"));
     m_childProcess->setProcessEnvironment(childEnv);
 
-    // The three inherited descriptors stay open across execve in the child, and only they.
+    // The three inherited descriptors stay open across execve in the child, and the output pair goes
+    // on 1 and 2. The host closes every other descriptor itself when it confines (G1062).
     const int childWlFd = wlSv[1];
     const int childCtrlFd = ctrlSv[1];
     const int childViewFd = viewFd;
-    m_childProcess->setChildProcessModifier([childWlFd, childCtrlFd, childViewFd]() {
+    const int childOutFd = outSv[1];
+    m_childProcess->setChildProcessModifier([childWlFd, childCtrlFd, childViewFd, childOutFd]() {
         setCloExec(childWlFd, false);
         setCloExec(childCtrlFd, false);
         if (childViewFd >= 0) setCloExec(childViewFd, false);
+        if (::dup2(childOutFd, STDOUT_FILENO) < 0 || ::dup2(childOutFd, STDERR_FILENO) < 0) ::_exit(127);
     });
-    confineChild(*m_childProcess, runtimeDir);
 
     connect(m_childProcess.get(),
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
@@ -573,6 +627,9 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     m_awaitingPong = false;
     m_waylandSurfaceMapped = false;
     m_pingSeq = 0;
+    m_confined = false;
+    m_confinedAbi = 0;
+    m_refusing = false;
     ++m_spawnGeneration;
     startHost();
 
@@ -580,16 +637,20 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     // Close parent's copies of child ends immediately after fork/exec.
     ::close(wlSv[1]);
     ::close(ctrlSv[1]);
+    ::close(outSv[1]);
     closeFd(viewFd);
 
     if (!m_childProcess->waitForStarted(5000)) {
         const QString err = m_childProcess->errorString();
         closeControlSocket();
+        closeOutputSocket();
         m_childProcess.reset();
         emit surfaceFailed(m_spec.appName,
                            QStringLiteral("Failed to spawn basecamp-qml-host: %1").arg(err));
         return false;
     }
+    // Its first control line must be `CONFINED <abi>`, and in time (G1063).
+    m_confinedTimer.start(kConfinedReportMs);
 
     if (m_container) m_container->setCurrentIndex(kPageSurface);
     return true;
@@ -730,7 +791,61 @@ void WaylandProcessQmlSurface::onControlReadable() {
     }
 }
 
+bool WaylandProcessQmlSurface::takeConfinedReport(const QString& line) {
+    m_confinedTimer.stop();
+    QString why;
+    if (line.startsWith(QLatin1String("CONFINED "))) {
+        bool ok = false;
+        const int abi = line.mid(9).toInt(&ok);
+        if (!ok || abi < kViewHostAbiFloor) {
+            why = QStringLiteral("it reported \"%1\", below the sandbox's floor").arg(line.left(64));
+        } else if (const QString problem = kernelConfinementProblem(childPid()); !problem.isEmpty()) {
+            why = QStringLiteral("it reported its confinement, but %1").arg(problem);
+        } else {
+            m_confined = true;
+            m_confinedAbi = abi;
+            qInfo().noquote() << "WaylandProcessQmlSurface: the view host for" << m_spec.appName
+                              << "is confined, Landlock ABI" << abi;
+            return true;
+        }
+#ifdef BASECAMP_VIEW_HOST_TESTING
+    } else if (m_acceptUnconfinedControl && line == QLatin1String("UNCONFINED-CONTROL")) {
+        m_confined = true;  // the gate's control: the same host, lcn_view_host_confine not called
+        m_confinedAbi = 0;
+        return true;
+#endif
+    } else if (line.startsWith(QLatin1String("ERROR:"))) {
+        why = line.mid(6);
+    } else {
+        why = QStringLiteral("it sent \"%1\" before it reported its confinement").arg(line.left(64));
+    }
+    refuseUnconfinedHost(why);
+    return false;
+}
+
+void WaylandProcessQmlSurface::refuseUnconfinedHost(const QString& why) {
+    if (m_refusing) return;
+    m_refusing = true;
+    const quint64 generation = m_spawnGeneration;
+    QPointer<WaylandProcessQmlSurface> self(this);
+    QTimer::singleShot(0, this, [self, generation, why]() {
+        if (!self || self->m_spawnGeneration != generation || !self->m_childProcess) return;
+        qWarning().noquote() << "WaylandProcessQmlSurface: the view host for" << self->m_spec.appName
+                             << "was ended:" << why;
+        self->stopChildProcess(/*forceKill=*/true);
+        emit self->surfaceFailed(self->m_spec.appName,
+                                 QStringLiteral("%1's view did not open: its view host is not confined (%2)")
+                                     .arg(self->m_spec.appName, why));
+    });
+}
+
 void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
+    // [G1063] Nothing is taken from a host before its `CONFINED` report: the first line is that, or
+    // the host is ended.
+    if (!m_confined) {
+        takeConfinedReport(line);
+        return;
+    }
     if (line == QLatin1String("READY")) {
         m_loaded = true;
         m_hung = false;
@@ -794,10 +909,24 @@ void WaylandProcessQmlSurface::handleControlMessage(const QString& line) {
 }
 
 void WaylandProcessQmlSurface::onChildOutput() {
-    if (!m_childProcess) return;
+    if (m_outputFd < 0) return;
     constexpr qsizetype kMaxLine = 2048;
     constexpr qint64 kMaxLoggedPerStart = 1024 * 1024;
-    m_childOutputBuf.append(m_childProcess->readAllStandardOutput());
+    char buf[4096];
+    while (true) {
+        const ssize_t n = ::read(m_outputFd, buf, sizeof(buf));
+        if (n > 0) {
+            m_childOutputBuf.append(buf, static_cast<qsizetype>(n));
+            if (m_childOutputBuf.size() > 64 * kMaxLine) break;  // logged below, then read again
+            continue;
+        }
+        if (n == 0) {
+            if (m_outputNotifier) m_outputNotifier->setEnabled(false);
+            break;
+        }
+        if (errno == EINTR) continue;
+        break;
+    }
     qsizetype nl = -1;
     while ((nl = m_childOutputBuf.indexOf('\n')) >= 0 || m_childOutputBuf.size() > kMaxLine) {
         const qsizetype take = nl >= 0 ? nl : kMaxLine;
@@ -899,7 +1028,18 @@ void WaylandProcessQmlSurface::onWatchdogTick() {
 
 void WaylandProcessQmlSurface::onChildFinished(int exitCode, QProcess::ExitStatus exitStatus) {
     m_watchdogTimer.stop();
+    m_confinedTimer.stop();
+    // A host that ended before it reported its confinement is not a crash: the view does not open.
+    // Its reason, if it wrote one (core's refusal), is on the control socket.
+    if (!m_confined && !m_stoppingIntentionally) {
+        onControlReadable();
+        refuseUnconfinedHost(QStringLiteral("it exited (code %1) before it reported its confinement").arg(exitCode));
+        closeControlSocket();
+        closeOutputSocket();
+        return;
+    }
     closeControlSocket();
+    closeOutputSocket();
     m_awaitingPong = false;
 
     if (m_stoppingIntentionally) {
@@ -959,6 +1099,15 @@ bool WaylandProcessQmlSurface::eventFilter(QObject* watched, QEvent* event) {
     return IViewSurfaceHost::eventFilter(watched, event);
 }
 
+void WaylandProcessQmlSurface::closeOutputSocket() {
+    if (m_outputFd >= 0) onChildOutput();  // what the host wrote last, then the socket goes
+    if (m_outputNotifier) {
+        m_outputNotifier->setEnabled(false);
+        m_outputNotifier.reset();
+    }
+    closeFd(m_outputFd);
+}
+
 void WaylandProcessQmlSurface::closeControlSocket() {
     if (m_controlNotifier) {
         m_controlNotifier->setEnabled(false);
@@ -970,6 +1119,7 @@ void WaylandProcessQmlSurface::closeControlSocket() {
 void WaylandProcessQmlSurface::stopChildProcess(bool forceKill) {
     m_stoppingIntentionally = true;
     m_watchdogTimer.stop();
+    m_confinedTimer.stop();
     m_awaitingPong = false;
 
     if (m_childProcess) {
@@ -995,6 +1145,9 @@ void WaylandProcessQmlSurface::stopChildProcess(bool forceKill) {
     // Its saves end (their new files removed) and its dialogs answer nobody.
     stopHost();
     closeControlSocket();
+    closeOutputSocket();
+    m_confined = false;
+    m_confinedAbi = 0;
 #ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
     if (m_shellItem) {
         m_shellItem->setShellSurface(nullptr);
