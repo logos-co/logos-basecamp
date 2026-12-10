@@ -183,6 +183,15 @@ intents presenter. Administration does not go through any view instance: it is `
 - **A mismatch ends the app's view**: when a view socket answers as another instance than the pair's view, or with
   another contract than the app's, the shell closes both connections, shows the app as unavailable, and spawns no
   view host.
+- **An open view is checked again** (`app/PluginLoader.cpp`, Fable's Q9 with N1 and N2): the shell reads `view-pairs`
+  when it opens a view, right before and after the view's files load, whenever the installed set is read again, and
+  every 3 s while a view is open. A view whose opening no longer holds closes, with why. A view is not kept open on no
+  check: three failed reads in a row, the first of them 30 s old, close every open view. A failed read more than 30 s
+  after the one before it starts the count again, so a machine that slept does not close its views on waking. A
+  `busy` answer from logosd is asked again within one read of at most 10 s, so a node that is only busy fails nothing.
+- **Known follow-up** (Fable's note on N2, planning 2026-12-10): only the 3 s poll reads off the window's thread. The
+  opening's read, the two reads around the files, and the re-check after the installed set is read run on it, so a
+  busy node can hold the window for up to 10 s each. They are to read off the window's thread, as the poll does.
 
 ### Security Invariants
 
