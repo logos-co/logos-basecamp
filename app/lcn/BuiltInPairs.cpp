@@ -88,6 +88,16 @@ Value builtInBackendModule(const BuiltInAppSpec& spec) {
     });
 }
 
+QStringList markBuiltInsInProcess(const std::vector<BuiltInAppSpec>& specs, const QStringList& apps,
+                                  QStringList inProcess) {
+    for (const QString& app : apps) {
+        const bool paired =
+            std::any_of(specs.begin(), specs.end(), [&](const BuiltInAppSpec& s) { return s.app == app; });
+        if (paired && !inProcess.contains(app)) inProcess << app;
+    }
+    return inProcess;
+}
+
 Value builtInAppsList(std::vector<BuiltInAppSpec> specs) {
     std::sort(specs.begin(), specs.end(),
               [](const BuiltInAppSpec& a, const BuiltInAppSpec& b) { return a.app < b.app; });

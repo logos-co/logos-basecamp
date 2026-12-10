@@ -491,6 +491,23 @@ private slots:
         QVERIFY2(!m.contains(QStringLiteral("sandboxed")), qPrintable(m));
     }
 
+    // G1050 (basecamp-fixes): managed mode marks a built-in app in `in_process` only when the bundle
+    // completed its pair; logosd refuses an `in_process` name that is no built-in app. Planted
+    // control: with both pairs, both are marked, once each, after what the operator listed.
+    void managedModeMarksOnlyBuiltInsWithAPair()
+    {
+        BuiltInAppSpec pm;
+        pm.app = QStringLiteral("package_manager_ui");
+        const QStringList apps{QStringLiteral("app_manager_ui"), QStringLiteral("package_manager_ui")};
+        QCOMPARE(markBuiltInsInProcess({pm}, apps, {}), QStringList{QStringLiteral("package_manager_ui")});
+        QCOMPARE(markBuiltInsInProcess({}, apps, {}), QStringList{});
+
+        BuiltInAppSpec am;
+        am.app = QStringLiteral("app_manager_ui");
+        QCOMPARE(markBuiltInsInProcess({pm, am}, apps, {QStringLiteral("package_manager_ui")}),
+                 (QStringList{QStringLiteral("package_manager_ui"), QStringLiteral("app_manager_ui")}));
+    }
+
     // G984: what managed mode writes for the built-in apps: the backends' `modules` entries, the
     // pairs in `ui_views.builtin_apps` and the Package Manager's readers.
     void builtInPairsInTheManagedConfig()

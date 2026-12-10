@@ -11,6 +11,7 @@
 #include <logos/sdk/cbor.hpp>
 
 #include <QString>
+#include <QStringList>
 
 #include <array>
 #include <cstdint>
@@ -46,6 +47,13 @@ logos::sdk::cbor::Value builtInBackendModule(const BuiltInAppSpec& spec);
 
 // `ui_views.builtin_apps`: one `{app, backend, contract_root}` per built-in app, ordered by app.
 logos::sdk::cbor::Value builtInAppsList(std::vector<BuiltInAppSpec> specs);
+
+// The built-in apps managed mode marks to run in Basecamp's process, where there is no view host
+// (Q-C (a)): `inProcess`, then each of `apps` that has a pair in `specs`, once. An app the bundle
+// did not complete has no pair in `builtin_apps`, so it is not marked: logosd refuses an
+// `in_process` name that is no built-in app (G1050).
+QStringList markBuiltInsInProcess(const std::vector<BuiltInAppSpec>& specs, const QStringList& apps,
+                                  QStringList inProcess);
 
 // `package_manager.readers` when built-in backends are configured: logosd's default pair
 // (`lcn_call`, `basecamp_shell`) and the backends, sorted. A given list replaces the default, and

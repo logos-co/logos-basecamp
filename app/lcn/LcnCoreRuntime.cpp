@@ -744,12 +744,12 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
         }
     }
     // Basecamp operates the node it starts. Where there is a view host (Linux), its own apps' views
-    // run in one, like any app's; elsewhere they run in its process, marked so (Q-C (a)). The
-    // operator adds other apps with `daemon config`.
+    // run in one, like any app's; elsewhere they run in its process, marked so (Q-C (a)). Only an
+    // app whose pair the bundle completed is marked (G1050). The operator adds other apps with
+    // `daemon config`.
 #if !(defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR))
-    for (const QString& app : logos::defaultapps::apps()) {
-        if (!resolved.inProcessApps.contains(app)) resolved.inProcessApps << app;
-    }
+    resolved.inProcessApps =
+        markBuiltInsInProcess(resolved.builtInApps, logos::defaultapps::apps(), resolved.inProcessApps);
 #endif
     resolved.pmLibPath = resolveCompanionLib(resolved.pmLibPath, QStringLiteral("logos_package_manager"));
     resolved.localStoreLibPath = resolveCompanionLib(resolved.localStoreLibPath, QStringLiteral("lcn_local_store"));
