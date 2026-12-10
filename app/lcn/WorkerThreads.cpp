@@ -1,5 +1,6 @@
 #include "WorkerThreads.h"
 
+#include <QCoreApplication>
 #include <QObject>
 #include <QThread>
 
@@ -53,6 +54,11 @@ int running() {
 bool waitAll(int timeoutMs) {
     std::unique_lock<std::mutex> lock(mu());
     return ended().wait_for(lock, std::chrono::milliseconds(timeoutMs), [] { return count() == 0; });
+}
+
+bool onGuiThread() {
+    const QCoreApplication* app = QCoreApplication::instance();
+    return app && QThread::currentThread() == app->thread();
 }
 
 }  // namespace logos::lcn::workers

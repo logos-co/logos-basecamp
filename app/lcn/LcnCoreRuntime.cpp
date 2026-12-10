@@ -2,6 +2,7 @@
 
 #include "ModuleList.h"
 #include "ShortSocketDir.h"
+#include "WorkerThreads.h"
 #include "../utils/LogosBasecampPaths.h"
 #include "../interfaces/DefaultApps.h"
 #include "../utils/BasecampAppMeta.h"
@@ -1035,11 +1036,16 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
 }
 
 void LcnCoreRuntime::refreshCacheInternal() const {
-    if (!m_ctl || m_ctl->socketPath().empty()) return;
-    // Every page (Fable's F4): uninstall picks the instances to stop from this cache. A list that
-    // cannot be read whole leaves the cache as it was.
+    // A list that cannot be read whole leaves the cache as it was.
+    if (std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows())
+        m_cachedModules = std::move(*rows);
+}
+
+std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows() const {
+    if (!m_ctl || m_ctl->socketPath().empty()) return std::nullopt;
+    // Every page (Fable's F4): uninstall picks the instances to stop from this list.
     const auto records = logos::lcn::allModuleRecords(modulePagesOf(m_ctl.get(), 5000), QString(), nullptr);
-    if (!records) return;
+    if (!records) return std::nullopt;
 
     std::vector<ModuleRecordInfo> rows;
     for (const Value& item : *records) {
@@ -1073,7 +1079,7 @@ void LcnCoreRuntime::refreshCacheInternal() const {
                    r.runtimeId != m_runtimeInstanceId;
         rows.push_back(std::move(r));
     }
-    m_cachedModules = std::move(rows);
+    return rows;
 }
 
 std::vector<ModuleRecordInfo> LcnCoreRuntime::listModuleRecords() const {
@@ -1534,10 +1540,23 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
     int backoffMs = 20;
     QString lastState;
     bool actedBefore = false;
+    // lcn_call's activator calls this on the store step's and the uninstall's threads, while the
+    // GUI thread reads the cache unlocked: this reads its own copy, and the cache is written only on
+    // the GUI thread, as before.
+    const bool gui = logos::lcn::workers::onGuiThread();
     while (t.elapsed() < timeoutMs) {
-        refreshCacheInternal();
+        std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows();
+        if (gui && rows) m_cachedModules = *rows;
+        if (!rows && !gui) {
+            // Unread, off the GUI thread: nothing to go by (the cache is not this thread's), so ask
+            // again rather than act on nothing.
+            QThread::msleep(static_cast<unsigned long>(backoffMs));
+            backoffMs = std::min(backoffMs * 2, 500);
+            continue;
+        }
+        const std::vector<ModuleRecordInfo>& seen = rows ? *rows : m_cachedModules;
         const ModuleRecordInfo* rec = nullptr;
-        for (const auto& m : m_cachedModules) {
+        for (const auto& m : seen) {
             if (m.instance == instance) {
                 rec = &m;
                 break;

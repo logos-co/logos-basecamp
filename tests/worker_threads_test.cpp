@@ -16,6 +16,7 @@ class TestWorkerThreads : public QObject {
     Q_OBJECT
 private slots:
     void aQuitWaitsForTheWorkToEnd();
+    void aWorkerIsNotTheGuiThread();
 };
 
 // Planted control: while the work is held, the wait times out and the work still counts.
@@ -37,6 +38,17 @@ void TestWorkerThreads::aQuitWaitsForTheWorkToEnd() {
     QVERIFY(workers::waitAll(5000));
     QCOMPARE(done.load(), 2);
     QCOMPARE(workers::running(), 0);
+}
+
+// LcnCoreRuntime writes its module cache only where this says the GUI thread is: lcn_call's activator
+// runs on these threads, and the GUI thread reads the cache unlocked. Planted control: the test's own
+// thread, the application's, is the GUI thread.
+void TestWorkerThreads::aWorkerIsNotTheGuiThread() {
+    QVERIFY(workers::onGuiThread());
+    std::atomic<int> seen{-1};
+    workers::start([&]() { seen = workers::onGuiThread() ? 1 : 0; });
+    QVERIFY(workers::waitAll(5000));
+    QCOMPARE(seen.load(), 0);
 }
 
 QTEST_MAIN(TestWorkerThreads)

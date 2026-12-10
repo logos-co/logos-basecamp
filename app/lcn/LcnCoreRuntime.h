@@ -202,6 +202,8 @@ public:
     // Brings an instance to `ready` through the logosctl instance (start, or recover after an
     // error), as the launcher's activation does (DAEMON.md §7a).
     // With `actOnce`, it starts or recovers at most once and gives up when the instance fails.
+    // Safe off the GUI thread (lcn_call's activator runs on the store step's and the uninstall's
+    // threads): it reads its own copy of the module list and writes the cache only on the GUI thread.
     bool ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
                                QString* errorOut = nullptr, bool actOnce = false);
 
@@ -310,7 +312,10 @@ private:
                                 int timeoutMs, QString* errorOut);
     // The provider (module, instance) lcn_call should name for `moduleOrInstance`.
     std::pair<QString, QString> cliProviderFor(const QString& moduleOrInstance) const;
+    // The cache is the GUI thread's: it reads it without a lock, so only the GUI thread writes it.
     void refreshCacheInternal() const;
+    // The module list, read whole now; nullopt when it cannot be. Touches no cache: any thread.
+    std::optional<std::vector<ModuleRecordInfo>> readModuleRows() const;
     std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
     QString resolveModuleNameFor(const QString& instanceOrModule) const;
     QString resolveBinary(const QString& overridePath, const QString& name) const;

@@ -16,4 +16,8 @@ int running();
 // Waits up to `timeoutMs` for every running one to end. True when none runs.
 bool waitAll(int timeoutMs);
 
+// Whether the caller runs on the application's own (GUI) thread. State the GUI thread reads without a
+// lock, such as LcnCoreRuntime's module cache, is written only there.
+bool onGuiThread();
+
 }  // namespace logos::lcn::workers
