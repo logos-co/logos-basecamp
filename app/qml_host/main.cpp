@@ -28,6 +28,7 @@
 #include "LogosIntentRouter.h"
 #include "LogosQmlBridge.h"
 #include "qml_host/ControlHostServices.h"
+#include "views/HostControlFrames.h"
 #include "restricted/QmlSandbox.h"
 #include "restricted/SandboxImages.h"
 #include "restricted/QmlOpenUrlRefusal.h"
@@ -64,6 +65,8 @@
 #include <array>
 #include <cerrno>
 #include <csignal>
+#include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -84,28 +87,32 @@ namespace {
 
 #ifdef Q_OS_LINUX
 
-void writeAllNonBlocking(int fd, const QByteArray& line) {
-    if (fd < 0 || line.isEmpty()) return;
-    const char* ptr = line.constData();
-    qsizetype remaining = line.size();
-    while (remaining > 0) {
-        const ssize_t n = ::write(fd, ptr, static_cast<std::size_t>(remaining));
-        if (n > 0) {
-            ptr += n;
-            remaining -= n;
-            continue;
-        }
-        if (n < 0 && errno == EINTR) continue;
-        break;
-    }
-}
+// Set once a line did not go whole: part of it may be in the socket, so nothing may follow it.
+bool g_controlBroken = false;
 
+// The host's one writer of its control descriptor (Fable's Q3/Q9 addendum): it dropped the rest of a
+// line on a full socket, so the next line joined the cut one. Now a line goes whole, through the
+// shell's own writer (frames::writeWhole), waiting for room up to kWriteWaitMs for that line [IMPL];
+// or the channel is broken, nothing more is written, and the host quits (the shell then sees its
+// view host go). The host writes little: to fill the socket the shell must stop reading for that long
+// while the host writes on.
 void sendControlLine(int fd, const QString& line) {
-    if (fd < 0) return;
+    if (fd < 0 || g_controlBroken) return;
     QString sanitized = line;
     sanitized.replace(QLatin1Char('\r'), QLatin1Char(' '));
     sanitized.replace(QLatin1Char('\n'), QLatin1Char(' '));
-    writeAllNonBlocking(fd, sanitized.toUtf8() + '\n');
+    const QByteArray bytes = sanitized.toUtf8() + '\n';
+    namespace frames = logos::views::frames;
+    int wait = frames::kWriteWaitMs;
+    const frames::Write written = frames::writeWhole(fd, reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                                                     static_cast<std::size_t>(bytes.size()), wait);
+    if (written == frames::Write::Written) return;
+    g_controlBroken = true;
+    std::fprintf(stderr, "basecamp-qml-host: %s; quitting\n",
+                 written == frames::Write::Gone ? "the shell closed the control channel"
+                                                : "the shell did not take a control line within 2 s");
+    if (QCoreApplication* app = QCoreApplication::instance())
+        QMetaObject::invokeMethod(app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 }
 
 #ifdef BASECAMP_HAS_LINUX_LANDLOCK
