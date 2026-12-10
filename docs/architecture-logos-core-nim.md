@@ -16,7 +16,7 @@ The migration replaces in-process Qt plugin loading and Qt Remote Objects (`QtRO
 | **Shell ↔ Daemon IPC** | QtRO sockets + bearer tokens | One view instance per UI app (module `basecamp_view`, wire `logos-core-nim.ui-view.v1`, peer-UID verified, zero leaked route handles); the shell's own `basecamp_shell`; administration over `logosctl.sock` and `lcn_call.sock` |
 | **List Models** | QtRO `QAbstractItemModelReplica` | `CborListSource` (`logos-view-module`) → `CborListModel` (`logos-view-module-runtime`) via revisioned CBOR snapshot + delta events (`lcn_ui_model.cddl`) |
 | **UI Packaging** | Unverified plugin directories + `metadata.json` | Signed **LGX v1** packages (`basecamp-app.cbor`, `<backend>.lcnbd`, BLAKE3-256 `artifacts.cbor`) |
-| **QML Confinement** | In-process QML engine | `QmlSandbox` (URL interceptor + deny-all NAM) + Linux out-of-process `basecamp-qml-host` over socketless `WAYLAND_SOCKET` |
+| **QML Views** | In-process QML engine | `QmlSandbox` (URL interceptor + deny-all NAM) as a second line, not a boundary + Linux out-of-process `basecamp-qml-host` over socketless `WAYLAND_SOCKET` (not yet confined). Only apps the operator marks open a view |
 | **Hygiene Enforcement** | Convention | Build-time Nix gates: `symbol-gate` (zero Logos symbols in `main_ui`) and `link-gate` (zero legacy core/QtRO linkage) |
 
 ---
@@ -195,7 +195,7 @@ intents presenter. Administration does not go through any view instance: it is `
 4. **Placement (Q-C (a))**: a view that runs in the shell's process, or in a view host that is not confined, has the
    shell's authority. Only apps the operator lists in daemon-config `ui_views.in_process` (protected, never a field of
    the package) open that way; any other app is refused and the shell says why. Basecamp's managed node lists the apps
-   that come with Basecamp.
+   that come with Basecamp. **A marked app's screens can write any file you can** (§7).
 
 ---
 
@@ -407,19 +407,28 @@ The view never sees a path or a descriptor, and its ids end with either of the i
 
 ---
 
-## 7. QML View Sandboxing & Linux Wayland Process Isolation
+## 7. QML Views: the Sandbox (a Second Line) and the Linux View Host
 
-Untrusted UI app QML is confined at two levels: inside the QML engine (`QmlSandbox`), and—on Linux—inside a dedicated child process (`basecamp-qml-host`).
+**No app view is confined today.** The boundary that keeps a hostile view from the person's files is meant to be the
+view host process, confined by the operating system; it is not built yet. Until it is, a view runs with Basecamp's
+authority, in Basecamp's process or in an unconfined view host, so only apps the operator marks open one (§4), and **a
+marked app's screens can write any file you can.**
 
-### 7.1 In-Process QML Confinement (`QmlSandbox` + `app/restricted/`)
+`QmlSandbox` is a second line inside the QML engine. It refuses network access, reads outside the app's folder,
+native plugins and the Qt modules that hand a view file paths. It cannot refuse every write: Qt has file writes that
+take no URL the interceptor sees, among them `TextEdit`'s `textDocument` (`saveAs(url)`, and `save()` after setting
+its `source`), `Canvas.save(filename)` and `grabToImage`'s `saveToFile(fileName)`. `tst_qml_sandbox` plants them and
+pins the result as a known limit (`tier5-plans/fable-checks/qml-textdocument-write.md` in the planning workspace).
+
+### 7.1 The QML Sandbox (`QmlSandbox` + `app/restricted/`), a Second Line
 
 Every UI app view loads through `QmlSandbox` (`logos-view-module-runtime` / `app/restricted/`):
 
 - **Artifact Integrity (`InstalledIntegrity::examine()` & `BuiltInApps`)**: Before loading `Main.qml`, Basecamp verifies every QML, JS, SVG, and CBOR file in the app directory against its BLAKE3-256 digest in `artifacts.cbor`. Built-in apps (`package_manager_ui`, `app_manager_ui`) are loaded exclusively from Basecamp's own bundle directory so user-directory files cannot shadow them.
-- **URL Interception (`RestrictedUrlInterceptor`)**: Rejects all network schemes (`http:`, `https:`, `ftp:`, `ws:`, `wss:`) and confines `file:` reads strictly to the app's verified root directory plus allowlisted read-only shared imports (`Logos.Theme`, `Logos.Controls`, `Logos.Layouts`).
+- **URL Interception (`RestrictedUrlInterceptor`)**: Rejects all network schemes (`http:`, `https:`, `ftp:`, `ws:`, `wss:`) and limits the `file:` URLs Qt loads to the app's verified root directory plus allowlisted read-only shared imports (`Logos.Theme`, `Logos.Controls`, `Logos.Layouts`). It sees only what Qt loads by URL, not the writes named above.
 - **Network Blocking (`DenyAllNetworkAccessManager`)**: Replaces `QQmlEngine`'s network access manager factory so `XMLHttpRequest`, remote `Image.source`, and remote QML module imports fail immediately.
 
-### 7.2 Linux Out-of-Process View Isolation (`WaylandProcessQmlSurface`)
+### 7.2 Linux Out-of-Process View Host (`WaylandProcessQmlSurface`), Not Yet Confined
 
 On Linux (`Mode V1`), `PluginLoader` selects `WaylandProcessQmlSurface` whenever `QtWaylandCompositor` and `basecamp-qml-host` are available. Until core's sandbox library confines the view host (`WaylandProcessQmlSurface::confinementAvailable()` is false), it is treated like the shell's own process: only apps in `ui_views.in_process` open, there or in-process, and there is no fallback from one to the other.
 
@@ -443,7 +452,7 @@ flowchart LR
     WD -->|"No PONG within ~2 s"| REC
 ```
 
-Key properties of Linux view isolation:
+Key properties of the Linux view host:
 - **Zero filesystem Wayland socket**: Uses an anonymous `socketpair(AF_UNIX, SOCK_STREAM)` inherited via `WAYLAND_SOCKET=<fd>`, so it works identically on Wayland desktops, X11 desktops, and headless `QT_QPA_PLATFORM=offscreen` CI.
 - **Hang & crash containment**: Because `PING:<seq>` responses are handled on the child's Qt GUI event loop, a hostile or buggy QML `while(true){}` freezes only `basecamp-qml-host`. Parent `LogosBasecamp` stays 100% responsive, detects the hang within ~2 s, displays a recovery banner, and can `SIGKILL` + respawn the view cleanly.
 - **Three descriptors, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` (already greeted and checked by the shell) and is given no socket path; its `XDG_RUNTIME_DIR` is a private `0700` directory under Basecamp's data directory, never the user's, and its output goes to a pipe the shell logs.

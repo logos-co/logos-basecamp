@@ -8,7 +8,7 @@ This guide explains how to build, run, and test the `logos-core-nim` port of **L
 
 On the `logos-core-nim` branch, Logos Basecamp is a Qt6 desktop host shell with zero linkage to the legacy core, QtRO, or legacy SDKs (enforced by Nix `symbol-gate` and `link-gate` checks):
 
-- **Host Shell (`LogosBasecamp`)**: Renders the shell chrome and loads UI apps' pure QML resources over `LogosQmlBridge` v2 (`logos-view-module-runtime`). On Linux, app views can run under Wayland isolation.
+- **Host Shell (`LogosBasecamp`)**: Renders the shell chrome and loads UI apps' pure QML resources over `LogosQmlBridge` v2 (`logos-view-module-runtime`). On Linux, app views can run in a separate view host process (`basecamp-qml-host`), which is not yet confined by the operating system.
 - **Daemon & views (`logosd` + `basecamp_view`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes. With daemon-config `ui_views`, each UI app gets a view instance of its own (reaching only that app's backend) and the shell gets `basecamp_shell`; administration is `logosctl.sock` and `lcn_call.sock`.
 - **Built-in vs. User-Installed Apps**:
   - `package_manager_ui` and `app_manager_ui` are embedded directly inside the Logos Basecamp bundle (`plugins/`) with BLAKE3-256 integrity verification (`artifacts.cbor`).
@@ -163,7 +163,7 @@ Back up `daemon-config.cbor` and add the following entries (preserving canonical
 1. **Align `runtime.module_host`**:
    - Set `runtime.module_host` to `./out-logosd/libexec/logos-core/logos-module-host` so the module-host IPC wire version matches the `logosd` binary you run.
 2. **Enable `ui_views`** (a session with the withdrawn `ui_bridge` block is refused; replace it):
-   - Add the top-level `ui_views` block: `artifact` with id `basecamp_view` pointing at `./out-logosd/lib/logos-core/libbasecamp_view.{dylib,so}` (with its BLAKE3-256 hash), `auto_start: true`, and `in_process`, the apps whose views may run inside Logos Basecamp's own process (at least `package_manager_ui` and `app_manager_ui`). A view in Basecamp's process, or in a Linux view host that is not yet confined, has Basecamp's authority, so an app not listed there is not opened. `socket_dir` is optional (`basecamp-shell.sock` is in `<session>/run` without it).
+   - Add the top-level `ui_views` block: `artifact` with id `basecamp_view` pointing at `./out-logosd/lib/logos-core/libbasecamp_view.{dylib,so}` (with its BLAKE3-256 hash), `auto_start: true`, and `in_process`, the apps whose views may run inside Logos Basecamp's own process (at least `package_manager_ui` and `app_manager_ui`). A view in Basecamp's process, or in a Linux view host that is not yet confined, has Basecamp's authority, so an app not listed there is not opened. **A marked app's screens can write any file you can:** Qt has file writes the QML sandbox cannot see (`TextEdit`'s `textDocument`, `Canvas.save`, `grabToImage`'s `saveToFile`), so mark only apps you trust with your account. `socket_dir` is optional (`basecamp-shell.sock` is in `<session>/run` without it).
    - Upgrade `permissions.profile` to `"logos-core-nim.permission-profile.v2"`.
 3. **Add companion modules & `chat_module`** (from `./out-logosd/lib/logos-core/`, `./out-basecamp/lib/logos-core/`, and `./out-chat-module/lib/`):
    - `local_store` (`liblcn_local_store.{dylib,so}`) — initialized with an empty valid `logos-core-nim.catalog.v1` CBOR document under `<session>/state/local_store/<blake3-hex>`.
