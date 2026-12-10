@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Dialogs
 
 import Logos.Controls
 import Logos.Theme
@@ -12,7 +11,9 @@ import Logos.Theme
 Item {
     id: root
 
-    signal installRequested(url file)
+    // "Add custom theme…": the shell opens its own file dialog (MainUIBackend::chooseThemeFile), not
+    // QtQuick.Dialogs, which no QML in Basecamp's process may load (a view could then import it).
+    signal addRequested()
     signal selectRequested(string themeId)
     signal removeRequested(string themeId)
 
@@ -73,15 +74,6 @@ Item {
             resultTitle = ""
             toast.show(title, message)
         }
-    }
-
-    FileDialog {
-        id: fileDialog
-        objectName: "appearance.fileDialog"
-        title: qsTr("Choose a theme file")
-        modality: Qt.NonModal
-        nameFilters: [qsTr("Logos theme (*.json)")]
-        onAccepted: root.installRequested(selectedFile)
     }
 
     LogosScrollView {
@@ -147,7 +139,7 @@ Item {
                 objectName: "appearance.addButton"
                 text: qsTr("Add custom theme…")
                 variant: LogosButton.Variant.Primary
-                onClicked: fileDialog.open()
+                onClicked: root.addRequested()
             }
 
             // Errors and warnings quote keys from the file: keep them plain text.

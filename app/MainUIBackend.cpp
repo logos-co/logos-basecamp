@@ -1719,6 +1719,21 @@ bool MainUIBackend::openUserDirectory() const
                                               LogosBasecamp::systemFileManagerLauncher());
 }
 
+void MainUIBackend::chooseThemeFile()
+{
+    auto* dialog = new QFileDialog(QApplication::activeWindow(), tr("Choose a theme file"), QString(),
+                                   tr("Logos theme (*.json)"));
+    dialog->setObjectName(QStringLiteral("appearance.fileDialog"));
+    dialog->setFileMode(QFileDialog::ExistingFile);
+    dialog->setAcceptMode(QFileDialog::AcceptOpen);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    // Non-modal, as the QML dialog it replaces was: the rest of Basecamp stays usable.
+    dialog->setWindowModality(Qt::NonModal);
+    connect(dialog, &QFileDialog::fileSelected, this,
+            [this](const QString& path) { emit themeFileChosen(QUrl::fromLocalFile(path)); });
+    dialog->show();
+}
+
 
 void MainUIBackend::setLinkRaiseHandler(std::function<void()> raise)
 {

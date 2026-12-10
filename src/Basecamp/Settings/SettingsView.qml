@@ -48,7 +48,7 @@ Rectangle {
     signal moduleUnloadRequested(string name)
     signal moduleInspectorBecameVisible()
 
-    signal themeInstallRequested(url file)
+    signal themeAddRequested()
     signal themeSelectRequested(string themeId)
     signal themeRemoveRequested(string themeId)
 
@@ -177,7 +177,7 @@ Rectangle {
             // 3 — Appearance (themes).
             AppearanceView {
                 id: appearanceView
-                onInstallRequested: file => root.themeInstallRequested(file)
+                onAddRequested:     root.themeAddRequested()
                 onSelectRequested:  themeId => root.themeSelectRequested(themeId)
                 onRemoveRequested:  themeId => root.themeRemoveRequested(themeId)
             }

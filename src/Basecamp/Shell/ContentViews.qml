@@ -110,13 +110,9 @@ Item {
         onAppUnloadRequested:         name => backend.unloadUiModule(name)
         onAppsInspectorBecameVisible: Qt.callLater(backend.refreshUiModules)
 
-        // themeManager is set on this view only (MainContainer).
-        onThemeInstallRequested: file => {
-            const result = themeManager.install(file)
-            if (result.ok)
-                themeManager.select(result.id)
-            settingsView.showThemeInstallResult(result)
-        }
+        // themeManager is set on this view only (MainContainer). The file comes from the shell's
+        // own dialog (MainUIBackend::chooseThemeFile), below.
+        onThemeAddRequested: backend.chooseThemeFile()
         onThemeSelectRequested: themeId => themeManager.select(themeId)
         onThemeRemoveRequested: themeId =>
             settingsView.showThemeRemoveResult(themeManager.remove(themeId))
@@ -126,6 +122,16 @@ Item {
         onModuleLoadRequested:          name => backend.loadCoreModule(name)
         onModuleUnloadRequested:        name => backend.unloadCoreModule(name)
         onModuleInspectorBecameVisible: Qt.callLater(backend.refreshCoreModules)
+    }
+
+    Connections {
+        target: backend
+        function onThemeFileChosen(file) {
+            const result = themeManager.install(file)
+            if (result.ok)
+                themeManager.select(result.id)
+            settingsView.showThemeInstallResult(result)
+        }
     }
 }
 

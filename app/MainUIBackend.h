@@ -236,6 +236,10 @@ public slots:
     Q_INVOKABLE QString displayNameFor(const QString& moduleName) const;
     // Shows userDirectory in the system file manager; false if it couldn't.
     Q_INVOKABLE bool openUserDirectory() const;
+    // Settings → Appearance's "Add custom theme…": a non-modal Qt Widgets file dialog; the chosen
+    // file comes back as themeFileChosen. Not QtQuick.Dialogs: no QML in the shell's process loads
+    // a module a view may not use, since a view could then import it (QmlSandbox.h).
+    Q_INVOKABLE void chooseThemeFile();
 
     // ── Intents ─────────────────────────────────────────────────────────
     //
@@ -430,6 +434,8 @@ signals:
     // of, or that was not carried out (Fable's F5).
     void startupNoticeRequested(const QString& title, const QString& name,
                                 const QString& message);
+    // The file chooseThemeFile()'s dialog accepted.
+    void themeFileChosen(const QUrl& file);
 
     // Trust at install: what the install or upgrade dialog for `name` shows
     // about who signed its plan. See PackageCoordinator.

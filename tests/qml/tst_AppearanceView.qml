@@ -262,10 +262,17 @@ TestCase {
         compare(notice.titleItem.textFormat, Text.PlainText)
     }
 
-    function test_file_picker_is_non_modal() {
-        const dialog = findChild(makeView(), "appearance.fileDialog")
-        verify(dialog)
-        compare(dialog.modality, Qt.NonModal)
+    // The shell opens its own file dialog (MainUIBackend::chooseThemeFile): no QML in Basecamp's
+    // process loads QtQuick.Dialogs, which a view could then import (QmlSandbox.h). The button asks;
+    // the page holds no dialog of its own. Planted control: the Remove button's own confirmation
+    // dialog is found the same way, so the lookup can find a dialog.
+    function test_add_button_asks_the_shell_for_the_file() {
+        const view = makeView()
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "addRequested" })
+        findChild(view, "appearance.addButton").clicked()
+        compare(spy.count, 1)
+        verify(!findChild(view, "appearance.fileDialog"))
+        verify(findChild(view, "appearance.removeDialog"))
     }
 
     function test_add_button_is_there() {
