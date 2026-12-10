@@ -807,7 +807,7 @@ logos::trust::OfficialNames PackageCoordinator::officialNames() const
 {
     // Standalone mode reads no catalogue, and installs nothing.
     if (!m_reservesCatalogNames || !m_hostProfile.packageCatalog) return {};
-    return logos::trust::OfficialNames(m_logosNames);
+    return logos::trust::OfficialNames(m_logosNames, logos::trust::logosIndexOf(m_repositories));
 }
 
 void PackageCoordinator::catalogFetchFinished(bool loaded)
@@ -1486,6 +1486,9 @@ void PackageCoordinator::tryFetchCatalog(const QHash<QString, QString>& installe
                     if (r.ok()) {
                         self->buildCatalogIndexes(r.value);
                         self->populateAppsModel(r.value, installedByName);
+                        // Logos's own index, which the install words go by
+                        // (officialNames()), when the list wasn't read before.
+                        if (self->m_repositories.isEmpty()) self->refreshRepositories();
                     } else {
                         // Keep what is on screen: a failed read says nothing
                         // about what the repositories offer.

@@ -1629,7 +1629,7 @@ const holdingLogosNames = (names) => (userDir) => {
   mkdirSync(instance, { recursive: true });
   writeFileSync(join(instance, "repositories.json"), JSON.stringify({ logosNames: names }));
 };
-const OFFICIAL_CLAUSE = "which uses the name of a Logos package that can only be published by Logos";
+const OFFICIAL_CLAUSE = "which uses the name of a Logos package but isn't signed by Logos";
 const LOGOS_CATALOG_URL =
   "https://raw.githubusercontent.com/logos-co/logos-modules-release/refs/heads/main/logos-repo.json";
 // Logos's catalogue out of reach, wherever this runs; the local repository not.
@@ -1831,7 +1831,7 @@ results.push(await runTest("install and uninstall: App Manager asks, Basecamp's 
 // signed it. App Manager's details say so first: Basecamp tells its backend
 // it holds the names (BASECAMP_RESERVES_LOGOS_NAMES), which it reads from
 // package_downloader too.
-const OFFICIAL_LINE = "Uses the name of a Logos package that can only be published by Logos";
+const OFFICIAL_LINE = "Uses the name of a Logos package but isn't signed by Logos";
 results.push(await runTest("trust: another catalogue's package under a name in Logos's installs only if Logos signed it",
   async ({ app, userDir, note }) => {
     const greeting = await app.requireObject("welcomePage.greeting");

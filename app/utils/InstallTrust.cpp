@@ -30,7 +30,7 @@ Package asReplacement(Package package, const QVariantMap& record, const QStringL
     // or its backend's: whoever else took it would pass for Logos's package.
     // The rule the installer apps' details say too (LogosNames.h).
     if (takesLogosName(package, official, logos))
-        return onlyLogos(std::move(package), logos);
+        return onlyLogos(std::move(package), logos, official.indexUrl);
     const bool logosSigned = logos.dids.contains(package.did);
     const bool officialName = official.holds(package.name);
     const QString installType = record.value(QStringLiteral("installType")).toString();

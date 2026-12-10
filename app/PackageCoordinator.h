@@ -492,8 +492,9 @@ private:
     // `then` once they are read; with none yet, once a catalogue read has
     // taught them, or failed. At once where they don't count.
     void whenLogosNamesRead(std::function<void()> then);
-    // The names a package is judged against (InstallTrust.h): none where they
-    // don't count, or until package_downloader has read them.
+    // The names a package is judged against (InstallTrust.h), with Logos's own
+    // index from the last repository list: none where they don't count, or
+    // until package_downloader has read them.
     logos::trust::OfficialNames officialNames() const;
     static void logCatalog(const QVariantList& catalog);
     void populateAppsModel(const QVariantList& catalog,

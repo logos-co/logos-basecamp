@@ -10,6 +10,7 @@
 #include "../app/utils/CatalogNames.h"
 
 #include <QtTest/QtTest>
+#include <QVariantMap>
 
 using namespace logos::trust;
 
@@ -42,6 +43,19 @@ private slots:
         setHostReservesLogosNames(true);
         QVERIFY(hostReservesLogosNames());
         setHostReservesLogosNames(false);
+    }
+
+    // Logos's own index is the repository package_downloader's list marks as
+    // its default, its URL as given; none without one.
+    void logossIndexIsTheDefaultRepository()
+    {
+        const QString index = QStringLiteral(
+            "https://raw.githubusercontent.com/logos-co/logos-modules-release/refs/heads/main/logos-repo.json");
+        const QVariantMap acme{{QStringLiteral("url"), QStringLiteral("https://acme.example/repo.json")}};
+        QCOMPARE(logosIndexOf({acme, QVariantMap{{QStringLiteral("url"), index}, {QStringLiteral("isDefault"), true}}}),
+                 index);
+        QCOMPARE(logosIndexOf({acme, QVariantMap{{QStringLiteral("url"), index}}}), QString());
+        QCOMPARE(logosIndexOf({}), QString());
     }
 };
 

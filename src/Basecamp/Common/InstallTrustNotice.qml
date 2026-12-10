@@ -25,11 +25,14 @@ ColumnLayout {
         readonly property var packages: root.trust.packages || []
         readonly property string invalidNames: d.names(p => p.status === "invalid" && !p.reserved && !p.builtIn
                                                             && !p.official && !p.backendTaken
-                                                            && !p.checkFailed)
+                                                            && !p.checkFailed && !p.revoked)
         readonly property string checkFailedNames: d.names(p => p.checkFailed === true)
         readonly property string builtInNames: d.names(p => p.builtIn === true)
         readonly property string reservedNames: d.names(p => p.reserved === true)
-        readonly property string officialNames: d.names(p => p.official === true)
+        readonly property string listedNames: d.names(p => p.official === true && p.listedByLogos === true)
+        readonly property string officialNames: d.names(p => p.official === true && p.listedByLogos !== true)
+        readonly property string revokedNames: d.names(p => p.revoked === true && !p.reserved && !p.builtIn
+                                                            && !p.backendTaken)
         readonly property string backendTakenNames: d.names(p => p.backendTaken === true)
         // Signed by someone else than the copy they replace, or replacing one
         // nobody signed.
@@ -95,8 +98,11 @@ ColumnLayout {
                 lines.push(d.fill(qsTr("Comes with Basecamp and updates only with it: %1"), [d.builtInNames]))
             if (d.reservedNames.length > 0)
                 lines.push(d.fill(qsTr("Comes with Basecamp, so only Logos can update it: %1"), [d.reservedNames]))
+            if (d.listedNames.length > 0)
+                lines.push(d.fill(qsTr("In Logos's catalogue, but Logos hasn't signed this release yet: %1"),
+                                  [d.listedNames]))
             if (d.officialNames.length > 0)
-                lines.push(d.fill(qsTr("Uses the name of a Logos package that can only be published by Logos: %1"),
+                lines.push(d.fill(qsTr("Uses the name of a Logos package but isn't signed by Logos: %1"),
                                   [d.officialNames]))
             if (d.backendTakenNames.length > 0)
                 lines.push(d.fill(qsTr("Another installed package has the name its backend needs: %1"),
@@ -104,6 +110,8 @@ ColumnLayout {
             if (d.checkFailedNames.length > 0)
                 lines.push(d.fill(qsTr("Couldn't check who signed it, so it can't be installed. Try again: %1"),
                                   [d.checkFailedNames]))
+            if (d.revokedNames.length > 0)
+                lines.push(d.fill(qsTr("Signed with an old Logos key that's no longer valid: %1"), [d.revokedNames]))
             if (d.invalidNames.length > 0)
                 lines.push(d.fill(qsTr("Damaged, or the signature doesn't hold: %1"), [d.invalidNames]))
             return lines.join("\n")

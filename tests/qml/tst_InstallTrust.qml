@@ -412,19 +412,98 @@ TestCase {
             byName: { libp2p_module: { status: "invalid", official: true } } }
         compare(noticeTitle(dlg.contentItem), "This can't be installed.")
         compare(noticeLines(dlg.contentItem),
-                ["Uses the name of a Logos package that can only be published by Logos: libp2p_module"])
+                ["Uses the name of a Logos package but isn't signed by Logos: libp2p_module"])
         compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.libp2p_module") })
         compare(mark(dlg.contentItem, "confirmationDialog.trust.libp2p_module"),
-                "warning | Uses the name of a Logos package that can only be published by Logos")
+                "warning | Uses the name of a Logos package but isn't signed by Logos")
 
         var gate = openGate("wallet_ui")
         gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
             packages: [{ name: "wallet_ui", version: "1.0.0", status: "invalid", official: true }],
             publishers: [],
             byName: { wallet_ui: { status: "invalid", official: true } } }
-        compare(bodyOf(gate).indexOf("Install 'wallet_ui' v1.0.0, which uses the name of a Logos package that can only be published by Logos."),
+        compare(bodyOf(gate).indexOf("Install 'wallet_ui' v1.0.0, which uses the name of a Logos package but isn't signed by Logos."),
                 0, bodyOf(gate))
+    }
+
+    // Logos's own release, listed only in Logos's catalogue and not signed
+    // yet: refused the same, in red, in its own words.
+    function test_logoss_unsigned_release_says_so() {
+        var dlg = openGate("chat", [change("libp2p_module")])
+        dlg.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "libp2p_module", version: "9.0.0", status: "invalid", official: true,
+                         listedByLogos: true }],
+            publishers: [],
+            byName: { libp2p_module: { status: "invalid", official: true, listedByLogos: true } } }
+        compare(noticeTitle(dlg.contentItem), "This can't be installed.")
+        compare(noticeLines(dlg.contentItem),
+                ["In Logos's catalogue, but Logos hasn't signed this release yet: libp2p_module"])
+        compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Error)
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
+        verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
+        tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.libp2p_module") })
+        compare(mark(dlg.contentItem, "confirmationDialog.trust.libp2p_module"),
+                "warning | In Logos's catalogue, but Logos hasn't signed this release yet")
+        var icon = findChild(findChild(dlg.contentItem, "confirmationDialog.trust.libp2p_module"),
+                             "installTrust.markIcon")
+        verify(Qt.colorEqual(icon.color, Theme.palette.error), "still red: " + icon.color)
+
+        var gate = openGate("wallet_ui")
+        gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "wallet_ui", version: "1.0.0", status: "invalid", official: true, listedByLogos: true }],
+            publishers: [],
+            byName: { wallet_ui: { status: "invalid", official: true, listedByLogos: true } } }
+        compare(bodyOf(gate).indexOf("Install 'wallet_ui' v1.0.0, which is in Logos's catalogue, but Logos hasn't signed this release yet."),
+                0, bodyOf(gate))
+    }
+
+    // Signed with Logos's revoked key: refused, in red, and said as that, not
+    // as a damaged file.
+    function test_logoss_revoked_key_says_so() {
+        var dlg = openGate("chat", [change("storage_module")])
+        dlg.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "storage_module", version: "0.3.0", status: "invalid", revoked: true }],
+            publishers: [],
+            byName: { storage_module: { status: "invalid", revoked: true } } }
+        compare(noticeTitle(dlg.contentItem), "This can't be installed.")
+        compare(noticeLines(dlg.contentItem),
+                ["Signed with an old Logos key that's no longer valid: storage_module"])
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
+        tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.storage_module") })
+        compare(mark(dlg.contentItem, "confirmationDialog.trust.storage_module"),
+                "warning | Signed with an old Logos key that's no longer valid")
+        var icon = findChild(findChild(dlg.contentItem, "confirmationDialog.trust.storage_module"),
+                             "installTrust.markIcon")
+        verify(Qt.colorEqual(icon.color, Theme.palette.error), "red: " + icon.color)
+
+        var gate = openGate("storage_module")
+        gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "storage_module", version: "1.0.0", status: "invalid", revoked: true }],
+            publishers: [],
+            byName: { storage_module: { status: "invalid", revoked: true } } }
+        compare(bodyOf(gate).indexOf("Install 'storage_module' v1.0.0, which is signed with an old Logos key that's no longer valid."),
+                0, bodyOf(gate))
+
+        // Said once, as its mark says it: a name Basecamp ships, or a backend
+        // name taken, comes first.
+        var shipped = openGate("chat", [change("capability_module")])
+        shipped.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "capability_module", version: "9.0.0", status: "invalid", reserved: true,
+                         revoked: true }],
+            publishers: [],
+            byName: { capability_module: { status: "invalid", reserved: true, revoked: true } } }
+        compare(noticeLines(shipped.contentItem),
+                ["Comes with Basecamp, so only Logos can update it: capability_module"])
+        var taken = openGate("wallet_ui")
+        taken.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "wallet_ui", version: "1.0.0", status: "invalid", backendTaken: true, revoked: true }],
+            publishers: [],
+            byName: { wallet_ui: { status: "invalid", backendTaken: true, revoked: true } } }
+        compare(bodyOf(taken).indexOf("Install 'wallet_ui' v1.0.0, whose backend's name another installed package already has."),
+                0, bodyOf(taken))
+        compare(noticeLines(taken.contentItem),
+                ["Another installed package has the name its backend needs: wallet_ui"])
     }
 
     // A check that didn't answer blocks the file, and the box says the check

@@ -39,7 +39,8 @@ QList<Package> judgePlan(const QString& name, const QVariantList& resolved,
 // (otherwise Invalid, `reserved`), as may a name Logos's catalogue holds, the
 // package's own or its backend's (`<name>_backend`, whatever type it claims: a
 // catalogue's word for that isn't its file's), LogosNames.h's
-// underLogosNames() (otherwise Invalid: `official`, or `checkFailed` when
+// underLogosNames() (otherwise Invalid: `official`, `listedByLogos` too when
+// unsigned and listed only in Logos's own index, or `checkFailed` when
 // nobody could tell who signed it), and one signed by another publisher than
 // the copy it replaces says so
 // (`replacesSignedBy`; Basecamp's own copy is Logos's, and Logos's package

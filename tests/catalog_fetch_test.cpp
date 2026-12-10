@@ -13,7 +13,7 @@ class CatalogFetchTest : public QObject {
     Q_OBJECT
 
     // A PackageCoordinator function's body, without comments.
-    static QString bodyOf(const QString& function)
+    static QString bodyOf(const QString& function, const QString& returnType = QStringLiteral("void"))
     {
         const QString app = QFileInfo(QStringLiteral(__FILE__)).absolutePath() + QStringLiteral("/../app");
         QFile file(app + QStringLiteral("/PackageCoordinator.cpp"));
@@ -22,7 +22,7 @@ class CatalogFetchTest : public QObject {
         text.remove(QRegularExpression(QStringLiteral(R"(/\*.*?\*/)"),
                                        QRegularExpression::DotMatchesEverythingOption));
         text.remove(QRegularExpression(QStringLiteral(R"(//[^\n]*)")));
-        const int from = text.indexOf(QStringLiteral("void PackageCoordinator::") + function + QLatin1Char('('));
+        const int from = text.indexOf(returnType + QStringLiteral(" PackageCoordinator::") + function + QLatin1Char('('));
         if (from < 0) return QString();
         const int to = text.indexOf(QStringLiteral("\n}\n"), from);
         return text.mid(from, to < 0 ? -1 : to - from);
@@ -73,6 +73,22 @@ private slots:
         QVERIFY(judged > read);
         QCOMPARE(body.count(QStringLiteral("officialNames()")), 1);
         QVERIFY(body.indexOf(QStringLiteral("officialNames()")) > judged);
+    }
+
+    // The install words go by Logos's own index: the names are judged with the
+    // repository list's default, and a catalog read with no list read yet
+    // reads it, before the names.
+    void the_names_are_judged_with_logoss_own_index()
+    {
+        const QString official =
+            bodyOf(QStringLiteral("officialNames"), QStringLiteral("logos::trust::OfficialNames"));
+        QVERIFY(!official.isEmpty());
+        QVERIFY(official.contains(
+            QStringLiteral("OfficialNames(m_logosNames, logos::trust::logosIndexOf(m_repositories))")));
+        const QString body = tryFetchCatalog();
+        const int list = body.indexOf(QStringLiteral("if (self->m_repositories.isEmpty()) self->refreshRepositories();"));
+        QVERIFY(list >= 0);
+        QVERIFY(list < body.indexOf(QStringLiteral("readLogosNames(")));
     }
 
     // With package_downloader not loaded, nothing waits for a start and a

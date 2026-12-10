@@ -525,6 +525,53 @@ private slots:
         QVERIFY(!kept[1].official);
     }
 
+    // Logos's own release, unsigned and listed only in Logos's own index:
+    // refused the same, in its own words, from a plan's catalogue entries to
+    // the dialog's verdict. Listed by another catalogue, or with no index
+    // known, it's anyone's under Logos's name.
+    void logossUnsignedReleaseIsRefusedInItsOwnWords()
+    {
+        const QString index = QStringLiteral("https://logos.example/logos-repo.json");
+        const QString other = QStringLiteral("https://acme.example/repo.json");
+        const QStringList logosNames{QStringLiteral("libp2p_module")};
+        const OfficialNames official(logosNames, index);
+        const auto listedAt = [](const QString& origin) {
+            return [origin](const QVariantMap& row) {
+                QVariantMap entry = release(row.value(QStringLiteral("name")).toString(),
+                                            row.value(QStringLiteral("version")).toString(),
+                                            row.value(QStringLiteral("rootHash")).toString());
+                entry[QStringLiteral("originRepositoryUrl")] = origin;
+                return QVariantList{entry};
+            };
+        };
+        const auto notOnDisk = [](const QVariantMap&) { return false; };
+        const auto noRecord = [](const QVariantMap&) { return QVariantMap{}; };
+        const QVariantList resolved{planRow(QStringLiteral("libp2p_module"), QStringLiteral("9.0.0"),
+                                            QStringLiteral("b"))};
+        const auto judged = [&](const QString& origin, const OfficialNames& names) {
+            return judgePlan(QStringLiteral("libp2p_module"), resolved, notOnDisk, listedAt(origin), noRecord, {},
+                             {}, names)
+                .value(0);
+        };
+
+        const Package fromLogos = judged(index, official);
+        QCOMPARE(fromLogos.status, Status::Invalid);
+        QVERIFY(fromLogos.official);
+        QVERIFY(fromLogos.listedByLogos);
+        const QVariantMap s = summary({fromLogos}, {}, QStringLiteral("libp2p_module"));
+        QCOMPARE(s.value(QStringLiteral("blocked")).toBool(), true);
+        QCOMPARE(s.value(QStringLiteral("canTrust")).toBool(), false);
+        QCOMPARE(s.value(QStringLiteral("byName")).toMap().value(QStringLiteral("libp2p_module")).toMap()
+                     .value(QStringLiteral("listedByLogos")).toBool(), true);
+
+        const Package fromOther = judged(other, official);
+        QCOMPARE(fromOther.status, Status::Invalid);
+        QVERIFY(fromOther.official && !fromOther.listedByLogos);
+        const Package noIndex = judged(index, OfficialNames(logosNames));
+        QCOMPARE(noIndex.status, Status::Invalid);
+        QVERIFY(noIndex.official && !noIndex.listedByLogos);
+    }
+
     // Around Logos's names: an app whose backend would take one, Logos's
     // package taking one back, a signer nobody could tell, and the time before
     // Basecamp knows them.
@@ -559,8 +606,8 @@ private slots:
                      .replacesSignedBy, kThirdDid);
 
         // A release whose signer nobody could tell says that, and a key Logos
-        // revoked says its signature doesn't hold (summary()): neither claims
-        // the name is the reason.
+        // revoked says so itself (summary()): neither claims the name is the
+        // reason.
         const Package unknown = asReplacement({QStringLiteral("zcash_wallet_backend"), {}, Status::Unknown},
                                               {}, {}, official);
         QCOMPARE(unknown.status, Status::Invalid);
