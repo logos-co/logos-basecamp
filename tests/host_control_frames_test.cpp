@@ -52,19 +52,38 @@ struct Chooser {
     ShellFileDialogs dialogs()
     {
         ShellFileDialogs d;
-        d.prompt = [this](QWidget*, const QString&, const qv::PromptRequest&, ShellFileDialogs::Typed t) {
+        // The host's closes (Q5) answer as a cancel, as the platform's dialogs do.
+        d.prompt = [this](QWidget*, const QString&, const qv::PromptRequest&,
+                          ShellFileDialogs::Typed t) -> ShellFileDialogs::Close {
             ++opened;
             typing = std::move(t);
+            return [this] {
+                if (!typing) return;
+                auto t = std::move(*typing);
+                typing.reset();
+                t(nullptr);
+            };
         };
-        d.pick = [this](QWidget*, const qv::PickRequest&, ShellFileDialogs::Chosen c) {
+        d.pick = [this](QWidget*, const qv::PickRequest&, ShellFileDialogs::Chosen c) -> ShellFileDialogs::Close {
             ++opened;
             pending = std::move(c);
+            return cancelPending();
         };
-        d.save = [this](QWidget*, const qv::SaveRequest&, ShellFileDialogs::Chosen c) {
+        d.save = [this](QWidget*, const qv::SaveRequest&, ShellFileDialogs::Chosen c) -> ShellFileDialogs::Close {
             ++opened;
             pending = std::move(c);
+            return cancelPending();
         };
         return d;
+    }
+    ShellFileDialogs::Close cancelPending()
+    {
+        return [this] {
+            if (!pending) return;
+            auto c = std::move(*pending);
+            pending.reset();
+            c(QString());
+        };
     }
     void answer(const QString& path)
     {

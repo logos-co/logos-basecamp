@@ -4,6 +4,7 @@
 // unix socket that takes the shell connection's `file` and `close_file` frames, receives each
 // descriptor by SCM_RIGHTS, and writes into a write file as the relay would for a download:
 // - the in-front rule: NOT_ACTIVE unless in front, BUSY while one of the same kind is open, CANCELLED;
+// - an open dialog closes, as cancelled, when the view leaves the front or its host goes (Q5);
 // - a pick passes the chosen file read-only and answers its id, name and size;
 // - a save target is a new file beside the chosen one, owner-only from its open (whatever the umask),
 //   size 0, one link, passed O_WRONLY, recorded before the open; its commit closes the write id first,
@@ -75,6 +76,7 @@ struct ScriptedDialogs {
     std::optional<ShellFileDialogs::Typed> typing;
     int opened = 0;
     int prompts = 0;
+    int closed = 0;  // dialogs the host closed (Q5), each answering as a cancel
     QString lastAppLabel;
     qv::PickRequest lastPick;
     qv::SaveRequest lastSave;
@@ -83,23 +85,37 @@ struct ScriptedDialogs {
     ShellFileDialogs dialogs()
     {
         ShellFileDialogs d;
-        d.pick = [this](QWidget*, const qv::PickRequest& r, ShellFileDialogs::Chosen c) {
+        d.pick = [this](QWidget*, const qv::PickRequest& r, ShellFileDialogs::Chosen c) -> ShellFileDialogs::Close {
             ++opened;
             lastPick = r;
             pending = std::move(c);
+            return closeFile();
         };
-        d.save = [this](QWidget*, const qv::SaveRequest& r, ShellFileDialogs::Chosen c) {
+        d.save = [this](QWidget*, const qv::SaveRequest& r, ShellFileDialogs::Chosen c) -> ShellFileDialogs::Close {
             ++opened;
             lastSave = r;
             pending = std::move(c);
+            return closeFile();
         };
-        d.prompt = [this](QWidget*, const QString& app, const qv::PromptRequest& r, ShellFileDialogs::Typed t) {
+        d.prompt = [this](QWidget*, const QString& app, const qv::PromptRequest& r,
+                          ShellFileDialogs::Typed t) -> ShellFileDialogs::Close {
             ++prompts;
             lastAppLabel = app;
             lastPrompt = r;
             typing = std::move(t);
+            return [this] {
+                ++closed;
+                if (typing) type(std::nullopt);
+            };
         };
         return d;
+    }
+    ShellFileDialogs::Close closeFile()
+    {
+        return [this] {
+            ++closed;
+            if (pending) answer(QString());
+        };
     }
     // The person types `values` (or cancels, with none); they are wiped after, as the sheet does.
     void type(std::optional<QStringList> values)
@@ -554,6 +570,80 @@ private slots:
         host.prompt(onePassphrase(), [&](qv::SecretValues*, qv::HostError e) { code = e.code; });
         script.type(QStringList{QStringLiteral("a"), QStringLiteral("b")});
         QCOMPARE(code, QStringLiteral("UNAVAILABLE"));
+    }
+
+    // Q5 (Fable's step-1 review): a dialog left open when the view stops being in front would be answered
+    // for a view the person no longer sees, and one left open when its host goes answers nobody. Each
+    // closes, as cancelled. Planted controls: staying in front closes nothing; a dialog that answered
+    // is not closed again.
+    void anOpenDialogClosesWhenTheViewLeavesTheFront()
+    {
+        ScriptedDialogs script;
+        ShellViewHost host(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+        host.setActive(true);
+
+        PickResult picked;
+        host.pickFile({}, [&picked](std::optional<qv::PickedFile> f, qv::HostError e) {
+            picked.called = true;
+            picked.file = f;
+            picked.error = e;
+        });
+        QString prompted = QStringLiteral("<none>");
+        host.prompt(onePassphrase(), [&prompted](qv::SecretValues* v, qv::HostError e) {
+            prompted = v ? QStringLiteral("<values>") : e.code;
+        });
+        QCOMPARE(script.opened, 1);
+        QCOMPARE(script.prompts, 1);
+        host.setActive(true);  // still in front: nothing closes
+        QCOMPARE(script.closed, 0);
+        QVERIFY(!picked.called);
+
+        host.setActive(false);
+        QCOMPARE(script.closed, 2);
+        QVERIFY(picked.called);
+        QCOMPARE(picked.error.code, QStringLiteral("CANCELLED"));
+        QCOMPARE(prompted, QStringLiteral("CANCELLED"));
+
+        // In front again, the view may ask again: neither kind is BUSY.
+        host.setActive(true);
+        SaveResult saved;
+        host.saveFile({}, [&saved](std::optional<qv::SaveTargetInfo> t, qv::HostError e) {
+            saved.called = true;
+            saved.target = t;
+            saved.error = e;
+        });
+        QCOMPARE(script.opened, 2);
+        QVERIFY(!saved.called);
+        host.setActive(false);
+        QCOMPARE(script.closed, 3);
+        QCOMPARE(saved.error.code, QStringLiteral("CANCELLED"));
+        QVERIFY(m_records->recorded().isEmpty());
+
+        // A dialog the person answered is not closed again.
+        host.setActive(true);
+        host.prompt(onePassphrase(), [&prompted](qv::SecretValues* v, qv::HostError e) {
+            prompted = v ? QStringLiteral("<values>") : e.code;
+        });
+        script.type(QStringList{QStringLiteral("pw")});
+        QCOMPARE(prompted, QStringLiteral("<values>"));
+        host.setActive(false);
+        QCOMPARE(script.closed, 3);
+    }
+
+    void anOpenDialogClosesWhenItsHostGoes()
+    {
+        ScriptedDialogs script;
+        bool answered = false;
+        {
+            ShellViewHost host(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+            host.setActive(true);
+            host.prompt(onePassphrase(), [&answered](qv::SecretValues*, qv::HostError) { answered = true; });
+            QCOMPARE(script.prompts, 1);
+            QCOMPARE(script.closed, 0);
+        }
+        QCOMPARE(script.closed, 1);  // the sheet is gone
+        QVERIFY(!script.typing);
+        QVERIFY(!answered);  // and its cancel answered nobody: the host had gone
     }
 
     void theFilterTextKeepsNoSmuggledPattern()

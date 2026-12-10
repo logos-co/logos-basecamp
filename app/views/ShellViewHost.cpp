@@ -7,6 +7,7 @@
 #include <logos/sdk/wipe.hpp>
 
 #include <QDebug>
+#include <QDialog>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -20,6 +21,7 @@
 
 #include <cerrno>
 #include <cstring>
+#include <utility>
 
 #if defined(Q_OS_UNIX)
 #define SHELL_VIEW_HOST_HAS_POSIX 1
@@ -111,7 +113,15 @@ QStringList ShellFileDialogs::nameFilters(const QList<qv::FileFilter>& filters)
 
 namespace {
 
-void openDialog(QFileDialog* dialog, ShellFileDialogs::Chosen chosen)
+// Closes `dialog` as a cancel, if it is still open.
+ShellFileDialogs::Close closerOf(QDialog* dialog)
+{
+    return [dialog = QPointer<QDialog>(dialog)] {
+        if (dialog) dialog->reject();
+    };
+}
+
+ShellFileDialogs::Close openDialog(QFileDialog* dialog, ShellFileDialogs::Chosen chosen)
 {
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::WindowModal);
@@ -127,6 +137,7 @@ void openDialog(QFileDialog* dialog, ShellFileDialogs::Chosen chosen)
         chosen(QString());
     });
     dialog->open();
+    return closerOf(dialog);
 }
 
 }  // namespace
@@ -140,7 +151,7 @@ ShellFileDialogs ShellFileDialogs::platform()
         dialog->setAcceptMode(QFileDialog::AcceptOpen);
         dialog->setFileMode(QFileDialog::ExistingFile);
         if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);
-        openDialog(dialog, std::move(chosen));
+        return openDialog(dialog, std::move(chosen));
     };
     d.save = [](QWidget* parent, const qv::SaveRequest& r, Chosen chosen) {
         auto* dialog = new QFileDialog(parent ? parent->window() : nullptr,
@@ -149,19 +160,24 @@ ShellFileDialogs ShellFileDialogs::platform()
         dialog->setFileMode(QFileDialog::AnyFile);
         if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);
         if (!r.name.isEmpty()) dialog->selectFile(r.name);
-        openDialog(dialog, std::move(chosen));
+        return openDialog(dialog, std::move(chosen));
     };
     d.prompt = [](QWidget* parent, const QString& appLabel, const qv::PromptRequest& r, Typed typed) {
         auto* dialog = new ShellPromptDialog(parent ? parent->window() : nullptr, appLabel, r);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         dialog->setWindowModality(Qt::WindowModal);
-        QObject::connect(dialog, &QDialog::finished, dialog, [dialog, typed](int result) {
+        // Once: a second reject (the host's close after the person's) finishes the sheet again.
+        auto answered = std::make_shared<bool>(false);
+        QObject::connect(dialog, &QDialog::finished, dialog, [dialog, typed, answered](int result) {
+            if (*answered) return;
+            *answered = true;
             if (result != QDialog::Accepted) return typed(nullptr);
             qv::SecretValues values = dialog->takeValues();
             typed(&values);
             for (auto& v : values) ::logos::sdk::wipe(v);
         });
         dialog->open();
+        return closerOf(dialog);
     };
     return d;
 }
@@ -241,8 +257,16 @@ ShellViewHost::ShellViewHost(QString appName, std::shared_ptr<logos::lcn::ViewCo
 
 ShellViewHost::~ShellViewHost()
 {
-    *m_alive = false;
+    *m_alive = false;  // first: the dialogs' cancels below answer nobody
+    closeDialogs();
     while (!m_saves.empty()) dropSave(m_saves.begin()->first);
+}
+
+void ShellViewHost::closeDialogs()
+{
+    // Moved out first: a close answers at once, and its answer clears the member.
+    for (ShellFileDialogs::Close* member : {&m_closePick, &m_closeSave, &m_closePrompt})
+        if (ShellFileDialogs::Close close = std::exchange(*member, nullptr)) close();
 }
 
 void ShellViewHost::setDialogParent(QWidget* widget) { m_dialogParent = widget; }
@@ -252,6 +276,9 @@ void ShellViewHost::setActive(bool active)
 {
     if (m_active == active) return;
     m_active = active;
+    // Q5 (Fable's step-1 review): the in-front rule held when the request came; a dialog left open
+    // when the view stops being in front would be answered for a view the person no longer sees.
+    if (!active) closeDialogs();
     emit activeChanged(active);
 }
 
@@ -264,9 +291,10 @@ void ShellViewHost::pickFile(const qv::PickRequest& request, PickDone done)
         return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("no file dialog for this view")));
     m_picking = true;
     std::weak_ptr<bool> alive = m_alive;
-    m_dialogs.pick(m_dialogParent, request, [this, alive, done](const QString& path) {
+    ShellFileDialogs::Close close = m_dialogs.pick(m_dialogParent, request, [this, alive, done](const QString& path) {
         if (auto a = alive.lock(); !a || !*a) return;
         m_picking = false;
+        m_closePick = nullptr;
         if (path.isEmpty()) return done(std::nullopt, hostError("CANCELLED"));
         QString err;
         const QVariantMap passed = m_connection->passPickedFile(path, &err);
@@ -277,6 +305,7 @@ void ShellViewHost::pickFile(const qv::PickRequest& request, PickDone done)
         file.size = static_cast<std::uint64_t>(passed.value(QStringLiteral("totalBytes")).toLongLong());
         done(file, {});
     });
+    if (m_picking) m_closePick = std::move(close);  // not when it answered at once
 }
 
 void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
@@ -288,9 +317,10 @@ void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
         return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("no save dialog for this view")));
     m_saving = true;
     std::weak_ptr<bool> alive = m_alive;
-    m_dialogs.save(m_dialogParent, request, [this, alive, done](const QString& chosen) {
+    ShellFileDialogs::Close close = m_dialogs.save(m_dialogParent, request, [this, alive, done](const QString& chosen) {
         if (auto a = alive.lock(); !a || !*a) return;
         m_saving = false;
+        m_closeSave = nullptr;
         if (chosen.isEmpty()) return done(std::nullopt, hostError("CANCELLED"));
 #ifndef SHELL_VIEW_HOST_HAS_POSIX
         return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("saving from a view needs a POSIX system")));
@@ -328,6 +358,7 @@ void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
         done(info, {});
 #endif
     });
+    if (m_saving) m_closeSave = std::move(close);
 }
 
 void ShellViewHost::commitSave(std::uint64_t id, CommitDone done)
@@ -419,14 +450,17 @@ void ShellViewHost::prompt(const qv::PromptRequest& request, PromptDone done)
     std::weak_ptr<bool> alive = m_alive;
     const int fields = static_cast<int>(request.fields.size());
     // The values are the dialog's: they are wiped after this returns, whoever got them.
-    m_dialogs.prompt(m_dialogParent, m_appName, request, [this, alive, done, fields](qv::SecretValues* values) {
+    auto typed = [this, alive, done, fields](qv::SecretValues* values) {
         if (auto a = alive.lock(); !a || !*a) return;
         m_prompting = false;
+        m_closePrompt = nullptr;
         if (!values) return done(nullptr, hostError("CANCELLED"));
         if (static_cast<int>(values->size()) != fields)
             return done(nullptr, hostError("UNAVAILABLE", QStringLiteral("the prompt gave the wrong number of values")));
         done(values, {});
-    });
+    };
+    ShellFileDialogs::Close close = m_dialogs.prompt(m_dialogParent, m_appName, request, std::move(typed));
+    if (m_prompting) m_closePrompt = std::move(close);
 }
 
 QString ShellViewHost::imageSource(const QString& dataUrl)

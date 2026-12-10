@@ -138,6 +138,23 @@ private slots:
         sheet->reject();
         QTRY_VERIFY(called);
         QVERIFY(!got);
+
+        // Q5: the host closes the sheet with what the hook returned; it answers as a cancel, once, and
+        // closing it again does nothing.
+        int answers = 0;
+        const ShellFileDialogs::Close close = dialogs.prompt(&window, QStringLiteral("demo"), request(),
+                                                             [&](qv::SecretValues* v) {
+                                                                 ++answers;
+                                                                 QVERIFY(!v);
+                                                             });
+        QTRY_VERIFY((sheet = openSheet()));
+        QVERIFY(close);
+        sheet->findChild<QLineEdit*>(QStringLiteral("value.0"))->setText(QStringLiteral("typed, not sent"));
+        close();
+        QCOMPARE(answers, 1);
+        QTRY_VERIFY(!openSheet());
+        close();
+        QCOMPARE(answers, 1);
     }
 };
 

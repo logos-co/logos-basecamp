@@ -1011,7 +1011,10 @@ private slots:
             }
             SaveRecords records(dataDir + QStringLiteral("/view-saves.json"));
             ShellFileDialogs dialogs;
-            dialogs.save = [chosen](QWidget*, const qv::SaveRequest&, ShellFileDialogs::Chosen c) { c(chosen); };
+            dialogs.save = [chosen](QWidget*, const qv::SaveRequest&, ShellFileDialogs::Chosen c) {
+                c(chosen);
+                return ShellFileDialogs::Close();  // answered at once: nothing to close
+            };
             ShellViewHost host(a.name, va, &records, dialogs);
             host.setActive(true);
             qv::SaveRequest req;

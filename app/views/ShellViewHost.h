@@ -36,13 +36,16 @@ namespace logos::views {
 
 // The dialogs, which tests replace. `chosen` gets the path, or an empty one when the person cancelled.
 // `typed` gets the values (the caller of `typed` wipes them after it returns), or null on a cancel.
+// Each returns how to close the dialog it opened (Q5): as a cancel, so `chosen` gets an empty path and
+// `typed` null; nothing once it has answered. It may be empty (a dialog that has already answered).
 struct ShellFileDialogs {
     using Chosen = std::function<void(const QString& path)>;
     using Typed = std::function<void(logos::qt::view::SecretValues* values)>;
-    std::function<void(QWidget* parent, const logos::qt::view::PickRequest&, Chosen)> pick;
-    std::function<void(QWidget* parent, const logos::qt::view::SaveRequest&, Chosen)> save;
+    using Close = std::function<void()>;
+    std::function<Close(QWidget* parent, const logos::qt::view::PickRequest&, Chosen)> pick;
+    std::function<Close(QWidget* parent, const logos::qt::view::SaveRequest&, Chosen)> save;
     // The shell-drawn sheet (ShellPromptDialog); `appLabel` is the shell's own name for the app.
-    std::function<void(QWidget* parent, const QString& appLabel, const logos::qt::view::PromptRequest&, Typed)> prompt;
+    std::function<Close(QWidget* parent, const QString& appLabel, const logos::qt::view::PromptRequest&, Typed)> prompt;
 
     // QFileDialog, window-modal over `parent`'s window, opened with open() (no nested event loop).
     static ShellFileDialogs platform();
@@ -84,7 +87,7 @@ public:
     // saves are recorded; null refuses saves (UNAVAILABLE).
     ShellViewHost(QString appName, std::shared_ptr<logos::lcn::ViewConnection> connection, SaveRecords* records,
                   ShellFileDialogs dialogs = ShellFileDialogs::platform(), QObject* parent = nullptr);
-    // Aborts every save not committed.
+    // Closes the view's open dialogs (their answers go nowhere) and aborts every save not committed.
     ~ShellViewHost() override;
 
     const QString& appName() const { return m_appName; }
@@ -92,7 +95,8 @@ public:
     void setDialogParent(QWidget* widget);
     // In process: the view engine's images.
     void setImages(SandboxImages* images);
-    // Whether the view's tab is in front, as the shell's workspace says.
+    // Whether the view's tab is in front, as the shell's workspace says. Leaving the front closes the
+    // view's open dialogs, as cancelled (Q5): a file dialog does not name the app.
     void setActive(bool active);
     bool isActive() const { return m_active; }
 
@@ -125,6 +129,8 @@ private:
     // Ends a save: closes the write id (a barrier), removes the new file if it is still the shell's,
     // closes the descriptor and forgets the record.
     void dropSave(std::uint64_t id);
+    // Closes every open dialog of the view, as cancelled.
+    void closeDialogs();
 
     QString m_appName;
     std::shared_ptr<logos::lcn::ViewConnection> m_connection;
@@ -136,6 +142,10 @@ private:
     bool m_picking = false;
     bool m_saving = false;
     bool m_prompting = false;
+    // How to close each open dialog (Q5); empty when none is open.
+    ShellFileDialogs::Close m_closePick;
+    ShellFileDialogs::Close m_closeSave;
+    ShellFileDialogs::Close m_closePrompt;
     std::map<std::uint64_t, Save> m_saves;
     // Set false in the destructor: a dialog that ends later answers nobody.
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
