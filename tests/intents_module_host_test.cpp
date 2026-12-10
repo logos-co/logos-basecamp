@@ -10,12 +10,14 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMouseEvent>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -181,6 +183,19 @@ public:
     {
         qInstallMessageHandler(m_previous);
         s_module = nullptr;
+    }
+
+    // The delays, in ms, of the host's "<method> not taken; sending it again in N ms" lines, in order.
+    QList<int> retryDelays(const QString& method) const
+    {
+        const QRegularExpression re(QStringLiteral("%1 not taken; sending it again in (\\d+) ms")
+                                        .arg(QRegularExpression::escape(method)));
+        QList<int> out;
+        for (const auto& [line, sent] : s_lines) {
+            const auto match = re.match(line);
+            if (match.hasMatch()) out << match.captured(1).toInt();
+        }
+        return out;
     }
 
     // -1 when no line had `text`.
@@ -1402,7 +1417,7 @@ void TestIntentsModuleHost::aRefusedOwnRequestKeepsItsCode()
     QVariantMap got;
     host.shellRequest(QStringLiteral("wallet.send"), {}, /*asLink=*/true,
                       [&](const QVariantMap& envelope) { got = envelope; });
-    QCOMPARE(got.value(QStringLiteral("ok")).toBool(true), false);
+    QCOMPARE(got.value(QStringLiteral("ok"), true).toBool(), false);
     QCOMPARE(got.value(QStringLiteral("error")).toString(), QStringLiteral("not_declared"));
 }
 
@@ -1871,11 +1886,25 @@ void TestIntentsModuleHost::retriesBackOff()
     m.refuseDeclareShell = 1000;
     IntentsModuleHost host(m.call());
     host.setSyncRetryMs(10, 80);
-    makeReady(host);
-    QTest::qWait(400);
-    // 10, 20, 40, then every 80 ms: 7 or 8 by now; every 10 ms would be 40.
-    const qsizetype asked = m.calls(QStringLiteral("declare_shell")).size();
-    QVERIFY2(asked >= 4 && asked <= 10, qPrintable(QString::number(asked)));
+    // The delays the host chose are checked, not how many attempts fit in a given time: a loaded
+    // machine fires timers late, and a count after 400 ms found 3 where 7 were due (f547aac).
+    QList<int> delays;
+    qint64 elapsed = 0;
+    {
+        LogWatch log(m);
+        QElapsedTimer clock;
+        clock.start();
+        makeReady(host);
+        QTRY_VERIFY_WITH_TIMEOUT(m.calls(QStringLiteral("declare_shell")).size() >= 6, 10000);
+        elapsed = clock.elapsed();
+        delays = log.retryDelays(QStringLiteral("declare_shell"));
+    }
+    // 10, 20, 40, then every 80 ms.
+    QVERIFY2(delays.size() >= 5, qPrintable(QString::number(delays.size())));
+    QCOMPARE(delays.mid(0, 5), (QList<int>{10, 20, 40, 80, 80}));
+    // And the host waited them: the sixth attempt came no sooner than their sum (230 ms), less a
+    // coarse timer's early margin. Load only makes it later.
+    QVERIFY2(elapsed >= 200, qPrintable(QString::number(elapsed)));
     QVERIFY(m.calls(QStringLiteral("set_installed")).isEmpty());
     m.refuseDeclareShell = 0;
     QTRY_VERIFY_WITH_TIMEOUT(host.isReady(), 2000);

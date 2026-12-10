@@ -9,6 +9,7 @@
 #include <logos/qt/ui_view_client.hpp>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -91,6 +92,16 @@ QString stateOf(const QString& sessionDir, const QString& instance) {
             return m.toObject().value(QStringLiteral("state")).toString();
     }
     return {};
+}
+
+// The instance's record as `logosctl module ls` gives it, for a failure's message.
+QString recordOf(const QString& sessionDir, const QString& instance) {
+    const Ctl r = runCtl(sessionDir, {QStringLiteral("module"), QStringLiteral("ls")});
+    for (const QJsonValue& m : r.json.value(QStringLiteral("result")).toObject().value(QStringLiteral("modules")).toArray()) {
+        if (m.toObject().value(QStringLiteral("instance")).toString() == instance)
+            return QString::fromUtf8(QJsonDocument(m.toObject()).toJson(QJsonDocument::Compact));
+    }
+    return QStringLiteral("(no record)");
 }
 
 bool reaches(const QString& sessionDir, const QString& instance, const QString& state, int timeoutMs = 60000) {
@@ -527,13 +538,33 @@ private slots:
                      "TEST_INTENTS_LCNBD or TEST_INTENTS_ROOT missing");
             QVERIFY(managed.shellHasTarget(QLatin1String(kShellTargetIntents)));
             QString callErr;
-            const QVariantMap claimed = managed.callShellTarget(
-                QLatin1String(kShellTargetIntents), QStringLiteral("register_presenter"),
-                {{QStringLiteral("display_name"), QStringLiteral("Logos Basecamp")},
-                 {QStringLiteral("reserved_prefix"), QStringLiteral("basecamp.")}},
-                &callErr);
+            QVariantMap claimed;
+            // A provider that answered ready may not be routable at once: how long it takes is
+            // reported, and past 10 s it fails with the instance's record and the root asked for.
+            QElapsedTimer claiming;
+            claiming.start();
+            QStringList errors;
+            do {
+                callErr.clear();
+                claimed = managed.callShellTarget(
+                    QLatin1String(kShellTargetIntents), QStringLiteral("register_presenter"),
+                    {{QStringLiteral("display_name"), QStringLiteral("Logos Basecamp")},
+                     {QStringLiteral("reserved_prefix"), QStringLiteral("basecamp.")}},
+                    &callErr);
+                if (callErr.isEmpty()) break;
+                if (errors.isEmpty() || errors.last() != callErr) errors << callErr;
+                QThread::msleep(250);
+            } while (claiming.elapsed() < 10000);
+            if (!errors.isEmpty())
+                qWarning().noquote() << "register_presenter through basecamp_shell took" << claiming.elapsed()
+                                     << "ms; refused first with:" << errors.join(QStringLiteral(" | "));
+            QFile rootFile(qEnvironmentVariable("TEST_INTENTS_ROOT"));
+            const QString rootText = rootFile.open(QIODevice::ReadOnly) ? QString::fromLatin1(rootFile.readAll().trimmed())
+                                                                        : QStringLiteral("(unreadable)");
             QVERIFY2(callErr.isEmpty() && !claimed.value(QStringLiteral("secret")).toString().isEmpty(),
-                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(claimed).toJson())));
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(claimed).toJson())
+                                    + QStringLiteral(" root ") + rootText + QStringLiteral(" intents ")
+                                    + recordOf(node, QStringLiteral("intents"))));
             const QVariantMap pending = managed.callShellTarget(
                 QLatin1String(kShellTargetIntents), QStringLiteral("list_pending_intents"),
                 {{QStringLiteral("secret"), claimed.value(QStringLiteral("secret"))}}, &callErr);
