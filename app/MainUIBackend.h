@@ -64,6 +64,10 @@ class ShellIntentInstaller;
 // `coreModulesModel` and read change notifications off those model
 // pointers directly. Navigation is the only behavior that lives on this
 // class itself.
+namespace logos::lcn {
+class StoreOrderRunner;
+}
+
 class MainUIBackend : public QObject {
     Q_OBJECT
 
@@ -599,6 +603,10 @@ private:
     IntentsModuleHost*   m_intentsHost     = nullptr;
     IntentChooserQueue*  m_chooserQueue    = nullptr;
     ConfirmationQueue*   m_confirmations   = nullptr;
+    // [Fable's (b)] The shell's own store step for intents_module's `basecamp.confirm_install`:
+    // inspected before the sheet, installed, compared, pinned and created once it is approved.
+    // Null without intents_module or an LCN node.
+    std::shared_ptr<logos::lcn::StoreOrderRunner> m_storeOrder;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;
     std::unique_ptr<ShellIntentInstaller> m_intentInstaller;

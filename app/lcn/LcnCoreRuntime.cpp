@@ -3,6 +3,7 @@
 #include "ShortSocketDir.h"
 #include "../utils/LogosBasecampPaths.h"
 #include "../interfaces/DefaultApps.h"
+#include "../utils/BasecampAppMeta.h"
 
 #include <logos/installer/core/Blake3.hpp>
 #include <logos/installer/core/Trust.hpp>
@@ -1708,6 +1709,207 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
     }
     refreshCacheInternal();
     return allOk;
+}
+
+bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& version, QString* errorOut) {
+    std::vector<std::pair<QString, QString>> instances;  // (instance, module)
+    const std::vector<ModuleRecordInfo> records = listModuleRecords();
+    auto moduleOf = [&records](const QString& instance) {
+        for (const ModuleRecordInfo& r : records)
+            if (r.instance == instance) return r.module;
+        return QString();
+    };
+    auto add = [&instances](const QString& instance, const QString& module) {
+        for (const auto& i : instances)
+            if (i.first == instance) return;
+        instances.emplace_back(instance, module);
+    };
+    if (const auto pair = viewPairFor(package); pair && !pair->backend.isEmpty())
+        add(pair->backend, moduleOf(pair->backend));
+    for (const ModuleRecordInfo& r : records)
+        if (r.packageName == package && (version.isEmpty() || r.packageVersion == version))
+            add(r.instance, r.module);
+    if (instances.empty()) return uninstallModuleCleanup(QString(), QString(), package, version, errorOut);
+    bool ok = true;
+    for (const auto& [instance, module] : instances)
+        ok = uninstallModuleCleanup(instance, module, package, version, errorOut) && ok;
+    return ok;
+}
+
+// ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────────
+
+namespace {
+
+QString ctlReason(const CtlReply& rep) {
+    if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
+    if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
+    return QStringLiteral("logosd gave no reason");
+}
+
+void setErr(QString* errorOut, const QString& text) {
+    if (errorOut) *errorOut = text;
+}
+
+}  // namespace
+
+std::optional<PackageInspection> LcnCoreRuntime::inspectPackage(const QString& package, const QString& version,
+                                                                 QString* errorOut) const {
+    if (!m_cli) {
+        setErr(errorOut, QStringLiteral("lcn_call is not available"));
+        return std::nullopt;
+    }
+    const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("inspect"), package, version), 60000);
+    if (!r.ok()) {
+        setErr(errorOut, r.failureText());
+        return std::nullopt;
+    }
+    return inspectionFromJson(r.result().toObject(), errorOut);
+}
+
+StoreOps LcnCoreRuntime::storeOps() const {
+    StoreOps ops;
+    const LcnCallClient* cli = m_cli.get();
+    const DaemonCtlClient* ctl = m_ctl.get();
+
+    // The Package Manager's writes go through lcn_call (S14); basecamp_shell's target only reads.
+    ops.installedRecord = [cli](const QString& package, const QString& version,
+                                QString* err) -> std::optional<QJsonObject> {
+        if (!cli) {
+            setErr(err, QStringLiteral("lcn_call is not available"));
+            return std::nullopt;
+        }
+        const LcnCallResult r = cli->run(cliPackageCommand(QStringLiteral("list"), package), 60000);
+        if (!r.ok()) {
+            setErr(err, r.failureText());
+            return std::nullopt;
+        }
+        for (const QJsonValue& v : r.result().toObject().value(QStringLiteral("packages")).toArray()) {
+            const QJsonObject rec = v.toObject();
+            const QJsonObject id = rec.value(QStringLiteral("identity")).toObject();
+            if (id.value(QStringLiteral("package")).toString() == package
+                && id.value(QStringLiteral("version")).toString() == version)
+                return rec;
+        }
+        return QJsonObject{};
+    };
+    ops.install = [cli](const QString& package, const QString& version,
+                        QString* err) -> std::optional<QJsonObject> {
+        if (!cli) {
+            setErr(err, QStringLiteral("lcn_call is not available"));
+            return std::nullopt;
+        }
+        const LcnCallResult r = cli->run(cliPackageCommand(QStringLiteral("install"), package, version), 600000);
+        if (!r.ok()) {
+            setErr(err, r.failureText());
+            return std::nullopt;
+        }
+        const QJsonObject rec = r.result().toObject().value(QStringLiteral("installed")).toObject();
+        if (rec.isEmpty()) {
+            setErr(err, QStringLiteral("the Package Manager gave no installed record"));
+            return std::nullopt;
+        }
+        return rec;
+    };
+    ops.remove = [cli](const QString& package, const QString& version, QString* err) {
+        if (!cli) {
+            setErr(err, QStringLiteral("lcn_call is not available"));
+            return false;
+        }
+        const LcnCallResult r = cli->run(cliPackageCommand(QStringLiteral("remove"), package, version), 60000);
+        if (!r.ok()) {
+            setErr(err, r.failureText());
+            return false;
+        }
+        return true;
+    };
+    ops.module = [](const QJsonObject& record, QString* err) {
+        return moduleToCreate(
+            record,
+            [](const QString& path, QString* e) -> std::optional<QString> {
+                const auto meta = BasecampAppMeta::parseFile(path, e);
+                if (!meta) return std::nullopt;
+                return meta->backendModule;
+            },
+            err);
+    };
+    ops.setPin = [ctl](const QString& module, const QString& package, const QString& version,
+                       const QByteArray& root, QString* err) {
+        if (!ctl) {
+            setErr(err, QStringLiteral("logosctl.sock is not available"));
+            return false;
+        }
+        const std::span<const std::uint8_t> rootSpan(reinterpret_cast<const std::uint8_t*>(root.constData()),
+                                                     static_cast<std::size_t>(root.size()));
+        const CtlReply rep = ctl->setPackagePin(module.toStdString(), package.toStdString(),
+                                                version.toStdString(), rootSpan);
+        if (!rep.ok) {
+            setErr(err, ctlReason(rep));
+            return false;
+        }
+        return true;
+    };
+    ops.clearPin = [ctl](const QString& module, QString* err) {
+        if (!ctl) {
+            setErr(err, QStringLiteral("logosctl.sock is not available"));
+            return false;
+        }
+        const CtlReply rep = ctl->clearPackagePin(module.toStdString());
+        if (!rep.ok) {
+            setErr(err, ctlReason(rep));
+            return false;
+        }
+        return true;
+    };
+    // Its own list_modules call, not listModuleRecords(): the store step runs off the GUI thread,
+    // and the cache is the GUI thread's.
+    ops.hasInstance = [ctl](const QString& module, QString* err) -> std::optional<bool> {
+        const CtlReply rep = ctl ? ctl->rcCallValue("list_modules", Value::map({}), std::nullopt, 10000) : CtlReply{};
+        const auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        const Value* mods = rep.ok && dec && dec->is(Kind::Map) ? dec->find("modules") : nullptr;
+        if (!mods || !mods->is(Kind::Array)) {
+            setErr(err, QStringLiteral("the Runtime's module records could not be read"));
+            return std::nullopt;
+        }
+        const std::string want = module.toStdString();
+        for (const Value& item : mods->items()) {
+            const Value* m = item.is(Kind::Map) ? item.find("module") : nullptr;
+            if (m && m->is(Kind::Text) && m->text_view() == want) return true;
+        }
+        return false;
+    };
+    ops.create = [ctl](const QString& module, const QString& requestKey,
+                       QString* err) -> std::optional<QString> {
+        if (!ctl) {
+            setErr(err, QStringLiteral("logosctl.sock is not available"));
+            return std::nullopt;
+        }
+        // The logosctl instance checks the pin's approved root against the verified handoff and,
+        // for a UI app, pairs its view (G975); a create replayed with its key returns its instance.
+        const CtlReply rep = ctl->rcCallValue(
+            "create_module",
+            Value::map({
+                Entry{Value::text("module"), Value::text(module.toStdString())},
+                Entry{Value::text("request_key"), Value::text(requestKey.toStdString())},
+            }),
+            std::nullopt, 120000);
+        if (!rep.ok) {
+            setErr(err, ctlReason(rep));
+            return std::nullopt;
+        }
+        const auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        const Value* inst = dec && dec->is(Kind::Map) ? dec->find("instance") : nullptr;
+        if (!inst || !inst->is(Kind::Text)) {
+            setErr(err, QStringLiteral("create_module's answer names no instance"));
+            return std::nullopt;
+        }
+        return QString::fromStdString(std::string(inst->text_view()));
+    };
+    return ops;
+}
+
+InstallOutcome LcnCoreRuntime::runApprovedInstall(const InstallPlan& plan,
+                                                  const std::function<void(InstallStep)>& progress) const {
+    return logos::lcn::runApprovedInstall(storeOps(), plan, progress);
 }
 
 }  // namespace logos::lcn

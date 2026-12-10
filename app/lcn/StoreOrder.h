@@ -1,0 +1,121 @@
+#pragma once
+
+// The shell's own store step for an approved `basecamp.confirm_install` (Fable's (b),
+// tier5-plans/fable-checks/basecamp-builtin-backends.md; basecamp-app-clients-brief.md: "The shell's
+// own order (install, compare, pin, grant, uninstall) is basecamp-ui's, in Basecamp"). The backends
+// only read and ask; once the person approves the sheet, the shell itself:
+//
+//   1. installs the package through lcn_call (`install_package`; basecamp_shell's Package Manager
+//      target only reads), unless that exact version is installed already,
+//   2. compares the installed record's manifest commitment with the one the sheet was shown for
+//      (`inspect_package` before the sheet); on a mismatch it creates nothing, removes the package
+//      if this install added it, and the requester has to ask again,
+//   3. pins the module to the package with that commitment (`set-package-pin`'s
+//      `expected_manifest_root`; logosd retires an instance whose verified handoff carries another),
+//   4. creates the instance (`create_module`); for a UI app logosd pairs its view (G975) and issues
+//      the automatic grants.
+//
+// Never `update_package`: an upgrade is not built (planning holds it). The uninstall order is
+// LcnCoreRuntime::uninstallModuleCleanup's (G979). Everything here is pure over StoreOps, so the
+// tests can plant a package that changes between the sheet and the store.
+
+#include <QByteArray>
+#include <QJsonObject>
+#include <QString>
+
+#include <functional>
+#include <optional>
+
+namespace logos::lcn {
+
+// A `logos.package_manager.manifest_commitment` (PM's CDDL): the model, profile and suite names and
+// the manifest's value root. Two are the same commitment only when all four are equal.
+struct ManifestCommitment {
+    QString model;
+    QString profile;
+    QString suite;
+    QByteArray valueRoot;  // 32 bytes
+
+    bool operator==(const ManifestCommitment& o) const {
+        return model == o.model && profile == o.profile && suite == o.suite && valueRoot == o.valueRoot;
+    }
+    bool operator!=(const ManifestCommitment& o) const { return !(*this == o); }
+    QString valueRootHex() const { return QString::fromLatin1(valueRoot.toHex()); }
+};
+
+// A manifest commitment as lcn_call renders it (byte strings as lower-case hex). Nullopt, with
+// `errorOut` saying why, when a field is missing or the root is not 32 bytes.
+std::optional<ManifestCommitment> commitmentFromJson(const QJsonObject& commitment, QString* errorOut = nullptr);
+
+// What `package inspect` says before the sheet: the commitment the person approves, and the
+// verified signer's public key (the Package Manager's `signer`, never the requester's `signer_kid`).
+struct PackageInspection {
+    ManifestCommitment commitment;
+    QByteArray signerPublicKey;  // 48 bytes
+};
+// From lcn_call's `package inspect` result (`{inspection: {signer, manifest_commitment, …}}`).
+std::optional<PackageInspection> inspectionFromJson(const QJsonObject& result, QString* errorOut = nullptr);
+
+// The module an installed package's instance is created for: a UI app's `backend_module`, read
+// from its installed `basecamp-app-meta` artifact (logosd checks it again when it pairs the view),
+// which must be one of the package's modules; otherwise the package's one module. Nullopt when the
+// package declares several modules and no app metadata names one: Basecamp creates one instance
+// per package. `readMeta(localPath)` returns the backend_module the metadata file names, or
+// nullopt with an error.
+std::optional<QString> moduleToCreate(
+    const QJsonObject& installedRecord,
+    const std::function<std::optional<QString>(const QString& localPath, QString* errorOut)>& readMeta,
+    QString* errorOut = nullptr);
+
+// The calls the store step makes, so tests can stand in for logosd. Each returns false or nullopt,
+// with `err` set, when it fails.
+struct StoreOps {
+    // package@version's installed record, or an empty object when it is not installed (lcn_call
+    // `package list`); nullopt when the list could not be read.
+    std::function<std::optional<QJsonObject>(const QString& package, const QString& version, QString* err)>
+        installedRecord;
+    // lcn_call `package install`: the installed record (`result.installed`).
+    std::function<std::optional<QJsonObject>(const QString& package, const QString& version, QString* err)> install;
+    // lcn_call `package remove`.
+    std::function<bool(const QString& package, const QString& version, QString* err)> remove;
+    // The module to create for the installed record (moduleToCreate with the metadata reader).
+    std::function<std::optional<QString>(const QJsonObject& installedRecord, QString* err)> module;
+    // logosctl.sock `set-package-pin` with `expected_manifest_root`.
+    std::function<bool(const QString& module, const QString& package, const QString& version,
+                       const QByteArray& expectedRoot, QString* err)> setPin;
+    // logosctl.sock `clear-package-pin`.
+    std::function<bool(const QString& module, QString* err)> clearPin;
+    // Whether any instance of `module` exists (the Runtime's module records).
+    std::function<std::optional<bool>(const QString& module, QString* err)> hasInstance;
+    // logosctl.sock `rc create_module` `{request_key, module}`: the new instance's id.
+    std::function<std::optional<QString>(const QString& module, const QString& requestKey, QString* err)> create;
+};
+
+struct InstallPlan {
+    QString package;
+    QString version;
+    ManifestCommitment approved;  // what the sheet was shown for
+    QString requestKey;           // create_module's; one per approved request
+};
+
+enum class InstallStep { Installing, Comparing, Pinning, Creating };
+
+struct InstallOutcome {
+    bool ok = false;
+    // An intents error code (`intents.error_code`) when not ok.
+    QString errorCode;
+    // What to tell the requester and the person; display-safe, no paths.
+    QString message;
+    // The installed package was not the approved one.
+    bool changedSinceApproval = false;
+    // This install added the package, and the failure removed it again.
+    bool removedAgain = false;
+    QString module;
+    QString instance;
+};
+
+// The approved install, in the order above. `progress` is told each step as it starts.
+InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
+                                  const std::function<void(InstallStep)>& progress = {});
+
+}  // namespace logos::lcn

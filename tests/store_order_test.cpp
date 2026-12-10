@@ -1,0 +1,338 @@
+// srcdeps: lcn/StoreOrder.cpp lcn/StoreOrderRunner.cpp
+//
+// The shell's own store step for an approved `basecamp.confirm_install` (Fable's (b); StoreOrder.h):
+// install, compare with what the sheet was shown for, pin with that root, create. Run against a
+// stand-in node that records every call, with planted controls: a package that changed between the
+// sheet and the store, one installed before, a create logosd refuses, a sheet denied or withdrawn.
+
+#include "lcn/StoreOrder.h"
+#include "lcn/StoreOrderRunner.h"
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QTest>
+
+using namespace logos::lcn;
+
+namespace {
+
+QString hex(char c, int bytes) { return QString(bytes * 2, QLatin1Char(c)); }
+
+QJsonObject commitmentJson(const QString& root) {
+    return QJsonObject{{QStringLiteral("commitment_model"), QStringLiteral("logos.commitment-model.2026-10")},
+                       {QStringLiteral("hash_profile"), QStringLiteral("logos.hash-profile.2026-08.choice-index")},
+                       {QStringLiteral("hash_suite"), QStringLiteral("logos.hash-suite.blake3-256")},
+                       {QStringLiteral("schema_root"), hex('1', 32)},
+                       {QStringLiteral("schema_subtree_root"), hex('2', 32)},
+                       {QStringLiteral("value_root"), root}};
+}
+
+ManifestCommitment commitment(const QString& root) { return *commitmentFromJson(commitmentJson(root)); }
+
+// An installed record as lcn_call renders `installed_package_record`.
+QJsonObject record(const QString& package, const QString& version, const QString& root,
+                   const QStringList& modules = {QStringLiteral("chat_ui_backend")}, bool meta = true) {
+    QJsonArray mods;
+    for (const QString& m : modules) mods.append(QJsonObject{{QStringLiteral("module"), m}});
+    QJsonArray arts;
+    if (meta)
+        arts.append(QJsonObject{{QStringLiteral("id"), QStringLiteral("basecamp-app-meta")},
+                                {QStringLiteral("kind"), QStringLiteral("data")},
+                                {QStringLiteral("local_path"), QStringLiteral("/store/chat/ui/basecamp-app.cbor")}});
+    return QJsonObject{{QStringLiteral("identity"), QJsonObject{{QStringLiteral("package"), package},
+                                                                 {QStringLiteral("version"), version}}},
+                       {QStringLiteral("manifest_commitment"), commitmentJson(root)},
+                       {QStringLiteral("modules"), mods},
+                       {QStringLiteral("artifacts"), arts}};
+}
+
+// A node that answers the store step's calls and records them.
+struct FakeNode {
+    QStringList calls;
+    std::optional<QJsonObject> installedBefore = QJsonObject{};  // empty: not installed
+    QString installedRoot = hex('a', 32);                        // what install_package installs
+    QString installedVersion = QStringLiteral("1.2.0");
+    QString metaBackend = QStringLiteral("chat_ui_backend");
+    bool createRefused = false;
+    bool otherInstance = false;
+    QByteArray pinnedRoot;
+
+    StoreOps ops() {
+        StoreOps o;
+        o.installedRecord = [this](const QString& p, const QString& v, QString* err) -> std::optional<QJsonObject> {
+            calls << QStringLiteral("list %1@%2").arg(p, v);
+            if (!installedBefore) *err = QStringLiteral("unreachable");
+            return installedBefore;
+        };
+        o.install = [this](const QString& p, const QString& v, QString*) -> std::optional<QJsonObject> {
+            calls << QStringLiteral("install %1@%2").arg(p, v);
+            return record(p, installedVersion, installedRoot);
+        };
+        o.remove = [this](const QString& p, const QString& v, QString*) {
+            calls << QStringLiteral("remove %1@%2").arg(p, v);
+            return true;
+        };
+        o.module = [this](const QJsonObject& rec, QString* err) {
+            return moduleToCreate(rec, [this](const QString&, QString*) -> std::optional<QString> { return metaBackend; },
+                                  err);
+        };
+        o.setPin = [this](const QString& m, const QString& p, const QString& v, const QByteArray& root, QString*) {
+            calls << QStringLiteral("pin %1 %2@%3").arg(m, p, v);
+            pinnedRoot = root;
+            return true;
+        };
+        o.clearPin = [this](const QString& m, QString*) {
+            calls << QStringLiteral("unpin %1").arg(m);
+            return true;
+        };
+        o.hasInstance = [this](const QString&, QString*) -> std::optional<bool> { return otherInstance; };
+        o.create = [this](const QString& m, const QString& key, QString* err) -> std::optional<QString> {
+            calls << QStringLiteral("create %1 %2").arg(m, key);
+            if (createRefused) {
+                *err = QStringLiteral("invalid-params: the handoff carries another commitment");
+                return std::nullopt;
+            }
+            return QStringLiteral("m-0001");
+        };
+        return o;
+    }
+};
+
+InstallPlan plan(const QString& approvedRoot = hex('a', 32)) {
+    InstallPlan p;
+    p.package = QStringLiteral("chat_ui");
+    p.version = QStringLiteral("1.2.0");
+    p.approved = commitment(approvedRoot);
+    p.requestKey = QStringLiteral("bc-k1");
+    return p;
+}
+
+}  // namespace
+
+class TestStoreOrder : public QObject {
+    Q_OBJECT
+private slots:
+    void approvedInstallGoesInOrder();
+    void aPackageChangedAfterTheSheetCreatesNothingAndIsRemoved();
+    void aChangedPackageInstalledBeforeIsLeftAlone();
+    void anotherCommitmentModelIsAnotherCommitment();
+    void anotherVersionInstalledIsAChange();
+    void aRefusedCreateUndoesWhatItAdded();
+    void aRefusedCreateKeepsAPinOthersUse();
+    void anUnreadableInstallListChangesNothing();
+    void theModuleComesFromTheAppMetadata();
+    void inspectionReadsTheCommitmentAndTheVerifiedSigner();
+    void theRunnerInstallsOnlyWhatWasInspectedAndApproved();
+    void aDeniedOrWithdrawnSheetChangesNothing();
+};
+
+void TestStoreOrder::approvedInstallGoesInOrder() {
+    FakeNode n;
+    QList<InstallStep> steps;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan(), [&](InstallStep s) { steps << s; });
+    QVERIFY2(o.ok, qUtf8Printable(o.message));
+    QCOMPARE(o.module, QStringLiteral("chat_ui_backend"));
+    QCOMPARE(o.instance, QStringLiteral("m-0001"));
+    QCOMPARE(n.calls, (QStringList{QStringLiteral("list chat_ui@1.2.0"), QStringLiteral("install chat_ui@1.2.0"),
+                                   QStringLiteral("pin chat_ui_backend chat_ui@1.2.0"),
+                                   QStringLiteral("create chat_ui_backend bc-k1")}));
+    // The pin carries the root the person approved.
+    QCOMPARE(n.pinnedRoot, QByteArray::fromHex(hex('a', 32).toLatin1()));
+    QVERIFY(steps == (QList<InstallStep>{InstallStep::Installing, InstallStep::Comparing, InstallStep::Pinning,
+                                         InstallStep::Creating}));
+}
+
+void TestStoreOrder::aPackageChangedAfterTheSheetCreatesNothingAndIsRemoved() {
+    // Planted: the catalog moved on between the sheet and the store.
+    FakeNode n;
+    n.installedRoot = hex('b', 32);
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan(hex('a', 32)));
+    QVERIFY(!o.ok);
+    QVERIFY(o.changedSinceApproval);
+    QVERIFY(o.removedAgain);
+    QCOMPARE(o.errorCode, QStringLiteral("failed"));
+    QVERIFY2(o.message.contains(QStringLiteral("Ask again")), qUtf8Printable(o.message));
+    QCOMPARE(n.calls, (QStringList{QStringLiteral("list chat_ui@1.2.0"), QStringLiteral("install chat_ui@1.2.0"),
+                                   QStringLiteral("remove chat_ui@1.2.0")}));
+    QVERIFY(o.instance.isEmpty());
+}
+
+void TestStoreOrder::aChangedPackageInstalledBeforeIsLeftAlone() {
+    // The version was there already, with another manifest than the sheet showed: compared as it
+    // is, never reinstalled, and not removed (this install added nothing).
+    FakeNode n;
+    n.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('c', 32));
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan(hex('a', 32)));
+    QVERIFY(!o.ok);
+    QVERIFY(o.changedSinceApproval);
+    QVERIFY(!o.removedAgain);
+    QCOMPARE(n.calls, QStringList{QStringLiteral("list chat_ui@1.2.0")});
+}
+
+void TestStoreOrder::anotherCommitmentModelIsAnotherCommitment() {
+    FakeNode n;
+    InstallPlan p = plan();
+    p.approved.profile = QStringLiteral("logos.hash-profile.other");
+    const InstallOutcome o = runApprovedInstall(n.ops(), p);
+    QVERIFY(!o.ok);
+    QVERIFY(o.changedSinceApproval);
+    QVERIFY(!n.calls.join(QLatin1Char('|')).contains(QStringLiteral("create")));
+}
+
+void TestStoreOrder::anotherVersionInstalledIsAChange() {
+    FakeNode n;
+    n.installedVersion = QStringLiteral("1.3.0");
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY(o.changedSinceApproval);
+    QVERIFY(!n.calls.join(QLatin1Char('|')).contains(QStringLiteral("pin")));
+}
+
+void TestStoreOrder::aRefusedCreateUndoesWhatItAdded() {
+    FakeNode n;
+    n.createRefused = true;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY(!o.changedSinceApproval);
+    QVERIFY(o.removedAgain);
+    QVERIFY2(o.message.contains(QStringLiteral("another commitment")), qUtf8Printable(o.message));
+    QCOMPARE(n.calls.mid(3), (QStringList{QStringLiteral("create chat_ui_backend bc-k1"),
+                                          QStringLiteral("unpin chat_ui_backend"),
+                                          QStringLiteral("remove chat_ui@1.2.0")}));
+}
+
+void TestStoreOrder::aRefusedCreateKeepsAPinOthersUse() {
+    FakeNode n;
+    n.createRefused = true;
+    n.otherInstance = true;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY(!n.calls.contains(QStringLiteral("unpin chat_ui_backend")));
+    QVERIFY(n.calls.contains(QStringLiteral("remove chat_ui@1.2.0")));
+}
+
+void TestStoreOrder::anUnreadableInstallListChangesNothing() {
+    FakeNode n;
+    n.installedBefore = std::nullopt;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QCOMPARE(n.calls, QStringList{QStringLiteral("list chat_ui@1.2.0")});
+}
+
+void TestStoreOrder::theModuleComesFromTheAppMetadata() {
+    auto meta = [](const QString& backend) {
+        return [backend](const QString&, QString*) -> std::optional<QString> { return backend; };
+    };
+    const QStringList two{QStringLiteral("chat_ui_backend"), QStringLiteral("chat_helper")};
+    QString err;
+    QVERIFY(moduleToCreate(record(QStringLiteral("chat_ui"), QStringLiteral("1"), hex('a', 32), two),
+                           meta(QStringLiteral("chat_ui_backend")), &err)
+            == std::optional<QString>(QStringLiteral("chat_ui_backend")));
+    // Metadata naming a module the package doesn't declare.
+    QVERIFY(!moduleToCreate(record(QStringLiteral("chat_ui"), QStringLiteral("1"), hex('a', 32), two),
+                            meta(QStringLiteral("wallet_backend")), &err));
+    QVERIFY2(err.contains(QStringLiteral("does not declare")), qUtf8Printable(err));
+    // No metadata: the package's one module, or none when it has several.
+    QVERIFY(moduleToCreate(record(QStringLiteral("storage"), QStringLiteral("1"), hex('a', 32),
+                                  {QStringLiteral("storage_module")}, false),
+                           meta(QString()), &err)
+            == std::optional<QString>(QStringLiteral("storage_module")));
+    QVERIFY(!moduleToCreate(record(QStringLiteral("x"), QStringLiteral("1"), hex('a', 32), two, false), meta(QString()),
+                            &err));
+}
+
+void TestStoreOrder::inspectionReadsTheCommitmentAndTheVerifiedSigner() {
+    QJsonObject inspection{{QStringLiteral("manifest_commitment"), commitmentJson(hex('a', 32))},
+                           {QStringLiteral("signer"),
+                            QJsonObject{{QStringLiteral("profile"), QStringLiteral("p")},
+                                        {QStringLiteral("public_key"), hex('d', 48)}}}};
+    QString err;
+    const auto seen = inspectionFromJson(QJsonObject{{QStringLiteral("inspection"), inspection}}, &err);
+    QVERIFY2(seen, qUtf8Printable(err));
+    QVERIFY(seen->commitment == commitment(hex('a', 32)));
+    QCOMPARE(seen->signerPublicKey.size(), 48);
+    // A short root is no commitment.
+    inspection[QStringLiteral("manifest_commitment")] = commitmentJson(hex('a', 31));
+    QVERIFY(!inspectionFromJson(QJsonObject{{QStringLiteral("inspection"), inspection}}, &err));
+}
+
+void TestStoreOrder::theRunnerInstallsOnlyWhatWasInspectedAndApproved() {
+    QObject context;
+    InstallPlan ran;
+    int installs = 0;
+    StoreOrderRunner runner(
+        &context,
+        [](const QString&, const QString&, QString*) -> std::optional<PackageInspection> {
+            return PackageInspection{commitment(hex('a', 32)), QByteArray(48, 'k')};
+        },
+        [&](const InstallPlan& p, const std::function<void(InstallStep)>&) {
+            ran = p;
+            ++installs;
+            InstallOutcome o;
+            o.ok = true;
+            o.instance = QStringLiteral("m-1");
+            return o;
+        },
+        [](std::function<void()> work) { work(); });
+    // Not inspected: nothing to approve.
+    QVERIFY(!runner.runApproved(QStringLiteral("h0"), [](const InstallOutcome&) {}));
+    std::optional<bool> shown;
+    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+                   [&](bool ok, const QString&) { shown = ok; });
+    QTRY_VERIFY(shown.has_value());
+    QVERIFY(*shown);
+    QVERIFY(runner.prepared(QStringLiteral("h1")));
+    std::optional<InstallOutcome> outcome;
+    QVERIFY(runner.runApproved(QStringLiteral("h1"), [&](const InstallOutcome& o) { outcome = o; }));
+    QTRY_VERIFY(outcome.has_value());
+    QVERIFY(outcome->ok);
+    QCOMPARE(installs, 1);
+    QCOMPARE(ran.package, QStringLiteral("chat_ui"));
+    QVERIFY(ran.approved == commitment(hex('a', 32)));
+    QVERIFY(ran.requestKey.startsWith(QStringLiteral("bc-")));
+    // Once only.
+    QVERIFY(!runner.prepared(QStringLiteral("h1")));
+    QVERIFY(!runner.runApproved(QStringLiteral("h1"), [](const InstallOutcome&) {}));
+}
+
+void TestStoreOrder::aDeniedOrWithdrawnSheetChangesNothing() {
+    QObject context;
+    int installs = 0;
+    std::function<void()> heldInspection;
+    StoreOrderRunner runner(
+        &context,
+        [](const QString&, const QString&, QString*) -> std::optional<PackageInspection> {
+            return PackageInspection{commitment(hex('a', 32)), QByteArray(48, 'k')};
+        },
+        [&](const InstallPlan&, const std::function<void(InstallStep)>&) {
+            ++installs;
+            return InstallOutcome{};
+        },
+        [&](std::function<void()> work) { heldInspection = std::move(work); });
+    // Denied after it was shown.
+    bool shown = false;
+    runner.prepare(QStringLiteral("h1"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+                   [&](bool ok, const QString&) { shown = ok; });
+    std::exchange(heldInspection, {})();
+    QTRY_VERIFY(shown);
+    runner.forget(QStringLiteral("h1"));
+    QVERIFY(!runner.runApproved(QStringLiteral("h1"), [](const InstallOutcome&) {}));
+    // Withdrawn (expired, cancelled) while the inspection was on its way: never shown.
+    bool answered = false;
+    runner.prepare(QStringLiteral("h2"), QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+                   [&](bool, const QString&) { answered = true; });
+    runner.forget(QStringLiteral("h2"));
+    std::exchange(heldInspection, {})();
+    QTest::qWait(20);
+    QVERIFY(!answered);
+    QVERIFY(!runner.prepared(QStringLiteral("h2")));
+    QCOMPARE(installs, 0);
+    // A request with no version is not inspected.
+    QString why;
+    runner.prepare(QStringLiteral("h3"), QStringLiteral("chat_ui"), QString(),
+                   [&](bool ok, const QString& e) { why = ok ? QString() : e; });
+    QTRY_COMPARE(why, QStringLiteral("bad_request"));
+}
+
+QTEST_MAIN(TestStoreOrder)
+#include "store_order_test.moc"

@@ -107,6 +107,14 @@ public:
                            std::string_view package,
                            std::string_view version,
                            int timeoutMs = 10000) const;
+    // `set-package-pin` with `expected_manifest_root` (G967 on): the value root of the manifest
+    // commitment the person approved; logosd retires an instance created under the pin whose
+    // verified handoff carries another.
+    CtlReply setPackagePin(std::string_view module,
+                           std::string_view package,
+                           std::string_view version,
+                           std::span<const std::uint8_t> expectedManifestRoot,
+                           int timeoutMs = 10000) const;
 
     // `clear-package-pin` ([BC-C5])
     CtlReply clearPackagePin(std::string_view module, int timeoutMs = 10000) const;

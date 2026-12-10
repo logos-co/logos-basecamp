@@ -161,6 +161,7 @@ void IntentsModuleHost::forgetInstance()
     m_choiceModules.clear();
     for (const QString& id : choices) emit chooserDismissed(id);
     for (const QString& id : std::exchange(m_shellDeliveries, {})) emit shellDeliveryEnded(id);
+    m_confirmsListed.clear();
     m_starting.clear();
     for (QTimer* timer : std::exchange(m_startTimers, {})) timer->deleteLater();
     m_navigatedAt.clear();
@@ -403,7 +404,9 @@ void IntentsModuleHost::pullWork()
     m_workWaiting = false;
     callJson(QStringLiteral("next_work"), {m_secret}, [this](const QJsonObject& r) {
         m_pulling = false;
-        take(r.value(QStringLiteral("items")).toArray());
+        const QJsonArray items = r.value(QStringLiteral("items")).toArray();
+        take(items);
+        if (r.value(QStringLiteral("ok")).toBool()) noteListed(items);
         if (std::exchange(m_pullAgain, false)) pullWork();
     });
 }
@@ -433,6 +436,11 @@ void IntentsModuleHost::handle(const QJsonObject& item)
 {
     const QString kind = item.value(QStringLiteral("kind")).toString();
     const QString id = item.value(QStringLiteral("id")).toString();
+
+    if (kind.startsWith(QLatin1String("confirm-"))) {
+        handleConfirmation(item);
+        return;
+    }
 
     if (kind == QStringLiteral("choose")) {
         // Basecamp's own request with one app to answer it, or with its
@@ -518,6 +526,55 @@ void IntentsModuleHost::handle(const QJsonObject& item)
                               nameFor(item.value(QStringLiteral("requester")).toString()))
             : 0;
         if (handlers == 0) respondShell(id, false, QVariant(), QStringLiteral("unavailable"));
+    }
+}
+
+// The module's `pending_intent` records (its `list_pending_intents`, which next_work maps to): a
+// confirmation only its presenter may answer (G985), asked by a built-in backend. It goes to the
+// shell's sheet as the shell's own delivery, under its handle, with what the module checked: the
+// package, its version (and the one it replaces) and who asked, by the Runtime's identity. The
+// requester's own `signer_kid`, `permissions` and `summary` are its say-so, so the sheet doesn't
+// show them: it shows what the Package Manager says about the package (Fable's (b)).
+void IntentsModuleHost::handleConfirmation(const QJsonObject& item)
+{
+    const QString handle = item.value(QStringLiteral("handle")).toString();
+    if (handle.isEmpty() || m_confirmsListed.contains(handle)) return;
+    m_confirmsListed.insert(handle);
+    m_shellDeliveries.insert(handle);
+
+    const QString kind = item.value(QStringLiteral("kind")).toString();
+    const QString intent = item.value(QStringLiteral("intent")).toString();
+    const QString expected = QStringLiteral("basecamp.") + QString(kind).replace(QLatin1Char('-'), QLatin1Char('_'));
+    const QString package = item.value(QStringLiteral("package_name")).toString();
+    if (intent != expected || package.isEmpty()) {
+        respondShell(handle, false, QVariant(), QStringLiteral("bad_request"));
+        return;
+    }
+    QVariantMap params{{QStringLiteral("name"), package}};
+    if (item.contains(QStringLiteral("version")))
+        params.insert(QStringLiteral("version"), item.value(QStringLiteral("version")).toString());
+    if (item.contains(QStringLiteral("from_version")))
+        params.insert(QStringLiteral("fromVersion"), item.value(QStringLiteral("from_version")).toString());
+    const int handlers = m_shellProvider
+        ? m_shellProvider(handle, intent, params, nameFor(item.value(QStringLiteral("requester")).toString()))
+        : 0;
+    if (handlers == 0) respondShell(handle, false, QVariant(), QStringLiteral("unavailable"));
+}
+
+// A full pending list: a confirmation it no longer holds was answered, cancelled by its requester,
+// or expired. Its sheet, if still up, goes; answering it now would change nothing.
+void IntentsModuleHost::noteListed(const QJsonArray& items)
+{
+    QSet<QString> listed;
+    for (const QJsonValue& v : items) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("kind")).toString().startsWith(QLatin1String("confirm-")))
+            listed.insert(o.value(QStringLiteral("handle")).toString());
+    }
+    for (const QString& handle : QSet<QString>(m_confirmsListed)) {
+        if (listed.contains(handle)) continue;
+        m_confirmsListed.remove(handle);
+        if (m_shellDeliveries.remove(handle)) emit shellDeliveryEnded(handle);
     }
 }
 

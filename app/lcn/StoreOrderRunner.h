@@ -1,0 +1,61 @@
+#pragma once
+
+// Runs StoreOrder.h's steps for the shell, off the GUI thread: the inspection a
+// `basecamp.confirm_install` sheet is shown for, and, once the person approves that sheet, the
+// store step for exactly what was inspected. A request that is denied, withdrawn or expires before
+// it is approved is forgotten and changes nothing.
+
+#include "StoreOrder.h"
+
+#include <QHash>
+#include <QObject>
+#include <QPointer>
+#include <QSet>
+#include <QString>
+
+#include <functional>
+#include <optional>
+
+namespace logos::lcn {
+
+class StoreOrderRunner {
+public:
+    using Inspect = std::function<std::optional<PackageInspection>(const QString& package, const QString& version,
+                                                                   QString* errorOut)>;
+    using Install = std::function<InstallOutcome(const InstallPlan& plan,
+                                                 const std::function<void(InstallStep)>& progress)>;
+    // Runs `work` away from the GUI thread (a QThread by default; tests run it in place).
+    using Executor = std::function<void(std::function<void()> work)>;
+
+    // Answers come back on `context`'s thread, and not at all once it is gone.
+    StoreOrderRunner(QObject* context, Inspect inspect, Install install, Executor executor = {});
+
+    // Told each step as it starts, on `context`'s thread.
+    void setStepObserver(std::function<void(const QString& id, const QString& package, InstallStep)> observer) {
+        m_observer = std::move(observer);
+    }
+
+    // Before the sheet: what `package@version` is now. `done(ok, error)` once it is known; not at
+    // all if forget(id) came first.
+    void prepare(const QString& id, const QString& package, const QString& version,
+                 std::function<void(bool ok, const QString& error)> done);
+    // Inspected and waiting for the person's answer.
+    bool prepared(const QString& id) const { return m_plans.contains(id); }
+    // The person approved: the store step for what was inspected. False when `id` was not prepared.
+    bool runApproved(const QString& id, std::function<void(const InstallOutcome&)> done);
+    // Denied, withdrawn or expired: nothing is done for it. A store step already running goes on.
+    void forget(const QString& id);
+
+private:
+    void post(std::function<void()> fn) const;
+
+    QPointer<QObject> m_context;
+    Inspect m_inspect;
+    Install m_install;
+    Executor m_executor;
+    std::function<void(const QString&, const QString&, InstallStep)> m_observer;
+    QSet<QString> m_preparing;
+    QHash<QString, InstallPlan> m_plans;
+};
+
+}  // namespace logos::lcn

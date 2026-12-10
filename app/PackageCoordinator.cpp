@@ -289,7 +289,14 @@ void PackageCoordinator::confirmUninstallCascade(const QString& moduleName,
     const PendingAction action = m_pendingAction;
     m_pendingAction = {};
 
-    cascadeUnloadForPackage(moduleName);
+    // An uninstall that didn't finish is not approved as done: the requester hears why.
+    QString err;
+    if (!cascadeUnloadForPackage(moduleName, &err)) {
+        finishIntent(action.intentRequestId, false,
+                     QStringLiteral("%1 was not uninstalled: %2")
+                         .arg(moduleName, err.isEmpty() ? QStringLiteral("a step failed") : err));
+        return;
+    }
 
     QVariantMap answer;
     answer.insert(QStringLiteral("approved"), true);
@@ -305,8 +312,16 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleN
     const PendingAction action = m_pendingAction;
     m_pendingAction = {};
 
-    for (const QString& n : moduleNames)
-        cascadeUnloadForPackage(n);
+    QStringList failed;
+    for (const QString& n : moduleNames) {
+        QString err;
+        if (!cascadeUnloadForPackage(n, &err)) failed << QStringLiteral("%1 (%2)").arg(n, err);
+    }
+    if (!failed.isEmpty()) {
+        finishIntent(action.intentRequestId, false,
+                     QStringLiteral("Not uninstalled: %1").arg(failed.join(QStringLiteral(", "))));
+        return;
+    }
 
     finishIntent(action.intentRequestId, true, QString(),
                  QVariantMap{{QStringLiteral("approved"), true}});
@@ -329,19 +344,19 @@ void PackageCoordinator::cancelPendingAction(const QString& moduleName)
     }
 }
 
-void PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName)
+bool PackageCoordinator::cascadeUnloadForPackage(const QString& moduleName, QString* errorOut)
 {
     if (m_uiPluginManager)
         m_uiPluginManager->teardownUiPluginWidget(moduleName);
 
     if (m_coreModuleManager) {
         m_coreModuleManager->unloadModuleWithDependents(moduleName);
-        if (auto* lcn = m_coreModuleManager->lcnRuntime()) {
-            const QString version = m_installedVersionByName.value(moduleName);
-            QString err;
-            lcn->uninstallModuleCleanup(moduleName, moduleName, moduleName, version, &err);
-        }
+        // The package's instances are the Runtime's (an app's backend is its pair's), never names
+        // made from the package's.
+        if (auto* lcn = m_coreModuleManager->lcnRuntime())
+            return lcn->uninstallPackage(moduleName, m_installedVersionByName.value(moduleName), errorOut);
     }
+    return true;
 }
 
 void PackageCoordinator::refreshTrustedPublishers()

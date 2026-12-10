@@ -6,6 +6,7 @@
 // back, and how it survives the module restarting.
 
 #include "intents/IntentsModuleHost.h"
+#include "intents/PresenterAnswer.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -289,6 +290,10 @@ class TestIntentsModuleHost : public QObject {
     Q_OBJECT
 
 private slots:
+    void aModuleConfirmationGoesToTheSheetOnce();
+    void aConfirmationThatLeavesTheListClosesItsSheet();
+    void aConfirmationRecordThatDoesNotMatchItsKindIsRefused();
+    void theAnswerCarriesResultOrErrorForRespondIntent();
     void claimsWithNoOptionsAndSendsTheSecret();
     void basecampsOwnRequestGoesThroughTheModule();
     void basecampsOwnSingleOptionChoiceIsAnsweredWithoutADialog();
@@ -1069,6 +1074,142 @@ void TestIntentsModuleHost::presentForAModuleWithNoScreenRaisesNothing()
 }
 
 // PackageCoordinator knows the app, not its backend: the confirmations are Package Manager's.
+// intents_module's own `pending_intent` record (list_pending_intents), as next_work maps it.
+QJsonObject pendingConfirm(const char* handle, const char* kind = "confirm-install",
+                           const char* intent = "basecamp.confirm_install")
+{
+    return QJsonObject{{QStringLiteral("handle"), QLatin1String(handle)},
+                       {QStringLiteral("intent"), QLatin1String(intent)},
+                       {QStringLiteral("kind"), QLatin1String(kind)},
+                       {QStringLiteral("requester"), QStringLiteral("package_manager_ui_backend")},
+                       {QStringLiteral("candidate_providers"), QJsonArray()},
+                       {QStringLiteral("created_ms"), 1},
+                       {QStringLiteral("package_name"), QStringLiteral("chat_ui")},
+                       {QStringLiteral("version"), QStringLiteral("1.2.0")},
+                       {QStringLiteral("signer_kid"), QStringLiteral("claimed-by-the-requester")},
+                       {QStringLiteral("summary"), QStringLiteral("trust me")}};
+}
+
+void TestIntentsModuleHost::aModuleConfirmationGoesToTheSheetOnce()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    host.registerBackend(QStringLiteral("package_manager_ui"), QStringLiteral("package_manager_ui_backend"));
+    QList<QStringList> got;
+    QVariantMap gotParams;
+    host.setShellProvider([&](const QString& id, const QString& intent, const QVariantMap& params,
+                              const QString& requester) {
+        got.append({id, intent, requester});
+        gotParams = params;
+        return 1;
+    });
+    // The module lists it on every pull until it is answered: one sheet.
+    for (int i = 0; i < 3; ++i) {
+        m.work = QJsonArray{pendingConfirm("h1")};
+        host.pullWork();
+    }
+    QCOMPARE(got.size(), 1);
+    QCOMPARE(got.first(), (QStringList{QStringLiteral("h1"), QStringLiteral("basecamp.confirm_install"),
+                                       QStringLiteral("package_manager_ui")}));
+    QCOMPARE(gotParams.value(QStringLiteral("name")).toString(), QStringLiteral("chat_ui"));
+    QCOMPARE(gotParams.value(QStringLiteral("version")).toString(), QStringLiteral("1.2.0"));
+    // The requester's own claims about the package never reach the sheet.
+    QVERIFY(!gotParams.contains(QStringLiteral("signer_kid")) && !gotParams.contains(QStringLiteral("signerKid")));
+    QVERIFY(!gotParams.contains(QStringLiteral("summary")));
+    QVERIFY(host.ownsShellDelivery(QStringLiteral("h1")));
+    QVERIFY(m.calls(QStringLiteral("answer")).isEmpty());
+
+    QVERIFY(host.respondShell(QStringLiteral("h1"), false, QVariant(), QStringLiteral("cancelled")));
+    QCOMPARE(m.calls(QStringLiteral("answer")).size(), 1);
+    QCOMPARE(m.calls(QStringLiteral("answer")).first().args.value(1).toString(), QStringLiteral("h1"));
+    // Answered, and still listed until the module settles it: no second sheet.
+    m.work = QJsonArray{pendingConfirm("h1")};
+    host.pullWork();
+    QCOMPARE(got.size(), 1);
+}
+
+void TestIntentsModuleHost::aConfirmationThatLeavesTheListClosesItsSheet()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    int delivered = 0;
+    host.setShellProvider([&](const QString&, const QString&, const QVariantMap&, const QString&) {
+        ++delivered;
+        return 1;
+    });
+    QSignalSpy ended(&host, &IntentsModuleHost::shellDeliveryEnded);
+    m.work = QJsonArray{pendingConfirm("h1"), pendingConfirm("h2", "confirm-uninstall", "basecamp.confirm_uninstall")};
+    host.pullWork();
+    QCOMPARE(delivered, 2);
+    // h1 expired (or its requester cancelled it): gone from the list, its sheet goes; h2 stays.
+    m.work = QJsonArray{pendingConfirm("h2", "confirm-uninstall", "basecamp.confirm_uninstall")};
+    host.pullWork();
+    QCOMPARE(ended.size(), 1);
+    QCOMPARE(ended.first().first().toString(), QStringLiteral("h1"));
+    QVERIFY(!host.ownsShellDelivery(QStringLiteral("h1")));
+    QVERIFY(host.ownsShellDelivery(QStringLiteral("h2")));
+    // Too late to answer it: nothing is sent.
+    QVERIFY(!host.respondShell(QStringLiteral("h1"), true, QVariant(), QString()));
+    QVERIFY(m.calls(QStringLiteral("answer")).isEmpty());
+    // One answered and then settled leaves quietly.
+    QVERIFY(host.respondShell(QStringLiteral("h2"), true, QVariant(), QString()));
+    m.work = QJsonArray();
+    host.pullWork();
+    QCOMPARE(ended.size(), 1);
+    QCOMPARE(delivered, 2);
+}
+
+void TestIntentsModuleHost::aConfirmationRecordThatDoesNotMatchItsKindIsRefused()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    makeReady(host);
+    int delivered = 0;
+    host.setShellProvider([&](const QString&, const QString&, const QVariantMap&, const QString&) {
+        ++delivered;
+        return 1;
+    });
+    m.work = QJsonArray{pendingConfirm("h1", "confirm-uninstall", "basecamp.confirm_install")};
+    host.pullWork();
+    QCOMPARE(delivered, 0);
+    QCOMPARE(m.calls(QStringLiteral("answer")).size(), 1);
+    QCOMPARE(m.lastAnswer().value(QStringLiteral("ok")).toBool(true), false);
+    QCOMPARE(m.lastAnswer().value(QStringLiteral("error")).toString(), QStringLiteral("bad_request"));
+}
+
+void TestIntentsModuleHost::theAnswerCarriesResultOrErrorForRespondIntent()
+{
+    using logos::intents::respondIntentParams;
+    // Approved with data: result_cbor, no error.
+    const QVariantMap ok = respondIntentParams(
+        QStringLiteral("h1"),
+        QJsonObject{{QStringLiteral("action"), QStringLiteral("respond")},
+                    {QStringLiteral("ok"), true},
+                    {QStringLiteral("data"), QJsonObject{{QStringLiteral("instance"), QStringLiteral("m-1")}}}});
+    QCOMPARE(ok.value(QStringLiteral("handle")).toString(), QStringLiteral("h1"));
+    QCOMPARE(ok.value(QStringLiteral("approved")).toBool(), true);
+    QVERIFY(ok.value(QStringLiteral("result_cbor")).typeId() == QMetaType::QByteArray);
+    QVERIFY(!ok.value(QStringLiteral("result_cbor")).toByteArray().isEmpty());
+    QVERIFY(!ok.contains(QStringLiteral("error_code")));
+    // A denial is the module's `cancelled` (recorded as denied), with no message.
+    const QVariantMap denied = respondIntentParams(
+        QStringLiteral("h2"), QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("cancelled")}});
+    QCOMPARE(denied.value(QStringLiteral("approved")).toBool(), false);
+    QCOMPARE(denied.value(QStringLiteral("error_code")).toString(), QStringLiteral("cancelled"));
+    QVERIFY(!denied.contains(QStringLiteral("error_message")) && !denied.contains(QStringLiteral("result_cbor")));
+    // Any other text is a `failed` that says it, clipped to the module's 256.
+    const QString longWhy(300, QLatin1Char('x'));
+    const QVariantMap failed = respondIntentParams(
+        QStringLiteral("h3"), QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), longWhy}});
+    QCOMPARE(failed.value(QStringLiteral("error_code")).toString(), QStringLiteral("failed"));
+    QCOMPARE(failed.value(QStringLiteral("error_message")).toString().size(), 256);
+    QCOMPARE(logos::intents::intentsErrorOf(QStringLiteral("bad_request")).code, QStringLiteral("bad-request"));
+    QCOMPARE(logos::intents::intentsErrorOf(QStringLiteral("unavailable")).code, QStringLiteral("unavailable"));
+    QCOMPARE(logos::intents::intentsErrorOf(QStringLiteral("busy")).code, QStringLiteral("failed"));
+}
+
 void TestIntentsModuleHost::theShellsOwnIntentGoesToTheShellProvider()
 {
     FakeModule m;

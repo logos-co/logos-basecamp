@@ -1,6 +1,7 @@
 #include "MainUIBackend.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/SensitivePrompt.h"
+#include "lcn/StoreOrderRunner.h"
 #include "views/FilePick.h"
 #include "views/IViewSurfaceHost.h"
 
@@ -586,6 +587,28 @@ void MainUIBackend::wireIntents()
         m_packageCoordinator->setIntentResponder(
             [this](const QString& requestId, bool ok, const QString& error, const QVariant& data,
                    std::function<void(bool)> heard) {
+                // [Fable's (b)] An approved install the shell inspected: the store step first, and
+                // its outcome is the answer. A denied one is forgotten and changes nothing.
+                if (m_storeOrder && ok && m_storeOrder->prepared(requestId)) {
+                    QPointer<MainUIBackend> self(this);
+                    m_storeOrder->runApproved(requestId, [self, requestId, heard](
+                                                             const logos::lcn::InstallOutcome& o) {
+                        if (!self) return;
+                        if (!o.ok)
+                            qWarning().noquote() << "Store step for" << requestId << "failed:" << o.message;
+                        const QVariant result = o.ok
+                            ? QVariant(QVariantMap{{QStringLiteral("module"), o.module},
+                                                   {QStringLiteral("instance"), o.instance}})
+                            : QVariant();
+                        self->answerShellIntent(requestId, o.ok, result, o.ok ? QString() : o.message,
+                                                [self, requestId, made = o.ok, result, heard](bool taken) {
+                                                    if (self) self->m_confirmations->answered(requestId, made && taken, result);
+                                                    if (heard) heard(taken);
+                                                });
+                    });
+                    return;
+                }
+                if (m_storeOrder) m_storeOrder->forget(requestId);
                 answerShellIntent(requestId, ok, data, error,
                                   [this, requestId, ok, data, heard = std::move(heard)](bool taken) {
                                       m_confirmations->answered(requestId, ok && taken, data);
@@ -751,6 +774,34 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     // One approved change at a time, whichever app asks (ConfirmationQueue).
     if (kPackageConfirmIntents.contains(intent)) {
         if (!m_packageCoordinator) return 0;
+        // [Fable's (b)] From intents_module the shell makes the change itself, so the sheet is
+        // shown for what the Package Manager says the package is now, and only that is installed.
+        if (m_storeOrder && m_intentsHost && m_intentsHost->ownsShellDelivery(dispatchId)) {
+            if (intent == QLatin1String("basecamp.confirm_upgrade")) {
+                // Held with planning: an upgrade would not keep the app's data. Never update_package.
+                QTimer::singleShot(0, this, [this, dispatchId]() {
+                    respondToShellIntent(dispatchId, false, QVariant(),
+                                         QStringLiteral("Logos Basecamp does not upgrade apps yet: the app's data "
+                                                        "would not be kept."));
+                });
+                return 1;
+            }
+            if (intent == QLatin1String("basecamp.confirm_install")) {
+                QPointer<MainUIBackend> self(this);
+                m_storeOrder->prepare(
+                    dispatchId, params.value(QStringLiteral("name")).toString(),
+                    params.value(QStringLiteral("version")).toString(),
+                    [self, dispatchId, intent, params, requesterName](bool ok, const QString& error) {
+                        if (!self) return;
+                        if (!ok) {
+                            self->respondToShellIntent(dispatchId, false, QVariant(), error);
+                            return;
+                        }
+                        self->m_confirmations->submit({dispatchId, intent, params, requesterName});
+                    });
+                return 1;
+            }
+        }
         m_confirmations->submit({dispatchId, intent, params, requesterName});
         return 1;
     }
@@ -803,6 +854,23 @@ void MainUIBackend::wireIntentsModule()
     });
     m_uiPluginManager->setIntentsModuleHost(m_intentsHost);
 
+    // [Fable's (b)] The store step for its confirmations, on the node's own calls (lcn_call for the
+    // Package Manager's writes, logosctl.sock for the pin and the create).
+    if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
+        m_storeOrder = std::make_shared<logos::lcn::StoreOrderRunner>(
+            this,
+            [lcn](const QString& package, const QString& version, QString* err) {
+                return lcn->inspectPackage(package, version, err);
+            },
+            [lcn](const logos::lcn::InstallPlan& plan, const std::function<void(logos::lcn::InstallStep)>& step) {
+                return lcn->runApprovedInstall(plan, step);
+            });
+        m_storeOrder->setStepObserver([](const QString& id, const QString& package, logos::lcn::InstallStep s) {
+            static const char* const names[] = {"installing", "comparing", "pinning", "creating"};
+            qInfo().noquote() << "Store step for" << id << ":" << package << names[static_cast<int>(s)];
+        });
+    }
+
     // Poll intents_module work queue on a lightweight timer; zero legacy LogosAPI.
     auto* workTimer = new QTimer(m_intentsHost);
     workTimer->setInterval(500);
@@ -820,6 +888,7 @@ void MainUIBackend::wireIntentsModule()
             m_chooserQueue, &IntentChooserQueue::withdraw);
     connect(m_intentsHost, &IntentsModuleHost::shellDeliveryEnded, this,
             [this](const QString& id) {
+                if (m_storeOrder) m_storeOrder->forget(id);
                 if (m_packageCoordinator) m_packageCoordinator->shellIntentEnded(id);
                 m_confirmations->withdrawn(id);
             });

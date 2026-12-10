@@ -431,6 +431,23 @@ CtlReply DaemonCtlClient::setPackagePin(std::string_view module,
                      timeoutMs);
 }
 
+CtlReply DaemonCtlClient::setPackagePin(std::string_view module,
+                                        std::string_view package,
+                                        std::string_view version,
+                                        std::span<const std::uint8_t> expectedManifestRoot,
+                                        int timeoutMs) const {
+    return roundTrip(Value::map({
+                         Entry{Value::text("expected_manifest_root"),
+                               Value::bytes(std::vector<std::uint8_t>(expectedManifestRoot.begin(),
+                                                                      expectedManifestRoot.end()))},
+                         Entry{Value::text("module"), Value::text(module)},
+                         Entry{Value::text("op"), Value::text("set-package-pin")},
+                         Entry{Value::text("package"), Value::text(package)},
+                         Entry{Value::text("version"), Value::text(version)},
+                     }),
+                     timeoutMs);
+}
+
 CtlReply DaemonCtlClient::clearPackagePin(std::string_view module, int timeoutMs) const {
     return roundTrip(Value::map({
                          Entry{Value::text("op"), Value::text("clear-package-pin")},

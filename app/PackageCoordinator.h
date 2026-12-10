@@ -191,7 +191,9 @@ private:
     void applyInstalledInventory(const QVariantList& installedPackages,
                                  const QVariantList& uiPlugins);
     void applyCatalogRows(const QVariantList& catalog);
-    void cascadeUnloadForPackage(const QString& moduleName);
+    // Unloads the package's app and modules, then uninstalls it in logosd's order
+    // (LcnCoreRuntime::uninstallPackage). False, with `errorOut`, when a step failed.
+    bool cascadeUnloadForPackage(const QString& moduleName, QString* errorOut = nullptr);
     QSet<QString> loadedNames() const;
     QStringList dependentsOfBatch(const QStringList& names) const;
     uninstallplan::Input planInput(const QStringList& targets) const;

@@ -91,6 +91,10 @@ set(LCN_RUNTIME_SOURCES
     lcn/ViewPairs.cpp
     lcn/BuiltInPairs.h
     lcn/BuiltInPairs.cpp
+    lcn/StoreOrder.h
+    lcn/StoreOrder.cpp
+    lcn/StoreOrderRunner.h
+    lcn/StoreOrderRunner.cpp
     lcn/GrantBuilder.h
     lcn/GrantBuilder.cpp
     lcn/SensitivePrompt.h

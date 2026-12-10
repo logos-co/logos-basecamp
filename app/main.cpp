@@ -7,6 +7,7 @@
 #include "LogosBasecampPaths.h"
 #include "StandaloneMode.h"
 #include "intents/IntentsModuleHost.h"
+#include "intents/PresenterAnswer.h"
 #include "links/LinkUrl.h"
 #include "links/LinkUrlInbox.h"
 #include "links/SchemeRegistrar.h"
@@ -427,18 +428,16 @@ int main(int argc, char* argv[])
                         if (!args.isEmpty())
                             params.insert(QStringLiteral("secret"), args.at(0).toString());
                     } else if (method == QLatin1String("answer")) {
+                        // An approval's data as `result_cbor`; a refusal's code and message
+                        // (PresenterAnswer.h).
                         rpcMethod = QStringLiteral("respond_intent");
+                        const QJsonObject ans = args.size() > 2
+                            ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object()
+                            : QJsonObject{};
+                        params = logos::intents::respondIntentParams(
+                            args.size() > 1 ? args.at(1).toString() : QString(), ans);
                         if (!args.isEmpty())
                             params.insert(QStringLiteral("secret"), args.at(0).toString());
-                        if (args.size() > 1)
-                            params.insert(QStringLiteral("handle"), args.at(1).toString());
-                        bool approved = false;
-                        if (args.size() > 2) {
-                            const QJsonObject ans = QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object();
-                            approved = ans.value(QStringLiteral("approved")).toBool(
-                                ans.value(QStringLiteral("ok")).toBool(false));
-                        }
-                        params.insert(QStringLiteral("approved"), approved);
                     } else if (method == QLatin1String("shell_request")) {
                         rpcMethod = QStringLiteral("invoke_intent");
                         if (args.size() > 1)

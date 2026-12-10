@@ -653,9 +653,69 @@ private slots:
             QVERIFY2(ctlOk(seen), qUtf8Printable(seen.raw));
         }
 
-        // 3. Install both and create each backend with its approved manifest root: logosd pairs a
-        //    view instance with each (G975).
-        for (App* x : {&a, &b}) {
+        // 3. A through Basecamp's own store step (Fable's (b); StoreOrder.h): install through
+        //    lcn_call, compare with what the sheet was shown for, pin with that root, create. B
+        //    through logosctl, as an operator does. logosd pairs a view instance with each (G975).
+        auto installedNames = [&]() {
+            QStringList names;
+            const Ctl listed = runCtl(node, {QStringLiteral("package"), QStringLiteral("list")});
+            for (const QJsonValue& v : listed.json.value(QStringLiteral("result")).toObject()
+                                           .value(QStringLiteral("packages")).toArray())
+                names << v.toObject().value(QStringLiteral("identity")).toObject().value(QStringLiteral("package")).toString();
+            return names;
+        };
+        auto hasInstanceOf = [&](const QString& module) {
+            for (const ModuleRecordInfo& r : managed.listModuleRecords())
+                if (r.module == module) return true;
+            return false;
+        };
+        {
+            QString why;
+            const auto seenA = managed.inspectPackage(a.name, a.version, &why);
+            QVERIFY2(seenA, qUtf8Printable(why));
+            QCOMPARE(seenA->commitment.valueRoot.size(), 32);
+
+            // Planted: approved for a manifest the package no longer has. Nothing is created and
+            //    what was installed for it is removed again.
+            InstallPlan stale;
+            stale.package = a.name;
+            stale.version = a.version;
+            stale.approved = seenA->commitment;
+            stale.approved.valueRoot[0] = static_cast<char>(stale.approved.valueRoot[0] ^ 0x01);
+            stale.requestKey = QStringLiteral("two-apps-stale-") + a.module;
+            const InstallOutcome refused = managed.runApprovedInstall(stale);
+            QVERIFY(!refused.ok);
+            QVERIFY2(refused.changedSinceApproval, qUtf8Printable(refused.message));
+            QVERIFY(refused.removedAgain);
+            QVERIFY2(!installedNames().contains(a.name), qUtf8Printable(installedNames().join(QLatin1Char(' '))));
+            QVERIFY(!hasInstanceOf(a.module));
+            const auto noPairs = managed.viewPairs(&why);
+            QVERIFY2(noPairs.has_value(), qUtf8Printable(why));
+            QCOMPARE(noPairs->pairs.size(), std::size_t(0));
+
+            // basecamp_shell's Package Manager target only reads: its install is refused.
+            QString shellErr;
+            const QVariantMap viaShell = managed.callShellTarget(
+                QStringLiteral("package_manager"), QStringLiteral("install_package"),
+                {{QStringLiteral("package"), a.name}, {QStringLiteral("version"), a.version}}, &shellErr);
+            QVERIFY2(!shellErr.isEmpty() || viaShell.contains(QStringLiteral("error"))
+                         || viaShell.contains(QStringLiteral("failure")),
+                     "basecamp_shell installed a package");
+            qInfo().noquote() << "basecamp_shell's install_package:" << shellErr;
+            QVERIFY(!installedNames().contains(a.name));
+
+            // As approved: installed, pinned with that root, created.
+            InstallPlan approved = stale;
+            approved.approved = seenA->commitment;
+            approved.requestKey = QStringLiteral("two-apps-") + a.module;
+            const InstallOutcome made = managed.runApprovedInstall(approved);
+            QVERIFY2(made.ok, qUtf8Printable(made.message));
+            QCOMPARE(made.module, a.module);
+            QVERIFY(!made.instance.isEmpty());
+            a.instance = made.instance;
+            QVERIFY(installedNames().contains(a.name));
+        }
+        for (App* x : {&b}) {
             const Ctl installed =
                 runCtl(node, {QStringLiteral("package"), QStringLiteral("install"), x->name, x->version}, 300000);
             QVERIFY2(ctlOk(installed), qUtf8Printable(installed.raw));
@@ -811,7 +871,9 @@ private slots:
                 << protectedBefore;
         QVERIFY(protectedBefore >= 1);
         ca->close();
-        QVERIFY2(managed.uninstallModuleCleanup(a.instance, a.module, a.name, a.version, &err), qUtf8Printable(err));
+        // The shell's uninstall by package: it finds A's instance (its pair's backend) itself.
+        QVERIFY2(managed.uninstallPackage(a.name, a.version, &err), qUtf8Printable(err));
+        QVERIFY(!installedNames().contains(a.name));
         QCOMPARE(activeGrants(a.instance, nullptr), 0);
         const auto after = managed.viewPairs(&err);
         QVERIFY2(after.has_value(), qUtf8Printable(err));

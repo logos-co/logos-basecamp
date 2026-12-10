@@ -180,6 +180,10 @@ private:
     void answer(const QString& workId, const QJsonObject& answer, std::function<void(bool taken)> taken = {});
     void take(const QJsonArray& items);
     void handle(const QJsonObject& item);
+    // The module's own pending list (`list_pending_intents`): a `basecamp.confirm_*` record goes to
+    // the shell's sheet once; one that left the list (answered, cancelled, expired) closes it.
+    void handleConfirmation(const QJsonObject& item);
+    void noteListed(const QJsonArray& items);
     void forgetInstance();
     void reclaim();
     void sendShellRequest(const QString& intent, const QVariantMap& params, bool asLink, ResultFn done);
@@ -246,6 +250,8 @@ private:
     QSet<QString> m_choices;                     // chooser work ids on screen
     QHash<QString, QHash<QString, QString>> m_choiceModules;   // chooser -> shown name -> module
     QSet<QString> m_shellDeliveries;             // deliver work ids the shell owes an answer
+    // `basecamp.confirm_*` handles taken from the pending list, until they leave it.
+    QSet<QString> m_confirmsListed;
     QHash<QString, QList<std::function<void()>>> m_starting;   // app -> picks waiting for it
     QHash<QString, QTimer*> m_startTimers;       // app -> when to give up waiting
     QHash<QString, qint64> m_navigatedAt;        // dispatch -> when its provider was presented

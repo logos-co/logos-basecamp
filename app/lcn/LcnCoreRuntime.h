@@ -6,6 +6,7 @@
 #include "ICoreRuntime.h"
 #include "LcnCallClient.h"
 #include "ShellClient.h"
+#include "StoreOrder.h"
 #include "ViewConnection.h"
 #include "ViewPairs.h"
 
@@ -16,6 +17,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -231,6 +233,23 @@ public:
                                 const QString& packageName,
                                 const QString& packageVersion,
                                 QString* errorOut = nullptr);
+
+    // A package's uninstall: each of its instances (the Runtime's records that name it, and a UI
+    // app's paired backend) through uninstallModuleCleanup, the package removed with them; with no
+    // instance, its automatic grants revoked and the package removed. False, with `errorOut`, when a
+    // step failed.
+    bool uninstallPackage(const QString& package, const QString& version, QString* errorOut = nullptr);
+
+    // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────
+    // lcn_call `package inspect`: what the sheet is shown for. Blocking.
+    std::optional<PackageInspection> inspectPackage(const QString& package, const QString& version,
+                                                    QString* errorOut = nullptr) const;
+    // The store step's calls on this node: lcn_call for the Package Manager's writes,
+    // logosctl.sock for the pin and the create. Each blocks; the store step runs off the GUI thread.
+    StoreOps storeOps() const;
+    // An approved install, in StoreOrder's order. Blocking.
+    InstallOutcome runApprovedInstall(const InstallPlan& plan,
+                                      const std::function<void(InstallStep)>& progress = {}) const;
 
     // Helper: builds a canonical `daemon-config.cbor` for ManagedLocal mode.
     static std::vector<std::uint8_t> buildManagedDaemonConfigCbor(

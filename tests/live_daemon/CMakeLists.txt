@@ -24,6 +24,8 @@ add_executable(live_daemon_test
     ${BASECAMP_APP}/lcn/ViewConnection.cpp
     ${BASECAMP_APP}/lcn/ViewPairs.cpp
     ${BASECAMP_APP}/lcn/BuiltInPairs.cpp
+    ${BASECAMP_APP}/lcn/StoreOrder.cpp
+    ${BASECAMP_APP}/utils/BasecampAppMeta.cpp
     ${BASECAMP_APP}/lcn/GrantBuilder.cpp
     ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
