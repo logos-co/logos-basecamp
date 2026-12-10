@@ -370,7 +370,9 @@ private slots:
                 if (!extConnected) QThread::msleep(100);
             }
             QVERIFY2(extConnected, qUtf8Printable(extShellErr));
-            QCOMPARE(external.shellClient()->targetNames(), QStringList({QStringLiteral("package_manager")}));
+            QStringList extTargets = external.shellClient()->targetNames();
+            extTargets.sort();
+            QCOMPARE(extTargets, targets);  // the same basecamp_shell, the same targets
             external.stop();
         }
 
