@@ -22,6 +22,42 @@ std::vector<std::uint8_t> fakeSlhDsaKey(std::uint8_t fill)
 class InstallTrustTest : public QObject {
     Q_OBJECT
 private slots:
+    // Fable's F7 on 70b4d0a: the sheet for a package that is not installed yet shows the signer the
+    // Package Manager's inspection verified, named as the keyring names it. Planted control: the
+    // same key unknown to the keyring is shown by its fingerprint, with no publisher name.
+    void inspectedSignerIsNamedByTheKeyring()
+    {
+        const auto key = fakeSlhDsaKey(0x5C);
+        const QByteArray bytes(reinterpret_cast<const char*>(key.data()), static_cast<int>(key.size()));
+        TrustDocument keyring;
+        TrustAnchor anchor;
+        anchor.kid = {'a', 'p', 'p', 's'};
+        anchor.public_key = key;
+        anchor.packages = {"chat_ui"};
+        anchor.display_name = "Chat Makers";
+        keyring.anchors.push_back(anchor);
+        const LogosKeys noLogos;
+
+        const QVariantMap v = inspectedSignerVerdict(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), bytes,
+                                                     keyring, noLogos);
+        QCOMPARE(v.value(QStringLiteral("status")).toString(), QString::fromStdString(statusName(Status::Trusted)));
+        QCOMPARE(v.value(QStringLiteral("publisher")).toString(), QStringLiteral("Chat Makers"));
+        QCOMPARE(v.value(QStringLiteral("signerPublicKey")).toString(), encodePublicKeyHex(key));
+        QCOMPARE(v.value(QStringLiteral("version")).toString(), QStringLiteral("1.2.0"));
+
+        const QVariantMap unknown = inspectedSignerVerdict(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), bytes,
+                                                           TrustDocument{}, noLogos);
+        QVERIFY(!unknown.value(QStringLiteral("publisher")).toString().contains(QStringLiteral("Chat Makers")));
+        QVERIFY(unknown.value(QStringLiteral("publisher")).toString().startsWith(QStringLiteral("key ")));
+        QCOMPARE(unknown.value(QStringLiteral("signerFingerprint")).toString(), v.value(QStringLiteral("signerFingerprint")).toString());
+
+        // A key of the wrong size is not shown as trusted.
+        const QVariantMap bad = inspectedSignerVerdict(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"),
+                                                       bytes.left(20), keyring, noLogos);
+        QCOMPARE(bad.value(QStringLiteral("status")).toString(), QString::fromStdString(statusName(Status::Unknown)));
+        QVERIFY(bad.value(QStringLiteral("publisher")).toString().isEmpty());
+    }
+
     void decodeAndFingerprintSlhDsa192sKey()
     {
         const auto key = fakeSlhDsaKey(0xAB);

@@ -141,6 +141,7 @@ struct InstallPlan {
     ManifestCommitment approved;  // what the sheet was shown for
     QString requestKey;           // create_module's; one per approved request
     std::optional<PackageSource> source;  // as the confirmation carried it
+    QByteArray signer;            // the inspection's verified signer key, shown on the sheet (F7)
 };
 
 enum class InstallStep { Installing, Comparing, Pinning, Creating };

@@ -176,6 +176,18 @@ bool requestsLocalFile(const QVariantMap& params) {
     return !params.value(QStringLiteral("localPath")).toString().isEmpty();
 }
 
+QVariantMap inspectedSignerVerdict(const QString& name, const QString& version, const QByteArray& signerPublicKey,
+                                   const TrustDocument& keyring, const LogosKeys& logos) {
+    Package pkg;
+    pkg.name = name.toStdString();
+    pkg.version = version.toStdString();
+    pkg.signer_public_key.assign(reinterpret_cast<const std::uint8_t*>(signerPublicKey.constData()),
+                                 reinterpret_cast<const std::uint8_t*>(signerPublicKey.constData()) + signerPublicKey.size());
+    pkg.status = pkg.signer_public_key.size() == kSlhDsa192sPublicKeyBytes ? Status::Trusted : Status::Unknown;
+    const auto sum = summarize({pkg}, keyring, pkg.name, logos);
+    return summaryToVariantMap(sum).value(QStringLiteral("byName")).toMap().value(name).toMap();
+}
+
 QVariantMap summaryToVariantMap(const TrustSummary& summary) {
     auto pubToMap = [](const PublisherVerdict& p) {
         QStringList pkgs;

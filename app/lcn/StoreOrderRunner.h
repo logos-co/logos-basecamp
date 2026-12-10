@@ -44,6 +44,8 @@ public:
     bool prepared(const QString& id) const { return m_plans.contains(id); }
     // The package a prepared request installs; empty when there is none.
     QString packageOf(const QString& id) const { return m_plans.value(id).package; }
+    // The signer the inspection verified, for the sheet (Fable's F7); empty when there is none.
+    QByteArray signerOf(const QString& id) const { return m_plans.value(id).signer; }
     // The person approved: the store step for what was inspected. False when `id` was not prepared.
     bool runApproved(const QString& id, std::function<void(const InstallOutcome&)> done);
     // Denied, withdrawn or expired: nothing is done for it. A store step already running goes on.

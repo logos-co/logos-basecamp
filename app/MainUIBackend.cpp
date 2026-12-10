@@ -661,6 +661,10 @@ void MainUIBackend::wireIntents()
             else go(true);
         });
         connect(m_packageCoordinator, &PackageCoordinator::changeNotice, this, &MainUIBackend::startupNoticeRequested);
+        // Fable's F7: the sheet shows who signed what was inspected.
+        m_packageCoordinator->setInspectedSigner([this](const QString& requestId) {
+            return m_storeOrder ? m_storeOrder->signerOf(requestId) : QByteArray();
+        });
     }
 
     // The shell's own provided capabilities, its `uses`, and the requester

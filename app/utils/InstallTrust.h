@@ -57,6 +57,13 @@ bool requestsLocalFile(const QVariantMap& params);
 // Converts a `TrustSummary` into the QVariantMap consumed by QML trust notices & dialogs.
 QVariantMap summaryToVariantMap(const TrustSummary& summary);
 
+// The install sheet's trust section for what the Package Manager inspected (Fable's F7 on 70b4d0a):
+// the signer of `package_inspect_record`, whose signature the Package Manager validated under an
+// accepted trust anchor for this exact package (PM l.1290-1293), named as the keyring names it. A
+// key that is not 48 bytes is `unknown`. Never the requester's own `signer_kid`.
+QVariantMap inspectedSignerVerdict(const QString& name, const QString& version, const QByteArray& signerPublicKey,
+                                   const TrustDocument& keyring, const LogosKeys& logos = defaultLogosKeys());
+
 // Builds a `[BC-C5]` strictly separated consent dialog model
 // `{ authenticatedFacts: {...}, untrustedPublisherClaims: {...} }`.
 QVariantMap buildConsentDialogModel(const Package& pkg,

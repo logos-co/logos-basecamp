@@ -182,8 +182,15 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
         const bool resolved = !depChanges.isEmpty()
             || !params.value(QStringLiteral("repositoryUrl")).toString().isEmpty();
 
-        // Surface authenticated trust verdict via IntentConsentPresenter ([BC-C5], BCP l.386).
-        const QVariantMap trust = installedTrust(name);
+        // Surface authenticated trust verdict via IntentConsentPresenter ([BC-C5], BCP l.386): what
+        // the Package Manager inspected for this request when it did (Fable's F7), else the
+        // installed record's.
+        QVariantMap trust = installedTrust(name);
+        if (const QByteArray signer = m_inspectedSigner ? m_inspectedSigner(dispatchId) : QByteArray();
+            !signer.isEmpty()) {
+            trust = logos::trust::inspectedSignerVerdict(
+                name, releaseTag, signer, m_publisherKeyring ? m_publisherKeyring->document() : logos::trust::TrustDocument{});
+        }
         emit installTrustUpdated(name, trust);
         emit installGateConfirmationRequested(name, releaseTag, depChanges,
                                               requesterName, bundled, resolved, dispatchId,

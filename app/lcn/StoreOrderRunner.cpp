@@ -47,6 +47,7 @@ void StoreOrderRunner::prepare(const QString& id, const QString& package, const 
             plan.package = package;
             plan.version = version;
             plan.approved = seen->commitment;
+            plan.signer = seen->signerPublicKey;
             plan.source = source;
             // One per approved request: a create whose answer was lost and is sent again returns the
             // same instance.

@@ -72,6 +72,13 @@ public:
     // Fable's F5: asked right before an approved uninstall is carried out, with the request it
     // answers; `go(false)` (the request is no longer pending, or that cannot be told) stops it and
     // nothing is changed. Unset: it goes on.
+    // Fable's F7: the signer the Package Manager's inspection verified for a confirmation, by its
+    // request; empty when none was inspected. The sheet's trust section shows it against the keyring,
+    // in place of the installed record's (a package not installed yet has none). Never a parameter,
+    // so no requester can put one there.
+    void setInspectedSigner(std::function<QByteArray(const QString& requestId)> signer) {
+        m_inspectedSigner = std::move(signer);
+    }
     using BeforeChange = std::function<void(const QString& requestId, std::function<void(bool go)> go)>;
     void setBeforeChange(BeforeChange before) { m_beforeChange = std::move(before); }
     void restoreAfterChange(const QString& change, bool made, std::function<void()> settled,
@@ -229,6 +236,7 @@ private:
     bool m_versionChangesOffered = false;   // fails closed (Fable's F2)
     std::function<bool()> m_changeInFlight;
     BeforeChange m_beforeChange;
+    std::function<QByteArray(const QString&)> m_inspectedSigner;
     // Runs `change` once m_beforeChange lets it; else tells the person and answers the request.
     void whenStillAsked(const QString& requestId, const QString& name, std::function<void()> change);
 
