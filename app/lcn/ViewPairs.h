@@ -36,6 +36,10 @@ struct ViewPair {
     QString state;    // "creating" | "ready" | "removing"
     bool usable = false;  // false when logosd could not provision the view at its start
     QString reason;       // why it is not usable, as logosd says it
+    // A built-in app's pair, stated by protected input (`ui_views.builtin_apps`), not made by
+    // `module create --package` (G984): logosd reports it `ready`, with both instances, at every
+    // start, and nothing uninstalls it.
+    bool configured = false;
 
     bool ready() const { return state == QLatin1String("ready"); }
     bool available() const { return ready() && usable; }
@@ -83,6 +87,18 @@ private:
 // not usable is refused with logosd's reason, and one being created or removed says so.
 std::optional<ViewPair> readyPairFor(const std::vector<ViewPair>& pairs, const QString& app,
                                      QString* errorOut = nullptr);
+
+// Where an app's view may run (Q-C (a), G982; the built-in apps' ruling, G984). A confined view host
+// takes any app. Until core's sandbox library confines one, a view host has the shell's authority,
+// as an in-process view has, so the app must be one the operator stated in protected input: listed
+// in `ui_views.in_process`, or, in a view host, a built-in app's configured pair. In-process needs
+// the listing. Nothing else opens, and there is no fallback.
+struct ViewOpening {
+    bool allowed = false;
+    bool processHost = false;  // in a view host of its own; otherwise in the shell's process
+};
+ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfined, bool listedInProcess,
+                              bool configuredPair);
 
 // daemon-config `ui_views`, as far as the shell needs it.
 struct UiViewsSettings {

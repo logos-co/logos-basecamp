@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BuiltInPairs.h"
 #include "DaemonCtlClient.h"
 #include "GrantBuilder.h"
 #include "ICoreRuntime.h"
@@ -67,6 +68,9 @@ struct NodeConnectionConfig {
     // host of its own, or does not open where there is none.
     QStringList inProcessApps;
     std::vector<ExtraModuleSpec> extraModules;
+    // Basecamp's built-in apps as configured view pairs (G984), written for a session Basecamp
+    // initializes: empty, managed mode takes them from the bundle (BuiltInPairs.h).
+    std::vector<BuiltInAppSpec> builtInApps;
 };
 
 struct ModuleRecordInfo {

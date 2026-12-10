@@ -33,6 +33,7 @@ struct PluginLoadRequest {
     QString backendModule;   // The backend's module, as the app's metadata names it
     QString backendInstance; // [G967 on] The backend instance logosd paired with the app's view
     QString viewKey;         // [G967 on] The pair id (its socket is `v<pair>`)
+    bool configuredPair = false; // [G984] a built-in app's pair, stated by protected input
     QString schemaPath;      // Optional `<app>_backend.lcnbd` contract schema path
     QString expectedContractRootHex;  // Optional BLAKE3-256 contract root hex
     QStringList prefetchModels;

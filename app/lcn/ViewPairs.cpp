@@ -98,6 +98,10 @@ std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8
         const Value* usable = e.find("usable");
         const bool usableKnown = usable && usable->is(Kind::Bool);
         p.usable = usableKnown && usable->as_bool();
+        // `configured` is absent on a pair `module create --package` made (G984).
+        const Value* configured = e.find("configured");
+        const bool configuredWellFormed = !configured || configured->is(Kind::Bool);
+        p.configured = configured && configured->is(Kind::Bool) && configured->as_bool();
         // backend and view are absent until created; a ready pair has both, and they differ. The
         // view instance's id is the Runtime's (G975), so nothing here derives it from the pair; the
         // shell checks it against the instance's own `ready` when it connects. The socket is where
@@ -108,7 +112,8 @@ std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8
         const bool namesAgree = isValidPairId(p.pair) && !p.app.isEmpty() && knownState && usableKnown &&
                                 sock.isAbsolute() && sock.fileName() == QStringLiteral("v%1.sock").arg(p.pair) &&
                                 (p.view.isEmpty() || p.view != p.backend) &&
-                                (!p.ready() || (!p.backend.isEmpty() && !p.view.isEmpty()));
+                                (!p.ready() || (!p.backend.isEmpty() && !p.view.isEmpty())) &&
+                                configuredWellFormed && (!p.configured || p.ready());
         if (!namesAgree) {
             if (dropped) dropped->append(p.pair.isEmpty() ? QStringLiteral("(an entry without a pair id)") : p.pair);
             continue;
@@ -137,6 +142,13 @@ std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8
         snap.pairs.push_back(std::move(p));
     }
     return snap;
+}
+
+ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfined, bool listedInProcess,
+                              bool configuredPair) {
+    if (processHostAvailable && (processHostConfined || listedInProcess || configuredPair)) return {true, true};
+    if (!processHostAvailable && listedInProcess) return {true, false};
+    return {};
 }
 
 std::optional<ViewPairsSnapshot> viewPairsFromCtlReply(const CtlReply& reply, QString* errorOut) {

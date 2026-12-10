@@ -89,6 +89,8 @@ set(LCN_RUNTIME_SOURCES
     lcn/ViewConnection.cpp
     lcn/ViewPairs.h
     lcn/ViewPairs.cpp
+    lcn/BuiltInPairs.h
+    lcn/BuiltInPairs.cpp
     lcn/GrantBuilder.h
     lcn/GrantBuilder.cpp
     lcn/SensitivePrompt.h

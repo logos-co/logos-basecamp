@@ -206,6 +206,7 @@ void PluginLoader::startLoadVerified(const PluginLoadRequest& incoming)
         }
         request.backendInstance = pair->backend;
         request.viewKey = pair->pair;
+        request.configuredPair = pair->configured;
 #endif
         if (!request.mainFilePath.isEmpty()) {
             const QString registered = m_coreModuleManager->registerModuleFile(request.mainFilePath);
@@ -309,10 +310,11 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         emit pluginLoadFailed(request.name, why);
     };
 
-    // Q-C (a) [G967 on]: where this app's view may run. A confined view host takes any app; until
-    // core's sandbox library confines one, a view host has the shell's authority as an in-process
-    // view has, so either runs only for an app the operator marked in protected input
-    // (daemon-config `ui_views.in_process`, never a field of the package). There is no fallback.
+    // Q-C (a) [G967 on], G984: where this app's view may run (decideViewOpening). A confined view
+    // host takes any app; until core's sandbox library confines one, a view host has the shell's
+    // authority as an in-process view has, so either runs only for an app the operator stated in
+    // protected input: `ui_views.in_process` (never a field of the package), or, in a view host, a
+    // built-in app's configured pair (`ui_views.builtin_apps`). There is no fallback.
     auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
     bool processHost = false;
     bool processHostConfined = false;
@@ -325,14 +327,16 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
 #else
     const bool marked = lcn && lcn->appMayRunInProcess(request.name);
 #endif
-    if (!processHostConfined && !marked) {
+    const auto opening =
+        logos::lcn::decideViewOpening(processHost, processHostConfined, marked, request.configuredPair);
+    if (!opening.allowed) {
         fail(QStringLiteral("%1 was not opened. Its view would run with Logos Basecamp's own authority: "
                             "this system has no confined view host, and the node's operator has not "
                             "allowed %1 to run inside Logos Basecamp (daemon-config ui_views.in_process).")
                  .arg(request.name));
         return;
     }
-    const bool useProcessIsolation = processHost;
+    const bool useProcessIsolation = opening.processHost;
 
     // The app's own view instance, if it has a backend; passive `modules: []` asset packs get none.
 #ifndef LOGOS_MOCK_BACKEND

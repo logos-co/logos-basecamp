@@ -1,6 +1,7 @@
 #include "LcnCoreRuntime.h"
 
 #include "ShortSocketDir.h"
+#include "../utils/LogosBasecampPaths.h"
 #include "../interfaces/DefaultApps.h"
 
 #include <logos/installer/core/Blake3.hpp>
@@ -310,6 +311,10 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
         for (const QString& a : sorted) apps.push_back(Value::text(a.toStdString()));
         uvEntries.push_back(Entry{Value::text("in_process"), Value::array(std::move(apps))});
     }
+    // G984: the built-in apps' pairs, which logosd composes a view instance each for.
+    if (!cfg.builtInApps.empty()) {
+        uvEntries.push_back(Entry{Value::text("builtin_apps"), builtInAppsList(cfg.builtInApps)});
+    }
     if (!cfg.viewLibPath.isEmpty()) {
         if (auto h = blake3File(cfg.viewLibPath)) {
             uvEntries.push_back(
@@ -380,6 +385,8 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
             }));
         }
     }
+    // G984: each built-in app's backend, a configured module started when its app opens.
+    for (const BuiltInAppSpec& b : cfg.builtInApps) modules.push_back(builtInBackendModule(b));
 
     for (const ExtraModuleSpec& em : cfg.extraModules) {
         if (em.instance.isEmpty() || em.module.isEmpty() || em.artifactPath.isEmpty()) continue;
@@ -467,7 +474,11 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                                       Entry{Value::text("object"), Value::bytes(catalogDigest32)},
                                       Entry{Value::text("storage"), Value::text("local")},
                                   })});
-        // No `readers`: logosd's default, lcn_call and basecamp_shell ([G967 on]).
+        // `readers`: logosd's default, lcn_call and basecamp_shell ([G967 on]), and with built-in
+        // apps their backends too, the whole list stated (G984).
+        if (!cfg.builtInApps.empty()) {
+            pmEntries.push_back(Entry{Value::text("readers"), packageManagerReaders(cfg.builtInApps)});
+        }
         pmEntries.push_back(Entry{Value::text("state"), Value::text("pm")});
         pmEntries.push_back(
             Entry{Value::text("storage"),
@@ -634,11 +645,31 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
     resolved.logosctlPath = resolveBinary(resolved.logosctlPath, QStringLiteral("logosctl"));
     resolved.moduleHostPath = resolveBinary(resolved.moduleHostPath, QStringLiteral("logos-module-host"));
     resolved.viewLibPath = resolveCompanionLib(resolved.viewLibPath, QLatin1String(kViewModule));
-    // Basecamp operates the node it starts: its own apps (those that come with it) are the ones
-    // marked to open in its process (Q-C (a)); the operator adds others with `daemon config`.
+    // G984: Basecamp's own apps are configured pairs, each backend's library and contract root
+    // taken from the bundle; one the bundle does not complete gets no pair and does not open.
+    if (resolved.builtInApps.empty()) {
+        const QString pluginsDir = LogosBasecampPaths::embeddedPluginsDirectory();
+        for (const QString& app : logos::defaultapps::apps()) {
+            const QString backend = logos::defaultapps::backendOf(app);
+            QString why;
+            if (auto spec = builtInAppFromBundle(
+                    app, resolveCompanionLib({}, backend),
+                    QDir(pluginsDir).filePath(app + QStringLiteral("/ui/") + backend + QStringLiteral(".lcnbd")),
+                    &why)) {
+                resolved.builtInApps.push_back(std::move(*spec));
+            } else {
+                qWarning().noquote() << "LcnCoreRuntime:" << why;
+            }
+        }
+    }
+    // Basecamp operates the node it starts. Where there is a view host (Linux), its own apps' views
+    // run in one, like any app's; elsewhere they run in its process, marked so (Q-C (a)). The
+    // operator adds other apps with `daemon config`.
+#if !(defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR))
     for (const QString& app : logos::defaultapps::apps()) {
         if (!resolved.inProcessApps.contains(app)) resolved.inProcessApps << app;
     }
+#endif
     resolved.pmLibPath = resolveCompanionLib(resolved.pmLibPath, QStringLiteral("logos_package_manager"));
     resolved.localStoreLibPath = resolveCompanionLib(resolved.localStoreLibPath, QStringLiteral("lcn_local_store"));
     resolved.httpsFetchLibPath = resolveCompanionLib(resolved.httpsFetchLibPath, QStringLiteral("https_fetch_module"));
@@ -1484,6 +1515,15 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
                                             const QString& packageName,
                                             const QString& packageVersion,
                                             QString* errorOut) {
+    // A built-in app is part of the deployment, not a package: its pair changes offline, with the
+    // bundle, and logosd refuses its uninstall steps (G984).
+    if (!packageName.isEmpty()) {
+        if (const auto pair = viewPairFor(packageName); pair && pair->configured) {
+            if (errorOut)
+                *errorOut = QStringLiteral("%1 comes with Logos Basecamp and is not uninstalled").arg(packageName);
+            return false;
+        }
+    }
     // 0. [G967 on] The app's view: its connections end (and with them every file id it held) and
     //    its view instance stops. logosd retires the view and removes the pair during
     //    revoke-auto-grants (G975); a view is never retired from here.

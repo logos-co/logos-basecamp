@@ -1,10 +1,11 @@
-// srcdeps: lcn/ViewPairs.cpp lcn/LcnCallClient.cpp lcn/DaemonCtlClient.cpp
+// srcdeps: lcn/ViewPairs.cpp lcn/LcnCallClient.cpp lcn/DaemonCtlClient.cpp lcn/BuiltInPairs.cpp
 //
 // The shell's side of per-app views ([G967 on], G980; tier5-plans/basecamp-per-app-plan.md §2.2–§2.6):
 // logosd's `view-pairs` answer and daemon-config `ui_views` it reads, and its clients of
 // `logosctl.sock` (`view-pairs`) and `lcn_call.sock` (wire `logos-core-nim.cli.v1`), run against
 // fakes that check what was sent.
 
+#include "../app/lcn/BuiltInPairs.h"
 #include "../app/lcn/LcnCallClient.h"
 #include "../app/lcn/ViewPairs.h"
 
@@ -423,6 +424,134 @@ private slots:
         const auto none = parseUiViews(logos::sdk::cbor::encode(Value::map({})));
         QVERIFY(none.has_value());
         QVERIFY(!none->present);
+    }
+
+    // G984: a built-in app's pair carries `configured: true`; logosd reports it ready, with both
+    // instances. A marker that is not a bool, or on a pair that is not ready, drops the entry.
+    void viewPairsReadTheConfiguredMarker()
+    {
+        auto withMarker = [](Value entry, Value marker) {
+            std::vector<Entry> es = entry.entries();
+            es.push_back(Entry{Value::text("configured"), std::move(marker)});
+            return Value::map(std::move(es));
+        };
+        QStringList dropped;
+        QString err;
+        const auto snap = parseViewPairsResult(
+            pairsAnswer({
+                withMarker(pairEntry("0c0c0c0c", "package_manager_ui", "ready", "m-v1", {}, "package_manager_ui_backend"),
+                           Value::boolean(true)),
+                pairEntry("0d0d0d0d", "wallet_ui", "ready"),
+                withMarker(pairEntry("0e0e0e0e", "notes_ui", "ready"), Value::boolean(false)),
+                withMarker(pairEntry("0f0f0f0f", "app_manager_ui", "ready"), Value::text("yes")),
+                withMarker(pairEntry("10101010", "film_ui", "creating", "-"), Value::boolean(true)),
+            }),
+            &err, &dropped);
+        QVERIFY2(snap.has_value(), qPrintable(err));
+        QCOMPARE(snap->pairs.size(), std::size_t(3));
+        QVERIFY(snap->pairs.at(0).configured);
+        QCOMPARE(snap->pairs.at(0).backend, QStringLiteral("package_manager_ui_backend"));
+        QVERIFY(snap->pairs.at(0).available());
+        QVERIFY(!snap->pairs.at(1).configured);
+        QVERIFY(!snap->pairs.at(2).configured);
+        QCOMPARE(dropped, QStringList({QStringLiteral("0f0f0f0f"), QStringLiteral("10101010")}));
+    }
+
+    // Q-C (a), G982, G984: a confined view host takes any app; an unconfined one only an app the
+    // operator stated (listed in-process, or a configured pair); in-process only a listed one.
+    void viewOpeningFollowsTheOperator()
+    {
+        struct Case { bool host, confined, listed, configured, allowed, inHost; };
+        const Case cases[] = {
+            {true, true, false, false, true, true},     // confined: any app
+            {true, false, false, false, false, false},  // unconfined, not stated: refused
+            {true, false, true, false, true, true},     // unconfined, listed: in the view host
+            {true, false, false, true, true, true},     // unconfined, configured pair: in the view host
+            {false, false, false, true, false, false},  // no view host, configured but not listed: refused
+            {false, false, true, false, true, false},   // no view host, listed: in-process
+            {false, false, true, true, true, false},    // no view host, both: in-process
+            {false, false, false, false, false, false},
+        };
+        for (const Case& c : cases) {
+            const ViewOpening o = decideViewOpening(c.host, c.confined, c.listed, c.configured);
+            QCOMPARE(o.allowed, c.allowed);
+            QCOMPARE(o.processHost, c.inHost);
+        }
+    }
+
+    // G984: what managed mode writes for the built-in apps: the backends' `modules` entries, the
+    // pairs in `ui_views.builtin_apps` and the Package Manager's readers.
+    void builtInPairsInTheManagedConfig()
+    {
+        BuiltInAppSpec pm;
+        pm.app = QStringLiteral("package_manager_ui");
+        pm.backend = QStringLiteral("package_manager_ui_backend");
+        pm.libPath = QStringLiteral("/b/lib/logos-core/libpackage_manager_ui_backend.so");
+        pm.libHash.assign(32, 0xAB);
+        pm.contractRoot.fill(0x11);
+        BuiltInAppSpec am = pm;
+        am.app = QStringLiteral("app_manager_ui");
+        am.backend = QStringLiteral("app_manager_ui_backend");
+        am.libPath = QStringLiteral("/b/lib/logos-core/libapp_manager_ui_backend.so");
+        am.contractRoot.fill(0x22);
+
+        const Value mod = builtInBackendModule(pm);
+        QCOMPARE(mod.entries().size(), std::size_t(3));  // implementation, instance, module: nothing else
+        QCOMPARE(textAt(mod, "instance"), QStringLiteral("package_manager_ui_backend"));
+        QCOMPARE(textAt(mod, "module"), QStringLiteral("package_manager_ui_backend"));
+        QVERIFY(!mod.find("configuration") && !mod.find("state_assignment") && !mod.find("permissions"));
+        const Value* impl = mod.find("implementation");
+        QVERIFY(impl && impl->is(Kind::Map));
+        QCOMPARE(textAt(*impl, "strategy"), QStringLiteral("hosted_dynamic"));
+        QCOMPARE(textAt(*impl, "placement"), QStringLiteral("process"));
+        const Value* art = impl->find("artifact");
+        QVERIFY(art && art->is(Kind::Map));
+        QCOMPARE(textAt(*art, "id"), QStringLiteral("package_manager_ui_backend"));
+        QCOMPARE(textAt(*art, "local_path"), pm.libPath);
+        QCOMPARE(textAt(*art, "hash_suite"), QStringLiteral("logos.hash-suite.blake3-256"));
+        const Value* hash = art->find("hash");
+        QVERIFY(hash && hash->is(Kind::Bytes) && hash->data().size() == 32 && hash->data()[0] == 0xAB);
+
+        const Value list = builtInAppsList({pm, am});
+        QVERIFY(list.is(Kind::Array));
+        QCOMPARE(list.items().size(), std::size_t(2));
+        const Value& first = list.items().at(0);  // ordered by app
+        QCOMPARE(first.entries().size(), std::size_t(3));  // app, backend, contract_root: nothing else
+        QCOMPARE(textAt(first, "app"), QStringLiteral("app_manager_ui"));
+        QCOMPARE(textAt(first, "backend"), QStringLiteral("app_manager_ui_backend"));
+        const Value* root = first.find("contract_root");
+        QVERIFY(root && root->is(Kind::Bytes) && root->data().size() == 32 && root->data()[0] == 0x22);
+        QCOMPARE(textAt(list.items().at(1), "app"), QStringLiteral("package_manager_ui"));
+
+        const Value readers = packageManagerReaders({pm, am});
+        QStringList names;
+        for (const Value& r : readers.items()) names << QString::fromStdString(std::string(r.text_view()));
+        QCOMPARE(names, QStringList({QStringLiteral("app_manager_ui_backend"), QStringLiteral("basecamp_shell"),
+                                     QStringLiteral("lcn_call"), QStringLiteral("package_manager_ui_backend")}));
+    }
+
+    // A built-in app the bundle does not complete gets no pair.
+    void builtInAppNeedsItsLibraryAndContract()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString lib = dir.filePath(QStringLiteral("libpackage_manager_ui_backend.so"));
+        const QString lcnbd = dir.filePath(QStringLiteral("package_manager_ui_backend.lcnbd"));
+        QFile lf(lib);
+        QVERIFY(lf.open(QIODevice::WriteOnly));
+        lf.write("not really a library");
+        lf.close();
+        QString why;
+        QVERIFY(!builtInAppFromBundle(QStringLiteral("package_manager_ui"), {}, lcnbd, &why));
+        QVERIFY2(why.contains(QStringLiteral("no library")), qPrintable(why));
+        QVERIFY(!builtInAppFromBundle(QStringLiteral("package_manager_ui"), lib, lcnbd, &why));
+        QVERIFY2(why.contains(QStringLiteral("cannot be read")), qPrintable(why));
+        QFile cf(lcnbd);
+        QVERIFY(cf.open(QIODevice::WriteOnly));
+        cf.write("not a contract description");
+        cf.close();
+        QVERIFY(!builtInAppFromBundle(QStringLiteral("package_manager_ui"), lib, lcnbd, &why));
+        QVERIFY2(why.contains(QStringLiteral("not a contract description")), qPrintable(why));
     }
 
     void cliMessageNamesPipesAndJsonOutput()
