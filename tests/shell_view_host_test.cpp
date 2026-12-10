@@ -22,6 +22,7 @@
 #include <logos/sdk/cbor.hpp>
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -33,6 +34,7 @@
 #include <sys/un.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <mutex>
@@ -261,7 +263,7 @@ private slots:
         });
         QCOMPARE(script.lastPick.title, QStringLiteral("Choose"));
         script.answer(picked);
-        QVERIFY(r.called);
+        QTRY_VERIFY(r.called);
         QVERIFY2(!r.error.isError(), qPrintable(r.error.code + QLatin1Char(' ') + r.error.message));
         QVERIFY(r.file);
         QCOMPARE(r.file->name, QStringLiteral("photo.png"));
@@ -273,7 +275,7 @@ private slots:
         QCOMPARE(opened[0].accessMode, O_RDONLY);
 
         host.closeFile(r.file->id);
-        QCOMPARE(m_fake->closed(), std::vector<std::uint64_t>{opened[0].id});
+        QTRY_COMPARE(m_fake->closed(), std::vector<std::uint64_t>{opened[0].id});
     }
 
     void aSaveIsANewFileRenamedOverTheChosenOne()
@@ -297,7 +299,7 @@ private slots:
         QCOMPARE(script.lastSave.name, QStringLiteral("report.txt"));
         script.answer(chosen);
         ::umask(oldMask);
-        QVERIFY(s.called);
+        QTRY_VERIFY(s.called);
         QVERIFY2(!s.error.isError(), qPrintable(s.error.code + QLatin1Char(' ') + s.error.message));
         QVERIFY(s.target);
         QCOMPARE(s.target->name, QStringLiteral("report.txt"));
@@ -324,7 +326,7 @@ private slots:
             committed = true;
             ce = e;
         });
-        QVERIFY(committed);
+        QTRY_VERIFY(committed);
         QVERIFY2(!ce.isError(), qPrintable(ce.code + QLatin1Char(' ') + ce.message));
         QCOMPARE(fileBytes(chosen), QByteArray("new bytes"));
         QVERIFY(!QFile::exists(temp));
@@ -347,7 +349,7 @@ private slots:
             s.error = e;
         });
         script.answer(chosen);
-        QVERIFY(s.target);
+        QTRY_VERIFY(s.target);
         const QString temp = host.pendingSavePath(s.target->id);
         QVERIFY(QFile::exists(temp));
         m_fake->writeInto(s.target->id, "partial");
@@ -355,7 +357,7 @@ private slots:
         QVERIFY(!QFile::exists(temp));
         QCOMPARE(fileBytes(chosen), QByteArray("kept"));
         QVERIFY(m_records->recorded().isEmpty());
-        QCOMPARE(m_fake->closed(), std::vector<std::uint64_t>{s.target->id});
+        QTRY_COMPARE(m_fake->closed(), std::vector<std::uint64_t>{s.target->id});
 
         // The host going away aborts what is left.
         SaveResult s2;
@@ -364,7 +366,7 @@ private slots:
             other.setActive(true);
             other.saveFile({}, [&s2](std::optional<qv::SaveTargetInfo> t, qv::HostError) { s2.target = t; });
             script.answer(chosen);
-            QVERIFY(s2.target);
+            QTRY_VERIFY(s2.target);
             QVERIFY(QFile::exists(other.pendingSavePath(s2.target->id)));
         }
         QVERIFY(m_records->recorded().isEmpty());
@@ -384,7 +386,7 @@ private slots:
         SaveResult s;
         host.saveFile({}, [&s](std::optional<qv::SaveTargetInfo> t, qv::HostError) { s.target = t; });
         script.answer(chosen);
-        QVERIFY(s.target);
+        QTRY_VERIFY(s.target);
         const QString temp = host.pendingSavePath(s.target->id);
         const QString other = m_dir.filePath(QStringLiteral("planted.txt"));
         put(other, "planted");
@@ -396,7 +398,7 @@ private slots:
             called = true;
             ce = e;
         });
-        QVERIFY(called);
+        QTRY_VERIFY(called);
         QCOMPARE(ce.code, QStringLiteral("BAD_FILE"));
         QCOMPARE(fileBytes(chosen), QByteArray("original"));
         QCOMPARE(fileBytes(temp), QByteArray("planted"));
@@ -419,13 +421,13 @@ private slots:
             SaveResult s;
             host.saveFile({}, [&s](std::optional<qv::SaveTargetInfo> t, qv::HostError) { s.target = t; });
             script.answer(chosen);
-            QVERIFY(s.target);
+            QTRY_VERIFY(s.target);
             const QString temp = host.pendingSavePath(s.target->id);
             QVERIFY(m_fake->writeInto(s.target->id, "partial download"));
             how(s.target->id);
             qv::HostError ce;
             host.commitSave(s.target->id, [&](qv::HostError e) { ce = e; });
-            QCOMPARE(ce.code, QStringLiteral("BAD_FILE"));
+            QTRY_COMPARE(ce.code, QStringLiteral("BAD_FILE"));
             QVERIFY2(ce.message.contains(expected), qPrintable(ce.message));
             QCOMPARE(fileBytes(chosen), QByteArray("original"));
             QVERIFY(!QFile::exists(temp));
@@ -435,6 +437,93 @@ private slots:
         plant([this](std::uint64_t id) { m_fake->markFailed(id); }, QStringLiteral("failed"));
         plant([this](std::uint64_t id) { m_fake->claimWritten(id, 4); }, QStringLiteral("holds 16 bytes, but the view instance wrote 4"));
         plant([this](std::uint64_t id) { m_fake->forgetEnd(id); }, QStringLiteral("did not say how long"));
+    }
+
+    // Q7 (Fable's QML step-1 review): the window never waits on the app's view instance. Planted: an
+    // instance that holds its answers. Each step returns at once and the shell stays BUSY; the answers,
+    // let go, finish each one. Control: the rows above, answered at once.
+    void theWindowNeverWaitsOnTheViewInstance()
+    {
+        ScriptedDialogs script;
+        ShellViewHost host(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+        host.setActive(true);
+        const QString chosen = m_dir.filePath(QStringLiteral("held.txt"));
+        put(chosen, "before");
+        QElapsedTimer t;
+
+        // The new file passed for a save: file_opened held.
+        m_fake->hold();
+        SaveResult s;
+        host.saveFile({}, [&s](std::optional<qv::SaveTargetInfo> target, qv::HostError e) {
+            s.called = true;
+            s.target = target;
+            s.error = e;
+        });
+        t.start();
+        script.answer(chosen);
+        QVERIFY2(t.elapsed() < 1000, qPrintable(QStringLiteral("the window waited %1 ms for file_opened").arg(t.elapsed())));
+        QVERIFY(!s.called);
+        SaveResult busy;
+        host.saveFile({}, [&busy](std::optional<qv::SaveTargetInfo>, qv::HostError e) {
+            busy.called = true;
+            busy.error = e;
+        });
+        QCOMPARE(busy.error.code, QStringLiteral("BUSY"));
+        m_fake->release();
+        QTRY_VERIFY(s.called);
+        QVERIFY2(s.target, qPrintable(s.error.code + QLatin1Char(' ') + s.error.message));
+        const std::uint64_t id = s.target->id;
+
+        // The commit's close: file_closed held. A second commit of the file is BUSY, and an abort
+        // while it waits leaves the file to the commit.
+        QVERIFY(m_fake->writeInto(id, "after"));
+        m_fake->hold();
+        bool committed = false;
+        qv::HostError ce;
+        t.restart();
+        host.commitSave(id, [&](qv::HostError e) {
+            committed = true;
+            ce = e;
+        });
+        QVERIFY2(t.elapsed() < 1000, qPrintable(QStringLiteral("the window waited %1 ms for file_closed").arg(t.elapsed())));
+        QVERIFY(!committed);
+        qv::HostError again;
+        host.commitSave(id, [&again](qv::HostError e) { again = e; });
+        QCOMPARE(again.code, QStringLiteral("BUSY"));
+        host.abortSave(id);
+        m_fake->release();
+        QTRY_VERIFY(committed);
+        QVERIFY2(!ce.isError(), qPrintable(ce.code + QLatin1Char(' ') + ce.message));
+        QCOMPARE(fileBytes(chosen), QByteArray("after"));
+        QVERIFY(m_records->recorded().isEmpty());
+
+        // A file passed for a pick, held, and the view gone before the answer: the instance closes
+        // what it opened, and nobody is answered.
+        const QString picked = m_dir.filePath(QStringLiteral("held-pick.txt"));
+        put(picked, "x");
+        m_fake->hold();
+        PickResult r;
+        {
+            ShellViewHost gone(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+            gone.setActive(true);
+            gone.pickFile({}, [&r](std::optional<qv::PickedFile> f, qv::HostError e) {
+                r.called = true;
+                r.file = f;
+                r.error = e;
+            });
+            t.restart();
+            script.answer(picked);
+            QVERIFY2(t.elapsed() < 1000, qPrintable(QStringLiteral("the window waited %1 ms for a pick").arg(t.elapsed())));
+        }
+        QTRY_COMPARE(m_fake->opened().size(), std::size_t{2});
+        const std::uint64_t pickedId = m_fake->opened().back().id;
+        m_fake->release();
+        const auto closedIt = [this, pickedId] {
+            const auto c = m_fake->closed();
+            return std::find(c.begin(), c.end(), pickedId) != c.end();
+        };
+        QTRY_VERIFY(closedIt());
+        QVERIFY(!r.called);
     }
 
     void theCleanupAtStartRemovesOnlyTheShellsFiles()

@@ -13,6 +13,10 @@
 //   shell closes the write id and waits for `file_closed`, checks the new file is still its own,
 //   syncs it, renames it over the chosen file and syncs the folder. Every other end removes it, and
 //   a start removes what a crash left (SaveRecords);
+// - nothing waits on the app's view instance on the window's thread (Fable's QML step-1 review, Q7):
+//   a file passed, a new file passed and the commit's close wait on a worker, and the answer comes
+//   back on the window's thread; other closes are not waited for. A pick or a save stays BUSY until
+//   the instance answers;
 // - images go through the sandbox's provider (SandboxImages), in process.
 #include <logos/qt/view/host.hpp>
 
@@ -125,9 +129,12 @@ private:
         int fd = -1;
         QString tempPath;
         QString chosenPath;
+        // A commit is under way off the window's thread: the descriptor and the new file are its own.
+        bool committing = false;
     };
-    // Ends a save: closes the write id (a barrier), removes the new file if it is still the shell's,
-    // closes the descriptor and forgets the record.
+    // Ends a save: removes the new file if it is still the shell's, closes the descriptor, forgets the
+    // record, and has the instance close the write id without waiting for it (Q7). A save being
+    // committed is left to its commit.
     void dropSave(std::uint64_t id);
     // Closes every open dialog of the view, as cancelled.
     void closeDialogs();

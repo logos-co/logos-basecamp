@@ -6,6 +6,7 @@
 
 #include <logos/sdk/wipe.hpp>
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDialog>
 #include <QDir>
@@ -17,6 +18,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QThreadPool>
 #include <QWidget>
 
 #include <cerrno>
@@ -57,6 +59,52 @@ bool sameFile(int fd, const QString& path)
 #endif
 
 SaveRecords* g_shared = nullptr;
+
+// The waits on the app's view instance (a file passed, a new file passed for a save, a close) run
+// here, never on the window's thread (Fable's QML step-1 review, Q7): the instance answers for the
+// app's own module, which in a confined host is an outside app's. One pool for the process; ending a
+// view connection fails its waits at once, so the pool's end at exit does not wait long.
+QThreadPool* instanceWaits()
+{
+    static QThreadPool pool;
+    static const bool sized = [] {
+        pool.setMaxThreadCount(8);
+        return true;
+    }();
+    (void)sized;
+    return &pool;
+}
+
+// Runs `work` off the window's thread and then `then(result)` on it (the application object's
+// thread), whether or not the ShellViewHost that asked still exists: `then` checks that itself.
+template <typename Work, typename Then>
+void offTheWindowThread(Work work, Then then)
+{
+    instanceWaits()->start([work = std::move(work), then = std::move(then)]() mutable {
+        auto result = work();
+        QCoreApplication* app = QCoreApplication::instance();
+        if (!app) return;
+        QMetaObject::invokeMethod(app, [then, result]() mutable { then(result); }, Qt::QueuedConnection);
+    });
+}
+
+// A wait whose answer nobody needs: the view instance closes a file id.
+void closeOnTheInstance(const std::shared_ptr<logos::lcn::ViewConnection>& connection, std::uint64_t id)
+{
+    if (!connection) return;
+    instanceWaits()->start([connection, id] { connection->closeFile(id); });
+}
+
+#ifdef SHELL_VIEW_HOST_HAS_POSIX
+// A save's new file goes: removed if it is still the shell's, its descriptor closed, its record
+// forgotten.
+void removeNewFile(int fd, const QString& tempPath, SaveRecords* records)
+{
+    if (sameFile(fd, tempPath)) ::unlink(QFile::encodeName(tempPath).constData());
+    ::close(fd);
+    if (records) records->remove(tempPath);
+}
+#endif
 
 QString checkText(const QString& text, int maxBytes, const char* what)
 {
@@ -291,21 +339,47 @@ void ShellViewHost::pickFile(const qv::PickRequest& request, PickDone done)
         return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("no file dialog for this view")));
     m_picking = true;
     std::weak_ptr<bool> alive = m_alive;
-    ShellFileDialogs::Close close = m_dialogs.pick(m_dialogParent, request, [this, alive, done](const QString& path) {
+    // Whether the dialog has answered, apart from m_picking: after a path, the pass keeps the view BUSY
+    // (Q7) while the dialog is already closed (Q5 keeps only an open dialog's close).
+    auto answered = std::make_shared<bool>(false);
+    ShellFileDialogs::Close close = m_dialogs.pick(m_dialogParent, request, [this, alive, done, answered](const QString& path) {
+        *answered = true;
         if (auto a = alive.lock(); !a || !*a) return;
-        m_picking = false;
         m_closePick = nullptr;
-        if (path.isEmpty()) return done(std::nullopt, hostError("CANCELLED"));
-        QString err;
-        const QVariantMap passed = m_connection->passPickedFile(path, &err);
-        if (passed.isEmpty()) return done(std::nullopt, hostError("BAD_FILE", err));
-        qv::PickedFile file;
-        file.id = passed.value(QStringLiteral("fileId")).toString().toULongLong();
-        file.name = passed.value(QStringLiteral("filename")).toString();
-        file.size = static_cast<std::uint64_t>(passed.value(QStringLiteral("totalBytes")).toLongLong());
-        done(file, {});
+        if (path.isEmpty()) {
+            m_picking = false;
+            return done(std::nullopt, hostError("CANCELLED"));
+        }
+        // The pass waits on the view instance: off the window's thread (Q7). BUSY until it answers.
+        struct Passed {
+            QVariantMap file;
+            QString error;
+        };
+        auto connection = m_connection;
+        offTheWindowThread(
+            [connection, path] {
+                Passed p;
+                p.file = connection->passPickedFile(path, &p.error);
+                return p;
+            },
+            [this, alive, done, connection](const Passed& p) {
+                const auto a = alive.lock();
+                const std::uint64_t id = p.file.value(QStringLiteral("fileId")).toString().toULongLong();
+                if (!a || !*a) {
+                    // Nobody asks for it now: the instance closes it.
+                    if (!p.file.isEmpty()) closeOnTheInstance(connection, id);
+                    return;
+                }
+                m_picking = false;
+                if (p.file.isEmpty()) return done(std::nullopt, hostError("BAD_FILE", p.error));
+                qv::PickedFile file;
+                file.id = id;
+                file.name = p.file.value(QStringLiteral("filename")).toString();
+                file.size = static_cast<std::uint64_t>(p.file.value(QStringLiteral("totalBytes")).toLongLong());
+                done(file, {});
+            });
     });
-    if (m_picking) m_closePick = std::move(close);  // not when it answered at once
+    if (!*answered) m_closePick = std::move(close);  // not when it answered at once
 }
 
 void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
@@ -317,8 +391,11 @@ void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
         return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("no save dialog for this view")));
     m_saving = true;
     std::weak_ptr<bool> alive = m_alive;
-    ShellFileDialogs::Close close = m_dialogs.save(m_dialogParent, request, [this, alive, done](const QString& chosen) {
+    auto answered = std::make_shared<bool>(false);  // as in pickFile
+    ShellFileDialogs::Close close = m_dialogs.save(m_dialogParent, request, [this, alive, done, answered](const QString& chosen) {
+        *answered = true;
         if (auto a = alive.lock(); !a || !*a) return;
+        // Every answer given here, before the instance is asked, ends the BUSY.
         m_saving = false;
         m_closeSave = nullptr;
         if (chosen.isEmpty()) return done(std::nullopt, hostError("CANCELLED"));
@@ -342,23 +419,41 @@ void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
             m_records->remove(temp);
             return done(std::nullopt, hostError("BAD_FILE", QStringLiteral("cannot create the new file: ") + why));
         }
-        const auto opened = m_connection->sendWriteFile(fd);
-        if (!opened.ok) {
-            if (sameFile(fd, temp)) ::unlink(QFile::encodeName(temp).constData());
-            ::close(fd);
-            m_records->remove(temp);
-            const QString code = opened.code ? QString::fromLatin1(logos::qt::abi_error_name(opened.code).data())
-                                             : QStringLiteral("UNAVAILABLE");
-            return done(std::nullopt, qv::HostError{code, QString::fromStdString(opened.message)});
-        }
-        m_saves[opened.file_id] = Save{fd, temp, target.absoluteFilePath()};
-        qv::SaveTargetInfo info;
-        info.id = opened.file_id;
-        info.name = name;
-        done(info, {});
+        // Passing it waits on the view instance: off the window's thread (Q7). BUSY until it answers.
+        m_saving = true;
+        auto connection = m_connection;
+        SaveRecords* records = m_records;
+        const QString chosenPath = target.absoluteFilePath();
+        offTheWindowThread([connection, fd] { return connection->sendWriteFile(fd); },
+                           [this, alive, done, connection, records, fd, temp, chosenPath,
+                            name](const logos::qt::uiview::FileOpened& opened) {
+                               const auto a = alive.lock();
+                               const bool here = a && *a;
+                               if (!opened.ok) {
+                                   removeNewFile(fd, temp, records);
+                                   if (!here) return;
+                                   m_saving = false;
+                                   const QString code =
+                                       opened.code ? QString::fromLatin1(logos::qt::abi_error_name(opened.code).data())
+                                                   : QStringLiteral("UNAVAILABLE");
+                                   return done(std::nullopt, qv::HostError{code, QString::fromStdString(opened.message)});
+                               }
+                               if (!here) {
+                                   // The view went while the instance opened it: nothing will be saved.
+                                   closeOnTheInstance(connection, opened.file_id);
+                                   removeNewFile(fd, temp, records);
+                                   return;
+                               }
+                               m_saving = false;
+                               m_saves[opened.file_id] = Save{fd, temp, chosenPath};
+                               qv::SaveTargetInfo info;
+                               info.id = opened.file_id;
+                               info.name = name;
+                               done(info, {});
+                           });
 #endif
     });
-    if (m_saving) m_closeSave = std::move(close);
+    if (!*answered) m_closeSave = std::move(close);
 }
 
 void ShellViewHost::commitSave(std::uint64_t id, CommitDone done)
@@ -369,51 +464,82 @@ void ShellViewHost::commitSave(std::uint64_t id, CommitDone done)
 #else
     const auto it = m_saves.find(id);
     if (it == m_saves.end()) return done(hostError("BAD_FILE", QStringLiteral("no save in progress for this file")));
+    if (it->second.committing) return done(hostError("BUSY", QStringLiteral("this file is being saved")));
+    it->second.committing = true;
     const Save s = it->second;
-    const auto fail = [this, id, &done](const QString& why) {
-        dropSave(id);
-        done(hostError("BAD_FILE", why));
+    // The order of relay-write-frame draft 3 ("The shell's order at SAVED"), off the window's thread:
+    // step 1 waits on the view instance (Q7). The descriptor and the new file are the commit's alone
+    // until it answers (dropSave leaves a committing save to it).
+    struct Committed {
+        bool ok = false;
+        QString why;
+        QString folderWarning;
     };
-    // The order of relay-write-frame draft 3 ("The shell's order at SAVED").
-    // 1. The write id closed, `file_closed` answered within the shell's deadline: no write lands after
-    //    it (every close is a barrier; Fable's W3).
-    QString err;
-    logos::qt::uiview::FileEnd end;
-    if (!m_connection->closeFile(id, &err, &end))
-        return fail(QStringLiteral("the view instance did not close the new file: ") + err);
-    // 2. Whole, as the instance wrote it (Fable's W2): not failed, and its length by the shell's own
-    //    descriptor is what the instance says it wrote.
-    if (end.failed) return fail(QStringLiteral("a write into the new file failed"));
-    if (!end.has_written) return fail(QStringLiteral("the view instance did not say how long the new file is"));
-    struct stat st{};
-    if (::fstat(s.fd, &st) != 0) return fail(QStringLiteral("cannot read the new file's length: ") + errnoText());
-    if (static_cast<std::uint64_t>(st.st_size) != end.written)
-        return fail(QStringLiteral("the new file holds %1 bytes, but the view instance wrote %2")
-                        .arg(static_cast<qulonglong>(st.st_size))
-                        .arg(static_cast<qulonglong>(end.written)));
-    // 3. The new file is still the one the shell made (fstat of its descriptor against lstat of the name).
-    if (!sameFile(s.fd, s.tempPath)) return fail(QStringLiteral("the new file is no longer the shell's own"));
-    // 4. Its bytes on the disk.
+    auto connection = m_connection;
+    SaveRecords* records = m_records;
+    const QString appName = m_appName;
+    std::weak_ptr<bool> alive = m_alive;
+    offTheWindowThread(
+        [connection, s, id] {
+            Committed c;
+            const auto fail = [&c](const QString& why) {
+                c.why = why;
+                return c;
+            };
+            // 1. The write id closed, `file_closed` answered within the shell's deadline: no write
+            //    lands after it (every close is a barrier; Fable's W3).
+            QString err;
+            logos::qt::uiview::FileEnd end;
+            if (!connection->closeFile(id, &err, &end))
+                return fail(QStringLiteral("the view instance did not close the new file: ") + err);
+            // 2. Whole, as the instance wrote it (Fable's W2): not failed, and its length by the
+            //    shell's own descriptor is what the instance says it wrote.
+            if (end.failed) return fail(QStringLiteral("a write into the new file failed"));
+            if (!end.has_written) return fail(QStringLiteral("the view instance did not say how long the new file is"));
+            struct stat st{};
+            if (::fstat(s.fd, &st) != 0) return fail(QStringLiteral("cannot read the new file's length: ") + errnoText());
+            if (static_cast<std::uint64_t>(st.st_size) != end.written)
+                return fail(QStringLiteral("the new file holds %1 bytes, but the view instance wrote %2")
+                                .arg(static_cast<qulonglong>(st.st_size))
+                                .arg(static_cast<qulonglong>(end.written)));
+            // 3. The new file is still the one the shell made (fstat of its descriptor against lstat
+            //    of the name).
+            if (!sameFile(s.fd, s.tempPath)) return fail(QStringLiteral("the new file is no longer the shell's own"));
+            // 4. Its bytes on the disk.
 #ifdef F_FULLFSYNC
-    if (::fcntl(s.fd, F_FULLFSYNC) != 0 && ::fsync(s.fd) != 0)
+            if (::fcntl(s.fd, F_FULLFSYNC) != 0 && ::fsync(s.fd) != 0)
 #else
-    if (::fsync(s.fd) != 0)
+            if (::fsync(s.fd) != 0)
 #endif
-        return fail(QStringLiteral("cannot sync the new file: ") + errnoText());
-    // 5. Over the chosen file.
-    if (::rename(QFile::encodeName(s.tempPath).constData(), QFile::encodeName(s.chosenPath).constData()) != 0)
-        return fail(QStringLiteral("cannot replace the chosen file: ") + errnoText());
-    // 6. The folder's entry on the disk.
-    const int dir = ::open(QFile::encodeName(QFileInfo(s.chosenPath).absolutePath()).constData(),
-                           O_RDONLY | O_CLOEXEC | O_DIRECTORY);
-    if (dir < 0 || ::fsync(dir) != 0)
-        qWarning().noquote() << "ShellViewHost:" << m_appName << "saved" << s.chosenPath
-                             << "but could not sync its folder:" << errnoText();
-    if (dir >= 0) ::close(dir);
-    ::close(s.fd);
-    m_saves.erase(id);
-    m_records->remove(s.tempPath);
-    done({});
+                return fail(QStringLiteral("cannot sync the new file: ") + errnoText());
+            // 5. Over the chosen file.
+            if (::rename(QFile::encodeName(s.tempPath).constData(), QFile::encodeName(s.chosenPath).constData()) != 0)
+                return fail(QStringLiteral("cannot replace the chosen file: ") + errnoText());
+            c.ok = true;
+            // 6. The folder's entry on the disk.
+            const int dir = ::open(QFile::encodeName(QFileInfo(s.chosenPath).absolutePath()).constData(),
+                                   O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+            if (dir < 0 || ::fsync(dir) != 0) c.folderWarning = errnoText();
+            if (dir >= 0) ::close(dir);
+            return c;
+        },
+        [this, alive, done, s, id, records, appName](const Committed& c) {
+            if (!c.folderWarning.isEmpty())
+                qWarning().noquote() << "ShellViewHost:" << appName << "saved" << s.chosenPath
+                                     << "but could not sync its folder:" << c.folderWarning;
+            // A failed commit removes the new file (if it is still the shell's); a done one was renamed.
+            // The write id was closed in step 1, or its close failed: it is not closed again.
+            if (c.ok) {
+                ::close(s.fd);
+                if (records) records->remove(s.tempPath);
+            } else {
+                removeNewFile(s.fd, s.tempPath, records);
+            }
+            const auto a = alive.lock();
+            if (!a || !*a) return;
+            m_saves.erase(id);
+            done(c.ok ? qv::HostError{} : hostError("BAD_FILE", c.why));
+        });
 #endif
 }
 
@@ -425,18 +551,22 @@ void ShellViewHost::dropSave(std::uint64_t id)
     if (it == m_saves.end()) return;
     const Save s = it->second;
     m_saves.erase(it);
-    if (m_connection) m_connection->closeFile(id);
+    // A commit under way has the file: it removes it, or renames it, when the instance answers.
+    if (s.committing) return;
+    // The instance's close is not waited for (Q7): the new file goes now, and a write the instance
+    // still makes lands in a file no name leads to.
+    closeOnTheInstance(m_connection, id);
 #ifdef SHELL_VIEW_HOST_HAS_POSIX
-    if (sameFile(s.fd, s.tempPath)) ::unlink(QFile::encodeName(s.tempPath).constData());
-    ::close(s.fd);
-#endif
+    removeNewFile(s.fd, s.tempPath, m_records);
+#else
     if (m_records) m_records->remove(s.tempPath);
+#endif
 }
 
 void ShellViewHost::closeFile(std::uint64_t id)
 {
     if (m_saves.count(id)) return dropSave(id);
-    if (m_connection) m_connection->closeFile(id);
+    closeOnTheInstance(m_connection, id);
 }
 
 void ShellViewHost::prompt(const qv::PromptRequest& request, PromptDone done)

@@ -1021,10 +1021,14 @@ private slots:
             req.name = QStringLiteral("saved.bin");
             std::optional<qv::SaveTargetInfo> target;
             qv::HostError se;
+            bool saved = false;
             host.saveFile(req, [&](std::optional<qv::SaveTargetInfo> t, qv::HostError e) {
+                saved = true;
                 target = t;
                 se = e;
             });
+            // The answer comes on the window's thread once the instance has the new file (Q7).
+            QTRY_VERIFY_WITH_TIMEOUT(saved, 15000);
             QVERIFY2(target, qUtf8Printable(se.code + QLatin1Char(' ') + se.message));
             const QString temp = host.pendingSavePath(target->id);
             QVERIFY(QFile::exists(temp));
@@ -1048,7 +1052,7 @@ private slots:
                 committed = true;
                 ce = e;
             });
-            QVERIFY(committed);
+            QTRY_VERIFY_WITH_TIMEOUT(committed, 15000);
             QVERIFY2(!ce.isError(), qUtf8Printable(ce.code + QLatin1Char(' ') + ce.message));
             QCOMPARE(fileBytes(chosen), content);
             QVERIFY(!QFile::exists(temp));

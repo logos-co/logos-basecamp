@@ -104,6 +104,23 @@ public:
     void claimWritten(std::uint64_t id, std::uint64_t n) { change(id, [n](Opened& o) { o.written = n; }); }
     void forgetEnd(std::uint64_t id) { change(id, [](Opened& o) { o.endKnown = false; }); }
 
+    // An instance that holds its answers (Q7): `file_opened` and `file_closed` wait until release().
+    void hold()
+    {
+        std::lock_guard<std::mutex> l(m_mu);
+        m_holding = true;
+    }
+    void release()
+    {
+        std::vector<std::pair<int, Value>> held;
+        {
+            std::lock_guard<std::mutex> l(m_mu);
+            m_holding = false;
+            held.swap(m_held);
+        }
+        for (auto& [fd, msg] : held) send(fd, std::move(msg));
+    }
+
 private:
     template <typename F>
     void change(std::uint64_t id, F f)
@@ -118,7 +135,20 @@ private:
         const auto body = logos::sdk::cbor::encode(
             Value::map({Entry{t("msg"), std::move(msg)}, Entry{t("protocol"), t(uv::kProtocol)}}));
         const auto bytes = uv::withLengthPrefix(body);
+        std::lock_guard<std::mutex> l(m_sendMu);
         return ::write(fd, bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size());
+    }
+    // A file answer, sent now or held (hold()).
+    void answer(int fd, Value msg)
+    {
+        {
+            std::lock_guard<std::mutex> l(m_mu);
+            if (m_holding) {
+                m_held.emplace_back(fd, std::move(msg));
+                return;
+            }
+        }
+        send(fd, std::move(msg));
     }
 
     void handle(int conn, const Value& msg)
@@ -151,8 +181,8 @@ private:
                 std::lock_guard<std::mutex> l(m_mu);
                 m_opened.push_back(rec);
             }
-            send(conn, Value::map({Entry{t("ev"), t("file_opened")}, Entry{t("req_id"), u(reqId)},
-                                   Entry{t("file_id"), u(rec.id)}, Entry{t("size"), u(rec.st.st_size)}}));
+            answer(conn, Value::map({Entry{t("ev"), t("file_opened")}, Entry{t("req_id"), u(reqId)},
+                                     Entry{t("file_id"), u(rec.id)}, Entry{t("size"), u(rec.st.st_size)}}));
         } else if (o == "close_file") {
             const Value* id = msg.find("file_id");
             const std::uint64_t fileId = id ? id->arg() : 0;
@@ -172,7 +202,7 @@ private:
                         }
                     }
             }
-            send(conn, Value::map(std::move(answer)));
+            this->answer(conn, Value::map(std::move(answer)));
         }
     }
 
@@ -237,6 +267,9 @@ private:
     std::vector<Opened> m_opened;
     std::vector<std::uint64_t> m_closed;
     std::uint64_t m_next = 41;
+    bool m_holding = false;
+    std::vector<std::pair<int, Value>> m_held;
+    std::mutex m_sendMu;
 };
 
 }  // namespace fakeview
