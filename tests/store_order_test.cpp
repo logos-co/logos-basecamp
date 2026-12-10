@@ -158,6 +158,7 @@ private slots:
     void theNoticesForARequestThatEnded();
     void anApprovalWithNoPlanFailsClosed();
     void anUndoRemovesWhatWasInstalled();
+    void aRefusedCreateClearsThePinItSet();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -609,6 +610,32 @@ void TestStoreOrder::anUndoRemovesWhatWasInstalled() {
     QVERIFY(!x.ok && x.changedSinceApproval);
     QVERIFY(!x.removedAgain);
     QVERIFY(!other.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
+}
+
+// Fable's smaller point on 70b4d0a: with the version installed before, a refused create left the pin
+// this step set. Planted control: with an instance there after the refusal, the pin stays (one may
+// run under it) and nothing is removed.
+void TestStoreOrder::aRefusedCreateClearsThePinItSet() {
+    FakeNode n;
+    n.versionsBefore = QStringList{QStringLiteral("1.2.0")};
+    n.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('a', 32));
+    n.createRefused = true;
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok);
+    QVERIFY(!o.removedAgain);
+    QCOMPARE(n.calls.mid(1), (QStringList{QStringLiteral("pin chat_ui_backend chat_ui@1.2.0"),
+                                          QStringLiteral("create chat_ui_backend bc-k1"),
+                                          QStringLiteral("unpin chat_ui_backend")}));
+
+    FakeNode control;
+    control.versionsBefore = QStringList{QStringLiteral("1.2.0")};
+    control.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('a', 32));
+    control.createRefused = true;
+    control.otherInstance = true;
+    const InstallOutcome c = runApprovedInstall(control.ops(), plan());
+    QVERIFY(!c.ok && c.startUnconfirmed);
+    QVERIFY(!control.calls.join(QLatin1Char('|')).contains(QStringLiteral("unpin")));
+    QVERIFY(!control.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
 }
 
 QTEST_MAIN(TestStoreOrder)

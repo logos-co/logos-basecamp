@@ -304,11 +304,16 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         QString e2;
         const auto others = ops.hasInstance(*module, &e2);
         if (others && !*others) {
-            // Nothing runs that module: the pin goes, then the package, if this added it.
-            if (added) ops.clearPin(*module, &e2);
+            // Nothing runs that module: the pin this step set goes, whether or not the version was
+            // here before (Fable's smaller point; logosd has no read of a pin, and this step's
+            // set-package-pin replaced whatever was there), then the package, if this added it.
+            QString pinErr;
+            const bool unpinned = ops.clearPin(*module, &pinErr);
             undo();
             return fail(QStringLiteral("failed"),
-                        QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why));
+                        unpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
+                                 : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
+                                       .arg(plan.package, plan.version, why, pinErr));
         }
         // An instance is there, or the list cannot be read: the create may have landed with its
         // answer lost (a timeout, an answer that did not decode), and an instance would then run from
