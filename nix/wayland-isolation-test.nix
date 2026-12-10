@@ -9,6 +9,8 @@
 #                in the host confined by core's entry: every write and the read outside refused,
 #   - Subtest E: the gate's control: the same host unconfined (a test-only build) writes them all,
 #   - Subtest F: the gate's XmlListModel read, refused at its import in the confined host.
+#   - Subtest G: a person types a dead-key sequence into a view importing Logos.Theme and
+#                Logos.Controls, in the confined host.
 #
 # Every host here confines itself (core's `view-host-sandbox`, a Landlock ABI of 3 or more): where it
 # cannot, the suite fails; nothing is skipped.
@@ -23,6 +25,7 @@
 , logosSdkCpp
 , logosViewModule
 , logosViewModuleRuntime
+, logosDesignSystem
 , viewHostSandbox ? null
 }:
 
@@ -42,12 +45,14 @@ common.stdenv.mkDerivation {
     pkgs.qt6.qtbase
     pkgs.qt6.qtdeclarative
     pkgs.qt6.qtwayland
+    pkgs.qt6.qtsvg
     pkgs.wayland
     pkgs.fontconfig
     pkgs.freetype
     logosSdkCpp
     logosViewModule
     logosViewModuleRuntime
+    logosDesignSystem
    ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
 
   dontUseCmakeConfigure = true;
@@ -56,7 +61,7 @@ common.stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     cmake -S tests/wayland_isolation -B build-wayland-isolation -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime}"
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${logosDesignSystem}"
     cmake --build build-wayland-isolation
     runHook postBuild
   '';
@@ -92,6 +97,7 @@ common.stdenv.mkDerivation {
     install -m 0644 tests/sandbox/evil_app/FileReach.qml $out/share/evil_app/FileReach.qml
     install -m 0644 -D -t $out/share/evil_app/reach tests/sandbox/evil_app/reach/*
     install -m 0644 tests/sandbox/evil_app/XmlReach.qml $out/share/evil_app/XmlReach.qml
+    install -m 0644 tests/sandbox/evil_app/Typing.qml $out/share/evil_app/Typing.qml
     cat > $out/bin/wayland-isolation-harness <<EOF
     #!${pkgs.runtimeShell}
     # The wayland isolation test outside a Nix build, as its check phase runs it: the gate (§5.2)

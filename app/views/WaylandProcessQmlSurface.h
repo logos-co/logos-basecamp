@@ -18,6 +18,8 @@ class QPushButton;
 class QQuickWidget;
 class QStackedWidget;
 
+class QWaylandSeat;
+class QWaylandSurface;
 #ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
 class QWaylandClient;
 class QWaylandQuickCompositor;
@@ -85,6 +87,10 @@ public:
     // The gate's control only (§5.2): takes `UNCONFINED-CONTROL` from the test's unconfined host in
     // place of `CONFINED`. Compiled into wayland_isolation_test alone, never into the shell.
     void acceptUnconfinedControlForTesting() { m_acceptUnconfinedControl = true; }
+    // Tests only (wayland_isolation_test, subtest G): the compositor's seat and the view's surface, to
+    // type into the view as a person's keyboard would.
+    QWaylandSeat* seatForTesting() const;
+    QWaylandSurface* viewSurfaceForTesting() const;
 #endif
 
 #ifdef BASECAMP_VIEW_HOST_TESTING

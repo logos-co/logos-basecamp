@@ -45,6 +45,7 @@
 #include <QtWaylandCompositor/QWaylandQuickCompositor>
 #include <QtWaylandCompositor/QWaylandQuickOutput>
 #include <QtWaylandCompositor/QWaylandQuickShellSurfaceItem>
+#include <QtWaylandCompositor/QWaylandSeat>
 #include <QtWaylandCompositor/QWaylandSurface>
 #include <QtWaylandCompositor/QWaylandXdgShell>
 #include <wayland-server-core.h>
@@ -184,6 +185,24 @@ bool WaylandProcessQmlSurface::confinementAvailable() {
     // probe is what stands behind it.
     return false;
 }
+
+#ifdef BASECAMP_VIEW_HOST_TESTING
+QWaylandSeat* WaylandProcessQmlSurface::seatForTesting() const {
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    return m_compositor ? m_compositor->defaultSeat() : nullptr;
+#else
+    return nullptr;
+#endif
+}
+
+QWaylandSurface* WaylandProcessQmlSurface::viewSurfaceForTesting() const {
+#ifdef LOGOS_HAS_WAYLAND_COMPOSITOR
+    return m_shellItem ? m_shellItem->surface() : nullptr;
+#else
+    return nullptr;
+#endif
+}
+#endif
 
 bool WaylandProcessQmlSurface::isAvailable(const QString& hostExecutableOverride) {
 #ifdef LOGOS_HAS_WAYLAND_COMPOSITOR

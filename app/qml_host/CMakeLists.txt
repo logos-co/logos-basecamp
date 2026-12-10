@@ -22,6 +22,11 @@ endif()
 set(BASECAMP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 include(${BASECAMP_APP_ROOT}/ViewHostSandbox.cmake)
 
+# The shared Logos QML modules (Logos.Theme, .Controls, .Icons, .Layouts) a view imports: the design
+# system is static QML plugins only, so the view host carries them in its own resources, as the shell's
+# main_ui does. No file of theirs is read at run time.
+find_package(LogosDesignSystem CONFIG REQUIRED)
+
 set(BASECAMP_QML_HOST_SOURCES
     main.cpp
     ControlHostServices.h
@@ -60,7 +65,9 @@ function(basecamp_qml_host_target name)
         LogosSdkQt::qt
         LogosViewModule::view_cbor
         LogosSdk::sdk
+        Logos::DesignSystem
     )
+    qt_import_qml_plugins(${name})
     basecamp_use_view_host_sandbox(${name})
 endfunction()
 

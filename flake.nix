@@ -475,7 +475,8 @@ PY
         }
         // lib.optionalAttrs pkgs.stdenv.isLinux {
           wayland-isolation-test = import ./nix/wayland-isolation-test.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime viewHostSandbox;
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime logosDesignSystem
+                    viewHostSandbox;
           };
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
