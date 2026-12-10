@@ -54,6 +54,8 @@ struct FakeNode {
     QString installedVersion = QStringLiteral("1.2.0");
     QString metaBackend = QStringLiteral("chat_ui_backend");
     bool createRefused = false;
+    int createRefusals = 0;       // this many creates are refused, then they answer
+    bool unreadableAfterCreate = false;
     bool otherInstance = false;   // after a refused create
     bool runningBefore = false;   // an instance of the module runs before the pin
     bool createTried = false;
@@ -97,14 +99,19 @@ struct FakeNode {
             calls << QStringLiteral("unpin %1").arg(m);
             return true;
         };
-        o.hasInstance = [this](const QString& m, QString*) -> std::optional<bool> {
+        o.hasInstance = [this](const QString& m, QString* err) -> std::optional<bool> {
             asked << m;
+            if (createTried && unreadableAfterCreate) {
+                *err = QStringLiteral("unreachable");
+                return std::nullopt;
+            }
             return createTried ? otherInstance : runningBefore;
         };
         o.create = [this](const QString& m, const QString& key, QString* err) -> std::optional<QString> {
             calls << QStringLiteral("create %1 %2").arg(m, key);
             createTried = true;
-            if (createRefused) {
+            if (createRefused || createRefusals > 0) {
+                if (createRefusals > 0) --createRefusals;
                 *err = QStringLiteral("invalid-params: the handoff carries another commitment");
                 return std::nullopt;
             }
@@ -134,7 +141,7 @@ private slots:
     void anotherCommitmentModelIsAnotherCommitment();
     void anotherVersionInstalledIsAChange();
     void aRefusedCreateUndoesWhatItAdded();
-    void aRefusedCreateKeepsAPinOthersUse();
+    void aCreateThatDidNotReportRemovesNothingUnderAnInstance();
     void anUnreadableInstallListChangesNothing();
     void theModuleComesFromTheAppMetadata();
     void inspectionReadsTheCommitmentAndTheVerifiedSigner();
@@ -224,14 +231,34 @@ void TestStoreOrder::aRefusedCreateUndoesWhatItAdded() {
                                           QStringLiteral("remove chat_ui@1.2.0")}));
 }
 
-void TestStoreOrder::aRefusedCreateKeepsAPinOthersUse() {
-    FakeNode n;
-    n.createRefused = true;
-    n.otherInstance = true;
-    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
-    QVERIFY(!o.ok);
-    QVERIFY(!n.calls.contains(QStringLiteral("unpin chat_ui_backend")));
-    QVERIFY(n.calls.contains(QStringLiteral("remove chat_ui@1.2.0")));
+// Fable's F3: a create that did not report while an instance of the module exists (its answer lost,
+// or another client's): nothing is removed, and the create goes once more with the same request key.
+// When that answers, it is the outcome; when it does not, the package and the pin stay. Planted
+// control: with no instance there, the same failure removes what it added (the case above).
+void TestStoreOrder::aCreateThatDidNotReportRemovesNothingUnderAnInstance() {
+    {
+        FakeNode n;
+        n.createRefusals = 1;
+        n.otherInstance = true;
+        const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+        QVERIFY2(o.ok, qUtf8Printable(o.message));
+        QCOMPARE(o.instance, QStringLiteral("m-0001"));
+        QCOMPARE(n.calls.mid(3), (QStringList{QStringLiteral("create chat_ui_backend bc-k1"),
+                                              QStringLiteral("create chat_ui_backend bc-k1")}));
+    }
+    for (const bool unreadable : {false, true}) {
+        FakeNode n;
+        n.createRefused = true;
+        n.otherInstance = true;
+        n.unreadableAfterCreate = unreadable;
+        const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+        QVERIFY(!o.ok);
+        QVERIFY(o.startUnconfirmed);
+        QVERIFY(!o.removedAgain);
+        QVERIFY2(o.message.contains(QStringLiteral("Nothing was removed")), qUtf8Printable(o.message));
+        QCOMPARE(n.calls.mid(3), (QStringList{QStringLiteral("create chat_ui_backend bc-k1"),
+                                              QStringLiteral("create chat_ui_backend bc-k1")}));
+    }
 }
 
 void TestStoreOrder::anUnreadableInstallListChangesNothing() {

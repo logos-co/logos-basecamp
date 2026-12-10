@@ -160,6 +160,10 @@ struct InstallOutcome {
     // Another version of the package is installed: this install would change it, so nothing was
     // written. That version.
     QString otherVersionInstalled;
+    // The create did not report, an instance of the module may be the one it made, and the create
+    // sent once more with the same request key did not report either: the package and the pin are
+    // left as they are (Fable's F3).
+    bool startUnconfirmed = false;
     QString module;
     QString instance;
 };

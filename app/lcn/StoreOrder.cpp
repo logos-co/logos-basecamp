@@ -250,15 +250,31 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
 
     // 4. The instance (for a UI app, logosd pairs its view and issues the automatic grants).
     step(InstallStep::Creating);
-    const auto instance = ops.create(*module, plan.requestKey, &err);
+    auto instance = ops.create(*module, plan.requestKey, &err);
     if (!instance || instance->isEmpty()) {
         const QString why = err;
-        // The pin goes when nothing else runs that module; then the package, if this added it.
         QString e2;
         const auto others = ops.hasInstance(*module, &e2);
-        if (added && others && !*others) ops.clearPin(*module, &e2);
-        undo();
-        return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why));
+        if (others && !*others) {
+            // Nothing runs that module: the pin goes, then the package, if this added it.
+            if (added) ops.clearPin(*module, &e2);
+            undo();
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why));
+        }
+        // An instance is there, or the list cannot be read: the create may have landed with its
+        // answer lost (a timeout, an answer that did not decode), and an instance would then run from
+        // this package under this pin (Fable's F3). Remove nothing; the same request key returns the
+        // same instance, so the create goes once more.
+        QString e3;
+        instance = ops.create(*module, plan.requestKey, &e3);
+        if (!instance || instance->isEmpty()) {
+            out.startUnconfirmed = true;
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 is installed, but whether it started could not be confirmed: %3. "
+                                       "Nothing was removed.")
+                            .arg(plan.package, plan.version, e3.isEmpty() ? why : e3));
+        }
     }
     out.ok = true;
     out.instance = *instance;
