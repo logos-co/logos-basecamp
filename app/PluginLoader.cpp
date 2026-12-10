@@ -277,10 +277,19 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
             const auto refused = m_coreModuleManager
                 ? m_coreModuleManager->lastRefusal(failedDependency)
                 : logos::integrity::Preflight();
-            emit pluginLoadFailed(request.name, refused.refusal.isEmpty()
+            QString message = refused.refusal.isEmpty()
                 ? QStringLiteral("Failed to load core dependencies for ") + request.name
                 : logos::integrity::refusalMessage(request.name, refused.culprit,
-                                                   refused.culpritDir, refused.problem));
+                                                   refused.culpritDir, refused.problem);
+#ifndef LOGOS_MOCK_BACKEND
+            // logosd's own words when it refused the start (a backend's sandbox placement this host
+            // does not offer, say), as an unusable pair's `reason` is shown.
+            auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+            const QString why = (refused.refusal.isEmpty() && lcn) ? lcn->lastStartError(failedDependency) : QString();
+            if (!why.isEmpty())
+                message = QStringLiteral("%1 cannot open: %2 did not start: %3").arg(request.name, failedDependency, why);
+#endif
+            emit pluginLoadFailed(request.name, message);
         });
 }
 

@@ -122,6 +122,10 @@ public:
     void stop();
     bool isConnected() const;
     QString lastError() const { return m_lastError; }
+    // logosd's message for the last start of `name` it refused, e.g. a sandbox placement this host
+    // does not offer; empty once a start of it succeeds. loadModule() runs on the dependency
+    // loader's thread, and the shell reads this on its own, so it is kept under a lock.
+    QString lastStartError(const QString& name) const;
 
     NodeConnectionMode nodeMode() const { return m_config.mode; }
     QString nodeModeName() const;
@@ -270,6 +274,9 @@ private:
     std::shared_ptr<IViewPairSource> m_pairSource;
     mutable std::mutex m_viewsMu;
     std::map<QString, std::shared_ptr<ViewConnection>> m_views;
+
+    mutable std::mutex m_startErrorsMu;
+    std::map<QString, QString> m_startErrors;
 
     mutable std::vector<ModuleRecordInfo> m_cachedModules;
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;

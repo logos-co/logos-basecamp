@@ -1094,8 +1094,25 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
         Value::map(std::move(entries)),
         std::nullopt,
         30000);
+    {
+        std::lock_guard<std::mutex> lock(m_startErrorsMu);
+        if (rep.ok) {
+            m_startErrors.erase(name);
+        } else {
+            QString why = QString::fromStdString(rep.error_message);
+            if (why.isEmpty()) why = QString::fromStdString(rep.error_reason);
+            if (why.isEmpty()) why = QStringLiteral("logosd gave no reason");
+            m_startErrors[name] = why;
+        }
+    }
     refreshCacheInternal();
     return rep.ok;
+}
+
+QString LcnCoreRuntime::lastStartError(const QString& name) const {
+    std::lock_guard<std::mutex> lock(m_startErrorsMu);
+    const auto it = m_startErrors.find(name);
+    return it == m_startErrors.end() ? QString() : it->second;
 }
 
 bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) {

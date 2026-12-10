@@ -506,6 +506,14 @@ private slots:
             QVERIFY(!managed.uninstallModuleCleanup(pm->backend, pm->backend, pm->app, {}, &err));
             QVERIFY2(err.contains(QStringLiteral("comes with Logos Basecamp")), qUtf8Printable(err));
             QVERIFY(managed.viewPairFor(pm->app).has_value());
+
+            // A start logosd refuses keeps its message for the load-failed dialog; none before it.
+            const QString absent = QStringLiteral("bc_live_no_such_module");
+            QVERIFY(managed.lastStartError(absent).isEmpty());
+            QVERIFY(!managed.loadModule(absent));
+            QVERIFY2(!managed.lastStartError(absent).isEmpty(), "a refused start left no message");
+            qInfo() << "logosd's refusal:" << managed.lastStartError(absent);
+            QVERIFY(managed.lastStartError(pm->backend).isEmpty());
             managed.stop();
         }
 
