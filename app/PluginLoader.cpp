@@ -575,7 +575,7 @@ void PluginLoader::recheckFailed(const QString& error)
 
 void PluginLoader::checkOpenViews(const logos::lcn::ViewPairsSnapshot& now)
 {
-    m_openViews.readSucceeded(m_clock.elapsed());
+    m_openViews.readSucceeded();
     for (const auto& [name, why] : m_openViews.noLongerHolding(now)) {
         viewClosed(name);  // reported once
         qWarning().noquote() << "PluginLoader:" << why << "Its view is closed.";

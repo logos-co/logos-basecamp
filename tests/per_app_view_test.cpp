@@ -590,16 +590,18 @@ private slots:
     }
 
     // Q9 (Fable's step-1 review): a re-check that cannot read view-pairs. The open views close only
-    // after kFailedReadsToClose failures in a row spanning kNoGoodReadToCloseMs since the last good
-    // read, with why; a good read starts the count again. Planted controls: fewer failures over a long
-    // time, or many in a short one, close nothing; with no view open nothing is counted.
+    // after kFailedReadsToClose failures in a row, the first of them kFailingToCloseMs old, with why; a
+    // good read starts the count again. Planted controls: fewer failures over a long time, or many in a
+    // short one, close nothing; with no view open nothing is counted. N1 (Fable's Q3/Q9 addendum): after
+    // an hour with no read (a machine asleep), failures a few seconds apart close nothing (planted
+    // control: counted from an hour back, as from the last good read before N1, both close at the third).
     void openViewsCloseAfterReadsFailInARow()
     {
         ViewPairsSnapshot on;
         on.revision = 3;
         OpenViewDecisions open;
         constexpr int n = OpenViewDecisions::kFailedReadsToClose;
-        constexpr qint64 window = OpenViewDecisions::kNoGoodReadToCloseMs;
+        constexpr qint64 window = OpenViewDecisions::kFailingToCloseMs;
         static_assert(n >= 2);
 
         // No view open: failures are not counted.
@@ -607,13 +609,18 @@ private slots:
 
         open.opened(QStringLiteral("chat_ui"), on);
         open.opened(QStringLiteral("storage_ui"), on);
-        open.readSucceeded(1000);
+        open.readSucceeded();
         // Many failures in a short time: the window is not passed.
         for (int i = 0; i < 3 * n; ++i) QVERIFY(open.readFailed(1000 + 100 * (i + 1), QStringLiteral("down")).empty());
+        // N1: a good read, then an hour with no read at all, then failures 3 s apart: not 30 s of failing.
+        open.readSucceeded();
+        const qint64 woke = 3600 * 1000;
+        for (int i = 0; i < 3 * n && 3000 * i < window; ++i)
+            QVERIFY2(open.readFailed(woke + 3000 * i, QStringLiteral("down")).empty(), qPrintable(QString::number(i)));
         // A good read starts it again; then fewer than n failures over a long time.
-        open.readSucceeded(5000);
+        open.readSucceeded();
         for (int i = 1; i < n; ++i) QVERIFY(open.readFailed(5000 + i * window, QStringLiteral("down")).empty());
-        // The n-th, past the window: both views, with why.
+        // The n-th, the first now past the window: both views, with why.
         const auto gone = open.readFailed(5000 + n * window, QStringLiteral("logosd did not answer view-pairs: timeout"));
         QCOMPARE(gone.size(), std::size_t(2));
         QCOMPARE(gone[0].first, QStringLiteral("chat_ui"));
@@ -622,7 +629,7 @@ private slots:
                  QStringLiteral("Logos Basecamp could not check that chat_ui is still the app it opened, %1 times in "
                                 "%2 s: logosd did not answer view-pairs: timeout")
                      .arg(n)
-                     .arg(n * window / 1000));
+                     .arg((n - 1) * window / 1000));
         // The caller closes them (PluginLoader::viewClosed); none is left to count.
         open.closed(QStringLiteral("chat_ui"));
         open.closed(QStringLiteral("storage_ui"));

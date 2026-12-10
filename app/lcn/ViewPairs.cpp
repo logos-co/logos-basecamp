@@ -185,9 +185,8 @@ std::vector<std::pair<QString, QString>> OpenViewDecisions::noLongerHolding(cons
     return out;
 }
 
-void OpenViewDecisions::readSucceeded(qint64 atMs) {
+void OpenViewDecisions::readSucceeded() {
     m_failedReads = 0;
-    m_lastGoodReadMs = atMs;
 }
 
 std::vector<std::pair<QString, QString>> OpenViewDecisions::readFailed(qint64 atMs, const QString& error) {
@@ -196,15 +195,15 @@ std::vector<std::pair<QString, QString>> OpenViewDecisions::readFailed(qint64 at
         m_failedReads = 0;
         return out;
     }
-    ++m_failedReads;
-    const qint64 sinceGood = atMs - m_lastGoodReadMs;
-    if (m_failedReads < kFailedReadsToClose || sinceGood < kNoGoodReadToCloseMs) return out;
+    if (++m_failedReads == 1) m_firstFailedReadMs = atMs;
+    const qint64 failingFor = atMs - m_firstFailedReadMs;
+    if (m_failedReads < kFailedReadsToClose || failingFor < kFailingToCloseMs) return out;
     for (const auto& open : m_open)
         out.emplace_back(open.first, QStringLiteral("Logos Basecamp could not check that %1 is still the app it "
                                                     "opened, %2 times in %3 s: %4")
                                          .arg(open.first)
                                          .arg(m_failedReads)
-                                         .arg(sinceGood / 1000)
+                                         .arg(failingFor / 1000)
                                          .arg(error));
     m_failedReads = 0;
     return out;
