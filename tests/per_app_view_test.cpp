@@ -720,6 +720,38 @@ private slots:
         QVERIFY(open.readFailed(5000 + (n + 1) * window, QStringLiteral("down")).empty());
     }
 
+    // N1 across a sleep (Fable's note on the rest of basecamp-ui's work; planning, 2026-12-10). On a
+    // clock that counts sleep, one failed read before an hour's sleep and two after are three failures
+    // with the first an hour old. A failed read more than kFailingToCloseMs after the one before it
+    // starts the run again: nothing closes on waking, and the run that starts then closes the view once
+    // it is kFailingToCloseMs old. Planted control (no new run): the second failure after waking closes
+    // the view.
+    void aFailedReadLongAfterTheOneBeforeStartsTheRunAgain()
+    {
+        ViewPairsSnapshot on;
+        on.revision = 3;
+        OpenViewDecisions open;
+        constexpr int n = OpenViewDecisions::kFailedReadsToClose;
+        constexpr qint64 window = OpenViewDecisions::kFailingToCloseMs;
+        static_assert(n <= 11);  // the run below has 11 failures when its window is passed
+        open.opened(QStringLiteral("chat_ui"), on);
+        open.readSucceeded();
+
+        QVERIFY(open.readFailed(10000, QStringLiteral("down")).empty());  // before the sleep
+        const qint64 woke = 10000 + 3600 * 1000;
+        // Failures 3 s apart from waking: none closes until the run that started on waking is 30 s old.
+        for (int k = 0; 3000 * k < window; ++k)
+            QVERIFY2(open.readFailed(woke + 3000 * k, QStringLiteral("down")).empty(),
+                     qPrintable(QStringLiteral("closed at failure %1 after waking").arg(k + 1)));
+        const auto gone = open.readFailed(woke + window, QStringLiteral("down"));
+        QCOMPARE(gone.size(), std::size_t(1));
+        QCOMPARE(gone[0].second,
+                 QStringLiteral("Logos Basecamp could not check that chat_ui is still the app it opened, "
+                                "%1 times in %2 s: down")
+                     .arg(window / 3000 + 1)
+                     .arg(window / 1000));
+    }
+
     // G1050 (basecamp-fixes): managed mode marks a built-in app in `in_process` only when the bundle
     // completed its pair; logosd refuses an `in_process` name that is no built-in app. Planted
     // control: with both pairs, both are marked, once each, after what the operator listed.

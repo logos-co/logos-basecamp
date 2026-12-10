@@ -151,7 +151,11 @@ public:
     // and the first of them is kFailingToCloseMs old, every open view is to close, with why. A good
     // read starts it again. Counted from the run's first failure, not from the last good read (N1 of
     // Fable's Q3/Q9 addendum): a machine that slept made no read, and three failures a few seconds
-    // after it wakes are not 30 s of failing. `atMs` is a monotonic clock in milliseconds.
+    // after it wakes are not 30 s of failing. And across a sleep (Fable's note on the rest of the work):
+    // on a clock that counts sleep, one failure before it and two after would be three over the sleep,
+    // so a failed read more than kFailingToCloseMs after the one before it starts the run again; the
+    // reads come every 3 s, or every 10 s on a node that does not answer, while a view is open.
+    // `atMs` is a monotonic clock in milliseconds.
     static constexpr int kFailedReadsToClose = 3;        // [IMPL]
     static constexpr qint64 kFailingToCloseMs = 30000;   // [IMPL] past a slow logosd's 10 s answers
     void readSucceeded();
@@ -163,6 +167,7 @@ private:
     std::vector<std::pair<QString, ViewPairsSnapshot>> m_open;
     int m_failedReads = 0;
     qint64 m_firstFailedReadMs = 0;  // when the run's first failure was; meaningful once m_failedReads > 0
+    qint64 m_lastFailedReadMs = 0;   // when the run's latest failure was; the same
 };
 
 // daemon-config `ui_views`, as far as the shell needs it.

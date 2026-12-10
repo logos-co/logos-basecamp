@@ -197,7 +197,10 @@ std::vector<std::pair<QString, QString>> OpenViewDecisions::readFailed(qint64 at
         m_failedReads = 0;
         return out;
     }
+    // N1 across a sleep: a failure long after the one before is the first of a new run.
+    if (m_failedReads > 0 && atMs - m_lastFailedReadMs > kFailingToCloseMs) m_failedReads = 0;
     if (++m_failedReads == 1) m_firstFailedReadMs = atMs;
+    m_lastFailedReadMs = atMs;
     const qint64 failingFor = atMs - m_firstFailedReadMs;
     if (m_failedReads < kFailedReadsToClose || failingFor < kFailingToCloseMs) return out;
     for (const auto& open : m_open)
