@@ -1114,6 +1114,13 @@ private slots:
         qInfo() << "A's backend's active grants before the uninstall:" << activeBefore << "of them logosd's:"
                 << protectedBefore;
         QVERIFY(protectedBefore >= 1);
+        // What an opening of A reads first, and what A's open view was opened on (f2feba2; Fable's
+        // "re-check open views").
+        const auto openedOn = managed.viewPairs(&err);
+        QVERIFY2(openedOn.has_value(), qUtf8Printable(err));
+        OpenViewDecisions openViews;
+        openViews.opened(a.name, *openedOn);
+        openViews.opened(b.name, *openedOn);
         ca->close();
         // The shell's uninstall by package: it finds A's instance (its pair's backend) itself.
         QVERIFY2(managed.uninstallPackage(a.name, a.version, &err), qUtf8Printable(err));
@@ -1125,6 +1132,41 @@ private slots:
         QCOMPARE(after->pairs.front().app, b.name);
         QVERIFY(after->pairs.front().available());
         QVERIFY(!managed.viewPairFor(a.name).has_value());
+        QCOMPARE(callOn(*cb, std::nullopt, "get_view_state").code, std::uint8_t{0});
+
+        // 10. Removed and installed again while A opens (Fable, 2026-12-10): A again through the
+        //     store step. The pair logosd makes for it is not the one the opening was decided on, so
+        //     the opening stops, and A's open view is closed; B's stands. The reads are logosd's own.
+        {
+            QString why;
+            const auto seenAgain = managed.inspectPackage(a.name, a.version, std::nullopt, &why);
+            QVERIFY2(seenAgain, qUtf8Printable(why));
+            InstallPlan again;
+            again.package = a.name;
+            again.version = a.version;
+            again.approved = seenAgain->commitment;
+            again.requestKey = QStringLiteral("two-apps-again-") + a.module;
+            const InstallOutcome made = managed.runApprovedInstall(again);
+            QVERIFY2(made.ok, qUtf8Printable(made.message));
+            QVERIFY(installedNames().contains(a.name));
+        }
+        const auto reinstalled = managed.viewPairs(&err);
+        QVERIFY2(reinstalled.has_value(), qUtf8Printable(err));
+        QVERIFY(reinstalled->revision != openedOn->revision);
+        const ViewPair* pairNow = nullptr;
+        for (const ViewPair& p : reinstalled->pairs)
+            if (p.app == a.name) pairNow = &p;
+        QVERIFY2(pairNow, "logosd made no pair for A installed again");
+        qInfo().noquote() << "A's pair before:" << pa.pair << pa.backend << pa.view << "after:" << pairNow->pair
+                          << pairNow->backend << pairNow->view;
+        const QString opening = openingStillHolds(*openedOn, *reinstalled, a.name);
+        QVERIFY2(opening == a.name + QStringLiteral(" was removed or installed again while it was opening."),
+                 qUtf8Printable(opening));
+        QVERIFY(openingStillHolds(*openedOn, *reinstalled, b.name).isEmpty());
+        const auto closing = openViews.noLongerHolding(*reinstalled);
+        QCOMPARE(closing.size(), std::size_t(1));
+        QCOMPARE(closing.front().first, a.name);
+        QCOMPARE(closing.front().second, a.name + QStringLiteral(" was removed or installed again while it was open."));
         QCOMPARE(callOn(*cb, std::nullopt, "get_view_state").code, std::uint8_t{0});
         cb->close();
 
