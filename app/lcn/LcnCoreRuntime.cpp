@@ -1628,6 +1628,37 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
                                             const QString& packageName,
                                             const QString& packageVersion,
                                             QString* errorOut) {
+    std::vector<logos::lcn::UninstallInstance> instances;
+    if (!instanceId.isEmpty()) instances.push_back({instanceId, moduleName});
+    return uninstallInstances(instances, packageName, packageVersion, errorOut);
+}
+
+bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& version, QString* errorOut) {
+    std::vector<logos::lcn::UninstallInstance> instances;
+    const std::vector<ModuleRecordInfo> records = listModuleRecords();
+    auto moduleOf = [&records](const QString& instance) {
+        for (const ModuleRecordInfo& r : records)
+            if (r.instance == instance) return r.module;
+        return QString();
+    };
+    auto add = [&instances](const QString& instance, const QString& module) {
+        for (const auto& i : instances)
+            if (i.instance == instance) return;
+        instances.push_back({instance, module});
+    };
+    if (const auto pair = viewPairFor(package); pair && !pair->backend.isEmpty())
+        add(pair->backend, moduleOf(pair->backend));
+    for (const ModuleRecordInfo& r : records)
+        if (r.packageName == package && (version.isEmpty() || r.packageVersion == version))
+            add(r.instance, r.module);
+    // Every instance stopped before anything of the package goes, and the package removed once,
+    // after all of them (Fable's F6).
+    return uninstallInstances(instances, package, version, errorOut);
+}
+
+bool LcnCoreRuntime::uninstallInstances(const std::vector<logos::lcn::UninstallInstance>& instances,
+                                        const QString& packageName, const QString& packageVersion,
+                                        QString* errorOut) {
     // A built-in app is part of the deployment, not a package: its pair changes offline, with the
     // bundle, and logosd refuses its uninstall steps (G984).
     if (!packageName.isEmpty()) {
@@ -1637,127 +1668,118 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
             return false;
         }
     }
-    // 0. [G967 on] The app's view: its connections end (and with them every file id it held) and
-    //    its view instance stops. logosd retires the view and removes the pair during
-    //    revoke-auto-grants (G975); a view is never retired from here.
+    // [G967 on] The app's view: its connections end (and with them every file id it held) and its
+    // view instance stops. logosd retires the view and removes the pair during revoke-auto-grants
+    // (G975); a view is never retired from here.
     if (!packageName.isEmpty()) closeAppView(packageName);
 
-    // 1. The grants lcn_call issued to this instance, revoked explicitly ([O2/G728]); logosd's
-    //    protected grants go with revoke-auto-grants (GrantBuilder::grantsIssuedByCli).
-    std::vector<GrantSummary> summaries;
-    for (const QVariant& g : listGrants(instanceId)) {
-        const QVariantMap gm = g.toMap();
-        const QVariantMap issuer = gm.value(QStringLiteral("issuer")).toMap();
-        summaries.push_back(GrantSummary{
-            gm.value(QStringLiteral("grant_id")).toString().toStdString(),
-            gm.value(QStringLiteral("status")).toString().toStdString(),
-            issuer.value(QStringLiteral("kind")).toString().toStdString(),
-            issuer.value(QStringLiteral("module")).toMap().value(QStringLiteral("module_instance_id")).toString().toStdString(),
-        });
-    }
-    const std::vector<std::string> grantIds = GrantBuilder::grantsIssuedByCli(summaries, kCliInstance);
-
-    const auto steps = GrantBuilder::planUninstallTeardown(
-        instanceId.toStdString(),
-        moduleName.toStdString(),
-        packageName.toStdString(),
-        packageVersion.toStdString(),
-        grantIds);
-
-    bool allOk = true;
-    for (const auto& step : steps) {
-        switch (step.kind) {
-        case UninstallTeardownStep::Kind::StopModule:
-            (void)unloadModule(QString::fromStdString(step.target));
-            break;
-        case UninstallTeardownStep::Kind::RetireModule:
-            if (m_ctl && !m_runtimeInstanceId.isEmpty()) {
-                // `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }`
-                // and `expected_execution_revision` ([P2-C1]).
-                const QString targetInst = QString::fromStdString(step.target);
-                const std::uint64_t execRev = queryExecutionRevision(targetInst).value_or(0);
-                (void)m_ctl->rcCallValue(
-                    "retire_module",
-                    Value::map({
-                        Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
-                        Entry{Value::text("target"),
-                              Value::map({
-                                  Entry{Value::text("module_instance_id"), Value::text(step.target)},
-                                  Entry{Value::text("runtime_instance_id"),
-                                        Value::text(m_runtimeInstanceId.toStdString())},
-                              })},
-                    }));
-            }
-            break;
-        case UninstallTeardownStep::Kind::RevokeGrant:
-            if (!revokeGrant(QString::fromStdString(step.extra),
-                             QStringLiteral("uninstall-cleanup"),
-                             errorOut)) {
-                allOk = false;
-            }
-            break;
-        case UninstallTeardownStep::Kind::RevokeAutoGrants:
-            if (m_ctl) {
-                std::string err;
-                const std::optional<std::string_view> inst =
-                    step.target.empty() ? std::nullopt : std::optional<std::string_view>(step.target);
-                const std::optional<std::string_view> pkg =
-                    step.extra.empty() ? std::nullopt : std::optional<std::string_view>(step.extra);
-                if (!m_ctl->revokeAutoGrants(inst, pkg, &err)) {
-                    if (errorOut && errorOut->isEmpty()) *errorOut = QString::fromStdString(err);
-                    allOk = false;
-                }
-            }
-            break;
-        case UninstallTeardownStep::Kind::ClearPackagePin:
-            if (m_ctl) {
-                (void)m_ctl->clearPackagePin(step.target);
-            }
-            break;
-        case UninstallTeardownStep::Kind::RemovePackage:
-            if (!step.target.empty()) {
-                // `logosctl package remove`'s command, through lcn_call's Package Manager
-                // route (S14); basecamp_shell only reads.
-                const LcnCallResult rm =
-                    m_cli ? m_cli->run(cliPackageCommand(QStringLiteral("remove"),
-                                                         QString::fromStdString(step.target),
-                                                         QString::fromStdString(step.extra)),
-                                       60000)
-                          : LcnCallResult{};
-                if (!rm.ok()) {
-                    if (errorOut && errorOut->isEmpty()) *errorOut = rm.failureText();
-                    allOk = false;
-                }
-            }
-            break;
+    // UninstallOrder.h has the order and what each step's answer means (Fable's F6).
+    logos::lcn::UninstallOps ops;
+    ops.cliGrants = [this](const QString& instance) {
+        // The grants lcn_call issued to this instance, revoked explicitly ([O2/G728]); logosd's
+        // protected grants go with revoke-auto-grants (GrantBuilder::grantsIssuedByCli).
+        std::vector<GrantSummary> summaries;
+        for (const QVariant& g : listGrants(instance)) {
+            const QVariantMap gm = g.toMap();
+            const QVariantMap issuer = gm.value(QStringLiteral("issuer")).toMap();
+            summaries.push_back(GrantSummary{
+                gm.value(QStringLiteral("grant_id")).toString().toStdString(),
+                gm.value(QStringLiteral("status")).toString().toStdString(),
+                issuer.value(QStringLiteral("kind")).toString().toStdString(),
+                issuer.value(QStringLiteral("module")).toMap().value(QStringLiteral("module_instance_id")).toString().toStdString(),
+            });
         }
-    }
-    refreshCacheInternal();
-    return allOk;
-}
+        QStringList out;
+        for (const std::string& id : GrantBuilder::grantsIssuedByCli(summaries, kCliInstance))
+            out << QString::fromStdString(id);
+        return out;
+    };
+    ops.stop = [this](const logos::lcn::UninstallInstance& i) { (void)unloadModule(i.instance); };
+    ops.stateOf = [this](const logos::lcn::UninstallInstance& i, QString* err) -> std::optional<QString> {
+        QString why;
+        const auto records = logos::lcn::allModuleRecords(modulePagesOf(m_ctl.get(), 10000), i.module, &why);
+        if (!records) {
+            if (err) *err = QStringLiteral("the Runtime's module records could not be read: %1").arg(why);
+            return std::nullopt;
+        }
+        const std::string want = i.instance.toStdString();
+        for (const Value& item : *records) {
+            const Value* inst = item.is(Kind::Map) ? item.find("instance") : nullptr;
+            if (!inst || !inst->is(Kind::Text) || inst->text_view() != want) continue;
+            const Value* state = item.find("state");
+            if (!state || !state->is(Kind::Text)) {
+                if (err) *err = QStringLiteral("the Runtime's record of %1 has no state").arg(i.instance);
+                return std::nullopt;
+            }
+            return QString::fromUtf8(state->text_view().data(), static_cast<int>(state->text_view().size()));
+        }
+        return QString();  // gone
+    };
+    ops.revokeAutoGrants = [this](const QString& instance, const QString& package, QString* err) {
+        if (!m_ctl) return true;
+        std::string e;
+        const std::string inst = instance.toStdString();
+        const std::string pkg = package.toStdString();
+        if (m_ctl->revokeAutoGrants(inst.empty() ? std::nullopt : std::optional<std::string_view>(inst),
+                                    pkg.empty() ? std::nullopt : std::optional<std::string_view>(pkg), &e))
+            return true;
+        if (err) *err = QString::fromStdString(e);
+        return false;
+    };
+    auto reasonOf = [](const CtlReply& rep) {
+        if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
+        if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
+        return QStringLiteral("logosd gave no reason");
+    };
+    ops.clearPin = [this, reasonOf](const QString& module, QString* err) {
+        if (!m_ctl) return true;
+        const CtlReply rep = m_ctl->clearPackagePin(module.toStdString());
+        if (rep.ok) return true;
+        if (err) *err = reasonOf(rep);
+        return false;
+    };
+    ops.retire = [this, reasonOf](const QString& instance, QString* err) {
+        if (!m_ctl || m_runtimeInstanceId.isEmpty()) {
+            if (err) *err = QStringLiteral("logosctl.sock is not available");
+            return false;
+        }
+        // `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }` and
+        // `expected_execution_revision` ([P2-C1]); read again on each try.
+        const std::optional<std::uint64_t> execRev = queryExecutionRevision(instance);
+        if (!execRev) {
+            if (err) *err = QStringLiteral("its execution revision could not be read");
+            return false;
+        }
+        const CtlReply rep = m_ctl->rcCallValue(
+            "retire_module",
+            Value::map({
+                Entry{Value::text("expected_execution_revision"), Value::uint(*execRev)},
+                Entry{Value::text("target"),
+                      Value::map({
+                          Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
+                          Entry{Value::text("runtime_instance_id"), Value::text(m_runtimeInstanceId.toStdString())},
+                      })},
+            }));
+        if (rep.ok) return true;
+        if (err) *err = reasonOf(rep);
+        return false;
+    };
+    ops.revokeGrant = [this](const QString& grantId, QString* err) {
+        return revokeGrant(grantId, QStringLiteral("uninstall-cleanup"), err);
+    };
+    ops.removePackage = [this](const QString& package, const QString& version, QString* err) {
+        // `logosctl package remove`'s command, through lcn_call's Package Manager route (S14);
+        // basecamp_shell only reads.
+        const LcnCallResult rm = m_cli ? m_cli->run(cliPackageCommand(QStringLiteral("remove"), package, version), 60000)
+                                       : LcnCallResult{};
+        if (rm.ok()) return true;
+        if (err) *err = rm.failureText();
+        return false;
+    };
+    ops.wait = [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); };
 
-bool LcnCoreRuntime::uninstallPackage(const QString& package, const QString& version, QString* errorOut) {
-    std::vector<std::pair<QString, QString>> instances;  // (instance, module)
-    const std::vector<ModuleRecordInfo> records = listModuleRecords();
-    auto moduleOf = [&records](const QString& instance) {
-        for (const ModuleRecordInfo& r : records)
-            if (r.instance == instance) return r.module;
-        return QString();
-    };
-    auto add = [&instances](const QString& instance, const QString& module) {
-        for (const auto& i : instances)
-            if (i.first == instance) return;
-        instances.emplace_back(instance, module);
-    };
-    if (const auto pair = viewPairFor(package); pair && !pair->backend.isEmpty())
-        add(pair->backend, moduleOf(pair->backend));
-    for (const ModuleRecordInfo& r : records)
-        if (r.packageName == package && (version.isEmpty() || r.packageVersion == version))
-            add(r.instance, r.module);
-    if (instances.empty()) return uninstallModuleCleanup(QString(), QString(), package, version, errorOut);
-    bool ok = true;
-    for (const auto& [instance, module] : instances)
-        ok = uninstallModuleCleanup(instance, module, package, version, errorOut) && ok;
+    const bool ok = logos::lcn::runUninstall(instances, packageName, packageVersion, ops, errorOut);
+    refreshCacheInternal();
     return ok;
 }
 

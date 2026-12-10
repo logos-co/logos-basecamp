@@ -7,6 +7,7 @@
 #include "LcnCallClient.h"
 #include "ShellClient.h"
 #include "StoreOrder.h"
+#include "UninstallOrder.h"
 #include "ViewConnection.h"
 #include "ViewPairs.h"
 
@@ -231,18 +232,19 @@ public:
     QVariantList listInstalledPackages(QString* errorOut = nullptr) const;
     QVariantList listAvailablePackages(QString* errorOut = nullptr) const;
 
-    // Full [BC-C5] uninstall teardown, logosd's order (G975): revoke-auto-grants ->
-    // clear-package-pin -> stop -> retire -> revoke_grant -> remove_package.
+    // One instance's uninstall (none: the package's automatic grants and the package), in
+    // UninstallOrder.h's order: stopped and seen stopped first, then revoke-auto-grants,
+    // clear-package-pin, retire, revoke_grant, and remove_package last ([BC-C5], G975, Fable's F6).
     bool uninstallModuleCleanup(const QString& instanceId,
                                 const QString& moduleName,
                                 const QString& packageName,
                                 const QString& packageVersion,
                                 QString* errorOut = nullptr);
 
-    // A package's uninstall: each of its instances (the Runtime's records that name it, and a UI
-    // app's paired backend) through uninstallModuleCleanup, the package removed with them; with no
-    // instance, its automatic grants revoked and the package removed. False, with `errorOut`, when a
-    // step failed.
+    // A package's uninstall: all of its instances (the Runtime's records that name it, and a UI
+    // app's paired backend) in one UninstallOrder.h run, every one stopped before anything goes and
+    // the package removed once, after all of them; with no instance, its automatic grants revoked
+    // and the package removed. False, with `errorOut`, when a step failed or ended the uninstall.
     bool uninstallPackage(const QString& package, const QString& version, QString* errorOut = nullptr);
 
     // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────
@@ -274,6 +276,8 @@ public:
     static std::vector<std::uint8_t> buildInitialTrustCbor(bool development);
 
 private:
+    bool uninstallInstances(const std::vector<logos::lcn::UninstallInstance>& instances, const QString& packageName,
+                            const QString& packageVersion, QString* errorOut);
     // The managed node's session directory, derived from the data directory in `sessionDir`
     // (never that directory itself); empty with `errorOut` set when no path fits.
     QString managedSessionDir(QString* errorOut) const;

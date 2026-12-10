@@ -1,0 +1,217 @@
+// srcdeps: lcn/UninstallOrder.cpp
+//
+// A package's uninstall respects each step's answer (Fable's F6 on 70b4d0a; UninstallOrder.h):
+// nothing goes while an instance runs, a pin or a retirement that fails keeps the package, and the
+// package is removed once, after every instance.
+
+#include "lcn/UninstallOrder.h"
+
+#include <QHash>
+#include <QTest>
+
+using logos::lcn::kRetireTries;
+using logos::lcn::kStopPollMs;
+using logos::lcn::kStopWaitMs;
+using logos::lcn::runUninstall;
+using logos::lcn::UninstallInstance;
+using logos::lcn::UninstallOps;
+
+namespace {
+
+// A node: each instance reads `state` until it was asked to stop, then `stopping` for
+// `stoppingReads` reads, then `after` (`unloaded` by default; empty: gone).
+struct Node {
+    struct Inst {
+        QString state = QStringLiteral("ready");
+        bool stopped = false;
+        int stoppingReads = 0;
+        QString after = QStringLiteral("unloaded");
+        bool ignoresStop = false;
+    };
+    QHash<QString, Inst> instances;
+    QStringList log;
+    int waits = 0;
+    bool stateUnreadable = false;
+    int retireRefusals = 0;   // this many retirements refused
+    bool pinRefused = false;
+
+    UninstallOps ops() {
+        UninstallOps o;
+        o.cliGrants = [this](const QString& i) { return QStringList{QStringLiteral("g-") + i}; };
+        o.stop = [this](const UninstallInstance& i) {
+            log << QStringLiteral("stop ") + i.instance;
+            if (!instances[i.instance].ignoresStop) instances[i.instance].stopped = true;
+        };
+        o.stateOf = [this](const UninstallInstance& i, QString* err) -> std::optional<QString> {
+            if (stateUnreadable) {
+                *err = QStringLiteral("deadline");
+                return std::nullopt;
+            }
+            Inst& in = instances[i.instance];
+            if (!in.stopped) return in.state;
+            if (in.stoppingReads > 0) {
+                --in.stoppingReads;
+                return QStringLiteral("stopping");
+            }
+            return in.after;
+        };
+        o.revokeAutoGrants = [this](const QString& i, const QString& p, QString*) {
+            log << QStringLiteral("auto %1 %2").arg(i, p);
+            return true;
+        };
+        o.clearPin = [this](const QString& m, QString* err) {
+            log << QStringLiteral("unpin ") + m;
+            if (pinRefused) *err = QStringLiteral("refused");
+            return !pinRefused;
+        };
+        o.retire = [this](const QString& i, QString* err) {
+            log << QStringLiteral("retire ") + i;
+            if (retireRefusals > 0) {
+                --retireRefusals;
+                *err = QStringLiteral("NOT_READY");
+                return false;
+            }
+            return true;
+        };
+        o.revokeGrant = [this](const QString& g, QString*) {
+            log << QStringLiteral("revoke ") + g;
+            return true;
+        };
+        o.removePackage = [this](const QString& p, const QString& v, QString*) {
+            log << QStringLiteral("remove %1@%2").arg(p, v);
+            return true;
+        };
+        o.wait = [this](int) { ++waits; };
+        return o;
+    }
+
+    int count(const QString& prefix) const {
+        int n = 0;
+        for (const QString& l : log) n += l.startsWith(prefix) ? 1 : 0;
+        return n;
+    }
+};
+
+const std::vector<UninstallInstance> kOne{{QStringLiteral("chat"), QStringLiteral("chat_ui_backend")}};
+
+}  // namespace
+
+class TestUninstallOrder : public QObject {
+    Q_OBJECT
+private slots:
+    void aBackendThatDoesNotStopEndsTheUninstall();
+    void aStateThatCannotBeReadEndsTheUninstall();
+    void stoppedMeansUnloadedErrorOrGone();
+    void aRetirementThatFailsKeepsThePackage();
+    void aPinThatCannotBeClearedKeepsThePackage();
+    void twoInstancesBothStopBeforeAnythingGoesAndThePackageGoesOnce();
+    void noInstanceRevokesItsAutomaticGrantsAndRemovesIt();
+};
+
+// Planted control: the same backend, stopping for three reads and then unloaded, is uninstalled.
+void TestUninstallOrder::aBackendThatDoesNotStopEndsTheUninstall() {
+    Node n;
+    n.instances[QStringLiteral("chat")].ignoresStop = true;
+    QString err;
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
+    QVERIFY2(err.contains(QStringLiteral("chat did not stop (it is ready)")), qUtf8Printable(err));
+    QCOMPARE(n.log, QStringList{QStringLiteral("stop chat")});
+    QCOMPARE(n.waits, kStopWaitMs / kStopPollMs);
+
+    Node control;
+    control.instances[QStringLiteral("chat")].stoppingReads = 3;
+    QString none;
+    QVERIFY2(runUninstall(kOne, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), control.ops(), &none),
+             qUtf8Printable(none));
+    QCOMPARE(control.waits, 3);
+    QCOMPARE(control.log, (QStringList{QStringLiteral("stop chat"), QStringLiteral("auto chat chat_ui"),
+                                       QStringLiteral("unpin chat_ui_backend"), QStringLiteral("retire chat"),
+                                       QStringLiteral("revoke g-chat"), QStringLiteral("remove chat_ui@1.0.0")}));
+}
+
+void TestUninstallOrder::aStateThatCannotBeReadEndsTheUninstall() {
+    Node n;
+    n.stateUnreadable = true;
+    QString err;
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QVERIFY2(err.contains(QStringLiteral("whether chat stopped could not be read: deadline")), qUtf8Printable(err));
+    QCOMPARE(n.log, QStringList{QStringLiteral("stop chat")});
+}
+
+void TestUninstallOrder::stoppedMeansUnloadedErrorOrGone() {
+    for (const QString& after : {QStringLiteral("unloaded"), QStringLiteral("error"), QString()}) {
+        Node n;
+        n.instances[QStringLiteral("chat")].after = after;
+        QString err;
+        QVERIFY2(runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err), qUtf8Printable(err));
+        QCOMPARE(n.count(QStringLiteral("remove ")), 1);
+    }
+    // `loaded` and `stopping` are not stopped.
+    for (const QString& after : {QStringLiteral("loaded"), QStringLiteral("stopping")}) {
+        Node n;
+        n.instances[QStringLiteral("chat")].after = after;
+        QString err;
+        QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+        QCOMPARE(n.count(QStringLiteral("remove ")), 0);
+    }
+}
+
+// Planted control: refused while the realization's cleanup runs, then taken, it goes on.
+void TestUninstallOrder::aRetirementThatFailsKeepsThePackage() {
+    Node n;
+    n.retireRefusals = 1000;
+    QString err;
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QVERIFY2(err.contains(QStringLiteral("chat could not be retired: NOT_READY")), qUtf8Printable(err));
+    QCOMPARE(n.count(QStringLiteral("retire ")), kRetireTries);
+    QCOMPARE(n.count(QStringLiteral("remove ")), 0);
+    QCOMPARE(n.count(QStringLiteral("revoke ")), 0);
+
+    Node control;
+    control.retireRefusals = 2;
+    QVERIFY(runUninstall(kOne, QStringLiteral("chat_ui"), QString(), control.ops(), &err));
+    QCOMPARE(control.count(QStringLiteral("retire ")), 3);
+    QCOMPARE(control.count(QStringLiteral("remove ")), 1);
+}
+
+void TestUninstallOrder::aPinThatCannotBeClearedKeepsThePackage() {
+    Node n;
+    n.pinRefused = true;
+    QString err;
+    QVERIFY(!runUninstall(kOne, QStringLiteral("chat_ui"), QString(), n.ops(), &err));
+    QVERIFY2(err.contains(QStringLiteral("the pin of chat_ui_backend could not be cleared: refused")), qUtf8Printable(err));
+    QCOMPARE(n.count(QStringLiteral("retire ")), 0);
+    QCOMPARE(n.count(QStringLiteral("remove ")), 0);
+}
+
+// 70b4d0a ran the whole teardown per instance: the first pass cleared the pin and removed the
+// package while the second instance still ran.
+void TestUninstallOrder::twoInstancesBothStopBeforeAnythingGoesAndThePackageGoesOnce() {
+    Node n;
+    const std::vector<UninstallInstance> two{{QStringLiteral("a"), QStringLiteral("chat_ui_backend")},
+                                             {QStringLiteral("b"), QStringLiteral("chat_ui_backend")}};
+    n.instances[QStringLiteral("b")].stoppingReads = 2;
+    QString err;
+    QVERIFY2(runUninstall(two, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err), qUtf8Printable(err));
+    QCOMPARE(n.log, (QStringList{QStringLiteral("stop a"), QStringLiteral("stop b"), QStringLiteral("auto a chat_ui"),
+                                 QStringLiteral("unpin chat_ui_backend"), QStringLiteral("retire a"),
+                                 QStringLiteral("revoke g-a"), QStringLiteral("auto b chat_ui"),
+                                 QStringLiteral("retire b"), QStringLiteral("revoke g-b"),
+                                 QStringLiteral("remove chat_ui@1.0.0")}));
+
+    // The second one never stops: nothing of the package goes, the first instance's teardown included.
+    Node stuck;
+    stuck.instances[QStringLiteral("b")].ignoresStop = true;
+    QVERIFY(!runUninstall(two, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), stuck.ops(), &err));
+    QCOMPARE(stuck.log, (QStringList{QStringLiteral("stop a"), QStringLiteral("stop b")}));
+}
+
+void TestUninstallOrder::noInstanceRevokesItsAutomaticGrantsAndRemovesIt() {
+    Node n;
+    QString err;
+    QVERIFY(runUninstall({}, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
+    QCOMPARE(n.log, (QStringList{QStringLiteral("auto  chat_ui"), QStringLiteral("remove chat_ui@1.0.0")}));
+}
+
+QTEST_MAIN(TestUninstallOrder)
+#include "uninstall_order_test.moc"

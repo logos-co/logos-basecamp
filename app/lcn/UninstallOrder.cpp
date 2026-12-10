@@ -1,0 +1,120 @@
+#include "UninstallOrder.h"
+
+#include <QSet>
+
+namespace logos::lcn {
+
+namespace {
+
+void firstError(QString* out, const QString& text) {
+    if (out && out->isEmpty()) *out = text;
+}
+
+QString orUnknown(const QString& why) {
+    return why.isEmpty() ? QStringLiteral("no reason given") : why;
+}
+
+}  // namespace
+
+bool isStoppedState(const QString& state) {
+    return state == QLatin1String("unloaded") || state == QLatin1String("error");
+}
+
+bool runUninstall(const std::vector<UninstallInstance>& instances, const QString& package, const QString& version,
+                  const UninstallOps& ops, QString* errorOut) {
+    auto wait = [&ops](int ms) {
+        if (ops.wait) ops.wait(ms);
+    };
+
+    // The grants lcn_call issued, read while the instances still exist.
+    std::vector<QStringList> cliGrants;
+    for (const UninstallInstance& i : instances)
+        cliGrants.push_back(ops.cliGrants ? ops.cliGrants(i.instance) : QStringList());
+
+    // 1. Every instance stopped, and seen stopped or gone, before anything else changes.
+    for (const UninstallInstance& i : instances)
+        if (ops.stop) ops.stop(i);
+    for (const UninstallInstance& i : instances) {
+        QString last;
+        for (int waited = 0;; waited += kStopPollMs) {
+            QString why;
+            const std::optional<QString> state = ops.stateOf ? ops.stateOf(i, &why) : std::optional<QString>();
+            if (!state) {
+                firstError(errorOut, QStringLiteral("whether %1 stopped could not be read: %2. Nothing was removed.")
+                                         .arg(i.instance, orUnknown(why)));
+                return false;
+            }
+            if (state->isEmpty() || isStoppedState(*state)) break;
+            last = *state;
+            if (waited >= kStopWaitMs) {
+                firstError(errorOut, QStringLiteral("%1 did not stop (it is %2). Nothing was removed.")
+                                         .arg(i.instance, last));
+                return false;
+            }
+            wait(kStopPollMs);
+        }
+    }
+
+    // 2. Per instance: automatic grants, the pin (once per module), the retirement, lcn_call's grants.
+    bool allOk = true;
+    QSet<QString> cleared;
+    if (instances.empty() && !package.isEmpty() && ops.revokeAutoGrants) {
+        QString why;
+        if (!ops.revokeAutoGrants(QString(), package, &why)) {
+            firstError(errorOut, orUnknown(why));
+            allOk = false;
+        }
+    }
+    for (std::size_t n = 0; n < instances.size(); ++n) {
+        const UninstallInstance& i = instances[n];
+        if (ops.revokeAutoGrants) {
+            QString why;
+            if (!ops.revokeAutoGrants(i.instance, package, &why)) {
+                firstError(errorOut, orUnknown(why));
+                allOk = false;
+            }
+        }
+        if (!i.module.isEmpty() && !cleared.contains(i.module)) {
+            QString why;
+            if (ops.clearPin && !ops.clearPin(i.module, &why)) {
+                firstError(errorOut, QStringLiteral("the pin of %1 could not be cleared: %2. The package was not removed.")
+                                         .arg(i.module, orUnknown(why)));
+                return false;
+            }
+            cleared.insert(i.module);
+        }
+        if (ops.retire) {
+            QString why;
+            bool retired = false;
+            for (int t = 0; t < kRetireTries && !retired; ++t) {
+                if (t > 0) wait(kRetireRetryMs);
+                why.clear();
+                retired = ops.retire(i.instance, &why);
+            }
+            if (!retired) {
+                firstError(errorOut, QStringLiteral("%1 could not be retired: %2. The package was not removed.")
+                                         .arg(i.instance, orUnknown(why)));
+                return false;
+            }
+        }
+        for (const QString& grant : cliGrants[n]) {
+            QString why;
+            if (ops.revokeGrant && !ops.revokeGrant(grant, &why)) {
+                firstError(errorOut, orUnknown(why));
+                allOk = false;
+            }
+        }
+    }
+
+    // 3. The package, once.
+    if (!package.isEmpty() && ops.removePackage) {
+        QString why;
+        if (!ops.removePackage(package, version, &why)) {
+            firstError(errorOut, orUnknown(why));
+            allOk = false;
+        }
+    }
+    return allOk;
+}
+
+}  // namespace logos::lcn

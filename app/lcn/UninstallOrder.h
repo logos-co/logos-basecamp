@@ -1,0 +1,67 @@
+#pragma once
+// A package's uninstall, in Fable's order (basecamp-builtin-backends.md, the upgrade order, which
+// uninstall shares; G975 for logosd's part), with each step's answer respected (Fable's F6 on
+// 70b4d0a):
+//
+//   1. Every instance of the package is asked to stop; then each one's state is read until it is
+//      stopped (`unloaded` or `error`) or gone. A stop is accepted at `stopping` and completes later
+//      (RUNTIME l.3551-3556), so the state is what counts, not the stop's answer. One that is still
+//      running at the deadline, or whose state cannot be read, ends the uninstall: nothing of the
+//      app runs while its grants, its pin and its package go.
+//   2. Per instance: logosd's revoke-auto-grants (for a UI app it removes the app's view pair), the
+//      pin cleared (once per module), the instance retired, then the grants lcn_call issued to it
+//      revoked. A pin that cannot be cleared, or an instance that cannot be retired, ends the
+//      uninstall: an instance left unretired with its package removed would make every later install of
+//      it look "running already".
+//   3. The package removed, once, after every instance is done.
+//
+// Pure: the Runtime, logosd and the Package Manager are UninstallOps; LcnCoreRuntime wires them.
+#include <QString>
+#include <QStringList>
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+namespace logos::lcn {
+
+struct UninstallInstance {
+    QString instance;
+    QString module;   // empty when the Runtime's record did not say
+};
+
+struct UninstallOps {
+    // Asks the Runtime to stop the instance. Its answer is not the end: the state read after it is.
+    std::function<void(const UninstallInstance&)> stop;
+    // The instance's lifecycle state now (RUNTIME `state`: unloaded, loaded, ready, stopping,
+    // error); empty when the Runtime no longer lists it; nullopt, with `err`, when it cannot be read.
+    std::function<std::optional<QString>(const UninstallInstance&, QString* err)> stateOf;
+    // logosd's revoke-auto-grants for the instance (empty when there is none) and the package.
+    std::function<bool(const QString& instance, const QString& package, QString* err)> revokeAutoGrants;
+    std::function<bool(const QString& module, QString* err)> clearPin;
+    std::function<bool(const QString& instance, QString* err)> retire;
+    // The grants lcn_call issued to the instance ([O2/G728]), read before anything is changed.
+    std::function<QStringList(const QString& instance)> cliGrants;
+    std::function<bool(const QString& grantId, QString* err)> revokeGrant;
+    std::function<bool(const QString& package, const QString& version, QString* err)> removePackage;
+    // Waits between reads of the state, and between tries of a retirement.
+    std::function<void(int ms)> wait;
+};
+
+// How long an instance has to reach a stopped state, how often it is read meanwhile, and how many
+// times a retirement is tried (the Runtime answers NOT_READY while the realization's cleanup runs).
+inline constexpr int kStopWaitMs = 30000;
+inline constexpr int kStopPollMs = 250;
+inline constexpr int kRetireTries = 8;
+inline constexpr int kRetireRetryMs = 500;
+
+// True when the lifecycle state counts as stopped for the uninstall.
+bool isStoppedState(const QString& state);
+
+// Runs the uninstall of `package@version` with its `instances` (none: its automatic grants revoked
+// and the package removed). False, with the first reason in `errorOut`, when a step failed; a step
+// that ends the uninstall leaves everything after it undone, the package included.
+bool runUninstall(const std::vector<UninstallInstance>& instances, const QString& package, const QString& version,
+                  const UninstallOps& ops, QString* errorOut);
+
+}  // namespace logos::lcn
