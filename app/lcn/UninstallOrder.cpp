@@ -113,22 +113,30 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
             return false;
         }
     }
+    // One instance's teardown ends before the next one's starts (Fable's smaller point on f6fe657):
+    // a step that fails for a later instance leaves the earlier ones retired, and says so. The
+    // instance list is read again on the next uninstall, so it finishes the rest.
+    QStringList retiredSoFar;
+    const auto notRemoved = [&retiredSoFar]() {
+        if (retiredSoFar.isEmpty()) return QStringLiteral("The package was not removed.");
+        return QStringLiteral("The package was not removed; %1 already retired. Uninstalling it again finishes the rest.")
+            .arg(retiredSoFar.join(QStringLiteral(", ")));
+    };
     for (std::size_t n = 0; n < instances.size(); ++n) {
         const UninstallInstance& i = instances[n];
         if (ops.revokeAutoGrants) {
             QString why;
             if (!ops.revokeAutoGrants(i.instance, package, &why)) {
-                firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2. The package "
-                                                    "was not removed.")
-                                         .arg(i.instance, orUnknown(why)));
+                firstError(errorOut, QStringLiteral("the automatic grants of %1 could not be revoked: %2. %3")
+                                         .arg(i.instance, orUnknown(why), notRemoved()));
                 return false;
             }
         }
         if (!i.module.isEmpty() && !cleared.contains(i.module)) {
             QString why;
             if (ops.clearPin && !ops.clearPin(i.module, &why)) {
-                firstError(errorOut, QStringLiteral("the pin of %1 could not be cleared: %2. The package was not removed.")
-                                         .arg(i.module, orUnknown(why)));
+                firstError(errorOut, QStringLiteral("the pin of %1 could not be cleared: %2. %3")
+                                         .arg(i.module, orUnknown(why), notRemoved()));
                 return false;
             }
             cleared.insert(i.module);
@@ -142,10 +150,11 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
                 retired = ops.retire(i.instance, &why);
             }
             if (!retired) {
-                firstError(errorOut, QStringLiteral("%1 could not be retired: %2. The package was not removed.")
-                                         .arg(i.instance, orUnknown(why)));
+                firstError(errorOut, QStringLiteral("%1 could not be retired: %2. %3")
+                                         .arg(i.instance, orUnknown(why), notRemoved()));
                 return false;
             }
+            retiredSoFar << i.instance;
         }
         for (const QString& grant : cliGrants[n]) {
             QString why;

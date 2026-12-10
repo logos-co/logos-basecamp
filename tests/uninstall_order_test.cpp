@@ -36,6 +36,7 @@ struct Node {
     int waits = 0;
     bool stateUnreadable = false;
     int retireRefusals = 0;   // this many retirements refused
+    QString refuseRetireOf;   // every retirement of this instance refused
     bool pinRefused = false;
     bool autoRefused = false;  // revoke-auto-grants refused
 
@@ -71,6 +72,10 @@ struct Node {
         };
         o.retire = [this](const QString& i, QString* err) {
             log << QStringLiteral("retire ") + i;
+            if (i == refuseRetireOf) {
+                *err = QStringLiteral("NOT_READY");
+                return false;
+            }
             if (retireRefusals > 0) {
                 --retireRefusals;
                 *err = QStringLiteral("NOT_READY");
@@ -110,6 +115,7 @@ private slots:
     void aRetirementThatFailsKeepsThePackage();
     void aPinThatCannotBeClearedKeepsThePackage();
     void twoInstancesBothStopBeforeAnythingGoesAndThePackageGoesOnce();
+    void aLaterInstanceThatFailsSaysTheEarlierOnesAreRetired();
     void noInstanceRevokesItsAutomaticGrantsAndRemovesIt();
     void theWorkRunsOffTheGuiThreadAndAnswersOnIt();
     void aListThatCannotBeReadPicksNoInstances();
@@ -212,6 +218,28 @@ void TestUninstallOrder::twoInstancesBothStopBeforeAnythingGoesAndThePackageGoes
     stuck.instances[QStringLiteral("b")].ignoresStop = true;
     QVERIFY(!runUninstall(two, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), stuck.ops(), &err));
     QCOMPARE(stuck.log, (QStringList{QStringLiteral("stop a"), QStringLiteral("stop b")}));
+}
+
+// Fable's smaller point on f6fe657: one instance is retired before the next one's teardown starts,
+// so a failure at the second leaves the first retired. The message says so, and that uninstalling
+// again finishes. Planted control: a failure at the first names nothing as retired.
+void TestUninstallOrder::aLaterInstanceThatFailsSaysTheEarlierOnesAreRetired() {
+    const std::vector<UninstallInstance> two{{QStringLiteral("a"), QStringLiteral("chat_ui_backend")},
+                                             {QStringLiteral("b"), QStringLiteral("chat_ui_backend")}};
+    Node n;
+    n.refuseRetireOf = QStringLiteral("b");
+    QString err;
+    QVERIFY(!runUninstall(two, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), n.ops(), &err));
+    QCOMPARE(err, QStringLiteral("b could not be retired: NOT_READY. The package was not removed; a already retired. "
+                                 "Uninstalling it again finishes the rest."));
+    QCOMPARE(n.count(QStringLiteral("remove ")), 0);
+
+    Node first;
+    first.refuseRetireOf = QStringLiteral("a");
+    err.clear();
+    QVERIFY(!runUninstall(two, QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), first.ops(), &err));
+    QCOMPARE(err, QStringLiteral("a could not be retired: NOT_READY. The package was not removed."));
+    QCOMPARE(first.count(QStringLiteral("retire b")), 0);
 }
 
 void TestUninstallOrder::noInstanceRevokesItsAutomaticGrantsAndRemovesIt() {
