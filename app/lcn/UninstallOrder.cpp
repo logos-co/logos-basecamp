@@ -1,5 +1,7 @@
 #include "UninstallOrder.h"
 
+#include "WorkerThreads.h"
+
 #include <QMetaObject>
 #include <QPointer>
 #include <QSet>
@@ -21,13 +23,8 @@ QString orUnknown(const QString& why) {
 
 void runOffThread(QObject* context, std::function<bool(QString*)> work,
                   std::function<void(bool, const QString&)> done, WorkExecutor executor) {
-    if (!executor) {
-        executor = [](std::function<void()> job) {
-            QThread* t = QThread::create(std::move(job));
-            QObject::connect(t, &QThread::finished, t, &QObject::deleteLater);
-            t->start();
-        };
-    }
+    // A thread of its own, which the shell waits for at quit (WorkerThreads.h).
+    if (!executor) executor = [](std::function<void()> job) { workers::start(std::move(job)); };
     QPointer<QObject> ctx(context);
     executor([ctx, work = std::move(work), done = std::move(done)]() {
         QString error;

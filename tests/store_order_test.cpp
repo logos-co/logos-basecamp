@@ -1,4 +1,4 @@
-// srcdeps: lcn/StoreOrder.cpp lcn/StoreOrderRunner.cpp
+// srcdeps: lcn/StoreOrder.cpp lcn/StoreOrderRunner.cpp lcn/WorkerThreads.cpp
 //
 // The shell's own store step for an approved `basecamp.confirm_install` (Fable's (b); StoreOrder.h):
 // install, compare with what the sheet was shown for, pin with that root, create. Run against a

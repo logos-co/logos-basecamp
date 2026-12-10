@@ -27,6 +27,7 @@ add_executable(live_daemon_test
     ${BASECAMP_APP}/lcn/StoreOrder.cpp
     ${BASECAMP_APP}/lcn/ModuleList.cpp
     ${BASECAMP_APP}/lcn/UninstallOrder.cpp
+    ${BASECAMP_APP}/lcn/WorkerThreads.cpp
     ${BASECAMP_APP}/utils/BasecampAppMeta.cpp
     ${BASECAMP_APP}/lcn/GrantBuilder.cpp
     ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp

@@ -25,7 +25,8 @@ public:
         QString* errorOut)>;
     using Install = std::function<InstallOutcome(const InstallPlan& plan,
                                                  const std::function<void(InstallStep)>& progress)>;
-    // Runs `work` away from the GUI thread (a QThread by default; tests run it in place).
+    // Runs `work` away from the GUI thread (by default a thread of WorkerThreads.h, which the shell
+    // waits for at quit; tests run it in place).
     using Executor = std::function<void(std::function<void()> work)>;
 
     // Answers come back on `context`'s thread, and not at all once it is gone.

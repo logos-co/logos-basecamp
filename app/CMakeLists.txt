@@ -97,6 +97,8 @@ set(LCN_RUNTIME_SOURCES
     lcn/ModuleList.cpp
     lcn/UninstallOrder.h
     lcn/UninstallOrder.cpp
+    lcn/WorkerThreads.h
+    lcn/WorkerThreads.cpp
     lcn/StoreOrderRunner.h
     lcn/StoreOrderRunner.cpp
     lcn/GrantBuilder.h

@@ -10,6 +10,7 @@
 #include "intents/PresenterAnswer.h"
 #include "links/LinkUrl.h"
 #include "links/LinkUrlInbox.h"
+#include "lcn/WorkerThreads.h"
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
 #include "utils/BuiltInApps.h"
@@ -91,6 +92,11 @@ static void installUnixSignalHandlers(QApplication& app)
     ::sigaction(SIGINT, &sa, nullptr);
 }
 #endif
+
+namespace {
+// How long a quit waits for a package change that is still running (WorkerThreads.h).
+constexpr int kQuitWorkerWaitMs = 120000;
+}  // namespace
 
 int main(int argc, char* argv[])
 {
@@ -573,8 +579,17 @@ int main(int argc, char* argv[])
 
     const int result = app.exec();
 
+    if (mainWindow) mainWindow->hide();
+    // A store step or an uninstall the person approved finishes before what it calls goes (Fable's
+    // smaller point on 70b4d0a): each step's own deadlines bound it. One still running after the
+    // wait keeps the runtime alive (it is not freed under the thread), at the cost of not draining
+    // a managed logosd.
+    const bool workersEnded = logos::lcn::workers::waitAll(kQuitWorkerWaitMs);
+    if (!workersEnded)
+        qWarning().noquote() << "Quitting with" << logos::lcn::workers::running()
+                             << "package change(s) still running; Logos Core is left as it is";
+
     if (mainWindow) {
-        mainWindow->hide();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QCoreApplication::processEvents();
 
@@ -587,7 +602,8 @@ int main(int argc, char* argv[])
     }
 
     // Drain managed logosd cleanly so zero orphan logos-module-host processes remain.
-    core.reset();
+    if (workersEnded) core.reset();
+    else (void)core.release();
 
     LogosBasecampLog::LogSink::instance().stop();
     return result;

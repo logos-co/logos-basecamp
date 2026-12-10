@@ -1,5 +1,7 @@
 #include "StoreOrderRunner.h"
 
+#include "WorkerThreads.h"
+
 #include <QMetaObject>
 #include <QThread>
 #include <QUuid>
@@ -9,13 +11,8 @@ namespace logos::lcn {
 StoreOrderRunner::StoreOrderRunner(QObject* context, Inspect inspect, Install install, Executor executor)
     : m_context(context), m_inspect(std::move(inspect)), m_install(std::move(install)),
       m_executor(std::move(executor)) {
-    if (!m_executor) {
-        m_executor = [](std::function<void()> work) {
-            QThread* t = QThread::create(std::move(work));
-            QObject::connect(t, &QThread::finished, t, &QObject::deleteLater);
-            t->start();
-        };
-    }
+    // A thread of its own, which the shell waits for at quit (WorkerThreads.h).
+    if (!m_executor) m_executor = [](std::function<void()> work) { workers::start(std::move(work)); };
 }
 
 void StoreOrderRunner::post(std::function<void()> fn) const {

@@ -1,4 +1,4 @@
-// srcdeps: lcn/UninstallOrder.cpp
+// srcdeps: lcn/UninstallOrder.cpp lcn/WorkerThreads.cpp
 //
 // A package's uninstall respects each step's answer (Fable's F6 on 70b4d0a; UninstallOrder.h):
 // nothing goes while an instance runs, a pin or a retirement that fails keeps the package, and the
