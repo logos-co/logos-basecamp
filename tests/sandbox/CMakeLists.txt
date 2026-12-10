@@ -91,9 +91,10 @@ foreach(slot
     aRefusedModuleTheProcessLoadedIsCaughtAtLoad
     theShellsOwnQmlImportsNoRefusedModule
     theShellsOwnEnginesRefuseTheSixModules
-    everyEngineOfTheShellRefusesTheSixModules)
+    everyEngineOfTheShellRefusesTheSixModules
+    qtFileWritesAreAKnownLimitReadsAreRefused)
   add_test(NAME qml_sandbox.${slot} COMMAND tst_qml_sandbox ${slot})
-  # Headless: the test only compiles/instantiates QML types, no real window.
+  # Headless: QML types are compiled and instantiated; the file-reach slot renders offscreen.
   set_tests_properties(qml_sandbox.${slot} PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()

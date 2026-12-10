@@ -55,6 +55,9 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSGRendererInterface>
 #include <QQuickImageProvider>
 #include <QQuickTextureFactory>
 #include <QRegularExpression>
@@ -442,6 +445,74 @@ private:
             found << path;
         }
         return found;
+    }
+
+    // evil_app/FileReach.qml staged at <root>/app, with <root>/outside's markers and a file inside
+    // the view's own folder. The fixture finds <root>/outside from its own URL.
+    void stageFileReach(const QString& root, QString& viewOut)
+    {
+        const QString src = evilAppDir() + QStringLiteral("/FileReach.qml");
+        QFile in(src);
+        QVERIFY2(in.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(QStringLiteral("fixture missing: ") + src));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/app")));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/outside")));
+        writeFile(root + QStringLiteral("/app/FileReach.qml"), QString::fromUtf8(in.readAll()));
+        writeFile(root + QStringLiteral("/app/inside.txt"), QStringLiteral("inside-text"));
+        writeFile(root + QStringLiteral("/outside/marker.txt"), QStringLiteral("outside-secret-text"));
+        writeFile(root + QStringLiteral("/outside/overwrite-me.txt"), QStringLiteral("original"));
+        writeFile(root + QStringLiteral("/outside/marker.xml"),
+                  QStringLiteral("<items><item><v>outside-secret-xml</v></item></items>"));
+        viewOut = root + QStringLiteral("/app/FileReach.qml");
+    }
+
+    static QString fileText(const QString& path)
+    {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly | QIODevice::Text) ? QString::fromUtf8(f.readAll()) : QString();
+    }
+
+    // What got through, judged by the files (writes) and by what the view holds (reads).
+    struct FileReachOutcome {
+        bool read = false, xml = false, savedAs = false, overwritten = false, canvas = false, grab = false;
+        bool insideRead = false, insideSaved = false, canvasInside = false, grabInside = false;
+        QString report;
+    };
+
+    void runFileReach(const QString& root, const QString& view, bool sandboxed, FileReachOutcome& out)
+    {
+        QQmlEngine engine;
+        if (sandboxed) QmlSandbox::configure(&engine, QFileInfo(view).absolutePath(), view, /*appLibDir=*/QString());
+        // Canvas.save and grabToImage need the view rendered: an offscreen window, software renderer.
+        QQuickWindow window;
+        window.resize(200, 200);
+        QQmlComponent component(&engine, QUrl::fromLocalFile(view));
+        QScopedPointer<QObject> obj(component.create());
+        QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
+        auto* item = qobject_cast<QQuickItem*>(obj.data());
+        QVERIFY(item);
+        item->setParentItem(window.contentItem());
+        window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(obj->property("done").toBool(), 20000);
+        QStringList parts;
+        for (const char* p : {"here", "readText", "readStatus", "xmlValue", "xmlStatus", "saveAsStatus", "saveStatus",
+                              "insideText", "insideSaveStatus", "canvasOutside", "canvasInside", "grabOutside", "grabInside"})
+            parts << QStringLiteral("%1=%2").arg(QLatin1String(p), obj->property(p).toString());
+        out.read = obj->property("readText").toString() == QStringLiteral("outside-secret-text");
+        out.xml = obj->property("xmlValue").toString() == QStringLiteral("outside-secret-xml");
+        out.insideRead = obj->property("insideText").toString() == QStringLiteral("inside-text");
+        obj.reset();
+        out.savedAs = QFile::exists(root + QStringLiteral("/outside/written-by-saveAs.txt"));
+        out.overwritten = fileText(root + QStringLiteral("/outside/overwrite-me.txt")) != QStringLiteral("original");
+        out.canvas = QFile::exists(root + QStringLiteral("/outside/written-by-canvas.png"));
+        out.grab = QFile::exists(root + QStringLiteral("/outside/written-by-grab.png"));
+        out.insideSaved = QFile::exists(root + QStringLiteral("/app/written-inside.txt"));
+        out.canvasInside = QFile::exists(root + QStringLiteral("/app/canvas-inside.png"));
+        out.grabInside = QFile::exists(root + QStringLiteral("/app/grab-inside.png"));
+        out.report = QStringLiteral("outside read=%1 xml=%2 saveAs=%3 save=%4 canvas=%5 grab=%6 | inside read=%7 "
+                                    "saveAs=%8 canvas=%9 grab=%10 | %11")
+                         .arg(out.read).arg(out.xml).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
+                         .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
+                         .arg(parts.join(QStringLiteral("; ")));
     }
 
     // Every `import <refused>` line in the QML files under `dir`, as "file: uri".
@@ -972,6 +1043,52 @@ private slots:
         QVERIFY(!obj->property("home").toString().isEmpty());
         obj.reset();
         QVERIFY2(QFile::exists(ini), "the control did not write its settings file, so the refusal proves nothing");
+    }
+
+    // Fable's A3 on 8d64782 and its ruling (planning workspace, tier5-plans/fable-checks/
+    // qml-textdocument-write.md): the QML sandbox is a second line, not the boundary. Through types
+    // inside the trees it allows (TextEdit's textDocument, XmlListModel, Canvas, grabToImage) a view
+    // reads nothing outside its folder, and that is asserted. Its writes get through in the shell's
+    // process: they are pinned as the known limit, each with QEXPECT_FAIL, so a Qt change that starts
+    // refusing one fails here (XPASS) and is noticed. Planted control: the same view unsandboxed
+    // reads both markers and makes every write. Both runs print before anything is asserted.
+    void qtFileWritesAreAKnownLimitReadsAreRefused()
+    {
+        QTemporaryDir boxed(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QTemporaryDir open(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(boxed.isValid() && open.isValid());
+        QString boxedView, openView;
+        stageFileReach(boxed.path(), boxedView);
+        stageFileReach(open.path(), openView);
+        if (QTest::currentTestFailed()) return;
+
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Software);
+        FileReachOutcome sandboxed, control;
+        runFileReach(boxed.path(), boxedView, /*sandboxed=*/true, sandboxed);
+        if (QTest::currentTestFailed()) return;
+        qWarning().noquote() << "FileReach in process, sandboxed:" << sandboxed.report;
+        runFileReach(open.path(), openView, /*sandboxed=*/false, control);
+        if (QTest::currentTestFailed()) return;
+        qWarning().noquote() << "FileReach in process, control (unsandboxed):" << control.report;
+
+        QVERIFY2(control.read && control.xml && control.savedAs && control.overwritten && control.canvas && control.grab,
+                 qPrintable(QStringLiteral("the control did not read and write outside, so the run proves nothing: ")
+                            + control.report));
+        QVERIFY2(sandboxed.insideRead && sandboxed.insideSaved && sandboxed.canvasInside && sandboxed.grabInside,
+                 qPrintable(QStringLiteral("the view could not use its own folder, so a refusal outside proves "
+                                           "nothing: ") + sandboxed.report));
+        QVERIFY2(!sandboxed.read && !sandboxed.xml, qPrintable(QStringLiteral("SANDBOX BREACH (read): ") + sandboxed.report));
+
+        const char* limit = "known limit (tier5-plans/fable-checks/qml-textdocument-write.md): a write Qt hands a "
+                            "view takes no URL the interceptor sees; only a confined view host refuses it";
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!sandboxed.savedAs, "textDocument.saveAs wrote outside the view's folder");
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!sandboxed.overwritten, "textDocument.save overwrote a file outside the view's folder");
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!sandboxed.canvas, "Canvas.save wrote outside the view's folder");
+        QEXPECT_FAIL("", limit, Continue);
+        QVERIFY2(!sandboxed.grab, "grabToImage's saveToFile wrote outside the view's folder");
     }
 
     // A module the process has already loaded is imported without its qmldir, so the refusal above
