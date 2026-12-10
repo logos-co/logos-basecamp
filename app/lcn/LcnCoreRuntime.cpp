@@ -1489,16 +1489,20 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
     //    revoke-auto-grants (G975); a view is never retired from here.
     if (!packageName.isEmpty()) closeAppView(packageName);
 
-    // 1. Collect active grants targeting this instance for explicit revocation ([O2/G728]).
-    std::vector<std::string> grantIds;
-    const QVariantList grants = listGrants(instanceId);
-    for (const QVariant& g : grants) {
+    // 1. The grants lcn_call issued to this instance, revoked explicitly ([O2/G728]); logosd's
+    //    protected grants go with revoke-auto-grants (GrantBuilder::grantsIssuedByCli).
+    std::vector<GrantSummary> summaries;
+    for (const QVariant& g : listGrants(instanceId)) {
         const QVariantMap gm = g.toMap();
-        if (gm.value(QStringLiteral("status")).toString() == QLatin1String("active")) {
-            const QString gid = gm.value(QStringLiteral("grant_id")).toString();
-            if (!gid.isEmpty()) grantIds.push_back(gid.toStdString());
-        }
+        const QVariantMap issuer = gm.value(QStringLiteral("issuer")).toMap();
+        summaries.push_back(GrantSummary{
+            gm.value(QStringLiteral("grant_id")).toString().toStdString(),
+            gm.value(QStringLiteral("status")).toString().toStdString(),
+            issuer.value(QStringLiteral("kind")).toString().toStdString(),
+            issuer.value(QStringLiteral("module")).toMap().value(QStringLiteral("module_instance_id")).toString().toStdString(),
+        });
     }
+    const std::vector<std::string> grantIds = GrantBuilder::grantsIssuedByCli(summaries, kCliInstance);
 
     const auto steps = GrantBuilder::planUninstallTeardown(
         instanceId.toStdString(),

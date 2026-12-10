@@ -135,6 +135,20 @@ private slots:
         QVERIFY(decC->find("scope") == nullptr);
     }
 
+    void uninstallRevokesOnlyWhatLcnCallIssued()
+    {
+        const std::vector<GrantSummary> grants{
+            {"g-cli", "active", "module", "lcn_call"},
+            {"g-cli-revoked", "revoked", "module", "lcn_call"},
+            {"g-auto", "active", "protected-policy", ""},  // logosd's, revoked by revoke-auto-grants
+            {"g-other", "active", "module", "some_module"},  // lcn_call may not revoke it
+            {"", "active", "module", "lcn_call"},
+        };
+        const auto ids = GrantBuilder::grantsIssuedByCli(grants, "lcn_call");
+        QCOMPARE(ids.size(), std::size_t(1));
+        QCOMPARE(ids.front(), std::string("g-cli"));
+    }
+
     void uninstallTeardownFollowsNormativeOrder()
     {
         const auto steps = GrantBuilder::planUninstallTeardown(

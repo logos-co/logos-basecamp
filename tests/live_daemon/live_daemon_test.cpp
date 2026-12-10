@@ -608,10 +608,32 @@ private slots:
         QVERIFY2(cb, qUtf8Printable(err));
         QCOMPARE(callOn(*cb, std::nullopt, "get_view_state").code, std::uint8_t{0});
 
-        // 9. Basecamp's uninstall of A (revoke-auto-grants first: logosd retires A's view and removes
-        //    its pair). B's pair and view stay.
+        // 9. Basecamp's uninstall of A (revoke-auto-grants first: logosd retires A's view, revokes the
+        //    grants it issued and removes A's pair; lcn_call revokes only what it issued). B's pair and
+        //    view stay.
+        auto activeGrants = [&](const QString& target, int* protectedOut) {
+            QString listErr;
+            const QVariantList grants = managed.listGrants(target, &listErr);
+            int active = 0;
+            for (const QVariant& g : grants) {
+                const QVariantMap gm = g.toMap();
+                const QString kind = gm.value(QStringLiteral("issuer")).toMap().value(QStringLiteral("kind")).toString();
+                if (kind.isEmpty()) qWarning() << "a grant without an issuer kind:" << gm;
+                if (gm.value(QStringLiteral("status")).toString() != QLatin1String("active")) continue;
+                ++active;
+                if (protectedOut && kind == QLatin1String("protected-policy")) ++*protectedOut;
+            }
+            if (!listErr.isEmpty()) return -1;
+            return active;
+        };
+        int protectedBefore = 0;
+        const int activeBefore = activeGrants(a.instance, &protectedBefore);
+        qInfo() << "A's backend's active grants before the uninstall:" << activeBefore << "of them logosd's:"
+                << protectedBefore;
+        QVERIFY(protectedBefore >= 1);
         ca->close();
         QVERIFY2(managed.uninstallModuleCleanup(a.instance, a.module, a.name, a.version, &err), qUtf8Printable(err));
+        QCOMPARE(activeGrants(a.instance, nullptr), 0);
         const auto after = managed.viewPairs(&err);
         QVERIFY2(after.has_value(), qUtf8Printable(err));
         QCOMPARE(after->pairs.size(), std::size_t(1));

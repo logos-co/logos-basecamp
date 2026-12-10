@@ -324,6 +324,17 @@ PermissionSpec GrantBuilder::makeResourcesPermission(std::optional<std::uint64_t
     };
 }
 
+std::vector<std::string> GrantBuilder::grantsIssuedByCli(const std::vector<GrantSummary>& grants,
+                                                        std::string_view cliInstance) {
+    std::vector<std::string> out;
+    for (const auto& g : grants) {
+        if (g.grant_id.empty() || g.status != "active") continue;
+        if (g.issuer_kind != "module" || g.issuer_module_instance != cliInstance) continue;
+        out.push_back(g.grant_id);
+    }
+    return out;
+}
+
 std::vector<UninstallTeardownStep> GrantBuilder::planUninstallTeardown(
     std::string_view instanceId,
     std::string_view moduleName,

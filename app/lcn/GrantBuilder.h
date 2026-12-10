@@ -71,6 +71,15 @@ struct UninstallTeardownStep {
     std::string extra;  // grant_id or package version
 };
 
+// What the uninstall needs of a Capability Authority grant (CAP `grant`: `issuer` is a module or
+// `protected-policy`).
+struct GrantSummary {
+    std::string grant_id;
+    std::string status;                  // "active" / "expired" / "revoked"
+    std::string issuer_kind;             // "module" / "protected-policy"
+    std::string issuer_module_instance;  // the issuing module's instance id, when issuer_kind is "module"
+};
+
 // Encapsulates Capability Authority & permission-profile.v2 CBOR construction
 // enforcing [G207] single-grant atomicity, [I148] un-narrowed discover,
 // [G377] strict deterministic-CBOR ascending set ordering, and [BC-C5]
@@ -147,8 +156,16 @@ public:
     //   2. logosctl clear-package-pin (the runtime package pin; the same view steps if a pair is left)
     //   3. stop_module
     //   4. retire_module
-    //   5. revoke_grant (every non-protected grant issued to/for instance; retirement leaves them, G728)
+    //   5. revoke_grant (the active grants `lcn_call` issued to the instance: grantsIssuedByCli;
+    //      retirement leaves them, G728)
     //   6. logos_package_manager.remove_package
+    // The grants the uninstall revokes through `lcn_call`: the active ones `cliInstance` issued. The
+    // operator's `revoke` rule for lcn_call covers only those (`targets: "issued"`); logosd's
+    // protected grants go with revoke-auto-grants (G975), and another module's grants to a retired
+    // instance authorize nothing (G728), so they are left to their expiry.
+    static std::vector<std::string> grantsIssuedByCli(const std::vector<GrantSummary>& grants,
+                                                      std::string_view cliInstance);
+
     static std::vector<UninstallTeardownStep> planUninstallTeardown(
         std::string_view instanceId,
         std::string_view moduleName,
