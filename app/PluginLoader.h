@@ -3,6 +3,7 @@
 #include "lcn/ViewPairs.h"
 
 #include <QElapsedTimer>
+#include <functional>
 #include <QMutex>
 #include <QObject>
 #include <QSet>
@@ -114,4 +115,15 @@ private:
     bool m_pollInFlight = false;
     quint64 m_viewsOpened = 0;
     QElapsedTimer m_clock;  // for OpenViewDecisions' failed reads
+    qint64 nowMs() const;
+#ifdef BASECAMP_PLUGIN_LOADER_TESTING
+public:
+    // Test builds only (phase5_e2e): the time the failed reads are counted on, in place of m_clock.
+    void setClockForTesting(std::function<qint64()> now) { m_clockForTesting = std::move(now); }
+    // True from a poll's start until its answer is applied on the window's thread.
+    bool pollInFlightForTesting() const { return m_pollInFlight; }
+
+private:
+    std::function<qint64()> m_clockForTesting;
+#endif
 };

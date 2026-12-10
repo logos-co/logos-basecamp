@@ -23,13 +23,20 @@
 //     Verifies `LcnCoreRuntime` in `NodeConnectionMode::RemoteFacades` sets `remoteReadOnly == true`,
 //     refuses `_sensitive` operations (`[G327]`) and `"remote": "never"` operations (`[G758]`),
 //     and exposes read-only status + policy checks cleanly via `IShellHost::backendObject()`.
+//
+//   Q9 at the loader's level (Fable's Q3/Q9 addendum) — Live `logosd` with `ui_views`, `PluginLoader`
+//   on a scripted view-pairs source: each of the loader's three readers counts a failed read, an
+//   opening is refused on one, and a view Q1 stopped is not counted.
 
+#include "CoreModuleManager.h"
 #include "LogosQmlBridge.h"
 #include "MainUIBackend.h"
+#include "PluginLoader.h"
 #include "ShellHostAdapter.h"
 #include "interfaces/IShellHost.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/ShortSocketDir.h"
+#include "lcn/ViewPairs.h"
 #include "utils/BasecampAppMeta.h"
 #include "utils/InstalledIntegrity.h"
 #include "views/InProcessQmlSurface.h"
@@ -45,13 +52,19 @@
 #include <QProcess>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QtTest>
 
+#include <atomic>
 #include <csignal>
 #include <cstring>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <utility>
 #include <vector>
 
 using namespace logos::lcn;
@@ -76,6 +89,56 @@ bool copyDirRecursive(const QString& srcDir, const QString& dstDir) {
     }
     return true;
 }
+
+// Q9 at the loader's level: a view-pairs source the test turns from good to failing. It writes down
+// each failed read: the loader's clock then, and whether it was read on the window's thread (the
+// re-check and an opening read there; the poll reads on a worker).
+class ScriptedViewPairs final : public logos::lcn::IViewPairSource {
+public:
+    explicit ScriptedViewPairs(const std::atomic<qint64>* clockMs) : m_clockMs(clockMs) {}
+    void answer(const ViewPairsSnapshot& snapshot)
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_good = snapshot;
+    }
+    void fail(const QString& error)
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_good.reset();
+        m_error = error;
+    }
+    std::optional<ViewPairsSnapshot> snapshot(QString* errorOut = nullptr) const override
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        ++m_reads;
+        if (m_good) return m_good;
+        m_failed.emplace_back(m_clockMs->load(), QThread::currentThread() == qApp->thread());
+        if (errorOut) *errorOut = m_error;
+        return std::nullopt;
+    }
+    int reads() const
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return m_reads;
+    }
+    // "<ms> window|worker" for each failed read, in order.
+    QString failedReads() const
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        QStringList out;
+        for (const auto& [ms, window] : m_failed)
+            out << QStringLiteral("%1 %2").arg(ms).arg(window ? QStringLiteral("window") : QStringLiteral("worker"));
+        return out.join(QStringLiteral(", "));
+    }
+
+private:
+    const std::atomic<qint64>* m_clockMs;
+    mutable std::mutex m_mu;
+    std::optional<ViewPairsSnapshot> m_good;
+    QString m_error;
+    mutable int m_reads = 0;
+    mutable std::vector<std::pair<qint64, bool>> m_failed;
+};
 
 }  // namespace
 
@@ -506,6 +569,114 @@ private slots:
             QVERIFY2(gone, qUtf8Printable(
                 QStringLiteral("Orphan logos-module-host PID %1 survived shutdown").arg(hp)));
         }
+    }
+
+    // Q9 at the loader's level (Fable's Q3/Q9 addendum: the counter's own test "does not reach
+    // PluginLoader's three callers or the refused opening"). A live node with `ui_views`, its view-pairs
+    // read through a scripted source (LcnCoreRuntime::setViewPairSource). Two marked views open in the
+    // shell's process; the second is then stopped as Q1 stops a view whose backend stopped
+    // (UIPluginManager: moduleBackendStopped, then viewClosed). The source fails, and each reader meets
+    // one failure, on the loader's clock: the re-check the shell asks for at 0 s, an opening's own read
+    // at 10 s (refused), the poll at 31 s. The open view closes at the third, once, with its reason; the
+    // stopped view is not counted, and nothing is read once no view is open.
+    // Planted control (the opening's failed read not counted, as before Q9): the poll at 31 s is only
+    // the second failure, so the view closes a poll later, after a fourth failed read, and the row fails.
+    void loaderCountsAFailedReadFromEachOfItsThreeReaders()
+    {
+        QTemporaryDir sessionTmp(QStringLiteral("/tmp/bcq-XXXXXX"));
+        QVERIFY(sessionTmp.isValid());
+        NodeConnectionConfig cfg;
+        cfg.mode = NodeConnectionMode::ManagedLocal;
+        cfg.sessionDir = QDir(sessionTmp.path()).canonicalPath();
+        cfg.logosdPath = qEnvironmentVariable("TEST_LOGOSD_BIN");
+        cfg.logosctlPath = qEnvironmentVariable("TEST_LOGOSCTL_BIN");
+        cfg.moduleHostPath = qEnvironmentVariable("TEST_MODULE_HOST_BIN");
+        cfg.viewLibPath = qEnvironmentVariable("TEST_VIEW_LIB");
+        cfg.pmLibPath = qEnvironmentVariable("TEST_PM_LIB");
+        cfg.localStoreLibPath = qEnvironmentVariable("TEST_LOCAL_STORE_LIB");
+        cfg.httpsFetchLibPath = qEnvironmentVariable("TEST_HTTPS_FETCH_LIB");
+        cfg.intentsLibPath = qEnvironmentVariable("TEST_INTENTS_LIB");
+        QVERIFY2(QFile::exists(cfg.logosdPath), "TEST_LOGOSD_BIN missing");
+        LcnCoreRuntime managed(cfg);
+        managed.start();
+        QVERIFY2(managed.isConnected(), qUtf8Printable(managed.lastError()));
+        const auto stop = qScopeGuard([&managed] { managed.stop(); });
+        QString pairsErr;
+        QVERIFY2(managed.viewPairs(&pairsErr).has_value(), qUtf8Printable(pairsErr));  // the node has ui_views
+
+        std::atomic<qint64> clockMs{0};
+        auto source = std::make_shared<ScriptedViewPairs>(&clockMs);
+        ViewPairsSnapshot good;
+        good.revision = 7;
+        good.inProcess = {QStringLiteral("q9_open"), QStringLiteral("q9_stopped"), QStringLiteral("q9_refused")};
+        source->answer(good);
+        managed.setViewPairSource(source);
+
+        CoreModuleManager modules(&managed);
+        PluginLoader loader(&modules);
+        loader.setClockForTesting([&clockMs] { return clockMs.load(); });
+        QSignalSpy loaded(&loader, &PluginLoader::surfaceLoaded);
+        QSignalSpy failed(&loader, &PluginLoader::pluginLoadFailed);
+        QSignalSpy closed(&loader, &PluginLoader::openViewNoLongerHolds);
+
+        QTemporaryDir apps;
+        QVERIFY(apps.isValid());
+        const auto request = [&apps](const QString& name) {
+            const QString dir = apps.filePath(name);
+            QDir().mkpath(dir);
+            QFile qml(dir + QStringLiteral("/Main.qml"));
+            if (qml.open(QIODevice::WriteOnly)) qml.write("import QtQuick\nItem { width: 10; height: 10 }\n");
+            PluginLoadRequest r;
+            r.name = name;
+            r.installDir = dir;
+            r.qmlViewPath = dir + QStringLiteral("/Main.qml");
+            return r;
+        };
+        const auto failures = [&failed] {
+            QStringList out;
+            for (const auto& f : failed) out << f.at(0).toString() + QStringLiteral(": ") + f.at(1).toString();
+            return out.join(QLatin1Char('\n'));
+        };
+        loader.load(request(QStringLiteral("q9_open")));
+        QTRY_VERIFY2_WITH_TIMEOUT(loaded.count() == 1 || !failed.isEmpty(), qUtf8Printable(failures()), 15000);
+        loader.load(request(QStringLiteral("q9_stopped")));
+        QTRY_VERIFY2_WITH_TIMEOUT(loaded.count() == 2 || !failed.isEmpty(), qUtf8Printable(failures()), 15000);
+        QVERIFY2(failed.isEmpty(), qUtf8Printable(failures()));
+        loader.viewClosed(QStringLiteral("q9_stopped"));  // Q1: its backend stopped, the shell stops its view
+
+        // Right after a poll (a good read), so the next poll is 3 s away and is the third reader here.
+        // Its answer is applied on the window's thread after the read: waited for, or it would land
+        // after the failures below and start their count again.
+        const int readsBefore = source->reads();
+        QTRY_VERIFY_WITH_TIMEOUT(source->reads() > readsBefore, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(!loader.pollInFlightForTesting(), 5000);
+        const QString error = QStringLiteral("logosd did not answer view-pairs: timed out");
+        source->fail(error);
+
+        loader.recheckOpenViews();  // 1, at 0 s: the shell's re-check
+        clockMs = 10000;
+        loader.load(request(QStringLiteral("q9_refused")));  // 2, at 10 s: an opening's own read
+        QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty(), 5000);
+        QCOMPARE(failed.count(), 1);
+        QCOMPARE(failed.first().at(0).toString(), QStringLiteral("q9_refused"));
+        QCOMPARE(failed.first().at(1).toString(),
+                 QStringLiteral("Logos Basecamp could not confirm that q9_refused is the app it is opening: ") + error);
+        QCOMPARE(closed.count(), 0);
+        QCOMPARE(loaded.count(), 2);
+        clockMs = 31000;  // 3: the poll
+
+        QTRY_VERIFY_WITH_TIMEOUT(!closed.isEmpty(), 8000);
+        QCOMPARE(source->failedReads(), QStringLiteral("0 window, 10000 window, 31000 worker"));
+        QCOMPARE(closed.count(), 1);
+        QCOMPARE(closed.first().at(0).toString(), QStringLiteral("q9_open"));
+        QCOMPARE(closed.first().at(1).toString(),
+                 QStringLiteral("Logos Basecamp could not check that q9_open is still the app it opened, 3 times in "
+                                "31 s: ") + error);
+        // Nothing open now: no more reads, and nothing more is closed.
+        const int readsAtClose = source->reads();
+        QTest::qWait(4000);
+        QCOMPARE(source->reads(), readsAtClose);
+        QCOMPARE(closed.count(), 1);
     }
 };
 

@@ -122,4 +122,7 @@ target_link_libraries(phase5_e2e_test PRIVATE
     LogosSdk::sdk
 )
 
+# Q9 at the loader's level: PluginLoader's clock for its failed view-pairs reads, set by the test.
+target_compile_definitions(phase5_e2e_test PRIVATE BASECAMP_PLUGIN_LOADER_TESTING=1)
+
 add_test(NAME phase5_e2e_test COMMAND phase5_e2e_test)

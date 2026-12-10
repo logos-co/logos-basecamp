@@ -566,11 +566,19 @@ void PluginLoader::recheckFailed(const QString& error)
 {
     qWarning().noquote() << "PluginLoader: open views not checked again:" << error;
     // Q9: past a few failed reads in a row, the open views close as a changed pair's would.
-    for (const auto& [name, why] : m_openViews.readFailed(m_clock.elapsed(), error)) {
+    for (const auto& [name, why] : m_openViews.readFailed(nowMs(), error)) {
         viewClosed(name);
         qWarning().noquote() << "PluginLoader:" << why << "Its view is closed.";
         emit openViewNoLongerHolds(name, why);
     }
+}
+
+qint64 PluginLoader::nowMs() const
+{
+#ifdef BASECAMP_PLUGIN_LOADER_TESTING
+    if (m_clockForTesting) return m_clockForTesting();
+#endif
+    return m_clock.elapsed();
 }
 
 void PluginLoader::checkOpenViews(const logos::lcn::ViewPairsSnapshot& now)
