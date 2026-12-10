@@ -98,8 +98,10 @@ void setNonBlocking(int fd) {
 // [V1 of Fable's confinement review] A backend name and a prefetch model come from the app's own
 // metadata and are put on the view host's command line, so each must be a name. A backend is a module:
 // the Module Runtime's rule, `[a-z][a-z0-9_]*`, at most 64 bytes (spec-module-runtime §1.3). A model is
-// a schema name: the interface's rule, lowercase snake_case segments joined by dots, at most 128 bytes
-// (spec-module-interface, schema identifiers). Neither starts with `-`.
+// a schema name: the interface's rule, lowercase snake_case segments joined by dots. Its 128 bytes are
+// the interface's limit for a schema namespace (spec-module-interface l.273 at 6cac8335); a model's full
+// name may be longer, and is then refused, which is safe. [IMPL] It widens if a real app's model is
+// refused. Neither starts with `-`.
 bool isModuleName(const QString& s) {
     static const QRegularExpression re(QStringLiteral("\\A[a-z][a-z0-9_]*\\z"));
     return s.size() <= 64 && re.match(s).hasMatch();
