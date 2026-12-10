@@ -424,7 +424,8 @@ PY
 
           liveDaemonTest = import ./nix/live-daemon-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon logosdPkg logosctlPkg httpsFetchModule intentsModule;
+                    basecampInstallerCommon logosdPkg logosctlPkg lcnPkg httpsFetchModule intentsModule
+                    appOpenmetricsUi appDeliveryDemo;
           };
 
           phase5E2ETest = import ./nix/phase5-e2e-test.nix {

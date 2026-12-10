@@ -2,6 +2,11 @@
 # basecamp_shell, lcn_call + logos_package_manager + lcn_local_store + https_fetch_module +
 # intents_module) and driving LcnCoreRuntime in Managed Spawn + External Attach modes,
 # then asserting zero orphan logos-module-host processes on shutdown.
+#
+# The two-app case ([G967 on], G980-G983): two UI app packages (openmetrics-ui and
+# logos-delivery-demo, as built by their repos) signed here by a test key, put in the
+# managed node's local store with `lcn-pkg repo-sync`, installed and created with
+# `logosctl`, each paired with its own view instance by logosd.
 { pkgs
 , common
 , src
@@ -11,8 +16,11 @@
 , basecampInstallerCommon
 , logosdPkg
 , logosctlPkg
+, lcnPkg
 , httpsFetchModule
 , intentsModule
+, appOpenmetricsUi
+, appDeliveryDemo
 }:
 
 let
@@ -30,6 +38,8 @@ common.stdenv.mkDerivation {
     pkgs.ninja
     pkgs.pkg-config
     pkgs.qt6.wrapQtAppsHook
+    pkgs.jq
+    lcnPkg
   ];
   buildInputs = [
     pkgs.qt6.qtbase
@@ -90,6 +100,38 @@ common.stdenv.mkDerivation {
     export TEST_LOCAL_STORE_LIB="$STAGE/lib/logos-core/liblcn_local_store.${ext}"
     export TEST_HTTPS_FETCH_LIB="$STAGE/lib/logos-core/liblogos_https_fetch_module.${ext}"
     export TEST_INTENTS_LIB="$STAGE/lib/logos-core/liblogos_intents_module.${ext}"
+
+    # The two-app case: the apps' staged packages, signed by a key made here (its anchor is
+    # added offline by the test), and a catalog of both in local-store layout.
+    APPS="$TMPDIR/two-apps"
+    mkdir -p "$APPS/repo" "$APPS/objects"
+    SIGNER_PUB="$(lcn-pkg keygen --out:"$APPS/signer.key" | tail -n 1 | awk '{print $NF}')"
+    for drv in ${appOpenmetricsUi} ${appDeliveryDemo}; do
+      test -f "$drv/staged/manifest.cbor" || { echo "FATAL: $drv has no staged manifest" >&2; exit 1; }
+      name="$(basename "$drv")"
+      lcn-pkg sign "$drv/staged/manifest.cbor" --kid:bc-live-two-apps --key:"$APPS/signer.key" \
+        --out:"$APPS/$name.cose"
+      lcn-pkg lgx pack --manifest:"$drv/staged/manifest.cbor" --cose:"$APPS/$name.cose" \
+        --variants:"$drv/staged/variants" --out:"$APPS/repo/$name.lgx"
+    done
+    lcn-pkg repo-sync --dir:"$APPS/repo" --storage:local --sequence:2 \
+      --objects-dir:"$APPS/objects" --out:"$APPS/catalog.cbor" --json > "$APPS/catalog.json"
+    cat "$APPS/catalog.json"
+    export TEST_APPS_OBJECTS="$APPS/objects"
+    export TEST_APPS_CATALOG_HEX="$(jq -r .digest "$APPS/catalog.json")"
+    test ''${#TEST_APPS_CATALOG_HEX} -eq 64 || { echo "FATAL: no catalog digest" >&2; exit 1; }
+    export TEST_APPS_SIGNER_KID="bc-live-two-apps"
+    export TEST_APPS_SIGNER_PUB="$SIGNER_PUB"
+    export TEST_APP_A="openmetrics-ui" TEST_APP_A_MODULE="openmetrics_ui_backend"
+    export TEST_APP_A_LCNBD="$(find ${appOpenmetricsUi}/staged/variants -name 'openmetrics_ui_backend.lcnbd' | head -n 1)"
+    export TEST_APP_B="logos-delivery-demo" TEST_APP_B_MODULE="delivery_demo_backend"
+    export TEST_APP_B_LCNBD="$(find ${appDeliveryDemo}/staged/variants -name 'delivery_demo_backend.lcnbd' | head -n 1)"
+    for v in A B; do
+      eval "n=\$TEST_APP_$v"
+      ver="$(jq -r --arg p "$n" '.entries[] | select(.package == $p) | .version' "$APPS/catalog.json")"
+      test -n "$ver" || { echo "FATAL: $n is not in the catalog" >&2; exit 1; }
+      export "TEST_APP_''${v}_VERSION=$ver"
+    done
     ctest --test-dir build-live-daemon --output-on-failure -V
     runHook postCheck
   '';

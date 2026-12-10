@@ -206,8 +206,8 @@ public:
     QVariantList listInstalledPackages(QString* errorOut = nullptr) const;
     QVariantList listAvailablePackages(QString* errorOut = nullptr) const;
 
-    // Full [BC-C5] / [O2/G728] uninstall teardown (stop -> retire -> revoke_grant ->
-    // revoke-auto-grants -> clear-package-pin -> remove_package).
+    // Full [BC-C5] uninstall teardown, logosd's order (G975): revoke-auto-grants ->
+    // clear-package-pin -> stop -> retire -> revoke_grant -> remove_package.
     bool uninstallModuleCleanup(const QString& instanceId,
                                 const QString& moduleName,
                                 const QString& packageName,
