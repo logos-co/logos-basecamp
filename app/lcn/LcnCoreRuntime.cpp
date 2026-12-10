@@ -301,7 +301,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
 
     // 5. ui_views section ([G967 on]): basecamp_shell started with logosd, its socket and the
     //    view instances' in run/; the apps the operator lets open in Basecamp's process (Q-C (a)).
-    //    No `intents` target yet: its contract and presenter roots are not pinned (gap, reported).
+    //    Its `intents` target is added with intents_module's `modules` entry below (G985).
     std::vector<Entry> uvEntries;
     uvEntries.push_back(Entry{Value::text("auto_start"), Value::boolean(true)});
     if (!cfg.inProcessApps.isEmpty()) {
@@ -401,6 +401,25 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
                 Entry{Value::text("state_assignment"), Value::text("intents")},
             }));
             for (Entry& e : intentsCfg) modules.back().entries().push_back(std::move(e));
+            // G985: basecamp_shell's `intents` target is this `modules` entry's instance, so logosd's
+            // S21 applies; its roots come from the module's own description.
+            if (!cfg.intentsDescriptionPath.isEmpty()) {
+                QFile desc(cfg.intentsDescriptionPath);
+                QString why;
+                std::optional<IntentsTargetSpec> target;
+                if (desc.open(QIODevice::ReadOnly)) {
+                    const QByteArray d = desc.readAll();
+                    target = intentsTargetFromDescription(
+                        QStringLiteral("intents"),
+                        std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(d.constData()),
+                                                      static_cast<std::size_t>(d.size())),
+                        &why);
+                } else {
+                    why = QStringLiteral("cannot read %1: %2").arg(cfg.intentsDescriptionPath, desc.errorString());
+                }
+                if (target) uvEntries.push_back(Entry{Value::text("intents"), uiViewsIntents(*target)});
+                else qWarning().noquote() << "LcnCoreRuntime:" << why;
+            }
         }
     }
     // G984: each built-in app's backend, a configured module started when its app opens.
@@ -700,6 +719,11 @@ bool LcnCoreRuntime::startManagedDaemon(const QString& daemonSessionDir) {
                                  .dir()
                                  .filePath(QStringLiteral("logos_intents_module.configuration-declaration.cbor"));
         if (QFileInfo::exists(decl)) resolved.intentsConfigDeclPath = decl;
+    }
+    if (resolved.intentsDescriptionPath.isEmpty() && !resolved.intentsLibPath.isEmpty()) {
+        const QString desc =
+            QFileInfo(resolved.intentsLibPath).dir().filePath(QStringLiteral("logos_intents_module.lcnbd"));
+        if (QFileInfo::exists(desc)) resolved.intentsDescriptionPath = desc;
     }
 
     const QString localStoreDir = QDir(daemonSessionDir).filePath(QStringLiteral("state/local-store"));

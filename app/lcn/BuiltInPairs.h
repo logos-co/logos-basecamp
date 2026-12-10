@@ -15,6 +15,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace logos::lcn {
@@ -58,5 +59,34 @@ logos::sdk::cbor::Value packageManagerReaders(const std::vector<BuiltInAppSpec>&
 // condition 3): `basecamp_shell` is logosd's, and each backend has its `modules` entry
 // (builtInBackendModule) whenever it is listed here.
 logos::sdk::cbor::Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs);
+
+// The methods basecamp_shell calls on intents_module (main.cpp's presenter: claim and declare_shell
+// are register_presenter, next_work is list_pending_intents, answer is respond_intent, shell_request
+// is invoke_intent). A method added there needs its name here, or the relay refuses it.
+inline constexpr std::array<const char*, 4> kPresenterMethods{
+    "register_presenter", "list_pending_intents", "respond_intent", "invoke_intent"};
+
+// basecamp_shell's `intents` target, daemon-config `ui_views.intents` (G985; logosd scopes the shell
+// to these methods at that instance, S17, and keeps `logosctl` off the module's settings, S21): the
+// instance of the `modules` entry managed mode writes for intents_module, the module's primary
+// contract root and the declaration roots of kPresenterMethods. Each root is read from the module's
+// own description (its package's `intents_module.lcnbd`, generated, every `subtree` checked by the
+// module's describe-check), never typed. No events: the shell asks for its work.
+struct IntentsTargetSpec {
+    QString instance;
+    std::array<std::uint8_t, 32> contractRoot{};
+    std::vector<std::array<std::uint8_t, 32>> methodRoots;  // one per kPresenterMethods, sorted
+};
+
+// The target from the module's description (a `logos-binding-description`, lcnbd v1): its primary
+// document's `root`, and the `subtree` of each `method` declaration named `<namespace>.<method>`.
+// Nullopt, with `errorOut` saying why, when the bytes are not such a description or a method is
+// missing: then the shell has no intents target, as before.
+std::optional<IntentsTargetSpec> intentsTargetFromDescription(const QString& instance,
+                                                              std::span<const std::uint8_t> lcnbd,
+                                                              QString* errorOut = nullptr);
+
+// `ui_views.intents`: `{instance, contract_root, presenter_methods}`.
+logos::sdk::cbor::Value uiViewsIntents(const IntentsTargetSpec& target);
 
 }  // namespace logos::lcn

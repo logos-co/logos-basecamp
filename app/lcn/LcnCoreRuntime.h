@@ -60,6 +60,9 @@ struct NodeConnectionConfig {
     // share/logos-core/configuration-declaration.cbor, staged beside its library. Absent, the
     // module is configured without one, as a build before G985 needs.
     QString intentsConfigDeclPath;
+    // intents_module's description (its package's `intents_module.lcnbd`), for basecamp_shell's
+    // `ui_views.intents` target; resolved beside the library as `logos_intents_module.lcnbd`.
+    QString intentsDescriptionPath;
     QString remoteEndpoint;   // Mode T2-Remote: host:port
     QString remoteNodeName;   // Mode T2-Remote: friendly name
     QString remoteRuntimeId;  // Mode T2-Remote: remote runtime UUID v4

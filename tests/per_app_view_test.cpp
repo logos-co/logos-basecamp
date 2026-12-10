@@ -560,6 +560,67 @@ private slots:
     }
 
     // A built-in app the bundle does not complete gets no pair.
+    // G985: basecamp_shell's `ui_views.intents` from intents_module's description: the primary
+    // document's root and the four presenter methods' roots, nothing else.
+    void intentsTargetFromTheModulesDescription()
+    {
+        auto root = [](std::uint8_t b) { return std::vector<std::uint8_t>(32, b); };
+        auto decl = [&](const char* kind, const std::string& name, std::uint8_t b) {
+            return Value::map({Entry{Value::text("kind"), Value::text(kind)},
+                               Entry{Value::text("name"), Value::text(name)},
+                               Entry{Value::text("subtree"), Value::bytes(root(b))}});
+        };
+        auto describe = [&](std::vector<Value> decls, const char* format = "logos-binding-description") {
+            std::vector<Value> docs;
+            // An imported document first: the primary is found by its `place`, not its position.
+            docs.push_back(Value::map({Entry{Value::text("place"), Value::text("import")},
+                                       Entry{Value::text("namespace"), Value::text("intents")},
+                                       Entry{Value::text("root"), Value::bytes(root(0xee))},
+                                       Entry{Value::text("declarations"),
+                                             Value::array({decl("method", "intents.register_presenter", 0xe1)})}}));
+            docs.push_back(Value::map({Entry{Value::text("place"), Value::text("primary")},
+                                       Entry{Value::text("namespace"), Value::text("intents")},
+                                       Entry{Value::text("root"), Value::bytes(root(0xc0))},
+                                       Entry{Value::text("declarations"), Value::array(std::move(decls))}}));
+            return logos::sdk::cbor::encode(Value::map({Entry{Value::text("format"), Value::text(format)},
+                                                        Entry{Value::text("version"), Value::uint(1)},
+                                                        Entry{Value::text("documents"), Value::array(std::move(docs))}}));
+        };
+        std::vector<Value> full{
+            decl("method", "intents.respond_intent", 0x04),     decl("method", "intents.register_presenter", 0x01),
+            decl("method-request", "intents.invoke_intent_request", 0x50),
+            decl("method", "intents.list_pending_intents", 0x02), decl("method", "intents.invoke_intent", 0x03),
+            decl("method", "intents.confirm_install", 0x60),     decl("event", "intents.intent_requested_event", 0x70),
+        };
+        const auto bytes = describe(full);
+        QString why;
+        const auto t = intentsTargetFromDescription(QStringLiteral("intents"), bytes, &why);
+        QVERIFY2(t.has_value(), qUtf8Printable(why));
+        QCOMPARE(t->contractRoot[0], std::uint8_t{0xc0});
+        QCOMPARE(t->methodRoots.size(), std::size_t(4));
+        for (std::size_t i = 0; i < 4; ++i) QCOMPARE(t->methodRoots[i][0], static_cast<std::uint8_t>(i + 1));  // sorted
+
+        const Value uv = uiViewsIntents(*t);
+        QCOMPARE(uv.entries().size(), std::size_t(3));  // instance, contract_root, presenter_methods: no events
+        QCOMPARE(textAt(uv, "instance"), QStringLiteral("intents"));
+        const Value* cr = uv.find("contract_root");
+        QVERIFY(cr && cr->is(Kind::Bytes) && cr->data().size() == 32 && cr->data()[0] == 0xc0);
+        const Value* pm = uv.find("presenter_methods");
+        QVERIFY(pm && pm->is(Kind::Array) && pm->items().size() == 4);
+        for (const Value& r : pm->items()) QVERIFY(r.is(Kind::Bytes) && r.data().size() == 32 && r.data()[0] <= 4);
+
+        // A presenter method missing, a method only as an event, another format, not CBOR: no target.
+        std::vector<Value> missing{decl("method", "intents.register_presenter", 0x01),
+                                   decl("method", "intents.list_pending_intents", 0x02),
+                                   decl("method", "intents.respond_intent", 0x04),
+                                   decl("event", "intents.invoke_intent", 0x03)};
+        QVERIFY(!intentsTargetFromDescription(QStringLiteral("intents"), describe(missing), &why));
+        QVERIFY2(why.contains(QStringLiteral("intents.invoke_intent")), qUtf8Printable(why));
+        QVERIFY(!intentsTargetFromDescription(QStringLiteral("intents"), describe(full, "logos-contract"), &why));
+        const std::vector<std::uint8_t> junk{0xff, 0x00};
+        QVERIFY(!intentsTargetFromDescription(QStringLiteral("intents"), junk, &why));
+    }
+
     void builtInAppNeedsItsLibraryAndContract()
     {
         QTemporaryDir dir;

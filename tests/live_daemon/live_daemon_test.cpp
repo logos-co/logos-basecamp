@@ -46,6 +46,7 @@ NodeConnectionConfig managedConfig(const QString& dataDir) {
     cfg.httpsFetchLibPath = qEnvironmentVariable("TEST_HTTPS_FETCH_LIB");
     cfg.intentsLibPath = qEnvironmentVariable("TEST_INTENTS_LIB");
     cfg.intentsConfigDeclPath = qEnvironmentVariable("TEST_INTENTS_CONFIG_DECL");
+    cfg.intentsDescriptionPath = qEnvironmentVariable("TEST_INTENTS_LCNBD");
     return cfg;
 }
 
@@ -500,6 +501,32 @@ private slots:
             QVERIFY2(managed.loadModule(QStringLiteral("intents")), qUtf8Printable(stateOf(node, QStringLiteral("intents"))));
             QVERIFY2(reaches(node, QStringLiteral("intents"), QStringLiteral("ready")),
                      qUtf8Printable(stateOf(node, QStringLiteral("intents"))));
+
+            // basecamp_shell's intents target (ui_views.intents, roots from the module's description):
+            // the configured presenter claims through it; a method of the module outside the presenter's
+            // is refused as a call (the grant's scope), not answered with the module's own `failure`.
+            QVERIFY2(!qEnvironmentVariable("TEST_INTENTS_LCNBD").isEmpty(), "TEST_INTENTS_LCNBD missing");
+            QVERIFY(managed.shellHasTarget(QLatin1String(kShellTargetIntents)));
+            QString callErr;
+            const QVariantMap claimed = managed.callShellTarget(
+                QLatin1String(kShellTargetIntents), QStringLiteral("register_presenter"),
+                {{QStringLiteral("display_name"), QStringLiteral("Logos Basecamp")},
+                 {QStringLiteral("reserved_prefix"), QStringLiteral("basecamp.")}},
+                &callErr);
+            QVERIFY2(callErr.isEmpty() && !claimed.value(QStringLiteral("secret")).toString().isEmpty(),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(claimed).toJson())));
+            const QVariantMap pending = managed.callShellTarget(
+                QLatin1String(kShellTargetIntents), QStringLiteral("list_pending_intents"),
+                {{QStringLiteral("secret"), claimed.value(QStringLiteral("secret"))}}, &callErr);
+            QVERIFY2(callErr.isEmpty() && !pending.contains(QStringLiteral("failure")), qUtf8Printable(callErr));
+            callErr.clear();
+            const QVariantMap notThePresenters = managed.callShellTarget(
+                QLatin1String(kShellTargetIntents), QStringLiteral("confirm_install"),
+                {{QStringLiteral("package_name"), QStringLiteral("x")}}, &callErr);
+            QVERIFY2(notThePresenters.isEmpty() && !callErr.isEmpty() && !callErr.contains(QStringLiteral("timed out")),
+                     qUtf8Printable(callErr + QLatin1Char(' ') +
+                                    QString::fromUtf8(QJsonDocument::fromVariant(notThePresenters).toJson())));
+            qInfo() << "confirm_install from basecamp_shell:" << callErr;
 
             // Basecamp does not uninstall a built-in app; it changes with the bundle.
             QString err;

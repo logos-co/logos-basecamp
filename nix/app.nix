@@ -245,6 +245,10 @@ WRAPPER_EOF
         cp -L "${intentsModule}/share/logos-core/configuration-declaration.cbor" \
           "$out/lib/logos-core/logos_intents_module.configuration-declaration.cbor"
       fi
+      # G985: the module's description, for basecamp_shell's `ui_views.intents` roots.
+      if [ -f "${intentsModule}/intents_module.lcnbd" ]; then
+        cp -L "${intentsModule}/intents_module.lcnbd" "$out/lib/logos-core/logos_intents_module.lcnbd"
+      fi
     ''}
 
     ${pkgs.lib.concatMapStringsSep "\n" (appDir: ''

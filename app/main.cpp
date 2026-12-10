@@ -387,6 +387,8 @@ int main(int argc, char* argv[])
                             QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
                     };
 
+                    // Every rpcMethod here is one of BuiltInPairs.h's kPresenterMethods: the shell's
+                    // `ui_views.intents` grant names only those (G985).
                     QString rpcMethod = method;
                     QVariantMap params;
                     if (method == QLatin1String("claim")) {

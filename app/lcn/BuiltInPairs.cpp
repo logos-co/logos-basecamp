@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 namespace logos::lcn {
 
@@ -126,6 +127,73 @@ Value intentsConfiguration(const std::vector<BuiltInAppSpec>& specs) {
     }
     if (!restricted.empty()) out.push_back(Entry{Value::text("restricted_intents"), Value::array(std::move(restricted))});
     return Value::map(std::move(out));
+}
+
+std::optional<IntentsTargetSpec> intentsTargetFromDescription(const QString& instance,
+                                                              std::span<const std::uint8_t> lcnbd,
+                                                              QString* errorOut) {
+    using logos::sdk::cbor::Kind;
+    auto fail = [&](const QString& why) -> std::optional<IntentsTargetSpec> {
+        if (errorOut) *errorOut = QStringLiteral("basecamp_shell gets no intents target: %1").arg(why);
+        return std::nullopt;
+    };
+    auto isText = [](const Value* v, std::string_view s) { return v && v->is(Kind::Text) && v->text_view() == s; };
+    auto root32 = [](const Value* v, std::array<std::uint8_t, 32>& out) {
+        if (!v || !v->is(Kind::Bytes) || v->data().size() != out.size()) return false;
+        std::copy(v->data().begin(), v->data().end(), out.begin());
+        return true;
+    };
+    auto decoded = logos::sdk::cbor::decode(lcnbd);
+    if (!decoded) return fail(QStringLiteral("intents_module's description is not CBOR"));
+    const Value& top = *decoded;
+    if (!top.is(Kind::Map) || !isText(top.find("format"), "logos-binding-description"))
+        return fail(QStringLiteral("intents_module's description is not a binding description"));
+    const Value* docs = top.find("documents");
+    const Value* primary = nullptr;
+    if (docs && docs->is(Kind::Array)) {
+        for (const Value& d : docs->items()) {
+            if (d.is(Kind::Map) && isText(d.find("place"), "primary")) {
+                primary = &d;
+                break;
+            }
+        }
+    }
+    if (!primary) return fail(QStringLiteral("intents_module's description has no primary contract"));
+    IntentsTargetSpec t;
+    t.instance = instance;
+    if (!root32(primary->find("root"), t.contractRoot))
+        return fail(QStringLiteral("intents_module's contract has no 32-byte root"));
+    const Value* ns = primary->find("namespace");
+    const Value* decls = primary->find("declarations");
+    if (!ns || !ns->is(Kind::Text) || !decls || !decls->is(Kind::Array))
+        return fail(QStringLiteral("intents_module's contract lists no declarations"));
+    for (const char* method : kPresenterMethods) {
+        const std::string name = std::string(ns->text_view()) + "." + method;
+        std::optional<std::array<std::uint8_t, 32>> found;
+        for (const Value& d : decls->items()) {
+            if (!d.is(Kind::Map) || !isText(d.find("kind"), "method") || !isText(d.find("name"), name)) continue;
+            std::array<std::uint8_t, 32> r{};
+            if (!root32(d.find("subtree"), r))
+                return fail(QStringLiteral("%1 has no 32-byte root").arg(QString::fromStdString(name)));
+            found = r;
+            break;
+        }
+        if (!found) return fail(QStringLiteral("intents_module has no method %1").arg(QString::fromStdString(name)));
+        t.methodRoots.push_back(*found);
+    }
+    std::sort(t.methodRoots.begin(), t.methodRoots.end());
+    return t;
+}
+
+Value uiViewsIntents(const IntentsTargetSpec& target) {
+    std::vector<Value> methods;
+    for (const auto& r : target.methodRoots) methods.push_back(Value::bytes(std::vector<std::uint8_t>(r.begin(), r.end())));
+    return Value::map({
+        Entry{Value::text("contract_root"),
+              Value::bytes(std::vector<std::uint8_t>(target.contractRoot.begin(), target.contractRoot.end()))},
+        Entry{Value::text("instance"), Value::text(target.instance.toStdString())},
+        Entry{Value::text("presenter_methods"), Value::array(std::move(methods))},
+    });
 }
 
 Value packageManagerReaders(const std::vector<BuiltInAppSpec>& specs) {
