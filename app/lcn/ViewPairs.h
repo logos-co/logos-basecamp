@@ -100,6 +100,12 @@ struct ViewOpening {
 ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfined, bool listedInProcess,
                               bool configuredPair);
 
+// What the person is told when an app's view is refused by that rule. It names the mark and what it
+// gives (Fable's ruling on A3, 2026-12-10): a marked app's screens can write any file the person can,
+// since Qt has file writes the QML sandbox cannot see (TextEdit's textDocument, Canvas.save,
+// grabToImage's saveToFile). The sandbox is a second line; the boundary is a confined view host.
+QString viewNotOpenedMessage(const QString& app);
+
 // daemon-config `ui_views`, as far as the shell needs it.
 struct UiViewsSettings {
     bool present = false;

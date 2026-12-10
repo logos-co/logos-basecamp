@@ -479,6 +479,18 @@ private slots:
         }
     }
 
+    // Fable's ruling on A3: the refusal names the mark and what it gives. Planted control: the words
+    // are about this app, so the check is not passing on a constant.
+    void theRefusalSaysWhatTheMarkGives()
+    {
+        const QString m = viewNotOpenedMessage(QStringLiteral("chat_ui"));
+        QVERIFY2(m.contains(QStringLiteral("can write any file you can")), qPrintable(m));
+        QVERIFY(m.contains(QStringLiteral("ui_views.in_process")));
+        QVERIFY(m.startsWith(QStringLiteral("chat_ui was not opened")));
+        QVERIFY(!viewNotOpenedMessage(QStringLiteral("storage_ui")).contains(QStringLiteral("chat_ui")));
+        QVERIFY2(!m.contains(QStringLiteral("sandboxed")), qPrintable(m));
+    }
+
     // G984: what managed mode writes for the built-in apps: the backends' `modules` entries, the
     // pairs in `ui_views.builtin_apps` and the Package Manager's readers.
     void builtInPairsInTheManagedConfig()

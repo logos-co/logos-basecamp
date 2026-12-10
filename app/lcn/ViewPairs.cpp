@@ -144,6 +144,14 @@ std::optional<ViewPairsSnapshot> parseViewPairsResult(std::span<const std::uint8
     return snap;
 }
 
+QString viewNotOpenedMessage(const QString& app) {
+    return QStringLiteral("%1 was not opened. Its screens would run with Logos Basecamp's own authority, since this "
+                          "system has no confined view host. The node's operator has not marked %1 to run inside Logos "
+                          "Basecamp (daemon-config ui_views.in_process). A marked app's screens can write any file you "
+                          "can.")
+        .arg(app);
+}
+
 ViewOpening decideViewOpening(bool processHostAvailable, bool processHostConfined, bool listedInProcess,
                               bool configuredPair) {
     if (processHostAvailable && (processHostConfined || listedInProcess || configuredPair)) return {true, true};

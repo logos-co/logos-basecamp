@@ -339,10 +339,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     const auto opening =
         logos::lcn::decideViewOpening(processHost, processHostConfined, marked, request.configuredPair);
     if (!opening.allowed) {
-        fail(QStringLiteral("%1 was not opened. Its view would run with Logos Basecamp's own authority: "
-                            "this system has no confined view host, and the node's operator has not "
-                            "allowed %1 to run inside Logos Basecamp (daemon-config ui_views.in_process).")
-                 .arg(request.name));
+        fail(logos::lcn::viewNotOpenedMessage(request.name));
         return;
     }
     const bool useProcessIsolation = opening.processHost;
