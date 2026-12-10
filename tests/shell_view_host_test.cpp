@@ -526,6 +526,55 @@ private slots:
         QVERIFY(!r.called);
     }
 
+    // V5 (Fable's confinement review): a view's closes take one of the pool's eight threads at a time.
+    // A view whose instance holds its answers asks to close 200 ids. Another app's pick, on its own
+    // instance, is answered at once, and one close of the first view is on the wire. Let go, the
+    // closes run in order, each id once, up to the 64 that wait; the rest are dropped. Planted control
+    // (each close straight to the pool, as Q7 had it): eight closes are on the wire, and the other
+    // app's pick waits behind them.
+    void aViewsClosesTakeOneOfThePoolsThreads()
+    {
+        ScriptedDialogs script;
+        ShellViewHost slow(QStringLiteral("demo"), m_connection, m_records.get(), script.dialogs());
+        m_fake->hold();
+        slow.closeFile(1);
+        QTRY_COMPARE(m_fake->closed().size(), std::size_t{1});
+        for (std::uint64_t id = 2; id <= 200; ++id) slow.closeFile(id);
+        slow.closeFile(2);  // waiting already: asked once
+
+        FakeViewInstance other("view:other");
+        QVERIFY(other.listen());
+        QString err;
+        auto otherConnection = logos::lcn::ViewConnection::open(QStringLiteral("other"), other.path(),
+                                                                QStringLiteral("view:other"), 3000, &err);
+        QVERIFY2(otherConnection, qPrintable(err));
+        ScriptedDialogs otherScript;
+        ShellViewHost host(QStringLiteral("other"), otherConnection, m_records.get(), otherScript.dialogs());
+        host.setActive(true);
+        const QString picked = m_dir.filePath(QStringLiteral("other.txt"));
+        put(picked, "x");
+        PickResult r;
+        host.pickFile({}, [&r](std::optional<qv::PickedFile> f, qv::HostError e) {
+            r.called = true;
+            r.file = f;
+            r.error = e;
+        });
+        QElapsedTimer t;
+        t.start();
+        otherScript.answer(picked);
+        QTRY_VERIFY_WITH_TIMEOUT(r.called, 3000);
+        QVERIFY2(r.file, qPrintable(r.error.code + QLatin1Char(' ') + r.error.message));
+        qWarning().noquote() << "the other app's pick, with the first view's closes held:" << t.elapsed() << "ms";
+        QCOMPARE(m_fake->closed().size(), std::size_t{1});
+
+        m_fake->release();
+        QTRY_COMPARE(m_fake->closed().size(), std::size_t{65});
+        QTest::qWait(300);
+        const auto closed = m_fake->closed();
+        QCOMPARE(closed.size(), std::size_t{65});
+        for (std::size_t i = 0; i < closed.size(); ++i) QCOMPARE(closed[i], std::uint64_t{i + 1});
+    }
+
     void theCleanupAtStartRemovesOnlyTheShellsFiles()
     {
         const QString ours = m_dir.filePath(QStringLiteral(".a.txt.logos-basecamp-save-0123456789ab"));

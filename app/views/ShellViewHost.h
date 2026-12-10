@@ -83,6 +83,8 @@ private:
     QString m_file;
 };
 
+struct ViewCloses;
+
 class ShellViewHost final : public QObject, public logos::qt::view::HostServices {
     Q_OBJECT
 
@@ -141,6 +143,8 @@ private:
 
     QString m_appName;
     std::shared_ptr<logos::lcn::ViewConnection> m_connection;
+    // The view's closes on its instance, one at a time (V5); kept by the pool's work after the view.
+    std::shared_ptr<ViewCloses> m_closes;
     SaveRecords* m_records = nullptr;
     ShellFileDialogs m_dialogs;
     QPointer<QWidget> m_dialogParent;

@@ -21,8 +21,11 @@
 #include <QThreadPool>
 #include <QWidget>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <utility>
 
 #if defined(Q_OS_UNIX)
@@ -88,11 +91,74 @@ void offTheWindowThread(Work work, Then then)
     });
 }
 
-// A wait whose answer nobody needs: the view instance closes a file id.
-void closeOnTheInstance(const std::shared_ptr<logos::lcn::ViewConnection>& connection, std::uint64_t id)
+}  // namespace
+
+// V5 (Fable's confinement review): a view's closes on its instance. A view's close frame may name
+// any id, and each close waits up to 5 s on the app's instance; sent straight to the pool, a view
+// whose instance is slow could take all eight threads, so another app's pass or commit waited
+// behind them, and queue closes without end. Now at most one close of a view is on the pool at a
+// time, the next going to the back of the pool's queue after it; at most kWaitingCloses more wait,
+// each id once [IMPL]. A close past that is dropped: the instance keeps that id open until the
+// view's connection ends, which closes every id.
+struct ViewCloses {
+    static constexpr std::size_t kWaitingCloses = 64;
+
+    QString appName;
+    std::shared_ptr<logos::lcn::ViewConnection> connection;
+    std::mutex mu;
+    std::deque<std::uint64_t> waiting;
+    bool onThePool = false;
+    bool toldOfDrops = false;
+};
+
+namespace {
+
+void runOneClose(const std::shared_ptr<ViewCloses>& closes)
 {
-    if (!connection) return;
-    instanceWaits()->start([connection, id] { connection->closeFile(id); });
+    std::uint64_t id = 0;
+    {
+        std::lock_guard<std::mutex> l(closes->mu);
+        if (closes->waiting.empty()) {
+            closes->onThePool = false;
+            return;
+        }
+        id = closes->waiting.front();
+        closes->waiting.pop_front();
+    }
+    closes->connection->closeFile(id);
+    {
+        std::lock_guard<std::mutex> l(closes->mu);
+        if (closes->waiting.empty()) {
+            closes->onThePool = false;
+            return;
+        }
+    }
+    instanceWaits()->start([closes] { runOneClose(closes); });
+}
+
+// A wait whose answer nobody needs: the view instance closes a file id, after the view's closes
+// before it.
+void closeOnTheInstance(const std::shared_ptr<ViewCloses>& closes, std::uint64_t id)
+{
+    if (!closes || !closes->connection) return;
+    {
+        std::lock_guard<std::mutex> l(closes->mu);
+        if (std::find(closes->waiting.begin(), closes->waiting.end(), id) != closes->waiting.end()) return;
+        if (closes->waiting.size() >= ViewCloses::kWaitingCloses) {
+            if (!closes->toldOfDrops) {
+                closes->toldOfDrops = true;
+                qWarning().noquote() << "basecamp:" << closes->appName << "asked to close more than"
+                                     << ViewCloses::kWaitingCloses
+                                     << "files while its view instance was slow to answer; the rest stay open"
+                                        " until its view connection ends";
+            }
+            return;
+        }
+        closes->waiting.push_back(id);
+        if (closes->onThePool) return;
+        closes->onThePool = true;
+    }
+    instanceWaits()->start([closes] { runOneClose(closes); });
 }
 
 #ifdef SHELL_VIEW_HOST_HAS_POSIX
@@ -298,9 +364,12 @@ ShellViewHost::ShellViewHost(QString appName, std::shared_ptr<logos::lcn::ViewCo
     : QObject(parent),
       m_appName(std::move(appName)),
       m_connection(std::move(connection)),
+      m_closes(std::make_shared<ViewCloses>()),
       m_records(records),
       m_dialogs(std::move(dialogs))
 {
+    m_closes->appName = m_appName;
+    m_closes->connection = m_connection;
 }
 
 ShellViewHost::~ShellViewHost()
@@ -356,18 +425,19 @@ void ShellViewHost::pickFile(const qv::PickRequest& request, PickDone done)
             QString error;
         };
         auto connection = m_connection;
+        auto closes = m_closes;
         offTheWindowThread(
             [connection, path] {
                 Passed p;
                 p.file = connection->passPickedFile(path, &p.error);
                 return p;
             },
-            [this, alive, done, connection](const Passed& p) {
+            [this, alive, done, closes](const Passed& p) {
                 const auto a = alive.lock();
                 const std::uint64_t id = p.file.value(QStringLiteral("fileId")).toString().toULongLong();
                 if (!a || !*a) {
                     // Nobody asks for it now: the instance closes it.
-                    if (!p.file.isEmpty()) closeOnTheInstance(connection, id);
+                    if (!p.file.isEmpty()) closeOnTheInstance(closes, id);
                     return;
                 }
                 m_picking = false;
@@ -422,10 +492,11 @@ void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
         // Passing it waits on the view instance: off the window's thread (Q7). BUSY until it answers.
         m_saving = true;
         auto connection = m_connection;
+        auto closes = m_closes;
         SaveRecords* records = m_records;
         const QString chosenPath = target.absoluteFilePath();
         offTheWindowThread([connection, fd] { return connection->sendWriteFile(fd); },
-                           [this, alive, done, connection, records, fd, temp, chosenPath,
+                           [this, alive, done, closes, records, fd, temp, chosenPath,
                             name](const logos::qt::uiview::FileOpened& opened) {
                                const auto a = alive.lock();
                                const bool here = a && *a;
@@ -440,7 +511,7 @@ void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
                                }
                                if (!here) {
                                    // The view went while the instance opened it: nothing will be saved.
-                                   closeOnTheInstance(connection, opened.file_id);
+                                   closeOnTheInstance(closes, opened.file_id);
                                    removeNewFile(fd, temp, records);
                                    return;
                                }
@@ -555,7 +626,7 @@ void ShellViewHost::dropSave(std::uint64_t id)
     if (s.committing) return;
     // The instance's close is not waited for (Q7): the new file goes now, and a write the instance
     // still makes lands in a file no name leads to.
-    closeOnTheInstance(m_connection, id);
+    closeOnTheInstance(m_closes, id);
 #ifdef SHELL_VIEW_HOST_HAS_POSIX
     removeNewFile(s.fd, s.tempPath, m_records);
 #else
@@ -566,7 +637,7 @@ void ShellViewHost::dropSave(std::uint64_t id)
 void ShellViewHost::closeFile(std::uint64_t id)
 {
     if (m_saves.count(id)) return dropSave(id);
-    closeOnTheInstance(m_connection, id);
+    closeOnTheInstance(m_closes, id);
 }
 
 void ShellViewHost::prompt(const qv::PromptRequest& request, PromptDone done)
