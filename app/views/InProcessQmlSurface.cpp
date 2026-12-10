@@ -2,11 +2,17 @@
 
 #include "LogosQmlBridge.h"
 #include "QmlHotReload.h"
+#include "ShellViewHost.h"
 #include "restricted/QmlSandbox.h"
+#include "restricted/SandboxImages.h"
 #include "restricted/ViewDrops.h"
+
+#include <logos/qt/view/context.hpp>
+#include <logos/qt/view/surface.hpp>
 
 #include <QCoreApplication>
 #include <QDebug>
+#include <QEvent>
 #include <QDir>
 #include <QFileInfo>
 #include <QIcon>
@@ -18,6 +24,26 @@
 #include <QUrl>
 
 namespace logos::views {
+
+namespace {
+
+// Follows the workspace's `logosViewActive` on a view's widget into its Host.
+class ActiveWatch final : public QObject {
+public:
+    ActiveWatch(QObject* widget, ShellViewHost* host) : QObject(widget), m_host(host) { widget->installEventFilter(this); }
+    bool eventFilter(QObject* obj, QEvent* e) override
+    {
+        if (e->type() == QEvent::DynamicPropertyChange && m_host &&
+            static_cast<QDynamicPropertyChangeEvent*>(e)->propertyName() == InProcessQmlSurface::kActiveProperty)
+            m_host->setActive(obj->property(InProcessQmlSurface::kActiveProperty).toBool());
+        return false;
+    }
+
+private:
+    QPointer<ShellViewHost> m_host;
+};
+
+}  // namespace
 
 InProcessQmlSurface::InProcessQmlSurface(QObject* parent)
     : IViewSurfaceHost(parent) {}
@@ -54,6 +80,19 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
     }
 
     m_bridge = new LogosQmlBridge(this);
+
+    // The new surface (QML surface design §3.1), beside the old bridge: one `Host` per view.
+    if (m_spec.routeSession && m_spec.contractDesc) {
+        auto built = logos::qt::view::Surface::build(m_spec.contractDesc);
+        if (built) {
+            m_viewSurface = *built;
+            m_host = std::make_unique<ShellViewHost>(m_spec.appName, m_spec.viewConnection, SaveRecords::shared());
+        } else {
+            qWarning().noquote() << "InProcessQmlSurface:" << m_spec.appName
+                                 << "has no Logos.View: its contract has no surface:"
+                                 << QString::fromStdString(built.error());
+        }
+    }
 
     connect(m_bridge, &LogosQmlBridge::viewModuleCrashed, this, [this](const QString& mod) {
         if (mod == m_spec.backendModule || mod == m_spec.appName) {
@@ -150,6 +189,7 @@ void InProcessQmlSurface::mountQmlView() {
 
     if (m_spec.beforeSetSource)
         m_spec.beforeSetSource(m_bridge.data(), qmlWidget);
+    attachViewContext(qmlWidget);
 
     if (!m_spec.iconPath.isEmpty() && QFileInfo::exists(m_spec.iconPath)) {
         qmlWidget->setWindowIcon(QIcon(m_spec.iconPath));
@@ -204,6 +244,7 @@ void InProcessQmlSurface::mountHotReloadView() {
             QQuickWidget* qw = createSandboxedQuickWidget();
             if (m_spec.beforeSetSource)
                 m_spec.beforeSetSource(m_bridge.data(), qw);
+            attachViewContext(qw);
             return qw;
         });
 
@@ -231,6 +272,8 @@ bool InProcessQmlSurface::reload() {
     if (!m_quickWidget || !m_bridge || m_spec.qmlViewPath.isEmpty()) return false;
     m_bridge->abandonPendingCalls();
     m_bridge->abandonPendingIntents();
+    // Every callback of the old view dropped, its calls cancelled, its files and saves released.
+    if (auto* context = viewContext()) context->reload();
     m_quickWidget->setSource(QUrl());
     m_quickWidget->engine()->clearComponentCache();
     m_quickWidget->setSource(QUrl::fromLocalFile(m_spec.qmlViewPath));
@@ -245,8 +288,35 @@ void InProcessQmlSurface::unload() {
     teardownInternal();
 }
 
+logos::qt::view::ViewContext* InProcessQmlSurface::viewContext() const {
+    if (!m_quickWidget) return nullptr;
+    return logos::qt::view::ViewContext::forEngine(m_quickWidget->engine());
+}
+
+void InProcessQmlSurface::attachViewContext(QQuickWidget* widget) {
+    if (!m_host || !m_viewSurface || !widget || !widget->engine()) return;
+    QQmlEngine* engine = widget->engine();
+    m_host->setDialogParent(widget);
+    m_host->setImages(qobject_cast<SandboxImages*>(
+        engine->rootContext()->contextProperty(QStringLiteral("SandboxImages")).value<QObject*>()));
+    logos::qt::view::registerLogosView();
+    auto* context = new logos::qt::view::ViewContext(engine, m_viewSurface, m_spec.routeSession, m_host.get(), widget);
+    m_viewContexts.append(context);
+    // In front only once the workspace says so.
+    context->setActive(m_host->isActive());
+    connect(m_host.get(), &ShellViewHost::activeChanged, context, &logos::qt::view::ViewContext::setActive);
+    new ActiveWatch(widget, m_host.get());
+    context->start();
+}
+
 void InProcessQmlSurface::teardownInternal() {
     m_loaded = false;
+    // Each view's files and saves go back through the host before it goes.
+    for (const QPointer<logos::qt::view::ViewContext>& context : std::as_const(m_viewContexts))
+        delete context.data();
+    m_viewContexts.clear();
+    m_host.reset();
+    m_viewSurface.reset();
     if (m_bridge) {
         m_bridge->abandonPendingCalls();
         m_bridge->abandonPendingIntents();

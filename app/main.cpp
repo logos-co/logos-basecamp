@@ -16,6 +16,7 @@
 #include "utils/BuiltInApps.h"
 #include "utils/InstallTrust.h"
 #include "utils/InstalledIntegrity.h"
+#include "views/ShellViewHost.h"
 
 #ifdef ENABLE_QML_INSPECTOR
 #include "inspectorserver.h"
@@ -336,6 +337,17 @@ int main(int argc, char* argv[])
 
     LogosBasecampBuildInfo::logStartupBanner();
     qInfo().noquote() << "Base data directory:" << LogosBasecampPaths::baseDirectory();
+
+    // The new files of views' saves that a crash left (QML surface design §3.8): only an instance that
+    // holds the session directory (the single-instance guard) removes them. One started with
+    // --new-instance, or a standalone run (several may share its folder), may be beside another that is
+    // still saving, so it leaves them for the next start that holds the directory.
+    static logos::views::SaveRecords saveRecords(sessionDir + QStringLiteral("/view-saves.json"));
+    logos::views::SaveRecords::setShared(&saveRecords);
+    if (!forceNewInstance) {
+        for (const QString& removed : saveRecords.cleanupAtStart())
+            qInfo().noquote() << "Removed the unfinished save" << removed;
+    }
 
     std::unique_ptr<ICoreRuntime> core;
 #ifdef LOGOS_MOCK_BACKEND

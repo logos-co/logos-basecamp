@@ -1,0 +1,406 @@
+#include "views/ShellViewHost.h"
+
+#include "lcn/ViewConnection.h"
+#include "restricted/SandboxImages.h"
+
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QWidget>
+
+#include <cerrno>
+#include <cstring>
+
+#if defined(Q_OS_UNIX)
+#define SHELL_VIEW_HOST_HAS_POSIX 1
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace logos::views {
+
+namespace qv = logos::qt::view;
+
+namespace {
+
+QString errnoText() { return QString::fromLocal8Bit(std::strerror(errno)); }
+
+qv::HostError hostError(const char* code, const QString& message = QString())
+{
+    return qv::HostError{QString::fromLatin1(code), message};
+}
+
+#ifdef SHELL_VIEW_HOST_HAS_POSIX
+// `path` is still the file `fd` opened: same device and inode, a regular file with one link.
+bool sameFile(int fd, const QString& path)
+{
+    struct stat byFd{};
+    struct stat byName{};
+    if (::fstat(fd, &byFd) != 0) return false;
+    if (::lstat(QFile::encodeName(path).constData(), &byName) != 0) return false;
+    return S_ISREG(byName.st_mode) && byName.st_nlink == 1 && byFd.st_dev == byName.st_dev &&
+           byFd.st_ino == byName.st_ino;
+}
+#endif
+
+SaveRecords* g_shared = nullptr;
+
+QString checkText(const QString& text, int maxBytes, const char* what)
+{
+    if (text.toUtf8().size() > maxBytes) return QStringLiteral("%1 is over %2 bytes").arg(QLatin1String(what)).arg(maxBytes);
+    for (const QChar c : text)
+        if (c.category() == QChar::Other_Control) return QStringLiteral("%1 holds a control character").arg(QLatin1String(what));
+    return {};
+}
+
+QString checkFilters(const QList<qv::FileFilter>& filters)
+{
+    static const QRegularExpression pattern(QStringLiteral("^\\*\\.[A-Za-z0-9]{1,16}$"));
+    if (filters.size() > 8) return QStringLiteral("more than 8 filters");
+    for (const qv::FileFilter& f : filters) {
+        if (QString why = checkText(f.name, 64, "a filter's name"); !why.isEmpty()) return why;
+        if (f.patterns.isEmpty() || f.patterns.size() > 8) return QStringLiteral("a filter needs 1 to 8 patterns");
+        for (const QString& p : f.patterns)
+            if (!pattern.match(p).hasMatch()) return QStringLiteral("a pattern is not *. and 1 to 16 letters or digits");
+    }
+    return {};
+}
+
+}  // namespace
+
+QString ShellViewHost::checkPick(const qv::PickRequest& request)
+{
+    if (QString why = checkText(request.title, 128, "the title"); !why.isEmpty()) return why;
+    return checkFilters(request.filters);
+}
+
+QString ShellViewHost::checkSave(const qv::SaveRequest& request)
+{
+    if (QString why = checkText(request.title, 128, "the title"); !why.isEmpty()) return why;
+    // A file name, the last element only [IMPL: at most 255 bytes, the common file-name limit].
+    if (QString why = checkText(request.name, 255, "the name"); !why.isEmpty()) return why;
+    if (request.name.contains(QLatin1Char('/')) || request.name.contains(QLatin1Char('\\')))
+        return QStringLiteral("the name is not a last path element");
+    return checkFilters(request.filters);
+}
+
+// ── Dialogs ──────────────────────────────────────────────────────────────────
+
+QStringList ShellFileDialogs::nameFilters(const QList<qv::FileFilter>& filters)
+{
+    static const QRegularExpression notInAName(QStringLiteral("[()\\[\\];\\r\\n\\t]"));
+    QStringList out;
+    for (const qv::FileFilter& f : filters) {
+        QString name = QString(f.name).remove(notInAName).simplified();
+        if (name.isEmpty()) name = f.patterns.join(QLatin1Char(' '));
+        out << QStringLiteral("%1 (%2)").arg(name, f.patterns.join(QLatin1Char(' ')));
+    }
+    return out;
+}
+
+namespace {
+
+void openDialog(QFileDialog* dialog, ShellFileDialogs::Chosen chosen)
+{
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    auto answered = std::make_shared<bool>(false);
+    QObject::connect(dialog, &QFileDialog::fileSelected, dialog, [chosen, answered](const QString& path) {
+        if (*answered) return;
+        *answered = true;
+        chosen(path);
+    });
+    QObject::connect(dialog, &QDialog::finished, dialog, [chosen, answered](int) {
+        if (*answered) return;
+        *answered = true;
+        chosen(QString());
+    });
+    dialog->open();
+}
+
+}  // namespace
+
+ShellFileDialogs ShellFileDialogs::platform()
+{
+    ShellFileDialogs d;
+    d.pick = [](QWidget* parent, const qv::PickRequest& r, Chosen chosen) {
+        auto* dialog = new QFileDialog(parent ? parent->window() : nullptr,
+                                       r.title.isEmpty() ? QObject::tr("Open") : r.title);
+        dialog->setAcceptMode(QFileDialog::AcceptOpen);
+        dialog->setFileMode(QFileDialog::ExistingFile);
+        if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);
+        openDialog(dialog, std::move(chosen));
+    };
+    d.save = [](QWidget* parent, const qv::SaveRequest& r, Chosen chosen) {
+        auto* dialog = new QFileDialog(parent ? parent->window() : nullptr,
+                                       r.title.isEmpty() ? QObject::tr("Save") : r.title);
+        dialog->setAcceptMode(QFileDialog::AcceptSave);
+        dialog->setFileMode(QFileDialog::AnyFile);
+        if (const QStringList filters = nameFilters(r.filters); !filters.isEmpty()) dialog->setNameFilters(filters);
+        if (!r.name.isEmpty()) dialog->selectFile(r.name);
+        openDialog(dialog, std::move(chosen));
+    };
+    return d;
+}
+
+// ── SaveRecords ──────────────────────────────────────────────────────────────
+
+SaveRecords::SaveRecords(QString stateFile) : m_file(std::move(stateFile)) {}
+
+QStringList SaveRecords::recorded() const
+{
+    QFile f(m_file);
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    QStringList out;
+    for (const QJsonValue& v : QJsonDocument::fromJson(f.readAll()).array())
+        if (v.isString()) out << v.toString();
+    return out;
+}
+
+bool SaveRecords::store(const QStringList& paths) const
+{
+    QDir().mkpath(QFileInfo(m_file).absolutePath());
+    QSaveFile f(m_file);
+    if (!f.open(QIODevice::WriteOnly)) return false;
+    f.write(QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact));
+    return f.commit();
+}
+
+bool SaveRecords::add(const QString& path)
+{
+    QStringList paths = recorded();
+    if (!paths.contains(path)) paths << path;
+    return store(paths);
+}
+
+void SaveRecords::remove(const QString& path)
+{
+    QStringList paths = recorded();
+    if (paths.removeAll(path) > 0) store(paths);
+}
+
+bool SaveRecords::isSaveFileName(const QString& fileName)
+{
+    static const QRegularExpression re(QStringLiteral("^\\..+\\.logos-basecamp-save-[0-9a-f]{12}$"));
+    return re.match(fileName).hasMatch();
+}
+
+QStringList SaveRecords::cleanupAtStart()
+{
+    QStringList removed;
+    for (const QString& path : recorded()) {
+        if (!isSaveFileName(QFileInfo(path).fileName())) continue;
+#ifdef SHELL_VIEW_HOST_HAS_POSIX
+        struct stat st{};
+        const QByteArray encoded = QFile::encodeName(path);
+        if (::lstat(encoded.constData(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1) continue;
+        if (::unlink(encoded.constData()) == 0) removed << path;
+#endif
+    }
+    store({});
+    return removed;
+}
+
+SaveRecords* SaveRecords::shared() { return g_shared; }
+void SaveRecords::setShared(SaveRecords* records) { g_shared = records; }
+
+// ── ShellViewHost ────────────────────────────────────────────────────────────
+
+ShellViewHost::ShellViewHost(QString appName, std::shared_ptr<logos::lcn::ViewConnection> connection,
+                             SaveRecords* records, ShellFileDialogs dialogs, QObject* parent)
+    : QObject(parent),
+      m_appName(std::move(appName)),
+      m_connection(std::move(connection)),
+      m_records(records),
+      m_dialogs(std::move(dialogs))
+{
+}
+
+ShellViewHost::~ShellViewHost()
+{
+    *m_alive = false;
+    while (!m_saves.empty()) dropSave(m_saves.begin()->first);
+}
+
+void ShellViewHost::setDialogParent(QWidget* widget) { m_dialogParent = widget; }
+void ShellViewHost::setImages(SandboxImages* images) { m_images = images; }
+
+void ShellViewHost::setActive(bool active)
+{
+    if (m_active == active) return;
+    m_active = active;
+    emit activeChanged(active);
+}
+
+void ShellViewHost::pickFile(const qv::PickRequest& request, PickDone done)
+{
+    if (QString why = checkPick(request); !why.isEmpty()) return done(std::nullopt, hostError("INVALID_PARAMS", why));
+    if (!m_active) return done(std::nullopt, hostError("NOT_ACTIVE", QStringLiteral("the view is not in front")));
+    if (m_picking) return done(std::nullopt, hostError("BUSY", QStringLiteral("a file dialog of this view is open")));
+    if (!m_dialogs.pick || !m_connection)
+        return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("no file dialog for this view")));
+    m_picking = true;
+    std::weak_ptr<bool> alive = m_alive;
+    m_dialogs.pick(m_dialogParent, request, [this, alive, done](const QString& path) {
+        if (auto a = alive.lock(); !a || !*a) return;
+        m_picking = false;
+        if (path.isEmpty()) return done(std::nullopt, hostError("CANCELLED"));
+        QString err;
+        const QVariantMap passed = m_connection->passPickedFile(path, &err);
+        if (passed.isEmpty()) return done(std::nullopt, hostError("BAD_FILE", err));
+        qv::PickedFile file;
+        file.id = passed.value(QStringLiteral("fileId")).toString().toULongLong();
+        file.name = passed.value(QStringLiteral("filename")).toString();
+        file.size = static_cast<std::uint64_t>(passed.value(QStringLiteral("totalBytes")).toLongLong());
+        done(file, {});
+    });
+}
+
+void ShellViewHost::saveFile(const qv::SaveRequest& request, SaveDone done)
+{
+    if (QString why = checkSave(request); !why.isEmpty()) return done(std::nullopt, hostError("INVALID_PARAMS", why));
+    if (!m_active) return done(std::nullopt, hostError("NOT_ACTIVE", QStringLiteral("the view is not in front")));
+    if (m_saving) return done(std::nullopt, hostError("BUSY", QStringLiteral("a save dialog of this view is open")));
+    if (!m_dialogs.save || !m_connection || !m_records)
+        return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("no save dialog for this view")));
+    m_saving = true;
+    std::weak_ptr<bool> alive = m_alive;
+    m_dialogs.save(m_dialogParent, request, [this, alive, done](const QString& chosen) {
+        if (auto a = alive.lock(); !a || !*a) return;
+        m_saving = false;
+        if (chosen.isEmpty()) return done(std::nullopt, hostError("CANCELLED"));
+#ifndef SHELL_VIEW_HOST_HAS_POSIX
+        return done(std::nullopt, hostError("UNAVAILABLE", QStringLiteral("saving from a view needs a POSIX system")));
+#else
+        const QFileInfo target(chosen);
+        const QString name = target.fileName();
+        if (name.isEmpty()) return done(std::nullopt, hostError("BAD_FILE", QStringLiteral("no file name was chosen")));
+        const QString suffix =
+            QString::number(QRandomGenerator::system()->generate64(), 16).rightJustified(16, QLatin1Char('0')).left(12);
+        const QString temp = target.absolutePath() + QStringLiteral("/.") + name +
+                             QStringLiteral(".logos-basecamp-save-") + suffix;
+        // Recorded before the open, so a crash between the two still leaves a record.
+        if (!m_records->add(temp))
+            return done(std::nullopt, hostError("BAD_FILE", QStringLiteral("the shell cannot record the new file")));
+        // Owner-only in the open itself: never an fchmod afterwards (relay-write-frame draft 2).
+        const int fd = ::open(QFile::encodeName(temp).constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (fd < 0) {
+            const QString why = errnoText();
+            m_records->remove(temp);
+            return done(std::nullopt, hostError("BAD_FILE", QStringLiteral("cannot create the new file: ") + why));
+        }
+        const auto opened = m_connection->sendWriteFile(fd);
+        if (!opened.ok) {
+            if (sameFile(fd, temp)) ::unlink(QFile::encodeName(temp).constData());
+            ::close(fd);
+            m_records->remove(temp);
+            const QString code = opened.code ? QString::fromLatin1(logos::qt::abi_error_name(opened.code).data())
+                                             : QStringLiteral("UNAVAILABLE");
+            return done(std::nullopt, qv::HostError{code, QString::fromStdString(opened.message)});
+        }
+        m_saves[opened.file_id] = Save{fd, temp, target.absoluteFilePath()};
+        qv::SaveTargetInfo info;
+        info.id = opened.file_id;
+        info.name = name;
+        done(info, {});
+#endif
+    });
+}
+
+void ShellViewHost::commitSave(std::uint64_t id, CommitDone done)
+{
+#ifndef SHELL_VIEW_HOST_HAS_POSIX
+    (void)id;
+    done(hostError("UNAVAILABLE"));
+#else
+    const auto it = m_saves.find(id);
+    if (it == m_saves.end()) return done(hostError("BAD_FILE", QStringLiteral("no save in progress for this file")));
+    const Save s = it->second;
+    const auto fail = [this, id, &done](const QString& why) {
+        dropSave(id);
+        done(hostError("BAD_FILE", why));
+    };
+    // 1. The write id closed, `file_closed` answered: no write lands after it (every close is a barrier).
+    QString err;
+    if (!m_connection->closeFile(id, &err)) return fail(QStringLiteral("the view instance did not close the new file: ") + err);
+    // 2. The new file is still the one the shell made.
+    if (!sameFile(s.fd, s.tempPath)) return fail(QStringLiteral("the new file is no longer the shell's own"));
+    // 3. Its bytes on the disk.
+#ifdef F_FULLFSYNC
+    if (::fcntl(s.fd, F_FULLFSYNC) != 0 && ::fsync(s.fd) != 0)
+#else
+    if (::fsync(s.fd) != 0)
+#endif
+        return fail(QStringLiteral("cannot sync the new file: ") + errnoText());
+    // 4. Over the chosen file.
+    if (::rename(QFile::encodeName(s.tempPath).constData(), QFile::encodeName(s.chosenPath).constData()) != 0)
+        return fail(QStringLiteral("cannot replace the chosen file: ") + errnoText());
+    // 5. The folder's entry on the disk.
+    const int dir = ::open(QFile::encodeName(QFileInfo(s.chosenPath).absolutePath()).constData(),
+                           O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+    if (dir < 0 || ::fsync(dir) != 0)
+        qWarning().noquote() << "ShellViewHost:" << m_appName << "saved" << s.chosenPath
+                             << "but could not sync its folder:" << errnoText();
+    if (dir >= 0) ::close(dir);
+    ::close(s.fd);
+    m_saves.erase(id);
+    m_records->remove(s.tempPath);
+    done({});
+#endif
+}
+
+void ShellViewHost::abortSave(std::uint64_t id) { dropSave(id); }
+
+void ShellViewHost::dropSave(std::uint64_t id)
+{
+    const auto it = m_saves.find(id);
+    if (it == m_saves.end()) return;
+    const Save s = it->second;
+    m_saves.erase(it);
+    if (m_connection) m_connection->closeFile(id);
+#ifdef SHELL_VIEW_HOST_HAS_POSIX
+    if (sameFile(s.fd, s.tempPath)) ::unlink(QFile::encodeName(s.tempPath).constData());
+    ::close(s.fd);
+#endif
+    if (m_records) m_records->remove(s.tempPath);
+}
+
+void ShellViewHost::closeFile(std::uint64_t id)
+{
+    if (m_saves.count(id)) return dropSave(id);
+    if (m_connection) m_connection->closeFile(id);
+}
+
+void ShellViewHost::prompt(const qv::PromptRequest& request, PromptDone done)
+{
+    (void)request;
+    if (!m_active) return done(nullptr, hostError("NOT_ACTIVE", QStringLiteral("the view is not in front")));
+    if (m_prompting) return done(nullptr, hostError("BUSY", QStringLiteral("a prompt of this view is open")));
+    done(nullptr, hostError("UNAVAILABLE", QStringLiteral("the shell's prompt is not built yet")));
+}
+
+QString ShellViewHost::imageSource(const QString& dataUrl)
+{
+    return m_images ? m_images->sourceFor(dataUrl) : QString();
+}
+
+void ShellViewHost::releaseImage(const QString& source)
+{
+    if (m_images) m_images->release(source);
+}
+
+QString ShellViewHost::pendingSavePath(std::uint64_t id) const
+{
+    const auto it = m_saves.find(id);
+    return it == m_saves.end() ? QString() : it->second.tempPath;
+}
+
+}  // namespace logos::views

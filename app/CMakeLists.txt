@@ -115,6 +115,8 @@ set(VIEW_SURFACE_SOURCES
     views/FilePick.cpp
     views/InProcessQmlSurface.h
     views/InProcessQmlSurface.cpp
+    views/ShellViewHost.h
+    views/ShellViewHost.cpp
 )
 if(UNIX AND NOT APPLE)
     list(APPEND VIEW_SURFACE_SOURCES

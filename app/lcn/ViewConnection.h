@@ -57,6 +57,10 @@ public:
     bool isOpen() const;
     // Passes `fileFd` (a regular file open for reading; the caller keeps and closes its copy).
     logos::qt::uiview::FileOpened sendFile(int fileFd, int timeoutMs = 10000);
+    // Passes `fileFd` as a write file (`file` with `write`, relay-write-frame draft 2, G1051): a new
+    // regular file of size 0 the shell made owner-only, one link, open O_WRONLY. The relay checks all
+    // of it; the caller keeps its copy and renames the file only after `closeFile` answered.
+    logos::qt::uiview::FileOpened sendWriteFile(int fileFd, int timeoutMs = 10000);
     bool closeFile(std::uint64_t fileId, QString* errorOut = nullptr);
     // Opens `path` read-only (a regular file only: a FIFO, device or directory is refused without
     // blocking on it), passes it, and answers what a view's pick returns: `fileId` (decimal

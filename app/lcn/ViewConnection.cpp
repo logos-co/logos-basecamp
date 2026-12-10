@@ -162,6 +162,22 @@ uv::FileOpened ViewConnection::sendFile(int fileFd, int timeoutMs) {
     return shell->sendFile(fileFd, timeoutMs);
 }
 
+uv::FileOpened ViewConnection::sendWriteFile(int fileFd, int timeoutMs) {
+    QString err;
+    if (!ensureShell(timeoutMs, &err)) {
+        uv::FileOpened r;
+        r.code = 7;  // UNAVAILABLE
+        r.message = err.toStdString();
+        return r;
+    }
+    std::shared_ptr<uv::Connection> shell;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        shell = m_shell;
+    }
+    return shell->sendWriteFile(fileFd, std::nullopt, timeoutMs);
+}
+
 bool ViewConnection::closeFile(std::uint64_t fileId, QString* errorOut) {
     std::shared_ptr<uv::Connection> shell;
     {

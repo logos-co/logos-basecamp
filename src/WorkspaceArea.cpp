@@ -877,6 +877,9 @@ void WorkspaceArea::updateQmlPluginActiveStates()
                               && !dock->visibleRegion().isEmpty();
         qmlWidget->rootContext()->setContextProperty(
             "isActiveTab", isActive);
+        // A view's `Host.active` and the in-front rule (QML surface design §3.1): its surface follows
+        // this property (InProcessQmlSurface::kActiveProperty, the Wayland surface's too).
+        qmlWidget->setProperty("logosViewActive", isActive);
     }
 }
 

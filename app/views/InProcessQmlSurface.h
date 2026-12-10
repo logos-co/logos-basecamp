@@ -2,12 +2,23 @@
 
 #include "IViewSurfaceHost.h"
 
+#include <logos/qt/view/context.hpp>
+
+#include <QList>
 #include <QPointer>
+
+#include <memory>
 
 class QQuickWidget;
 class QmlHotReloadView;
 
+namespace logos::qt::view {
+class Surface;
+}  // namespace logos::qt::view
+
 namespace logos::views {
+
+class ShellViewHost;
 
 // Phase 2 default `IViewSurfaceHost` implementation (Mode V0, §1B):
 // hosts a UI app's pure QML view inside an in-process `QQuickWidget` confined by
@@ -32,8 +43,19 @@ public:
     bool reload() override;
     void unload() override;
 
+    // The view's `Host` services (QML surface design §3.1): null for a pack with no backend, or a
+    // contract the new surface cannot be built from (the old bridge still serves it).
+    ShellViewHost* host() const { return m_host.get(); }
+    // The `Logos.View` of the view's current engine, or null.
+    logos::qt::view::ViewContext* viewContext() const;
+
+    // The dynamic property the shell's workspace sets on a view's widget: whether its tab is in front.
+    static constexpr const char* kActiveProperty = "logosViewActive";
+
 private:
     QQuickWidget* createSandboxedQuickWidget() const;
+    // `import Logos.View 1.0` for `widget`'s engine, before its QML loads, beside the old bridge.
+    void attachViewContext(QQuickWidget* widget);
     void mountQmlView();
     void mountHotReloadView();
     void teardownInternal();
@@ -43,6 +65,10 @@ private:
     QPointer<QQuickWidget> m_quickWidget;
     QPointer<QmlHotReloadView> m_hotReloadView;
     QPointer<LogosQmlBridge> m_bridge;
+    std::shared_ptr<const logos::qt::view::Surface> m_viewSurface;
+    std::unique_ptr<ShellViewHost> m_host;
+    // One per engine (a hot reload makes a new engine); each is deleted before the host.
+    QList<QPointer<logos::qt::view::ViewContext>> m_viewContexts;
     bool m_loaded = false;
 };
 
