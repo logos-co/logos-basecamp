@@ -77,6 +77,9 @@ foreach(test_src IN LISTS TEST_SOURCES)
         ${BASECAMP_SRC}/interfaces
         ${BASECAMP_SRC}/utils
         ${BASECAMP_SHELL}
+        # The shell's QQuickWidgets refuse the six modules (src/ShellQuickWidget.h); main_ui has
+        # this folder on its path too (src/CMakeLists.txt).
+        ${BASECAMP_SRC}/restricted
     )
     target_link_libraries(${test_name} PRIVATE
         Qt6::Core
