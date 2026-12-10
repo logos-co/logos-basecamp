@@ -15,6 +15,7 @@
 #include "restricted/SandboxImages.h"
 #include "restricted/SandboxLogging.h"
 #include "restricted/SharedLogosModules.h"
+#include "restricted/ViewDrops.h"
 
 namespace QmlSandbox {
 
@@ -103,6 +104,9 @@ QStringList configure(QQmlEngine* engine,
             if (!dir.isEmpty()) refusedDirs.insert(dir, refused.uri);
         }
     }
+    // Drops hand a view a dropped file's path (DropArea): turned off on every window of this engine.
+    refuseDropsOfEngine(engine);
+
     engine->addUrlInterceptor(
         new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs, exactDirs));
 

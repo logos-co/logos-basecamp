@@ -3,6 +3,7 @@
 #include "LogosQmlBridge.h"
 #include "QmlHotReload.h"
 #include "restricted/QmlSandbox.h"
+#include "restricted/ViewDrops.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -109,6 +110,9 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
 QQuickWidget* InProcessQmlSurface::createSandboxedQuickWidget() const {
     auto* qmlWidget = new QQuickWidget();
     qmlWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    // No drops on a view (QmlSandbox.h): its window refuses them through configure(), the widget here.
+    qmlWidget->setAcceptDrops(false);
+    ::QmlSandbox::refuseDrops(qmlWidget);
     qmlWidget->setObjectName(QStringLiteral("surface.") + m_spec.appName);
 
     if (QQmlEngine* engine = qmlWidget->engine()) {

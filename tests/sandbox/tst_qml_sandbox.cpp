@@ -40,6 +40,7 @@
 // imports apps and the design system use still resolve.
 
 #include <QtTest/QtTest>
+#include <QtTest/qtestspontaneevent.h>
 
 #include <QBuffer>
 #include <QColor>
@@ -48,6 +49,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QMimeData>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -137,6 +139,24 @@ int runQmlCheck(const QString& path, QString* output)
     if (!p.waitForFinished(30000) || p.exitStatus() != QProcess::NormalExit) return -1;
     if (output) *output = QString::fromUtf8(p.readAll());
     return p.exitCode();
+}
+
+// A drag of `file` from outside, as the platform delivers it (spontaneous), onto `target` at (50, 50):
+// enter, move, drop. Through notify(), as QtTest sends input: sendEvent() clears the flag.
+void dragFileOnto(QObject* target, const QString& file)
+{
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(file)});
+    const QPoint at(50, 50);
+    QDragEnterEvent enter(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QSpontaneKeyEvent::setSpontaneous(&enter);
+    QCoreApplication::instance()->notify(target, &enter);
+    QDragMoveEvent move(at, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QSpontaneKeyEvent::setSpontaneous(&move);
+    QCoreApplication::instance()->notify(target, &move);
+    QDropEvent drop(QPointF(at), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+    QSpontaneKeyEvent::setSpontaneous(&drop);
+    QCoreApplication::instance()->notify(target, &drop);
 }
 
 // Recursively copy a directory tree (used to stage the evil_app fixture into a
@@ -1092,6 +1112,92 @@ private slots:
         QEXPECT_FAIL("", "QtQml.WorkerScript comes with QtQml (its qmldir imports it auto; the process has its types): "
                          "T1 refuses the direct import, the interceptor refuses a worker outside", Continue);
         QVERIFY2(!loaded, "the sandbox refused a direct import of QtQml.WorkerScript");
+    }
+
+    // No drops on a view (QML surface design §2 item 3, step 1): a DropArea hands a view a dropped
+    // file's path. A drag from outside, delivered as the platform delivers it, onto the window that
+    // shows a sandboxed view (as the view host's does) and onto a window the view makes reaches no
+    // DropArea; Qt Quick's own Drag inside the view still does. Planted control: unsandboxed, both
+    // windows take the drop.
+    void aViewsWindowsRefuseDrops()
+    {
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        QVERIFY(tmp.isValid());
+        const QString secret = tmp.path() + QStringLiteral("/secret.txt");
+        writeFile(secret, QStringLiteral("x"));
+        const QString shown = tmp.path() + QStringLiteral("/Shown.qml");
+        writeFile(shown, QStringLiteral(
+            "import QtQuick\n"
+            "Item {\n"
+            "    id: root\n"
+            "    width: 200; height: 200\n"
+            "    property string seen: \"\"\n"
+            "    DropArea {\n"
+            "        anchors.fill: parent\n"
+            "        onEntered: (drag) => { root.seen += \"fill-enter;\" }\n"
+            "        onDropped: (drop) => { root.seen += \"fill-drop:\" + String(drop.urls) + \";\" }\n"
+            "    }\n"
+            "    DropArea {\n"
+            "        x: 100; y: 100; width: 50; height: 50\n"
+            "        onEntered: (drag) => { root.seen += \"int-enter;\" }\n"
+            "        onDropped: (drop) => { root.seen += \"int-drop;\" }\n"
+            "    }\n"
+            "    Rectangle { id: dragged; x: 110; y: 110; width: 10; height: 10; Drag.hotSpot.x: 5; Drag.hotSpot.y: 5 }\n"
+            "    function dragInside() {\n"
+            "        dragged.Drag.active = true; dragged.x = 120\n"
+            "        dragged.Drag.drop(); dragged.Drag.active = false\n"
+            "    }\n"
+            "}\n"));
+        const QString own = tmp.path() + QStringLiteral("/Own.qml");
+        writeFile(own, QStringLiteral(
+            "import QtQuick\n"
+            "import QtQuick.Window\n"
+            "Window {\n"
+            "    id: win\n"
+            "    width: 200; height: 200; visible: true\n"
+            "    property string seen: \"\"\n"
+            "    DropArea {\n"
+            "        anchors.fill: parent\n"
+            "        onEntered: (drag) => { win.seen += \"fill-enter;\" }\n"
+            "        onDropped: (drop) => { win.seen += \"fill-drop:\" + String(drop.urls) + \";\" }\n"
+            "    }\n"
+            "}\n"));
+
+        QString seen[2], seenOwn[2];
+        for (int sandboxed : {1, 0}) {
+            QQmlEngine engine;
+            if (sandboxed) QmlSandbox::configure(&engine, tmp.path(), shown, /*appLibDir=*/QString());
+            QQuickWindow window;
+            window.resize(200, 200);
+            QQmlComponent component(&engine, QUrl::fromLocalFile(shown));
+            QScopedPointer<QObject> obj(component.create());
+            QVERIFY2(!obj.isNull(), qPrintable(component.errorString()));
+            qobject_cast<QQuickItem*>(obj.data())->setParentItem(window.contentItem());
+            window.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&window));
+            dragFileOnto(&window, secret);
+            QVERIFY(QMetaObject::invokeMethod(obj.data(), "dragInside"));
+            seen[sandboxed] = obj->property("seen").toString();
+
+            QQmlComponent ownComponent(&engine, QUrl::fromLocalFile(own));
+            QScopedPointer<QObject> ownWindow(ownComponent.create());
+            auto* ownQuickWindow = qobject_cast<QQuickWindow*>(ownWindow.data());
+            QVERIFY2(ownQuickWindow, qPrintable(ownComponent.errorString()));
+            QVERIFY(QTest::qWaitForWindowExposed(ownQuickWindow));
+            dragFileOnto(ownQuickWindow, secret);
+            seenOwn[sandboxed] = ownWindow->property("seen").toString();
+        }
+        qWarning().noquote() << "drops: sandboxed shown=" << seen[1] << "own=" << seenOwn[1]
+                             << "| control shown=" << seen[0] << "own=" << seenOwn[0];
+
+        const QString took = QStringLiteral("fill-enter;fill-drop:") + QUrl::fromLocalFile(secret).toString() + QLatin1Char(';');
+        QVERIFY2(seen[0] == took + QStringLiteral("int-enter;int-drop;") && seenOwn[0] == took,
+                 "the control took no drop, so a refusal proves nothing");
+        QVERIFY2(!seen[1].contains(QStringLiteral("fill-")), qPrintable(QStringLiteral("SANDBOX BREACH: the window showing "
+                                                                                     "a view took a drop: ") + seen[1]));
+        QVERIFY2(seenOwn[1].isEmpty(),
+                 qPrintable(QStringLiteral("SANDBOX BREACH: a window the view made took a drop: ") + seenOwn[1]));
+        QCOMPARE(seen[1], QStringLiteral("int-enter;int-drop;"));
     }
 
     // QtQml on the list does not let QtQml/XmlListModel in (F10): evil_app/XmlReach.qml, which reads a

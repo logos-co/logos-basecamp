@@ -23,6 +23,11 @@ namespace QmlSandbox {
 // Deliberately does NOT add the untrusted installDir to the engine's native
 // plugin search path, and keeps Qt's default pluginPathList intact.
 //
+// It also turns drops off (QML surface design §2 item 3, step 1): a DropArea hands a view a dropped
+// file's path. Every window that shows the engine's view, or that the view makes (`Window {}`),
+// refuses the drag events Qt delivers from outside; Qt Quick's own Drag inside the view still works
+// (ViewDrops.h).
+//
 // `appLibDir` is the vetted application library dir (in production
 // <appDir>/../lib); tests pass an explicit value (often empty). `pluginLabel`
 // is an optional identifier (e.g. the module name) prefixed onto every sandbox

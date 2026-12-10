@@ -4,6 +4,7 @@
 
 #include "lcn/ViewConnection.h"
 #include "restricted/RefusedModulesInterceptor.h"
+#include "restricted/ViewDrops.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -198,6 +199,11 @@ void WaylandProcessQmlSurface::buildContainerWidget() {
     m_hostQuickWidget = new QQuickWidget(m_container);
     // An engine of the shell's process: it refuses the six modules too (A4 on 8d64782).
     QmlSandbox::refuseHandingModules(m_hostQuickWidget->engine());
+    // No drops reach the view host (QmlSandbox.h): the compositor's widget takes none to forward, and
+    // the host's own window refuses them too (configure()).
+    m_container->setAcceptDrops(false);
+    m_hostQuickWidget->setAcceptDrops(false);
+    QmlSandbox::refuseDrops(m_hostQuickWidget);
     m_hostQuickWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_hostQuickWidget->setObjectName(QStringLiteral("waylandQuickHost.") + m_spec.appName);
     m_hostQuickWidget->resize(800, 600);

@@ -89,6 +89,7 @@ foreach(slot
     sandboxAllowsQtImportsAppsUse
     xmlListModelIsOffTheExactList
     workerScriptIsHeldByTheInterceptorNotTheList
+    aViewsWindowsRefuseDrops
     sandboxSupportsScopedInMemoryImages
     sandboxClampsRequestedSize
     sandboxDecodesAtDisplaySizeAndTurnsPhotosUpright
