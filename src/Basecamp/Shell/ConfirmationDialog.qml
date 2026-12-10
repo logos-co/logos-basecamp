@@ -247,7 +247,7 @@ LogosWarningDialog {
             if (v.reserved)
                 return ", which comes with Basecamp, so only Logos can update it";
             if (v.official)
-                return ", which uses the name of a Logos package, so only Logos can publish it";
+                return ", which uses the name of a Logos package that can only be published by Logos";
             if (v.backendTaken)
                 return ", whose backend's name another installed package already has";
             if (v.checkFailed)

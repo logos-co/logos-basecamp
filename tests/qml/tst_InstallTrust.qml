@@ -412,18 +412,18 @@ TestCase {
             byName: { libp2p_module: { status: "invalid", official: true } } }
         compare(noticeTitle(dlg.contentItem), "This can't be installed.")
         compare(noticeLines(dlg.contentItem),
-                ["Uses the name of a Logos package, so only Logos can publish it: libp2p_module"])
+                ["Uses the name of a Logos package that can only be published by Logos: libp2p_module"])
         compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").enabled, false)
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.libp2p_module") })
         compare(mark(dlg.contentItem, "confirmationDialog.trust.libp2p_module"),
-                "warning | Uses the name of a Logos package, so only Logos can publish it")
+                "warning | Uses the name of a Logos package that can only be published by Logos")
 
         var gate = openGate("wallet_ui")
         gate.trust = { needsPrompt: true, blocked: true, canTrust: false, trustCoversAll: false,
             packages: [{ name: "wallet_ui", version: "1.0.0", status: "invalid", official: true }],
             publishers: [],
             byName: { wallet_ui: { status: "invalid", official: true } } }
-        compare(bodyOf(gate).indexOf("Install 'wallet_ui' v1.0.0, which uses the name of a Logos package, so only Logos can publish it."),
+        compare(bodyOf(gate).indexOf("Install 'wallet_ui' v1.0.0, which uses the name of a Logos package that can only be published by Logos."),
                 0, bodyOf(gate))
     }
 

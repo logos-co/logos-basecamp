@@ -28,7 +28,7 @@ function description(verdict) {
     if (verdict.reserved === true)
         return qsTr("Comes with Basecamp, so only Logos can update it")
     if (verdict.official === true)
-        return qsTr("Uses the name of a Logos package, so only Logos can publish it")
+        return qsTr("Uses the name of a Logos package that can only be published by Logos")
     if (verdict.backendTaken === true)
         return qsTr("Another installed package has the name its backend needs")
     if (verdict.checkFailed === true)

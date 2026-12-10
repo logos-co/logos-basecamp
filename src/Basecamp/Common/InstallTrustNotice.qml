@@ -96,7 +96,7 @@ ColumnLayout {
             if (d.reservedNames.length > 0)
                 lines.push(d.fill(qsTr("Comes with Basecamp, so only Logos can update it: %1"), [d.reservedNames]))
             if (d.officialNames.length > 0)
-                lines.push(d.fill(qsTr("Uses the name of a Logos package, so only Logos can publish it: %1"),
+                lines.push(d.fill(qsTr("Uses the name of a Logos package that can only be published by Logos: %1"),
                                   [d.officialNames]))
             if (d.backendTakenNames.length > 0)
                 lines.push(d.fill(qsTr("Another installed package has the name its backend needs: %1"),
