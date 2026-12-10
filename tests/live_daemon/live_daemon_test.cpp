@@ -613,12 +613,17 @@ private slots:
                                                                   QStringLiteral("cancel_intent"), byReceipt, &callErr);
             QVERIFY2(callErr.isEmpty() && cancelled.value(QStringLiteral("cancelled")).toBool(),
                      qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(cancelled).toJson())));
+            // A request its requester cancelled is dropped, not kept as an outcome (intents_module's
+            // cancel_intent): its handle is unknown afterwards, and a second cancel cancels nothing.
             const QVariantMap ended = managed.callShellTarget(QLatin1String(kShellTargetIntents),
                                                               QStringLiteral("get_intent_result"), byReceipt, &callErr);
-            QVERIFY2(callErr.isEmpty() && ended.value(QStringLiteral("state")).toString() == QLatin1String("resolved")
-                         && ended.value(QStringLiteral("outcome")).toMap().value(QStringLiteral("resolution")).toString()
-                                == QLatin1String("cancelled"),
+            QVERIFY2(callErr.isEmpty() && failureCode(ended) == QLatin1String("unknown-handle"),
                      qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(ended).toJson())));
+            const QVariantMap secondCancel = managed.callShellTarget(QLatin1String(kShellTargetIntents),
+                                                              QStringLiteral("cancel_intent"), byReceipt, &callErr);
+            QVERIFY2(callErr.isEmpty() && secondCancel.contains(QStringLiteral("cancelled"))
+                         && !secondCancel.value(QStringLiteral("cancelled")).toBool(),
+                     qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(secondCancel).toJson())));
             const QVariantMap undeclared = invokeAsShell(managed, QStringLiteral("basecamp.apps.search"), &callErr);
             QVERIFY2(callErr.isEmpty() && failureCode(undeclared) == QLatin1String("not-declared"),
                      qUtf8Printable(callErr + QLatin1Char(' ') + QString::fromUtf8(QJsonDocument::fromVariant(undeclared).toJson())));
