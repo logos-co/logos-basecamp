@@ -322,18 +322,26 @@ private slots:
                      "getPermissionSettings response missing state.revision");
             const quint64 rev0 = stateMap.value(QStringLiteral("revision")).toULongLong();
 
+            // With `ui_views.intents` naming it, logosd's S21 (G985) keeps intents_module's
+            // configuration and permission settings offline: logosctl's change is refused and the
+            // revision stays. Without it, the operator rule lets logosctl change them.
             QString updErr;
             const bool updated = managed.updatePermissionSettings(
                 QStringLiteral("intents"), rev0, {}, &updErr);
-            QVERIFY2(updated, qUtf8Printable(updErr));
+            if (intentsDescribed) {
+                QVERIFY2(!updated, "logosctl changed the intents presenter's permission settings (S21)");
+                QVERIFY2(updErr.contains(QStringLiteral("not authorised")), qUtf8Printable(updErr));
+            } else {
+                QVERIFY2(updated, qUtf8Printable(updErr));
+            }
 
             const QVariantMap permAfter =
                 managed.getPermissionSettings(QStringLiteral("intents"), &permErr);
             QVERIFY2(permErr.isEmpty(), qUtf8Printable(permErr));
             const quint64 rev1 =
                 permAfter.value(QStringLiteral("state")).toMap().value(QStringLiteral("revision")).toULongLong();
-            QCOMPARE(rev1, rev0 + 1);
-            qInfo() << "Live updatePermissionSettings advanced revision:" << rev0 << "->" << rev1;
+            QCOMPARE(rev1, intentsDescribed ? rev0 : rev0 + 1);
+            qInfo() << "Live updatePermissionSettings revision:" << rev0 << "->" << rev1;
         }
 
         // 4. External Attach mode (--session-dir) against the live running logosd!
