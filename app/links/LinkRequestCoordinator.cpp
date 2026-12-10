@@ -2,6 +2,7 @@
 
 #include "IntentBroker.h"
 #include "IntentRegistry.h"
+#include "intents/IntentsModuleHost.h"
 #include "ShellIntentEndpoint.h"
 #include "LinkUrl.h"
 #include "LinkUrlInbox.h"
@@ -151,9 +152,11 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         return;
     }
 
-    // Under Logos Core, only the shell's own web-reachable intents (setShellIntentsOnly). The intent
-    // name only in the log, never the URL's parameters.
-    if (m_shellIntentsOnly && !ShellIntents::kWebReachableIntents.contains(request.intent)) {
+    // Under Logos Core, only the shell's own web-reachable intents (setShellIntentsOnly), unless
+    // intents_module takes links (setLinkSender). The intent name only in the log, never the URL's
+    // parameters.
+    const bool toModule = m_shellIntentsOnly && !ShellIntents::kWebReachableIntents.contains(request.intent);
+    if (toModule && !m_linkSender) {
         qWarning().noquote() << "LinkRequestCoordinator: refusing a link to" << request.intent
                              << "— under Logos Core a link reaches only Basecamp's own pages";
         fail(QStringLiteral("A link could not be opened: links to an app are not available yet."));
@@ -168,6 +171,19 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
     m_inFlight = true;
     const QString requestId =
         QStringLiteral("link-%1").arg(++m_requestSerial);
+
+    // To intents_module as a link (G1039): linkRequest, never shellRequest (Fable's K3). The module
+    // checks who may take it (`web: true` handlers only) and the presenter asks the person.
+    if (toModule) {
+        qInfo().noquote() << "LinkRequestCoordinator: sending link request" << requestId << "for intent"
+                          << request.intent << "to intents_module";
+        QPointer<LinkRequestCoordinator> self(this);
+        m_linkSender->linkRequest(IntentsModuleHost::LinkKey{}, request.intent, request.params,
+                                  [self, requestId](const QVariantMap& envelope) {
+                                      if (self) self->onResult(requestId, envelope);
+                                  });
+        return;
+    }
 
     // Everything past here is the ordinary path. The broker performs the
     // `uses` check against this requester's derived web-reachable set, the
@@ -199,6 +215,11 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         return;
     }
     submit();
+}
+
+void LinkRequestCoordinator::setLinkSender(IntentsModuleHost* host)
+{
+    m_linkSender = host;
 }
 
 void LinkRequestCoordinator::setCatalogGate(

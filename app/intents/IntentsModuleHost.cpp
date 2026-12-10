@@ -209,7 +209,7 @@ void IntentsModuleHost::sync()
     if (std::exchange(m_reclaimed, false)) qInfo() << "intents_module: claimed again after it restarted";
     take({});
     for (ShellAsk& ask : std::exchange(m_asksWaiting, {}))
-        sendShellRequest(ask.intent, ask.params, std::move(ask.done));
+        sendShellRequest(ask.intent, ask.params, std::move(ask.done), ask.link);
     if (m_workWaiting) pullWork();
 }
 
@@ -297,14 +297,24 @@ void IntentsModuleHost::shutdown()
 
 void IntentsModuleHost::shellRequest(const QString& intent, const QVariantMap& params, ResultFn done)
 {
+    request(intent, params, std::move(done), /*link=*/false);
+}
+
+void IntentsModuleHost::linkRequest(LinkKey, const QString& intent, const QVariantMap& params, ResultFn done)
+{
+    request(intent, params, std::move(done), /*link=*/true);
+}
+
+void IntentsModuleHost::request(const QString& intent, const QVariantMap& params, ResultFn done, bool link)
+{
     if (isReady()) {
-        sendShellRequest(intent, params, std::move(done));
+        sendShellRequest(intent, params, std::move(done), link);
         return;
     }
     // Being told what it needs right now, as when a link that launched
     // Basecamp goes right after the installed list: it waits for that.
     if (isClaimed() && m_syncing) {
-        m_asksWaiting.append({intent, params, std::move(done)});
+        m_asksWaiting.append({intent, params, std::move(done), link});
         return;
     }
     if (done) done(failedEnvelope());
@@ -316,12 +326,14 @@ void IntentsModuleHost::failWaitingRequests()
         if (ask.done) ask.done(failedEnvelope());
 }
 
-void IntentsModuleHost::sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done)
+void IntentsModuleHost::sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done, bool link)
 {
     const auto failed = [done]() {
         if (done) done(failedEnvelope());
     };
-    callJson(QStringLiteral("shell_request"),
+    // Two methods, so the call that sets `from_link` (main.cpp: invokeLinkParams) is never the
+    // shell's own one (invokeIntentParams), whatever the params hold.
+    callJson(link ? QStringLiteral("link_request") : QStringLiteral("shell_request"),
              {m_secret, intent, compact(QJsonObject::fromVariantMap(params))},
              [this, intent, done, failed](const QJsonObject& r) {
                  const QString handle = r.value(QStringLiteral("handle")).toString();

@@ -84,9 +84,7 @@ inline QString shellErrorOf(const QString& code) {
 
 // `invoke_intent`'s parameters for one of the shell's own requests: the intent and its params as
 // `params_cbor` (deterministic CBOR; none when there are none). Nullopt when the params do not
-// encode. `invoke_intent_request` has no field saying a request came from a link, so no link is
-// ever sent this way (Fable's F1): under Logos Core the LinkRequestCoordinator serves a link to one
-// of the shell's web-reachable intents in the shell and refuses any other (setShellIntentsOnly).
+// encode. Never a link: it has no `from_link` (Fable's F1, K3). A link goes by invokeLinkParams.
 inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, const QVariantMap& params) {
     QVariantMap p{{QStringLiteral("intent"), intent}};
     if (!params.isEmpty()) {
@@ -95,6 +93,22 @@ inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, cons
         p.insert(QStringLiteral("params_cbor"),
                  QByteArray(reinterpret_cast<const char*>(enc->data()), static_cast<qsizetype>(enc->size())));
     }
+    return p;
+}
+
+// [IMPL] A link's params, encoded, are at most this (Fable's L5 on G1039: the engine checks a fixed
+// bound; the shell refuses above it before sending).
+inline constexpr qsizetype kLinkParamsMaxBytes = 8 * 1024;
+
+// `invoke_intent`'s parameters for a link (G1039): the shell's own form with `from_link: true`, so
+// intents_module records the requester `"link:"`. Only IntentsModuleHost::linkRequest's call
+// (`link_request`) is built from this (Fable's K3). Nullopt when the params do not encode or are
+// larger than kLinkParamsMaxBytes.
+inline std::optional<QVariantMap> invokeLinkParams(const QString& intent, const QVariantMap& params) {
+    auto p = invokeIntentParams(intent, params);
+    if (!p) return std::nullopt;
+    if (p->value(QStringLiteral("params_cbor")).toByteArray().size() > kLinkParamsMaxBytes) return std::nullopt;
+    p->insert(QStringLiteral("from_link"), true);
     return p;
 }
 

@@ -737,7 +737,10 @@ void MainUIBackend::wireIntents()
     }
     // Under Logos Core a link never goes to intents_module: `invoke_intent` cannot mark a link, so it
     // would be the shell's own request (Fable's F1). Links reach only the shell's own web-reachable
-    // intents, here, with or without intents_module; an app's intent is refused.
+    // intents, here, with or without intents_module; an app's intent is refused. Once intents_module's
+    // contract carries `from_link` (G1039, with its K1), setLinkSender(m_intentsHost) sends those by
+    // IntentsModuleHost::linkRequest, the one function that sends a link (K3). Not before: a module
+    // without the field could take a link as the shell's own request.
     if (m_coreModuleManager && m_coreModuleManager->lcnRuntime()) m_linkRequests->setShellIntentsOnly(true);
 
     rebuildIntentRegistry();

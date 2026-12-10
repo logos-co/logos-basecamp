@@ -1544,6 +1544,18 @@ void TestIntentsModuleHost::pendingRecordsAndOutcomesCrossTheWire()
     QCOMPARE(p->value(QStringLiteral("intent")).toString(), QStringLiteral("apps.install"));
     QCOMPARE(p->value(QStringLiteral("params_cbor")).toByteArray(),
              bytesOf(QVariantMap{{QStringLiteral("name"), QStringLiteral("chat_ui")}}));
+    // K3 (G1039): the shell's own request never carries `from_link`, even when its params name it;
+    // a link's always does, and its params are bounded.
+    const QVariantMap named{{QStringLiteral("from_link"), true}};
+    p = invokeIntentParams(QStringLiteral("apps.install"), named);
+    QVERIFY(p.has_value() && !p->contains(QStringLiteral("from_link")));
+    p = invokeLinkParams(QStringLiteral("apps.install"), {});
+    QVERIFY(p.has_value());
+    QCOMPARE(p->value(QStringLiteral("from_link")).toBool(), true);
+    QCOMPARE(p->value(QStringLiteral("intent")).toString(), QStringLiteral("apps.install"));
+    const QString big(kLinkParamsMaxBytes, QLatin1Char('x'));
+    QVERIFY(!invokeLinkParams(QStringLiteral("apps.install"), {{QStringLiteral("q"), big}}).has_value());
+    QVERIFY(invokeLinkParams(QStringLiteral("apps.install"), {{QStringLiteral("q"), big.left(1000)}}).has_value());
 
     // get_intent_result: pending carries no result; a resolution its envelope.
     QVERIFY(!requestResultJson({{QStringLiteral("state"), QStringLiteral("pending")}}).contains(QStringLiteral("result")));

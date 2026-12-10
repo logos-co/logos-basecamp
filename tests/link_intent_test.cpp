@@ -1,4 +1,4 @@
-// srcdeps: links/LinkRequestCoordinator.cpp links/LinkUrl.cpp links/LinkUrlInbox.cpp IntentBroker.cpp IntentRegistry.cpp ShellIntents.cpp utils/ManifestFile.cpp
+// srcdeps: links/LinkRequestCoordinator.cpp links/LinkUrl.cpp links/LinkUrlInbox.cpp IntentBroker.cpp IntentRegistry.cpp ShellIntents.cpp utils/ManifestFile.cpp intents/IntentsModuleHost.cpp
 //
 // A clicked `basecamp://` URL, from the inbox through to the broker, against
 // the real registry and broker with the same fakes intent_broker_test uses.
@@ -20,6 +20,7 @@
 #include "DefaultApps.h"
 #include "ShellIntents.h"
 #include "ShellIntentEndpoint.h"
+#include "intents/IntentsModuleHost.h"
 #include "links/LinkRequestCoordinator.h"
 #include "links/LinkUrlInbox.h"
 
@@ -27,6 +28,9 @@
 
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -129,6 +133,7 @@ private slots:
     void testOnlyOneLinkRequestInFlight();
     void testUnderLogosCoreALinkReachesNoAppsIntent();
     void testUnderLogosCoreANavigationLinkIsServedInTheShell();
+    void testUnderLogosCoreALinkLeavesOnlyAsALink();
     void testBareUrlRaisesWithoutSubmitting();
     void testSurvivesTheBrokerBeingDestroyedFirst();
     void testCatalogWebOptInReachesTheInstallOffer();
@@ -493,6 +498,82 @@ void TestLinkIntent::testUnderLogosCoreANavigationLinkIsServedInTheShell()
     QCOMPARE(served, QStringList{QStringLiteral("basecamp.settings.open")});
     QCOMPARE(requester, LinkRequestCoordinator::requesterName());
     QCOMPARE(failures.count(), 0);
+}
+
+// K3 (Fable on G1039): a link leaves the shell only by IntentsModuleHost::linkRequest, as a link
+// (`link_request`, which main.cpp sends with `from_link`), never by the shell's own request
+// (`shell_request`), the call a link would leave by as the shell's. Planted control: with no link
+// sender the link is refused and nothing at all goes to intents_module. A link to the shell's own
+// page stays in the shell either way.
+void TestLinkIntent::testUnderLogosCoreALinkLeavesOnlyAsALink()
+{
+    for (const bool sender : {true, false}) {
+        QObject owner;
+        IntentRegistry* registry = wired(&owner);
+        registry->rebuild({}, nullptr, nullptr);
+        FakePresenter presenter;
+        FakeChooser chooser;
+        IntentBroker broker(registry, &presenter, &owner);
+        broker.setChooser(&chooser);
+        QStringList served;
+        ShellIntentEndpoint shell([&](const QString&, const QString& intent, const QVariantMap&, const QString&) {
+            served << intent;
+            return 1;
+        });
+        broker.registerEndpoint(QStringLiteral("main_ui"), &shell);
+
+        QStringList asks;  // what reached intents_module as a request
+        QVariantList linkArgs;
+        IntentsModuleHost host([&](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
+            QJsonObject r{{QStringLiteral("ok"), true}};
+            if (method == QLatin1String("claim")) {
+                r[QStringLiteral("secret")] = QStringLiteral("s1");
+                r[QStringLiteral("presenter_id")] = QStringLiteral("basecamp_shell");
+            }
+            if (method == QLatin1String("link_request") || method == QLatin1String("shell_request")) {
+                asks << method;
+                linkArgs = args;
+                r[QStringLiteral("handle")] = QStringLiteral("h1");
+                r[QStringLiteral("receipt")] = QStringLiteral("r1");
+            }
+            reply(QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)));
+        });
+        host.claim();
+        host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
+        host.setInstalled(QJsonArray());
+        QVERIFY(host.isReady());
+
+        {
+            LinkRequestCoordinator coordinator(&broker, registry, &owner);
+            coordinator.setShellIntentsOnly(true);
+            if (sender) coordinator.setLinkSender(&host);
+            coordinator.onRegistryReady();
+            QSignalSpy failures(&coordinator, &LinkRequestCoordinator::linkFailed);
+
+            LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/wallet.send"));
+            spin(200);
+            QCOMPARE(chooser.presented.size(), 0);
+            if (sender) {
+                QCOMPARE(asks, QStringList{QStringLiteral("link_request")});
+                QCOMPARE(linkArgs.value(1).toString(), QStringLiteral("wallet.send"));
+                QCOMPARE(failures.count(), 0);
+            } else {
+                QVERIFY2(asks.isEmpty(), qPrintable(asks.join(QLatin1Char(' '))));
+                QCOMPARE(failures.count(), 1);
+            }
+        }  // gone, with its link still in flight: the next coordinator drains the inbox
+
+        // The shell's own page: in the shell, through the broker; nothing more to intents_module.
+        LinkRequestCoordinator pages(&broker, registry, &owner);
+        pages.setShellIntentsOnly(true);
+        if (sender) pages.setLinkSender(&host);
+        pages.onRegistryReady();
+        const QStringList before = asks;
+        LinkUrlInbox::instance().post(QStringLiteral("basecamp://intent/basecamp.settings.open"));
+        spin(200);
+        QCOMPARE(served, QStringList{QStringLiteral("basecamp.settings.open")});
+        QCOMPARE(asks, before);
+    }
 }
 
 void TestLinkIntent::testBareUrlRaisesWithoutSubmitting()

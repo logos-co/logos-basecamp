@@ -474,6 +474,20 @@ int main(int argc, char* argv[])
                             return;
                         }
                         params = *p;
+                    } else if (method == QLatin1String("link_request")) {
+                        // A link (G1039): the shell's form with `from_link`, the only call that sets
+                        // it (IntentsModuleHost::linkRequest, Fable's K3).
+                        rpcMethod = QStringLiteral("invoke_intent");
+                        const QVariantMap asked = args.size() > 2
+                            ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object().toVariantMap()
+                            : QVariantMap{};
+                        const auto p = logos::intents::invokeLinkParams(
+                            args.size() > 1 ? args.at(1).toString() : QString(), asked);
+                        if (!p) {
+                            finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("bad_request")}});
+                            return;
+                        }
+                        params = *p;
                     } else if (method == QLatin1String("request_result")) {
                         // Whether one of the shell's own requests is resolved yet, and its outcome.
                         rpcMethod = QStringLiteral("get_intent_result");
@@ -493,6 +507,7 @@ int main(int argc, char* argv[])
                     QVariantMap res = lcn->callShellTarget(
                         QLatin1String(logos::lcn::kShellTargetIntents), rpcMethod, params, &err);
                     const bool asking = method == QLatin1String("shell_request")
+                        || method == QLatin1String("link_request")
                         || method == QLatin1String("request_result");
                     if (asking && (!err.isEmpty() || res.contains(QStringLiteral("failure")))) {
                         // The module's refusal keeps its code; the route's refusal (no grant) is a
@@ -530,7 +545,8 @@ int main(int argc, char* argv[])
                         res.insert(QStringLiteral("ok"), true);
                     } else if (method == QLatin1String("answer")) {
                         res.insert(QStringLiteral("ok"), res.value(QStringLiteral("accepted"), true).toBool());
-                    } else if (method == QLatin1String("shell_request") && res.contains(QStringLiteral("handle"))) {
+                    } else if ((method == QLatin1String("shell_request") || method == QLatin1String("link_request"))
+                               && res.contains(QStringLiteral("handle"))) {
                         res.insert(QStringLiteral("ok"), true);
                     }
                     finishJson(res);

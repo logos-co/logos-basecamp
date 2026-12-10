@@ -21,6 +21,7 @@
 
 class QTimer;
 class QWidget;
+class LinkRequestCoordinator;
 
 // Basecamp as intents_module's presenter: claims the module
 // before any app loads, tells it what is installed, pulls its work, opens a
@@ -72,6 +73,17 @@ public:
     // to it, the request waits for them to land.
     using ResultFn = std::function<void(const QVariantMap& envelope)>;
     void shellRequest(const QString& intent, const QVariantMap& params, ResultFn done = {});
+
+    // A link's request (G1039; Fable's K3 on intents-link-requester): the one function that sends a
+    // link, as `invoke_intent` with `from_link: true`, so intents_module records the requester
+    // `"link:"` and reaches only `web: true` handlers. A link sent by shellRequest() would be the
+    // shell's own request, with the shell's `uses`: the field fails open by omission. So only the
+    // link coordinator can make the key this takes, and shellRequest() never sets the field.
+    class LinkKey {
+        friend class ::LinkRequestCoordinator;
+        LinkKey() = default;
+    };
+    void linkRequest(LinkKey, const QString& intent, const QVariantMap& params, ResultFn done = {});
 
     // "bundled" (the default): a request from what ships with Basecamp opens
     // at once, any other only when the person just clicked in the asking
@@ -208,7 +220,8 @@ private:
     void finishShellRequest(const QString& handle, const QVariantMap& envelope);
     void forgetInstance();
     void reclaim();
-    void sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done);
+    void sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done, bool link);
+    void request(const QString& intent, const QVariantMap& params, ResultFn done, bool link);
     void failWaitingRequests();
     void sync();
     void syncStep(const QString& method, const QString& payload, quint64 version, const quint64* current,
@@ -265,6 +278,7 @@ private:
         QString intent;
         QVariantMap params;
         ResultFn done;
+        bool link = false;  // linkRequest()'s
     };
     QList<ShellAsk> m_asksWaiting;              // until the sync on its way lands
     QHash<QString, QString> m_backends;          // app -> its running backend

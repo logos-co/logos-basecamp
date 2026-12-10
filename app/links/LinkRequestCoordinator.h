@@ -10,6 +10,7 @@
 
 class IntentBroker;
 class IntentRegistry;
+class IntentsModuleHost;
 class ShellIntentEndpoint;
 
 // ── LinkRequestCoordinator ───────────────────────────────────────────────────
@@ -63,6 +64,11 @@ public:
     // included, is refused before anything is sent, until intents_module's wire can carry a link
     // requester (basecamp-fixes' part).
     void setShellIntentsOnly(bool on) { m_shellIntentsOnly = on; }
+    // Once intents_module's wire carries a link requester (G1039's `from_link`): a link to any other
+    // intent goes there by IntentsModuleHost::linkRequest, the one function that sends a link, and
+    // this coordinator is its only caller (Fable's K3). Never by the shell's own request. Unset, such a
+    // link is refused here, as setShellIntentsOnly says.
+    void setLinkSender(IntentsModuleHost* host);
 
 signals:
     // For the shell to show. `reason` is developer-facing text, never anything
@@ -94,6 +100,7 @@ private:
     std::function<void()> m_raise;
     std::function<void(std::function<void()>)> m_whenCatalogLoaded;
     bool m_shellIntentsOnly = false;
+    QPointer<IntentsModuleHost> m_linkSender;
 
     bool m_ready = false;
     bool m_inFlight = false;
