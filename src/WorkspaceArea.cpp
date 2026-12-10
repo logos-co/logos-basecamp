@@ -23,6 +23,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include "ShellQuickWidget.h"
 #include <QResizeEvent>
 #include <QScroller>
 #include <QScrollerProperties>
@@ -242,7 +243,7 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
     setContentsMargins(0, 0, 0, 0);
 
     if (backend) {
-        m_welcomeWidget = new QQuickWidget(this);
+        m_welcomeWidget = makeShellQuickWidget(this);
         m_welcomeWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
         ThemeColours::clearToBackground(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);

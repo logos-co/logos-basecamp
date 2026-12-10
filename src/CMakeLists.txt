@@ -207,6 +207,8 @@ qt_import_qml_plugins(main_ui)
 target_include_directories(main_ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${BASECAMP_INTERFACES}
+    # The six-module refusal on the shell's own engines (A4; header-only).
+    ${CMAKE_CURRENT_SOURCE_DIR}/../app/restricted
 )
 
 # The WHOLE_ARCHIVE entries must not be trimmed: a STATIC qt_add_qml_module

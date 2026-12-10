@@ -8,6 +8,7 @@
 #include "WorkspaceArea.h"
 
 #include <QQuickWidget>
+#include "ShellQuickWidget.h"
 #include <QQmlEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -212,7 +213,7 @@ void MainContainer::setupUi()
     m_mainLayout->setContentsMargins(8, 8, 4, 8);
 
     // === SIDEBAR (QML) ===
-    m_sidebarWidget = new QQuickWidget(this);
+    m_sidebarWidget = makeShellQuickWidget(this);
     m_sidebarWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_sidebarWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
     ShellDevQml::load(m_sidebarWidget,
@@ -239,7 +240,7 @@ void MainContainer::setupUi()
     m_contentStack->addWidget(m_workspaceArea);
     
     // Index 1: QML content views (Dashboard, Modules, PackageManager, Settings)
-    m_contentWidget = new QQuickWidget(m_contentStack);
+    m_contentWidget = makeShellQuickWidget(m_contentStack);
     m_contentWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(m_contentWidget);
     m_contentWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
@@ -263,7 +264,7 @@ void MainContainer::setupUi()
     // === OFFLINE TOAST (QML) ===
     // Over the content, outside the layout so nothing moves; only its own
     // rectangle takes input.
-    m_offlineToast = new QQuickWidget(this);
+    m_offlineToast = makeShellQuickWidget(this);
     m_offlineToast->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_offlineToast->setAttribute(Qt::WA_AlwaysStackOnTop);
     m_offlineToast->setAttribute(Qt::WA_TranslucentBackground);
@@ -303,7 +304,7 @@ void MainContainer::setupUi()
     // Child of `this` but deliberately NOT added to m_mainLayout — we
     // want it to float across the whole window, overlapping sidebar +
     // content. resizeEvent keeps its geometry in sync with the parent.
-    m_overlayWidget = new QQuickWidget(this);
+    m_overlayWidget = makeShellQuickWidget(this);
     m_overlayWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     // Transparent clear so the sidebar + content stay visible through
     // the overlay. The dialog itself paints its own opaque background.
@@ -329,7 +330,7 @@ void MainContainer::setupUi()
     // downloader and with it the storage node. A backend without the property
     // (shell-preview) never shows it.
     if (m_host->backendObject()->property("onboardingRequired").toBool()) {
-        m_onboardingWidget = new QQuickWidget(this);
+        m_onboardingWidget = makeShellQuickWidget(this);
         m_onboardingWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
         ThemeColours::clearToBackground(m_onboardingWidget);
         m_onboardingWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
@@ -626,7 +627,7 @@ void MainContainer::onPluginWindowRemoveRequested(QWidget* widget)
 
 QQuickWidget* MainContainer::makeAppStoppedPanel(const QString& name)
 {
-    auto* panel = new QQuickWidget;
+    auto* panel = makeShellQuickWidget();
     panel->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(panel);
     panel->setSource(QUrl(QStringLiteral(

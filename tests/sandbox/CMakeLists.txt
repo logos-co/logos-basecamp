@@ -89,7 +89,9 @@ foreach(slot
     refusedQtModulesLoadUnsandboxed
     aPlantedViewCannotListOrWriteOutsideItsFolder
     aRefusedModuleTheProcessLoadedIsCaughtAtLoad
-    theShellsOwnQmlImportsNoRefusedModule)
+    theShellsOwnQmlImportsNoRefusedModule
+    theShellsOwnEnginesRefuseTheSixModules
+    everyEngineOfTheShellRefusesTheSixModules)
   add_test(NAME qml_sandbox.${slot} COMMAND tst_qml_sandbox ${slot})
   # Headless: the test only compiles/instantiates QML types, no real window.
   set_tests_properties(qml_sandbox.${slot} PROPERTIES

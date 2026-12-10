@@ -3,6 +3,7 @@
 #ifdef Q_OS_LINUX
 
 #include "lcn/ViewConnection.h"
+#include "restricted/RefusedModulesInterceptor.h"
 
 #include <QCoreApplication>
 #include <QDebug>
@@ -190,6 +191,8 @@ void WaylandProcessQmlSurface::buildContainerWidget() {
 
     // Page 0: QQuickWidget hosting the WaylandQuickItem / QWaylandQuickShellSurfaceItem.
     m_hostQuickWidget = new QQuickWidget(m_container);
+    // An engine of the shell's process: it refuses the six modules too (A4 on 8d64782).
+    QmlSandbox::refuseHandingModules(m_hostQuickWidget->engine());
     m_hostQuickWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_hostQuickWidget->setObjectName(QStringLiteral("waylandQuickHost.") + m_spec.appName);
     m_hostQuickWidget->resize(800, 600);

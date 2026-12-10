@@ -71,6 +71,7 @@
 
 #include "restricted/AllowedQtModules.h"
 #include "restricted/QmlSandbox.h"
+#include "restricted/RefusedModulesInterceptor.h"
 #include "restricted/SharedLogosModules.h"
 #include "restricted/SandboxImages.h"
 
@@ -418,6 +419,29 @@ private:
             "    Component.onCompleted: settings.sync()\n"
             "}\n").arg(QUrl::fromLocalFile(*outside).toString(), QUrl::fromLocalFile(*ini).toString()));
         return view;
+    }
+
+    // Files under `dir` (C++ sources, not tests) that make a QML engine (a QQuickWidget, QQmlEngine,
+    // QQuickView or QQmlApplicationEngine) without putting the six-module refusal or the full sandbox
+    // on it (A4 on 8d64782).
+    QStringList enginesWithoutTheRefusalUnder(const QString& dir)
+    {
+        static const QRegularExpression makes(
+            QStringLiteral(R"((new\s+(QQuickWidget|QQmlEngine|QQuickView|QQmlApplicationEngine)\b)|(\bQQmlApplicationEngine\s+\w+)|(\bQQmlEngine\s+\w+\s*[;({]))"));
+        QStringList found;
+        QDirIterator it(dir, {QStringLiteral("*.cpp"), QStringLiteral("*.h"), QStringLiteral("*.mm")}, QDir::Files,
+                        QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString path = it.next();
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+            const QString text = QString::fromUtf8(f.readAll());
+            if (!makes.match(text).hasMatch()) continue;
+            if (text.contains(QStringLiteral("refuseHandingModules(")) || text.contains(QStringLiteral("QmlSandbox::configure(")))
+                continue;
+            found << path;
+        }
+        return found;
     }
 
     // Every `import <refused>` line in the QML files under `dir`, as "file: uri".
@@ -1003,6 +1027,72 @@ private slots:
                   QStringLiteral("import QtQuick\n// import QtCore is not on this line's start\nItem { property string s: \"import QtCore\" }\n"));
         QCOMPARE(refusedImportsUnder(tmp.path()),
                  QStringList{tmp.path() + QStringLiteral("/a/Planted.qml: QtQuick.Dialogs")});
+    }
+
+    // A4 on 8d64782: an engine of the shell's own refuses the six modules, and still imports what the
+    // shell uses. The refused engine goes first: once any engine in this process has loaded a module,
+    // Qt imports it without its qmldir. Planted control: a plain engine, after it, imports each one.
+    void theShellsOwnEnginesRefuseTheSixModules()
+    {
+        auto loads = [](QQmlEngine& engine, const QString& imports, const QString& name) {
+            QQmlComponent c(&engine);
+            c.setData((imports + QStringLiteral("\nQtObject {}\n")).toUtf8(),
+                      QUrl(QStringLiteral("qrc:/shell-engine-check/%1.qml").arg(name)));
+            QElapsedTimer waited;
+            waited.start();
+            while (c.isLoading() && waited.elapsed() < 5000) QCoreApplication::processEvents();
+            return c.isReady() ? QString() : (c.isLoading() ? QStringLiteral("still loading") : c.errorString());
+        };
+        QStringList refusedButLoaded, allowedButFailed;
+        {
+            QQmlEngine shell;
+            QVERIFY(QmlSandbox::refuseHandingModules(&shell));
+            for (const RefusedQtModule& refused : kRefusedQtModules())
+                if (loads(shell, QStringLiteral("import QtQml\nimport ") + refused.uri, refused.uri).isEmpty())
+                    refusedButLoaded << refused.uri;
+            const QString allowed = loads(shell,
+                                          QStringLiteral("import QtQml\nimport QtQuick\nimport QtQuick.Controls\n"
+                                                         "import QtQuick.Layouts\nimport QtQml.Models"),
+                                          QStringLiteral("allowed"));
+            if (!allowed.isEmpty()) allowedButFailed << allowed;
+        }
+        QStringList plainFailed;
+        {
+            QQmlEngine plain;
+            for (const RefusedQtModule& refused : kRefusedQtModules()) {
+                const QString err = loads(plain, QStringLiteral("import QtQml\nimport ") + refused.uri,
+                                          QStringLiteral("plain-") + refused.uri);
+                if (!err.isEmpty()) plainFailed << refused.uri + QStringLiteral(": ") + err;
+            }
+        }
+        QVERIFY2(refusedButLoaded.isEmpty(), qPrintable(QStringLiteral("loaded on a shell engine: ") + refusedButLoaded.join(QStringLiteral(", "))));
+        QVERIFY2(allowedButFailed.isEmpty(), qPrintable(allowedButFailed.join(QStringLiteral("\n"))));
+        QVERIFY2(plainFailed.isEmpty(),
+                 qPrintable(QStringLiteral("the control did not load, so the refusal proves nothing: ") + plainFailed.join(QStringLiteral("\n"))));
+    }
+
+    // A4 on 8d64782: every QML engine Basecamp's process makes, outside the tests, carries the
+    // refusal (src/ShellQuickWidget.h, the view frame) or the full sandbox (a view's engine).
+    // Planted control: a file that makes an engine and does neither is found; with the call, it is not.
+    void everyEngineOfTheShellRefusesTheSixModules()
+    {
+        for (const char* dir : {"src", "app"}) {
+            const QString path = QStringLiteral(BASECAMP_REPO_DIR "/") + QLatin1String(dir);
+            QVERIFY2(QFileInfo::exists(path), qPrintable(path));
+            const QStringList found = enginesWithoutTheRefusalUnder(path);
+            QVERIFY2(found.isEmpty(), qPrintable(found.join(QStringLiteral("\n"))));
+        }
+        QVERIFY(QFileInfo::exists(QStringLiteral(BASECAMP_REPO_DIR "/src/ShellQuickWidget.h")));
+
+        QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
+        writeFile(tmp.path() + QStringLiteral("/Bare.cpp"), QStringLiteral("void f() { auto* w = new QQuickWidget(nullptr); }\n"));
+        writeFile(tmp.path() + QStringLiteral("/Stack.cpp"), QStringLiteral("void g() { QQmlEngine engine; }\n"));
+        writeFile(tmp.path() + QStringLiteral("/Refused.cpp"),
+                  QStringLiteral("void h() { auto* w = new QQuickWidget(nullptr);\n"
+                                 "  QmlSandbox::refuseHandingModules(w->engine()); }\n"));
+        QStringList found = enginesWithoutTheRefusalUnder(tmp.path());
+        found.sort();
+        QCOMPARE(found, (QStringList{tmp.path() + QStringLiteral("/Bare.cpp"), tmp.path() + QStringLiteral("/Stack.cpp")}));
     }
 
     // ----------------------------------------------------------------------
