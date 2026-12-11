@@ -687,8 +687,11 @@ void UIPluginManager::setCurrentVisibleApp(const QString& pluginName)
 {
     if (m_currentVisibleApp != pluginName) {
         m_currentVisibleApp = pluginName;
+        // No launcherApps row depends on which app is in front, so only
+        // currentVisibleAppChanged: a launcherAppsChanged here made every
+        // reader of the list (home, Settings, search) rebuild it on each switch
+        // to an app tab, before the tab could paint.
         emit currentVisibleAppChanged();
-        emit launcherAppsChanged();
     }
 }
 
