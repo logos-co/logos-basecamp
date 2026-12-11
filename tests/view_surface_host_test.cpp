@@ -15,13 +15,17 @@
 
 #include <logos/qt/app_route_session.hpp>
 #include <logos/qt/contract_desc.hpp>
+#include <logos/qt/view/backend.hpp>
 #include <logos/qt/view/context.hpp>
+#include <logos/sdk/cbor.hpp>
 #include <QQuickWidget>
 #include <QPointer>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QtTest/qtestspontaneevent.h>
+
+#include <algorithm>
 
 using namespace logos::views;
 
@@ -55,6 +59,55 @@ private:
     std::uint64_t m_next = 0;
     bool m_open = true;
     SessionEndedCallback m_ended;
+};
+
+// The backend of o1_shown (QML surface design §3.9): answers each call at once, and records it as the
+// view runtime sent it: the method, the flag, and the `text` it carried.
+class ScriptedSession final : public logos::qt::IAppRouteSession {
+public:
+    struct Sent {
+        std::string method;
+        bool sensitive = false;
+        std::string text;
+    };
+    std::vector<Sent> sent;
+
+    std::uint64_t submitCall(std::string_view method, std::span<const std::uint8_t> params, CallCallback done,
+                             ScopedEventCallback, std::uint64_t, bool sensitive) override
+    {
+        namespace cbor = logos::sdk::cbor;
+        Sent s{std::string(method), sensitive, {}};
+        if (auto v = cbor::decode(params))
+            if (const auto* t = v->find("text"); t && t->is(cbor::Kind::Text)) s.text.assign(t->text_view());
+        sent.push_back(s);
+        std::vector<cbor::Entry> answer;
+        if (method.ends_with("set_note_as_typed"))
+            answer.push_back({cbor::Value::text("saved"), cbor::Value::boolean(true)});
+        else
+            answer.push_back({cbor::Value::text("text"), cbor::Value::text("plum")});
+        logos::qt::CallResult r;
+        r.payload_cbor = cbor::encode(cbor::Value::map(std::move(answer)));
+        r.sensitive = sensitive;
+        if (done) done(std::move(r));
+        return ++m_next;
+    }
+    void cancelCall(std::uint64_t) override {}
+    std::uint64_t subscribe(std::string_view, EventCallback) override { return ++m_next; }
+    void unsubscribe(std::uint64_t) override {}
+    void setSessionEndedCallback(SessionEndedCallback) override {}
+    void close() override { m_open = false; }
+    bool isOpen() const override { return m_open; }
+
+    const Sent* last(std::string_view local) const
+    {
+        for (auto it = sent.rbegin(); it != sent.rend(); ++it)
+            if (it->method == local || it->method.ends_with("." + std::string(local))) return &*it;
+        return nullptr;
+    }
+
+private:
+    std::uint64_t m_next = 0;
+    bool m_open = true;
 };
 
 // A drag of `file` from outside, as the platform delivers it (spontaneous), onto `target`: enter,
@@ -376,6 +429,97 @@ private slots:
     // No drops on a view (QML surface design §2 item 3, step 1): the widget an in-process view is
     // shown in takes no drop, so a planted DropArea never sees a dropped file's path. Planted control:
     // the same view in a plain QQuickWidget takes it.
+    // O1 (QML surface design §3.9), in process: for an app in `ui_views.in_process` the shell's own
+    // engine runs the view runtime's codec. A shown answer reaches the view's QML; a typed request is
+    // sent flagged with the text, in the plain form; the view runtime wipes both payloads (read
+    // through its probe). Control: `get_note`, the shown answer's twin without the suffix, resolves
+    // with no value.
+    void shownAndTypedTextGoThroughTheShellsCodec()
+    {
+        const QByteArray contract = qgetenv("BASECAMP_TEST_O1_CONTRACT");
+        QVERIFY2(!contract.isEmpty(), "BASECAMP_TEST_O1_CONTRACT is not set: nix/unit-tests.nix describes the fixture");
+        QFile c(QString::fromLocal8Bit(contract));
+        QVERIFY2(c.open(QIODevice::ReadOnly), contract.constData());
+        const QByteArray bytes = c.readAll();
+        auto desc = logos::qt::ContractDescription::parse_lcnbd(std::span<const std::uint8_t>(
+            reinterpret_cast<const std::uint8_t*>(bytes.constData()), static_cast<std::size_t>(bytes.size())));
+        QVERIFY2(desc, desc ? "" : desc.error().c_str());
+
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+        QFile f(qmlPath);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("import QtQuick\nimport Logos.View 1.0\n"
+                "Item { id: root; width: 100; height: 100\n"
+                "  property string shown: ''; property string twin: ''; property string saved: ''\n"
+                "  function show() { Backend.getNoteToShow({id: 'a'}).then(v => root.shown = v.text, e => root.shown = e.code) }\n"
+                "  function showTwin() { Backend.getNote({id: 'a'}).then(v => root.twin = (v === undefined ? 'none' : 'value'),"
+                " e => root.twin = e.code) }\n"
+                "  function save(t) { Backend.setNoteAsTyped({id: 'a', text: t}).then(v => root.saved = 'saved ' + v.saved,"
+                " e => root.saved = e.code) } }\n");
+        f.close();
+
+        struct Wiped {
+            std::string method;
+            bool request = false;
+            std::size_t size = 0;
+            bool zero = false;
+            bool decoded = false;
+            bool emptied = false;
+        };
+        std::vector<Wiped> wipes;
+        logos::qt::view::setMarkedWipeProbe([&wipes](const logos::qt::view::MarkedWipe& w) {
+            wipes.push_back({std::string(w.method), w.request, w.bytes.size(),
+                             std::all_of(w.bytes.begin(), w.bytes.end(), [](std::uint8_t b) { return b == 0; }),
+                             w.decoded, w.tree_emptied});
+        });
+        const auto wipeOf = [&wipes](std::string_view local, bool request) -> const Wiped* {
+            for (const auto& w : wipes)
+                if (w.request == request && (w.method == local || w.method.ends_with("." + std::string(local)))) return &w;
+            return nullptr;
+        };
+
+        auto session = std::make_shared<ScriptedSession>();
+        InProcessQmlSurface surface;
+        QSignalSpy failedSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("o1_shown");
+        spec.backendModule = QStringLiteral("o1_shown_backend");
+        spec.installDir = tmp.path();
+        spec.qmlViewPath = qmlPath;
+        spec.routeSession = session;
+        spec.contractDesc = *desc;
+        surface.load(spec);
+        QTRY_VERIFY(surface.isLoaded() || failedSpy.count() > 0);
+        QVERIFY2(failedSpy.isEmpty(), failedSpy.isEmpty() ? "" : qPrintable(failedSpy.first().at(1).toString()));
+        QVERIFY(surface.viewContext());
+        QObject* root = surface.quickWidget()->rootObject();
+        QVERIFY(root);
+
+        QMetaObject::invokeMethod(root, "show");
+        QTRY_COMPARE(root->property("shown").toString(), QStringLiteral("plum"));
+        QMetaObject::invokeMethod(root, "showTwin");
+        QTRY_COMPARE(root->property("twin").toString(), QStringLiteral("none"));
+        QMetaObject::invokeMethod(root, "save", Q_ARG(QVariant, QStringLiteral("quince")));
+        QTRY_COMPARE(root->property("saved").toString(), QStringLiteral("saved true"));
+        logos::qt::view::setMarkedWipeProbe({});
+
+        const auto* shown = session->last("get_note_to_show");
+        const auto* twin = session->last("get_note");
+        const auto* typed = session->last("set_note_as_typed");
+        QVERIFY(shown && shown->sensitive);
+        QVERIFY(twin && twin->sensitive);
+        QVERIFY(typed && typed->sensitive);
+        QCOMPARE(typed->text, std::string("quince"));
+
+        const Wiped* answer = wipeOf("get_note_to_show", false);
+        QVERIFY(answer && answer->decoded && answer->emptied && answer->zero && answer->size > 0);
+        const Wiped* request = wipeOf("set_note_as_typed", true);
+        QVERIFY(request && request->emptied && request->zero && request->size > 0);
+        surface.unload();
+    }
+
     void theViewsWidgetRefusesDrops()
     {
         QTemporaryDir tmp;

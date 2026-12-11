@@ -1,5 +1,14 @@
-{ pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem }:
+{ pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem, lcnCommon }:
 
+let
+  # The contract of view_surface_host_test's O1 row (QML surface design §3.9), described as an app's
+  # contract is, by lcn-common.
+  o1Contract = pkgs.runCommand "basecamp-o1-contract" { nativeBuildInputs = [ lcnCommon ]; } ''
+    mkdir -p $out
+    lcn-common describe --out:$out ${../tests/fixtures/contracts/o1_shown.cddl} >/dev/null
+    test -s $out/o1_shown_backend.lcnbd
+  '';
+in
 common.stdenv.mkDerivation {
   pname = "logos-basecamp-unit-tests";
   version = "0.0.0";
@@ -47,6 +56,7 @@ common.stdenv.mkDerivation {
     # Qt's QML modules, as the wayland and sandbox checks have them: a view test imports
     # QtQuick.Controls (its overlay), which no test program links.
     export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
+    export BASECAMP_TEST_O1_CONTRACT="${o1Contract}/o1_shown_backend.lcnbd"
     ctest --test-dir build-unit-tests --output-on-failure
     runHook postCheck
   '';

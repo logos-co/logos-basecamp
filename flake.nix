@@ -427,6 +427,7 @@ PY
           unitTests = import ./nix/unit-tests.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem;
+            lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
           };
 
           qmlTests = import ./nix/qml-tests.nix {

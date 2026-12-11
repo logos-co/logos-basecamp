@@ -1,0 +1,25 @@
+; o1_shown: an in-process view's shown answer and typed request (QML surface design §3.9, O1), for
+; view_surface_host_test. The shell's own engine runs the view runtime's codec for an app in
+; `ui_views.in_process`. `get_note` is the shown answer's unsuffixed twin, its control.
+;
+; The marked responses are for showing to the person. A caller keeps them in memory only, for as long
+; as it has them to show. It passes them on only in a marked payload of a contract that says the same.
+; It writes them to no file, log or unmarked payload.
+;
+; The marked requests carry text the person typed in the app's screens. The backend keeps it only as
+; its notes hold it, and passes it on to no one.
+_module = "o1_shown_backend"
+_sensitive = [
+  "o1_shown.get_note_response",
+  "o1_shown.get_note_to_show_response",
+  "o1_shown.set_note_as_typed_request",
+]
+o1_shown.get_note_to_show_request = { id: tstr .size (1..64) }
+o1_shown.get_note_to_show_response = { text: tstr .size (0..256) }
+o1_shown.get_note_request = { id: tstr .size (1..64) }
+o1_shown.get_note_response = { text: tstr .size (0..256) }
+o1_shown.set_note_as_typed_request = {
+  id: tstr .size (1..64),
+  text: tstr .size (0..256),
+}
+o1_shown.set_note_as_typed_response = { saved: bool }
