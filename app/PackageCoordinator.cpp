@@ -993,14 +993,21 @@ void PackageCoordinator::resolveDepChangesThen(const QString& name,
     QPointer<PackageCoordinator> self(this);
     // Called after a fresh read (beginPackageConfirmation()): the caches are
     // what is installed now.
-    resolveOptionalPreview(name, repositoryUrl, choices.pins, choices.selection, choices.optionalPins,
-        newestReleases ? QString() : logos::installedPackagesJson(m_installedPackagesCache),
-        [self, epoch]() { return self && self->m_gatePreviewEpoch == epoch; },
-        [self, name, then](QVariantList resolved) {
-            if (!self) return;
-            then(!resolved.isEmpty(), self->gatePreviewChanges(resolved));
-            if (self) self->assessPlanTrust(name, resolved);
-        });
+    const auto resolve = [self, name, repositoryUrl, newestReleases, choices, epoch, then]() {
+        if (!self || self->m_gatePreviewEpoch != epoch) return;
+        self->resolveOptionalPreview(name, repositoryUrl, choices.pins, choices.selection, choices.optionalPins,
+            newestReleases ? QString() : logos::installedPackagesJson(self->m_installedPackagesCache),
+            [self, epoch]() { return self && self->m_gatePreviewEpoch == epoch; },
+            [self, name, then](QVariantList resolved) {
+                if (!self) return;
+                then(!resolved.isEmpty(), self->gatePreviewChanges(resolved));
+                if (self) self->assessPlanTrust(name, resolved);
+            });
+    };
+    // Rows take repository names, versions and optional names from our own
+    // catalogue read, which the first install after a start can come before.
+    if (m_hostProfile.packageCatalog) whenCatalogLoaded(resolve);
+    else resolve();
 }
 
 bool PackageCoordinator::requesterIsBundled(const QString& requesterName) const
@@ -1104,7 +1111,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
                     emit self->installGateConfirmationRequested(name, version, changes, requesterName,
                                                                self->requesterIsBundled(requesterName),
                                                                resolved, dispatchId);
-                    // The dialog opens on what is known so far; the rest follows.
+                    // The dialog opens on the trust known so far; the rest follows.
                     if (self->m_gateTrust.name == name) self->emitTrust();
                 });
         });
