@@ -26,6 +26,7 @@
 #include <QtTest/qtestspontaneevent.h>
 
 #include <algorithm>
+#include <functional>
 
 using namespace logos::views;
 
@@ -108,6 +109,18 @@ public:
 private:
     std::uint64_t m_next = 0;
     bool m_open = true;
+};
+
+// Sets the view runtime's wipe probe for one test and unsets it on every way out, so a failed check
+// leaves no probe writing into a vector that is gone.
+struct WipeProbeGuard {
+    explicit WipeProbeGuard(std::function<void(const logos::qt::view::MarkedWipe&)> probe)
+    {
+        logos::qt::view::setMarkedWipeProbe(std::move(probe));
+    }
+    ~WipeProbeGuard() { logos::qt::view::setMarkedWipeProbe({}); }
+    WipeProbeGuard(const WipeProbeGuard&) = delete;
+    WipeProbeGuard& operator=(const WipeProbeGuard&) = delete;
 };
 
 // A drag of `file` from outside, as the platform delivers it (spontaneous), onto `target`: enter,
@@ -426,9 +439,6 @@ private slots:
         QVERIFY(!surface.isLoaded());
     }
 
-    // No drops on a view (QML surface design §2 item 3, step 1): the widget an in-process view is
-    // shown in takes no drop, so a planted DropArea never sees a dropped file's path. Planted control:
-    // the same view in a plain QQuickWidget takes it.
     // O1 (QML surface design §3.9), in process: for an app in `ui_views.in_process` the shell's own
     // engine runs the view runtime's codec. A shown answer reaches the view's QML; a typed request is
     // sent flagged with the text, in the plain form; the view runtime wipes both payloads (read
@@ -469,7 +479,7 @@ private slots:
             bool emptied = false;
         };
         std::vector<Wiped> wipes;
-        logos::qt::view::setMarkedWipeProbe([&wipes](const logos::qt::view::MarkedWipe& w) {
+        const WipeProbeGuard probe([&wipes](const logos::qt::view::MarkedWipe& w) {
             wipes.push_back({std::string(w.method), w.request, w.bytes.size(),
                              std::all_of(w.bytes.begin(), w.bytes.end(), [](std::uint8_t b) { return b == 0; }),
                              w.decoded, w.tree_emptied});
@@ -503,7 +513,6 @@ private slots:
         QTRY_COMPARE(root->property("twin").toString(), QStringLiteral("none"));
         QMetaObject::invokeMethod(root, "save", Q_ARG(QVariant, QStringLiteral("quince")));
         QTRY_COMPARE(root->property("saved").toString(), QStringLiteral("saved true"));
-        logos::qt::view::setMarkedWipeProbe({});
 
         const auto* shown = session->last("get_note_to_show");
         const auto* twin = session->last("get_note");
@@ -520,6 +529,9 @@ private slots:
         surface.unload();
     }
 
+    // No drops on a view (QML surface design §2 item 3, step 1): the widget an in-process view is
+    // shown in takes no drop, so a planted DropArea never sees a dropped file's path. Planted control:
+    // the same view in a plain QQuickWidget takes it.
     void theViewsWidgetRefusesDrops()
     {
         QTemporaryDir tmp;
