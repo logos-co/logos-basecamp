@@ -628,31 +628,11 @@ nix build .#mock-tests -L
 
 End-to-end tests that open apps, click buttons, and verify visible text using the [QML Inspector](https://github.com/logos-co/logos-qt-mcp).
 
-**Run via Nix** (fully hermetic, suitable for CI — no Node.js or npm required):
-
 ```bash
 nix build .#integration-test -L
-cat result/integration-test.log
 ```
 
-**Run with Node.js** (requires Node.js and a built app):
-
-```bash
-# Build the app and test framework (one-time):
-nix build
-nix build .#logos-qt-mcp -o result-mcp
-
-# Run headless (launches the app, runs tests, kills the app):
-node tests/ui-tests.mjs --ci ./result/bin/LogosBasecamp
-
-# Or run against an already-running app:
-node tests/ui-tests.mjs
-
-# Run a subset:
-node tests/ui-tests.mjs modules
-```
-
-Tests are defined in [`tests/ui-tests.mjs`](./tests/ui-tests.mjs) using the test framework from [logos-qt-mcp](https://github.com/logos-co/logos-qt-mcp). See the [logos-qt-mcp README](https://github.com/logos-co/logos-qt-mcp#readme) for the full test API.
+How to run the same suite with Node, against a local binary, and how the cases stay independent of each other: [`tests/ui/README.md`](./tests/ui/README.md).
 
 ### AI Agent Interaction (MCP)
 

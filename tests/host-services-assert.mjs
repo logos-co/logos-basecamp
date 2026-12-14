@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
 // host-services-assert.mjs — the shared assertion behind the host-services
 // grant guard. Imported by tests/host-services-tests.mjs (the dedicated
-// `host-services-test` check) and by tests/ui-tests.mjs (so `integration-test`,
+// `host-services-test` check) and by tests/ui/package-manager.mjs (so `integration-test`,
 // which CI already runs by name, stops being blind to this).
 //
 // ── What this exists to catch ────────────────────────────────────────────────
@@ -75,7 +75,7 @@
 // Click options that pin the click to the sidebar SECTION button. Without the
 // type filter, findAndClick's breadth-first walk matches MainContainer's
 // "Loading Package Manager…" QLabel first and reports success without opening
-// anything — see the long note in ui-tests.mjs.
+// anything — see sidebarSection in tests/ui/support.mjs.
 export const PMUI_SIDEBAR_SECTION = { exact: true, type: "SidebarCircleButton" };
 
 const PMUI_STORE_OBJECT_NAME = "pmui.BackendStore";
