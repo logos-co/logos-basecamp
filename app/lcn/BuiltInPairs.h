@@ -29,21 +29,25 @@ struct BuiltInAppSpec {
     QString libPath;                               // the bundle's lib<backend>.{so,dylib,dll}
     std::vector<std::uint8_t> libHash;             // BLAKE3-256 of libPath
     std::array<std::uint8_t, 32> contractRoot{};   // primary root of the bundle's ui/<backend>.lcnbd
+    std::vector<std::uint8_t> configDecl;          // optional G1048 configuration-declaration.cbor beside libPath
 };
 
 // A built-in app as the bundle carries it: its backend `<app>_backend`, the backend's library at
-// `libPath` (hashed here) and its contract description at `lcnbdPath` (its primary root). Nullopt,
-// with `errorOut` saying why, when either is missing or unreadable: that app then gets no pair, and
-// does not open.
+// `libPath` (hashed here), its contract description at `lcnbdPath` (its primary root), and—when
+// staged beside `libPath`—its `<backend>.configuration-declaration.cbor` (G1048). Nullopt, with
+// `errorOut` saying why, when a required file is missing or unreadable: that app then gets no pair,
+// and does not open.
 std::optional<BuiltInAppSpec> builtInAppFromBundle(const QString& app, const QString& libPath,
                                                    const QString& lcnbdPath, QString* errorOut = nullptr);
 
 // The backend's `modules` entry: `hosted_dynamic` with the bundle's library and its hash, its
 // `primary_contract` the pair's `contract_root` (logosd checks they are equal, G984), placement
-// `process` (`sandbox` on Linux and macOS once Track B allows it; Windows stays `process`). No
-// `configuration` or `state_assignment`: the contracts declare no configuration and the backends
-// keep no state. It is not in `orchestration.start`: it starts, before its view, when its app opens.
-logos::sdk::cbor::Value builtInBackendModule(const BuiltInAppSpec& spec);
+// `process` (`sandbox` on Linux and macOS once Track B allows it; Windows stays `process`). When
+// `spec.configDecl` is present (G1048), emits `configuration` and `provisioned_configuration`
+// pointing `intents` at `intentsInstance`; no `state_assignment` (the backends keep no state). It
+// is not in `orchestration.start`: it starts, before its view, when its app opens.
+logos::sdk::cbor::Value builtInBackendModule(const BuiltInAppSpec& spec,
+                                             const QString& intentsInstance = QStringLiteral("intents"));
 
 // `ui_views.builtin_apps`: one `{app, backend, contract_root}` per built-in app, ordered by app.
 logos::sdk::cbor::Value builtInAppsList(std::vector<BuiltInAppSpec> specs);

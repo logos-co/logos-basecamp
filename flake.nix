@@ -353,6 +353,9 @@ for art in v0["artifacts"]:
     records.append({"id": art["id"], "kind": kind, "local_path": out_rel, "hash": art["hash"]})
 if libs != 1:
     sys.exit(f"{app_id}: {libs} backend libraries, not one")
+cfg_decl = os.path.join(drv, "share/logos-core/configuration-declaration.cbor")
+if os.path.isfile(cfg_decl):
+    shutil.copy2(cfg_decl, os.path.join(libdst, f"{backend}.configuration-declaration.cbor"))
 records.sort(key=lambda r: r["id"])
 with open(os.path.join(dst, "artifacts.cbor"), "wb") as f:
     f.write(enc(records))

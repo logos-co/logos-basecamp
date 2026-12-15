@@ -806,6 +806,21 @@ private slots:
         const Value* hash = art->find("hash");
         QVERIFY(hash && hash->is(Kind::Bytes) && hash->data().size() == 32 && hash->data()[0] == 0xAB);
 
+        // G1048: when the bundle carries a configuration declaration, builtInBackendModule writes
+        // both `configuration` and `provisioned_configuration` pointing `intents` at the intents instance.
+        BuiltInAppSpec pmConfigured = pm;
+        pmConfigured.configDecl = {0xa0};
+        const Value modCfg = builtInBackendModule(pmConfigured);
+        QCOMPARE(modCfg.entries().size(), std::size_t(6));
+        const Value* declVal = modCfg.find("configuration");
+        QVERIFY(declVal && declVal->is(Kind::Bytes)
+                && std::vector<std::uint8_t>(declVal->data().begin(), declVal->data().end()) == pmConfigured.configDecl);
+        const Value* provVal = modCfg.find("provisioned_configuration");
+        QVERIFY(provVal && provVal->is(Kind::Bytes));
+        auto decodedProv = logos::sdk::cbor::decode(provVal->data());
+        QVERIFY(decodedProv && decodedProv->is(Kind::Map));
+        QCOMPARE(textAt(*decodedProv, "intents"), QStringLiteral("intents"));
+
         const Value list = builtInAppsList({pm, am});
         QVERIFY(list.is(Kind::Array));
         QCOMPARE(list.items().size(), std::size_t(2));

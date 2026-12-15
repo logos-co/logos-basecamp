@@ -5,7 +5,9 @@
 #include <logos/installer/core/Blake3.hpp>
 #include <logos/qt/contract_desc.hpp>
 
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -64,28 +66,43 @@ std::optional<BuiltInAppSpec> builtInAppFromBundle(const QString& app, const QSt
     const auto& root = (*parsed)->primary_root;
     if (root.size() != spec.contractRoot.size()) return fail(QStringLiteral("%1 has no 32-byte root").arg(lcnbdPath));
     std::copy(root.begin(), root.end(), spec.contractRoot.begin());
+    const QString declPath =
+        QFileInfo(libPath).dir().filePath(spec.backend + QStringLiteral(".configuration-declaration.cbor"));
+    if (QFileInfo::exists(declPath)) {
+        QFile df(declPath);
+        if (!df.open(QIODevice::ReadOnly)) return fail(QStringLiteral("%1 cannot be read").arg(declPath));
+        const QByteArray rawDecl = df.readAll();
+        spec.configDecl.assign(rawDecl.begin(), rawDecl.end());
+    }
     return spec;
 }
 
-Value builtInBackendModule(const BuiltInAppSpec& spec) {
+Value builtInBackendModule(const BuiltInAppSpec& spec, const QString& intentsInstance) {
     const std::string backend = spec.backend.toStdString();
-    return Value::map({
-        Entry{Value::text("implementation"),
-              Value::map({
-                  Entry{Value::text("artifact"),
-                        Value::map({
-                            Entry{Value::text("hash"), Value::bytes(spec.libHash)},
-                            Entry{Value::text("hash_suite"), Value::text("logos.hash-suite.blake3-256")},
-                            Entry{Value::text("id"), Value::text(backend)},
-                            Entry{Value::text("local_path"), Value::text(spec.libPath.toStdString())},
-                        })},
-                  Entry{Value::text("placement"), Value::text("process")},
-                  Entry{Value::text("strategy"), Value::text("hosted_dynamic")},
-              })},
-        Entry{Value::text("instance"), Value::text(backend)},
-        Entry{Value::text("module"), Value::text(backend)},
-        Entry{Value::text("primary_contract"), schemaCommitment(spec.contractRoot)},
-    });
+    std::vector<Entry> entries;
+    if (!spec.configDecl.empty())
+        entries.push_back(Entry{Value::text("configuration"), Value::bytes(spec.configDecl)});
+    entries.push_back(Entry{Value::text("implementation"),
+                            Value::map({
+                                Entry{Value::text("artifact"),
+                                      Value::map({
+                                          Entry{Value::text("hash"), Value::bytes(spec.libHash)},
+                                          Entry{Value::text("hash_suite"), Value::text("logos.hash-suite.blake3-256")},
+                                          Entry{Value::text("id"), Value::text(backend)},
+                                          Entry{Value::text("local_path"), Value::text(spec.libPath.toStdString())},
+                                      })},
+                                Entry{Value::text("placement"), Value::text("process")},
+                                Entry{Value::text("strategy"), Value::text("hosted_dynamic")},
+                            })});
+    entries.push_back(Entry{Value::text("instance"), Value::text(backend)});
+    entries.push_back(Entry{Value::text("module"), Value::text(backend)});
+    entries.push_back(Entry{Value::text("primary_contract"), schemaCommitment(spec.contractRoot)});
+    if (!spec.configDecl.empty()) {
+        const auto provisioned = logos::sdk::cbor::encode(
+            Value::map({Entry{Value::text("intents"), Value::text(intentsInstance.toStdString())}}));
+        entries.push_back(Entry{Value::text("provisioned_configuration"), Value::bytes(provisioned)});
+    }
+    return Value::map(std::move(entries));
 }
 
 QStringList markBuiltInsInProcess(const std::vector<BuiltInAppSpec>& specs, const QStringList& apps,
