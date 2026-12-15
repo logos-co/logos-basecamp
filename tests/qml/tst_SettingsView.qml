@@ -233,6 +233,48 @@ TestCase {
         verify(shown(search(view)))
     }
 
+    // The Interface asks through the view, and its answers come back in
+    // through it, to the module shown: nothing callable is handed down.
+    function test_the_interface_asks_through_the_view_and_is_answered() {
+        const view = makeView(1200, filled())
+        open(sections(view), 2)
+        const asked = []
+        const called = []
+        view.moduleInterfaceRequested.connect(name => asked.push(name))
+        view.moduleCallRequested.connect((name, method, parametersJson, argsJson) =>
+            called.push([name, method, parametersJson, argsJson].join(" ")))
+
+        findChild(view, "moduleInspectorView").openInterface("package_manager")
+        compare(asked, ["package_manager"])
+        const iface = findChild(view, "pluginInterfaceView")
+        view.showModuleInterface("storage_module", JSON.stringify([{ name: "other" }]), "[]")
+        compare(iface.methods, [], "not the module shown")
+        view.showModuleInterface("package_manager", JSON.stringify([{ name: "ping" }]), "[]")
+        compare(iface.methods.length, 1)
+
+        waitForRendering(view)
+        findChild(view, "pluginInterface.call.ping").clicked()
+        compare(called, ["package_manager ping [] []"])
+        view.showModuleCallResult("package_manager", "pong")
+        compare(iface.resultText, "pong")
+    }
+
+    // So does a publisher's delete dialog, for the apps installed from it.
+    function test_the_publisher_dialog_asks_through_the_view_and_is_answered() {
+        const view = makeView(1200, filled())
+        open(sections(view), 5)
+        const asked = []
+        view.appsFromPublisherRequested.connect(did => asked.push(did))
+        // Its rows are made once the section is laid out.
+        tryVerify(() => !!findChild(view, "trustedPublishers.remove.publisher-0123456789abcdef"))
+        findChild(view, "trustedPublishers.remove.publisher-0123456789abcdef").clicked()
+        compare(asked, ["did:jwk:other"])
+        view.showAppsFromPublisher("did:jwk:other", ["wallet_ui"])
+        const message = findChild(view, "trustedPublishers.removeConfirm.message")
+        verify(message.text.indexOf("keep working: wallet_ui.") >= 0, message.text)
+        findChild(view, "trustedPublishers.removeConfirm.cancel").clicked()
+    }
+
     SignalSpy { id: openUserDirectorySpy; signalName: "openUserDirectoryRequested" }
 
     // The Dashboard names the user dir in use and opens it; when the file

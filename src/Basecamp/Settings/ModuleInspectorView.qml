@@ -25,20 +25,25 @@ Item {
     objectName: "moduleInspectorView"
 
     // ─── Public API ───
-    // View emits, SettingsPage calls Settings' part of Basecamp's API. The
-    // Interface screen is the exception: PluginInterfaceView asks
-    // `moduleInterface` for a module's methods and events itself.
+    // View emits, SettingsPage calls Settings' part of Basecamp's API and
+    // answers through showModuleInterface() and showModuleCallResult().
     // `searchText` is owned by SettingsView (one shared page-level search bar,
     // styled like App Manager's).
     property var sourceModel: null
-    // moduleMethods, moduleEvents and callModuleMethod (SettingsService).
-    property var moduleInterface: null
     property bool loading: false
     property string searchText: ""
 
     signal reloadRequested()
     signal loadRequested(string name)
     signal unloadRequested(string name)
+    // The Interface screen's: see PluginInterfaceView.
+    signal moduleInterfaceRequested(string name)
+    signal moduleCallRequested(string name, string method, string parametersJson, string argsJson)
+
+    function showModuleInterface(name, methodsJson, eventsJson) {
+        pluginInterface.showInterface(name, methodsJson, eventsJson)
+    }
+    function showModuleCallResult(name, text) { pluginInterface.showCallResult(name, text) }
 
     readonly property bool canGoBack: showingInterface || details.showingPanel
     readonly property string backTitle: showingInterface && details.showingPanel && d.openRow
@@ -391,10 +396,14 @@ Item {
         Item {
             // Its way back is Settings' back row.
             PluginInterfaceView {
+                id: pluginInterface
                 anchors.fill: parent
                 anchors.margins: Theme.spacing.large
                 pluginName: root.selectedPlugin
-                api: root.moduleInterface
+
+                onInterfaceRequested: name => root.moduleInterfaceRequested(name)
+                onCallRequested: (name, method, parametersJson, argsJson) =>
+                    root.moduleCallRequested(name, method, parametersJson, argsJson)
             }
         }
     }

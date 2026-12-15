@@ -35,6 +35,7 @@ TestCase {
     SignalSpy { id: continueSpy; signalName: "continueClicked" }
     SignalSpy { id: trustContinueSpy; signalName: "trustAndContinueClicked" }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
+    SignalSpy { id: appsAskSpy; signalName: "appsFromPublisherRequested" }
 
     function trusted() {
         return { needsPrompt: false, blocked: false, packages: [], publishers: [], byName: {} }
@@ -899,7 +900,9 @@ TestCase {
     // trust it again.
     function test_deleting_a_publisher_asks_first() {
         var view = openPublishers([logosRow(), otherRow()])
-        view.installedFrom = function(did) { return did === otherDid ? ["chat", "chat_module"] : [] }
+        // Answered as SettingsPage does, from what is installed.
+        view.appsFromPublisherRequested.connect(did =>
+            view.showAppsFromPublisher(did, did === otherDid ? ["chat", "chat_module"] : []))
         var remove = findChild(view, "trustedPublishers.remove.publisher-0123456789abcdef")
         mouseClick(remove)
         var dialog = findChild(view, "trustedPublishers.removeConfirm")
@@ -921,6 +924,41 @@ TestCase {
         confirmDelete(view, "publisher-0123456789abcdef")
         compare(removeSpy.count, 1)
         compare(removeSpy.signalArguments[0][0], "publisher-0123456789abcdef")
+    }
+
+    // The dialog asks for the publisher's apps; an answer for another
+    // publisher, or once the dialog was cancelled, changes nothing.
+    function test_a_publishers_apps_are_asked_for_and_late_answers_dropped() {
+        var view = openPublishers([logosRow(), otherRow()])
+        appsAskSpy.target = view
+        appsAskSpy.clear()
+        mouseClick(findChild(view, "trustedPublishers.remove.publisher-0123456789abcdef"))
+        var dialog = findChild(view, "trustedPublishers.removeConfirm")
+        tryCompare(dialog, "opened", true)
+        // Until laid out, Cancel and Delete sit on top of each other.
+        waitForRendering(testCase)
+        compare(appsAskSpy.count, 1)
+        compare(appsAskSpy.signalArguments[0][0], otherDid)
+        var message = findChild(dialog, "trustedPublishers.removeConfirm.message")
+        verify(message.text.indexOf("keep working") < 0, "no apps until answered")
+
+        view.showAppsFromPublisher("did:jwk:someone-else", ["wallet"])
+        verify(message.text.indexOf("wallet") < 0, message.text)
+        view.showAppsFromPublisher(otherDid, ["chat"])
+        verify(message.text.indexOf("keep working: chat.") >= 0, message.text)
+
+        mouseClick(findChild(dialog, "trustedPublishers.removeConfirm.cancel"))
+        tryCompare(dialog, "visible", false)
+        view.showAppsFromPublisher(otherDid, ["late"])
+        verify(message.text.indexOf("late") < 0, "dropped once cancelled: " + message.text)
+        mouseClick(findChild(view, "trustedPublishers.remove.publisher-0123456789abcdef"))
+        tryCompare(dialog, "opened", true)
+        waitForRendering(testCase)
+        verify(message.text.indexOf("keep working") < 0, "a reopened dialog asks again: " + message.text)
+        compare(appsAskSpy.count, 2)
+        mouseClick(findChild(dialog, "trustedPublishers.removeConfirm.cancel"))
+        tryCompare(dialog, "visible", false)
+        compare(removeSpy.count, 0)
     }
 
     // While a publisher is being deleted, its delete button waits.

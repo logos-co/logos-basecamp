@@ -11,9 +11,17 @@ Item {
     objectName: "trustedPublishersView"
 
     property var publishers: []
-    property var installedFrom: function(did) { return [] }
 
     signal removeRequested(string keyName)
+    // The apps installed from a publisher, for its delete dialog; answered by
+    // showAppsFromPublisher().
+    signal appsFromPublisherRequested(string did)
+
+    // Dropped unless that publisher's dialog is the one asking.
+    function showAppsFromPublisher(did, apps) {
+        if (did && did === d.pendingRemove.did)
+            d.pendingApps = apps || []
+    }
 
     // A delete that failed; the publisher is as it was.
     function reportFailure(message) {
@@ -180,8 +188,10 @@ Item {
                             flat: true
                             Accessible.name: qsTr("Delete")
                             onClicked: {
-                                d.pendingRemove = { keyName: row.keyName, label: row.label }
-                                d.pendingApps = root.installedFrom(row.modelData.did) || []
+                                d.pendingRemove = { keyName: row.keyName, label: row.label,
+                                                    did: row.modelData.did }
+                                d.pendingApps = []
+                                root.appsFromPublisherRequested(row.modelData.did)
                                 removeDialog.open()
                             }
                         }

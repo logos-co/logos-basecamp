@@ -2,8 +2,10 @@ import QtQuick
 
 // Settings, wired to Settings' part of Basecamp's API (`settings`: SettingsService,
 // the contract basecamp.api.settings.v1) and to the theme manager. Each shell
-// places one and hands it both. Nothing in Basecamp.Settings reads the shell or
-// the global `backend` (tests/settings_boundary_test.cpp).
+// places one and hands it both. Only this file holds them: the views below take
+// data, emit requests and are answered through their show/report functions.
+// Nothing in Basecamp.Settings reads the shell or the global `backend`
+// (tests/settings_boundary_test.cpp).
 Item {
     id: root
 
@@ -48,8 +50,6 @@ Item {
         modulesLoading:        root.settings.loading
         repositoriesAvailable: root.settings.repositoryManagement
         trustedPublishers:     root.settings.trustedPublishers
-        installedFromPublisher: did => root.settings.installedFromPublisher(did)
-        moduleInterface:       root.settings
         buildVersion:          root.settings.buildVersion
         portableBuild:         root.settings.portableBuild
         devPortableBuild:      root.settings.devPortableBuild
@@ -72,6 +72,8 @@ Item {
 
         onTrustedPublisherRemoveRequested:   keyName => root.settings.removeTrustedPublisher(keyName)
         onTrustedPublishersRefreshRequested: Qt.callLater(root.settings.refreshTrustedPublishers)
+        onAppsFromPublisherRequested: did =>
+            view.showAppsFromPublisher(did, root.settings.installedFromPublisher(did))
 
         // Apps Inspector (UI plugins). View-only — uninstall lives in PMUI.
         onAppsRefreshRequested:       root.settings.refreshApps()
@@ -96,5 +98,9 @@ Item {
         onModuleLoadRequested:          name => root.settings.loadModule(name)
         onModuleUnloadRequested:        name => root.settings.unloadModule(name)
         onModuleInspectorBecameVisible: Qt.callLater(root.settings.refreshModules)
+        onModuleInterfaceRequested: name =>
+            view.showModuleInterface(name, root.settings.moduleMethods(name), root.settings.moduleEvents(name))
+        onModuleCallRequested: (name, method, parametersJson, argsJson) =>
+            view.showModuleCallResult(name, root.settings.callModuleMethod(name, method, parametersJson, argsJson))
     }
 }

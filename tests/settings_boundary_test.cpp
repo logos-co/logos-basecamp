@@ -2,11 +2,15 @@
 // what SettingsPage is handed: Settings' part of Basecamp's API and the theme
 // manager. None of them imports the shell, names a shell file, or reads the
 // global `backend` or `themeManager`, so each shell can place the page, and a
-// test can run it with no shell at all (tests/qml/tst_SettingsPage.qml).
+// test can run it with no shell at all (tests/qml/tst_SettingsPage.qml). Only
+// SettingsPage holds those two, and neither they nor a function are handed
+// down: a view takes data, emits what it wants and is answered through its
+// show/report functions, so each one is tested alone.
 
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
+#include <QFileInfo>
 #include <QRegularExpression>
 #include <QTest>
 
@@ -141,6 +145,37 @@ QStringList crossings(const QString& name, const QString& text)
         found << QStringLiteral("%1:%2: reads the global %3")
                      .arg(name).arg(lineOf(scanned.bare, m.capturedStart())).arg(m.captured(1));
     }
+    // `f: function…`, `f: x => …`, `property var f: async (a, b) => …`; not a
+    // handler (`onX: x => …`). An object literal's member counts too: declare
+    // a function instead.
+    static const QRegularExpression handsOn(QStringLiteral(
+        "(?<![\\w$.])(?!on[A-Z])([A-Za-z_$][\\w$]*)\\s*:\\s*(?:async\\s+)?"
+        "(?:function\\b|\\([^()]*\\)\\s*=>|[A-Za-z_$][\\w$]*\\s*=>)"));
+    for (auto it = handsOn.globalMatch(scanned.bare); it.hasNext();) {
+        const auto m = it.next();
+        found << QStringLiteral("%1:%2: binds %3 to a function")
+                     .arg(name).arg(lineOf(scanned.bare, m.capturedStart())).arg(m.captured(1));
+    }
+    if (QFileInfo(name).fileName() == QLatin1String("SettingsPage.qml")) {
+        // The service and the theme manager leave the page only bound whole
+        // to a property (`api: root.settings`); a Connections' target stays.
+        static const QRegularExpression whole(QStringLiteral(
+            "(?<![\\w$.])(?!target\\b)([A-Za-z_$][\\w$]*)\\s*:\\s*(?:root\\.)?(settings|themes)"
+            "[ \\t]*(?=$|[;}])"), QRegularExpression::MultilineOption);
+        for (auto it = whole.globalMatch(scanned.bare); it.hasNext();) {
+            const auto m = it.next();
+            found << QStringLiteral("%1:%2: hands %3 down as %4")
+                         .arg(name).arg(lineOf(scanned.bare, m.capturedStart()))
+                         .arg(m.captured(2), m.captured(1));
+        }
+    } else {
+        static const QRegularExpression held(QStringLiteral("(?<![\\w$.])root\\.(settings|themes)\\b"));
+        for (auto it = held.globalMatch(scanned.bare); it.hasNext();) {
+            const auto m = it.next();
+            found << QStringLiteral("%1:%2: reads root.%3, which only SettingsPage holds")
+                         .arg(name).arg(lineOf(scanned.bare, m.capturedStart())).arg(m.captured(1));
+        }
+    }
     return found;
 }
 
@@ -182,6 +217,11 @@ private slots:
             "    function pick(id) { themeManager.select(id) }\n"
             "    property string home: \"https://logos.co\"; property var b: backend\n"
             "    Loader { source: \"qrc:/qt/qml/Basecamp/Shell/ContentViews.qml\" }\n"
+            "    property var installedFrom: function(did) { return [] }\n"
+            "    View { pick: id => root.pick(id); call: (a, b) => go(a, b); onPicked: id => pick(id) }\n"
+            "    property var apps: root.settings.apps; property var t: root.themes\n"
+            "    property var later: async (a,\n"
+            "        b) => a\n"
             "}\n");
         QCOMPARE(crossings(QStringLiteral("Bad.qml"), bad),
                  (QStringList{"Bad.qml:3: imports Basecamp.Shell", "Bad.qml:4: imports \"../Shell\"",
@@ -189,7 +229,22 @@ private slots:
                               "Bad.qml:9: names qrc:/qt/qml/Basecamp/Shell/ContentViews.qml",
                               "Bad.qml:6: reads the global backend", "Bad.qml:6: reads the global backend",
                               "Bad.qml:7: reads the global themeManager",
-                              "Bad.qml:8: reads the global backend"}));
+                              "Bad.qml:8: reads the global backend",
+                              "Bad.qml:10: binds installedFrom to a function", "Bad.qml:11: binds pick to a function",
+                              "Bad.qml:11: binds call to a function", "Bad.qml:13: binds later to a function",
+                              "Bad.qml:12: reads root.settings, which only SettingsPage holds",
+                              "Bad.qml:12: reads root.themes, which only SettingsPage holds"}));
+
+        const QString page = QStringLiteral(
+            "import QtQuick\n"
+            "Item {\n"
+            "    Connections { target: root.settings }\n"
+            "    SettingsView { moduleInterface: root.settings; repositories: root.settings.repositories\n"
+            "        api: themes }\n"
+            "}\n");
+        QCOMPARE(crossings(QStringLiteral("SettingsPage.qml"), page),
+                 (QStringList{"SettingsPage.qml:4: hands settings down as moduleInterface",
+                              "SettingsPage.qml:5: hands themes down as api"}));
 
         const QString badJs = QStringLiteral(".pragma library\n.import \"../Shell/Words.js\" as Words\n");
         QCOMPARE(crossings(QStringLiteral("rows/Bad.js"), badJs),
@@ -205,8 +260,10 @@ private slots:
             "Item {\n"
             "    property string label: \"backend\"\n"
             "    property string quoted: 'a \\' themeManager'\n"
-            "    property var x: root.settings.backend\n"
+            "    property var x: root.data.backend\n"
             "    property var isBackend: false\n"
+            "    Button { onClicked: x => go(x); onPressed: function() {}; text: \"f: x => x\" }\n"
+            "    function go(x) { return { key: x, other: y ? a : b } }\n"
             "}\n");
         QCOMPARE(crossings(QStringLiteral("Good.qml"), good), QStringList());
     }

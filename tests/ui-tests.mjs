@@ -1964,9 +1964,9 @@ test("module inspector: interface view for a method-less module", async (app) =>
   const view = await requireVisibleView(app, "moduleInspectorView",
                                         "Module Inspector view to become visible");
 
-  // The same call PluginInterfaceView makes from QML: a JSON array string,
-  // "[]" when the module reports no methods. Evaluated in the view's scope,
-  // where `backend` is available.
+  // The same call SettingsPage makes for the Interface screen: a JSON array
+  // string, "[]" when the module reports no methods. Evaluated in the view's
+  // scope, where `backend` is available.
   let chosen = null;
   const counts = [];
   for (const name of CANDIDATES) {

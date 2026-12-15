@@ -82,7 +82,10 @@ TestCase {
         function setRepositoryEnabled(url, enabled) { return record("setRepositoryEnabled " + url + " " + enabled) }
         function refreshTrustedPublishers() { return record("refreshTrustedPublishers") }
         function removeTrustedPublisher(keyName) { return record("removeTrustedPublisher " + keyName) }
-        function installedFromPublisher(did) { return did === "did:jwk:other" ? ["wallet_ui"] : [] }
+        function installedFromPublisher(did) {
+            record("installedFromPublisher " + did)
+            return did === "did:jwk:other" ? ["wallet_ui"] : []
+        }
         function moduleMethods(name) {
             record("moduleMethods " + name)
             return JSON.stringify([{ name: "ping", signature: "ping()" }])
@@ -170,7 +173,6 @@ TestCase {
         compare(v.protectedModules, ["package_manager"])
         compare(v.buildVersion, "0.5.0")
         compare(v.userDirectory, "/home/me/Logos")
-        compare(v.installedFromPublisher("did:jwk:other"), ["wallet_ui"])
         verify(!!findChild(page, "repositories.remove.https://default/"))
 
         service.repositories = service.repositories.concat([{ url: "https://added/", displayName: "Added", enabled: true }])
@@ -252,8 +254,25 @@ TestCase {
         verify(failure.shown)
     }
 
+    // A publisher's delete dialog names the apps installed from it: the view
+    // asks, and the page answers from the service.
+    function test_the_publisher_dialog_asks_the_service() {
+        const page = makePage()
+        sections(page).currentIndex = 5
+        // Its rows are made once the section is laid out.
+        tryVerify(() => !!findChild(page, "trustedPublishers.remove.publisher-1"))
+        // The section's own refresh, a turn later, isn't this test's.
+        wait(0)
+        service.calls = []
+        findChild(page, "trustedPublishers.remove.publisher-1").clicked()
+        compare(service.calls, ["installedFromPublisher did:jwk:other"])
+        const message = findChild(page, "trustedPublishers.removeConfirm.message")
+        verify(message.text.indexOf("keep working: wallet_ui.") >= 0, message.text)
+        findChild(page, "trustedPublishers.removeConfirm.cancel").clicked()
+    }
+
     // The Module Inspector's Interface screen asks the page's service, not
-    // anything global.
+    // anything global, through the views between.
     function test_the_interface_screen_asks_the_service() {
         const page = makePage()
         findChild(page, "moduleInspectorView").openInterface("storage_module")

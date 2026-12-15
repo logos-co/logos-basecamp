@@ -12,25 +12,39 @@ Item {
     property var methods: []
     property var events: []
     property string resultText: ""
-    // Settings' part of Basecamp's API (moduleMethods, moduleEvents,
-    // callModuleMethod), from SettingsPage; a test gives its own.
-    property var api: null
 
-    Component.onCompleted: { loadMethods(); loadEvents() }
-    onPluginNameChanged: { loadMethods(); loadEvents() }
+    // A module's methods and events, answered by showInterface().
+    signal interfaceRequested(string name)
+    // A method call, answered by showCallResult().
+    signal callRequested(string name, string method, string parametersJson, string argsJson)
 
-    function loadMethods() {
-        if (pluginName.length > 0 && api) {
-            let methodsJson = root.api.moduleMethods(pluginName)
-            try {
-                methods = JSON.parse(methodsJson)
-            } catch (e) {
-                methods = []
-            }
-        } else {
-            // Cleared/reset: don't leave a previous plugin's data on screen.
-            methods = []
-            resultText = ""
+    // Answers for another module than the one shown are dropped.
+    function showInterface(name, methodsJson, eventsJson) {
+        if (name !== pluginName || name.length === 0) return
+        methods = parsedList(methodsJson)
+        events = parsedList(eventsJson)
+    }
+    function showCallResult(name, text) {
+        if (name === pluginName && name.length > 0) resultText = text
+    }
+
+    Component.onCompleted: ask()
+    onPluginNameChanged: ask()
+
+    // Nothing of the previous module stays on screen.
+    function ask() {
+        methods = []
+        events = []
+        resultText = ""
+        if (pluginName.length > 0) interfaceRequested(pluginName)
+    }
+
+    function parsedList(json) {
+        try {
+            const list = JSON.parse(json)
+            return Array.isArray(list) ? list : []
+        } catch (e) {
+            return []
         }
     }
 
@@ -41,19 +55,6 @@ Item {
         if (type === "QVariantList" || type === "QJsonArray" || type.startsWith("QList<")) return "[1, 2]"
         if (type === "QVariantMap" || type === "QJsonObject" || type.startsWith("QMap<")) return "{\"key\": 1}"
         return ""
-    }
-
-    function loadEvents() {
-        if (pluginName.length > 0 && api) {
-            let eventsJson = root.api.moduleEvents(pluginName)
-            try {
-                events = JSON.parse(eventsJson)
-            } catch (e) {
-                events = []
-            }
-        } else {
-            events = []
-        }
     }
 
     ColumnLayout {
@@ -166,7 +167,7 @@ Item {
                                                 let texts = []
                                                 for (let i = 0; i < argRepeater.count; ++i)
                                                     texts.push(argRepeater.itemAt(i).text)
-                                                root.resultText = root.api.callModuleMethod(
+                                                root.callRequested(
                                                     root.pluginName, methodColumn.methodName,
                                                     JSON.stringify(modelData.parameters || []),
                                                     JSON.stringify(texts))

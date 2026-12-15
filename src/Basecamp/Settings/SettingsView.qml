@@ -20,10 +20,6 @@ Rectangle {
     // False where the host manages no package repositories.
     property bool   repositoriesAvailable: true
     property var    trustedPublishers:   []
-    property var    installedFromPublisher: function(did) { return [] }
-    // The Module Inspector's Interface screen asks it for a module's methods
-    // and events (SettingsService).
-    property var    moduleInterface:     null
     // The build, for the Dashboard.
     property string buildVersion:        ""
     property bool   portableBuild:       false
@@ -42,6 +38,8 @@ Rectangle {
 
     signal trustedPublisherRemoveRequested(string keyName)
     signal trustedPublishersRefreshRequested()
+    // Answered by showAppsFromPublisher().
+    signal appsFromPublisherRequested(string did)
 
     signal appsRefreshRequested()
     signal appLoadRequested(string name)
@@ -52,6 +50,9 @@ Rectangle {
     signal moduleLoadRequested(string name)
     signal moduleUnloadRequested(string name)
     signal moduleInspectorBecameVisible()
+    // Answered by showModuleInterface() and showModuleCallResult().
+    signal moduleInterfaceRequested(string name)
+    signal moduleCallRequested(string name, string method, string parametersJson, string argsJson)
 
     signal themeInstallRequested(url file)
     signal themeSelectRequested(string themeId)
@@ -67,6 +68,11 @@ Rectangle {
     function reportPublisherFailure(message) {
         trustedPublishersView.reportFailure(message)
     }
+    function showAppsFromPublisher(did, apps) { trustedPublishersView.showAppsFromPublisher(did, apps) }
+    function showModuleInterface(name, methodsJson, eventsJson) {
+        moduleInspector.showModuleInterface(name, methodsJson, eventsJson)
+    }
+    function showModuleCallResult(name, text) { moduleInspector.showModuleCallResult(name, text) }
 
     function showRepositories() { if (root.repositoriesAvailable) settingsSections.currentIndex = d.sectionRepositories }
 
@@ -168,7 +174,6 @@ Rectangle {
             ModuleInspectorView {
                 id: moduleInspector
                 sourceModel: root.coreModulesModel
-                moduleInterface: root.moduleInterface
                 protectedModules: root.protectedModules
                 loading:     root.modulesLoading
                 searchText:  settingsSections.searchText
@@ -177,6 +182,9 @@ Rectangle {
                 onLoadRequested:   name => root.moduleLoadRequested(name)
                 onUnloadRequested: name => root.moduleUnloadRequested(name)
                 onVisibleChanged:  if (visible) root.moduleInspectorBecameVisible()
+                onModuleInterfaceRequested: name => root.moduleInterfaceRequested(name)
+                onModuleCallRequested: (name, method, parametersJson, argsJson) =>
+                    root.moduleCallRequested(name, method, parametersJson, argsJson)
             }
 
             // 3 — Appearance (themes).
@@ -209,9 +217,9 @@ Rectangle {
             TrustedPublishersView {
                 id: trustedPublishersView
                 publishers:    root.trustedPublishers || []
-                installedFrom: root.installedFromPublisher
 
                 onRemoveRequested:  keyName => root.trustedPublisherRemoveRequested(keyName)
+                onAppsFromPublisherRequested: did => root.appsFromPublisherRequested(did)
                 onVisibleChanged:   if (visible) root.trustedPublishersRefreshRequested()
             }
         }
