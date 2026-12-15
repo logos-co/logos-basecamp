@@ -561,12 +561,17 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     // drive the dialog is gone and we need to actually tear down, not
     // await a confirmation that can never arrive.
     //
-    // Scope the skip to a re-entry of the SAME module (the confirm path clears
-    // m_pendingUnload before re-calling); a cascade pending for another module
+    // A second request while the person is asked about this same module waits
+    // for their answer: going ahead would skip the question (confirm clears
+    // m_pendingUnload before it unloads). A cascade pending for another module
     // must not suppress this one's dependent check.
     const bool reentryForSameModule =
         m_pendingUnload.active && m_pendingUnload.name == moduleName;
-    if (!m_shuttingDown && !reentryForSameModule) {
+    if (!m_shuttingDown && reentryForSameModule) {
+        qDebug() << "Unload of" << moduleName << "already waits for the person's answer";
+        return;
+    }
+    if (!m_shuttingDown) {
         const QStringList loadedDeps = loadedDependentsOf(moduleName);
         if (!loadedDeps.isEmpty()) {
             m_pendingUnload = {true, moduleName};
@@ -766,18 +771,19 @@ void UIPluginManager::unloadCoreModule(const QString& moduleName)
         // engaged when there's at least one loaded dependent, so leaf
         // unloads still take the fast path.
         //
-        // Scope the re-entry guard to the SAME module (see unloadUiModule).
-        const bool reentryForSameModule =
-            m_pendingUnload.active && m_pendingUnload.name == moduleName;
-        if (!reentryForSameModule) {
-            const QStringList loadedDeps = loadedDependentsOf(moduleName);
-            if (!loadedDeps.isEmpty()) {
-                m_pendingUnload = {true, moduleName};
-                qDebug() << "Unload cascade needed for core module" << moduleName
-                         << "dependents:" << loadedDeps;
-                emit unloadCascadeConfirmationRequested(moduleName, loadedDeps);
-                return;
-            }
+        // A second request while the person is asked about this same module
+        // waits for their answer (see unloadUiModule).
+        if (m_pendingUnload.active && m_pendingUnload.name == moduleName) {
+            qDebug() << "Unload of core module" << moduleName << "already waits for the person's answer";
+            return;
+        }
+        const QStringList loadedDeps = loadedDependentsOf(moduleName);
+        if (!loadedDeps.isEmpty()) {
+            m_pendingUnload = {true, moduleName};
+            qDebug() << "Unload cascade needed for core module" << moduleName
+                     << "dependents:" << loadedDeps;
+            emit unloadCascadeConfirmationRequested(moduleName, loadedDeps);
+            return;
         }
 
         bool success = m_coreModuleManager

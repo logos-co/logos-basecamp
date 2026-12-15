@@ -225,6 +225,16 @@ export const FIXTURE_A = {
   dependencies: [],
 };
 
+// An app that needs the seeded depsvc module, so unloading depsvc while it
+// is open asks the person first (the UI suite's unload confirmation test).
+export const FIXTURE_DEPENDENT = {
+  name: "dep_user_app",
+  version: "0.1.0",
+  displayName: "Dep User App",
+  type: "ui_qml",
+  dependencies: ["depsvc"],
+};
+
 // The lifecycle suite's packages (tests/lifecycle-tests.mjs): fixture A at
 // two versions, plus a second app so cascade and chooser tests have a
 // neighbour. One builder, so every test names them the same way.

@@ -1756,6 +1756,64 @@ test("module inspector: unloading a leaf module and reloading it", async (app) =
   await expectState(false, "after restore");
 });
 
+// --- Settings (A21b) — asking again to unload waits for the answer ---
+//
+// dep_user_app (FIXTURE_DEPENDENT, seeded by nix/integration-test.nix) needs
+// depsvc, so with it open, unloading depsvc asks the person first
+// (UIPluginManager's unload cascade). A second request for depsvc while that
+// question is open must wait for the answer, not unload depsvc behind it.
+// Cancelling keeps depsvc loaded. Ends in the boot state: neither loaded.
+
+test("module inspector: asking again to unload a module others need waits for the answer", async (app) => {
+  const welcome = await requireObject(app, "welcomePage.greeting");
+  const row = (model, name) => moduleModelRow(app, welcome.id, model, name);
+  const loaded = async (model, name) => (await row(model, name))?.isLoaded === true;
+  if (await requireSeeded(app, "A21b", "dep_user_app fixture", async () => {
+    if ((await row("backend.uiModulesModel", "dep_user_app")) === null)
+      throw new Error("dep_user_app not in backend.uiModulesModel");
+    return true;
+  }, "dep_user_app row to appear") === null) {
+    return;
+  }
+
+  const dialog = await requireObject(app, "confirmationDialog.unloadCascade");
+  const open = async () => (await evalOn(app, dialog.id, "visible")) === true;
+  const cancel = await requireObject(app, "confirmationDialog.unloadCascade.cancel");
+  try {
+    await evalOn(app, welcome.id, `backend.loadUiModule("dep_user_app")`);
+    await app.waitFor(async () => {
+      if (!(await loaded("backend.uiModulesModel", "dep_user_app"))) throw new Error("dep_user_app not loaded");
+      if (!(await loaded("backend.coreModulesModel", "depsvc"))) throw new Error("depsvc not loaded");
+    }, { timeout: 30000, interval: 500, description: "dep_user_app and depsvc to load" });
+    assertEq(await open(), false, "unloadCascade visible before any unload");
+
+    await evalOn(app, welcome.id, `backend.unloadCoreModule("depsvc")`);
+    await app.waitFor(async () => { if (!(await open())) throw new Error("not open"); },
+      { timeout: 15000, interval: 250, description: "the unload confirmation to open" });
+
+    await evalOn(app, welcome.id, `backend.unloadCoreModule("depsvc")`);
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    assertEq(await loaded("backend.coreModulesModel", "depsvc"), true, "depsvc loaded after asking again");
+    assertEq(await open(), true, "unloadCascade open after asking again");
+
+    await app.inspector.send("click", { objectId: cancel.id });
+    await app.waitFor(async () => { if (await open()) throw new Error("still open"); },
+      { timeout: 15000, interval: 250, description: "the confirmation to close" });
+    assertEq(await loaded("backend.coreModulesModel", "depsvc"), true, "depsvc loaded after cancelling");
+  } finally {
+    // The tests after this one share the instance: leave it as booted.
+    if (await open()) await invoke(app, cancel.id, "clicked", "cancelling the unload (restore)");
+    await evalOn(app, welcome.id, `backend.unloadUiModule("dep_user_app")`);
+    await app.waitFor(async () => {
+      if (await loaded("backend.uiModulesModel", "dep_user_app")) throw new Error("dep_user_app loaded");
+    }, { timeout: 15000, interval: 500, description: "dep_user_app to unload" });
+    await evalOn(app, welcome.id, `backend.unloadCoreModule("depsvc")`);
+    await app.waitFor(async () => {
+      if (await loaded("backend.coreModulesModel", "depsvc")) throw new Error("depsvc loaded");
+    }, { timeout: 15000, interval: 500, description: "depsvc to unload" });
+  }
+});
+
 // --- Settings (A22) — Module Inspector interface view lists and calls ---
 //
 // Against package_manager, bootstrap-loaded and holding a capability token —
