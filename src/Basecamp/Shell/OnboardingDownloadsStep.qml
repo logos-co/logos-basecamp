@@ -58,7 +58,7 @@ ColumnLayout {
 
     LogosText {
         Layout.fillWidth: true
-        text: qsTr("You can always change this later in Settings → Repositories.")
+        text: qsTr("You can always change this later in Settings → Package Repositories.")
         color: Theme.palette.textTertiary
         font.pixelSize: 11
         wrapMode: Text.WordWrap
