@@ -135,6 +135,7 @@ qt_add_qml_module(basecamp_settings_qml
     RESOURCE_PREFIX /qt/qml
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Basecamp/Settings
     QML_FILES
+        Basecamp/Settings/SettingsPage.qml
         Basecamp/Settings/SettingsView.qml
         Basecamp/Settings/DashboardView.qml
         Basecamp/Settings/AppsInspectorView.qml

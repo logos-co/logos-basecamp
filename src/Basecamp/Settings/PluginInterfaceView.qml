@@ -12,15 +12,16 @@ Item {
     property var methods: []
     property var events: []
     property string resultText: ""
-    // The host's backend; a test gives its own.
-    property var api: typeof backend !== "undefined" ? backend : null
+    // Settings' part of Basecamp's API (moduleMethods, moduleEvents,
+    // callModuleMethod), from SettingsPage; a test gives its own.
+    property var api: null
 
     Component.onCompleted: { loadMethods(); loadEvents() }
     onPluginNameChanged: { loadMethods(); loadEvents() }
 
     function loadMethods() {
         if (pluginName.length > 0 && api) {
-            let methodsJson = root.api.getCoreModuleMethods(pluginName)
+            let methodsJson = root.api.moduleMethods(pluginName)
             try {
                 methods = JSON.parse(methodsJson)
             } catch (e) {
@@ -44,7 +45,7 @@ Item {
 
     function loadEvents() {
         if (pluginName.length > 0 && api) {
-            let eventsJson = root.api.getCoreModuleEvents(pluginName)
+            let eventsJson = root.api.moduleEvents(pluginName)
             try {
                 events = JSON.parse(eventsJson)
             } catch (e) {
@@ -165,7 +166,7 @@ Item {
                                                 let texts = []
                                                 for (let i = 0; i < argRepeater.count; ++i)
                                                     texts.push(argRepeater.itemAt(i).text)
-                                                root.resultText = root.api.callCoreModuleMethod(
+                                                root.resultText = root.api.callModuleMethod(
                                                     root.pluginName, methodColumn.methodName,
                                                     JSON.stringify(modelData.parameters || []),
                                                     JSON.stringify(texts))

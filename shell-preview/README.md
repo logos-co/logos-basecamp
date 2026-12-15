@@ -67,8 +67,9 @@ binary.
 ## Scope of the fixture
 
 `FixtureBackend` implements what the shell's QML uses of `MainUIBackend`, with
-`FixtureSettings` in place of `SettingsService` (`backend.settings`). Most of it
-is used in `Shell/ContentViews.qml` and `Sidebar/SidebarPanel.qml`. Adding a
+`FixtureSettings` in place of `SettingsService` (`backend.settings`), which
+`Settings/SettingsPage.qml` uses. The rest is used mostly in
+`Shell/ContentViews.qml` and `Sidebar/SidebarPanel.qml`. Adding a
 view usually means adding a property here.
 
 ## For mobile

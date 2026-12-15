@@ -410,8 +410,8 @@ test("overlay: hidden at launch, the dialog layer already has the window's size"
 test("welcome: nothing fetches the catalog before a view needs it", async (app) => {
   const welcome = await requireWelcomePage(app);
   assertEq(await evalOn(app, welcome.id, "backend.appsLoading"), false, "backend.appsLoading");
-  assertEq(await evalOn(app, welcome.id, "backend.repositories.length"), 0,
-           "backend.repositories.length");
+  assertEq(await evalOn(app, welcome.id, "backend.settings.repositories.length"), 0,
+           "backend.settings.repositories.length");
 });
 
 // --- Welcome page: search, filters and Recently Closed -------------------
@@ -1828,7 +1828,7 @@ test("module inspector: asking again to unload a module others need waits for th
 // view's own `methods` list by signature — zero-arg only, preferring the
 // first query-style name (get/list/is/has prefix, e.g. package_manager's
 // getInstalledPackages) over the first zero-arg, never by trial — because
-// clicking runs backend.callCoreModuleMethod(name, method, "[]", "[]")
+// clicking runs backend.settings.callModuleMethod(name, method, "[]", "[]")
 // synchronously against the real module in the shared instance. The chosen
 // name is logged and carried in every failure message. The call and Back each
 // end with an explicit 2 s inspector round-trip (makeTest's epilogue allows
@@ -1941,7 +1941,7 @@ test("module inspector: interface view lists methods/events and calls a method",
 
 // --- Settings (A23) — Module Inspector interface view, method-less module ---
 //
-// A22's empty complement: a module whose getCoreModuleMethods returns []
+// A22's empty complement: a module whose moduleMethods returns []
 // must render the "No methods available for this plugin." empty state, no
 // "Methods" header and no Call buttons. The plan keeps method-less fixtures
 // out of the PR gate (skip-if-absent), so the module is found among what the
@@ -1971,12 +1971,12 @@ test("module inspector: interface view for a method-less module", async (app) =>
   const counts = [];
   for (const name of CANDIDATES) {
     const raw = await evalOn(
-      app, view.id, `backend.getCoreModuleMethods(${JSON.stringify(name)})`);
+      app, view.id, `backend.settings.moduleMethods(${JSON.stringify(name)})`);
     let methods = null;
     try { methods = JSON.parse(raw); } catch { /* non-JSON caught below */ }
     if (!Array.isArray(methods)) {
       throw new Error(
-        `getCoreModuleMethods(${name}) did not return a JSON array: `
+        `moduleMethods(${name}) did not return a JSON array: `
         + JSON.stringify(String(raw).slice(0, 200)));
     }
     counts.push({ name, count: methods.length });
@@ -2126,12 +2126,12 @@ async function openRepositoriesView(app) {
   return anchor.matches[0].id;
 }
 
-// The default repository's entry in backend.repositories as { url, enabled },
+// The default repository's entry in backend.settings.repositories as { url, enabled },
 // or null when none is listed — the one lookup every default-repository
 // check goes through.
 async function defaultRepository(app, anchorId) {
   return JSON.parse(await evalOn(app, anchorId, `(function() {
-    var rs = backend.repositories;
+    var rs = backend.settings.repositories;
     for (var i = 0; i < rs.length; ++i) {
       if (rs[i].isDefault) {
         return JSON.stringify({ url: rs[i].url, enabled: rs[i].enabled !== false });
@@ -2154,14 +2154,14 @@ async function defaultRepositoryUrl(app, anchorId) {
   const entry = await defaultRepository(app, anchorId);
   if (!entry || typeof entry.url !== "string" || entry.url.length === 0) {
     throw new Error(
-      `no default repository in backend.repositories (got ${JSON.stringify(entry)})`);
+      `no default repository in backend.settings.repositories (got ${JSON.stringify(entry)})`);
   }
   return entry.url;
 }
 
 async function repositoryCount(app, anchorId) {
-  return assertType(await evalOn(app, anchorId, "backend.repositories.length"),
-                    "number", "backend.repositories.length");
+  return assertType(await evalOn(app, anchorId, "backend.settings.repositories.length"),
+                    "number", "backend.settings.repositories.length");
 }
 
 // The controls every add goes through.
@@ -2215,7 +2215,7 @@ async function expectAddRefused(app, anchorId, { field, banner }, url,
     }
   }, { timeout, interval: 250, description });
   if (accepted) {
-    await evalOn(app, anchorId, `backend.removeRepository(${JSON.stringify(url)})`);
+    await evalOn(app, anchorId, `backend.settings.removeRepository(${JSON.stringify(url)})`);
     await evalOn(app, field.id, 'text = ""');
     throw new Error(onAccepted);
   }
@@ -2235,10 +2235,10 @@ async function dismissBannerAndClearField(app, { field, addButton, banner }) {
   }, { timeout: 5000, interval: 250, description: "Add button to disable again" });
 }
 
-// Drives backend.removeRepository on the default and waits for its row to go.
+// Drives backend.settings.removeRepository on the default and waits for its row to go.
 async function removeDefaultRepository(app, anchorId) {
   const defaultUrl = await defaultRepositoryUrl(app, anchorId);
-  await evalOn(app, anchorId, `backend.removeRepository(${JSON.stringify(defaultUrl)})`);
+  await evalOn(app, anchorId, `backend.settings.removeRepository(${JSON.stringify(defaultUrl)})`);
   await app.waitFor(async () => {
     if (await isDefaultInList(app, anchorId)) {
       throw new Error("default still in list after remove — remove must drop the row");
@@ -2311,7 +2311,7 @@ test("repositories: invalid URL shows a dismissible error banner", async (app) =
   note("A24", `banner text ${JSON.stringify(bannerText)}`);
 
   assertEq(await repositoryCount(app, anchorId),
-           initialCount, "backend.repositories.length after the rejected add");
+           initialCount, "backend.settings.repositories.length after the rejected add");
 
   await dismissBannerAndClearField(app, controls);
 });
@@ -2358,7 +2358,7 @@ test("repositories: unreachable URL is refused with a fetch error", async (app) 
 
   await expectAbsent(app, `repositories.row.${badUrl}`, 3000);
   assertEq(await repositoryCount(app, anchorId),
-           initialCount, "backend.repositories.length after the refused add");
+           initialCount, "backend.settings.repositories.length after the refused add");
 
   const defaultSwitch = await requireObject(app, `repositories.enableSwitch.${defaultUrl}`);
   assertEq(await evalOn(app, defaultSwitch.id, "checked"), true,
@@ -2424,7 +2424,7 @@ test("repositories: whitespace is rejected, duplicate URL is a no-op", async (ap
              "repositories.addButton enabled with a whitespace-only URL");
   }, { timeout: 10000, interval: 250, description: "Add button to stay disabled on whitespace" });
   assertEq(await repositoryCount(app, anchorId),
-           initialCount, "backend.repositories.length after the whitespace entry");
+           initialCount, "backend.settings.repositories.length after the whitespace entry");
   assertEq(await evalOn(app, banner.id, "visible"), false,
            "repositories.errorBanner visible after the whitespace entry");
 
@@ -2441,7 +2441,7 @@ test("repositories: whitespace is rejected, duplicate URL is a no-op", async (ap
   note("A26", `banner text ${JSON.stringify(bannerText)}`);
 
   assertEq(await repositoryCount(app, anchorId),
-           initialCount, "backend.repositories.length after the duplicate add");
+           initialCount, "backend.settings.repositories.length after the duplicate add");
 
   const rows = await app.inspector.send("findByProperty", {
     property: "objectName", value: `repositories.row.${defaultUrl}`,
@@ -2470,20 +2470,20 @@ test("repositories: whitespace is rejected, duplicate URL is a no-op", async (ap
 
 // --- Repositories (A27) — refresh flips the button label -------------------
 //
-// Text and enabled follow backend.repositoriesLoading (RepositoriesView.qml).
+// Text and enabled follow backend.settings.repositoriesLoading (RepositoriesView.qml).
 // The loading window is one in-process IPC round trip, too short to poll for
 // after the click returns, so the click and the sample share one evaluate:
 // the counter rises synchronously and only the event loop can lower it.
 test("repositories: refresh flips the button label", async (app) => {
   const anchorId = await openRepositoriesView(app);
   const refreshButton = await requireObject(app, "repositories.refreshButton");
-  const reposLoading = () => evalOn(app, anchorId, "backend.repositoriesLoading");
+  const reposLoading = () => evalOn(app, anchorId, "backend.settings.repositoriesLoading");
   const buttonText = () => evalOn(app, refreshButton.id, "text");
   const buttonEnabled = () => evalOn(app, refreshButton.id, "enabled");
 
   // Opening the view schedules a refresh; let it settle first.
   await app.waitFor(async () => {
-    assertEq(await reposLoading(), false, "backend.repositoriesLoading");
+    assertEq(await reposLoading(), false, "backend.settings.repositoriesLoading");
     assertEq(await buttonEnabled(), true, "refresh button enabled");
     assertEq(await buttonText(), "Refresh", "refresh button text");
   }, { timeout: 30000, interval: 500, description: "no refresh to be in flight before the click" });
@@ -2491,28 +2491,28 @@ test("repositories: refresh flips the button label", async (app) => {
 
   const inFlight = JSON.parse(await evalOn(app, refreshButton.id, `(function () {
     clicked();
-    return JSON.stringify({ text: text, enabled: enabled, loading: backend.repositoriesLoading });
+    return JSON.stringify({ text: text, enabled: enabled, loading: backend.settings.repositoriesLoading });
   })()`));
   // "Refreshing…" is a single U+2026, as in the QML.
   assertEq(inFlight.text, "Refreshing…", "refresh button text in the same evaluation as the click");
   assertEq(inFlight.enabled, false, "refresh button enabled in the same evaluation as the click");
-  assertEq(inFlight.loading, true, "backend.repositoriesLoading in the same evaluation as the click");
+  assertEq(inFlight.loading, true, "backend.settings.repositoriesLoading in the same evaluation as the click");
 
   await app.waitFor(async () => {
     assertEq(await buttonText(), "Refresh", "refresh button text after refresh");
     assertEq(await buttonEnabled(), true, "refresh button enabled after refresh");
-    assertEq(await reposLoading(), false, "backend.repositoriesLoading after refresh");
+    assertEq(await reposLoading(), false, "backend.settings.repositoriesLoading after refresh");
   }, { timeout: 30000, interval: 250, description: "refresh to settle" });
 
   // Single read: a retried wait would mask a transient drop.
-  assertEq(await evalOn(app, anchorId, "backend.repositories.length"), preCount,
-           "backend.repositories.length after the refresh settled");
+  assertEq(await evalOn(app, anchorId, "backend.settings.repositories.length"), preCount,
+           "backend.settings.repositories.length after the refresh settled");
 });
 
 // --- Repositories (A28) — Cancel on "Remove default repository?" keeps it ---
 //
 // The two removal tests further down stay as they are: they drive
-// backend.removeRepository directly, so the dialog wiring is theirs to skip
+// backend.settings.removeRepository directly, so the dialog wiring is theirs to skip
 // and this one's to guard. On the default row the Remove button
 // (RepositoriesView.qml) opens the LogosWarningDialog `removeDefaultDialog`
 // instead of emitting removeRequested; its Cancel
@@ -2585,7 +2585,7 @@ test("repositories: cancel on 'Remove default repository?' keeps it", async (app
   assertEq(badge ? badge.visible : null, true,
            `"Default" badge visible on ${rowName} after Cancel`);
   assertEq(await repositoryCount(app, anchorId), initialCount,
-           "backend.repositories.length after Cancel");
+           "backend.settings.repositories.length after Cancel");
   assertEq(await isDefaultInList(app, anchorId), true, "default repository listed after Cancel");
 });
 
@@ -2594,7 +2594,7 @@ test("repositories: disabling default keeps it in the list", async (app) => {
 
   const initialCount = await repositoryCount(app, anchorId);
   if (initialCount < 1) {
-    throw new Error(`backend.repositories.length=${initialCount} (expected ≥ 1)`);
+    throw new Error(`backend.settings.repositories.length=${initialCount} (expected ≥ 1)`);
   }
 
   // Bypass the LogosSwitch click path (coordinate hit-testing on offscreen
@@ -2603,7 +2603,7 @@ test("repositories: disabling default keeps it in the list", async (app) => {
   // flow exercises via `backend`.
   const defaultUrl = await defaultRepositoryUrl(app, anchorId);
   const setDefaultEnabled = (enabled) => evalOn(app, anchorId,
-    `backend.setRepositoryEnabled(${JSON.stringify(defaultUrl)}, ${enabled})`);
+    `backend.settings.setRepositoryEnabled(${JSON.stringify(defaultUrl)}, ${enabled})`);
 
   await setDefaultEnabled(false);
   await app.waitFor(async () => {
@@ -2648,7 +2648,7 @@ test("repositories: removing default drops it from list; re-adding restores it",
   const defaultUrl = await removeDefaultRepository(app, anchorId);
 
   // Re-add by URL — flips both defaultRemoved and defaultDisabled off.
-  await evalOn(app, anchorId, `backend.addRepository(${JSON.stringify(defaultUrl)})`);
+  await evalOn(app, anchorId, `backend.settings.addRepository(${JSON.stringify(defaultUrl)})`);
   await app.waitFor(async () => {
     if (!(await isDefaultInList(app, anchorId))) {
       throw new Error("default did not come back after addRepository");

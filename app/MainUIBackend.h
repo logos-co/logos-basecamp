@@ -55,7 +55,7 @@ class SettingsService;
 // order they were made, so the destructor deletes SettingsService first: its
 // host reads all three, and they still emit as they go.
 //
-// Everything the QML layer calls (`backend.refreshCatalogs()`, etc.) is a
+// Everything the QML layer calls (`backend.requestCatalog()`, etc.) is a
 // one-line delegation into one of the three managers. Signals from the
 // managers that QML cares about (`launcherAppsChanged`,
 // `uninstallPlanRequested`, …) are re-emitted here via signal-to-signal
@@ -109,10 +109,6 @@ class MainUIBackend : public QObject {
     // talking to anything.
     Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
 
-    // Package repositories
-    Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
-    Q_PROPERTY(QVariantList trustedPublishers READ trustedPublishers NOTIFY trustedPublishersChanged)
-    Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
     Q_PROPERTY(bool onboardingRequired READ onboardingRequired NOTIFY onboardingRequiredChanged)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
     Q_PROPERTY(QString storageState READ storageState NOTIFY storageStateChanged)
@@ -160,9 +156,6 @@ public:
     bool devHost() const;
     bool isMockBackend() const;
 
-    QVariantList repositories() const;
-    QVariantList trustedPublishers() const;
-    bool repositoriesLoading() const;
     bool onboardingRequired() const;
     bool online() const;
     QString storageState() const;
@@ -274,19 +267,6 @@ public slots:
                              const QString& repositoryUrl,
                              bool allowFastLaunch = true);
 
-    // Settings → Trusted Publishers (PackageCoordinator).
-    Q_INVOKABLE void refreshTrustedPublishers();
-    Q_INVOKABLE void removeTrustedPublisher(const QString& keyName);
-    Q_INVOKABLE QStringList installedFromPublisher(const QString& did) const;
-
-    // The Module Inspector's introspection, straight to CoreModuleManager.
-    Q_INVOKABLE QString getCoreModuleMethods(const QString& moduleName);
-    Q_INVOKABLE QString getCoreModuleEvents(const QString& moduleName);
-    // `parametersJson` is the method's parameter list from getCoreModuleMethods;
-    // `argsJson` a JSON array of what was typed for each, read as its type.
-    Q_INVOKABLE QString callCoreModuleMethod(const QString& moduleName, const QString& methodName,
-                                             const QString& parametersJson, const QString& argsJson);
-
     // App Launcher operations — delegated to UIPluginManager.
     void onAppLauncherClicked(const QString& appName);
     void setCurrentVisibleApp(const QString& pluginName);
@@ -297,14 +277,9 @@ public slots:
     // invite QML to start driving navigation policy.
     Q_INVOKABLE void setOverlayActive(bool active);
 
-    Q_INVOKABLE void refreshRepositories();
-    Q_INVOKABLE void refreshCatalogs();
     // Views that read the catalog call this when they show: it is fetched the
     // first time something needs it, not at launch.
     Q_INVOKABLE void requestCatalog();
-    Q_INVOKABLE void addRepository(const QString& url);
-    Q_INVOKABLE void removeRepository(const QString& url);
-    Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
     Q_INVOKABLE void chooseOnboardingSource(const QString& source);
     Q_INVOKABLE void completeOnboarding();
     Q_INVOKABLE void retryStorage();
@@ -422,19 +397,10 @@ public:
 
 signals:
 
-    void repositoriesChanged();
-    void trustedPublishersChanged();
-    // A change to a trusted publisher that failed; it is as it was.
-    void trustedPublisherChangeFailed(const QString& keyName, const QString& message);
-    void repositoriesLoadingChanged();
     void onboardingRequiredChanged();
     void onlineChanged();
     void storageStateChanged();
     void appsLoadingChanged();
-    void repositoryOperationCompleted(const QString& operation,
-                                      const QString& url,
-                                      bool success,
-                                      const QString& error);
 
 private:
     // Wires the intent signal graph and registers the shell's own provided

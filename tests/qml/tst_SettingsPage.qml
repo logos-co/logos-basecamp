@@ -1,0 +1,273 @@
+import QtQuick
+import QtTest
+
+import Logos.Controls
+import Logos.Theme
+
+// Directory import: see tst_IntentChooserDialog.qml.
+import "../../src/Basecamp/Settings"
+
+// SettingsPage with no shell around it: Settings' part of Basecamp's API is a
+// fake with the contract's surface (contracts/basecamp_api_settings.lidl), and
+// the theme manager another. What the service holds reaches the screens, each
+// request reaches the service, and each answer, read after an event that
+// carries nothing, reaches the screen that asked. There is no global `backend`
+// here, so a page that read one would fail with a ReferenceError; this harness
+// does define `themeManager`, which settings_boundary_test keeps out.
+TestCase {
+    id: testCase
+    name: "SettingsPage"
+    when: windowShown
+    width: 1200
+    height: 700
+
+    ListModel {
+        id: appsModel
+        ListElement { name: "wallet_ui"; label: "Wallet"; statusText: "Not loaded"; isLoaded: false
+                      isMainUi: false; hasMissingDeps: false; cpu: 0; memory: 0; version: "0.4.2"; description: "" }
+    }
+    ListModel {
+        id: modulesModel
+        ListElement { name: "storage_module"; label: "Storage"; statusText: "Loaded"; isLoaded: true
+                      isMainUi: false; hasMissingDeps: false; cpu: 0; memory: 0; version: "0.4.1"; description: "" }
+    }
+
+    QtObject {
+        id: service
+        property var calls: []
+        function record(call) { calls = calls.concat([call]); return true }
+
+        readonly property string buildVersion: "0.5.0"
+        readonly property bool portableBuild: false
+        readonly property bool devPortableBuild: false
+        readonly property bool reservesCatalogNames: true
+        readonly property var buildCommits: []
+        readonly property string userDirectory: "/home/me/Logos"
+        property bool repositoryManagement: true
+        readonly property var protectedModules: ["package_manager"]
+        readonly property var apps: appsModel
+        readonly property var modules: modulesModel
+        property bool loading: false
+        property string downloadSource: "any"
+        property bool downloadSourceAccepted: true
+        property string downloadSourceError: ""
+        property var repositories: [{ url: "https://default/", displayName: "Logos", isDefault: true, enabled: true }]
+        property bool repositoriesLoading: false
+        property string repositoryOperation: ""
+        property string repositoryUrl: ""
+        property bool repositoryAccepted: true
+        property string repositoryError: ""
+        property var trustedPublishers: [{ name: "publisher-1", keyName: "publisher-1", did: "did:jwk:other",
+                                           displayName: "Other publisher", fingerprint: "AE21 6C2E",
+                                           builtIn: false, addedAt: "2026-11-02T10:00:00Z" }]
+        property string trustedPublisherChangeError: ""
+
+        signal downloadSourceAnswered()
+        signal repositoryAnswered()
+        signal trustedPublisherChangeFailed()
+
+        function openUserDirectory() { return record("openUserDirectory") }
+        function loadApp(name) { return record("loadApp " + name) }
+        function unloadApp(name) { return record("unloadApp " + name) }
+        function refreshApps() { return record("refreshApps") }
+        function loadModule(name) { return record("loadModule " + name) }
+        function unloadModule(name) { return record("unloadModule " + name) }
+        function refreshModules() { return record("refreshModules") }
+        function refreshDownloadSource() { return record("refreshDownloadSource") }
+        function setDownloadSource(source) { return record("setDownloadSource " + source) }
+        function refreshRepositories() { return record("refreshRepositories") }
+        function refreshCatalogs() { return record("refreshCatalogs") }
+        function addRepository(url) { return record("addRepository " + url) }
+        function removeRepository(url) { return record("removeRepository " + url) }
+        function setRepositoryEnabled(url, enabled) { return record("setRepositoryEnabled " + url + " " + enabled) }
+        function refreshTrustedPublishers() { return record("refreshTrustedPublishers") }
+        function removeTrustedPublisher(keyName) { return record("removeTrustedPublisher " + keyName) }
+        function installedFromPublisher(did) { return did === "did:jwk:other" ? ["wallet_ui"] : [] }
+        function moduleMethods(name) {
+            record("moduleMethods " + name)
+            return JSON.stringify([{ name: "ping", signature: "ping()" }])
+        }
+        function moduleEvents(name) { record("moduleEvents " + name); return "[]" }
+        function callModuleMethod(name, method, parametersJson, argsJson) {
+            record("callModuleMethod " + name + " " + method)
+            return JSON.stringify({ result: "pong" })
+        }
+    }
+
+    QtObject {
+        id: fakeThemes
+        property var calls: []
+        function install(file) {
+            calls = calls.concat(["install " + file])
+            return { ok: true, id: "dusk", name: "Dusk", warnings: [], errors: [] }
+        }
+        function select(themeId) { calls = calls.concat(["select " + themeId]) }
+        function remove(themeId) {
+            calls = calls.concat(["remove " + themeId])
+            return { ok: true, name: "Dusk", errors: [] }
+        }
+    }
+
+    Component {
+        id: pageComp
+        SettingsPage { settings: service; themes: fakeThemes }
+    }
+
+    readonly property var defaultRepositories: [{ url: "https://default/", displayName: "Logos",
+                                                  isDefault: true, enabled: true }]
+
+    function init() {
+        failOnWarning(/ReferenceError|TypeError/)
+        service.repositoryManagement = true
+        service.repositories = defaultRepositories
+        service.repositoryOperation = ""
+        service.repositoryUrl = ""
+        service.repositoryAccepted = true
+        service.repositoryError = ""
+        service.downloadSourceAccepted = true
+        service.downloadSourceError = ""
+        service.trustedPublisherChangeError = ""
+        fakeThemes.calls = []
+    }
+
+    // A page whose own first requests are done, with none recorded yet.
+    function makePage() {
+        const page = createTemporaryObject(pageComp, testCase, { width: testCase.width, height: testCase.height })
+        verify(page)
+        waitForRendering(page)
+        wait(0)
+        service.calls = []
+        return page
+    }
+
+    function view(page) { return findChild(page, "settingsPage.view") }
+
+    // The LogosSections inside: the child with the sections' list.
+    function sections(page) {
+        const v = view(page)
+        for (let i = 0; i < v.children.length; ++i)
+            if (v.children[i].listItem !== undefined)
+                return v.children[i]
+        return null
+    }
+
+    // Where Basecamp manages no repositories (standalone), neither their
+    // section nor Trusted Publishers is offered.
+    function test_with_no_repositories_managed_their_sections_are_gone() {
+        compare(sections(makePage()).listItem.count, 6)
+        service.repositoryManagement = false
+        compare(sections(makePage()).listItem.count, 4)
+    }
+
+    function test_the_screens_show_what_the_service_holds() {
+        const page = makePage()
+        const v = view(page)
+        verify(v)
+        compare(v.repositories, service.repositories)
+        compare(v.trustedPublishers, service.trustedPublishers)
+        compare(v.uiModulesModel, appsModel)
+        compare(v.coreModulesModel, modulesModel)
+        compare(v.protectedModules, ["package_manager"])
+        compare(v.buildVersion, "0.5.0")
+        compare(v.userDirectory, "/home/me/Logos")
+        compare(v.installedFromPublisher("did:jwk:other"), ["wallet_ui"])
+        verify(!!findChild(page, "repositories.remove.https://default/"))
+
+        service.repositories = service.repositories.concat([{ url: "https://added/", displayName: "Added", enabled: true }])
+        compare(v.repositories.length, 2, "the list follows the service")
+        tryVerify(() => !!findChild(page, "repositories.remove.https://added/"))
+    }
+
+    function test_each_request_reaches_the_service() {
+        const page = makePage()
+        const v = view(page)
+        v.repositoryAddRequested("https://added/")
+        v.repositoryRemoveRequested("https://added/")
+        v.repositoryEnabledRequested("https://default/", false)
+        v.repositoryRefreshRequested()
+        v.downloadSourceRequested("http")
+        v.trustedPublisherRemoveRequested("publisher-1")
+        v.appsRefreshRequested()
+        v.appLoadRequested("wallet_ui")
+        v.appUnloadRequested("wallet_ui")
+        v.modulesRefreshRequested()
+        v.moduleLoadRequested("storage_module")
+        v.moduleUnloadRequested("storage_module")
+        v.openUserDirectoryRequested()
+        compare(service.calls, ["addRepository https://added/", "removeRepository https://added/",
+                                "setRepositoryEnabled https://default/ false", "refreshCatalogs",
+                                "setDownloadSource http", "removeTrustedPublisher publisher-1",
+                                "refreshApps", "loadApp wallet_ui", "unloadApp wallet_ui",
+                                "refreshModules", "loadModule storage_module", "unloadModule storage_module",
+                                "openUserDirectory"])
+
+        // A section that shows asks for its lists a turn later.
+        service.calls = []
+        v.repositoriesBecameVisible()
+        v.trustedPublishersRefreshRequested()
+        v.appsInspectorBecameVisible()
+        v.moduleInspectorBecameVisible()
+        tryCompare(service, "calls", ["refreshRepositories", "refreshDownloadSource", "refreshTrustedPublishers",
+                                      "refreshApps", "refreshModules"])
+    }
+
+    function test_themes_go_to_the_theme_manager_it_is_given() {
+        const page = makePage()
+        const v = view(page)
+        v.themeInstallRequested("file:///tmp/dusk.json")
+        v.themeSelectRequested("light")
+        v.themeRemoveRequested("dusk")
+        compare(fakeThemes.calls, ["install file:///tmp/dusk.json", "select dusk", "select light", "remove dusk"])
+    }
+
+    function test_each_answer_reaches_the_screen_that_asked() {
+        const page = makePage()
+        const banner = findChild(page, "repositories.errorBanner")
+        verify(banner)
+
+        service.repositoryOperation = "add"
+        service.repositoryUrl = "https://bad/"
+        service.repositoryAccepted = false
+        service.repositoryError = "fetch failed: https://bad/"
+        service.repositoryAnswered()
+        compare(banner.message, "fetch failed: https://bad/")
+        verify(banner.shown)
+
+        service.downloadSourceAccepted = false
+        service.downloadSourceError = "no node to download through"
+        service.downloadSourceAnswered()
+        compare(banner.message, "no node to download through")
+
+        service.repositoryOperation = "remove"
+        service.repositoryAccepted = true
+        service.repositoryError = ""
+        service.repositoryAnswered()
+        compare(banner.message, "", "an accepted change clears it")
+
+        const failure = findChild(page, "trustedPublishers.failure")
+        verify(failure)
+        service.trustedPublisherChangeError = "the key file is read-only"
+        service.trustedPublisherChangeFailed()
+        compare(failure.message, "the key file is read-only")
+        verify(failure.shown)
+    }
+
+    // The Module Inspector's Interface screen asks the page's service, not
+    // anything global.
+    function test_the_interface_screen_asks_the_service() {
+        const page = makePage()
+        findChild(page, "moduleInspectorView").openInterface("storage_module")
+        const iface = findChild(page, "pluginInterfaceView")
+        verify(iface)
+        tryCompare(iface, "pluginName", "storage_module")
+        compare(iface.methods.length, 1)
+        verify(service.calls.indexOf("moduleMethods storage_module") >= 0, JSON.stringify(service.calls))
+        verify(service.calls.indexOf("moduleEvents storage_module") >= 0, JSON.stringify(service.calls))
+
+        const call = findChild(page, "pluginInterface.call.ping")
+        verify(call)
+        call.clicked()
+        verify(service.calls.indexOf("callModuleMethod storage_module ping") >= 0, JSON.stringify(service.calls))
+        verify(iface.resultText.indexOf("pong") >= 0, iface.resultText)
+    }
+}

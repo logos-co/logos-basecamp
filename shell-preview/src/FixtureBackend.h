@@ -25,6 +25,15 @@ class FixtureSettings : public QObject {
     Q_PROPERTY(QString downloadSource READ downloadSource NOTIFY downloadSourceChanged)
     Q_PROPERTY(bool downloadSourceAccepted READ downloadSourceAccepted NOTIFY downloadSourceAnswered)
     Q_PROPERTY(QString downloadSourceError READ downloadSourceError NOTIFY downloadSourceAnswered)
+    Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
+    Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
+    Q_PROPERTY(QString repositoryOperation READ repositoryOperation NOTIFY repositoryAnswered)
+    Q_PROPERTY(QString repositoryUrl READ repositoryUrl NOTIFY repositoryAnswered)
+    Q_PROPERTY(bool repositoryAccepted READ repositoryAccepted NOTIFY repositoryAnswered)
+    Q_PROPERTY(QString repositoryError READ repositoryError NOTIFY repositoryAnswered)
+    Q_PROPERTY(QVariantList trustedPublishers READ trustedPublishers NOTIFY trustedPublishersChanged)
+    Q_PROPERTY(QString trustedPublisherChangeError READ trustedPublisherChangeError
+                   NOTIFY trustedPublisherChangeFailed)
 
 public:
     explicit FixtureSettings(const QJsonObject& fixture, QObject* parent = nullptr);
@@ -43,6 +52,14 @@ public:
     QString downloadSource() const;
     bool downloadSourceAccepted() const { return true; }
     QString downloadSourceError() const { return {}; }
+    QVariantList repositories() const;
+    bool repositoriesLoading() const;
+    QString repositoryOperation() const { return {}; }
+    QString repositoryUrl() const { return {}; }
+    bool repositoryAccepted() const { return true; }
+    QString repositoryError() const { return {}; }
+    QVariantList trustedPublishers() const;
+    QString trustedPublisherChangeError() const { return {}; }
 
     Q_INVOKABLE bool openUserDirectory();
     Q_INVOKABLE bool loadApp(const QString& name);
@@ -53,6 +70,18 @@ public:
     Q_INVOKABLE bool refreshModules();
     Q_INVOKABLE bool refreshDownloadSource();
     Q_INVOKABLE bool setDownloadSource(const QString& source);
+    Q_INVOKABLE bool refreshRepositories();
+    Q_INVOKABLE bool refreshCatalogs();
+    Q_INVOKABLE bool addRepository(const QString& url);
+    Q_INVOKABLE bool removeRepository(const QString& url);
+    Q_INVOKABLE bool setRepositoryEnabled(const QString& url, bool enabled);
+    Q_INVOKABLE bool refreshTrustedPublishers();
+    Q_INVOKABLE bool removeTrustedPublisher(const QString& keyName);
+    Q_INVOKABLE QStringList installedFromPublisher(const QString& did) const;
+    Q_INVOKABLE QString moduleMethods(const QString& name);
+    Q_INVOKABLE QString moduleEvents(const QString& name);
+    Q_INVOKABLE QString callModuleMethod(const QString& name, const QString& method,
+                                         const QString& parametersJson, const QString& argsJson);
 
 signals:
     void appsChanged();
@@ -60,6 +89,11 @@ signals:
     void loadingChanged();
     void downloadSourceChanged();
     void downloadSourceAnswered();
+    void repositoriesChanged();
+    void repositoriesLoadingChanged();
+    void repositoryAnswered();
+    void trustedPublishersChanged();
+    void trustedPublisherChangeFailed();
 
 private:
     static bool noEffect(const char* action, const QString& argument = {});
@@ -84,8 +118,6 @@ class FixtureBackend : public QObject {
     Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
     Q_PROPERTY(bool isDevPortableBuild READ isDevPortableBuild CONSTANT)
     Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
-    Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
-    Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
     Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsLoadingChanged)
 
 public:
@@ -101,8 +133,6 @@ public:
     bool isPortableBuild() const;
     bool isDevPortableBuild() const;
     bool isMockBackend() const;
-    QVariantList repositories() const;
-    bool repositoriesLoading() const;
     bool appsLoading() const;
 
     Q_INVOKABLE QString displayNameFor(const QString& moduleName) const;
@@ -114,15 +144,7 @@ public:
     Q_INVOKABLE void confirmInstallGate(const QString& name);
     Q_INVOKABLE void cancelInstallGate(const QString& name);
     Q_INVOKABLE void openApp(const QString& name, const QString& repositoryUrl, bool allowFastLaunch = true);
-    Q_INVOKABLE QString getCoreModuleMethods(const QString& moduleName);
-    Q_INVOKABLE QString getCoreModuleEvents(const QString& moduleName);
-    Q_INVOKABLE QString callCoreModuleMethod(const QString& moduleName, const QString& methodName, const QString& parametersJson, const QString& argsJson);
-    Q_INVOKABLE void refreshRepositories();
-    Q_INVOKABLE void refreshCatalogs();
     Q_INVOKABLE void requestCatalog();
-    Q_INVOKABLE void addRepository(const QString& url);
-    Q_INVOKABLE void removeRepository(const QString& url);
-    Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
 
     // Not QML-bound: the shell reaches this through IShellHost.
     void setCurrentVisibleApp(const QString& name);
@@ -137,8 +159,6 @@ signals:
     void currentVisibleAppChanged();
     void launcherAppsChanged();
     void loadingModulesChanged();
-    void repositoriesChanged();
-    void repositoriesLoadingChanged();
 
 private:
     QJsonObject      m_fixture;

@@ -66,6 +66,71 @@ bool SettingsService::setDownloadSource(const QString& source)
     return true;
 }
 
+QVariantList SettingsService::repositories() const
+{ return m_facts.repositoryManagement ? m_host->repositories() : QVariantList(); }
+bool SettingsService::repositoriesLoading() const
+{ return m_facts.repositoryManagement && m_host->repositoriesLoading(); }
+QVariantList SettingsService::trustedPublishers() const
+{ return m_facts.repositoryManagement ? m_host->trustedPublishers() : QVariantList(); }
+
+QStringList SettingsService::installedFromPublisher(const QString& did) const
+{ return m_facts.repositoryManagement ? m_host->installedFromPublisher(did) : QStringList(); }
+
+bool SettingsService::refreshRepositories()
+{
+    if (!managesRepositories("refreshRepositories")) return false;
+    m_host->refreshRepositories();
+    return true;
+}
+
+bool SettingsService::refreshCatalogs()
+{
+    if (!managesRepositories("refreshCatalogs")) return false;
+    m_host->refreshCatalogs();
+    return true;
+}
+
+bool SettingsService::addRepository(const QString& url)
+{
+    if (!managesRepositories("addRepository")) return false;
+    m_host->addRepository(url);
+    return true;
+}
+
+bool SettingsService::removeRepository(const QString& url)
+{
+    if (!managesRepositories("removeRepository")) return false;
+    m_host->removeRepository(url);
+    return true;
+}
+
+bool SettingsService::setRepositoryEnabled(const QString& url, bool enabled)
+{
+    if (!managesRepositories("setRepositoryEnabled")) return false;
+    m_host->setRepositoryEnabled(url, enabled);
+    return true;
+}
+
+bool SettingsService::refreshTrustedPublishers()
+{
+    if (!managesRepositories("refreshTrustedPublishers")) return false;
+    m_host->refreshTrustedPublishers();
+    return true;
+}
+
+bool SettingsService::removeTrustedPublisher(const QString& keyName)
+{
+    if (!managesRepositories("removeTrustedPublisher")) return false;
+    m_host->removeTrustedPublisher(keyName);
+    return true;
+}
+
+QString SettingsService::moduleMethods(const QString& name) { return m_host->moduleMethods(name); }
+QString SettingsService::moduleEvents(const QString& name) { return m_host->moduleEvents(name); }
+QString SettingsService::callModuleMethod(const QString& name, const QString& method,
+                                          const QString& parametersJson, const QString& argsJson)
+{ return m_host->callModuleMethod(name, method, parametersJson, argsJson); }
+
 // Loading until the apps come back; a second refresh meanwhile shares the wait.
 bool SettingsService::refreshApps()
 {
@@ -105,6 +170,29 @@ void SettingsService::onDownloadSourceAnswered(bool accepted, const QString& err
     m_downloadSourceAccepted = accepted;
     m_downloadSourceError = accepted ? QString() : error;
     emit downloadSourceAnswered();
+}
+
+void SettingsService::onRepositoryAnswered(const QString& operation, const QString& url,
+                                           bool accepted, const QString& error)
+{
+    m_repositoryOperation = operation;
+    m_repositoryUrl = url;
+    m_repositoryAccepted = accepted;
+    m_repositoryError = accepted ? QString() : error;
+    emit repositoryAnswered();
+}
+
+void SettingsService::onTrustedPublisherChangeFailed(const QString& error)
+{
+    m_trustedPublisherChangeError = error;
+    emit trustedPublisherChangeFailed();
+}
+
+bool SettingsService::managesRepositories(const char* action) const
+{
+    if (m_facts.repositoryManagement) return true;
+    qWarning() << "SettingsService: refused" << action << "- this Basecamp manages no repositories";
+    return false;
 }
 
 // An app's backend comes and goes with its app.

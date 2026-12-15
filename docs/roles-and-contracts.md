@@ -1,6 +1,6 @@
 # Basecamp's API and its contracts
 
-*How Basecamp's screens reach Basecamp's own state through written contracts, and why. Built: `SettingsService` and its contract, which Basecamp's own Settings page uses. Serving Basecamp's API to apps, so Settings can become an app and people can swap Basecamp's screens, waits for the new core (section 9). Read this before changing `contracts/`, `app/SettingsService.*` or `SettingsHost`.*
+*How Basecamp's screens reach Basecamp's own state through written contracts, and why. Built: `SettingsService` and its contract, which Basecamp's own Settings page (`SettingsPage`) uses. Serving Basecamp's API to apps, so Settings can become an app and people can swap Basecamp's screens, waits for the new core (section 9). Read this before changing `contracts/`, `app/SettingsService.*` or `SettingsHost`.*
 
 ---
 
@@ -8,7 +8,7 @@
 
 Settings' screens used to call about 30 members of `MainUIBackend`, Basecamp's catch-all object, which also runs installs, confirmations and tabs. Nothing said what Settings needed, and any screen could reach all of it.
 
-Settings' part is now one object, `SettingsService` (`backend.settings` in QML), described by a contract file and held to it by a test. That:
+Settings' part is now one object, `SettingsService` (`backend.settings` in QML), described by a contract file and held to it by a test. Settings' screens reach Basecamp's state only through it and the theme manager, both handed to one page, `SettingsPage`. That:
 
 - **lets the shell change without touching Settings.** In 0.5 two shells show Settings: the sidebar shell and Basecampium (epic #541);
 - **keeps Basecamp's rules for Settings in C++, in one place,** not in each shell's QML;
@@ -32,7 +32,7 @@ Settings is the first part. The rest of `MainUIBackend` splits the same way (sec
 |---|---|---|
 | `basecamp.api.frame` | the shell | sections, launcher apps, the visible app, loading and stopped apps, open or present an app, notices, overlay state |
 | `basecamp.api.presenter` | the shell draws, Basecamp decides | choosers, install, upgrade, uninstall and unload confirmations, the install gate |
-| `basecamp.api.settings` | Settings | the Dashboard, the Apps and Module Inspectors' lists, the download source; next repositories, trusted publishers, the Module Inspector's method calls and the themes (section 5) |
+| `basecamp.api.settings` | Settings | the Dashboard, the Apps and Module Inspectors (their lists and the Module Inspector's method calls), the download source, the package repositories and the trusted publishers (section 5); the themes come from the shell's theme manager |
 | `basecamp.api.home` | Home, Search | installed apps, recently closed apps; read-only catalog |
 | `basecamp.api.activity` | Activity | pending requests, later notifications |
 | *(Basecamp only)* | onboarding | first-run choice, download source at first run, storage state |
@@ -54,17 +54,29 @@ Each rule is here because something goes wrong without it.
 
 `contracts/basecamp_api_settings.lidl`, implemented by `SettingsService` (`app/SettingsService.h`), which Basecamp's own Settings page uses as `backend.settings`.
 
-- **Each method of the contract is a property or method of `SettingsService`, and each event a signal,** with the same names, parameters and types. `tests/settings_contract_test.cpp` fails when the two drift apart in either direction. Lists of rows are JSON (`tstr`) in the contract; in-process the two inspector lists are Qt models and `buildCommits` a list of `{name, commit}`.
-- **Reads:** the build (`buildVersion`, `portableBuild`, `devPortableBuild`, `reservesCatalogNames`, `buildCommits`), `userDirectory`, `repositoryManagement`, `protectedModules`, the Apps and Module Inspectors' lists (`apps`, `modules`), `loading`, `downloadSource`, and the downloader's answer to the last `setDownloadSource` (`downloadSourceAccepted`, `downloadSourceError`).
-- **Actions,** each answering at once whether Basecamp took it: `openUserDirectory`, `loadApp`, `unloadApp`, `refreshApps`, `loadModule`, `unloadModule`, `refreshModules`, `refreshDownloadSource`, `setDownloadSource`.
+- **Each method of the contract is a property or method of `SettingsService`, and each event a signal,** with the same names, parameters and types. `tests/settings_contract_test.cpp` fails when the two drift apart in either direction. Lists of rows are JSON (`tstr`) in the contract; in-process the two inspector lists are Qt models, and `buildCommits`, `repositories` and `trustedPublishers` lists of maps.
+- **Reads:**
+  - the build (`buildVersion`, `portableBuild`, `devPortableBuild`, `reservesCatalogNames`, `buildCommits`), `userDirectory`, `repositoryManagement`, `protectedModules`;
+  - the Apps and Module Inspectors' lists (`apps`, `modules`) and `loading`;
+  - `downloadSource`, and the downloader's answer to the last `setDownloadSource` (`downloadSourceAccepted`, `downloadSourceError`);
+  - `repositories`, `repositoriesLoading`, and the downloader's answer to the last repository operation (`repositoryOperation`: `list`, `refresh`, `add`, `remove` or `setEnabled`; `repositoryUrl`, `repositoryAccepted`, `repositoryError`);
+  - `trustedPublishers`, `installedFromPublisher(did)`, and why the last change to them failed (`trustedPublisherChangeError`);
+  - for the Module Inspector's Interface screen, a module's `moduleMethods` and `moduleEvents`, as JSON.
+- **Actions,** each answering at once whether Basecamp took it: `openUserDirectory`, `loadApp`, `unloadApp`, `refreshApps`, `loadModule`, `unloadModule`, `refreshModules`, `refreshDownloadSource`, `setDownloadSource`, `refreshRepositories`, `refreshCatalogs`, `addRepository`, `removeRepository`, `setRepositoryEnabled`, `refreshTrustedPublishers`, `removeTrustedPublisher`. `callModuleMethod` answers with the module's answer, as JSON.
   - `loadModule` and `unloadModule` refuse Basecamp's own modules (`protectedModules`: `package_manager`, `package_downloader`, `capability_module`, `intents_module`) and apps' backends.
+  - Where Basecamp manages no repositories (`repositoryManagement` false: standalone mode), the repository and publisher actions are refused and their lists are empty.
   - Unloading something others need still asks the person first, in Basecamp's dialog.
-- **Events,** none carrying data (rule 5; the contract test fails on one that does): `appsChanged`, `modulesChanged`, `loadingChanged`, `downloadSourceChanged`, `downloadSourceAnswered`.
-- **Not in it yet:** repositories, trusted publishers and the Module Inspector's method calls, which Settings still reads from `MainUIBackend`, and the themes, from `themeManager`. They move into the service next, and Settings' wiring moves out of the shell (`ContentViews.qml`) into Settings' own module, so any shell places one page.
+- **Events,** none carrying data (rule 5; the contract test fails on one that does): `appsChanged`, `modulesChanged`, `loadingChanged`, `downloadSourceChanged`, `downloadSourceAnswered`, `repositoriesChanged`, `repositoriesLoadingChanged`, `repositoryAnswered`, `trustedPublishersChanged`, `trustedPublisherChangeFailed`. An answer is read after its event.
+- **The page:** `SettingsPage` (`src/Basecamp/Settings/`) wires Settings' screens to the service. Each shell places one and hands it `settings` (`backend.settings`) and `themes` (the shell's theme manager); `ContentViews.qml` only places it and lands the shell's intents on it (`showRepositories`). Nothing in `Basecamp.Settings` imports the shell, names a shell file, or reads the global `backend` or `themeManager` (`tests/settings_boundary_test.cpp`). The screens do use Qt, the design system (its `Theme` lists the themes) and Basecamp's shared QML modules (`Basecamp.Common`, `Basecamp.Icons`, `Basecamp.Backend`'s filter proxies), which every shell inside Basecamp has.
+- **The themes** stay with the shell's theme manager (`Logos::ThemeManager`), which the shell hands the page: the theme store lives in the shell's design-system library (decision 11).
 - **The sidebar's build label** reads its own copy of the build facts from `MainUIBackend` (`buildVersion`, `isPortableBuild`, `isDevPortableBuild`): it is the shell's, not Settings'.
 
 ```mermaid
 classDiagram
+  class SettingsPage {
+    src/Basecamp/Settings
+    placed by each shell
+  }
   class SettingsService {
     backend.settings in QML
     basecamp.api.settings.v1
@@ -82,6 +94,7 @@ classDiagram
   class FakeHost {
     settings_service_test.cpp
   }
+  SettingsPage ..> SettingsService : settings
   SettingsService *-- SettingsHost : owns
   SettingsHost <|.. ManagerSettingsHost
   SettingsHost <|.. FakeHost
@@ -96,17 +109,20 @@ classDiagram
 
 | Check | Where | Stops |
 |---|---|---|
-| **The service's own rules** | `SettingsService` (`protectedModules`, apps' backends) | any shell loading or unloading Basecamp's own modules or an app's backend through Settings |
+| **The service's own rules** | `SettingsService` (`protectedModules`, apps' backends, `repositoryManagement`) | any shell loading or unloading Basecamp's own modules or an app's backend through Settings, or changing repositories where Basecamp manages none |
 | **Confirmations** | Basecamp's dialogs (`UIPluginManager`'s unload cascade) | a module others need being unloaded without the person |
 | **The contract matches the service** | `settings_contract_test` | the contract file and the code saying different things |
 | **Events carry no data** (rule 5) | `settings_contract_test` | a contract that couldn't be served as it is |
+| **Settings reaches only what it's handed** | `settings_boundary_test` | a Settings screen importing the shell or reading the global `backend` or `themeManager`, which each shell would then have to provide |
 
 ## 7. How it's tested
 
 | Layer | Test | Covers |
 |---|---|---|
-| The service's logic | `tests/settings_service_test.cpp`, against a fake host | actions reach Basecamp, refusals, the lists, loading, the download source's answer, the host living as long as the service |
+| The service's logic | `tests/settings_service_test.cpp`, against a fake host | actions reach Basecamp, refusals, the lists, loading, the answers (download source, repositories, publishers), the Module Inspector's calls, the host living as long as the service |
 | Contract and service | `tests/settings_contract_test.cpp` | names, parameters, types and events, both ways; events carry no data |
+| The page without a shell | `tests/qml/tst_SettingsPage.qml`, against a fake service with the contract's surface | what the service holds reaches the screens, each request reaches the service, each answer reaches the screen that asked, the Interface screen asks the service |
+| Settings' boundary | `tests/settings_boundary_test.cpp` | no shell import, no global `backend` or `themeManager` in `src/Basecamp/Settings` |
 | Basecamp's own page, through the service | the UI suite (`tests/ui-tests.mjs`, `.#integration-test`), the lifecycle suite, the doctests | the real app, through `backend.settings` |
 | The shell without Basecamp | `shell-preview` (`FixtureSettings` stands in for the service) | the shell's QML runs against the same surface |
 
@@ -119,7 +135,7 @@ A new rule should come with a test that fails without it.
 1. **Change the `.lidl` file first** (rule 1). Methods return a type; events take no parameters.
 2. **Make the service match:** a property for each read, a `Q_INVOKABLE` for each action (returning whether Basecamp took it), a signal for each event. The contract test fails until the two agree.
 3. **Mind the version.** Nothing outside Basecamp is served a contract yet, so change it freely. Once one is (section 9), adding a method or an optional field keeps the version; removing or changing anything means a new file and version, and the old one stays for one release.
-4. **Keep the shell preview building:** mirror the change in `shell-preview`'s fixture (`FixtureSettings`).
+4. **Mirror it in the fakes:** `shell-preview`'s `FixtureSettings`, and the fake service in `tests/qml/tst_SettingsPage.qml`.
 5. **Rename what reads it:** `tests/*.mjs` and `doctests/` read `backend.settings.*`. Search for the old name, including names built into strings (`backend("name")`), and run the lifecycle suite (section 7). In an app's view, `backend` is that app's own backend, not Basecamp's.
 6. **Update section 5 of this document.**
 
@@ -133,7 +149,7 @@ On today's core this was built as a prototype and parked: Basecamp served its AP
 - **Safer.** Today's rules cover whole modules; a module with no rule is open to every caller; access already handed out can't be taken back; a refusal has no code of its own; a module served from Basecamp's process receives Basecamp's own credential; and a crashed `capability_module` stays down.
 - **Worth it only then.** On today's core Settings would still come only from Basecamp's bundle, and nobody could replace it, so as an app it would look and behave as it does now.
 
-**Ready for it:** the contract, the service and their tests. Once Settings' screens use only the contract (section 5), any shell can place them now, and an app can be served the same contract later.
+**Ready for it:** the contract, the service and their tests. Settings' screens reach Basecamp's state only through the contract and the theme manager (section 5), so any shell inside Basecamp places them now, and an app can be served the same contract later. As an app they would also need the shared QML modules they import (section 11).
 
 **What swapping screens needs first:**
 - the screens get only their contract, and every action that changes trust (repositories, a publisher's key, the download source) or loads modules goes through Basecamp's confirmation, naming the app that asked;
@@ -164,13 +180,15 @@ The new core's draft specs are in logos-co/logos-lips#317.
 | 14 | 2026-12-08 | A person's choice of app for a role is stored by Basecamp as the app's name and its signer; a different signer falls back to the default; safe mode resets every choice. | A name alone would let any package with that name in. | parked |
 | 15 | 2026-12-08 | Lists are read by size (rule 6). | Events carry no data, so every change means a read, on Basecamp's main thread. | holds |
 | 16 | 2026-12-15 | **Settings stays inside Basecamp, behind `SettingsService`.** Serving Basecamp's API to apps, and Settings as an app, wait for the new core. 0.5 ships on today's core. | Simpler and safer there, and nothing to gain before (section 9). | holds |
-| 17 | 2026-12-15 | **Everything Settings uses moves into `SettingsService`** (repositories, trusted publishers, the inspector's method calls, the themes), **and Settings' wiring moves from the shell into Settings' own module.** | Two shells show Settings in 0.5 (epic #541); each should place one page, not copy its wiring. | holds; to build |
+| 17 | 2026-12-15 | **Everything Settings uses moves into `SettingsService`** (repositories, trusted publishers, the inspector's method calls), **and Settings' wiring moves from the shell into Settings' own module** (`SettingsPage`). The themes stay with the shell's theme manager, which the shell hands the page (decision 11). | Two shells show Settings in 0.5 (epic #541); each should place one page, not copy its wiring. | holds (done) |
 | 18 | 2026-12-15 | **Later, people may swap Basecamp's screens** for ones whose look and feel they prefer, as they install themes, once it's safe (section 9). | Taste differs. Screens hold no power once every change to trust goes through Basecamp. | direction |
 
 ## 11. Known limitations and open points
 
 **In what's built:**
-- **Repositories, trusted publishers, the inspector's method calls and the themes** don't go through the service yet (section 5, decision 17).
+- **The themes** come from the shell's theme manager, not the service (decision 11). A Settings app would need the theme store in the host first.
+- **Settings' screens import Basecamp's shared QML modules** (`Basecamp.Common`, `Basecamp.Icons`, and `Basecamp.Backend`'s filter proxies, built into `main_ui`) and read the themes from the design system's `Theme`. Every shell inside Basecamp has them; a Settings app would have to bring them along.
+- **The Module Inspector calls any method of any module,** Basecamp's own included. Section 9 moves it to a developer mode before Settings' screens can be swapped.
 - **The Apps Inspector's `loading` ends on any change to the app list,** not on the answer to the refresh that started it, so a failed refresh can show an empty list with no error.
 - **Every 2 s stats tick rebuilds the whole module list,** even with the inspector closed. Stats should arrive as their own update that patches CPU and memory.
 - **The module rows are built in `ManagerSettingsHost`,** outside what the unit test covers.

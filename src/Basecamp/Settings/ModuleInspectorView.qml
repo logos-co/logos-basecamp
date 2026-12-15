@@ -25,12 +25,14 @@ Item {
     objectName: "moduleInspectorView"
 
     // ─── Public API ───
-    // View emits, ContentViews calls the backend — see the Settings wiring in
-    // Basecamp/Shell/ContentViews.qml. The Interface screen is the exception:
-    // PluginInterfaceView still queries the backend for methods/events itself.
+    // View emits, SettingsPage calls Settings' part of Basecamp's API. The
+    // Interface screen is the exception: PluginInterfaceView asks
+    // `moduleInterface` for a module's methods and events itself.
     // `searchText` is owned by SettingsView (one shared page-level search bar,
     // styled like App Manager's).
     property var sourceModel: null
+    // moduleMethods, moduleEvents and callModuleMethod (SettingsService).
+    property var moduleInterface: null
     property bool loading: false
     property string searchText: ""
 
@@ -392,6 +394,7 @@ Item {
                 anchors.fill: parent
                 anchors.margins: Theme.spacing.large
                 pluginName: root.selectedPlugin
+                api: root.moduleInterface
             }
         }
     }

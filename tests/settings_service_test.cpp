@@ -1,7 +1,8 @@
 // srcdeps: SettingsService.cpp ModuleInstanceModel.cpp
 //
 // Settings' part of Basecamp's API: what it hands on to Basecamp, what it
-// refuses, the two lists it keeps, and when it says it is loading.
+// refuses, the two lists it keeps, when it says it is loading, and the
+// answers it is told.
 
 #include "SettingsService.h"
 
@@ -22,6 +23,9 @@ public:
     QStringList calls;
     bool opens = true;
     bool* gone = nullptr;
+    QVariantList repositoryRows;
+    bool repositoriesAreLoading = false;
+    QVariantList publisherRows;
 
     QVariantList apps() const override { return appRows; }
     QVariantList coreModules() const override { return moduleRows; }
@@ -36,6 +40,33 @@ public:
     void refreshDownloadSource() override { calls << QStringLiteral("refreshDownloadSource"); }
     void setDownloadSource(const QString& s) override { calls << "setDownloadSource " + s; }
     bool openUserDirectory() override { calls << QStringLiteral("openUserDirectory"); return opens; }
+    QVariantList repositories() const override { return repositoryRows; }
+    bool repositoriesLoading() const override { return repositoriesAreLoading; }
+    void refreshRepositories() override { calls << QStringLiteral("refreshRepositories"); }
+    void refreshCatalogs() override { calls << QStringLiteral("refreshCatalogs"); }
+    void addRepository(const QString& url) override { calls << "addRepository " + url; }
+    void removeRepository(const QString& url) override { calls << "removeRepository " + url; }
+    void setRepositoryEnabled(const QString& url, bool enabled) override
+    {
+        calls << QStringLiteral("setRepositoryEnabled %1 %2")
+                     .arg(url, enabled ? QStringLiteral("true") : QStringLiteral("false"));
+    }
+    QVariantList trustedPublishers() const override { return publisherRows; }
+    QStringList installedFromPublisher(const QString& did) const override { return {did + "'s app"}; }
+    void refreshTrustedPublishers() override { calls << QStringLiteral("refreshTrustedPublishers"); }
+    void removeTrustedPublisher(const QString& keyName) override
+    { calls << "removeTrustedPublisher " + keyName; }
+    QString moduleMethods(const QString& name) override
+    { calls << "moduleMethods " + name; return QStringLiteral("[\"methods\"]"); }
+    QString moduleEvents(const QString& name) override
+    { calls << "moduleEvents " + name; return QStringLiteral("[\"events\"]"); }
+    QString callModuleMethod(const QString& name, const QString& method,
+                             const QString& parametersJson, const QString& argsJson) override
+    {
+        calls << QStringList{QStringLiteral("callModuleMethod"), name, method, parametersJson, argsJson}
+                     .join(QLatin1Char(' '));
+        return QStringLiteral("{\"result\":1}");
+    }
 };
 
 QVariantMap row(const char* name)
@@ -56,10 +87,19 @@ SettingsService::Facts facts()
     return f;
 }
 
+SettingsService::Facts managingRepositories()
+{
+    SettingsService::Facts f = facts();
+    f.repositoryManagement = true;
+    return f;
+}
+
 // The service and, through `host`, the fake it owns.
 struct Service {
+    explicit Service(SettingsService::Facts f = facts())
+        : settings(std::move(f), std::unique_ptr<SettingsHost>(host)) {}
     FakeHost* host = new FakeHost;
-    SettingsService settings{facts(), std::unique_ptr<SettingsHost>(host)};
+    SettingsService settings;
 };
 
 } // namespace
@@ -170,6 +210,100 @@ private slots:
         QCOMPARE(answered.count(), 2);
         QVERIFY(s.settings.downloadSourceAccepted());
         QCOMPARE(s.settings.downloadSourceError(), QString());
+    }
+
+    // Where Basecamp manages repositories, their actions and lists go to it.
+    void repositoryActionsGoToBasecamp()
+    {
+        Service s(managingRepositories());
+        s.host->repositoryRows = {QVariantMap{{QStringLiteral("url"), QStringLiteral("https://r/")}}};
+        s.host->repositoriesAreLoading = true;
+        s.host->publisherRows = {QVariantMap{{QStringLiteral("keyName"), QStringLiteral("k")}}};
+        QCOMPARE(s.settings.repositories(), s.host->repositoryRows);
+        QVERIFY(s.settings.repositoriesLoading());
+        QCOMPARE(s.settings.trustedPublishers(), s.host->publisherRows);
+        QCOMPARE(s.settings.installedFromPublisher(QStringLiteral("did:k")), QStringList{"did:k's app"});
+
+        QVERIFY(s.settings.refreshRepositories());
+        QVERIFY(s.settings.refreshCatalogs());
+        QVERIFY(s.settings.addRepository(QStringLiteral("https://a/")));
+        QVERIFY(s.settings.removeRepository(QStringLiteral("https://a/")));
+        QVERIFY(s.settings.setRepositoryEnabled(QStringLiteral("https://r/"), false));
+        QVERIFY(s.settings.refreshTrustedPublishers());
+        QVERIFY(s.settings.removeTrustedPublisher(QStringLiteral("k")));
+        QCOMPARE(s.host->calls, (QStringList{"refreshRepositories", "refreshCatalogs",
+                                             "addRepository https://a/", "removeRepository https://a/",
+                                             "setRepositoryEnabled https://r/ false",
+                                             "refreshTrustedPublishers", "removeTrustedPublisher k"}));
+    }
+
+    // Where it manages none (standalone), there is nothing to show and
+    // nothing reaches Basecamp.
+    void repositoryActionsAreRefusedWhereNoneAreManaged()
+    {
+        Service s;
+        s.host->repositoryRows = {QVariantMap{{QStringLiteral("url"), QStringLiteral("https://r/")}}};
+        s.host->repositoriesAreLoading = true;
+        s.host->publisherRows = {QVariantMap{{QStringLiteral("keyName"), QStringLiteral("k")}}};
+        QCOMPARE(s.settings.repositories(), QVariantList());
+        QVERIFY(!s.settings.repositoriesLoading());
+        QCOMPARE(s.settings.trustedPublishers(), QVariantList());
+        QCOMPARE(s.settings.installedFromPublisher(QStringLiteral("did:k")), QStringList());
+
+        QVERIFY(!s.settings.refreshRepositories());
+        QVERIFY(!s.settings.refreshCatalogs());
+        QVERIFY(!s.settings.addRepository(QStringLiteral("https://a/")));
+        QVERIFY(!s.settings.removeRepository(QStringLiteral("https://r/")));
+        QVERIFY(!s.settings.setRepositoryEnabled(QStringLiteral("https://r/"), false));
+        QVERIFY(!s.settings.refreshTrustedPublishers());
+        QVERIFY(!s.settings.removeTrustedPublisher(QStringLiteral("k")));
+        QCOMPARE(s.host->calls, QStringList());
+    }
+
+    // Each answer is read after an event that carries nothing; an accepted
+    // one leaves no error behind.
+    void repositoryAnswersAreRead()
+    {
+        Service s(managingRepositories());
+        QVERIFY(s.settings.repositoryAccepted());
+        QSignalSpy answered(&s.settings, &SettingsService::repositoryAnswered);
+
+        s.settings.onRepositoryAnswered(QStringLiteral("add"), QStringLiteral("https://a/"), false,
+                                        QStringLiteral("fetch failed"));
+        QCOMPARE(answered.count(), 1);
+        QVERIFY(answered.at(0).isEmpty());
+        QCOMPARE(s.settings.repositoryOperation(), QStringLiteral("add"));
+        QCOMPARE(s.settings.repositoryUrl(), QStringLiteral("https://a/"));
+        QVERIFY(!s.settings.repositoryAccepted());
+        QCOMPARE(s.settings.repositoryError(), QStringLiteral("fetch failed"));
+
+        s.settings.onRepositoryAnswered(QStringLiteral("refresh"), QString(), true,
+                                        QStringLiteral("ignored"));
+        QCOMPARE(answered.count(), 2);
+        QCOMPARE(s.settings.repositoryOperation(), QStringLiteral("refresh"));
+        QCOMPARE(s.settings.repositoryUrl(), QString());
+        QVERIFY(s.settings.repositoryAccepted());
+        QCOMPARE(s.settings.repositoryError(), QString());
+
+        QSignalSpy failed(&s.settings, &SettingsService::trustedPublisherChangeFailed);
+        s.settings.onTrustedPublisherChangeFailed(QStringLiteral("key file is read-only"));
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(failed.at(0).isEmpty());
+        QCOMPARE(s.settings.trustedPublisherChangeError(), QStringLiteral("key file is read-only"));
+    }
+
+    // The Module Inspector's Interface screen asks Basecamp, and shows its
+    // answer as it is.
+    void moduleInterfaceGoesToBasecamp()
+    {
+        Service s;
+        QCOMPARE(s.settings.moduleMethods(QStringLiteral("chat_module")), QStringLiteral("[\"methods\"]"));
+        QCOMPARE(s.settings.moduleEvents(QStringLiteral("chat_module")), QStringLiteral("[\"events\"]"));
+        QCOMPARE(s.settings.callModuleMethod(QStringLiteral("chat_module"), QStringLiteral("send"),
+                                             QStringLiteral("[p]"), QStringLiteral("[a]")),
+                 QStringLiteral("{\"result\":1}"));
+        QCOMPARE(s.host->calls, (QStringList{"moduleMethods chat_module", "moduleEvents chat_module",
+                                             "callModuleMethod chat_module send [p] [a]"}));
     }
 
     // Loading from the refresh until the apps come back; a second refresh

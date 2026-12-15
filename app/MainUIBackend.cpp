@@ -119,6 +119,27 @@ public:
                                                   LogosBasecamp::currentFileManagerPlatform(),
                                                   LogosBasecamp::systemFileManagerLauncher());
     }
+    QVariantList repositories() const override { return m_packages->repositories(); }
+    bool repositoriesLoading() const override { return m_packages->repositoriesLoading(); }
+    void refreshRepositories() override { m_packages->refreshRepositories(); }
+    void refreshCatalogs() override { m_packages->refreshCatalogs(); }
+    void addRepository(const QString& url) override { m_packages->addRepository(url); }
+    void removeRepository(const QString& url) override { m_packages->removeRepository(url); }
+    void setRepositoryEnabled(const QString& url, bool enabled) override
+    { m_packages->setRepositoryEnabled(url, enabled); }
+    QVariantList trustedPublishers() const override { return m_packages->trustedPublishers(); }
+    QStringList installedFromPublisher(const QString& did) const override
+    { return m_packages->installedFromPublisher(did); }
+    void refreshTrustedPublishers() override { m_packages->refreshTrustedPublishers(); }
+    void removeTrustedPublisher(const QString& keyName) override
+    { m_packages->removeTrustedPublisher(keyName); }
+    QString moduleMethods(const QString& name) override { return m_core->getMethods(name); }
+    QString moduleEvents(const QString& name) override { return m_core->getEvents(name); }
+    // `parametersJson` is the method's parameter list from moduleMethods;
+    // `argsJson` a JSON array of what was typed for each, read as its type.
+    QString callModuleMethod(const QString& name, const QString& method,
+                             const QString& parametersJson, const QString& argsJson) override
+    { return m_core->callMethod(name, method, parametersJson, argsJson); }
 
 private:
     CoreModuleManager* m_core;
@@ -255,11 +276,23 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             m_settings, &SettingsService::onModulesChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::downloadSourceChanged,
            m_settings,           &SettingsService::downloadSourceChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::repositoriesChanged,
+           m_settings,           &SettingsService::repositoriesChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::repositoriesLoadingChanged,
+           m_settings,           &SettingsService::repositoriesLoadingChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::trustedPublishersChanged,
+           m_settings,           &SettingsService::trustedPublishersChanged);
     connect(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted, m_settings,
-            [settings = m_settings](const QString& operation, const QString&,
+            [settings = m_settings](const QString& operation, const QString& url,
                                     bool success, const QString& error) {
                 if (operation == QLatin1String("setDownloadSource"))
                     settings->onDownloadSourceAnswered(success, error);
+                else
+                    settings->onRepositoryAnswered(operation, url, success, error);
+            });
+    connect(m_packageCoordinator, &PackageCoordinator::trustedPublisherChangeFailed, m_settings,
+            [settings = m_settings](const QString&, const QString& message) {
+                settings->onTrustedPublisherChangeFailed(message);
             });
 
     // Bridges become intent-capable from here on. PluginLoader attaches each
@@ -338,31 +371,21 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             requestPackageInstall(name, repositoryUrl);
     }, Qt::QueuedConnection);
 
-    // Package repositories — pure re-emits so QML binding to backend.*
-    reemit(m_packageCoordinator, &PackageCoordinator::repositoriesChanged,
-           this,             &MainUIBackend::repositoriesChanged);
+    // Pure re-emits so QML binding to backend.*
     reemit(m_packageCoordinator, &PackageCoordinator::installTrustUpdated,
            this,             &MainUIBackend::installTrustUpdated);
-    reemit(m_packageCoordinator, &PackageCoordinator::trustedPublishersChanged,
-           this,             &MainUIBackend::trustedPublishersChanged);
-    reemit(m_packageCoordinator, &PackageCoordinator::trustedPublisherChangeFailed,
-           this,             &MainUIBackend::trustedPublisherChangeFailed);
     reemit(m_packageCoordinator, &PackageCoordinator::installRefused,
            this,             &MainUIBackend::installFailureNoticeRequested);
     connect(m_packageCoordinator, &PackageCoordinator::builtInCopySetAside,
             this,             &MainUIBackend::noticeBuiltInCopy);
     connect(m_coreModuleManager,  &CoreModuleManager::builtInCopySetAside,
             this,             &MainUIBackend::noticeBuiltInCopy);
-    reemit(m_packageCoordinator, &PackageCoordinator::repositoriesLoadingChanged,
-           this,             &MainUIBackend::repositoriesLoadingChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::onboardingRequiredChanged,
            this,             &MainUIBackend::onboardingRequiredChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::storageStateChanged,
            this,             &MainUIBackend::storageStateChanged);
     reemit(m_packageCoordinator, &PackageCoordinator::appsLoadingChanged,
            this,             &MainUIBackend::appsLoadingChanged);
-    reemit(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted,
-           this,             &MainUIBackend::repositoryOperationCompleted);
 
     // Kick the first catalog scan now that all wiring is in place. We do
     // this AFTER setPackageCoordinator (and its signal connections) so the
@@ -1215,10 +1238,6 @@ void MainUIBackend::confirmInstallGate(const QString& n, const QStringList& opti
 void MainUIBackend::cancelInstallGate(const QString& n)       { m_packageCoordinator->cancelInstallGate(n); }
 void MainUIBackend::openApp(const QString& name, const QString& repositoryUrl, bool allowFastLaunch)
 { m_packageCoordinator->openApp(name, repositoryUrl, allowFastLaunch); }
-void MainUIBackend::refreshTrustedPublishers()                  { m_packageCoordinator->refreshTrustedPublishers(); }
-void MainUIBackend::removeTrustedPublisher(const QString& keyName) { m_packageCoordinator->removeTrustedPublisher(keyName); }
-QStringList MainUIBackend::installedFromPublisher(const QString& did) const
-{ return m_packageCoordinator->installedFromPublisher(did); }
 
 // cancelPendingAction is the one slot that doesn't route to a single manager:
 // a pending action lives on either UIPluginManager (local unload cascade) or
@@ -1230,10 +1249,6 @@ void MainUIBackend::cancelPendingAction(const QString& n) {
     m_packageCoordinator->cancelPendingAction(n);
 }
 
-// Package repositories — delegations + cache pass-through.
-QVariantList MainUIBackend::repositories() const        { return m_packageCoordinator->repositories(); }
-QVariantList MainUIBackend::trustedPublishers() const   { return m_packageCoordinator->trustedPublishers(); }
-bool         MainUIBackend::repositoriesLoading() const { return m_packageCoordinator->repositoriesLoading(); }
 bool         MainUIBackend::onboardingRequired() const  { return m_packageCoordinator->onboardingRequired(); }
 QString      MainUIBackend::storageState() const        { return m_packageCoordinator->storageState(); }
 QString      MainUIBackend::storageError() const        { return m_packageCoordinator->storageError(); }
@@ -1255,24 +1270,10 @@ bool MainUIBackend::appsLoading() const
 bool MainUIBackend::dependencyDataReady() const
 { return m_packageCoordinator && m_packageCoordinator->dependencyDataReady(); }
 
-void MainUIBackend::refreshRepositories()                                  { m_packageCoordinator->refreshRepositories(); }
-void MainUIBackend::refreshCatalogs()                                      { m_packageCoordinator->refreshCatalogs(); }
 void MainUIBackend::requestCatalog()                                       { m_packageCoordinator->requestCatalog(); }
-void MainUIBackend::addRepository(const QString& url)                      { m_packageCoordinator->addRepository(url); }
-void MainUIBackend::removeRepository(const QString& url)                   { m_packageCoordinator->removeRepository(url); }
-void MainUIBackend::setRepositoryEnabled(const QString& url, bool enabled) { m_packageCoordinator->setRepositoryEnabled(url, enabled); }
 void MainUIBackend::chooseOnboardingSource(const QString& source)          { m_packageCoordinator->chooseOnboardingSource(source); }
 void MainUIBackend::completeOnboarding()                                    { m_packageCoordinator->completeOnboarding(); }
 void MainUIBackend::retryStorage()                                         { m_packageCoordinator->retryStorage(); }
-
-// --- CoreModuleManager delegations ----------------------------------------
-
-QString MainUIBackend::getCoreModuleMethods(const QString& n)       { return m_coreModuleManager->getMethods(n); }
-QString MainUIBackend::getCoreModuleEvents(const QString& n)        { return m_coreModuleManager->getEvents(n); }
-QString MainUIBackend::callCoreModuleMethod(const QString& n,
-                                             const QString& m,
-                                             const QString& p,
-                                             const QString& a)      { return m_coreModuleManager->callMethod(n, m, p, a); }
 
 // --- Build info -----------------------------------------------------------
 //

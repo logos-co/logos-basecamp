@@ -21,6 +21,9 @@ Rectangle {
     property bool   repositoriesAvailable: true
     property var    trustedPublishers:   []
     property var    installedFromPublisher: function(did) { return [] }
+    // The Module Inspector's Interface screen asks it for a module's methods
+    // and events (SettingsService).
+    property var    moduleInterface:     null
     // The build, for the Dashboard.
     property string buildVersion:        ""
     property bool   portableBuild:       false
@@ -165,6 +168,7 @@ Rectangle {
             ModuleInspectorView {
                 id: moduleInspector
                 sourceModel: root.coreModulesModel
+                moduleInterface: root.moduleInterface
                 protectedModules: root.protectedModules
                 loading:     root.modulesLoading
                 searchText:  settingsSections.searchText

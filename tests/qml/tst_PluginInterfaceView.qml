@@ -21,7 +21,7 @@ TestCase {
     QtObject {
         id: stub
         property var calls: []
-        function getCoreModuleMethods(name) {
+        function moduleMethods(name) {
             return JSON.stringify([
                 { name: "get_blocks", signature: "get_blocks(qulonglong,qulonglong)",
                   parameters: [{ name: "from_slot", type: "qulonglong" },
@@ -29,8 +29,8 @@ TestCase {
                 { name: "get_chain_id", signature: "get_chain_id()" }
             ])
         }
-        function getCoreModuleEvents(name) { return "[]" }
-        function callCoreModuleMethod(module, method, parametersJson, argsJson) {
+        function moduleEvents(name) { return "[]" }
+        function callModuleMethod(module, method, parametersJson, argsJson) {
             calls.push({ module: module, method: method,
                          parameters: JSON.parse(parametersJson), args: JSON.parse(argsJson) })
             return JSON.stringify({ result: "ok" })

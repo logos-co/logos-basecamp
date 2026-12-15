@@ -25,8 +25,8 @@ Item {
     objectName: "appsInspectorView"
 
     // ─── Public API ───
-    // View emits, ContentViews calls the backend — see the Settings wiring in
-    // Basecamp/Shell/ContentViews.qml. `searchText` is owned by SettingsView
+    // View emits, SettingsPage calls Settings' part of Basecamp's API.
+    // `searchText` is owned by SettingsView
     // (one shared page-level search bar, styled like App Manager's).
     property var sourceModel: null
     property bool loading: false
