@@ -244,11 +244,24 @@ bool LogSink::start(const Options& opts)
                    reinterpret_cast<HANDLE>(::_get_osfhandle(_fileno(stderr))));
 #endif
 
+#ifndef Q_OS_WIN
     // Line-buffer so a line reaches the reader as soon as it is complete
     // rather than sitting in a 4K buffer; without this a crash loses the last,
     // most interesting output.
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    std::setvbuf(stderr, nullptr, _IOLBF, 0);
+    //
+    // Each stream gets a buffer of its own, so a line goes out in one write,
+    // which the pipe keeps whole up to PIPE_BUF (4 KiB on Linux). Qt has
+    // written to stderr by now, and glibc then keeps stderr's 1-byte buffer
+    // for a null one: each line went out in pieces, and other writers' output
+    // landed between them (basecamp#597). The buffers outlive the sink, as the
+    // streams keep them.
+    static char stdoutBuffer[16 * 1024];
+    static char stderrBuffer[16 * 1024];
+    std::setvbuf(stdout, stdoutBuffer, _IOLBF, sizeof stdoutBuffer);
+    std::setvbuf(stderr, stderrBuffer, _IOLBF, sizeof stderrBuffer);
+#endif
+    // Windows' CRT has no line buffering (_IOLBF is full buffering), and it
+    // refused the size-0 call made here before, so its streams stay as they are.
 
     ::close(fds[1]);
     m_readFd = fds[0];

@@ -16,6 +16,8 @@
 //     this replaced did.
 //   * The configured name survives as a symlink to the current file, so
 //     `tail -F logs/basecamp.log` follows across restarts.
+//   * Each line reaches the log whole while others write too, even when
+//     stderr was used before the sink started (basecamp#597).
 //
 // Every test redirects this process's own stdout, so each one holds a
 // SinkGuard: a QVERIFY that fails mid-capture returns immediately, and without
@@ -28,6 +30,7 @@
 #include <QtTest/QtTest>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include <chrono>
@@ -83,6 +86,13 @@ private:
     }
 
 private slots:
+    // As in Basecamp, where Qt has written to stderr before the sink starts:
+    // that is what left stderr writing in pieces (basecamp#597).
+    void initTestCase()
+    {
+        std::fprintf(stderr, "log_sink_test: stderr used before the sink starts\n");
+    }
+
     void init()
     {
         QVERIFY(m_tmp.isValid());
@@ -107,6 +117,49 @@ private slots:
         const QString body = readAll(QDir(logsDir()).filePath("basecamp.log"));
         QVERIFY(body.contains(QStringLiteral("hello-from-stdout")));
         QVERIFY(body.contains(QStringLiteral("hello-from-stderr")));
+    }
+
+    // basecamp#597: Basecamp's lines lost their first letter to another
+    // writer's line, because stderr went out in pieces. With two writers at
+    // once, every line of each must reach the log whole.
+    void linesStayWholeWhileOthersWrite()
+    {
+#ifdef Q_OS_WIN
+        QSKIP("Windows' CRT has no line buffering: LogSink leaves its streams as they are.");
+#endif
+        constexpr int kLines = 2000;
+        const QString padding(48, QLatin1Char('.'));
+        {
+            SinkGuard guard;
+            QVERIFY(LogSink::instance().start(options()));
+            const QByteArray pad = padding.toLatin1();
+            std::thread other([&pad] {
+                for (int i = 0; i < kLines; ++i)
+                    std::printf("other-writer %04d %s\n", i, pad.constData());
+                std::fflush(stdout);
+            });
+            for (int i = 0; i < kLines; ++i)
+                std::fprintf(stderr, "basecamp-line %04d %s\n", i, pad.constData());
+            std::fflush(stderr);
+            other.join();
+        }
+
+        const QStringList lines = readAll(QDir(logsDir()).filePath("basecamp.log"))
+                                      .split(QLatin1Char('\n'));
+        const QString tail = QStringLiteral(" ") + QRegularExpression::escape(padding) + "$";
+        const QRegularExpression ours(QStringLiteral("^basecamp-line \\d{4}") + tail);
+        const QRegularExpression theirs(QStringLiteral("^other-writer \\d{4}") + tail);
+        int whole = 0, otherWhole = 0;
+        QStringList broken;
+        for (const QString& line : lines) {
+            if (ours.match(line).hasMatch()) ++whole;
+            else if (theirs.match(line).hasMatch()) ++otherWhole;
+            else if (!line.isEmpty() && broken.size() < 3) broken << line;
+        }
+        QVERIFY2(whole == kLines && otherWhole == kLines,
+                 qPrintable(QStringLiteral("%1 and %2 of %3 whole; e.g. %4")
+                                .arg(whole).arg(otherWhole).arg(kLines)
+                                .arg(broken.join(QStringLiteral(" | ")))));
     }
 
     // Lines arriving from the pipe already carry liblogos's own timestamp and
