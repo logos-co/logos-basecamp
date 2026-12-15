@@ -17,7 +17,7 @@
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/master";
+      url = "github:logos-co/logosd-nim/v0.6.1";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 

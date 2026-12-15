@@ -2200,16 +2200,16 @@
         ]
       },
       "locked": {
-        "lastModified": 1797293395,
-        "narHash": "sha256-ZN9lDxcCvYjPgMD79teQ1hCfiSTGG+uV3ezq5QyGnn0=",
+        "lastModified": 1797311058,
+        "narHash": "sha256-zUITn5f3ObTG+3k//2ahjFAJxJ88d6SyIynx8Fefjqc=",
         "owner": "logos-co",
         "repo": "logosd-nim",
-        "rev": "469af45fe6ac2e1598fef203ceeb2bc00738d0a4",
+        "rev": "eeaeadcadc7fb639e054c3bddb7dad1327516357",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
-        "ref": "master",
+        "ref": "v0.6.1",
         "repo": "logosd-nim",
         "type": "github"
       }
