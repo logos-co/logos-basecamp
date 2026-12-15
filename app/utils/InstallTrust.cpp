@@ -117,8 +117,7 @@ QVariantList withTypes(const QVariantList& resolved,
 
 QStringList identityNames()
 {
-    return {QStringLiteral("core"), QStringLiteral("core_service"), QStringLiteral("main_ui"),
-            QStringLiteral("logos_link")};
+    return builtin::identityNames();
 }
 
 QStringList updatableBundledModules()

@@ -40,10 +40,12 @@ pkgs.runCommand "logos-basecamp-integration-test" {
   mkdir -p "$LOGOS_USER_DIR"
 
   # Pre-seed fixture A (test_qml_only v0.1.1, spec §0.A) into <user-dir>/plugins/
-  # so sidebar/dock tests have a real launcher app from the first boot.
+  # so sidebar/dock tests have a real launcher app from the first boot, and an
+  # app needing the seeded depsvc module (the unload confirmation test).
   ${pkgs.nodejs}/bin/node --input-type=module -e "
-    import { seedPlugin, FIXTURE_A } from '${src}/tests/fixtures/lgx.mjs';
+    import { seedPlugin, FIXTURE_A, FIXTURE_DEPENDENT } from '${src}/tests/fixtures/lgx.mjs';
     seedPlugin(process.env.LOGOS_USER_DIR, FIXTURE_A);
+    seedPlugin(process.env.LOGOS_USER_DIR, FIXTURE_DEPENDENT);
   "
 
   # Never take over the machine's basecamp:// handler from a test. On Linux
