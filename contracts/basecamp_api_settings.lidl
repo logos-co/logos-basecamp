@@ -18,6 +18,18 @@ module basecamp_api_settings {
   ; The downloader's answer to the last setDownloadSource, read after downloadSourceAnswered.
   method downloadSourceAccepted() -> bool
   method downloadSourceError() -> tstr
+  ; Empty, and every action on them refused, where repositoryManagement is false.
+  method repositories() -> tstr
+  method repositoriesLoading() -> bool
+  ; The downloader's answer to the last repository operation ("list", "refresh",
+  ; "add", "remove" or "setEnabled"), read after repositoryAnswered.
+  method repositoryOperation() -> tstr
+  method repositoryUrl() -> tstr
+  method repositoryAccepted() -> bool
+  method repositoryError() -> tstr
+  method trustedPublishers() -> tstr
+  ; Why the last change to the trusted publishers failed, read after trustedPublisherChangeFailed.
+  method trustedPublisherChangeError() -> tstr
 
   method openUserDirectory() -> bool
   method loadApp(name: tstr) -> bool
@@ -30,10 +42,29 @@ module basecamp_api_settings {
   method refreshDownloadSource() -> bool
   ; The downloader answers with downloadSourceAnswered.
   method setDownloadSource(source: tstr) -> bool
+  method refreshRepositories() -> bool
+  method refreshCatalogs() -> bool
+  method addRepository(url: tstr) -> bool
+  method removeRepository(url: tstr) -> bool
+  method setRepositoryEnabled(url: tstr, enabled: bool) -> bool
+  method refreshTrustedPublishers() -> bool
+  method removeTrustedPublisher(keyName: tstr) -> bool
+  ; The installed packages the publisher signed.
+  method installedFromPublisher(did: tstr) -> [tstr]
+  ; The Module Inspector's Interface screen, each as JSON: a core module's
+  ; methods and events, and a call to one of its methods.
+  method moduleMethods(name: tstr) -> tstr
+  method moduleEvents(name: tstr) -> tstr
+  method callModuleMethod(name: tstr, method: tstr, parametersJson: tstr, argsJson: tstr) -> tstr
 
   event appsChanged()
   event modulesChanged()
   event loadingChanged()
   event downloadSourceChanged()
   event downloadSourceAnswered()
+  event repositoriesChanged()
+  event repositoriesLoadingChanged()
+  event repositoryAnswered()
+  event trustedPublishersChanged()
+  event trustedPublisherChangeFailed()
 }

@@ -32,6 +32,25 @@ public:
     // The downloader's answer comes back as SettingsService::onDownloadSourceAnswered().
     virtual void setDownloadSource(const QString& source) = 0;
     virtual bool openUserDirectory() = 0;
+
+    // Each answer comes back as SettingsService::onRepositoryAnswered().
+    virtual QVariantList repositories() const = 0;
+    virtual bool repositoriesLoading() const = 0;
+    virtual void refreshRepositories() = 0;
+    virtual void refreshCatalogs() = 0;
+    virtual void addRepository(const QString& url) = 0;
+    virtual void removeRepository(const QString& url) = 0;
+    virtual void setRepositoryEnabled(const QString& url, bool enabled) = 0;
+    // A failure comes back as SettingsService::onTrustedPublisherChangeFailed().
+    virtual QVariantList trustedPublishers() const = 0;
+    virtual QStringList installedFromPublisher(const QString& did) const = 0;
+    virtual void refreshTrustedPublishers() = 0;
+    virtual void removeTrustedPublisher(const QString& keyName) = 0;
+    // JSON, as the core module answers.
+    virtual QString moduleMethods(const QString& name) = 0;
+    virtual QString moduleEvents(const QString& name) = 0;
+    virtual QString callModuleMethod(const QString& name, const QString& method,
+                                     const QString& parametersJson, const QString& argsJson) = 0;
 };
 
 // Settings' part of Basecamp's API: what only Basecamp holds for the Settings
@@ -61,6 +80,20 @@ class SettingsService : public QObject {
     // The downloader's answer to the last setDownloadSource; accepted until one comes.
     Q_PROPERTY(bool downloadSourceAccepted READ downloadSourceAccepted NOTIFY downloadSourceAnswered)
     Q_PROPERTY(QString downloadSourceError READ downloadSourceError NOTIFY downloadSourceAnswered)
+    // The package repositories and trusted publishers; empty, and every
+    // action on them refused, where repositoryManagement is false.
+    Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
+    Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
+    // The downloader's answer to the last repository operation: "list",
+    // "refresh", "add", "remove" or "setEnabled", and the repository's URL.
+    Q_PROPERTY(QString repositoryOperation READ repositoryOperation NOTIFY repositoryAnswered)
+    Q_PROPERTY(QString repositoryUrl READ repositoryUrl NOTIFY repositoryAnswered)
+    Q_PROPERTY(bool repositoryAccepted READ repositoryAccepted NOTIFY repositoryAnswered)
+    Q_PROPERTY(QString repositoryError READ repositoryError NOTIFY repositoryAnswered)
+    Q_PROPERTY(QVariantList trustedPublishers READ trustedPublishers NOTIFY trustedPublishersChanged)
+    // Why the last change to the trusted publishers failed.
+    Q_PROPERTY(QString trustedPublisherChangeError READ trustedPublisherChangeError
+                   NOTIFY trustedPublisherChangeFailed)
 
 public:
     struct Facts {
@@ -90,6 +123,14 @@ public:
     QString downloadSource() const;
     bool downloadSourceAccepted() const { return m_downloadSourceAccepted; }
     QString downloadSourceError() const { return m_downloadSourceError; }
+    QVariantList repositories() const;
+    bool repositoriesLoading() const;
+    QString repositoryOperation() const { return m_repositoryOperation; }
+    QString repositoryUrl() const { return m_repositoryUrl; }
+    bool repositoryAccepted() const { return m_repositoryAccepted; }
+    QString repositoryError() const { return m_repositoryError; }
+    QVariantList trustedPublishers() const;
+    QString trustedPublisherChangeError() const { return m_trustedPublisherChangeError; }
 
     // Each action answers whether Basecamp took it.
     // Shows the user directory in the system file manager.
@@ -103,11 +144,30 @@ public:
     Q_INVOKABLE bool refreshModules();
     Q_INVOKABLE bool refreshDownloadSource();
     Q_INVOKABLE bool setDownloadSource(const QString& source);
+    Q_INVOKABLE bool refreshRepositories();
+    // Fetches every enabled repository's catalogue again.
+    Q_INVOKABLE bool refreshCatalogs();
+    Q_INVOKABLE bool addRepository(const QString& url);
+    Q_INVOKABLE bool removeRepository(const QString& url);
+    Q_INVOKABLE bool setRepositoryEnabled(const QString& url, bool enabled);
+    Q_INVOKABLE bool refreshTrustedPublishers();
+    Q_INVOKABLE bool removeTrustedPublisher(const QString& keyName);
+    // The installed packages the publisher `did` signed.
+    Q_INVOKABLE QStringList installedFromPublisher(const QString& did) const;
+    // The Module Inspector's Interface screen: a core module's methods and
+    // events, and a call to one of its methods, each as JSON.
+    Q_INVOKABLE QString moduleMethods(const QString& name);
+    Q_INVOKABLE QString moduleEvents(const QString& name);
+    Q_INVOKABLE QString callModuleMethod(const QString& name, const QString& method,
+                                         const QString& parametersJson, const QString& argsJson);
 
     // Basecamp tells it what changed. Not slots: nothing in QML may call them.
     void onAppsChanged();
     void onModulesChanged();
     void onDownloadSourceAnswered(bool accepted, const QString& error);
+    void onRepositoryAnswered(const QString& operation, const QString& url, bool accepted,
+                              const QString& error);
+    void onTrustedPublisherChangeFailed(const QString& error);
 
 signals:
     void appsChanged();
@@ -116,9 +176,15 @@ signals:
     void downloadSourceChanged();
     // Carries nothing: events reach every module (docs/roles-and-contracts.md, rule 5).
     void downloadSourceAnswered();
+    void repositoriesChanged();
+    void repositoriesLoadingChanged();
+    void repositoryAnswered();
+    void trustedPublishersChanged();
+    void trustedPublisherChangeFailed();
 
 private:
     bool mayLoadOrUnload(const QString& name) const;
+    bool managesRepositories(const char* action) const;
     void beginLoading();
     void endLoading();
 
@@ -130,4 +196,9 @@ private:
     bool m_appsRefreshPending = false;
     bool m_downloadSourceAccepted = true;
     QString m_downloadSourceError;
+    QString m_repositoryOperation;
+    QString m_repositoryUrl;
+    bool m_repositoryAccepted = true;
+    QString m_repositoryError;
+    QString m_trustedPublisherChangeError;
 };

@@ -8,7 +8,7 @@ import Logos.Theme
 import "../../src/Basecamp/Settings"
 
 // Settings → Appearance. main.cpp gives the theme store fixtures/themes;
-// install results are fed in the way ContentViews does after the installer runs.
+// install results are fed in the way SettingsPage does after the installer runs.
 TestCase {
     id: testCase
     name: "AppearanceView"
@@ -112,7 +112,7 @@ TestCase {
         compare(findChild(makeView(), "appearance.name.test.percent").text, "Odd %2 name")
     }
 
-    // The view only asks; ContentViews switches through themeManager.
+    // The view only asks; SettingsPage switches through the theme manager.
     function test_picking_a_row_asks_to_switch() {
         const view = makeView()
         const spy = createTemporaryObject(spyComp, testCase,

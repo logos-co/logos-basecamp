@@ -278,7 +278,13 @@ The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`
 
 **File:** `src/Basecamp/Shell/ContentViews.qml`
 
-**Purpose:** Content area using `StackLayout` with four indices: MDI area (index 0), Dashboard (1), Modules (2), Settings (3). The active index is controlled by the sidebar selection.
+**Purpose:** The Settings section's content view: places one `SettingsPage`, handing it `backend.settings` and the `themeManager`, and answers the shell's own intents (`basecamp.repositories.manage` lands on the page's Repositories).
+
+### SettingsPage
+
+**File:** `src/Basecamp/Settings/SettingsPage.qml`
+
+**Purpose:** Settings wired to Settings' part of Basecamp's API (`SettingsService`, `contracts/basecamp_api_settings.lidl`) and the theme manager. It reaches Basecamp's state through nothing else (`tests/settings_boundary_test.cpp`), so each shell places one and a test runs it with no shell (`tests/qml/tst_SettingsPage.qml`). It is the only file holding them: the views under it take data, emit requests and are answered through their `show…`/`report…` functions, never handed the service or a function.
 
 ### ModulesView
 
