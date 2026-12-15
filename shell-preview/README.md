@@ -56,8 +56,8 @@ with no arguments. Both defaults can be overridden:
 -f, --fixture  <path>   fixture JSON (otherwise the compiled-in copy)
 ```
 
-`fixtures/shell-fixture.json` supplies the backend data; its keys map to
-`FixtureBackend`'s QML-bound members. Editing it and passing `--fixture` avoids
+`fixtures/shell-fixture.json` supplies the backend data; its keys map to the
+QML-bound members of `FixtureBackend` and its `FixtureSettings`. Editing it and passing `--fixture` avoids
 a rebuild.
 
 Verified of the built output: **zero** logos-protocol / liblogos / logos-qt-host
@@ -66,10 +66,10 @@ binary.
 
 ## Scope of the fixture
 
-`FixtureBackend` implements the surface the shell's QML binds to — 22
-`Q_PROPERTY`, 32 `Q_INVOKABLE` and 40 signals on `MainUIBackend`, of which the
-QML actually touches ~130 members, concentrated in `Shell/ContentViews.qml` and
-`Sidebar/SidebarPanel.qml`. Adding a view usually means adding a property here.
+`FixtureBackend` implements what the shell's QML uses of `MainUIBackend`, with
+`FixtureSettings` in place of `SettingsService` (`backend.settings`). Most of it
+is used in `Shell/ContentViews.qml` and `Sidebar/SidebarPanel.qml`. Adding a
+view usually means adding a property here.
 
 ## For mobile
 

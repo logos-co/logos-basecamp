@@ -2,7 +2,8 @@
 
 // Pulls the nix-generated logos_build_info.h for its two consumers:
 //   * app/main.cpp       — startup banner in the per-session log.
-//   * app/MainUIBackend  — Q_PROPERTYs for the Dashboard view.
+//   * app/MainUIBackend  — the sidebar's badge, and SettingsService's facts
+//                          for the Dashboard view.
 //
 // Non-nix builds see no logos_build_info.h; accessors return empty values
 // so callers can still render / log something sane.

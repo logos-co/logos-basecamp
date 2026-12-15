@@ -147,7 +147,7 @@ class Basecamp {
 
   async basecampState() {
     return {
-      source: await this.backend("downloadSource"),
+      source: await this.backend("settings.downloadSource"),
       storage: await this.backend("storageState"),
     };
   }
@@ -181,7 +181,7 @@ class Basecamp {
   }
 
   async unloadStorage() {
-    await this.backend('unloadCoreModule("storage_module")');
+    await this.backend('settings.unloadModule("storage_module")');
     await this.backend('confirmUnloadCascade("storage_module")');
     await waitUntil(() => this.log().includes("Module unloaded: storage_module"), 10000,
                     "storage_module to unload");

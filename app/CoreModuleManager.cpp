@@ -285,7 +285,7 @@ void CoreModuleManager::updateModuleStats()
         if (memory == 0) memory = moduleObj.value(QStringLiteral("memory_MB")).toDouble();
 
         // "cpu"/"memory" as 1-decimal STRINGS is the QML-facing contract, and
-        // it stops here: MainUIBackend::buildCoreModulesSnapshot copies these
+        // it stops here: MainUIBackend's SettingsHost::coreModules() copies these
         // two keys straight through, ModuleInstanceModel exposes them as the
         // cpu/memory roles, and both fall back to the literal "0.0". The
         // facade's cpuPercent/memoryMb renaming must not leak past this line.

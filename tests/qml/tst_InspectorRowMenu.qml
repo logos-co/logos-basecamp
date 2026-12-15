@@ -27,7 +27,10 @@ TestCase {
                       isMainUi: false; hasMissingDeps: false; cpu: 0; memory: 0; version: "1.0.0"; description: "" }
     }
 
-    Component { id: moduleInspectorComp; ModuleInspectorView { sourceModel: modules } }
+    Component {
+        id: moduleInspectorComp
+        ModuleInspectorView { sourceModel: modules; protectedModules: ["package_manager"] }
+    }
     Component { id: appsInspectorComp; AppsInspectorView { sourceModel: modules } }
 
     SignalSpy { id: loadSpy; signalName: "loadRequested" }

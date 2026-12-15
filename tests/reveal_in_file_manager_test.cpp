@@ -2,7 +2,7 @@
 //
 // Unit tests for Settings → Dashboard's "Show in Finder / Explorer" button
 // (app/utils/RevealInFileManager.{h,cpp}, called by
-// MainUIBackend::openUserDirectory). Every platform's launch is checked on any
+// SettingsService::openUserDirectory). Every platform's launch is checked on any
 // host, against a recording launcher: nothing opens a file manager.
 //
 // Run: nix build .#unit-tests -L

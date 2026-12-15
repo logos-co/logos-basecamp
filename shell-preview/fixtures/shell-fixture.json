@@ -1,7 +1,7 @@
 {
   "_comment": [
-    "Fixture for the shell preview. Keys map to FixtureBackend's QML-bound",
-    "properties; array keys feed the three models.",
+    "Fixture for the shell preview. Keys map to the QML-bound properties of",
+    "FixtureBackend and its FixtureSettings; array keys feed the three models.",
     "Roles come from app/interfaces/BasecampModelRoles.h."
   ],
 
