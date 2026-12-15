@@ -203,7 +203,7 @@ ColumnLayout {
         severity: LogosNotice.Error
         title: qsTr("Logos Storage couldn't start")
         message: qsTr("Basecamp can't download apps until it does. Apps you already have still "
-                      + "work. You can also allow GitHub downloads in Settings → Repositories.")
+                      + "work. You can also allow GitHub downloads in Settings → Package Repositories.")
         actions: [
             LogosCopyableText {
                 objectName: "onboardingStorageFailedReason"
