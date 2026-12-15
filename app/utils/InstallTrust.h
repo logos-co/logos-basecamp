@@ -79,11 +79,9 @@ Package asInstall(Package package, const QString& type, const QVariantMap& recor
 QVariantList withTypes(const QVariantList& resolved,
                        const std::function<QVariantList(const QVariantMap&)>& versionsOf);
 
-// The names Basecamp and the runtime call modules under, and intents_module
-// knows them by: Basecamp (`core`), the runtime's `core_service`, which may
-// call any module under an enforce policy, the shell (`main_ui`) and the link
-// requester (`logos_link`). A package under one would act as them, so none
-// installs, Logos's either.
+// The names Basecamp and the runtime call modules under (BuiltInApps.h's): a
+// package under one would act as them, so none installs, Logos's either.
+// `core_service` may call any module under an enforce policy.
 QStringList identityNames();
 
 // The modules Basecamp ships that the person may update themselves, judged

@@ -38,6 +38,22 @@ inline bool isBuiltIn(const QString& name)
     return names().contains(name, Qt::CaseInsensitive);
 }
 
+// The names Basecamp and the runtime call modules under: Basecamp (`core`),
+// the runtime's `core_service`, the shell (`main_ui`) and the link requester
+// (`logos_link`). A module under one would act as them: none installs
+// (InstallTrust), and no core module under one loads where Basecamp checks
+// what loads (InstalledPlacement's preflight).
+inline QStringList identityNames()
+{
+    return {QStringLiteral("core"), QStringLiteral("core_service"), QStringLiteral("main_ui"),
+            QStringLiteral("logos_link")};
+}
+
+inline bool isIdentity(const QString& name)
+{
+    return identityNames().contains(name, Qt::CaseInsensitive);
+}
+
 // A copy of a built-in app found where the user installs. Found by asking the
 // scans that pick what runs, never by reading manifests here, so it is found
 // exactly as they find it.

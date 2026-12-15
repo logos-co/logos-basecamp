@@ -59,6 +59,8 @@ const Problem kLoose{QStringLiteral("it sits loose in the install directory, not
 const Problem kBuiltInCopy{QStringLiteral("it comes with Basecamp, and this copy is not the one that did"),
                            Problem::Kind::BuiltIn};
 
+const Problem kIdentity{QStringLiteral("Basecamp itself goes by this name"), Problem::Kind::Identity};
+
 } // namespace
 
 Placement placementUnder(const QString& pluginPath, const QString& installRoot)
@@ -169,13 +171,15 @@ Preflight preflight(const QString& modulesInfoJson, const QString& moduleName,
                 continue;  // unknown: the core refuses it on its own
             if (!it->loaded) {
                 const Placement where = placementUnder(it->path, installRoot);
-                const Problem problem = !where.inside ? Problem()
+                const Problem problem = builtin::isIdentity(name) ? kIdentity
+                                      : !where.inside ? Problem()
                                       : builtin::isBuiltIn(name) ? kBuiltInCopy
                                       : where.packageDir.isEmpty() ? kLoose
                                       : check(where.packageDir);
                 if (!problem.isEmpty()) {
                     result.culprit = name;
-                    result.culpritDir = where.packageDir;
+                    result.culpritDir = where.packageDir.isEmpty() && problem.kind == Problem::Kind::Identity
+                                      ? it->path : where.packageDir;
                     result.problem = problem;
                     return false;
                 }
@@ -264,12 +268,21 @@ QString refusalMessage(const QString& module, const QString& culprit,
             : QStringLiteral("It was not started because a module it needs, %1, comes with Basecamp, "
                              "and this copy is in your apps folder.").arg(culprit);
         break;
+    case Problem::Kind::Identity:
+        headline = itself
+            ? QStringLiteral("It was not started because Basecamp itself goes by its name.")
+            : QStringLiteral("It was not started because a module it needs, %1, goes by a name "
+                             "Basecamp itself uses.").arg(culprit);
+        break;
     }
 
     const QString target = itself ? QStringLiteral("it") : culprit;
     const QString broken = itself ? module : culprit;
     QString advice;
-    if (problem.kind == Problem::Kind::BuiltIn) {
+    if (problem.kind == Problem::Kind::Identity) {
+        advice = QStringLiteral("Remove %1, then restart Basecamp.")
+                     .arg(culpritDir.isEmpty() ? broken : QDir::toNativeSeparators(culpritDir));
+    } else if (problem.kind == Problem::Kind::BuiltIn) {
         advice = culpritDir.isEmpty()
             ? QStringLiteral("Remove %1 from your apps folder, then restart Basecamp.").arg(broken)
             : QStringLiteral("Remove %1, then restart Basecamp.").arg(QDir::toNativeSeparators(culpritDir));

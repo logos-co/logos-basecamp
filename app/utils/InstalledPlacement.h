@@ -30,6 +30,7 @@ struct Problem {
         Unverifiable,  // what the check needs is missing or malformed
         Unchecked,     // the check itself could not run
         BuiltIn,       // a copy of one of Basecamp's own apps (BuiltInApps.h)
+        Identity,      // under a name Basecamp itself goes by (BuiltInApps.h)
     };
     Problem(QString what_ = {}, Kind kind_ = Kind::Changed)
         : what(std::move(what_)), kind(kind_) {}
@@ -52,7 +53,8 @@ struct Preflight {
     QString refusal;          // "module: problem" when a required module failed
     QString withoutOptional;  // the same, when only an optional one did
     QString culprit;          // the module that failed, if any
-    QString culpritDir;       // its package directory, when it has one
+    QString culpritDir;       // its package directory, when it has one; else, under
+                              // Basecamp's own name (Kind::Identity), its plugin file
     Problem problem;
 };
 Preflight preflight(const QString& modulesInfoJson, const QString& moduleName,

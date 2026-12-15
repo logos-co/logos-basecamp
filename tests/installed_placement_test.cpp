@@ -224,6 +224,49 @@ private slots:
         QCOMPARE(calls, 3);
     }
 
+    // A module under a name Basecamp itself goes by (core, core_service,
+    // main_ui, logos_link) never loads, from any folder, as itself or as a
+    // dependency, in any case: it would act as Basecamp.
+    void aModuleUnderBasecampsOwnNameNeverLoads()
+    {
+        const auto sound = [](const QString&) { return Problem(); };
+        const QString elsewhere = tmp.filePath(QStringLiteral("dev-modules"));
+        FakeRuntime core;
+        core.add(QStringLiteral("app"), elsewhere + QStringLiteral("/app/app.so"),
+                 {QStringLiteral("main_ui")});
+        core.add(QStringLiteral("main_ui"), elsewhere + QStringLiteral("/ui/main_ui.so"));
+        core.add(QStringLiteral("viewer"), elsewhere + QStringLiteral("/viewer/viewer.so"), {},
+                 {QStringLiteral("Logos_Link")});
+        core.add(QStringLiteral("Logos_Link"), root + QStringLiteral("/odd/x.so"));
+
+        Preflight r = preflight(core, QStringLiteral("main_ui"), root, sound);
+        QCOMPARE(r.culprit, QStringLiteral("main_ui"));
+        QCOMPARE(r.problem.kind, Problem::Kind::Identity);
+        QVERIFY(!r.refusal.isEmpty());
+        // Outside the apps folder, so the person is told which file to remove.
+        QCOMPARE(r.culpritDir, elsewhere + QStringLiteral("/ui/main_ui.so"));
+        QString message = refusalMessage(QStringLiteral("main_ui"), r.culprit, r.culpritDir, r.problem);
+        QVERIFY2(message.contains(QStringLiteral("Basecamp itself goes by its name")), qPrintable(message));
+        QVERIFY2(message.contains(QDir::toNativeSeparators(r.culpritDir)), qPrintable(message));
+        QVERIFY2(!message.contains(QStringLiteral("apps folder")), qPrintable(message));
+
+        r = preflight(core, QStringLiteral("app"), root, sound);
+        QCOMPARE(r.culprit, QStringLiteral("main_ui"));
+        QVERIFY(!r.refusal.isEmpty());
+        message = refusalMessage(QStringLiteral("app"), r.culprit, r.culpritDir, r.problem);
+        QVERIFY2(message.contains(QStringLiteral("a module it needs, main_ui, goes by a name")), qPrintable(message));
+
+        r = preflight(core, QStringLiteral("viewer"), root, sound);
+        QCOMPARE(r.refusal, QString());
+        QVERIFY(!r.withoutOptional.isEmpty());
+
+        for (const char* name : {"core", "core_service", "CORE", "logos_link"}) {
+            FakeRuntime one;
+            one.add(QString::fromLatin1(name), elsewhere + QStringLiteral("/x/x.so"));
+            QVERIFY2(!preflight(one, QString::fromLatin1(name), root, sound).refusal.isEmpty(), name);
+        }
+    }
+
     // A copy of one of Basecamp's own apps in the user's dir is never started,
     // asked for or reached as a dependency, however sound its files: it was
     // to be moved aside (BuiltInApps.h). Basecamp's own copy is outside the
