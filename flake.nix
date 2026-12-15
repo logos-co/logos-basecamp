@@ -2,7 +2,7 @@
   description = "Logos Basecamp — Qt6 desktop host shell on logos-core-nim";
 
   inputs = {
-    logos-sdk-common.url = "github:logos-co/logos-sdk-common/e701e580de3b497ed4d1d22a11bc7292c000124c";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common/515dd92de549d66792483e4f335bb1c69dcc402e";
     nixpkgs.follows = "logos-sdk-common/nixpkgs";
 
     logos-sdk-cpp = {
@@ -10,14 +10,14 @@
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
+    # Core and logosd keep their own nimble.lock-pinned logos-sdk-common (e701e580)
+    # until core relocks to >= 515dd92.
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/master";
-      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      url = "github:logos-co/logos-core-nim/v0.6.1";
     };
 
     logosd-nim = {
       url = "github:logos-co/logosd-nim/master";
-      inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
