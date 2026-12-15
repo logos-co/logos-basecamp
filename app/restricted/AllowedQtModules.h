@@ -5,6 +5,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <iterator>
+#include <utility>
 #include <vector>
 
 // The QML modules a view may load are one list, the view runtime's logos/qt/view/qml_imports.hpp
@@ -60,12 +62,21 @@ struct RefusedQtModule {
 inline const std::vector<RefusedQtModule>& kRefusedQtModules()
 {
     static const std::vector<RefusedQtModule> v = [] {
-        std::vector<RefusedQtModule> out;
-        for (const auto& r : logos::qt::view::qml_imports::kRefusedQtModules)
-            out.push_back({QString::fromStdString(logos::qt::view::qml_imports::folderOf(r.uri)),
-                           QString::fromUtf8(r.uri.data(), static_cast<qsizetype>(r.uri.size())),
-                           QString::fromUtf8(r.why.data(), static_cast<qsizetype>(r.why.size()))});
-        return out;
+        // Read each entry as a constant expression so main_ui (which includes this header via
+        // RefusedModulesInterceptor.h) never ODR-uses logos::qt::view::qml_imports::kRefusedQtModules
+        // and stays free of logos::qt:: symbols under symbol-gate.
+        auto one = []<std::size_t I>() -> RefusedQtModule {
+            constexpr std::string_view uri = logos::qt::view::qml_imports::kRefusedQtModules[I].uri;
+            constexpr std::string_view why = logos::qt::view::qml_imports::kRefusedQtModules[I].why;
+            QString qUri = QString::fromUtf8(uri.data(), static_cast<qsizetype>(uri.size()));
+            QString dir = qUri;
+            dir.replace(QLatin1Char('.'), QLatin1Char('/'));
+            return {std::move(dir), std::move(qUri),
+                    QString::fromUtf8(why.data(), static_cast<qsizetype>(why.size()))};
+        };
+        return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+            return std::vector<RefusedQtModule>{one.template operator()<Is>()...};
+        }(std::make_index_sequence<std::size(logos::qt::view::qml_imports::kRefusedQtModules)>{});
     }();
     return v;
 }
