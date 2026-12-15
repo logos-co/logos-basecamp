@@ -1769,8 +1769,8 @@ test("module inspector: asking again to unload a module others need waits for th
   const row = (model, name) => moduleModelRow(app, welcome.id, model, name);
   const loaded = async (model, name) => (await row(model, name))?.isLoaded === true;
   if (await requireSeeded(app, "A21b", "dep_user_app fixture", async () => {
-    if ((await row("backend.uiModulesModel", "dep_user_app")) === null)
-      throw new Error("dep_user_app not in backend.uiModulesModel");
+    if ((await row("backend.settings.apps", "dep_user_app")) === null)
+      throw new Error("dep_user_app not in backend.settings.apps");
     return true;
   }, "dep_user_app row to appear") === null) {
     return;
@@ -1782,34 +1782,34 @@ test("module inspector: asking again to unload a module others need waits for th
   try {
     await evalOn(app, welcome.id, `backend.loadUiModule("dep_user_app")`);
     await app.waitFor(async () => {
-      if (!(await loaded("backend.uiModulesModel", "dep_user_app"))) throw new Error("dep_user_app not loaded");
-      if (!(await loaded("backend.coreModulesModel", "depsvc"))) throw new Error("depsvc not loaded");
+      if (!(await loaded("backend.settings.apps", "dep_user_app"))) throw new Error("dep_user_app not loaded");
+      if (!(await loaded("backend.settings.modules", "depsvc"))) throw new Error("depsvc not loaded");
     }, { timeout: 30000, interval: 500, description: "dep_user_app and depsvc to load" });
     assertEq(await open(), false, "unloadCascade visible before any unload");
 
-    await evalOn(app, welcome.id, `backend.unloadCoreModule("depsvc")`);
+    await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
     await app.waitFor(async () => { if (!(await open())) throw new Error("not open"); },
       { timeout: 15000, interval: 250, description: "the unload confirmation to open" });
 
-    await evalOn(app, welcome.id, `backend.unloadCoreModule("depsvc")`);
+    await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
     await new Promise((resolve) => setTimeout(resolve, 3000));
-    assertEq(await loaded("backend.coreModulesModel", "depsvc"), true, "depsvc loaded after asking again");
+    assertEq(await loaded("backend.settings.modules", "depsvc"), true, "depsvc loaded after asking again");
     assertEq(await open(), true, "unloadCascade open after asking again");
 
     await app.inspector.send("click", { objectId: cancel.id });
     await app.waitFor(async () => { if (await open()) throw new Error("still open"); },
       { timeout: 15000, interval: 250, description: "the confirmation to close" });
-    assertEq(await loaded("backend.coreModulesModel", "depsvc"), true, "depsvc loaded after cancelling");
+    assertEq(await loaded("backend.settings.modules", "depsvc"), true, "depsvc loaded after cancelling");
   } finally {
     // The tests after this one share the instance: leave it as booted.
     if (await open()) await invoke(app, cancel.id, "clicked", "cancelling the unload (restore)");
     await evalOn(app, welcome.id, `backend.unloadUiModule("dep_user_app")`);
     await app.waitFor(async () => {
-      if (await loaded("backend.uiModulesModel", "dep_user_app")) throw new Error("dep_user_app loaded");
+      if (await loaded("backend.settings.apps", "dep_user_app")) throw new Error("dep_user_app loaded");
     }, { timeout: 15000, interval: 500, description: "dep_user_app to unload" });
-    await evalOn(app, welcome.id, `backend.unloadCoreModule("depsvc")`);
+    await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
     await app.waitFor(async () => {
-      if (await loaded("backend.coreModulesModel", "depsvc")) throw new Error("depsvc loaded");
+      if (await loaded("backend.settings.modules", "depsvc")) throw new Error("depsvc loaded");
     }, { timeout: 15000, interval: 500, description: "depsvc to unload" });
   }
 });
