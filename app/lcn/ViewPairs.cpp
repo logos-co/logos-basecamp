@@ -252,14 +252,20 @@ std::optional<ViewPairsSnapshot> CtlViewPairSource::snapshot(QString* errorOut) 
         return std::nullopt;
     }
     using Clock = std::chrono::steady_clock;
+    constexpr long long kMinRetryBudgetMs = 50;
     const auto deadline = Clock::now() + std::chrono::milliseconds(m_readMs);
     const Value op = Value::map({Entry{Value::text("op"), Value::text(kViewPairsOp)}});
     auto pause = std::chrono::milliseconds(100);
+    std::optional<CtlReply> lastBusy;
     for (;;) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (lastBusy && left < kMinRetryBudgetMs) return viewPairsFromCtlReply(*lastBusy, errorOut);
         const CtlReply reply = m_ctl.roundTrip(op, static_cast<int>(std::max<long long>(left, 1)));
         const bool busy = reply.is_refused && reply.error_reason == "busy";
-        if (!busy || Clock::now() + pause >= deadline) return viewPairsFromCtlReply(reply, errorOut);
+        if (!busy || Clock::now() + pause + std::chrono::milliseconds(kMinRetryBudgetMs) >= deadline) {
+            return viewPairsFromCtlReply(reply, errorOut);
+        }
+        lastBusy = reply;
         std::this_thread::sleep_for(pause);
         pause = std::min(pause * 2, std::chrono::milliseconds(1000));
     }
