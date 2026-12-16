@@ -35,6 +35,7 @@
 #include "restricted/QmlOpenUrlRefusal.h"
 #include "restricted/ViewEnvironment.h"
 #include "restricted/ViewDrops.h"
+#include "restricted/ViewWindows.h"
 
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
@@ -431,6 +432,15 @@ int main(int argc, char* argv[]) {
 #endif
 
     QGuiApplication app(argc, argv);
+    // Before the view: it shows no window of its own, only the QQuickView below (design note O13;
+    // restricted/ViewWindows.h). The shell's compositor shows a host's first toplevel only, too.
+#ifndef BASECAMP_QML_HOST_NO_WINDOW_GUARD
+    ::QmlSandbox::refuseViewWindows();
+#else
+    // wayland_isolation_test's build only (qml_host/CMakeLists.txt): a host whose view can open a second
+    // toplevel, for the compositor's rule.
+    std::fputs("NO-WINDOW-GUARD: a test build of the view host that lets a view show its own windows\n", stderr);
+#endif
     // The style the shell sets (MainContainer), and the one the sandbox's list admits (F10): its folders
     // are on it as QtQuick.Controls' own, a platform style's (Fusion, macOS) are not.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -607,6 +617,10 @@ int main(int argc, char* argv[]) {
     // No drops on the view (QML surface design §2 item 3): named outright, as the shell names its
     // QQuickWidget, so it refuses a drag from the start, before the view's root is in it (ViewDrops.h).
     ::QmlSandbox::refuseDrops(&view);
+#ifndef BASECAMP_QML_HOST_NO_WINDOW_GUARD
+    // The one window this host shows.
+    ::QmlSandbox::allowWindow(&view);
+#endif
 
     // Control socket reader on the Qt GUI thread: handles PING -> PONG, RESIZE, DENSITY, QUIT.
     // Because this runs strictly on the main GUI thread, a hostile QML `while(true){}`

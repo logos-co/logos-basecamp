@@ -1497,6 +1497,10 @@ private slots:
     // still does. Each drag comes in as the platform's does, unmarked (the qt-host spike's §1b: the
     // filter let it through when it asked for spontaneous()), and as one marked spontaneous. Planted
     // control: unsandboxed, both windows take the drop.
+    //
+    // The window the view makes shows here only because this process has no window guard: in
+    // Basecamp's process and the view host's it is never shown (restricted/ViewWindows.h,
+    // view_windows_test). The drop filter is the second line for it, so it is still dropped onto.
     void aViewsWindowsRefuseDrops_data()
     {
         QTest::addColumn<bool>("platform");

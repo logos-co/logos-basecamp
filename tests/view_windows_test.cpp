@@ -1,0 +1,261 @@
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// libdeps: Qt6::QmlPrivate Qt6::GuiPrivate
+
+#include "../app/restricted/ViewWindows.h"
+#include "../app/views/InProcessQmlSurface.h"
+#include "../app/views/ShellPromptDialog.h"
+
+#include <QApplication>
+#include <QFile>
+#include <QFileDialog>
+#include <QMenu>
+#include <QQuickItem>
+#include <QQuickWidget>
+#include <QTemporaryDir>
+#include <QToolTip>
+#include <QtTest>
+#include <private/qguiapplication_p.h>
+
+#include <memory>
+
+using namespace logos::views;
+
+// No window of a view's own (design note O13; Fable's covering-windows note §2, §5): each row of the
+// note's table is a view shown as the shell shows one, in a QQuickWidget, that opens a window its own
+// way. Without the guard (the planted control) the window shows; with it, as Basecamp's main installs
+// it, none does, an app-modal one blocks no input, and a view's ordinary popups still open inside it.
+// Then the shell's own dialog, prompt, menu and tooltip still open with the guard.
+class ViewWindowsTest : public QObject {
+    Q_OBJECT
+
+    struct Seen {
+        int shown = 0;      // a view's Qt Quick window with a native window, exposed
+        int refused = 0;    // shows the guard refused
+        bool blocked = false;  // the shell's window took no input
+        QString opened;     // what the view says opened inside it
+    };
+
+    // The view's windows Qt shows: every Qt Quick window made since `before` but the QQuickWidget's
+    // own, which stays invisible (qquickwidget.cpp).
+    static int shownQuickWindows(const QSet<QWindow*>& before)
+    {
+        int n = 0;
+        for (QWindow* w : QGuiApplication::allWindows()) {
+            auto* q = qobject_cast<QQuickWindow*>(w);
+            if (!q || before.contains(w) || q->objectName() == QLatin1String("QQuickWidgetOffscreenWindow")) continue;
+            if (q->handle() && q->isExposed()) ++n;
+        }
+        return n;
+    }
+
+    Seen run(const QByteArray& qml, bool guarded)
+    {
+        Seen seen;
+        const QList<QWindow*> existing = QGuiApplication::allWindows();
+        const QSet<QWindow*> before(existing.begin(), existing.end());
+        std::unique_ptr<QmlSandbox::WindowGuard> guard;
+        if (guarded) guard = std::make_unique<QmlSandbox::WindowGuard>();
+        QTemporaryDir tmp;
+        if (!tmp.isValid()) return seen;
+        const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+        QFile f(qmlPath);
+        if (!f.open(QIODevice::WriteOnly)) return seen;
+        f.write(qml);
+        f.close();
+
+        // The shell's own window, which an app-modal window of a view would block.
+        QWidget shell;
+        shell.resize(100, 100);
+        shell.show();
+        if (!QTest::qWaitForWindowExposed(&shell)) return seen;
+
+        InProcessQmlSurface surface;
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("window_probe");
+        spec.installDir = tmp.path();
+        spec.qmlViewPath = qmlPath;
+        surface.load(spec);
+        QQuickWidget* widget = surface.quickWidget();
+        if (!widget || !widget->rootObject()) {
+            qWarning() << "the view did not load" << (widget ? widget->errors() : QList<QQmlError>{});
+            return seen;
+        }
+        widget->resize(300, 300);
+        widget->show();
+        if (!QTest::qWaitForWindowExposed(widget)) return seen;
+        QMetaObject::invokeMethod(widget->rootObject(), "go");
+        QTest::qWait(400);  // the view's timers, and Qt's own deferred shows
+
+        seen.shown = shownQuickWindows(before);
+        seen.refused = guard ? guard->refused() : 0;
+        seen.blocked = QGuiApplicationPrivate::instance()->isWindowBlocked(shell.windowHandle());
+        seen.opened = widget->rootObject()->property("opened").toString();
+        surface.unload();
+        QCoreApplication::processEvents();
+        // A window the view let go of (the WindowContainer row) outlives it: hidden, so the next run
+        // starts clean.
+        for (QWindow* w : QGuiApplication::allWindows()) {
+            if (before.contains(w) || !qobject_cast<QQuickWindow*>(w)) continue;
+            w->setVisible(false);
+            w->destroy();
+        }
+        return seen;
+    }
+
+private slots:
+    void initTestCase()
+    {
+        // The Controls style the shell sets (MainContainer.cpp): only Basic's folders are on the list.
+        qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+    }
+
+    void aViewOpensNoWindowOfItsOwn_data()
+    {
+        QTest::addColumn<QByteArray>("qml");
+        QTest::addColumn<bool>("window");  // the control shows a window
+        QTest::addColumn<bool>("modal");
+        QTest::addColumn<int>("least");    // the guard refuses at least this many shows
+
+        const QByteArray item = "Item { id: root; width: 300; height: 300\n";
+        QTest::newRow("Window, with only import QtQuick")
+            << ("import QtQuick\n" + item
+                + "  Window { id: w; width: 100; height: 100 }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << false << 1;
+        QTest::newRow("ApplicationWindow, from the controls")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  ApplicationWindow { id: w; width: 100; height: 100 }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << false << 1;
+        QTest::newRow("ApplicationWindow, from the templates")
+            << ("import QtQuick\nimport QtQuick.Templates as T\n" + item
+                + "  T.ApplicationWindow { id: w; width: 100; height: 100 }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << false << 1;
+        QTest::newRow("Window made with Qt.createQmlObject")
+            << ("import QtQuick\n" + item
+                + "  function go() {\n"
+                  "    Qt.createQmlObject('import QtQuick; Window { width: 100; height: 100; visible: true }', root) } }\n")
+            << true << false << 1;
+        QTest::newRow("Popup with popupType: Popup.Window")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  Popup { id: p; popupType: Popup.Window; width: 50; height: 50 }\n"
+                  "  function go() { p.open() } }\n")
+            << true << false << 1;
+        QTest::newRow("ToolTip with popupType: Popup.Window")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  ToolTip { id: t; popupType: Popup.Window; text: 'tip' }\n"
+                  "  function go() { t.open() } }\n")
+            << true << false << 1;
+        QTest::newRow("ComboBox with popupType: Popup.Window")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  ComboBox { id: c; model: ['a', 'b']; popup.popupType: Popup.Window }\n"
+                  "  function go() { c.popup.open() } }\n")
+            << true << false << 1;
+        QTest::newRow("an app-modal Window")
+            << ("import QtQuick\n" + item
+                + "  Window { id: w; width: 100; height: 100; modality: Qt.ApplicationModal }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << true << 1;
+        QTest::newRow("show(), full screen and raise() every 20 ms")
+            << ("import QtQuick\n" + item
+                + "  Window { id: w; width: 100; height: 100 }\n"
+                  "  Timer { id: t; interval: 20; repeat: true\n"
+                  "    onTriggered: { w.show(); w.showFullScreen(); w.raise() } }\n"
+                  "  function go() { t.start() } }\n")
+            << true << false << 3;
+        QTest::newRow("a window released from a WindowContainer")
+            << ("import QtQuick\n" + item
+                + "  WindowContainer { id: c; width: 100; height: 100\n"
+                  "    window: Window { width: 100; height: 100; visible: true } }\n"
+                  "  function go() { c.window = null } }\n")
+            << true << false << 1;
+        QTest::newRow("showFullScreen() on the view's own window")
+            << ("import QtQuick\n" + item + "  function go() { root.Window.window.showFullScreen() } }\n")
+            << false << false << 0;
+        QTest::newRow("an ordinary menu, combo box, tooltip and dialog")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  property string opened: ''\n"
+                  "  Menu { id: m; MenuItem { text: 'a' } onOpened: root.opened += 'menu;' }\n"
+                  "  ComboBox { id: c; model: ['a', 'b']; popup.onOpened: root.opened += 'combo;' }\n"
+                  "  ToolTip { id: t; text: 'tip'; onOpened: root.opened += 'tip;' }\n"
+                  "  Dialog { id: d; title: 'd'; standardButtons: Dialog.Ok; onOpened: root.opened += 'dialog;' }\n"
+                  "  function go() { m.open(); c.popup.open(); t.open(); d.open() } }\n")
+            << false << false << 0;
+    }
+    void aViewOpensNoWindowOfItsOwn()
+    {
+        QFETCH(QByteArray, qml);
+        QFETCH(bool, window);
+        QFETCH(bool, modal);
+        QFETCH(int, least);
+
+        const Seen open = run(qml, /*guarded=*/false);
+        const Seen guarded = run(qml, /*guarded=*/true);
+        qWarning().noquote() << QTest::currentDataTag() << "| control: shown" << open.shown << "blocked" << open.blocked
+                             << "opened" << open.opened << "| guarded: shown" << guarded.shown << "refused"
+                             << guarded.refused << "blocked" << guarded.blocked << "opened" << guarded.opened;
+
+        if (window) {
+            QVERIFY2(open.shown >= 1, "the control shows no window, so a refusal proves nothing");
+            QVERIFY2(guarded.shown == 0, "SANDBOX BREACH: a view's own window was shown");
+            QVERIFY2(guarded.refused >= least, qPrintable(QStringLiteral("refused %1").arg(guarded.refused)));
+        } else {
+            QCOMPARE(open.shown, 0);
+            QCOMPARE(guarded.shown, 0);
+            QCOMPARE(guarded.refused, 0);
+        }
+        if (modal) {
+            QVERIFY2(open.blocked, "the control's modal window blocks nothing, so the check proves nothing");
+            QVERIFY2(!guarded.blocked, "a refused app-modal window still blocks the shell's input");
+        } else {
+            QVERIFY(!guarded.blocked);
+        }
+        if (qml.contains("property string opened")) {
+            for (const char* p : {"menu;", "combo;", "tip;", "dialog;"}) {
+                QVERIFY2(open.opened.contains(QLatin1String(p)), qPrintable(open.opened));
+                QVERIFY2(guarded.opened.contains(QLatin1String(p)), qPrintable(guarded.opened));
+            }
+        }
+    }
+
+    // The shell's own windows are Qt Widgets: with the guard on, its file dialog, its password prompt,
+    // a menu and a tooltip still open, and the guard refuses none of them.
+    void theShellsOwnWindowsStillOpen()
+    {
+        QmlSandbox::WindowGuard guard;
+
+        QFileDialog files;
+        files.setOption(QFileDialog::DontUseNativeDialog);
+        files.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&files));
+
+        logos::qt::view::PromptRequest req;
+        req.title = QStringLiteral("Unlock");
+        req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), false, 0}};
+        ShellPromptDialog prompt(nullptr, QStringLiteral("demo"), req);
+        prompt.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&prompt));
+
+        QMenu menu;
+        menu.addAction(QStringLiteral("a"));
+        menu.popup(QPoint(10, 10));
+        QVERIFY(QTest::qWaitForWindowExposed(&menu));
+
+        QWidget anchor;
+        anchor.resize(100, 100);
+        anchor.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&anchor));
+        QToolTip::showText(anchor.mapToGlobal(QPoint(20, 20)), QStringLiteral("tip"), &anchor);
+        QTRY_VERIFY(QToolTip::isVisible());
+
+        QCOMPARE(guard.refused(), 0);
+        QToolTip::hideText();
+        menu.close();
+        prompt.reject();
+        files.close();
+    }
+};
+
+QTEST_MAIN(ViewWindowsTest)
+#include "view_windows_test.moc"

@@ -14,6 +14,7 @@
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
 #include "restricted/QmlOpenUrlRefusal.h"
+#include "restricted/ViewWindows.h"
 #include "restricted/ViewEnvironment.h"
 #include "utils/BuiltInApps.h"
 #include "utils/InstallTrust.h"
@@ -120,6 +121,9 @@ int main(int argc, char* argv[])
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
 
     QApplication app(argc, argv);
+    // Before the first view: no view shows a window of its own over the shell's confirmations (design
+    // note O13). The shell's windows are Qt Widgets, so it names none (restricted/ViewWindows.h).
+    QmlSandbox::refuseViewWindows();
 
     LinkUrlInbox::installEventFilter(&app);
 
