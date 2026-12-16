@@ -105,6 +105,9 @@ TestCase {
             return { ok: true, id: "dusk", name: "Dusk", warnings: [], errors: [] }
         }
         function select(themeId) { calls = calls.concat(["select " + themeId]) }
+        property string densityChoice: ""
+        readonly property string defaultDensity: "touch"
+        function setDensity(density) { calls = calls.concat(["setDensity " + density]); return true }
         function remove(themeId) {
             calls = calls.concat(["remove " + themeId])
             return { ok: true, name: "Dusk", errors: [] }
@@ -114,6 +117,20 @@ TestCase {
     Component {
         id: pageComp
         SettingsPage { settings: service; themes: fakeThemes }
+    }
+
+    // A theme manager older than the density choice, as a local design
+    // system behind Basecamp's pin has.
+    QtObject {
+        id: olderThemes
+        function install(file) { return { ok: true, id: "", name: "", warnings: [], errors: [] } }
+        function select(themeId) {}
+        function remove(themeId) { return { ok: true, name: "", errors: [] } }
+    }
+
+    Component {
+        id: olderPageComp
+        SettingsPage { settings: service; themes: olderThemes }
     }
 
     readonly property var defaultRepositories: [{ url: "https://default/", displayName: "Logos",
@@ -131,6 +148,7 @@ TestCase {
         service.downloadSourceError = ""
         service.trustedPublisherChangeError = ""
         fakeThemes.calls = []
+        fakeThemes.densityChoice = ""
     }
 
     // A page whose own first requests are done, with none recorded yet.
@@ -219,7 +237,27 @@ TestCase {
         v.themeInstallRequested("file:///tmp/dusk.json")
         v.themeSelectRequested("light")
         v.themeRemoveRequested("dusk")
-        compare(fakeThemes.calls, ["install file:///tmp/dusk.json", "select dusk", "select light", "remove dusk"])
+        v.densityRequested("touch")
+        compare(fakeThemes.calls, ["install file:///tmp/dusk.json", "select dusk", "select light", "remove dusk",
+                                   "setDensity touch"])
+        // The choice and the device's default reach Appearance.
+        const slider = findChild(page, "appearance.densitySlider")
+        verify(findChild(page, "appearance.densityMatchSwitch").checked)
+        compare(slider.value, 2, "the device's: Touch")
+        fakeThemes.densityChoice = "compact"
+        verify(!findChild(page, "appearance.densityMatchSwitch").checked)
+        compare(slider.value, 0)
+    }
+
+    // It gave "Unable to assign [undefined] to QString", and the switch
+    // snapped back on when turned off.
+    function test_an_older_theme_manager_leaves_density_on_the_device() {
+        failOnWarning(/Unable to assign/)
+        const page = createTemporaryObject(olderPageComp, testCase, { width: testCase.width, height: testCase.height })
+        verify(page)
+        waitForRendering(page)
+        verify(findChild(page, "appearance.densityMatchSwitch").checked)
+        compare(findChild(page, "appearance.densitySlider").value, 1, "Comfortable")
     }
 
     function test_each_answer_reaches_the_screen_that_asked() {

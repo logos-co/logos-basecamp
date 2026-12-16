@@ -11,7 +11,7 @@ Item {
 
     // backend.settings in Basecamp; a test gives its own.
     required property var settings
-    // Logos::ThemeManager: install, select and remove.
+    // Logos::ThemeManager: install, select, remove and setDensity.
     property var themes: null
 
     // Where the shell's intents land.
@@ -56,6 +56,9 @@ Item {
         reservesCatalogNames:  root.settings.reservesCatalogNames
         buildCommits:          root.settings.buildCommits
         userDirectory:         root.settings.userDirectory
+        // ?? for a theme manager older than the density choice.
+        densityChoice:         root.themes ? root.themes.densityChoice ?? "" : ""
+        defaultDensity:        root.themes ? root.themes.defaultDensity ?? "comfortable" : "comfortable"
 
         onOpenUserDirectoryRequested: if (!root.settings.openUserDirectory())
                                           view.reportOpenUserDirectoryFailed()
@@ -92,6 +95,7 @@ Item {
         onThemeRemoveRequested: themeId => {
             if (root.themes) view.showThemeRemoveResult(root.themes.remove(themeId))
         }
+        onDensityRequested: density => { if (root.themes) root.themes.setDensity(density) }
 
         // Module Inspector (core modules). View-only — uninstall lives in PMUI.
         onModulesRefreshRequested:      root.settings.refreshModules()

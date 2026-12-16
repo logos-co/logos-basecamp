@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
@@ -8,13 +9,20 @@ import Logos.Controls
 import Logos.Theme
 
 // Settings → Appearance. Pick a theme, add your own theme.json, or remove one
-// you added
+// you added, and pick how big controls are.
 Item {
     id: root
 
     signal installRequested(url file)
     signal selectRequested(string themeId)
     signal removeRequested(string themeId)
+    // "compact", "comfortable", "touch", or "" for Automatic.
+    signal densityRequested(string density)
+
+    // Logos::ThemeManager's densityChoice ("" for Automatic) and
+    // defaultDensity, what Automatic is on this device.
+    property string densityChoice: ""
+    property string defaultDensity: "comfortable"
 
     // `result` is Logos::ThemeManager::install()'s
     // { ok, id, name, errors, warnings }. A clean install is a toast; problems
@@ -53,6 +61,29 @@ Item {
         // Read per row for the swatch, so any theme, not only the current one.
         function themeColour(id, token) {
             return ThemeRegistry.paletteOf(id)[token]
+        }
+
+        // The slider's steps, smallest first, and the one shown: the saved
+        // density, or the device's while it follows the device.
+        readonly property var densities: ["compact", "comfortable", "touch"]
+        readonly property var densityNames: [qsTr("Compact"), qsTr("Comfortable"), qsTr("Touch")]
+        readonly property int densityStep: Math.max(0, densities.indexOf(root.densityChoice || root.defaultDensity))
+
+        function requestStep(step) {
+            const density = densities[Math.round(step)]
+            if (density !== root.densityChoice)
+                root.densityRequested(density)
+        }
+
+        // The preview is a picture of the size: Tab and screen readers pass
+        // its controls by.
+        function skipFocus(item) {
+            if (item.focusPolicy !== undefined)
+                item.focusPolicy = Qt.NoFocus
+            item.activeFocusOnTab = false
+            item.Accessible.ignored = true
+            for (let i = 0; i < item.children.length; ++i)
+                skipFocus(item.children[i])
         }
 
         // The theme the remove dialog asks about.
@@ -162,6 +193,193 @@ Item {
                 titleItem.textFormat: Text.PlainText
                 messageItem.textFormat: Text.PlainText
                 onDismissed: d.resultTitle = ""
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Theme.size.borderWidth
+                color: Theme.palette.borderSubtle
+            }
+
+            // Density: a preview at the size in use, whether it follows the
+            // device, and the size when it doesn't.
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.medium
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacing.tiny
+
+                    LogosText {
+                        objectName: "appearance.densityTitle"
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Density")
+                        font.pixelSize: Theme.typography.subtitleText
+                        font.weight: Theme.typography.weightMedium
+                        color: Theme.palette.text
+                    }
+                    LogosText {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("How big buttons, fields and rows are, in Basecamp and in every app. The preview shows the size you pick.")
+                        font.pixelSize: Theme.typography.secondaryText
+                        color: Theme.palette.textSecondary
+                    }
+                }
+
+                LogosFrame {
+                    objectName: "appearance.densityPreviewFrame"
+                    Layout.fillWidth: true
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("Preview of the size")
+
+                    Item {
+                        id: densityPreview
+                        objectName: "appearance.densityPreview"
+                        // As wide as the frame, which is as wide as the page.
+                        anchors.fill: parent
+                        implicitHeight: previewColumn.implicitHeight
+                        Component.onCompleted: d.skipFocus(densityPreview)
+
+                        ColumnLayout {
+                            id: previewColumn
+                            anchors.fill: parent
+                            spacing: Theme.spacing.small
+
+                            LogosText {
+                                text: qsTr("Preview")
+                                font.pixelSize: Theme.typography.secondaryText
+                                color: Theme.palette.textTertiary
+                            }
+                            LogosSearchBar {
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Search apps")
+                            }
+                            LogosListRow {
+                                Layout.fillWidth: true
+                                title: qsTr("Wallet")
+                                subtitle: qsTr("Send and receive tokens")
+                                value: qsTr("1.2 ETH")
+                            }
+                            LogosListRow {
+                                Layout.fillWidth: true
+                                title: qsTr("Notifications")
+                                subtitle: qsTr("Show a banner for new messages")
+                                accessory: LogosSwitch {
+                                    objectName: "appearance.densityPreviewSwitch"
+                                    checked: true
+                                }
+                            }
+                            LogosListRow {
+                                Layout.fillWidth: true
+                                title: qsTr("Storage")
+                                subtitle: qsTr("3 of 10 GB used")
+                            }
+                            // On the right; on the narrowest page they give a little.
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing.small
+                                Item { Layout.fillWidth: true }
+                                LogosButton {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: implicitWidth
+                                    text: qsTr("Cancel")
+                                }
+                                LogosButton {
+                                    Layout.fillWidth: true
+                                    Layout.maximumWidth: implicitWidth
+                                    text: qsTr("Install")
+                                    variant: LogosButton.Variant.Primary
+                                }
+                            }
+                        }
+
+                        // Nothing in it is clicked or hovered; the page still scrolls.
+                        MouseArea {
+                            objectName: "appearance.densityPreviewBlocker"
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.AllButtons
+                            // An arrow over the controls' pointing hands and
+                            // I-beams. A handler's: a MouseArea never sets its
+                            // default Qt.ArrowCursor.
+                            HoverHandler {
+                                objectName: "appearance.densityPreviewCursor"
+                                cursorShape: Qt.ArrowCursor
+                            }
+                        }
+                    }
+                }
+
+                LogosListRow {
+                    objectName: "appearance.densityMatchDevice"
+                    Layout.fillWidth: true
+                    title: qsTr("Match this device")
+                    subtitle: qsTr("Comfortable on a computer, Touch on phones and tablets")
+                    subtitleWraps: true
+                    accessory: LogosSwitch {
+                        id: matchSwitch
+                        objectName: "appearance.densityMatchSwitch"
+                        checked: root.densityChoice === ""
+                        Accessible.name: qsTr("Match this device")
+                        // Off keeps the size in use. Only the page changes the choice.
+                        onToggled: {
+                            root.densityRequested(checked ? "" : root.defaultDensity)
+                            checked = Qt.binding(() => root.densityChoice === "")
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.spacing.tiny
+                    opacity: densitySlider.enabled ? 1 : 0.5
+
+                    LogosSlider {
+                        id: densitySlider
+                        objectName: "appearance.densitySlider"
+                        Layout.fillWidth: true
+                        from: 0
+                        to: d.densities.length - 1
+                        stepSize: 1
+                        snapMode: Slider.SnapAlways
+                        value: d.densityStep
+                        enabled: root.densityChoice !== ""
+                        Accessible.name: qsTr("Density")
+                        Accessible.description: d.densityNames[Math.round(value)]
+                        // Asked for once it's let go, not at each step of a drag.
+                        onPressedChanged: if (!pressed) d.requestStep(value)
+                        onMoved: if (!pressed) d.requestStep(value)
+                    }
+
+                    // Under its step; the one the handle is on stands out.
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        LogosText {
+                            objectName: "appearance.densityStep.compact"
+                            text: d.densityNames[0]
+                            font.pixelSize: Theme.typography.secondaryText
+                            color: Math.round(densitySlider.value) === 0 ? Theme.palette.text : Theme.palette.textTertiary
+                        }
+                        Item { Layout.fillWidth: true }
+                        LogosText {
+                            objectName: "appearance.densityStep.comfortable"
+                            text: d.densityNames[1]
+                            font.pixelSize: Theme.typography.secondaryText
+                            color: Math.round(densitySlider.value) === 1 ? Theme.palette.text : Theme.palette.textTertiary
+                        }
+                        Item { Layout.fillWidth: true }
+                        LogosText {
+                            objectName: "appearance.densityStep.touch"
+                            text: d.densityNames[2]
+                            font.pixelSize: Theme.typography.secondaryText
+                            color: Math.round(densitySlider.value) === 2 ? Theme.palette.text : Theme.palette.textTertiary
+                        }
+                    }
+                }
             }
 
             Rectangle {
