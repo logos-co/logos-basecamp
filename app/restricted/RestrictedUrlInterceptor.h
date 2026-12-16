@@ -15,8 +15,9 @@
 //   * Logos.* redirect — probes into an untrusted root that would try to
 //                        resolve a shared design-system module (Logos.Icons,
 //                        Logos.Theme, Logos.Controls, …) are blocked so Qt
-//                        continues walking the import path and hits the vetted
-//                        appLibDir copy. The design system owns the Logos.*
+//                        continues walking the import path and resolves the
+//                        program's own copy (qrc:/qt/qml/Logos). The design
+//                        system owns the Logos.*
 //                        namespace; a plugin's local folders never answer for
 //                        it, regardless of what they contain or how the
 //                        filesystem case-folds names.
@@ -31,9 +32,11 @@
 //                      stops Qt from ever resolving and dlopen()ing that native
 //                      library into the host process. This is what confines a
 //                      ui_qml module to QML/JS: the module's own install dir is
-//                      untrusted, while the app's vetted lib dir and Qt's own
-//                      module dirs (which legitimately ship native plugins such
-//                      as QtQuick) are trusted and unaffected.
+//                      untrusted. The trusted dirs are Qt's listed modules' own
+//                      folders (`exactDirs`, each exactly; they legitimately
+//                      ship native plugins such as QtQuick's), and a trusted
+//                      qmldir's plugin must load from one of them too. The app
+//                      lib dir is not a root at all.
 //
 // Native plugin loading bypasses url interception entirely (Qt resolves the
 // plugin path internally and hands it to QPluginLoader), so blocking the .so
