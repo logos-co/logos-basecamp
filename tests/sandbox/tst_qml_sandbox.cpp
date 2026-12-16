@@ -83,6 +83,8 @@
 #include <QScopeGuard>
 #include <QTimer>
 #include <QtQml/private/qqmlglobal_p.h>
+#include <qpa/qplatformdrag.h>
+#include <qpa/qwindowsysteminterface.h>
 
 #include "restricted/AllowedQtModules.h"
 #include "restricted/QmlOpenUrlRefusal.h"
@@ -168,6 +170,18 @@ void dragFileOnto(QObject* target, const QString& file)
     QDropEvent drop(QPointF(at), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QSpontaneKeyEvent::setSpontaneous(&drop);
     QCoreApplication::instance()->notify(target, &drop);
+}
+
+// A drag of `file` from outside onto `window` at (50, 50), entered where the platform enters a real
+// one: QWindowSystemInterface, which Cocoa, xcb, Windows and Wayland call. Qt then sends each drag
+// event with sendEvent, so none is marked spontaneous (qguiapplication.cpp processDrag, processDrop).
+void platformDropOnto(QWindow* window, const QString& file)
+{
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(file)});
+    const QPoint at(50, 50);
+    QWindowSystemInterface::handleDrag(window, &mime, at, Qt::CopyAction, Qt::LeftButton, Qt::NoModifier);
+    QWindowSystemInterface::handleDrop(window, &mime, at, Qt::CopyAction, Qt::LeftButton, Qt::NoModifier);
 }
 
 // Recursively copy a directory tree (used to stage the evil_app fixture into a
@@ -1477,12 +1491,26 @@ private slots:
     }
 
     // No drops on a view (QML surface design §2 item 3, step 1): a DropArea hands a view a dropped
-    // file's path. A drag from outside, delivered as the platform delivers it, onto the window that
-    // shows a sandboxed view (as the view host's does) and onto a window the view makes reaches no
-    // DropArea; Qt Quick's own Drag inside the view still does. Planted control: unsandboxed, both
-    // windows take the drop.
+    // file's path. A drag from outside onto the window that shows a sandboxed view (as the view host's
+    // does) and onto a window the view makes reaches no DropArea; Qt Quick's own Drag inside the view
+    // still does. Each drag comes in as the platform's does, unmarked (the qt-host spike's §1b: the
+    // filter let it through when it asked for spontaneous()), and as one marked spontaneous. Planted
+    // control: unsandboxed, both windows take the drop.
+    void aViewsWindowsRefuseDrops_data()
+    {
+        QTest::addColumn<bool>("platform");
+        QTest::newRow("the platform's drag (sendEvent, not spontaneous)") << true;
+        QTest::newRow("a drag marked spontaneous") << false;
+    }
     void aViewsWindowsRefuseDrops()
     {
+        QFETCH(bool, platform);
+        const auto drop = [platform](QQuickWindow* window, const QString& file) {
+            if (platform)
+                platformDropOnto(window, file);
+            else
+                dragFileOnto(window, file);
+        };
         QTemporaryDir tmp(workRoot() + QStringLiteral("/tst_qml_sandbox-XXXXXX"));
         QVERIFY(tmp.isValid());
         const QString secret = tmp.path() + QStringLiteral("/secret.txt");
@@ -1537,7 +1565,7 @@ private slots:
             qobject_cast<QQuickItem*>(obj.data())->setParentItem(window.contentItem());
             window.show();
             QVERIFY(QTest::qWaitForWindowExposed(&window));
-            dragFileOnto(&window, secret);
+            drop(&window, secret);
             QVERIFY(QMetaObject::invokeMethod(obj.data(), "dragInside"));
             seen[sandboxed] = obj->property("seen").toString();
 
@@ -1546,7 +1574,7 @@ private slots:
             auto* ownQuickWindow = qobject_cast<QQuickWindow*>(ownWindow.data());
             QVERIFY2(ownQuickWindow, qPrintable(ownComponent.errorString()));
             QVERIFY(QTest::qWaitForWindowExposed(ownQuickWindow));
-            dragFileOnto(ownQuickWindow, secret);
+            drop(ownQuickWindow, secret);
             seenOwn[sandboxed] = ownWindow->property("seen").toString();
         }
         qWarning().noquote() << "drops: sandboxed shown=" << seen[1] << "own=" << seenOwn[1]

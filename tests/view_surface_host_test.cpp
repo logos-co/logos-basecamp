@@ -1,5 +1,5 @@
 // srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
-// libdeps: Qt6::QmlPrivate
+// libdeps: Qt6::QmlPrivate Qt6::GuiPrivate
 
 #include "../app/views/InProcessQmlSurface.h"
 #include "../app/views/ShellPromptDialog.h"
@@ -25,6 +25,8 @@
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QtTest/qtestspontaneevent.h>
+#include <qpa/qplatformdrag.h>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <algorithm>
 #include <functional>
@@ -140,6 +142,20 @@ void dragFileOnto(QWidget* target, const QString& file)
     QDropEvent drop(QPointF(at), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
     QSpontaneKeyEvent::setSpontaneous(&drop);
     QCoreApplication::instance()->notify(target, &drop);
+}
+
+// The same drag entered where the platform enters a real one: QWindowSystemInterface, into the
+// top-level window that holds `target`, at `target`'s (50, 50). Qt sends each drag event with
+// sendEvent from there, so none is marked spontaneous (qguiapplication.cpp processDrag, processDrop);
+// QWidgetWindow hands it on to the widget under the point.
+void platformDropOnto(QWidget* target, const QString& file)
+{
+    QMimeData mime;
+    mime.setUrls({QUrl::fromLocalFile(file)});
+    QWindow* window = target->window()->windowHandle();
+    const QPoint at = target->mapTo(target->window(), QPoint(50, 50));
+    QWindowSystemInterface::handleDrag(window, &mime, at, Qt::CopyAction, Qt::LeftButton, Qt::NoModifier);
+    QWindowSystemInterface::handleDrop(window, &mime, at, Qt::CopyAction, Qt::LeftButton, Qt::NoModifier);
 }
 
 }  // namespace
@@ -531,10 +547,18 @@ private slots:
     }
 
     // No drops on a view (QML surface design §2 item 3, step 1): the widget an in-process view is
-    // shown in takes no drop, so a planted DropArea never sees a dropped file's path. Planted control:
-    // the same view in a plain QQuickWidget takes it.
+    // shown in takes no drop, so a planted DropArea never sees a dropped file's path. Each drag comes
+    // in as the platform's does, unmarked, and as one marked spontaneous. Planted control: the same
+    // view in a plain QQuickWidget takes it.
+    void theViewsWidgetRefusesDrops_data()
+    {
+        QTest::addColumn<bool>("platform");
+        QTest::newRow("the platform's drag (sendEvent, not spontaneous)") << true;
+        QTest::newRow("a drag marked spontaneous") << false;
+    }
     void theViewsWidgetRefusesDrops()
     {
+        QFETCH(bool, platform);
         QTemporaryDir tmp;
         QVERIFY(tmp.isValid());
         const QString secret = tmp.filePath(QStringLiteral("secret.txt"));
@@ -576,8 +600,13 @@ private slots:
         control.show();
         QVERIFY(QTest::qWaitForWindowExposed(&control));
 
-        dragFileOnto(widget, secret);
-        dragFileOnto(&control, secret);
+        if (platform) {
+            platformDropOnto(widget, secret);
+            platformDropOnto(&control, secret);
+        } else {
+            dragFileOnto(widget, secret);
+            dragFileOnto(&control, secret);
+        }
         const QString seen = widget->rootObject()->property("seen").toString();
         const QString seenControl = control.rootObject()->property("seen").toString();
         QCOMPARE(seenControl, QStringLiteral("enter;drop:") + QUrl::fromLocalFile(secret).toString() + QLatin1Char(';'));

@@ -7,6 +7,8 @@ set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Qml Quick Network Test)
 find_package(Qt6 REQUIRED COMPONENTS QmlPrivate)
+# GuiPrivate: tst_qml_sandbox enters a drag where the platform does (qpa/qwindowsysteminterface.h).
+find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
 
 enable_testing()
 
@@ -64,7 +66,7 @@ target_compile_definitions(tst_qml_sandbox PRIVATE
     BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
     LOGOS_QML_CHECK="${LOGOS_QML_CHECK}")
 target_link_libraries(tst_qml_sandbox PRIVATE
-    Qt6::Core Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test)
+    Qt6::Core Qt6::GuiPrivate Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test)
 add_dependencies(tst_qml_sandbox evil_plugin)
 
 # ---- The design system in a view's sandbox (tst_logos_reach.cpp) ----------
