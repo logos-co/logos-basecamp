@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHash>
 #include <QMenu>
 #include <QQuickItem>
 #include <QQuickWidget>
@@ -51,7 +52,7 @@ class ViewWindowsTest : public QObject {
         return n;
     }
 
-    Seen run(const QByteArray& qml, bool guarded)
+    Seen run(const QByteArray& qml, bool guarded, const QHash<QString, QByteArray>& files = {})
     {
         Seen seen;
         const QList<QWindow*> existing = QGuiApplication::allWindows();
@@ -66,6 +67,11 @@ class ViewWindowsTest : public QObject {
         if (!f.open(QIODevice::WriteOnly)) return seen;
         f.write(qml);
         f.close();
+        for (auto it = files.begin(); it != files.end(); ++it) {  // the view's other files
+            QFile other(tmp.filePath(it.key()));
+            if (!other.open(QIODevice::WriteOnly)) return seen;
+            other.write(it.value());
+        }
 
         // The shell's own window, which an app-modal window of a view would block.
         QWidget shell;
@@ -237,10 +243,8 @@ private slots:
         }
     }
 
-    // The guard's one line names the view by its folder, and the title, the view's own text, goes in
-    // quoted with its line break escaped, so a view cannot write a log line of its own through it
-    // (Fable's review of the branch §4).
-    void theLogLineNamesTheViewAndQuotesTheTitle()
+    // The view's refusals, logged while `qml` runs: the guard's lines only.
+    QStringList logOf(const QByteArray& qml, Seen* seen = nullptr, const QHash<QString, QByteArray>& files = {})
     {
         static QStringList said;
         static QtMessageHandler previous = nullptr;
@@ -251,23 +255,95 @@ private slots:
         });
         const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
         m_lastFolder.clear();
-        const Seen seen = run("import QtQuick\n"
-                              "Item { id: root; width: 300; height: 300\n"
-                              "  Window { id: w; width: 100; height: 100;\n"
-                              "    title: 'own\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet' }\n"
-                              "  function go() { w.visible = true; w.visible = false; w.visible = true } }\n",
-                              /*guarded=*/true);
+        const Seen s = run(qml, /*guarded=*/true, files);
+        if (seen) *seen = s;
+        return said;
+    }
+
+    // `line` names the last run's view, by the name the host gave it and its folder. By the folder's own
+    // name: Qt may name the folder by another path to it (/private/var on macOS).
+    bool namesTheView(const QString& line) const
+    {
+        const QString name = QFileInfo(m_lastFolder).fileName();
+        return !m_lastFolder.isEmpty() && line.contains(QLatin1String("the view \"window_probe\" in \""))
+               && line.contains(QLatin1Char('/') + name + QLatin1Char('"'));
+    }
+
+    // The guard's one line names the view, and the title, the view's own text, goes in quoted with its
+    // line break escaped, so a view cannot write a log line of its own through it (Fable's review of the
+    // branch §4).
+    void theLogLineNamesTheViewAndQuotesTheTitle()
+    {
+        Seen seen;
+        const QStringList said = logOf("import QtQuick\n"
+                                       "Item { id: root; width: 300; height: 300\n"
+                                       "  Window { id: w; width: 100; height: 100;\n"
+                                       "    title: 'own\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet' }\n"
+                                       "  function go() { w.visible = true; w.visible = false; w.visible = true } }\n",
+                                       &seen);
         QCOMPARE(seen.shown, 0);
         QVERIFY(seen.refused >= 2);
         QCOMPARE(said.size(), 1);  // one line per view, not per refusal
         const QString line = said.first();
         QVERIFY2(!line.contains(QLatin1Char('\n')), qPrintable(line));
         QVERIFY2(line.contains(QLatin1String("titled \"own\\nlogos.basecamp.sandbox:")), qPrintable(line));
-        // By the folder's own name: Qt may name the folder by another path to it (/private/var on macOS).
-        QVERIFY(!m_lastFolder.isEmpty());
-        const QString name = QFileInfo(m_lastFolder).fileName();
-        QVERIFY2(line.contains(QLatin1String("the view in \"")) && line.contains(QLatin1Char('/') + name + QLatin1Char('"')),
-                 qPrintable(line + QStringLiteral(" | folder ") + m_lastFolder));
+        QVERIFY2(namesTheView(line), qPrintable(line + QStringLiteral(" | folder ") + m_lastFolder));
+    }
+
+    // A view cannot choose the name it is logged by, nor add lines by inventing folders: the URL it
+    // gives Qt.createQmlObject, in its own file or in a `.pragma library` script, which has no context
+    // of the view's. A popup's window is named too, though its items are what holds the view's context
+    // (Fable's addendum to the review of the branch).
+    void theLogLineNamesTheViewItsHostNamed_data()
+    {
+        QTest::addColumn<QByteArray>("qml");
+        QTest::addColumn<QByteArray>("script");  // lib.js beside Main.qml, if any
+        QTest::addColumn<int>("least");          // the guard refuses at least this many shows
+
+        const QByteArray item = "Item { id: root; width: 300; height: 300\n";
+        QTest::newRow("two windows, each with a folder the view made up")
+            << ("import QtQuick\n" + item
+                + "  function go() {\n"
+                  "    Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
+                  " root, 'file:///apps/wallet0/Main.qml')\n"
+                  "    Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
+                  " root, 'file:///apps/chat1/Main.qml') } }\n")
+            << QByteArray() << 2;
+        QTest::newRow("a window a .pragma library script makes, with a made-up folder")
+            << ("import QtQuick\nimport \"lib.js\" as Lib\n" + item + "  function go() { Lib.make(root) } }\n")
+            << QByteArray(".pragma library\n"
+                          "function make(parent) {\n"
+                          "  return Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
+                          " parent, 'file:///apps/wallet0/Main.qml') }\n")
+            << 1;
+        QTest::newRow("Popup with popupType: Popup.Window")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  Popup { id: p; popupType: Popup.Window; width: 80; height: 80;\n"
+                  "    Rectangle { anchors.fill: parent } }\n"
+                  "  function go() { p.open() } }\n")
+            << QByteArray() << 1;
+        QTest::newRow("Menu with popupType: Popup.Window")
+            << ("import QtQuick\nimport QtQuick.Controls\n" + item
+                + "  Menu { id: m; popupType: Popup.Window; MenuItem { text: 'one' } }\n"
+                  "  function go() { m.popup() } }\n")
+            << QByteArray() << 1;
+    }
+
+    void theLogLineNamesTheViewItsHostNamed()
+    {
+        QFETCH(QByteArray, qml);
+        QFETCH(QByteArray, script);
+        QFETCH(int, least);
+        Seen seen;
+        QHash<QString, QByteArray> files;
+        if (!script.isEmpty()) files.insert(QStringLiteral("lib.js"), script);
+        const QStringList said = logOf(qml, &seen, files);
+        QCOMPARE(seen.shown, 0);
+        QVERIFY2(seen.refused >= least, qPrintable(QString::number(seen.refused)));
+        QCOMPARE(said.size(), 1);  // one line per view, whatever folders it makes up
+        const QString line = said.first();
+        QVERIFY2(namesTheView(line), qPrintable(line + QStringLiteral(" | folder ") + m_lastFolder));
+        QVERIFY2(!line.contains(QLatin1String("wallet0")) && !line.contains(QLatin1String("chat1")), qPrintable(line));
     }
 
     // The shell's own windows are Qt Widgets: with the guard on, its file dialog, its password prompt,

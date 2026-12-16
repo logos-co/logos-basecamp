@@ -37,6 +37,19 @@
 // It stops plain QML. Native code in a shared host is not stopped: the design accepts that already.
 namespace QmlSandbox {
 
+// What the host names a view's engine by, for the guard's log line: QmlSandbox::configure() sets both
+// on every view's engine (nameViewEngine below). A view's QML cannot reach its engine's properties, so
+// it cannot choose them; a context's URL it can (the last argument of Qt.createQmlObject).
+inline constexpr char kViewFolderProperty[] = "basecampViewFolder";
+inline constexpr char kViewLabelProperty[] = "basecampViewLabel";
+
+inline void nameViewEngine(QQmlEngine* engine, const QString& folder, const QString& label)
+{
+    if (!engine) return;
+    engine->setProperty(kViewFolderProperty, folder);
+    engine->setProperty(kViewLabelProperty, label);
+}
+
 class WindowGuard final : public QObject {
 public:
     // Filters every window of the application while it lives.
@@ -61,48 +74,73 @@ public:
         if (e->type() != QEvent::Show) return false;
         auto* window = qobject_cast<QQuickWindow*>(obj);
         if (!window || m_allowed.contains(window)) return false;
+        logOnce(window);  // first: once destroyed, a popup's window no longer holds its items
         window->destroy();
         {
             const QSignalBlocker quiet(window);  // the view's handlers would set it back
             window->setModality(Qt::NonModal);
         }
         ++m_refused;
-        logOnce(window);
         return true;
     }
 
 private:
-    // One line per view, not per refusal: a view that keeps showing its window says so once. It names
-    // the view by its folder; the title is the view's own text, so it goes in quoted, its line breaks
-    // escaped, and cannot make a log line of its own (Fable's review of the branch §4).
+    // One line per view, not per refusal: a view that keeps showing its windows says so once, by its
+    // engine, as long as the engine lives. It names the view as the host named its engine; the title is
+    // the view's own text, so it goes in quoted, its line breaks escaped, and cannot make a log line of
+    // its own (Fable's review of the branch §4 and its addendum).
     void logOnce(QQuickWindow* window)
     {
-        const QString folder = viewFolderOf(window);
-        if (m_logged.contains(folder)) return;
-        m_logged.insert(folder);
-        const QString who = folder.isEmpty() ? QStringLiteral("a view Qt names no file for")
-                                             : QStringLiteral("the view in ") + quoted(folder);
+        QQmlContext* context = contextOf(window);
+        QQmlEngine* engine = context ? context->engine() : qmlEngine(window);
+        const QObject* key = engine;
+        if (m_logged.contains(key)) return;
+        m_logged.insert(key);
+        if (engine)
+            connect(engine, &QObject::destroyed, this, [this, key] { m_logged.remove(key); });
         qCWarning(lcBasecampSandbox).noquote()
             << QStringLiteral("Refused a window a view opened: %1 showed a %2 titled %3; a view shows no window of "
                               "its own")
-                   .arg(who, QString::fromLatin1(window->metaObject()->className()), quoted(window->title()));
+                   .arg(whoIs(engine, context), QString::fromLatin1(window->metaObject()->className()),
+                        quoted(window->title()));
     }
 
-    // The folder of the view that made `window`, or that put its items in it (a popup's window), if Qt
-    // still names one; only the log line uses it.
-    static QString viewFolderOf(QQuickWindow* window)
+    // The QML context of `window`, or of an item in it at any depth (a popup's window holds the popup's
+    // items, not its own context).
+    static QQmlContext* contextOf(QQuickWindow* window)
     {
-        QQmlContext* context = qmlContext(window);
-        if (!context) {
-            if (QQuickItem* content = window->contentItem()) {
-                for (QQuickItem* child : content->childItems())
-                    if ((context = qmlContext(child))) break;
-            }
+        if (QQmlContext* c = qmlContext(window)) return c;
+        QList<QQuickItem*> todo;
+        if (QQuickItem* content = window->contentItem()) todo = content->childItems();
+        while (!todo.isEmpty()) {
+            QQuickItem* item = todo.takeFirst();
+            if (QQmlContext* c = qmlContext(item)) return c;
+            todo += item->childItems();
         }
-        if (!context) return {};
-        const QUrl base = context->baseUrl();
-        if (base.isEmpty()) return {};
-        return base.isLocalFile() ? QFileInfo(base.toLocalFile()).absolutePath() : base.toString();
+        return nullptr;
+    }
+
+    // The view as the host named its engine. An engine it did not name (none in Basecamp: configure()
+    // names each) by the folder of the outermost context below the engine's root, the view's own file.
+    static QString whoIs(QQmlEngine* engine, QQmlContext* context)
+    {
+        if (engine) {
+            const QString folder = engine->property(kViewFolderProperty).toString();
+            const QString label = engine->property(kViewLabelProperty).toString();
+            if (!folder.isEmpty())
+                return label.isEmpty() ? QStringLiteral("the view in ") + quoted(folder)
+                                       : QStringLiteral("the view ") + quoted(label) + QStringLiteral(" in ")
+                                             + quoted(folder);
+        }
+        if (engine && context) {
+            QQmlContext* root = engine->rootContext();
+            while (context->parentContext() && context->parentContext() != root) context = context->parentContext();
+            const QUrl base = context->baseUrl();
+            if (base.isLocalFile())
+                return QStringLiteral("the view whose QML is in ")
+                       + quoted(QFileInfo(base.toLocalFile()).absolutePath());
+        }
+        return QStringLiteral("a view Qt names no engine for");
     }
 
     // `s` in quotes, with its line breaks and other control characters escaped (QDebug's quoting).
@@ -114,7 +152,7 @@ private:
     }
 
     QSet<const QObject*> m_allowed;
-    QSet<QString> m_logged;
+    QSet<const QObject*> m_logged;
     int m_refused = 0;
 };
 

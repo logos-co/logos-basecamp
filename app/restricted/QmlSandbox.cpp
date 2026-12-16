@@ -15,6 +15,7 @@
 #include "restricted/SandboxImages.h"
 #include "restricted/SandboxLogging.h"
 #include "restricted/ViewDrops.h"
+#include "restricted/ViewWindows.h"
 
 namespace QmlSandbox {
 
@@ -96,6 +97,9 @@ QStringList configure(QQmlEngine* engine,
     }
     // Drops hand a view a dropped file's path (DropArea): turned off on every window of this engine.
     refuseDropsOfEngine(engine);
+    // The window guard's log line names the view as the host names it here, not by a URL the view
+    // can choose (ViewWindows.h).
+    nameViewEngine(engine, installDir, pluginLabel);
 
     engine->addUrlInterceptor(
         new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs, exactDirs));
