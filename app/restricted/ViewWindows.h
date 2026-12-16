@@ -3,13 +3,17 @@
 #include "SandboxLogging.h"
 
 #include <QCoreApplication>
+#include <QDebug>
 #include <QEvent>
+#include <QFileInfo>
 #include <QPointer>
+#include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
 #include <QSignalBlocker>
+#include <QUrl>
 
 // No window of a view's own (design note O13; Fable's covering-windows note §2, §5 item 1). A view's
 // `Window`, `ApplicationWindow`, a popup with `popupType: Popup.Window` or a window it makes with
@@ -68,33 +72,49 @@ public:
     }
 
 private:
-    // One line per view, not per refusal: a view that keeps showing its window says so once.
+    // One line per view, not per refusal: a view that keeps showing its window says so once. It names
+    // the view by its folder; the title is the view's own text, so it goes in quoted, its line breaks
+    // escaped, and cannot make a log line of its own (Fable's review of the branch §4).
     void logOnce(QQuickWindow* window)
     {
-        const QObject* key = engineOf(window);
-        if (m_logged.contains(key)) return;
-        m_logged.insert(key);
-        if (key)
-            connect(key, &QObject::destroyed, this, [this, key] { m_logged.remove(key); });
+        const QString folder = viewFolderOf(window);
+        if (m_logged.contains(folder)) return;
+        m_logged.insert(folder);
+        const QString who = folder.isEmpty() ? QStringLiteral("a view Qt names no file for")
+                                             : QStringLiteral("the view in ") + quoted(folder);
         qCWarning(lcBasecampSandbox).noquote()
-            << QStringLiteral("Refused a window a view opened (%1 \"%2\"): a view shows no window of its own")
-                   .arg(QString::fromLatin1(window->metaObject()->className()), window->title());
+            << QStringLiteral("Refused a window a view opened: %1 showed a %2 titled %3; a view shows no window of "
+                              "its own")
+                   .arg(who, QString::fromLatin1(window->metaObject()->className()), quoted(window->title()));
     }
 
-    // The engine of the view that made `window`, or that put its items in it (a popup's window), if Qt
+    // The folder of the view that made `window`, or that put its items in it (a popup's window), if Qt
     // still names one; only the log line uses it.
-    static const QObject* engineOf(QQuickWindow* window)
+    static QString viewFolderOf(QQuickWindow* window)
     {
-        if (QQmlEngine* e = qmlEngine(window)) return e;
-        if (QQuickItem* content = window->contentItem()) {
-            for (QQuickItem* child : content->childItems())
-                if (QQmlEngine* e = qmlEngine(child)) return e;
+        QQmlContext* context = qmlContext(window);
+        if (!context) {
+            if (QQuickItem* content = window->contentItem()) {
+                for (QQuickItem* child : content->childItems())
+                    if ((context = qmlContext(child))) break;
+            }
         }
-        return nullptr;
+        if (!context) return {};
+        const QUrl base = context->baseUrl();
+        if (base.isEmpty()) return {};
+        return base.isLocalFile() ? QFileInfo(base.toLocalFile()).absolutePath() : base.toString();
+    }
+
+    // `s` in quotes, with its line breaks and other control characters escaped (QDebug's quoting).
+    static QString quoted(const QString& s)
+    {
+        QString out;
+        QDebug(&out).nospace() << s;
+        return out;
     }
 
     QSet<const QObject*> m_allowed;
-    QSet<const QObject*> m_logged;
+    QSet<QString> m_logged;
     int m_refused = 0;
 };
 

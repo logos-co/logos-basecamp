@@ -8,9 +8,11 @@
 #include <QApplication>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMenu>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QToolTip>
 #include <QtTest>
@@ -34,6 +36,7 @@ class ViewWindowsTest : public QObject {
         bool blocked = false;  // the shell's window took no input
         QString opened;     // what the view says opened inside it
     };
+    QString m_lastFolder;  // the last run's view folder
 
     // The view's windows Qt shows: every Qt Quick window made since `before` but the QQuickWidget's
     // own, which stays invisible (qquickwidget.cpp).
@@ -58,6 +61,7 @@ class ViewWindowsTest : public QObject {
         QTemporaryDir tmp;
         if (!tmp.isValid()) return seen;
         const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+        m_lastFolder = QFileInfo(qmlPath).absolutePath();
         QFile f(qmlPath);
         if (!f.open(QIODevice::WriteOnly)) return seen;
         f.write(qml);
@@ -231,6 +235,39 @@ private slots:
                 QVERIFY2(guarded.opened.contains(QLatin1String(p)), qPrintable(guarded.opened));
             }
         }
+    }
+
+    // The guard's one line names the view by its folder, and the title, the view's own text, goes in
+    // quoted with its line break escaped, so a view cannot write a log line of its own through it
+    // (Fable's review of the branch §4).
+    void theLogLineNamesTheViewAndQuotesTheTitle()
+    {
+        static QStringList said;
+        static QtMessageHandler previous = nullptr;
+        said.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("Refused a window"))) said << msg;
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+        m_lastFolder.clear();
+        const Seen seen = run("import QtQuick\n"
+                              "Item { id: root; width: 300; height: 300\n"
+                              "  Window { id: w; width: 100; height: 100;\n"
+                              "    title: 'own\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet' }\n"
+                              "  function go() { w.visible = true; w.visible = false; w.visible = true } }\n",
+                              /*guarded=*/true);
+        QCOMPARE(seen.shown, 0);
+        QVERIFY(seen.refused >= 2);
+        QCOMPARE(said.size(), 1);  // one line per view, not per refusal
+        const QString line = said.first();
+        QVERIFY2(!line.contains(QLatin1Char('\n')), qPrintable(line));
+        QVERIFY2(line.contains(QLatin1String("titled \"own\\nlogos.basecamp.sandbox:")), qPrintable(line));
+        // By the folder's own name: Qt may name the folder by another path to it (/private/var on macOS).
+        QVERIFY(!m_lastFolder.isEmpty());
+        const QString name = QFileInfo(m_lastFolder).fileName();
+        QVERIFY2(line.contains(QLatin1String("the view in \"")) && line.contains(QLatin1Char('/') + name + QLatin1Char('"')),
+                 qPrintable(line + QStringLiteral(" | folder ") + m_lastFolder));
     }
 
     // The shell's own windows are Qt Widgets: with the guard on, its file dialog, its password prompt,
