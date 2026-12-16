@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
+#include <QSignalBlocker>
 
 // No window of a view's own (design note O13; Fable's covering-windows note §2, §5 item 1). A view's
 // `Window`, `ApplicationWindow`, a popup with `popupType: Popup.Window` or a window it makes with
@@ -19,8 +20,10 @@
 //
 // Refusing the import does not do it: `Window` is a type of QtQuick itself. So one filter on the
 // application acts when a window is about to be shown (QEvent::Show, which Qt sends after it made the
-// native window and before it shows it): a QQuickWindow not named loses its modality (else Qt still
-// counts it as modal and the shell takes no input) and its native window, so nothing is shown. A
+// native window and before it shows it): a QQuickWindow not named loses its native window, so nothing
+// is shown, and then its modality, else Qt still counts it as modal and the shell takes no input. The
+// modality goes last and quietly: destroying the window runs the view's handlers (onVisibleChanged),
+// and a handler could set the modality back (Fable's review of the branch §1). A
 // window is judged by its kind, not by whose engine made it: qmlEngine() names no engine for a popup's
 // window, nor for a window released while its view is torn down. A view's menus, combo boxes, tooltips
 // and dialogs open inside its own area (Popup.Item, the Basic style's default) and are not windows.
@@ -54,8 +57,11 @@ public:
         if (e->type() != QEvent::Show) return false;
         auto* window = qobject_cast<QQuickWindow*>(obj);
         if (!window || m_allowed.contains(window)) return false;
-        window->setModality(Qt::NonModal);
         window->destroy();
+        {
+            const QSignalBlocker quiet(window);  // the view's handlers would set it back
+            window->setModality(Qt::NonModal);
+        }
         ++m_refused;
         logOnce(window);
         return true;
