@@ -157,6 +157,20 @@ private slots:
                 + "  Window { id: w; width: 100; height: 100; modality: Qt.ApplicationModal }\n"
                   "  function go() { w.visible = true } }\n")
             << true << true << 1;
+        // Fable's review of the branch §1: the view sets the modality back from its own handlers, which
+        // run while the guard refuses the window.
+        QTest::newRow("an app-modal Window that sets it back when hidden")
+            << ("import QtQuick\n" + item
+                + "  Window { id: w; width: 100; height: 100; modality: Qt.ApplicationModal\n"
+                  "    onVisibleChanged: if (!w.visible) w.modality = Qt.ApplicationModal }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << true << 1;
+        QTest::newRow("an app-modal Window that sets it back when changed")
+            << ("import QtQuick\n" + item
+                + "  Window { id: w; width: 100; height: 100; modality: Qt.ApplicationModal\n"
+                  "    onModalityChanged: if (w.modality !== Qt.ApplicationModal) w.modality = Qt.ApplicationModal }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << true << 1;
         QTest::newRow("show(), full screen and raise() every 20 ms")
             << ("import QtQuick\n" + item
                 + "  Window { id: w; width: 100; height: 100 }\n"
