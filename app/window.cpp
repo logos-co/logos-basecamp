@@ -399,6 +399,10 @@ void Window::setupMacOSDockReopen()
 // app menu so Cmd+Q actually terminates the process.
 void Window::createMenuBar()
 {
+    // The shell's bar stays native although views get none (Qt::AA_DontUseNativeMenuBar,
+    // QmlSandbox::refuseNativeMenus): this overrides the attribute, and only before the first menu is
+    // added (after it, the native bar lacked that menu).
+    menuBar()->setNativeMenuBar(true);
     QAction* quit = menuBar()->addMenu(tr("File"))->addAction(tr("Quit"));
     quit->setObjectName(QStringLiteral("logosQuitAction"));
     quit->setShortcut(QKeySequence::Quit);

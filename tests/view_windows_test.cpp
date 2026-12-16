@@ -19,6 +19,8 @@
 #include <QtTest>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
 #include <QtQuickTemplates2/private/qquickmenu_p_p.h>
+#include <QtQuickTemplates2/private/qquickmenubar_p.h>
+#include <QtQuickTemplates2/private/qquickmenubar_p_p.h>
 #include <private/qguiapplication_p.h>
 
 #include <functional>
@@ -55,9 +57,10 @@ class ViewWindowsTest : public QObject {
         return n;
     }
 
-    // `atLoad` sees the view's root item once it is shown, before its go().
+    // `atLoad` sees the view's root item once it is shown, before its go(); `afterGo` once go() ran.
     Seen run(const QByteArray& qml, bool guarded, const QHash<QString, QByteArray>& files = {},
-             const std::function<void(QQuickItem*)>& atLoad = {})
+             const std::function<void(QQuickItem*)>& atLoad = {},
+             const std::function<void(QQuickItem*)>& afterGo = {})
     {
         Seen seen;
         const QList<QWindow*> existing = QGuiApplication::allWindows();
@@ -101,6 +104,7 @@ class ViewWindowsTest : public QObject {
         if (atLoad) atLoad(widget->rootObject());
         QMetaObject::invokeMethod(widget->rootObject(), "go");
         QTest::qWait(400);  // the view's timers, and Qt's own deferred shows
+        if (afterGo) afterGo(widget->rootObject());
 
         seen.shown = shownQuickWindows(before);
         seen.refused = guard ? guard->refused() : 0;
@@ -369,6 +373,7 @@ private slots:
     void nativeMenusAreOffBeforeTheApplication()
     {
         QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuWindows));
+        QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuBar));
         const struct {
             const char* file;
             const char* made;
@@ -416,12 +421,93 @@ private slots:
         QVERIFY(!seen.blocked);
     }
 
+    // The shell's own macOS menu bar stays native with views' bars off: Window::createMenuBar() sets it
+    // native before its first menu, which overrides Qt::AA_DontUseNativeMenuBar; set after a menu, the
+    // native bar lacked that menu (Fable's native-menus review §1). This test's platform has no native
+    // bar, so the order is read from the source; a real Mac checks the rest.
+    void theShellsMenuBarStaysNative()
+    {
+        QFile f(QFINDTESTDATA("../app/window.cpp"));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray text = f.readAll();
+        const qsizetype body = text.indexOf("void Window::createMenuBar()");
+        QVERIFY(body >= 0);
+        const qsizetype native = text.indexOf("menuBar()->setNativeMenuBar(true);", body);
+        const qsizetype firstMenu = text.indexOf("addMenu(", body);
+        QVERIFY2(native > body && firstMenu > native, "setNativeMenuBar(true) must come before the first addMenu");
+        QCOMPARE(text.indexOf("addMenu("), firstMenu);  // no menu is added before createMenuBar
+    }
+
+    // A menu in a view's `MenuBar` follows the bar, not Qt::AA_DontUseNativeMenuWindows: with a native
+    // bar, its popup() opened an AppKit menu over the shell and the guard saw nothing, and a bar made later
+    // gave the view's hidden window a native window (Fable's native-menus review §1). With
+    // Qt::AA_DontUseNativeMenuBar (this test's main) neither bar is native, and the menu opens inside the
+    // view. The control, the attribute off: Qt builds native bars in on macOS only.
+    void aViewsMenuBarIsDrawnByQt_data()
+    {
+        QTest::addColumn<QByteArray>("qml");
+        const QByteArray head = "import QtQuick\nimport QtQuick.Controls\n"
+                                "Item { id: root; width: 300; height: 300\n"
+                                "  property string opened: ''\n";
+        QTest::newRow("a MenuBar in the view when it loads")
+            << (head
+                + "  MenuBar { Menu { id: m; title: 'File'; objectName: 'barMenu'\n"
+                  "    MenuItem { text: 'one' } onOpened: root.opened += 'bar;' } }\n"
+                  "  function go() { m.popup(root, 10, 20) } }\n");
+        QTest::newRow("a MenuBar the view makes later")
+            << (head
+                + "  property var bar: null\n"
+                  "  function go() {\n"
+                  "    bar = Qt.createQmlObject('import QtQuick.Controls; MenuBar { Menu { title: \"File\"; "
+                  "objectName: \"barMenu\"; MenuItem { text: \"one\" } } }', root)\n"
+                  "    bar.menuAt(0).opened.connect(function () { root.opened += 'bar;' })\n"
+                  "    bar.menuAt(0).popup(root, 10, 20) } }\n");
+    }
+
+    void aViewsMenuBarIsDrawnByQt()
+    {
+        QFETCH(QByteArray, qml);
+        QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuBar));
+        bool checked = false;
+        QQuickWindow* hidden = nullptr;
+        const Seen seen = run(qml, /*guarded=*/true, {}, {}, [&checked, &hidden](QQuickItem* root) {
+            auto* menu = root ? root->findChild<QQuickMenu*>(QStringLiteral("barMenu")) : nullptr;
+            auto* bar = root ? root->findChild<QQuickMenuBar*>() : nullptr;
+            QVERIFY(menu && bar);
+            hidden = root->window();
+            const bool barWith = QQuickMenuBarPrivate::get(bar)->useNativeMenuBar();
+            const bool menuWith = QQuickMenuPrivate::get(menu)->useNativeMenu();
+            QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar, false);
+            const bool barWithout = QQuickMenuBarPrivate::get(bar)->useNativeMenuBar();
+            const bool menuWithout = QQuickMenuPrivate::get(menu)->useNativeMenu();
+            QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar, true);
+            qWarning().noquote() << QTest::currentDataTag() << "| native bar" << barWith << "menu" << menuWith
+                                 << "| control: bar" << barWithout << "menu" << menuWithout;
+            QVERIFY(!barWith);
+            QVERIFY(!menuWith);  // drawn by Qt Quick
+#ifdef Q_OS_MACOS
+            QVERIFY(barWithout);   // the control: a platform menu bar
+            QVERIFY(menuWithout);  // and an AppKit menu
+#else
+            QVERIFY(!barWithout);  // Qt makes native bars on macOS only
+#endif
+            QVERIFY2(!hidden || !hidden->handle(), "the view's hidden window got a native window");
+            checked = true;
+        });
+        QVERIFY(checked);
+        QCOMPARE(seen.shown, 0);
+        QCOMPARE(seen.refused, 0);
+        QVERIFY(!seen.blocked);
+        QVERIFY2(seen.opened.contains(QLatin1String("bar;")), qPrintable(seen.opened));
+    }
+
     // The shell's own windows are Qt Widgets: with the guard on and native menus off (this test's main),
     // its file dialog, its password prompt, a menu and a tooltip still open, and the guard refuses none
     // of them.
     void theShellsOwnWindowsStillOpen()
     {
         QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuWindows));
+        QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuBar));
         QmlSandbox::WindowGuard guard;
 
         QFileDialog files;

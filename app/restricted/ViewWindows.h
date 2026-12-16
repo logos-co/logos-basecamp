@@ -36,8 +36,9 @@
 //
 // It stops plain QML. Native code in a shared host is not stopped: the design accepts that already.
 //
-// Native menus are off as well (refuseNativeMenus below): a view's `Menu` with `popupType: Popup.Native`
-// would be an AppKit menu on macOS, not a Qt window, so the guard would not see it.
+// Native menus are off as well (refuseNativeMenus below): a view's `Menu` with `popupType: Popup.Native`,
+// or one in a view's `MenuBar`, would be an AppKit menu on macOS, not a Qt window, so the guard would not
+// see it.
 namespace QmlSandbox {
 
 // No native menus in a process that shows views (the macOS Qt-host spike §7, finding 4). A view's `Menu`
@@ -45,12 +46,18 @@ namespace QmlSandbox {
 // it, and it stood on screen where it could hide a confirmation's text; and its tracking is a nested loop
 // that Qt's loop level does not count, so a view stopped while it was open aborted the host. With
 // Qt::AA_DontUseNativeMenuWindows such a menu is a Popup.Window, which the guard refuses. In Qt 6.10.2
-// only Qt Quick's Menu reads the attribute (qquickmenu.cpp): the shell's widget menus and its macOS menu
-// bar (Qt::AA_DontUseNativeMenuBar, left as it is) are untouched. Called before the application object
-// is made, in both mains, so no menu is made without it.
+// only Qt Quick's Menu reads that attribute (qquickmenu.cpp). A menu in a view's `MenuBar` does not: the
+// bar decides, by Qt::AA_DontUseNativeMenuBar (qquickmenubar.cpp), and a native bar's menu opened with
+// popup() was an AppKit menu over the shell's window; a `MenuBar` made later also gave the view's hidden
+// window a native window (Fable's native-menus review §1). With both attributes a view's `MenuBar` is
+// drawn inside the view and its menus open there. The shell's own menu bar stays native because
+// Window::createMenuBar() sets it so before its first menu (QMenuBar::setNativeMenuBar overrides the
+// attribute; set after a menu, the bar lost that menu); its widget menus read neither attribute. Called
+// before the application object is made, in both mains, so no menu is made without them.
 inline void refuseNativeMenus()
 {
     QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuWindows);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuBar);
 }
 
 // What the host names a view's engine by, for the guard's log line: QmlSandbox::configure() sets both
