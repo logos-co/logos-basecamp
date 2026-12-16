@@ -3667,6 +3667,65 @@ results.push(await runTest("matrix: the Welcome page's search says an upgrade a 
      : { env: blocked.repo.env, seed: (u) => { seedRelease(u, blocked.files.app1); seedRelease(u, blocked.files.mod); } }));
 if (blocked.repo) await blocked.repo.close();
 
+// basecamp#608: an installed app found in the Welcome page's search opens,
+// whatever version or build of it the repository has; its badge offers that.
+// It went to App Manager's installer unless the two matched.
+let searched;
+try {
+  const dir = mkdtempSync(join(tmpdir(), "basecamp-searched-"));
+  const lgx = (version) => makeLgx({ outFile: join(dir, `searched_app-${version}.lgx`), name: "searched_app",
+                                     version, displayName: "Searched App", variant: process.env.LGX_VARIANT });
+  // 3.0.0 is newer than anything the repository serves.
+  const files = { v1: lgx("1.0.0"), v2: lgx("2.0.0"), v3: lgx("3.0.0") };
+  searched = { files, repo: await serveRepository(dir, [files.v1, files.v2],
+                                                  { name: "searched-repo", displayName: "Searched Repo" }) };
+} catch (e) {
+  searched = { skip: `no local HTTPS repository: ${e.message}` };
+}
+const searchedCases = [
+  { installed: "an older version", badge: "Upgrade", opens: "1.0.0", seed: (u, f) => seedRelease(u, f.v1) },
+  { installed: "a newer version", badge: "Downgrade", opens: "3.0.0", seed: (u, f) => seedRelease(u, f.v3) },
+  { installed: "another build", badge: "Reinstall", opens: "2.0.0",
+    seed: (u) => writeInstalledPlugin(u, { name: "searched_app", version: "2.0.0", displayName: "Searched App",
+                                           description: "another build" }) },
+];
+for (const c of searchedCases) {
+  results.push(await runTest(`search: an app installed at ${c.installed} opens from the Welcome page`,
+    async ({ app, note }) => {
+      const greeting = await app.requireObject("welcomePage.greeting");
+      await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
+      await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(searched.repo.url)})`);
+      await app.evalOn(await app.requireObject("welcomePage.search"), `(text = "Searched", "set")`);
+      const found = await app.requireObject("welcomePage.results.apps", 30000);
+      const onTile = (body) => app.evalOn(found, `(() => {
+        const walk = (n, test) => { if (!n) return null; if (test(n)) return n;
+          for (let i = 0; n.children && i < n.children.length; ++i) { const f = walk(n.children[i], test); if (f) return f; }
+          return null; };
+        const tile = walk(this, (n) => n.appData && n.appData.name === "searched_app");
+        if (!tile) return "(no tile)";
+        ${body} })()`);
+      await app.waitFor(async () => {
+        assertEq(await onTile(`const b = walk(tile, (n) => n.objectName === "appGridStateBadge");
+                               return b && b.visible ? b.text : "(no badge)";`),
+                 c.badge, "searched_app's badge");
+      }, { timeout: 30000, interval: 300, description: "the Welcome page's tile for searched_app" });
+      note(`clicked: ${await onTile(`tile.clicked(); return "clicked";`)}`);
+      // The installed copy opens and shows itself.
+      await app.waitFor(async () => {
+        const loadFailed = await app.findByObjectName(LOAD_FAILED);
+        if (loadFailed && (await app.evalOn(loadFailed, "visible")) === true)
+          throw new Error(`searched_app failed to load: ${await app.evalOn(loadFailed, "errorMessage")}`);
+        assertEq(await app.evalOn(greeting, "backend.currentVisibleApp"), "searched_app",
+                 "backend.currentVisibleApp");
+        await app.expectTexts([`Searched App (searched_app) v${c.opens}`]);
+      }, { timeout: 30000, interval: 300, description: "searched_app to open" });
+      const gate = await app.findByObjectName(INSTALL_GATE);
+      if (gate) assertEq(await app.evalOn(gate, "visible"), false, `${INSTALL_GATE} visible`);
+    }, searched.skip ? { skip: searched.skip }
+       : { env: searched.repo.env, seed: (u) => c.seed(u, searched.files) }));
+}
+if (searched.repo) await searched.repo.close();
+
 const pmCases = [
   { title: "install", hold: "/mx_module-1.1.0.lgx", seed: () => {}, expect: { mx_module: "1.1.0" },
     shows: { before: { pill: "Install" }, onItsWay: { pill: "Downloading… [off]" },

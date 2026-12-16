@@ -2417,17 +2417,19 @@ void PackageCoordinator::openApp(const QString& name,
 
 bool PackageCoordinator::fastLaunch(const QString& name, const QString& repositoryUrl)
 {
-    // Fast-launch only for the tile whose repo's rootHash matches what's
-    // on disk. installStatus is already missing-deps-aware: AppsModel's
-    // recomputeInstallStatus demotes a row with non-empty missingDeps to
-    // NotInstalled, so tileStatus == Installed implies healthy deps.
+    // An installed app opens even when the repository has another version or
+    // build of it or of what it needs: its tile's badge says so, and App
+    // Manager makes the change (#608). installStatus is missing-deps-aware:
+    // AppsModel's recomputeInstallStatus demotes a row with non-empty
+    // missingDeps to NotInstalled, so any other status means the app is
+    // installed with healthy deps.
     int tileStatus = InstallStatus::NotInstalled;
     if (m_appsModel) {
         const QVariantMap row =
             m_appsModel->rowDataByName(name, repositoryUrl);
         tileStatus = row.value("installStatus").toInt();
     }
-    if (tileStatus != InstallStatus::Installed) return false;
+    if (tileStatus == InstallStatus::NotInstalled) return false;
 
     qDebug() << "openApp fast-path: installed (v="
              << m_installedVersionByName.value(name)
