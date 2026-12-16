@@ -428,6 +428,59 @@ TestCase {
         verify(match.checked, "only the page changes it")
     }
 
+    // The steps are the design system's densities, each name under its
+    // step. One Basecamp has no name for yet still gets a step, named by its
+    // value.
+    function test_density_steps_are_the_design_systems() {
+        const view = makeTallView()
+        const slider = findChild(view, "appearance.densitySlider")
+        const label = id => findChild(view, "appearance.densityStep." + id)
+        const centreX = item => item.mapToItem(view, item.width / 2, 0).x
+        // Each inner name centred under the handle at its step; the ends
+        // kept inside.
+        function checkPlaces() {
+            const ids = view.densities
+            const names = label(ids[0]).parent
+            for (let i = 0; i < ids.length; ++i) {
+                view.densityChoice = ids[i]
+                compare(slider.value, i)
+                const name = label(ids[i])
+                if (i === 0)
+                    compare(name.x, 0)
+                else if (i === ids.length - 1)
+                    fuzzyCompare(name.x + name.width, names.width, 0.5)
+                else
+                    fuzzyCompare(centreX(name), centreX(slider.handleItem), 0.5)
+            }
+        }
+
+        compare(view.densities, Theme.densities)
+        compare(slider.to, Theme.densities.length - 1)
+        compare(Theme.densities.map(id => label(id).text), ["Compact", "Comfortable", "Touch"])
+        checkPlaces()
+
+        view.densities = ["compact", "comfortable", "touch", "spacious"]
+        compare(slider.to, 3)
+        compare(label("spacious").text, "spacious")
+        checkPlaces()
+
+        view.densityChoice = "touch"
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "densityRequested" })
+        slider.forceActiveFocus()
+        keyClick(Qt.Key_Right)
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "spacious", "the step past Touch")
+
+        // Saved as one Basecamp has no name for: shown on its step.
+        view.densityChoice = "compact"
+        compare(slider.value, 0)
+        view.densityChoice = "spacious"
+        compare(slider.value, 3)
+        compare(slider.Accessible.description, "spacious")
+        verify(Qt.colorEqual(label("spacious").color, Theme.palette.text))
+        verify(Qt.colorEqual(label("touch").color, Theme.palette.textTertiary))
+    }
+
     // The preview shows the size; nothing in it is clicked or tabbed to.
     function test_density_preview_takes_no_input() {
         const view = makeTallView()

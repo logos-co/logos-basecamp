@@ -16,13 +16,15 @@ Item {
     signal installRequested(url file)
     signal selectRequested(string themeId)
     signal removeRequested(string themeId)
-    // "compact", "comfortable", "touch", or "" for Automatic.
+    // One of Theme.densities, or "" to follow the device.
     signal densityRequested(string density)
 
     // Logos::ThemeManager's densityChoice ("" for Automatic) and
     // defaultDensity, what Automatic is on this device.
     property string densityChoice: ""
     property string defaultDensity: "comfortable"
+    // The slider's steps, smallest first: the design system's densities.
+    property var densities: Theme.densities
 
     // `result` is Logos::ThemeManager::install()'s
     // { ok, id, name, errors, warnings }. A clean install is a toast; problems
@@ -63,14 +65,22 @@ Item {
             return ThemeRegistry.paletteOf(id)[token]
         }
 
-        // The slider's steps, smallest first, and the one shown: the saved
-        // density, or the device's while it follows the device.
-        readonly property var densities: ["compact", "comfortable", "touch"]
-        readonly property var densityNames: [qsTr("Compact"), qsTr("Comfortable"), qsTr("Touch")]
-        readonly property int densityStep: Math.max(0, densities.indexOf(root.densityChoice || root.defaultDensity))
+        // The step shown: the saved density, or the device's while it
+        // follows the device.
+        readonly property int densityStep: Math.max(0, root.densities.indexOf(root.densityChoice || root.defaultDensity))
+
+        // A density Basecamp has no name for yet shows as it is.
+        readonly property var densityNames: ({
+            compact: qsTr("Compact"),
+            comfortable: qsTr("Comfortable"),
+            touch: qsTr("Touch")
+        })
+        function densityName(density) {
+            return densityNames[density] ?? density
+        }
 
         function requestStep(step) {
-            const density = densities[Math.round(step)]
+            const density = root.densities[Math.round(step)]
             if (density !== root.densityChoice)
                 root.densityRequested(density)
         }
@@ -346,13 +356,13 @@ Item {
                         objectName: "appearance.densitySlider"
                         Layout.fillWidth: true
                         from: 0
-                        to: d.densities.length - 1
+                        to: root.densities.length - 1
                         stepSize: 1
                         snapMode: Slider.SnapAlways
                         value: d.densityStep
                         enabled: root.densityChoice !== ""
                         Accessible.name: qsTr("Density")
-                        Accessible.description: d.densityNames[Math.round(value)]
+                        Accessible.description: d.densityName(root.densities[Math.round(value)])
                         // Asked for once it's let go, not at each step of a drag;
                         // and for any other change to a step that isn't the one in
                         // use, as a screen reader's, which sends no moved. Anything
@@ -369,29 +379,29 @@ Item {
                         }
                     }
 
-                    // Under its step; the one the handle is on stands out.
-                    RowLayout {
+                    // Each name centred under the handle's place at its step,
+                    // kept inside at the ends. The one the handle is on stands out.
+                    Item {
+                        id: densityStepNames
                         Layout.fillWidth: true
+                        implicitHeight: childrenRect.height
 
-                        LogosText {
-                            objectName: "appearance.densityStep.compact"
-                            text: d.densityNames[0]
-                            font.pixelSize: Theme.typography.secondaryText
-                            color: Math.round(densitySlider.value) === 0 ? Theme.palette.text : Theme.palette.textTertiary
-                        }
-                        Item { Layout.fillWidth: true }
-                        LogosText {
-                            objectName: "appearance.densityStep.comfortable"
-                            text: d.densityNames[1]
-                            font.pixelSize: Theme.typography.secondaryText
-                            color: Math.round(densitySlider.value) === 1 ? Theme.palette.text : Theme.palette.textTertiary
-                        }
-                        Item { Layout.fillWidth: true }
-                        LogosText {
-                            objectName: "appearance.densityStep.touch"
-                            text: d.densityNames[2]
-                            font.pixelSize: Theme.typography.secondaryText
-                            color: Math.round(densitySlider.value) === 2 ? Theme.palette.text : Theme.palette.textTertiary
+                        Repeater {
+                            model: root.densities
+
+                            LogosText {
+                                required property int index
+                                required property string modelData
+                                objectName: "appearance.densityStep." + modelData
+                                readonly property real stepCentre: densitySlider.leftPadding
+                                    + densitySlider.handleItem.width / 2
+                                    + (densitySlider.availableWidth - densitySlider.handleItem.width)
+                                      * index / Math.max(1, root.densities.length - 1)
+                                x: Math.max(0, Math.min(densityStepNames.width - width, stepCentre - width / 2))
+                                text: d.densityName(modelData)
+                                font.pixelSize: Theme.typography.secondaryText
+                                color: Math.round(densitySlider.value) === index ? Theme.palette.text : Theme.palette.textTertiary
+                            }
                         }
                     }
                 }
