@@ -474,6 +474,10 @@ private slots:
             t.start();
             const auto snap = CtlViewPairSource(ctl, 1000).snapshot(&err);
             const qint64 took = t.elapsed();
+            // The fake counts a reply after it has sent it: done with it first, or the count can be
+            // one short of the asks.
+            fake.stopping = true;
+            fake.thread.join();
             QVERIFY(!snap.has_value());
             QCOMPARE(err, QStringLiteral("logosd did not answer view-pairs: ctl command refused: busy"));
             QVERIFY2(fake.served.load() >= 3 && took < 1500, qPrintable(QStringLiteral("%1 asks in %2 ms")
