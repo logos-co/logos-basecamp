@@ -24,7 +24,8 @@ const char* operationName(QNetworkAccessManager::Operation op)
 DenyAllReply::DenyAllReply(const QNetworkRequest& request,
                            QNetworkAccessManager::Operation op,
                            QObject* parent,
-                           const QString& pluginLabel)
+                           const QString& pluginLabel,
+                           const std::shared_ptr<QmlSandbox::RefusalBudget>& budget)
     : QNetworkReply(parent)
 {
     setRequest(request);
@@ -33,14 +34,15 @@ DenyAllReply::DenyAllReply(const QNetworkRequest& request,
     setError(QNetworkReply::ContentOperationNotPermittedError,
              QStringLiteral("Network access disabled for this QML engine"));
 
-    qCWarning(lcBasecampSandbox).noquote()
-        << QStringLiteral("Blocked network %1 \"%2\"%3: sandboxed ui_qml modules "
-                          "may not use the network.")
-               .arg(QString::fromLatin1(operationName(op)),
-                    request.url().toString(QUrl::RemoveUserInfo),
-                    pluginLabel.isEmpty()
-                        ? QString()
-                        : QStringLiteral(" [plugin=%1]").arg(pluginLabel));
+    if (!budget || budget->take())
+        qCWarning(lcBasecampSandbox).noquote()
+            << QStringLiteral("Blocked network %1 %2%3: sandboxed ui_qml modules "
+                              "may not use the network.")
+                   .arg(QString::fromLatin1(operationName(op)),
+                        QmlSandbox::quoted(request.url().toString(QUrl::RemoveUserInfo)),
+                        pluginLabel.isEmpty()
+                            ? QString()
+                            : QStringLiteral(" [plugin=%1]").arg(pluginLabel));
 
     QTimer::singleShot(0, this, [this]() {
         emit errorOccurred(error());

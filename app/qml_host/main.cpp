@@ -35,6 +35,7 @@
 #include "restricted/QmlOpenUrlRefusal.h"
 #include "restricted/ViewEnvironment.h"
 #include "restricted/ViewDrops.h"
+#include "restricted/ViewLog.h"
 #include "restricted/ViewWindows.h"
 
 #include <logos/qt/contract_desc.hpp>
@@ -436,6 +437,9 @@ int main(int argc, char* argv[]) {
     ::QmlSandbox::refuseNativeMenus();
 
     QGuiApplication app(argc, argv);
+    // Right after the application: what the view logs is named, one line each, bounded, and never reads
+    // as the host's line (restricted/ViewLog.h).
+    ::QmlSandbox::installViewLog();
     // Before the view: it shows no window of its own, only the QQuickView below (design note O13;
     // restricted/ViewWindows.h). The shell's compositor shows a host's first toplevel only, too.
 #ifndef BASECAMP_QML_HOST_NO_WINDOW_GUARD

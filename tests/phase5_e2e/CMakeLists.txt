@@ -92,6 +92,7 @@ add_executable(phase5_e2e_test
 
     ${BASECAMP_APP}/restricted/QmlSandbox.cpp
     ${BASECAMP_APP}/restricted/ViewConsoleFrames.cpp
+    ${BASECAMP_APP}/restricted/ViewLog.cpp
     ${BASECAMP_APP}/restricted/DenyAllNAMFactory.cpp
     ${BASECAMP_APP}/restricted/DenyAllNetworkAccessManager.cpp
     ${BASECAMP_APP}/restricted/DenyAllReply.cpp

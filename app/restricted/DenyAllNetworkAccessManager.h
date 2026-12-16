@@ -4,12 +4,19 @@
 #include <QNetworkRequest>
 #include <QString>
 
+#include <memory>
+
+namespace QmlSandbox {
+class RefusalBudget;
+}
+
 class QIODevice;
 
 class DenyAllNetworkAccessManager : public QNetworkAccessManager {
 public:
     explicit DenyAllNetworkAccessManager(QObject* parent = nullptr,
-                                         const QString& pluginLabel = QString());
+                                         const QString& pluginLabel = QString(),
+                                         std::shared_ptr<QmlSandbox::RefusalBudget> budget = {});
 
 protected:
     QNetworkReply* createRequest(Operation op,
@@ -18,4 +25,5 @@ protected:
 
 private:
     QString m_pluginLabel;
+    std::shared_ptr<QmlSandbox::RefusalBudget> m_budget;
 };

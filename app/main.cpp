@@ -14,6 +14,7 @@
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
 #include "restricted/QmlOpenUrlRefusal.h"
+#include "restricted/ViewLog.h"
 #include "restricted/ViewWindows.h"
 #include "restricted/ViewEnvironment.h"
 #include "utils/BuiltInApps.h"
@@ -128,6 +129,9 @@ int main(int argc, char* argv[])
     // Before the first view: no view shows a window of its own over the shell's confirmations (design
     // note O13). The shell's windows are Qt Widgets, so it names none (restricted/ViewWindows.h).
     QmlSandbox::refuseViewWindows();
+    // Right after the application: what a view logs is named, one line each, bounded, and never reads as
+    // the shell's line (restricted/ViewLog.h).
+    QmlSandbox::installViewLog();
 
     LinkUrlInbox::installEventFilter(&app);
 

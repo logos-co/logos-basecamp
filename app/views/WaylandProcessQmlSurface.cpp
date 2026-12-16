@@ -1042,7 +1042,9 @@ void WaylandProcessQmlSurface::onChildOutput() {
         const QByteArray line = m_childOutputBuf.left(std::min(take, kMaxLine));
         m_childOutputBuf.remove(0, nl >= 0 ? nl + 1 : take);
         if (m_childOutputLogged >= kMaxLoggedPerStart) continue;
-        m_childOutputLogged += line.size();
+        // The whole line, prefix included: an empty one still costs its "[view host <app> ]" (Fable's log
+        // review §4.2).
+        m_childOutputLogged += line.size() + m_spec.appName.toUtf8().size() + 14;
         if (m_childOutputLogged >= kMaxLoggedPerStart) {
             qWarning().noquote() << "[view host" << m_spec.appName << "] more output dropped";
             continue;

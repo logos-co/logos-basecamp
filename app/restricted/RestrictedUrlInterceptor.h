@@ -8,6 +8,11 @@
 #include <QUrl>
 
 #include <atomic>
+#include <memory>
+
+namespace QmlSandbox {
+class RefusalBudget;
+}
 
 // Gates every URL the QML engine resolves for a sandboxed ui_qml module.
 //
@@ -59,6 +64,8 @@ public:
 
     // While quiet, blocks are not logged (QmlSandbox::refusedModulesInProcess's own imports).
     void setQuiet(bool quiet) { m_quiet = quiet; }
+    // The engine's refusals logged at most so many times (SandboxLogging.h); none set: every one.
+    void setRefusalBudget(std::shared_ptr<QmlSandbox::RefusalBudget> budget) { m_budget = std::move(budget); }
 
 private:
     bool isUnder(const QString& canonicalPath, const QStringList& roots) const;
@@ -66,6 +73,7 @@ private:
     bool isReservedLogosProbeInUntrustedRoot(const QString& localPath,
                                              QString* matchedName) const;
     QString labelSuffix() const;
+    bool logsThisRefusal() const;
 
     QStringList m_allowedRoots;
     QSet<QString> m_exactDirs;
@@ -76,4 +84,5 @@ private:
     QHash<QString, QString> m_refusedDirs;
     QString m_pluginLabel;
     std::atomic<bool> m_quiet{false};
+    std::shared_ptr<QmlSandbox::RefusalBudget> m_budget;
 };

@@ -172,14 +172,6 @@ private:
         return QStringLiteral("a view Qt names no engine for");
     }
 
-    // `s` in quotes, with its line breaks and other control characters escaped (QDebug's quoting).
-    static QString quoted(const QString& s)
-    {
-        QString out;
-        QDebug(&out).nospace() << s;
-        return out;
-    }
-
     QSet<const QObject*> m_allowed;
     QSet<const QObject*> m_logged;
     int m_refused = 0;

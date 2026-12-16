@@ -9,12 +9,15 @@
 #include <QQmlEngine>
 #include <QQuickImageProvider>
 
+#include <memory>
+
 #include "restricted/AllowedQtModules.h"
 #include "restricted/DenyAllNAMFactory.h"
 #include "restricted/RestrictedUrlInterceptor.h"
 #include "restricted/SandboxImages.h"
 #include "restricted/SandboxLogging.h"
 #include "restricted/ViewConsoleFrames.h"
+#include "restricted/ViewLog.h"
 #include "restricted/ViewDrops.h"
 #include "restricted/ViewWindows.h"
 
@@ -49,7 +52,9 @@ QStringList configure(QQmlEngine* engine,
     // qmldir 'plugin' line load arbitrary native code), nor a dir from
     // $QML_PLUGIN_PATH, which Qt adds to every engine.
     engine->setPluginPathList({QStringLiteral(".")});
-    engine->setNetworkAccessManagerFactory(new DenyAllNAMFactory(pluginLabel));
+    // The engine's refusals, network and import alike, logged at most so many times (SandboxLogging.h).
+    const auto refusals = std::make_shared<RefusalBudget>(pluginLabel);
+    engine->setNetworkAccessManagerFactory(new DenyAllNAMFactory(pluginLabel, refusals));
 
     // Every ui_qml engine has a private, bounded, in-memory image provider.
     // It accepts only raster data supplied by this plugin and returns opaque
@@ -105,8 +110,10 @@ QStringList configure(QQmlEngine* engine,
     // every console call gets one (ViewConsoleFrames.h).
     giveConsoleCallsAFrame(engine);
 
-    engine->addUrlInterceptor(
-        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs, exactDirs));
+    auto* interceptor =
+        new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs, exactDirs);
+    interceptor->setRefusalBudget(refusals);
+    engine->addUrlInterceptor(interceptor);
 
     // One-line summary so a post-mortem log always shows what the sandbox
     // was configured with for this plugin (install/entry dirs, whether the
@@ -122,6 +129,8 @@ QStringList configure(QQmlEngine* engine,
                     qmlEntryDir,
                     appLibDir.isEmpty() ? QStringLiteral("(none)") : appLibDir,
                     QString::number(untrustedRoots.size()));
+    // Last, outside script: what the view logs is named, one line each, bounded (ViewLog.h).
+    logViewEngine(engine, pluginLabel.isEmpty() ? QFileInfo(installDir).fileName() : pluginLabel);
     return untrustedRoots;
 }
 

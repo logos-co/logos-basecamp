@@ -24,6 +24,7 @@
 #include "IShellHost.h"
 #include "IShellView.h"
 #include "win_dll_search.h"
+#include "restricted/ViewLog.h"
 #include <QPluginLoader>
 #ifdef Q_OS_MAC
     #include "trafficLightsTitleBar.h"
@@ -133,6 +134,8 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
                qUtf8Printable(mainUiPluginPath), qUtf8Printable(loader.errorString()));
     }
     QObject* mainUiInstance = loader.instance();
+    // The shell's second file: a line whose category lives in main_ui is the shell's (restricted/ViewLog.h).
+    if (mainUiInstance) QmlSandbox::addShellModule(mainUiInstance->metaObject());
 
     // A real cast, not QMetaObject::invokeMethod("createWidget"): the string
     // form is a silent-failure path — change an argument type and both sides

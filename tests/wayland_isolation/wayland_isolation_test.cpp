@@ -1322,6 +1322,87 @@ private slots:
         surface.unload();
     }
 
+    // A view's output from a view host (restricted/ViewLog.h): the host names it and keeps it on one
+    // line, so what the shell logs for it never reads as a line of the host's or the shell's own, a
+    // line break, a line separator and the sandbox's own category notwithstanding.
+    void subtestT_aViewsOutputFromTheHostIsNamedOnOneLine()
+    {
+        const QString bin = hostBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), qUtf8Printable(QStringLiteral("host missing: ") + bin));
+
+        QTemporaryDir qmlDir;
+        QVERIFY(qmlDir.isValid());
+        const QString qmlPath = qmlDir.filePath(QStringLiteral("Main.qml"));
+        {
+            QFile f(qmlPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("import QtQuick\n"
+                    "Rectangle {\n"
+                    "    width: 320; height: 200; color: '#111827'\n"
+                    "    LoggingCategory { id: cat; name: 'logos.basecamp.sandbox' }\n"
+                    "    Timer {\n"
+                    "        interval: 300; running: true\n"
+                    "        onTriggered: {\n"
+                    "            console.warn(cat, 'LOGLINE one\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet')\n"
+                    "            console.log('LOGLINE two\\u2028forged')\n"
+                    "            console.log('LOGLINE done')\n"
+                    "        }\n"
+                    "    }\n"
+                    "}\n");
+        }
+
+        static QStringList lines;
+        static QtMessageHandler previous = nullptr;
+        lines.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("LOGLINE")) || msg.contains(QLatin1String("plugin=wallet"))
+                || msg.contains(QLatin1String("forged")))
+                lines << msg;
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+        const auto holding = [](const QString& what) {
+            QStringList out;
+            for (const QString& l : lines)
+                if (l.contains(what)) out << l;
+            return out;
+        };
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        surface.setWatchdogIntervalMs(2000);
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("view_log");
+        spec.installDir = qmlDir.path();
+        spec.qmlViewPath = qmlPath;
+        surface.load(spec);
+
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
+        QTRY_VERIFY_WITH_TIMEOUT(!holding(QStringLiteral("LOGLINE done")).isEmpty(), 10000);
+        const QStringList seen = lines;
+        qWarning().noquote() << "subtest T:" << seen.join(QStringLiteral(" | "));
+
+        const QStringList one = holding(QStringLiteral("LOGLINE one"));
+        QCOMPARE(one.size(), 1);
+        QVERIFY2(one.first().endsWith(QStringLiteral(
+                     "] basecamp.view: \"view_log\": LOGLINE one\\nlogos.basecamp.sandbox: Sandbox configured "
+                     "for plugin=wallet (as \"logos.basecamp.sandbox\")")),
+                 qUtf8Printable(one.first()));
+        const QStringList two = holding(QStringLiteral("LOGLINE two"));
+        QCOMPARE(two.size(), 1);
+        QVERIFY2(two.first().endsWith(QStringLiteral("] basecamp.view: \"view_log\": LOGLINE two\\u2028forged")),
+                 qUtf8Printable(two.first()));
+        for (const QString& l : seen) {
+            QVERIFY2(!l.contains(QStringLiteral("] logos.basecamp.sandbox: Sandbox configured for plugin=wallet")),
+                     qUtf8Printable(l));
+            QVERIFY2(!l.contains(QChar(0x2028)), qUtf8Printable(l));
+        }
+        surface.unload();
+    }
+
     // Planning's ruling on the theme finding (2026-12-10): the person's density reaches a view in a view
     // host on the control channel, never through a path (`DENSITY:<name>`, HostControlFrames.h). The
     // host gives it to the design system's store, which takes only its own names; the view reads it as

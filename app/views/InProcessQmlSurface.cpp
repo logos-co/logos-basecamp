@@ -5,6 +5,7 @@
 #include "ShellViewHost.h"
 #include "restricted/QmlSandbox.h"
 #include "restricted/SandboxImages.h"
+#include "restricted/SandboxLogging.h"
 #include "restricted/ViewDrops.h"
 
 #include <logos/qt/view/context.hpp>
@@ -222,10 +223,11 @@ void InProcessQmlSurface::mountQmlView() {
         QStringList errs;
         for (const QQmlError& e : qmlWidget->errors()) {
             errs.append(e.toString());
+            // One line for each error, its text (the view's) quoted (restricted/ViewLog.h).
+            qWarning().noquote() << "InProcessQmlSurface: QML load error for" << m_spec.appName << ":"
+                                 << QmlSandbox::quoted(e.toString());
         }
         const QString errStr = errs.join(QStringLiteral("\n"));
-        qWarning().noquote() << "InProcessQmlSurface: QML load error for" << m_spec.appName << ":"
-                             << errStr;
         delete qmlWidget;
         teardownInternal();
         emit surfaceFailed(m_spec.appName, errStr);
