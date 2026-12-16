@@ -387,6 +387,47 @@ TestCase {
         compare(spy.count, 2, "the one in use asks for nothing")
     }
 
+    // A screen reader changes the slider and the switch without the moved or
+    // toggled a drag or a click sends (screenReader: main.cpp). The change is
+    // asked for all the same, or put back while the slider is off.
+    function test_density_asks_for_a_screen_readers_change() {
+        const view = makeTallView()
+        view.densityChoice = "comfortable"
+        const slider = findChild(view, "appearance.densitySlider")
+        const match = findChild(view, "appearance.densityMatchSwitch")
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "densityRequested" })
+
+        // Between steps, nearest the one in use: back on it.
+        verify(screenReader.setValue(slider, 1.3))
+        compare(spy.count, 0)
+        compare(slider.value, 1)
+        verify(screenReader.setValue(slider, 2))
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "touch")
+        view.densityChoice = "touch"
+        verify(screenReader.doAction(slider, "Decrease"))
+        compare(spy.count, 2)
+        compare(spy.signalArguments[1][0], "comfortable")
+        view.densityChoice = "comfortable"
+
+        verify(screenReader.doAction(match, "Toggle"))
+        compare(spy.count, 3)
+        compare(spy.signalArguments[2][0], "", "back to the device's")
+        verify(!match.checked, "only the page changes it")
+
+        // Following the device: the slider asks for nothing and stays on its step.
+        view.densityChoice = ""
+        verify(match.checked)
+        verify(screenReader.setValue(slider, 0))
+        compare(spy.count, 3)
+        compare(slider.value, 1)
+
+        verify(screenReader.doAction(match, "Toggle"))
+        compare(spy.count, 4)
+        compare(spy.signalArguments[3][0], "comfortable", "keeps the size in use")
+        verify(match.checked, "only the page changes it")
+    }
+
     // The preview shows the size; nothing in it is clicked or tabbed to.
     function test_density_preview_takes_no_input() {
         const view = makeTallView()
@@ -407,7 +448,7 @@ TestCase {
         }
         walk(preview)
         compare(stops.length, 0, "Tab stops in the preview: " + stops)
-        // A screen reader's press would toggle its switch: it reads the
+        // A screen reader's Toggle would flip its switch: it reads the
         // preview as one picture instead.
         verify(sw.Accessible.ignored, "its switch is hidden from screen readers")
         compare(findChild(view, "appearance.densityPreviewFrame").Accessible.name, "Preview of the size")

@@ -325,7 +325,11 @@ Item {
                         checked: root.densityChoice === ""
                         Accessible.name: qsTr("Match this device")
                         // Off keeps the size in use. Only the page changes the choice.
-                        onToggled: {
+                        // On any change, not toggled: a screen reader's Toggle
+                        // sends no toggled.
+                        onCheckedChanged: {
+                            if (checked === (root.densityChoice === ""))
+                                return
                             root.densityRequested(checked ? "" : root.defaultDensity)
                             checked = Qt.binding(() => root.densityChoice === "")
                         }
@@ -349,9 +353,20 @@ Item {
                         enabled: root.densityChoice !== ""
                         Accessible.name: qsTr("Density")
                         Accessible.description: d.densityNames[Math.round(value)]
-                        // Asked for once it's let go, not at each step of a drag.
+                        // Asked for once it's let go, not at each step of a drag;
+                        // and for any other change to a step that isn't the one in
+                        // use, as a screen reader's, which sends no moved. Anything
+                        // else, a value between steps or a change while it follows
+                        // the device, goes back to the step in use.
                         onPressedChanged: if (!pressed) d.requestStep(value)
-                        onMoved: if (!pressed) d.requestStep(value)
+                        onValueChanged: {
+                            if (pressed || value === d.densityStep)
+                                return
+                            if (enabled && Math.round(value) !== d.densityStep)
+                                d.requestStep(value)
+                            else
+                                value = Qt.binding(() => d.densityStep)
+                        }
                     }
 
                     // Under its step; the one the handle is on stands out.
