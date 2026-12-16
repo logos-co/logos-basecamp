@@ -191,6 +191,16 @@ private slots:
                   "    onModalityChanged: if (w.modality !== Qt.ApplicationModal) w.modality = Qt.ApplicationModal }\n"
                   "  function go() { w.visible = true } }\n")
             << true << true << 1;
+        // A handler that shows the window again when it is hidden: with the guard's signals blocked
+        // first, it never runs, so the window is refused once, not again inside its own refusal (the
+        // macOS Qt-host spike §7, finding 3; Fable's native-menus review §2).
+        QTest::newRow("a Window that shows itself again when hidden")
+            << ("import QtQuick\n" + item
+                + "  property string opened: ''\n"
+                  "  Window { id: w; width: 100; height: 100\n"
+                  "    onVisibleChanged: if (!w.visible) { root.opened += 'ran;'; w.show() } }\n"
+                  "  function go() { w.visible = true } }\n")
+            << true << false << 1;
         QTest::newRow("show(), full screen and raise() every 20 ms")
             << ("import QtQuick\n" + item
                 + "  Window { id: w; width: 100; height: 100 }\n"
@@ -245,7 +255,10 @@ private slots:
         } else {
             QVERIFY(!guarded.blocked);
         }
-        if (qml.contains("property string opened")) {
+        if (qml.contains("root.opened += 'ran;'")) {
+            QCOMPARE(guarded.refused, 1);
+            QVERIFY2(guarded.opened.isEmpty(), qPrintable(guarded.opened));  // the handler never ran
+        } else if (qml.contains("property string opened")) {
             for (const char* p : {"menu;", "combo;", "tip;", "dialog;"}) {
                 QVERIFY2(open.opened.contains(QLatin1String(p)), qPrintable(open.opened));
                 QVERIFY2(guarded.opened.contains(QLatin1String(p)), qPrintable(guarded.opened));

@@ -25,9 +25,12 @@
 // Refusing the import does not do it: `Window` is a type of QtQuick itself. So one filter on the
 // application acts when a window is about to be shown (QEvent::Show, which Qt sends after it made the
 // native window and before it shows it): a QQuickWindow not named loses its native window, so nothing
-// is shown, and then its modality, else Qt still counts it as modal and the shell takes no input. The
-// modality goes last and quietly: destroying the window runs the view's handlers (onVisibleChanged),
-// and a handler could set the modality back (Fable's review of the branch §1). A
+// is shown, and then its modality, else Qt still counts it as modal and the shell takes no input. Both
+// happen with the window's signals blocked, so none of the view's handlers runs inside a refusal: a
+// handler could set the modality back (Fable's review of the branch §1), and one that shows the window
+// again on onVisibleChanged was refused again inside its own refusal, about 725 deep, until QML's stack
+// limit (the macOS Qt-host spike §7, finding 3; Fable's native-menus review §2). The modality goes
+// last. A
 // window is judged by its kind, not by whose engine made it: qmlEngine() names no engine for a popup's
 // window, nor for a window released while its view is torn down. A view's menus, combo boxes, tooltips
 // and dialogs open inside its own area (Popup.Item, the Basic style's default) and are not windows.
@@ -98,9 +101,11 @@ public:
         auto* window = qobject_cast<QQuickWindow*>(obj);
         if (!window || m_allowed.contains(window)) return false;
         logOnce(window);  // first: once destroyed, a popup's window no longer holds its items
-        window->destroy();
         {
-            const QSignalBlocker quiet(window);  // the view's handlers would set it back
+            // No handler of the view's runs inside a refusal: hiding it would show it again, and a
+            // modality it sets back would block the shell.
+            const QSignalBlocker quiet(window);
+            window->destroy();
             window->setModality(Qt::NonModal);
         }
         ++m_refused;
