@@ -56,9 +56,8 @@ Item {
         reservesCatalogNames:  root.settings.reservesCatalogNames
         buildCommits:          root.settings.buildCommits
         userDirectory:         root.settings.userDirectory
-        // ?? for a theme manager older than the density choice.
-        densityChoice:         root.themes ? root.themes.densityChoice ?? "" : ""
-        defaultDensity:        root.themes ? root.themes.defaultDensity ?? "comfortable" : "comfortable"
+        densityChoice:         root.themes ? root.themes.densityChoice : ""
+        defaultDensity:        root.themes ? root.themes.defaultDensity : "comfortable"
 
         onOpenUserDirectoryRequested: if (!root.settings.openUserDirectory())
                                           view.reportOpenUserDirectoryFailed()
