@@ -1361,9 +1361,9 @@ private slots:
             if (previous) previous(type, ctx, msg);
         });
         const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
-        const auto holding = [](const QString& what) {
+        const auto holding = [](const QStringList& in, const QString& what) {
             QStringList out;
-            for (const QString& l : lines)
+            for (const QString& l : in)
                 if (l.contains(what)) out << l;
             return out;
         };
@@ -1381,17 +1381,18 @@ private slots:
 
         QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
         QVERIFY2(failSpy.isEmpty(), failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
-        QTRY_VERIFY_WITH_TIMEOUT(!holding(QStringLiteral("LOGLINE done")).isEmpty(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!holding(lines, QStringLiteral("LOGLINE done")).isEmpty(), 10000);
+        // Taken before the summary below, which this handler takes in too.
         const QStringList seen = lines;
         qWarning().noquote() << "subtest T:" << seen.join(QStringLiteral(" | "));
 
-        const QStringList one = holding(QStringLiteral("LOGLINE one"));
+        const QStringList one = holding(seen, QStringLiteral("LOGLINE one"));
         QCOMPARE(one.size(), 1);
         QVERIFY2(one.first().endsWith(QStringLiteral(
                      "] basecamp.view: \"view_log\": LOGLINE one\\nlogos.basecamp.sandbox: Sandbox configured "
                      "for plugin=wallet (as \"logos.basecamp.sandbox\")")),
                  qUtf8Printable(one.first()));
-        const QStringList two = holding(QStringLiteral("LOGLINE two"));
+        const QStringList two = holding(seen, QStringLiteral("LOGLINE two"));
         QCOMPARE(two.size(), 1);
         QVERIFY2(two.first().endsWith(QStringLiteral("] basecamp.view: \"view_log\": LOGLINE two\\u2028forged")),
                  qUtf8Printable(two.first()));
