@@ -6,17 +6,20 @@
 #include "../app/views/ShellPromptDialog.h"
 
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHash>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPointer>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QToolTip>
+#include <QVBoxLayout>
 #include <QtTest>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
 #include <QtQuickTemplates2/private/qquickmenu_p_p.h>
@@ -589,6 +592,117 @@ private slots:
         QCOMPARE(guarded.shown, 0);
         QVERIFY2(guarded.prompt == QLatin1String("abc"), "SANDBOX BREACH: the view's popup took keys typed into the shell's prompt");
         QVERIFY2(guarded.view.isEmpty(), qPrintable(guarded.view));
+    }
+
+    // A view's QML shortcuts take no key typed into the shell's prompt (Fable's K1/P1 review §2). Qt
+    // Quick's application shortcuts match whichever window is in front, a modal sheet included
+    // (qquickshortcut.cpp), so the prompt keeps every key itself (ShellPromptDialog::event). The
+    // control is a plain QDialog with the same password line and buttons, which is what the prompt
+    // was before: there the view's shortcuts took Return, Esc and a character typed with Option
+    // (Alt). The sheet opens window-modal on the view's window, as ShellViewHost opens it. QTest
+    // sends each key as the platforms do: the ShortcutOverride first, then the shortcut map, then
+    // the key press (qnsview_keys.mm on macOS, QGuiApplicationPrivate::processKeyEvent elsewhere).
+    void aViewsShortcutTakesNoKeyFromTheShellsPrompt_data()
+    {
+        QTest::addColumn<int>("end");       // the key that ends the sheet
+        QTest::addColumn<int>("result");    // how it ends
+        QTest::addColumn<QString>("mark");  // what the view's shortcut for that key notes
+        QTest::newRow("Return confirms") << int(Qt::Key_Return) << int(QDialog::Accepted) << QStringLiteral("ret;");
+        QTest::newRow("Esc cancels") << int(Qt::Key_Escape) << int(QDialog::Rejected) << QStringLiteral("esc;");
+    }
+
+    void aViewsShortcutTakesNoKeyFromTheShellsPrompt()
+    {
+        QFETCH(int, end);
+        QFETCH(int, result);
+        QFETCH(QString, mark);
+        const QByteArray qml =
+            "import QtQuick\n"
+            "Item { id: root; width: 300; height: 300\n"
+            "  property string opened: ''\n"
+            "  Shortcut { sequence: 'Return'; context: Qt.ApplicationShortcut; onActivated: root.opened += 'ret;' }\n"
+            "  Shortcut { sequence: 'Escape'; context: Qt.ApplicationShortcut; onActivated: root.opened += 'esc;' }\n"
+            "  Shortcut { sequence: 'Alt+A'; context: Qt.ApplicationShortcut; onActivated: root.opened += 'alt;' }\n"
+            "  function go() {} }\n";
+        const QString typedValue = QStringLiteral("x") + QChar(0x00e5) + QStringLiteral("y");  // Option+A types å
+        struct Typed {
+            QString value;      // the sheet's field before the ending key
+            int finished = -1;  // how the sheet ended, or -1
+            QString view;       // what the view's shortcuts noted
+            bool ran = false;
+        };
+        const auto type = [&](bool shellPrompt) {
+            Typed typed;
+            QPointer<QDialog> sheet;
+            QLineEdit* field = nullptr;
+            const Seen seen = run(
+                qml, /*guarded=*/true, {},
+                [&](QQuickItem* root) {
+                    QQuickWidget* view = nullptr;
+                    for (QWidget* w : QApplication::topLevelWidgets())
+                        if (auto* q = qobject_cast<QQuickWidget*>(w); q && q->rootObject() == root) view = q;
+                    QVERIFY(view);
+                    if (shellPrompt) {
+                        logos::qt::view::PromptRequest req;
+                        req.title = QStringLiteral("Unlock");
+                        req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"),
+                                                                   QStringLiteral("Passphrase"), false, 0}};
+                        sheet = new ShellPromptDialog(view, QStringLiteral("demo"), req);
+                    } else {
+                        sheet = new QDialog(view);
+                        auto* layout = new QVBoxLayout(sheet);
+                        auto* line = new QLineEdit(sheet);
+                        line->setEchoMode(QLineEdit::Password);
+                        layout->addWidget(line);
+                        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, sheet);
+                        connect(buttons, &QDialogButtonBox::accepted, sheet, &QDialog::accept);
+                        connect(buttons, &QDialogButtonBox::rejected, sheet, &QDialog::reject);
+                        layout->addWidget(buttons);
+                    }
+                    connect(sheet, &QDialog::finished, sheet, [&typed](int r) { typed.finished = r; });
+                    sheet->setWindowModality(Qt::WindowModal);
+                    sheet->open();
+                    QVERIFY(QTest::qWaitForWindowExposed(sheet));
+                    field = sheet->findChild<QLineEdit*>();
+                    QVERIFY(field);
+                    field->setFocus();
+                },
+                [&](QQuickItem*) {
+                    QVERIFY(sheet && field);
+                    QTest::sendKeyEvent(QTest::Click, field, Qt::Key_X, QStringLiteral("x"), Qt::NoModifier);
+                    QTest::sendKeyEvent(QTest::Click, field, Qt::Key_A, QString(QChar(0x00e5)), Qt::AltModifier);
+                    QTest::sendKeyEvent(QTest::Click, field, Qt::Key_Y, QStringLiteral("y"), Qt::NoModifier);
+                    typed.value = field->text();
+                    QTest::sendKeyEvent(QTest::Click, field, Qt::Key(end), QString(), Qt::NoModifier);
+                    QCoreApplication::processEvents();
+                    typed.ran = true;
+                    sheet->disconnect();
+                    delete sheet.data();  // before the view, its parent, goes
+                });
+            typed.view = seen.opened;
+            if (sheet) {
+                sheet->disconnect();
+                delete sheet.data();
+            }
+            return typed;
+        };
+
+        const Typed open = type(/*shellPrompt=*/false);
+        const Typed prompt = type(/*shellPrompt=*/true);
+        qWarning().noquote() << "control: field" << (open.value == typedValue ? "got all 3 keys" : "MISSED a key")
+                             << "ended" << open.finished << "view" << open.view << "| prompt: field"
+                             << (prompt.value == typedValue ? "got all 3 keys" : "MISSED a key") << "ended"
+                             << prompt.finished << "view" << prompt.view;
+        QVERIFY(open.ran && prompt.ran);
+        // The control proves the check: there the view's shortcuts took the keys.
+        QVERIFY2(open.view.contains(mark) && open.view.contains(QLatin1String("alt;")),
+                 "the control's view took no key, so the check proves nothing");
+        QCOMPARE(open.finished, -1);
+        QVERIFY(open.value != typedValue);
+        QVERIFY2(prompt.view.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: the view's shortcuts took keys "
+                                                                  "typed into the shell's prompt: ") + prompt.view));
+        QCOMPARE(prompt.value, typedValue);
+        QCOMPARE(prompt.finished, result);
     }
 
     // The shell's own windows are Qt Widgets: with the guard on and native menus off (this test's main),

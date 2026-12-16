@@ -1,6 +1,7 @@
 #include "views/ShellPromptDialog.h"
 
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -148,6 +149,15 @@ void ShellPromptDialog::recheck()
     m_problem->setText(why);
     m_problem->setVisible(!why.isEmpty());
     m_buttons->button(QDialogButtonBox::Ok)->setEnabled(why.isEmpty() && !tooShort);
+}
+
+bool ShellPromptDialog::event(QEvent* e)
+{
+    if (e->type() == QEvent::ShortcutOverride) {
+        e->accept();
+        return true;
+    }
+    return QDialog::event(e);
 }
 
 QString ShellPromptDialog::problem() const { return m_problem->text(); }

@@ -12,7 +12,8 @@
 //   below the least, Q4), and to kMaxSecretBytes [IMPL];
 // - the values leave as UTF-8 bytes in buffers the caller owns and wipes. Qt's line edit keeps the
 //   typed text in its own string, which the shell cannot wipe; the shell is trusted (A3), and the
-//   rule is that no secret reaches a view's engine or a log.
+//   rule is that no secret reaches a view's engine or a log;
+// - every key typed into the sheet stays in it: no shortcut, a view's included, takes one (event()).
 #include "views/HostControlFrames.h"
 
 #include <logos/qt/view/host.hpp>
@@ -49,6 +50,19 @@ public:
     logos::qt::view::SecretValues takeValues();
     // Why OK is off, or empty (tests).
     QString problem() const;
+
+protected:
+    // Accepts every ShortcutOverride, so each key reaches the focused field or the sheet as a key press
+    // (Fable's K1/P1 review §2). A view's QML `Shortcut` with `context: Qt.ApplicationShortcut` matches
+    // whichever window is in front: Qt Quick's context matcher doesn't ask about a modal window, as a
+    // widget shortcut's does (qquickshortcut.cpp). Qt offers a key to the shortcuts whenever the focus
+    // widget and its parents up to this window leave the ShortcutOverride ignored, and the line edit
+    // claims only plain and Shift keys. So such a view took Return and Esc, and the sheet could be
+    // neither confirmed nor cancelled by key, and a character typed with Option (Alt), which went
+    // missing from the value. Return and Esc still confirm and cancel (QDialog::keyPressEvent). The
+    // cost: no shortcut fires while the sheet has focus, the buttons' Alt mnemonics included, and on
+    // macOS the menu bar's key equivalents (qcocoansmenu.mm asks the focus object first).
+    bool event(QEvent* e) override;
 
 private:
     void recheck();
