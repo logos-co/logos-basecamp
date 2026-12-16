@@ -6,6 +6,9 @@
 #include <QFileInfo>
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
+#include <thread>
 #include <vector>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -20,6 +23,47 @@
 namespace logos::lcn {
 
 namespace uv = logos::qt::uiview;
+
+namespace {
+
+constexpr std::uint8_t kCodeNotReady = 8;
+
+// Connects to `path` and greets it as `role` (with the reader started when `startReader`), retrying
+// while the relay refuses the hello NOT_READY: the role is still taken while it tears the last
+// connection down (up to 5 s; DAEMON.md §7c), every slot is in use, or the instance cannot name
+// itself yet. Each try is a new connection, after a pause of 20 ms doubling to 500 ms, as
+// ShellClient's. A failed connect, any other refusal or answer, and a timeout are final.
+// [IMPL; Fable's logosd v0.6.2 review, addendum]
+std::shared_ptr<uv::Connection> greetRetrying(const std::string& path, uv::Role role, int timeoutMs, bool startReader,
+                                              std::string* errorOut) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max(timeoutMs, 1));
+    auto left = [&]() {
+        return static_cast<int>(std::max<long long>(
+            0, std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now())
+                   .count()));
+    };
+    int backoffMs = 20;
+    for (;;) {
+        const int fd = connectOwnerSocket(path, std::max(left(), 1), errorOut);
+        if (fd < 0) return {};
+        auto conn = uv::Connection::adopt(fd, /*verifyPeer=*/true);
+        if (!conn) {
+            if (errorOut) *errorOut = "the view socket's connection could not be adopted";
+            return {};
+        }
+        const bool ok = startReader ? conn->open(role, std::max(left(), 1), errorOut)
+                                    : conn->greet(role, std::max(left(), 1), errorOut);
+        if (ok) return conn;
+        const std::optional<std::uint8_t> refused = conn->helloRefusal();
+        conn->close();
+        if (!refused || *refused != kCodeNotReady || left() <= 0) return {};
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::min(backoffMs, std::max(left(), 1))));
+        backoffMs = std::min(backoffMs * 2, 500);
+        if (left() <= 0) return {};
+    }
+}
+
+}  // namespace
 
 ViewConnection::ViewConnection(QString appName, QString socketPath, QString viewInstance)
     : m_appName(std::move(appName)), m_socketPath(std::move(socketPath)), m_viewInstance(std::move(viewInstance)) {}
@@ -61,14 +105,8 @@ bool ViewConnection::ensureShell(int timeoutMs, QString* errorOut) {
     if (m_shell && m_shell->isOpen()) return true;
     m_shell.reset();
     std::string err;
-    const int fd = connectOwnerSocket(m_socketPath.toStdString(), timeoutMs, &err);
-    if (fd < 0) {
-        if (errorOut) *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, QString::fromStdString(err));
-        return false;
-    }
-    auto conn = uv::Connection::adopt(fd, /*verifyPeer=*/true);
-    if (!conn || !conn->open(uv::Role::Shell, timeoutMs, &err)) {
-        if (conn) conn->close();
+    auto conn = greetRetrying(m_socketPath.toStdString(), uv::Role::Shell, timeoutMs, /*startReader=*/true, &err);
+    if (!conn) {
         if (errorOut) *errorOut = QStringLiteral("%1's view instance: %2").arg(m_appName, QString::fromStdString(err));
         return false;
     }
@@ -104,13 +142,8 @@ int ViewConnection::greetedViewFd(const QByteArray& expectedRoot, int timeoutMs,
         }
     }
     std::string err;
-    const int fd = connectOwnerSocket(m_socketPath.toStdString(), timeoutMs, &err);
-    if (fd < 0) return fail(QString::fromStdString(err));
-    auto conn = uv::Connection::adopt(fd, /*verifyPeer=*/true);
-    if (!conn->greet(uv::Role::View, timeoutMs, &err)) {
-        conn->close();
-        return fail(QString::fromStdString(err));
-    }
+    auto conn = greetRetrying(m_socketPath.toStdString(), uv::Role::View, timeoutMs, /*startReader=*/false, &err);
+    if (!conn) return fail(QString::fromStdString(err));
     if (QString::fromStdString(conn->instance()) != m_viewInstance) {
         conn->close();
         return mismatch(QStringLiteral("its view socket answers as %1, not as the pair's view %2")

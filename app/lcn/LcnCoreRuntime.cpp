@@ -1522,7 +1522,9 @@ std::shared_ptr<ViewConnection> LcnCoreRuntime::openAppView(const QString& app, 
         if (errorOut) *errorOut = QStringLiteral("%1's view is unavailable: its view instance bound no socket").arg(app);
         return {};
     }
-    const std::shared_ptr<ViewConnection> vc = ViewConnection::open(app, pair->socket, pair->view, 5000, errorOut);
+    // kRoleFreeMs: the shell hello is retried while the relay still holds the role (NOT_READY).
+    const std::shared_ptr<ViewConnection> vc =
+        ViewConnection::open(app, pair->socket, pair->view, ViewConnection::kRoleFreeMs, errorOut);
     if (!vc) return {};
     std::lock_guard<std::mutex> lock(m_viewsMu);
     auto [it, inserted] = m_views.emplace(app, vc);

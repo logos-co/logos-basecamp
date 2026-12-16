@@ -11,7 +11,9 @@
 //   then replaces the chosen file; an abort removes it; a new file swapped for another is refused and
 //   the other is left alone;
 // - the cleanup at start removes only recorded files that are still the shell's;
-// - the dialog's filter text keeps no pattern a view smuggles in a filter's name.
+// - the dialog's filter text keeps no pattern a view smuggles in a filter's name;
+// - ViewConnection retries a hello the relay refuses NOT_READY (a role still taken after a close),
+//   for both roles, until its time runs out; any other refusal is final.
 
 #include "../app/lcn/ViewConnection.h"
 #include "../app/lcn/ViewPairs.h"
@@ -797,6 +799,63 @@ private slots:
             {qv::FileFilter{QStringLiteral("Images (*);;All (*)"), {QStringLiteral("*.png"), QStringLiteral("*.jpg")}},
              qv::FileFilter{QString(), {QStringLiteral("*.txt")}}});
         QCOMPARE(text, (QStringList{QStringLiteral("Images *All * (*.png *.jpg)"), QStringLiteral("*.txt (*.txt)")}));
+    }
+
+    // The relay answers a hello NOT_READY while the role is still taken after a close: it tears the
+    // last connection down first, up to 5 s with calls in flight (logosd DAEMON.md §7c). "Restart View"
+    // greets right after killing the old host. Both roles' hellos are retried, each on a new
+    // connection, until the role is free (Fable's logosd v0.6.2 review, addendum).
+    void aRoleStillTakenIsRetried()
+    {
+        FakeViewInstance held("view:held");
+        QVERIFY(held.listen());
+        held.refuseHellos(3);
+        QString err;
+        auto vc = logos::lcn::ViewConnection::open(QStringLiteral("held"), held.path(), QStringLiteral("view:held"),
+                                                   logos::lcn::ViewConnection::kRoleFreeMs, &err);
+        QVERIFY2(vc, qPrintable(err));
+        QCOMPARE(held.hellos(), 4);  // the shell hello: three refused, the fourth ready
+
+        held.refuseHellos(2);
+        const int fd = vc->greetedViewFd(QByteArray(), logos::lcn::ViewConnection::kRoleFreeMs, &err);
+        QVERIFY2(fd >= 0, qPrintable(err));
+        ::close(fd);
+        QCOMPARE(held.hellos(), 7);  // the view hello: two refused, the third ready
+        QVERIFY(vc->isOpen());       // a passing refusal ends nothing
+    }
+
+    // Any other refusal is final at once: one hello, no retry, and its message is kept.
+    void anotherRefusalIsFinal()
+    {
+        FakeViewInstance busy("view:busy");
+        QVERIFY(busy.listen());
+        busy.refuseHellos(1, /*code=*/4);
+        QString err;
+        QElapsedTimer t;
+        t.start();
+        auto vc = logos::lcn::ViewConnection::open(QStringLiteral("busy"), busy.path(), QStringLiteral("view:busy"),
+                                                   logos::lcn::ViewConnection::kRoleFreeMs, &err);
+        QVERIFY(!vc);
+        QVERIFY2(err.contains(QStringLiteral("refused")), qPrintable(err));
+        QCOMPARE(busy.hellos(), 1);
+        QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
+    }
+
+    // A role still taken when the caller's time runs out fails with the relay's own answer.
+    void aRoleTakenPastTheDeadlineFails()
+    {
+        FakeViewInstance stuck("view:stuck");
+        QVERIFY(stuck.listen());
+        stuck.refuseHellos(1000);
+        QString err;
+        QElapsedTimer t;
+        t.start();
+        auto vc = logos::lcn::ViewConnection::open(QStringLiteral("stuck"), stuck.path(), QStringLiteral("view:stuck"),
+                                                   400, &err);
+        QVERIFY(!vc);
+        QVERIFY2(err.contains(QStringLiteral("already open")), qPrintable(err));
+        QVERIFY(stuck.hellos() > 1);
+        QVERIFY2(t.elapsed() < 3000, qPrintable(QString::number(t.elapsed())));
     }
 };
 

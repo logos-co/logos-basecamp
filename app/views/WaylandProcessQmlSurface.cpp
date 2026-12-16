@@ -546,8 +546,11 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
             return false;
         }
         QString viewErr;
-        // Greeted and checked here, so the view host never sends a hello (G974 rule 2).
-        viewFd = m_spec.viewConnection->greetedViewFd(m_spec.expectedTargetRoot, 5000, &viewErr);
+        // Greeted and checked here, so the view host never sends a hello (G974 rule 2). A restart
+        // ("Restart View") greets right after the old host was killed, while the relay may still
+        // hold the view role for that connection's calls: the hello is retried for kRoleFreeMs.
+        viewFd = m_spec.viewConnection->greetedViewFd(m_spec.expectedTargetRoot,
+                                                      logos::lcn::ViewConnection::kRoleFreeMs, &viewErr);
         if (viewFd < 0) {
             emit surfaceFailed(m_spec.appName, viewErr);
             return false;

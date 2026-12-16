@@ -28,9 +28,18 @@ namespace logos::lcn {
 
 class ViewConnection {
 public:
+    // How long a caller lets a hello be retried: a little longer than the relay holds a role after a
+    // close. logosd's relay tears the last connection down first, waiting up to 5 s for its calls
+    // (DAEMON.md §7c, CloseWaitMs), and answers a hello in that time NOT_READY. Fable's logosd v0.6.2
+    // review, addendum.
+    static constexpr int kRoleFreeMs = 7000;
+
     // Checks that `socketPath` is reachable, greeting the shell connection. Null with `errorOut`
     // set when the instance does not answer as the pair's view instance `viewInstance` (its own id
     // in `ready`, one target) would.
+    // Both roles' hellos are retried while the relay refuses them NOT_READY, on a new connection
+    // each time and with a growing pause, until `timeoutMs` runs out (pass kRoleFreeMs or more);
+    // any other refusal is final at once.
     static std::shared_ptr<ViewConnection> open(const QString& appName, const QString& socketPath,
                                                 const QString& viewInstance, int timeoutMs,
                                                 QString* errorOut = nullptr);

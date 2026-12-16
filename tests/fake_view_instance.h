@@ -112,6 +112,21 @@ public:
     // Ends every view connection, as the relay does when the pair's backend stops.
     void dropViewConnections() { m_dropViews = true; }
 
+    // Answers the next `n` hellos `error` with `code` (NOT_READY by default) and ends each of those
+    // connections, as the relay does while a role is still taken after a close (logosd DAEMON.md §7c).
+    void refuseHellos(int n, std::uint8_t code = 8)
+    {
+        std::lock_guard<std::mutex> l(m_mu);
+        m_refuseHellos = n;
+        m_refuseCode = code;
+    }
+    // Every hello received, refused or not.
+    int hellos()
+    {
+        std::lock_guard<std::mutex> l(m_mu);
+        return m_hellos;
+    }
+
     // An instance that holds its answers (Q7): `file_opened` and `file_closed` wait until release().
     void hold()
     {
@@ -167,7 +182,25 @@ private:
         const std::uint64_t reqId = req ? req->arg() : 0;
         if (o == "hello") {
             const Value* r = msg.find("role");
-            role = r && r->is(Kind::Text) && r->text_view() == "view" ? "view" : "shell";
+            const std::string asked = r && r->is(Kind::Text) && r->text_view() == "view" ? "view" : "shell";
+            bool refuse = false;
+            std::uint8_t code = 0;
+            {
+                std::lock_guard<std::mutex> l(m_mu);
+                ++m_hellos;
+                if (m_refuseHellos > 0) {
+                    --m_refuseHellos;
+                    refuse = true;
+                    code = m_refuseCode;
+                }
+            }
+            if (refuse) {
+                send(conn, Value::map({Entry{t("ev"), t("error")}, Entry{t("req_id"), u(0)}, Entry{t("code"), u(code)},
+                                       Entry{t("message"), t("a " + asked + " connection is already open")}}));
+                role = "refused";
+                return;
+            }
+            role = asked;
             send(conn, Value::map({Entry{t("ev"), t("ready")}, Entry{t("role"), t(role)},
                                    Entry{t("targets"), Value::array({Value::map(
                                                            {Entry{t("name"), t("app_backend")},
@@ -222,6 +255,7 @@ private:
         std::string role;
         while (!m_stop) {
             if (role == "view" && m_dropViews) return;
+            if (role == "refused") return;
             pollfd p{conn, POLLIN, 0};
             if (::poll(&p, 1, 50) <= 0) continue;
             std::uint8_t buf[4096];
@@ -252,6 +286,7 @@ private:
                 rx.erase(rx.begin(), rx.begin() + 4 + *len);
                 auto dec = logos::sdk::cbor::decode(body);
                 if (dec && dec->is(Kind::Map) && dec->find("msg")) handle(conn, *dec->find("msg"), role);
+                if (role == "refused") return;
             }
         }
     }
@@ -278,6 +313,9 @@ private:
     std::vector<std::thread> m_conns;  // run()'s own: joined after it
     std::atomic<bool> m_stop{false};
     std::atomic<bool> m_dropViews{false};
+    int m_refuseHellos = 0;
+    std::uint8_t m_refuseCode = 8;
+    int m_hellos = 0;
     std::mutex m_mu;
     std::deque<int> m_fds;
     std::vector<Opened> m_opened;
