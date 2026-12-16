@@ -9,7 +9,9 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network Qml Test Widgets Quick QuickWi
 # QmlPrivate: RestrictedUrlInterceptor.cpp reads a qmldir with Qt's own parser (QQmlDirParser),
 # for the tests whose srcdeps name it (libdeps: Qt6::QmlPrivate). GuiPrivate: a test that enters a
 # drag where the platform does (qpa/qwindowsysteminterface.h; libdeps: Qt6::GuiPrivate).
-find_package(Qt6 REQUIRED COMPONENTS QmlPrivate GuiPrivate)
+# QuickTemplates2Private: a test that reads whether Qt Quick makes a Menu native (qquickmenu_p_p.h;
+# libdeps: Qt6::QuickTemplates2Private).
+find_package(Qt6 REQUIRED COMPONENTS QmlPrivate GuiPrivate QuickTemplates2Private)
 find_package(spdlog QUIET)
 find_package(yaml-cpp QUIET)
 find_package(ICU QUIET COMPONENTS uc i18n)

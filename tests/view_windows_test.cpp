@@ -1,5 +1,5 @@
 // srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
-// libdeps: Qt6::QmlPrivate Qt6::GuiPrivate
+// libdeps: Qt6::QmlPrivate Qt6::GuiPrivate Qt6::QuickTemplates2Private
 
 #include "../app/restricted/ViewWindows.h"
 #include "../app/views/InProcessQmlSurface.h"
@@ -17,8 +17,11 @@
 #include <QTemporaryDir>
 #include <QToolTip>
 #include <QtTest>
+#include <QtQuickTemplates2/private/qquickmenu_p.h>
+#include <QtQuickTemplates2/private/qquickmenu_p_p.h>
 #include <private/qguiapplication_p.h>
 
+#include <functional>
 #include <memory>
 
 using namespace logos::views;
@@ -52,7 +55,9 @@ class ViewWindowsTest : public QObject {
         return n;
     }
 
-    Seen run(const QByteArray& qml, bool guarded, const QHash<QString, QByteArray>& files = {})
+    // `atLoad` sees the view's root item once it is shown, before its go().
+    Seen run(const QByteArray& qml, bool guarded, const QHash<QString, QByteArray>& files = {},
+             const std::function<void(QQuickItem*)>& atLoad = {})
     {
         Seen seen;
         const QList<QWindow*> existing = QGuiApplication::allWindows();
@@ -93,6 +98,7 @@ class ViewWindowsTest : public QObject {
         widget->resize(300, 300);
         widget->show();
         if (!QTest::qWaitForWindowExposed(widget)) return seen;
+        if (atLoad) atLoad(widget->rootObject());
         QMetaObject::invokeMethod(widget->rootObject(), "go");
         QTest::qWait(400);  // the view's timers, and Qt's own deferred shows
 
@@ -358,10 +364,64 @@ private slots:
         QVERIFY2(shows.isEmpty() || line.contains(shows), qPrintable(line));
     }
 
-    // The shell's own windows are Qt Widgets: with the guard on, its file dialog, its password prompt,
-    // a menu and a tooltip still open, and the guard refuses none of them.
+    // Native menus are off before the application exists, in both mains, as in this test's main below
+    // (the macOS Qt-host spike §7, finding 4).
+    void nativeMenusAreOffBeforeTheApplication()
+    {
+        QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuWindows));
+        const struct {
+            const char* file;
+            const char* made;
+        } mains[] = {
+            {"../app/main.cpp", "QApplication app("},
+            {"../app/qml_host/main.cpp", "QGuiApplication app("},
+        };
+        for (const auto& m : mains) {
+            QFile f(QFINDTESTDATA(m.file));
+            QVERIFY2(f.open(QIODevice::ReadOnly), m.file);
+            const QByteArray text = f.readAll();
+            const qsizetype off = text.indexOf("QmlSandbox::refuseNativeMenus();");
+            const qsizetype made = text.indexOf(m.made);
+            QVERIFY2(off >= 0 && made > off, m.file);
+        }
+    }
+
+    // A view's `Menu` with `popupType: Popup.Native` is no native menu: Qt Quick makes it a window of
+    // its own, drawn by Qt, which the guard refuses, so nothing shows and the shell keeps its input. The
+    // control: without the attribute Qt asks the platform for a native menu (on macOS an AppKit menu,
+    // which no guard sees). Qt's choice is read from QQuickMenuPrivate: this test's offscreen platform
+    // has no native menus, so what reaches the screen does not tell the two apart.
+    void aViewsNativeMenuIsDrawnByQt()
+    {
+        bool checked = false;
+        const Seen seen = run("import QtQuick\nimport QtQuick.Controls\n"
+                              "Item { id: root; width: 300; height: 300\n"
+                              "  Menu { id: m; objectName: 'nativeMenu'; popupType: Popup.Native;\n"
+                              "    MenuItem { text: 'one' } }\n"
+                              "  function go() { m.popup() } }\n",
+                              /*guarded=*/true, {}, [&checked](QQuickItem* root) {
+                                  auto* menu = root ? root->findChild<QQuickMenu*>(QStringLiteral("nativeMenu")) : nullptr;
+                                  QVERIFY(menu);
+                                  const bool nativeWith = QQuickMenuPrivate::get(menu)->useNativeMenu();
+                                  QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuWindows, false);
+                                  const bool nativeWithout = QQuickMenuPrivate::get(menu)->useNativeMenu();
+                                  QCoreApplication::setAttribute(Qt::AA_DontUseNativeMenuWindows, true);
+                                  QVERIFY(!nativeWith);    // drawn by Qt Quick
+                                  QVERIFY(nativeWithout);  // the control: a platform menu
+                                  checked = true;
+                              });
+        QVERIFY(checked);
+        QCOMPARE(seen.shown, 0);
+        QVERIFY2(seen.refused >= 1, qPrintable(QString::number(seen.refused)));
+        QVERIFY(!seen.blocked);
+    }
+
+    // The shell's own windows are Qt Widgets: with the guard on and native menus off (this test's main),
+    // its file dialog, its password prompt, a menu and a tooltip still open, and the guard refuses none
+    // of them.
     void theShellsOwnWindowsStillOpen()
     {
+        QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuWindows));
         QmlSandbox::WindowGuard guard;
 
         QFileDialog files;
@@ -396,5 +456,14 @@ private slots:
     }
 };
 
-QTEST_MAIN(ViewWindowsTest)
+// As the shell's main and the view host's do: native menus off before the application object.
+int main(int argc, char** argv)
+{
+    QmlSandbox::refuseNativeMenus();
+    QApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi, true);
+    ViewWindowsTest tc;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tc, argc, argv);
+}
 #include "view_windows_test.moc"

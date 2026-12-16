@@ -120,6 +120,10 @@ int main(int argc, char* argv[])
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
 
+    // Before the application: a view's native menu would be an AppKit menu, which the window guard
+    // below cannot see (restricted/ViewWindows.h).
+    QmlSandbox::refuseNativeMenus();
+
     QApplication app(argc, argv);
     // Before the first view: no view shows a window of its own over the shell's confirmations (design
     // note O13). The shell's windows are Qt Widgets, so it names none (restricted/ViewWindows.h).

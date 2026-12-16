@@ -431,6 +431,10 @@ int main(int argc, char* argv[]) {
     std::fputs("QT-OPENER-KEPT: a test build of the view host that keeps Qt's own opener\n", stderr);
 #endif
 
+    // Before the application: the view's native menu would be a platform menu, which the window guard
+    // below cannot see (restricted/ViewWindows.h).
+    ::QmlSandbox::refuseNativeMenus();
+
     QGuiApplication app(argc, argv);
     // Before the view: it shows no window of its own, only the QQuickView below (design note O13;
     // restricted/ViewWindows.h). The shell's compositor shows a host's first toplevel only, too.
