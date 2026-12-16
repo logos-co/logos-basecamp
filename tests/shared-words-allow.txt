@@ -4,3 +4,4 @@ Basecamp/Shell/IntentChooserDialog.qml: Install # the label of a provider's inst
 Basecamp/Shell/OnboardingStorageStep.qml: Starting Logos Storage… # onboarding's storage step, which waits for the node itself
 Basecamp/Shell/OnboardingStorageStep.qml: Apps download from GitHub meanwhile. Basecamp tries Logos Storage again with the next download. # onboarding's storage step, when the node failed
 Basecamp/Shell/OnboardingView.qml: Retry # onboarding's retry of its storage step
+Basecamp/Settings/AppearanceView.qml: Install # the density preview's sample button
