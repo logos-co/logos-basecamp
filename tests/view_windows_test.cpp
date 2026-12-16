@@ -475,7 +475,7 @@ private slots:
                   "  function go() {\n"
                   "    bar = Qt.createQmlObject('import QtQuick.Controls; MenuBar { Menu { title: \"File\"; "
                   "objectName: \"barMenu\"; MenuItem { text: \"one\" } } }', root)\n"
-                  "    bar.menuAt(0).opened.connect(function () { root.opened += 'bar;' })\n"
+                  "    bar.menuAt(0).openedChanged.connect(function () { if (bar.menuAt(0).opened) root.opened += 'bar;' })\n"
                   "    bar.menuAt(0).popup(root, 10, 20) } }\n");
     }
 
