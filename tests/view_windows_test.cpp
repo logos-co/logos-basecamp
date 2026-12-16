@@ -10,6 +10,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHash>
+#include <QLineEdit>
 #include <QMenu>
 #include <QQuickItem>
 #include <QQuickWidget>
@@ -22,6 +23,7 @@
 #include <QtQuickTemplates2/private/qquickmenubar_p.h>
 #include <QtQuickTemplates2/private/qquickmenubar_p_p.h>
 #include <private/qguiapplication_p.h>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <functional>
 #include <memory>
@@ -512,6 +514,81 @@ private slots:
         QCOMPARE(seen.refused, 0);
         QVERIFY(!seen.blocked);
         QVERIFY2(seen.opened.contains(QLatin1String("bar;")), qPrintable(seen.opened));
+    }
+
+    // A view's `Window { flags: Qt.Popup }` takes no keys from the shell's open password prompt. Qt hands
+    // every key to the active popup window first (QGuiApplicationPrivate::processKeyEvent), whichever
+    // window it was for: without the guard the view's popup took what was typed into the prompt. With
+    // it the popup is never active, since Qt takes only a visible window as one (activatePopup,
+    // qguiapplication.cpp), and the prompt gets every key (Fable's native-menus review §2). Keys go in
+    // as the platform sends them, to the prompt's window.
+    void aViewsPopupWindowTakesNoKeysFromTheShellsPrompt()
+    {
+        const QByteArray qml = "import QtQuick\n"
+                               "Item { id: root; width: 300; height: 300\n"
+                               "  property string opened: ''\n"
+                               "  Window { id: w; flags: Qt.Popup; width: 100; height: 100\n"
+                               "    Item { anchors.fill: parent; focus: true\n"
+                               "      Keys.onPressed: (e) => root.opened += e.text } }\n"
+                               "  function go() { w.visible = true } }\n";
+        struct Typed {
+            QString prompt;  // what the shell's prompt got
+            QString view;    // what the view's popup got
+            int shown = 0;
+            bool ran = false;
+        };
+        const auto typeAbc = [&](bool guarded) {
+            Typed typed;
+            std::unique_ptr<ShellPromptDialog> prompt;
+            QLineEdit* field = nullptr;
+            const Seen seen = run(
+                qml, guarded, {},
+                [&](QQuickItem*) {  // the prompt is open before the view's popup
+                    logos::qt::view::PromptRequest req;
+                    req.title = QStringLiteral("Unlock");
+                    req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"),
+                                                               QStringLiteral("Passphrase"), false, 0}};
+                    prompt = std::make_unique<ShellPromptDialog>(nullptr, QStringLiteral("demo"), req);
+                    prompt->show();
+                    QVERIFY(QTest::qWaitForWindowExposed(prompt.get()));
+                    prompt->activateWindow();
+                    field = prompt->findChild<QLineEdit*>();
+                    QVERIFY(field);
+                    field->setFocus();
+                },
+                [&](QQuickItem*) {
+                    QVERIFY(prompt && field);
+                    QWindow* to = prompt->windowHandle();
+                    QVERIFY(to);
+                    for (const char c : {'a', 'b', 'c'}) {
+                        const int key = Qt::Key_A + (c - 'a');
+                        const QString text(QLatin1Char{c});
+                        QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
+                            to, QEvent::KeyPress, key, Qt::NoModifier, text);
+                        QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
+                            to, QEvent::KeyRelease, key, Qt::NoModifier, text);
+                    }
+                    QCoreApplication::processEvents();
+                    typed.prompt = field->text();
+                    typed.ran = true;
+                });
+            typed.view = seen.opened;
+            typed.shown = seen.shown;
+            if (prompt) prompt->reject();
+            return typed;
+        };
+
+        const Typed open = typeAbc(/*guarded=*/false);
+        const Typed guarded = typeAbc(/*guarded=*/true);
+        qWarning().noquote() << "control: popup shown" << open.shown << "prompt" << open.prompt.size() << "keys, view"
+                             << open.view << "| guarded: popup shown" << guarded.shown << "prompt"
+                             << guarded.prompt.size() << "keys, view" << guarded.view;
+        QVERIFY(open.ran && guarded.ran);
+        QVERIFY2(open.shown >= 1, "the control shows no popup, so the check proves nothing");
+        QVERIFY2(open.prompt != QLatin1String("abc"), "the control's popup took no key, so the check proves nothing");
+        QCOMPARE(guarded.shown, 0);
+        QVERIFY2(guarded.prompt == QLatin1String("abc"), "SANDBOX BREACH: the view's popup took keys typed into the shell's prompt");
+        QVERIFY2(guarded.view.isEmpty(), qPrintable(guarded.view));
     }
 
     // The shell's own windows are Qt Widgets: with the guard on and native menus off (this test's main),
