@@ -16,8 +16,9 @@ class UIPluginManager;
 // WHY onAppLauncherClicked. It is the only primitive that both loads an unloaded
 // app and activates a loaded one. activateApp() only raises an already-mounted
 // widget, so an unloaded provider would hang to the activation deadline; and
-// MainUIBackend::openApp() opens the install-resolver dialog unless the AppsModel
-// row says Installed — a capability request must never become a purchase funnel.
+// MainUIBackend::openApp() hands the app to its installer app unless the
+// AppsModel row says it is installed — a capability request must never become
+// a purchase funnel.
 //
 // TWO KNOWN HOLES, stated rather than fixed: an `lgpm` install run outside
 // basecamp emits no event and there is no filesystem watcher, so the registry
