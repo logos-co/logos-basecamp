@@ -18,7 +18,8 @@
 //             `--uri=%u`, attached to the option main() reads and never a
 //             bare positional. The one shipped inside the AppImage is never
 //             seen by the system, so it is written to
-//             ~/.local/share/applications on first run.
+//             ~/.local/share/applications on first run, and the icon it names
+//             to ~/.local/share/icons/hicolor/256x256/apps.
 //   Windows — HKCU\Software\Classes\basecamp. There is no installer, and HKCU
 //             needs no elevation.
 // Idempotent: rewrites only when the content would change, so it is safe to

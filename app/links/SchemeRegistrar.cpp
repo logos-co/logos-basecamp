@@ -2,15 +2,21 @@
 
 #include "LinkUrl.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
+#include <QImage>
 #include <QProcess>
 #include <QStandardPaths>
 
 #ifdef Q_OS_WIN
 #include <QSettings>
+#endif
+
+#ifdef Q_OS_LINUX
+#include <sys/time.h>
 #endif
 
 namespace {
@@ -43,8 +49,10 @@ QString launcherPath()
     return QCoreApplication::applicationFilePath();
 }
 
-bool writeIfChanged(const QString& path, const QByteArray& content)
+bool writeIfChanged(const QString& path, const QByteArray& content, bool* wrote = nullptr)
 {
+    if (wrote)
+        *wrote = false;
     QFile existing(path);
     if (existing.exists() && existing.open(QIODevice::ReadOnly)) {
         const QByteArray current = existing.readAll();
@@ -59,7 +67,35 @@ bool writeIfChanged(const QString& path, const QByteArray& content)
     QFile out(path);
     if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate))
         return false;
+    if (wrote)
+        *wrote = true;
     return out.write(content) == content.size();
+}
+
+// The entry's Icon= name. The app menu looks it up in the icon theme, never
+// inside the AppImage, so the window's icon is put there under it (#632).
+const QLatin1String kIconName("logos-basecamp");
+
+bool writeMenuIcon(const QString& dataHome)
+{
+    const QImage icon = QImage(QStringLiteral(":/icons/logos.png"))
+        .scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QByteArray png;
+    QBuffer buffer(&png);
+    if (icon.isNull() || !buffer.open(QIODevice::WriteOnly) || !icon.save(&buffer, "PNG"))
+        return false;
+    const QString theme = dataHome + QStringLiteral("/icons/hicolor");
+    bool wrote = false;
+    if (!writeIfChanged(theme + QStringLiteral("/256x256/apps/") + kIconName
+                            + QStringLiteral(".png"),
+                        png, &wrote))
+        return false;
+    // GTK and GNOME Shell see a new icon, and stop using an older
+    // icon-theme.cache, only when the theme folder's mtime moves; a file added
+    // to an existing subfolder doesn't move it.
+    if (wrote)
+        ::utimes(QFile::encodeName(theme).constData(), nullptr);
+    return true;
 }
 #endif
 
@@ -113,10 +149,14 @@ bool registerScheme()
         return false;
     }
 
-    const QString applications =
-        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
-        + QStringLiteral("/applications");
+    const QString dataHome =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
+    const QString applications = dataHome + QStringLiteral("/applications");
     const QString path = applications + QStringLiteral("/logos-basecamp.desktop");
+
+    // Links work without the icon, so failing to write it is only logged.
+    if (!writeMenuIcon(dataHome))
+        qWarning() << "SchemeRegistrar: could not write the app menu icon under" << dataHome;
 
     // %u is what makes the OS pass the URL. Without it the app launches with no
     // argv and the click appears to do nothing — the failure this is easiest to
@@ -133,11 +173,11 @@ bool registerScheme()
                        "Type=Application\n"
                        "Name=Logos Basecamp\n"
                        "Exec=\"%1\" --uri=%u\n"
-                       "Icon=logos-basecamp\n"
+                       "Icon=%3\n"
                        "Terminal=false\n"
                        "Categories=Utility;\n"
                        "MimeType=x-scheme-handler/%2;\n")
-            .arg(exec, LinkUrl::scheme())
+            .arg(exec, LinkUrl::scheme(), kIconName)
             .toUtf8();
 
     if (!writeIfChanged(path, entry)) {
