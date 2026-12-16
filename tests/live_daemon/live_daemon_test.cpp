@@ -139,13 +139,10 @@ QByteArray rootOf(const QString& lcnbdPath) {
     return QByteArray(reinterpret_cast<const char*>(r.data()), static_cast<qsizetype>(r.size()));
 }
 
-// The view host's side: the greeted view connection Basecamp hands a view host, resumed here.
+// The view host's side: the greeted view connection Basecamp hands a view host, resumed here. The
+// instance may still be ending an earlier one: greetedViewFd itself retries the relay's NOT_READY.
 std::shared_ptr<uv::Connection> viewHostConnection(ViewConnection& view, const QByteArray& root, QString* errorOut) {
-    int fd = -1;
-    for (int i = 0; i < 50 && fd < 0; ++i) {  // the instance may still be ending an earlier one
-        fd = view.greetedViewFd(root, 5000, errorOut);
-        if (fd < 0) QThread::msleep(100);
-    }
+    const int fd = view.greetedViewFd(root, ViewConnection::kRoleFreeMs, errorOut);
     if (fd < 0) return nullptr;
     auto conn = uv::Connection::adopt(fd, /*verifyPeer=*/true);
     std::string err;
@@ -1083,12 +1080,8 @@ private slots:
         //    connections; the app opens again only through a new view connection.
         cb->close();
         cb.reset();
-        int wrong = -1;
-        for (int i = 0; i < 50; ++i) {
-            wrong = vb->greetedViewFd(a.root, 5000, &err);
-            if (wrong >= 0 || err.contains(QStringLiteral("another contract"))) break;
-            QThread::msleep(100);
-        }
+        // B's view role is still taken while logosd tears cb down: the hello is retried until then.
+        const int wrong = vb->greetedViewFd(a.root, ViewConnection::kRoleFreeMs, &err);
         QCOMPARE(wrong, -1);
         QVERIFY2(err.contains(QStringLiteral("another contract")), qUtf8Printable(err));
         QVERIFY(!vb->isOpen());
