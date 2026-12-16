@@ -2775,6 +2775,73 @@ results.push(await runTest("queued: a second Install is asked about at once and 
   }, queued.skip ? { skip: queued.skip } : { env: queued.repo.env }));
 if (queued.repo) await queued.repo.close();
 
+// B28. Two apps queued behind an install, both needing a signed package
+// that isn't installed yet: each is asked about once. The first of them
+// brings the package at the release and signer the second's plan brings,
+// which leaves that plan as approved, so the second goes ahead at its turn
+// with nothing fetched twice. Basecamp used to ask about it again, as what
+// it was planned over changed, and declining that left it uninstalled.
+// Unsigned, nothing on disk shows it is the copy approved: asked again.
+for (const signed of [true, false]) {
+  let queuedTwo;
+  try {
+    const dir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-queued-two-"));
+    const keysDir = join(dir, "keys");
+    mkdirSync(keysDir);
+    if (signed) makeSigningKey(keysDir, "xavier");
+    const lgx = (name, extra) => {
+      const file = makeLgx({ outFile: join(dir, `${name}-1.0.0.lgx`), name, version: "1.0.0",
+                             variant: process.env.LGX_VARIANT, ...extra });
+      return signed ? signLgx(file, { keysDir, key: "xavier", signer: "Xavier" }) : file;
+    };
+    queuedTwo = { repo: await serveRepository(dir, [
+      lgx("first_app", { displayName: "First App", dependencies: ["first_module"] }),
+      lgx("first_module", { type: "core" }),
+      lgx("second_app", { displayName: "Second App", dependencies: ["shared_module"] }),
+      lgx("third_app", { displayName: "Third App", dependencies: ["shared_module"] }),
+      lgx("shared_module", { type: "core" }),
+    ], { name: "queued-two-repo", displayName: "Queued Two Repo", hold: ["/first_module-1.0.0.lgx"] }) };
+  } catch (e) {
+    queuedTwo = { skip: `no ${signed ? "signed " : ""}local HTTPS repository: ${e.message}` };
+  }
+  results.push(await runTest(signed
+    ? "queued: two apps queued behind an install, needing the same package, are each asked once"
+    : "queued: two apps queued behind an install, needing the same unsigned package, the second is asked again",
+    async ({ app, userDir }) => {
+      const { repo } = queuedTwo;
+      const fetched = (name) => repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")).length;
+      const { gate, openGate, approve } = await firstOnItsWay(app, repo, { held: "/first_module-1.0.0.lgx" });
+      await openGate("second_app");
+      await approve();
+      await openGate("third_app");
+      await approve();
+      assertEq(fetched("shared_module"), 0, "shared_module fetched while both wait");
+
+      repo.release("/first_module-1.0.0.lgx");
+      await app.requireObject("sidebar.app.first_app", 60000);
+      // Each installs at its turn; unsigned, the second is asked about again.
+      let askedAgain = false;
+      for (const start = Date.now();;) {
+        const asked = await app.evalOn(gate, "visible ? moduleName : ''");
+        if (asked) {
+          if (signed || asked !== "third_app" || askedAgain)
+            throw new Error(`Basecamp asked about ${asked} again at its turn`);
+          askedAgain = true;
+          await approveGate(app, gate, "third_app");
+        }
+        if (await app.findByObjectName("sidebar.app.second_app")
+            && await app.findByObjectName("sidebar.app.third_app")) break;
+        if (Date.now() - start > 90000) throw new Error("second_app and third_app did not both install within 90 s");
+        await sleep(250);
+      }
+      if (!signed && !askedAgain)
+        throw new Error("Basecamp didn't ask about third_app again, though its shared_module is unsigned");
+      if (!existsSync(join(userDir, "plugins", "third_app"))) throw new Error("third_app is not installed");
+      assertEq(fetched("shared_module"), 1, "times shared_module was fetched");
+    }, queuedTwo.skip ? { skip: queuedTwo.skip } : { env: queuedTwo.repo.env }));
+  if (queuedTwo.repo) await queuedTwo.repo.close();
+}
+
 
 // B17. Trusting one publisher trusts only that one: after "Trust & install"
 // for Acme's app, Globex's app, which App Manager says nobody trusts yet,
