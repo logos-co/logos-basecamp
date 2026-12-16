@@ -1312,10 +1312,12 @@ private slots:
         QVERIFY(pid > 0);
         QTRY_VERIFY_WITH_TIMEOUT(said("CONSOLE called") == 1 || crashSpy.count() > 0, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(said("CONSOLE survived") == 1 || crashSpy.count() > 0, 10000);
+        // Counted before the summary below, which this handler takes in too.
+        const int survived = said("CONSOLE survived");
         // This process, the shell, is still running here either way.
         qWarning().noquote() << "subtest S: crashed" << crashSpy.count() << "|" << lines.join(QStringLiteral(" | "));
         QVERIFY2(crashSpy.isEmpty(), "the view host died of a frameless console call");
-        QCOMPARE(said("CONSOLE survived"), 1);
+        QCOMPARE(survived, 1);
         QVERIFY2(::kill(static_cast<pid_t>(pid), 0) == 0, "the view host is gone");
         surface.unload();
     }

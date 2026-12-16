@@ -94,7 +94,8 @@ private slots:
         QTest::addColumn<QByteArray>("call");
         QTest::addColumn<QString>("logged");  // a line the call still logs, if any
         QTest::addColumn<QString>("from");    // the file of that line
-        const QString frame = QStringLiteral(" @ basecamp-console-frame:");
+        // QJSEngine::evaluate makes the frame's name a file URL.
+        const QString frame = QStringLiteral(" @ file:basecamp-console-frame:");
         const QString view = QStringLiteral("Main.qml:");
 
         QTest::newRow("Qt.callLater(console.count)")
