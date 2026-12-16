@@ -1,5 +1,5 @@
 // srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
-// libdeps: Qt6::QmlPrivate Qt6::GuiPrivate Qt6::QuickTemplates2Private
+// libdeps: Qt6::QmlPrivate Qt6::GuiPrivate Qt6::QuickPrivate Qt6::QuickTemplates2Private
 
 #include "../app/restricted/ViewWindows.h"
 #include "../app/views/InProcessQmlSurface.h"
