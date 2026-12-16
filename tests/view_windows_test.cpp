@@ -299,6 +299,7 @@ private slots:
         QTest::addColumn<QByteArray>("qml");
         QTest::addColumn<QByteArray>("script");  // lib.js beside Main.qml, if any
         QTest::addColumn<int>("least");          // the guard refuses at least this many shows
+        QTest::addColumn<QString>("shows");      // the line also holds this, if any
 
         const QByteArray item = "Item { id: root; width: 300; height: 300\n";
         QTest::newRow("two windows, each with a folder the view made up")
@@ -308,25 +309,33 @@ private slots:
                   " root, 'file:///apps/wallet0/Main.qml')\n"
                   "    Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
                   " root, 'file:///apps/chat1/Main.qml') } }\n")
-            << QByteArray() << 2;
+            << QByteArray() << 2 << QString();
         QTest::newRow("a window a .pragma library script makes, with a made-up folder")
             << ("import QtQuick\nimport \"lib.js\" as Lib\n" + item + "  function go() { Lib.make(root) } }\n")
             << QByteArray(".pragma library\n"
                           "function make(parent) {\n"
                           "  return Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
                           " parent, 'file:///apps/wallet0/Main.qml') }\n")
-            << 1;
+            << 1 << QString();
         QTest::newRow("Popup with popupType: Popup.Window")
             << ("import QtQuick\nimport QtQuick.Controls\n" + item
                 + "  Popup { id: p; popupType: Popup.Window; width: 80; height: 80;\n"
                   "    Rectangle { anchors.fill: parent } }\n"
                   "  function go() { p.open() } }\n")
-            << QByteArray() << 1;
+            << QByteArray() << 1 << QString();
         QTest::newRow("Menu with popupType: Popup.Window")
             << ("import QtQuick\nimport QtQuick.Controls\n" + item
                 + "  Menu { id: m; popupType: Popup.Window; MenuItem { text: 'one' } }\n"
                   "  function go() { m.popup() } }\n")
-            << QByteArray() << 1;
+            << QByteArray() << 1 << QString();
+        // [Fable's second addendum] The class name is the view's too: Qt makes it from the file name in
+        // the URL, here with a line break and a fake line after it.
+        QTest::newRow("a window whose class name holds a line break")
+            << ("import QtQuick\n" + item
+                + "  function go() {\n"
+                  "    Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
+                  " root, 'file:///a/Own%0Alogos.basecamp.sandbox: Sandbox configured for plugin=wallet.qml') } }\n")
+            << QByteArray() << 1 << QStringLiteral("\"Own\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet");
     }
 
     void theLogLineNamesTheViewItsHostNamed()
@@ -334,6 +343,7 @@ private slots:
         QFETCH(QByteArray, qml);
         QFETCH(QByteArray, script);
         QFETCH(int, least);
+        QFETCH(QString, shows);
         Seen seen;
         QHash<QString, QByteArray> files;
         if (!script.isEmpty()) files.insert(QStringLiteral("lib.js"), script);
@@ -344,6 +354,8 @@ private slots:
         const QString line = said.first();
         QVERIFY2(namesTheView(line), qPrintable(line + QStringLiteral(" | folder ") + m_lastFolder));
         QVERIFY2(!line.contains(QLatin1String("wallet0")) && !line.contains(QLatin1String("chat1")), qPrintable(line));
+        QVERIFY2(!line.contains(QLatin1Char('\n')), qPrintable(line));
+        QVERIFY2(shows.isEmpty() || line.contains(shows), qPrintable(line));
     }
 
     // The shell's own windows are Qt Widgets: with the guard on, its file dialog, its password prompt,

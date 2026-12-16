@@ -86,9 +86,10 @@ public:
 
 private:
     // One line per view, not per refusal: a view that keeps showing its windows says so once, by its
-    // engine, as long as the engine lives. It names the view as the host named its engine; the title is
-    // the view's own text, so it goes in quoted, its line breaks escaped, and cannot make a log line of
-    // its own (Fable's review of the branch §4 and its addendum).
+    // engine, as long as the engine lives. It names the view as the host named its engine. The title and
+    // the class name are the view's own text (Qt makes a QML type's class name from the file name in the
+    // URL the view gives Qt.createQmlObject), so they go in quoted, their line breaks escaped, and cannot
+    // make a log line of their own (Fable's review of the branch §4 and its addenda).
     void logOnce(QQuickWindow* window)
     {
         QQmlContext* context = contextOf(window);
@@ -101,7 +102,7 @@ private:
         qCWarning(lcBasecampSandbox).noquote()
             << QStringLiteral("Refused a window a view opened: %1 showed a %2 titled %3; a view shows no window of "
                               "its own")
-                   .arg(whoIs(engine, context), QString::fromLatin1(window->metaObject()->className()),
+                   .arg(whoIs(engine, context), quoted(QString::fromUtf8(window->metaObject()->className())),
                         quoted(window->title()));
     }
 
