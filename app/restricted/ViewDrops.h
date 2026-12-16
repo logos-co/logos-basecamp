@@ -13,13 +13,18 @@
 // No drops on a view (QML surface design §2 item 3, step 1): a DropArea hands a view a dropped file's
 // path. Header-only so the view host's and the shell's surfaces share it without the sandbox's sources.
 //
-// One filter on the application refuses the drag events the platform delivers (spontaneous: a drag
-// from another window, another app or the desktop) to:
+// One filter on the application refuses every drag event delivered to:
 //   * every window that shows a view of an engine QmlSandbox::configure() set up, or that such a view
 //     made (`Window {}`) — the view host's window included;
-//   * each widget refuseDrops() names: QQuickWidget hands a drag to its window directly, past the
-//     filter, so the widget refuses every drag event (and its acceptDrops is set false by the caller).
-// Qt Quick's own Drag inside a view is not the platform's, so it keeps working.
+//   * each widget or window refuseDrops() names: QQuickWidget hands a drag to its window directly,
+//     past the filter, so the widget refuses every drag event (and its acceptDrops is set false by
+//     the caller); the view host names its QQuickView, which shows a view before its root is set.
+// A drag from another window, another app or the desktop is not told apart by spontaneous(): the
+// platform enters it through QWindowSystemInterface and Qt sends every drag event on with sendEvent,
+// unmarked (qguiapplication.cpp processDrag, processDrop; QWindowContainer forwards the same way).
+// Qt Quick's own Drag inside a view (Drag.Internal) is delivered to items by the window's delivery
+// agent, past the application's filters, so it keeps working; a view's Drag.Automatic goes through
+// the platform and is refused like any other.
 namespace QmlSandbox {
 namespace detail {
 
@@ -46,7 +51,7 @@ public:
     bool eventFilter(QObject* obj, QEvent* e) override
     {
         if (!isDragEvent(e->type())) return false;
-        if (!m_targets.contains(obj) && !(e->spontaneous() && showsAView(obj))) return false;
+        if (!m_targets.contains(obj) && !showsAView(obj)) return false;
         if (e->type() != QEvent::DragLeave) {
             auto* drop = static_cast<QDropEvent*>(e);
             drop->setDropAction(Qt::IgnoreAction);
@@ -92,7 +97,7 @@ inline void refuseDropsOfEngine(QQmlEngine* engine)
     if (detail::DropRefuser* r = detail::dropRefuser()) r->addEngine(engine);
 }
 
-// `target`, a widget that shows a view, refuses drops.
+// `target`, a widget or window that shows a view, refuses drops.
 inline void refuseDrops(QObject* target)
 {
     if (detail::DropRefuser* r = detail::dropRefuser()) r->addTarget(target);

@@ -126,8 +126,9 @@ struct WipeProbeGuard {
     WipeProbeGuard& operator=(const WipeProbeGuard&) = delete;
 };
 
-// A drag of `file` from outside, as the platform delivers it (spontaneous), onto `target`: enter,
-// move, drop. Through notify(), as QtTest sends input: sendEvent() clears the flag.
+// A drag of `file` from outside onto `target`, marked spontaneous by hand: enter, move, drop.
+// Through notify(), as QtTest sends input: sendEvent() clears the flag. Qt never marks a real drag so
+// (platformDropOnto below); this is the second way the drop test tries.
 void dragFileOnto(QWidget* target, const QString& file)
 {
     QMimeData mime;

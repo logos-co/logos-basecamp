@@ -34,6 +34,7 @@
 #include "restricted/SandboxImages.h"
 #include "restricted/QmlOpenUrlRefusal.h"
 #include "restricted/ViewEnvironment.h"
+#include "restricted/ViewDrops.h"
 
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
@@ -603,6 +604,9 @@ int main(int argc, char* argv[]) {
     view.setResizeMode(QQuickView::SizeRootObjectToView);
     view.setTitle(appName);
     view.resize(initWidth, initHeight);
+    // No drops on the view (QML surface design §2 item 3): named outright, as the shell names its
+    // QQuickWidget, so it refuses a drag from the start, before the view's root is in it (ViewDrops.h).
+    ::QmlSandbox::refuseDrops(&view);
 
     // Control socket reader on the Qt GUI thread: handles PING -> PONG, RESIZE, DENSITY, QUIT.
     // Because this runs strictly on the main GUI thread, a hostile QML `while(true){}`

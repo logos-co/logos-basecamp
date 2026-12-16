@@ -154,8 +154,9 @@ int runQmlCheck(const QString& path, QString* output)
     return p.exitCode();
 }
 
-// A drag of `file` from outside, as the platform delivers it (spontaneous), onto `target` at (50, 50):
-// enter, move, drop. Through notify(), as QtTest sends input: sendEvent() clears the flag.
+// A drag of `file` from outside onto `target` at (50, 50), marked spontaneous by hand: enter, move,
+// drop. Through notify(), as QtTest sends input: sendEvent() clears the flag. Qt never marks a real
+// drag so (platformDropOnto below); this is the second way the drop tests try.
 void dragFileOnto(QObject* target, const QString& file)
 {
     QMimeData mime;
