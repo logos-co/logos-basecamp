@@ -83,13 +83,29 @@ jobs:
     environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
     # Self-hosted when the WINDOWS_RUNNER repo variable holds a JSON label array
     # (["self-hosted","linux","x64"]); clear it to fall back to GitHub-hosted.
+    # PRs from forks get no repo variables, so they always build GitHub-hosted.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '["ubuntu-latest"]') }}
+    # Two hours on GitHub's runner instead of the default six, which a build
+    # swapping hard would otherwise hold. The self-hosted runner keeps six.
+    timeout-minutes: ${{ vars.WINDOWS_RUNNER && 360 || 120 }}
 
     steps:
       # Frees a self-hosted workspace left read-only by an earlier run. Must
       # precede checkout: checkout's own clean is what fails on one.
       - name: Make the persisted workspace writable
         run: chmod -R u+w . || true
+
+      # GitHub's runner has 16 GB and evaluating a Windows target takes over
+      # 11 GiB, so swap is the margin; scripts/ci-nix-build.sh does the rest.
+      - name: Add swap on GitHub's runner
+        if: runner.environment == 'github-hosted'
+        run: |
+          free -m; swapon --show
+          if ! { sudo fallocate -l 12G /nix-swap && sudo chmod 600 /nix-swap \
+                 && sudo mkswap /nix-swap >/dev/null && sudo swapon /nix-swap; }; then
+            echo "::warning::Could not add swap; building without it."
+          fi
+          free -m; swapon --show
 
       - uses: actions/checkout@v4
 
@@ -104,8 +120,8 @@ jobs:
       # never runs it, so a build-time assertion is the only signal there is.
       - name: One-runtime symbol gate
         run: |
-          nix build .#packages.x86_64-windows.symbol-gate -L
-          nix build .#packages.x86_64-windows.symbol-gate-negative -L
+          scripts/ci-nix-build.sh .#packages.x86_64-windows.symbol-gate -L
+          scripts/ci-nix-build.sh .#packages.x86_64-windows.symbol-gate-negative -L
 
       # The installer is the only Windows artifact. It builds bin-bundle-dir
       # transitively, so dropping the separate bundle + zip steps costs no
@@ -118,7 +134,7 @@ jobs:
       # and never runs it, so a build-time check is the only signal a
       # regression to a console-subsystem image would produce.
       - name: Build the Windows installer
-        run: nix build .#packages.x86_64-windows.bin-installer -L -o result-installer
+        run: scripts/ci-nix-build.sh .#packages.x86_64-windows.bin-installer -L -o result-installer
 
       - name: Stage the installer
         run: |
