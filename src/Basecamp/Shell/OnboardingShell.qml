@@ -1,5 +1,6 @@
 import QtQuick
 
+import Logos.Controls
 import Logos.Theme
 import Logos.Icons
 import Basecamp.Icons
@@ -7,11 +8,13 @@ import Basecamp.Icons
 // Root of the first-run onboarding layer, which covers the window until the
 // user has chosen how apps download. The only onboarding file that reaches the
 // backend: the views below emit signals.
-Rectangle {
+LogosSurface {
     id: root
+    objectName: "onboarding.page"
 
     signal finished()
 
+    slot: "background"
     color: Theme.palette.background
 
     OnboardingView {

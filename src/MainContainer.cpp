@@ -5,6 +5,7 @@
 #include "ThemeColours.h"
 #include "ShortcutBridge.h"
 #include "SidebarTooltip.h"
+#include "ViewPlacement.h"
 #include <ThemeManager.h>
 #include "WorkspaceArea.h"
 
@@ -205,7 +206,8 @@ void MainContainer::detachFromHost()
 
 void MainContainer::setupUi()
 {
-    ThemeColours::fillWithBackground(this);
+    // The window's background, gradient and all; the views paint over it.
+    ThemeColours::paintBackground(this);
 
     // Create main horizontal layout
     m_mainLayout = new QHBoxLayout(this);
@@ -224,6 +226,7 @@ void MainContainer::setupUi()
     m_sidebarWidget->setMaximumWidth(80);
     // set clear color to sidebar so that rounded corners don't show white
     ThemeColours::clearToBackground(m_sidebarWidget);
+    ViewPlacement::follow(m_sidebarWidget);
 
     // === CONTENT AREA (vertical layout with stack + app launcher) ===
     QWidget* contentArea = new QWidget(this);
@@ -244,6 +247,7 @@ void MainContainer::setupUi()
     m_contentWidget = new QQuickWidget(m_contentStack);
     m_contentWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(m_contentWidget);
+    ViewPlacement::follow(m_contentWidget);
     m_contentWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
     m_contentWidget->rootContext()->setContextProperty("themeManager", m_themeManager);
     ShellDevQml::load(m_contentWidget,
@@ -335,6 +339,7 @@ void MainContainer::setupUi()
         m_onboardingWidget = new QQuickWidget(this);
         m_onboardingWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
         ThemeColours::clearToBackground(m_onboardingWidget);
+        ViewPlacement::follow(m_onboardingWidget);
         m_onboardingWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
         ShellDevQml::load(m_onboardingWidget,
             QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/OnboardingShell.qml")),
@@ -592,7 +597,7 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
             m_contentStack->removeWidget(placeholder);
             placeholder->deleteLater();
         }
-        if (m_workspaceArea) m_workspaceArea->followAppViewWidth(widget);
+        if (m_workspaceArea) m_workspaceArea->followAppView(widget);
         // A new pane's QML just materialised — ask the bridge to pick up any
         // Shortcut { } blocks inside it. Deferred, so the QML tree has time to
         // instantiate.
@@ -649,6 +654,7 @@ QQuickWidget* MainContainer::makeAppStoppedPanel(const QString& name)
     auto* panel = new QQuickWidget;
     panel->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(panel);
+    ViewPlacement::follow(panel);
     panel->setSource(QUrl(QStringLiteral(
         "qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/AppStoppedPanel.qml")));
     QObject* root = panel->rootObject();

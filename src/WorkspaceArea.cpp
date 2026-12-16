@@ -1,6 +1,7 @@
 #include "WorkspaceArea.h"
 #include "ShellDevQml.h"
 #include "ThemeColours.h"
+#include "ViewPlacement.h"
 #include <ThemeManager.h>
 
 #include <QApplication>
@@ -56,7 +57,7 @@ public:
 
 // Overlay that "punches" antialiased rounded corners into the dock
 // content. Sits above the plugin widget. In the 4 corner regions it
-// paints the shell color, hiding the plugin's square corners; the
+// paints the shell's background, hiding the plugin's square corners; the
 // interior is left transparent so the plugin shows through unmodified.
 // This is why the rounded edges look smooth — QPainter antialiasing on
 // the QPainterPath — instead of the staircase you get with setMask
@@ -71,7 +72,9 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
         setAutoFillBackground(false);
-        connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::paletteChanged, this, [this] { update(); });
+        auto* store = Logos::ThemeStore::instance();
+        connect(store, &Logos::ThemeStore::paletteChanged, this, [this] { update(); });
+        connect(store, &Logos::ThemeStore::gradientsChanged, this, [this] { update(); });
     }
 
 protected:
@@ -85,8 +88,7 @@ protected:
         QPainterPath inner;
         inner.addRoundedRect(rect(), m_radius, m_radius);
 
-        p.fillPath(outer.subtracted(inner),
-                   ThemeColours::color("background"));
+        p.fillPath(outer.subtracted(inner), ThemeColours::background(this));
     }
 
 private:
@@ -238,13 +240,14 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
                    | QMainWindow::AnimatedDocks);
     setTabPosition(Qt::AllDockWidgetAreas, QTabWidget::North);
 
-    ThemeColours::fillWithBackground(this);
+    ThemeColours::paintBackground(this);
     setContentsMargins(0, 0, 0, 0);
 
     if (backend) {
         m_welcomeWidget = new QQuickWidget(this);
         m_welcomeWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
         ThemeColours::clearToBackground(m_welcomeWidget);
+        ViewPlacement::follow(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);
         ShellDevQml::load(m_welcomeWidget,
             QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomePage.qml")),
@@ -463,7 +466,7 @@ void WorkspaceArea::addPluginDock(QWidget* pluginWidget,
     }
     dock->installEventFilter(this);
     pluginWidget->installEventFilter(this);
-    followAppViewWidth(pluginWidget);
+    followAppView(pluginWidget);
 
     const QIcon icon = pluginWidget->windowIcon();
     if (!icon.isNull()) dock->setWindowIcon(icon);
@@ -585,19 +588,20 @@ void WorkspaceArea::removePluginDock(QWidget* pluginWidget)
     if (!name.isEmpty()) removePluginDock(name);
 }
 
-void WorkspaceArea::followAppViewWidth(QWidget* appView)
+void WorkspaceArea::followAppView(QWidget* appView)
 {
-    followQuickWidgetWidth(appQuickWidget(appView));
+    followQuickWidget(appQuickWidget(appView));
     // The app side's hot-reload view replaces its QQuickWidget on every save.
     if (appView && appView->metaObject()->indexOfSignal("viewReplaced(QQuickWidget*)") >= 0)
         connect(appView, SIGNAL(viewReplaced(QQuickWidget*)),
-                this, SLOT(followQuickWidgetWidth(QQuickWidget*)), Qt::UniqueConnection);
+                this, SLOT(followQuickWidget(QQuickWidget*)), Qt::UniqueConnection);
 }
 
-void WorkspaceArea::followQuickWidgetWidth(QQuickWidget* view)
+void WorkspaceArea::followQuickWidget(QQuickWidget* view)
 {
     if (auto* root = view ? qobject_cast<QQuickItem*>(view->rootObject()) : nullptr)
         Logos::ThemeManager::followViewWidth(root);
+    ViewPlacement::follow(view);
 }
 
 bool WorkspaceArea::showStoppedPanel(QWidget* pluginWidget, QWidget* panel)
@@ -643,16 +647,16 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
     ThemeColours::bind(tabBar, [tabBar] {
         tabBar->setStyleSheet(QStringLiteral(R"(
             QTabBar {
-                background: %1;
+                background: transparent;
                 border: none;
                 qproperty-drawBase: false;
             }
 
             QTabBar::tab {
-                background: %2;
-                color: %3;
+                background: %1;
+                color: %2;
 
-                padding: 0px %6px 0px %7px;
+                padding: 0px %5px 0px %6px;
                 margin-right: 10px;
 
                 border-top-left-radius: 10px;
@@ -662,15 +666,14 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
             }
 
             QTabBar::tab:!selected {
-                background: %4;
-                color: %5;
+                background: %3;
+                color: %4;
             }
 
             QTabBar::tab:hover {
-                background: %2;
+                background: %1;
             }
-        )").arg(ThemeColours::css("background"),
-                ThemeColours::css("backgroundSecondary"),
+        )").arg(ThemeColours::css("backgroundSecondary"),
                 ThemeColours::css("textSecondary"),
                 ThemeColours::css("backgroundSecondary", 0.6),
                 ThemeColours::css("textTertiary"))

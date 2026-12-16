@@ -13,6 +13,7 @@
 #include "AppsModel.h"
 #include "ModulesFilterProxy.h"
 #include "InstallEnums.h"
+#include "ShellSections.h"
 
 // The catalogue model, filled by a test as the backend fills it.
 class TestAppsModel : public AppsModel {
@@ -58,6 +59,10 @@ public slots:
         qmlRegisterUncreatableType<InstallStatus>("Basecamp.Backend", 1, 0,
             "InstallStatus",
             QStringLiteral("Use InstallStatus.Installed etc.; not instantiable."));
+        // The sidebar's sections, as main_ui's Basecamp.Backend has them.
+        qmlRegisterUncreatableType<ShellSection>("Basecamp.Backend", 1, 0,
+            "ShellSection",
+            QStringLiteral("Use ShellSection.Workspace etc.; not instantiable."));
         qmlRegisterType<AppsFilterProxy>("Basecamp.Backend", 1, 0, "AppsFilterProxy");
         qmlRegisterType<ModulesFilterProxy>("Basecamp.Backend", 1, 0, "ModulesFilterProxy");
         qmlRegisterType<TestAppsModel>("BasecampTests", 1, 0, "TestAppsModel");

@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
-Rectangle {
+LogosSurface {
     id: root
     objectName: "appStopped.root"
 
@@ -15,6 +15,7 @@ Rectangle {
     signal reopenRequested(string appId)
     signal closeRequested(string appId)
 
+    slot: "background"
     color: Theme.palette.background
 
     ColumnLayout {

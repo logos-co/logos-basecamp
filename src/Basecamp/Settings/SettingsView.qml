@@ -6,7 +6,8 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 
-Rectangle {
+// The page: the theme's background gradient where it has one.
+LogosSurface {
     id: root
 
     property var    repositories:        []
@@ -111,6 +112,7 @@ Rectangle {
         readonly property bool searchable: !!openInspector && !openInspector.canGoBack
     }
 
+    slot: "background"
     color: Theme.palette.background
 
     LogosSections {

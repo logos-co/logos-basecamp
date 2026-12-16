@@ -43,6 +43,7 @@ add_executable(qml_tests
     # so it must be listed or the link fails on InstallStatus'
     # staticMetaObject.
     ${BASECAMP_SRC}/interfaces/InstallEnums.h
+    ${BASECAMP_SRC}/interfaces/ShellSections.h   # Q_OBJECT, for moc
 )
 target_include_directories(qml_tests PRIVATE
     ${BASECAMP_SRC}

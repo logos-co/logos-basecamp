@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import Logos.Theme
 
 import Basecamp.Settings
 import Basecamp.Backend
@@ -56,11 +55,6 @@ Item {
                          "from", requesterName)
             backend.respondToShellIntent(requestId, false, ({}), "unavailable")
         }
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        color: Theme.palette.background
     }
 
     // Settings, the one content view left here. Apps (backend idx 0) is the

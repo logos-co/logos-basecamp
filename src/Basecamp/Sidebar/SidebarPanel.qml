@@ -55,6 +55,16 @@ Control {
         readonly property int systemTitleBarPadding: Qt.platform.os === "osx" ? 30: 0
     }
 
+    // The page around the card, under it (a Control's background is at z -1):
+    // the theme's background gradient where it has one.
+    LogosSurface {
+        objectName: "sidebar.page"
+        anchors.fill: parent
+        z: -2
+        slot: "background"
+        color: Theme.palette.background
+    }
+
     background: Rectangle {
         radius: Theme.spacing.radiusXlarge
         color: Theme.palette.backgroundSecondary

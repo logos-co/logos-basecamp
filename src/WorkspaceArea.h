@@ -43,7 +43,9 @@ public:
     void removePluginDock(QWidget* pluginWidget);
     void activatePluginDock(QWidget* pluginWidget);
     bool showStoppedPanel(QWidget* pluginWidget, QWidget* panel);
-    void followAppViewWidth(QWidget* appView);
+    // An app's view follows its width and its place in the window (for the
+    // theme's background gradient), across hot reloads.
+    void followAppView(QWidget* appView);
 
     QDockWidget* dockFor(const QString& moduleName) const { return m_docks.value(moduleName); }
     QString nameForWidget(QWidget* w) const;
@@ -73,7 +75,7 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private slots:
-    void followQuickWidgetWidth(QQuickWidget* view);
+    void followQuickWidget(QQuickWidget* view);
 
 private:
     void wireWelcomePage(QObject* root);
