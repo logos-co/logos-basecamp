@@ -24,8 +24,8 @@ endif()
 # Zero Qt6::RemoteObjects, zero legacy liblogos / logos-protocol / logos-qt-host / liblgx.
 find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
 # QtQml's private API, re-checked on a Qt upgrade: restricted/QmlOpenUrlRefusal.cpp refuses
-# Qt.openUrlExternally, and restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with
-# Qt's own parser, QQmlDirParser.
+# Qt.openUrlExternally, restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with
+# Qt's own parser, QQmlDirParser, and restricted/ViewConsoleFrames.cpp swaps a view's console members.
 find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS WaylandCompositor QUIET)
@@ -228,6 +228,7 @@ set(PROJECT_SOURCES
     restricted/DenyAllNAMFactory.cpp
     restricted/RestrictedUrlInterceptor.cpp
     restricted/QmlSandbox.cpp
+    restricted/ViewConsoleFrames.cpp
     restricted/SandboxImages.cpp
     restricted/SandboxImages.h
     restricted/SandboxLogging.cpp

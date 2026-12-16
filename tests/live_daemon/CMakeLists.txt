@@ -46,6 +46,7 @@ add_executable(live_daemon_test
     ${BASECAMP_APP}/views/HostControlFrames.cpp
     ${BASECAMP_APP}/QmlHotReload.cpp
     ${BASECAMP_APP}/restricted/QmlSandbox.cpp
+    ${BASECAMP_APP}/restricted/ViewConsoleFrames.cpp
     ${BASECAMP_APP}/restricted/DenyAllNAMFactory.cpp
     ${BASECAMP_APP}/restricted/DenyAllNetworkAccessManager.cpp
     ${BASECAMP_APP}/restricted/DenyAllReply.cpp

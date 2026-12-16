@@ -1,6 +1,7 @@
-// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/ViewConsoleFrames.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
 // libdeps: Qt6::QmlPrivate
 
+#include "../app/restricted/ViewConsoleFrames.h"
 #include "../app/views/InProcessQmlSurface.h"
 
 #include <QApplication>
@@ -20,13 +21,15 @@ using namespace logos::views;
 // there is none, and the process dies: with a view shown in the shell, as on the Mac and Windows,
 // Basecamp itself. Each row is a view shown as the shell shows one that makes such a call. This test
 // process stands for the shell: it must still be running, the view's later timer must still fire, and
-// what the call logs must still be logged.
+// what the call logs must still be logged, from the frame the shell gives it (ViewConsoleFrames.h). A
+// call from the view's own code keeps the view's file, as without the shell's members.
 class ViewConsoleTest : public QObject {
     Q_OBJECT
 
     struct Seen {
-        bool after = false;  // the view's timer fired after the call
-        QStringList said;    // what was logged meanwhile
+        bool framed = false;  // the engine's console members are the shell's
+        bool after = false;   // the view's timer fired after the call
+        QStringList said;     // what was logged meanwhile, as "message @ file:line"
     };
 
     static QStringList& said()
@@ -56,7 +59,7 @@ class ViewConsoleTest : public QObject {
         static QtMessageHandler previous = nullptr;
         said().clear();
         previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
-            said() << msg;
+            said() << QStringLiteral("%1 @ %2:%3").arg(msg, QString::fromUtf8(ctx.file)).arg(ctx.line);
             if (previous) previous(type, ctx, msg);
         });
         const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
@@ -72,6 +75,7 @@ class ViewConsoleTest : public QObject {
             qWarning() << "the view did not load" << (widget ? widget->errors() : QList<QQmlError>{});
             return seen;
         }
+        seen.framed = ::QmlSandbox::consoleCallsHaveAFrame(widget->engine());
         widget->resize(200, 200);
         widget->show();
         if (!QTest::qWaitForWindowExposed(widget)) return seen;
@@ -89,38 +93,56 @@ private slots:
     {
         QTest::addColumn<QByteArray>("call");
         QTest::addColumn<QString>("logged");  // a line the call still logs, if any
+        QTest::addColumn<QString>("from");    // the file of that line
+        const QString frame = QStringLiteral(" @ basecamp-console-frame:");
+        const QString view = QStringLiteral("Main.qml:");
 
         QTest::newRow("Qt.callLater(console.count)")
-            << QByteArray("Qt.callLater(console.count, 'frameless')") << QStringLiteral("frameless: 1");
+            << QByteArray("Qt.callLater(console.count, 'frameless')") << QStringLiteral("frameless: 1") << frame;
         QTest::newRow("Qt.callLater(console.assert), false")
             << QByteArray("Qt.callLater(console.assert, false, 'frameless assert')")
-            << QStringLiteral("frameless assert");
-        QTest::newRow("Qt.callLater(console.trace)") << QByteArray("Qt.callLater(console.trace)") << QString();
-        QTest::newRow("Qt.callLater(console.profile)") << QByteArray("Qt.callLater(console.profile)") << QString();
+            << QStringLiteral("frameless assert") << frame;
+        QTest::newRow("Qt.callLater(console.trace)") << QByteArray("Qt.callLater(console.trace)") << QString() << QString();
+        QTest::newRow("Qt.callLater(console.profile)")
+            << QByteArray("Qt.callLater(console.profile)") << QString() << QString();
         QTest::newRow("Qt.callLater(console.profileEnd)")
-            << QByteArray("Qt.callLater(console.profileEnd)") << QString();
+            << QByteArray("Qt.callLater(console.profileEnd)") << QString() << QString();
         QTest::newRow("a signal connected to console.count")
-            << QByteArray("fire.triggered.connect(console.count); fire.start()") << QString();
+            << QByteArray("fire.triggered.connect(console.count); fire.start()") << QString() << QString();
         QTest::newRow("a promise's then")
-            << QByteArray("Promise.resolve('promised').then(console.count)") << QStringLiteral("promised: 1");
+            << QByteArray("Promise.resolve('promised').then(console.count)") << QStringLiteral("promised: 1") << frame;
         QTest::newRow("a bound copy through Qt.callLater")
-            << QByteArray("Qt.callLater(console.count.bind(null, 'bound'))") << QStringLiteral("bound: 1");
+            << QByteArray("Qt.callLater(console.count.bind(null, 'bound'))") << QStringLiteral("bound: 1") << frame;
+        QTest::newRow("Qt.callLater(console.log)")
+            << QByteArray("Qt.callLater(console.log, 'frameless log')") << QStringLiteral("frameless log") << frame;
         // Controls: a call from the view's own code has its frame, and Qt's lock on the console stays.
-        QTest::newRow("control: a direct call") << QByteArray("console.count('direct')") << QStringLiteral("direct: 1");
+        QTest::newRow("control: a direct call")
+            << QByteArray("console.count('direct')") << QStringLiteral("direct: 1") << view;
+        QTest::newRow("control: a direct console.log")
+            << QByteArray("console.log('direct log')") << QStringLiteral("direct log") << view;
         QTest::newRow("control: the view cannot replace console.count")
             << QByteArray("try { console.count = function () { console.log('replaced') } } catch (e) {}\n"
                           "    console.count('locked')")
-            << QStringLiteral("locked: 1");
+            << QStringLiteral("locked: 1") << view;
+        QTest::newRow("control: the member keeps its name and Qt's lock")
+            << QByteArray("var d = Object.getOwnPropertyDescriptor(console, 'count')\n"
+                          "    console.log('named ' + console.count.name + ' ' + d.writable + ' ' + d.configurable)")
+            << QStringLiteral("named count false false") << view;
     }
 
     void aViewsFramelessConsoleCallLeavesTheShellUp()
     {
         QFETCH(QByteArray, call);
         QFETCH(QString, logged);
+        QFETCH(QString, from);
         const Seen seen = run(call);
+        QVERIFY2(seen.framed, "the view's console members are Qt's own");
         QVERIFY2(seen.after, "the view's timer did not fire after the call");
-        if (!logged.isEmpty())
-            QVERIFY2(seen.said.join(QLatin1Char('\n')).contains(logged), qPrintable(seen.said.join(QStringLiteral(" | "))));
+        if (!logged.isEmpty()) {
+            const QStringList lines = seen.said.filter(logged);
+            QVERIFY2(lines.size() == 1, qPrintable(seen.said.join(QStringLiteral(" | "))));
+            QVERIFY2(lines.first().contains(from), qPrintable(lines.first()));
+        }
         QVERIFY2(!seen.said.join(QLatin1Char('\n')).contains(QLatin1String("replaced")),
                  qPrintable(seen.said.join(QStringLiteral(" | "))));
     }

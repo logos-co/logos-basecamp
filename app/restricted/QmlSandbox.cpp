@@ -14,6 +14,7 @@
 #include "restricted/RestrictedUrlInterceptor.h"
 #include "restricted/SandboxImages.h"
 #include "restricted/SandboxLogging.h"
+#include "restricted/ViewConsoleFrames.h"
 #include "restricted/ViewDrops.h"
 #include "restricted/ViewWindows.h"
 
@@ -100,6 +101,9 @@ QStringList configure(QQmlEngine* engine,
     // The window guard's log line names the view as the host names it here, not by a URL the view
     // can choose (ViewWindows.h).
     nameViewEngine(engine, installDir, pluginLabel);
+    // A console call Qt makes itself (Qt.callLater(console.count)) reads a frame that is not there:
+    // every console call gets one (ViewConsoleFrames.h).
+    giveConsoleCallsAFrame(engine);
 
     engine->addUrlInterceptor(
         new RestrictedUrlInterceptor(allowedRoots, untrustedRoots, pluginLabel, qtRoots, refusedDirs, exactDirs));

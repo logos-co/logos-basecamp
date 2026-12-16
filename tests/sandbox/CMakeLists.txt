@@ -36,6 +36,7 @@ set(EVIL_PLUGIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/evil/libevil_plugin.so")
 add_executable(tst_qml_sandbox
     tst_qml_sandbox.cpp
     ${BASECAMP_SRC}/restricted/QmlSandbox.cpp
+    ${BASECAMP_SRC}/restricted/ViewConsoleFrames.cpp
     ${BASECAMP_SRC}/restricted/SandboxImages.cpp
     ${BASECAMP_SRC}/restricted/SandboxImages.h
     ${BASECAMP_SRC}/restricted/RestrictedUrlInterceptor.cpp
@@ -78,6 +79,7 @@ find_package(Qt6 REQUIRED COMPONENTS QuickControls2)
 add_executable(tst_logos_reach
     tst_logos_reach.cpp
     ${BASECAMP_SRC}/restricted/QmlSandbox.cpp
+    ${BASECAMP_SRC}/restricted/ViewConsoleFrames.cpp
     ${BASECAMP_SRC}/restricted/SandboxImages.cpp
     ${BASECAMP_SRC}/restricted/SandboxImages.h
     ${BASECAMP_SRC}/restricted/RestrictedUrlInterceptor.cpp

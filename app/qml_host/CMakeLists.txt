@@ -38,6 +38,7 @@ set(BASECAMP_QML_HOST_SOURCES
     ${BASECAMP_APP_ROOT}/restricted/DenyAllNAMFactory.cpp
     ${BASECAMP_APP_ROOT}/restricted/RestrictedUrlInterceptor.cpp
     ${BASECAMP_APP_ROOT}/restricted/QmlSandbox.cpp
+    ${BASECAMP_APP_ROOT}/restricted/ViewConsoleFrames.cpp
     ${BASECAMP_APP_ROOT}/restricted/SandboxImages.cpp
     ${BASECAMP_APP_ROOT}/restricted/SandboxImages.h
     ${BASECAMP_APP_ROOT}/restricted/SandboxLogging.cpp
