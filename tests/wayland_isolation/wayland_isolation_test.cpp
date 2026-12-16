@@ -1248,6 +1248,78 @@ private slots:
         surface.unload();
     }
 
+    // A view's console calls with no JavaScript frame under them (view_console_test.cpp): Qt 6.10.2's
+    // console.count, assert, profile, profileEnd and trace read through a null frame when Qt calls them
+    // itself. In a view host only that host would go; the shell must stay up either way, and with the
+    // host's console given a frame (QmlSandbox::configure) the host stays up too.
+    void subtestS_aViewsFramelessConsoleCallLeavesTheHostUp()
+    {
+        const QString bin = hostBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), qUtf8Printable(QStringLiteral("host missing: ") + bin));
+
+        QTemporaryDir qmlDir;
+        QVERIFY(qmlDir.isValid());
+        const QString qmlPath = qmlDir.filePath(QStringLiteral("Main.qml"));
+        {
+            QFile f(qmlPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("import QtQuick\n"
+                    "Rectangle {\n"
+                    "    width: 320; height: 200; color: '#111827'\n"
+                    "    Timer { id: fire; interval: 10 }\n"
+                    "    Timer {\n"
+                    "        interval: 300; running: true\n"
+                    "        onTriggered: {\n"
+                    "            Qt.callLater(console.count, 'frameless')\n"
+                    "            Qt.callLater(console.assert, false, 'frameless assert')\n"
+                    "            Qt.callLater(console.trace)\n"
+                    "            Qt.callLater(console.profile)\n"
+                    "            Qt.callLater(console.profileEnd)\n"
+                    "            fire.triggered.connect(console.count); fire.start()\n"
+                    "            Promise.resolve('promised').then(console.count)\n"
+                    "            console.log('CONSOLE called')\n"
+                    "        }\n"
+                    "    }\n"
+                    "    Timer { interval: 1500; running: true; onTriggered: console.log('CONSOLE survived') }\n"
+                    "}\n");
+        }
+
+        static QStringList lines;
+        static QtMessageHandler previous = nullptr;
+        lines.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("CONSOLE")) || msg.contains(QLatin1String("frameless"))) lines << msg;
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+        const auto said = [](const char* what) { return lines.join(QLatin1Char('\n')).count(QLatin1String(what)); };
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        surface.setWatchdogIntervalMs(2000);
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QSignalSpy crashSpy(&surface, &IViewSurfaceHost::surfaceCrashed);
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("frameless_console");
+        spec.installDir = qmlDir.path();
+        spec.qmlViewPath = qmlPath;
+        surface.load(spec);
+
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
+        const qint64 pid = surface.childPid();
+        QVERIFY(pid > 0);
+        QTRY_VERIFY_WITH_TIMEOUT(said("CONSOLE called") == 1 || crashSpy.count() > 0, 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(said("CONSOLE survived") == 1 || crashSpy.count() > 0, 10000);
+        // This process, the shell, is still running here either way.
+        qWarning().noquote() << "subtest S: crashed" << crashSpy.count() << "|" << lines.join(QStringLiteral(" | "));
+        QVERIFY2(crashSpy.isEmpty(), "the view host died of a frameless console call");
+        QCOMPARE(said("CONSOLE survived"), 1);
+        QVERIFY2(::kill(static_cast<pid_t>(pid), 0) == 0, "the view host is gone");
+        surface.unload();
+    }
+
     // Planning's ruling on the theme finding (2026-12-10): the person's density reaches a view in a view
     // host on the control channel, never through a path (`DENSITY:<name>`, HostControlFrames.h). The
     // host gives it to the design system's store, which takes only its own names; the view reads it as
