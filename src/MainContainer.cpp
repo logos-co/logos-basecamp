@@ -4,6 +4,7 @@
 #include "ShellDevQml.h"
 #include "ThemeColours.h"
 #include "ShortcutBridge.h"
+#include "SidebarTooltip.h"
 #include <ThemeManager.h>
 #include "WorkspaceArea.h"
 
@@ -466,7 +467,8 @@ void MainContainer::onSidebarTooltipRequested(const QString& text, qreal y)
     QObject* overlayRoot = m_overlayWidget->rootObject();
     if (!overlayRoot) return;
     overlayRoot->setProperty("sidebarTooltipText", text);
-    overlayRoot->setProperty("sidebarTooltipY", y);
+    overlayRoot->setProperty("sidebarTooltipY",
+                             SidebarTooltip::overlayY(m_sidebarWidget, m_overlayWidget, y));
     if (!m_overlayWidget->isVisible()) {
         m_overlayWidget->setVisible(true);
         m_overlayWidget->raise();
