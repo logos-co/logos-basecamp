@@ -890,9 +890,12 @@ private slots:
         QString view;
         stageMaliciousModule(sandboxed.path(), module + QStringLiteral("Sandboxed"),
                              /*absolutePluginPath=*/false, view, pluginLine);
-        // Blocked by the qmldir check, not by some other failure to load.
+        // Blocked by the qmldir check, not by some other failure to load, and
+        // this module's qmldir, not one of Qt's the view imports.
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
-            QStringLiteral("Blocked qmldir .* may not declare a native plugin")));
+            QStringLiteral("Blocked qmldir \".*/%1/qmldir\": a sandboxed ui_qml module may not "
+                           "declare a native plugin")
+                .arg(module + QStringLiteral("Sandboxed"))));
         QVERIFY2(!attemptLoad(view, sandboxed.path(), /*applySandbox=*/true),
                  "SANDBOX ESCAPE: native plugin executed via a Unicode-spaced qmldir plugin line");
 
@@ -928,11 +931,13 @@ private slots:
         QString base = QFileInfo(pluginFile).completeBaseName();
         if (base.startsWith(QLatin1String("lib")))
             base = base.mid(3);
-        // <root>/qt stands in for Qt's own root: its allowlisted QtQuick/Linked
-        // has a qmldir naming the plugin and no plugin file. The app is
-        // <root>/app; the plugin file sits where Qt will look for it.
+        // <root>/qt stands in for Qt's own root: its QtQuick/Layouts, a listed
+        // module's folder and so trusted (F10), has a qmldir naming the plugin
+        // and no plugin file. A folder off the list would be refused before
+        // its plugin line is read. The app is <root>/app; the plugin file sits
+        // where Qt will look for it.
         const auto stage = [&](const QString& root, QString& viewOut) {
-            const QString qtModDir = root + QStringLiteral("/qt/QtQuick/Linked");
+            const QString qtModDir = root + QStringLiteral("/qt/QtQuick/Layouts");
             const QString app = root + QStringLiteral("/app");
             QVERIFY(QDir().mkpath(qtModDir));
             QVERIFY(QDir().mkpath(app));
@@ -971,8 +976,10 @@ private slots:
         stage(sandboxed.path(), view);
         if (QTest::currentTestFailed())
             return;
+        // The linked qmldir's own refusal: Qt's modules the view imports load.
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(
-            QStringLiteral("Blocked qmldir .* may not declare a native plugin")));
+            QStringLiteral("Blocked qmldir \".*/Evil/qmldir\": a sandboxed ui_qml module may not "
+                           "declare a native plugin")));
         QVERIFY2(!attemptLoad(view, sandboxed.path() + QStringLiteral("/app"),
                               /*applySandbox=*/true, sandboxed.path() + QStringLiteral("/qt")),
                  "SANDBOX ESCAPE: native plugin executed via a linked qmldir");

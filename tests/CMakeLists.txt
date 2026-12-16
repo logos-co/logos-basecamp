@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Network Qml Test Widgets Quick QuickWidgets)
+# QmlPrivate: RestrictedUrlInterceptor.cpp reads a qmldir with Qt's own parser (QQmlDirParser),
+# for the tests whose srcdeps name it (libdeps: Qt6::QmlPrivate).
+find_package(Qt6 REQUIRED COMPONENTS QmlPrivate)
 find_package(spdlog QUIET)
 find_package(yaml-cpp QUIET)
 find_package(ICU QUIET COMPONENTS uc i18n)

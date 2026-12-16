@@ -106,6 +106,9 @@ bool RestrictedUrlInterceptor::qmldirPluginsAreTrusted(const QString& reachedPat
     // absolute or joined onto that (QQmlPluginImporter; QmlSandbox::configure
     // keeps the engine's plugin path list at "."). So a link from an app's dir
     // to a trusted qmldir would load the app's library under the trusted name.
+    // A trusted dir is under an allowed root, or one of Qt's listed modules'
+    // own folders, exactly (F10): QtQml's plugin sits beside its qmldir, and a
+    // folder under a listed one is trusted only if it is listed itself.
     const QString reachedDir = QFileInfo(reachedPath).absolutePath();
     QStringList dirs{reachedDir};
     for (const QQmlDirParser::Plugin& plugin : plugins) {
@@ -118,7 +121,8 @@ bool RestrictedUrlInterceptor::qmldirPluginsAreTrusted(const QString& reachedPat
         const QString real = QDir(dir).canonicalPath();
         // A dir that doesn't exist holds nothing to load.
         if (!real.isEmpty()
-            && (isUnder(real, m_untrustedRoots) || !isUnder(real, m_allowedRoots)))
+            && (isUnder(real, m_untrustedRoots)
+                || !(isUnder(real, m_allowedRoots) || m_exactDirs.contains(real))))
             return false;
     }
     return true;
