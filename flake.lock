@@ -2124,11 +2124,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797278599,
-        "narHash": "sha256-q8rdC5/je2mhzJwfMP9aDWGxI95ChprCBTpsMbyF3kA=",
+        "lastModified": 1797437379,
+        "narHash": "sha256-4ri1R+2dG7Ja4b41vF5Wz/erpbypUQVjV7In4OQp3LY=",
         "owner": "logos-co",
         "repo": "logos-view-module-runtime",
-        "rev": "e2500f58caf40e6d9ee5dfacafefba40e5fe0b75",
+        "rev": "4db03cdabb584faa8730282c826909ba38f0fb30",
         "type": "github"
       },
       "original": {
