@@ -99,6 +99,14 @@ Item {
     readonly property bool catalogAvailable:
         typeof backend === "undefined" || backend === null || backend.packageCatalog !== false
 
+    // The page: the theme's background gradient where it has one.
+    LogosSurface {
+        objectName: "welcomePage.page"
+        anchors.fill: parent
+        slot: "background"
+        color: Theme.palette.background
+    }
+
     EmptyView {
         anchors.fill: parent
         visible: !root.catalogAvailable

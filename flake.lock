@@ -1186,11 +1186,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796899195,
-        "narHash": "sha256-seWvR2VYszYrnYQ5BBsMwAuJbJoQzDnWgYZsTvHOSaU=",
+        "lastModified": 1797440766,
+        "narHash": "sha256-NfQ1KCvjOR+wMHtj5YLzAFbfVWjH7SkzXWMrEUV4veA=",
         "owner": "logos-co",
         "repo": "logos-design-system",
-        "rev": "0d1210c960b1722b4e2944b7db6a2298304dd187",
+        "rev": "5f57a793d24b608b8ac7a9e3f2306f98d7e5be06",
         "type": "github"
       },
       "original": {

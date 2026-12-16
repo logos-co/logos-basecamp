@@ -6,7 +6,8 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 
-Rectangle {
+// The page: the theme's background gradient where it has one.
+LogosSurface {
     id: root
 
     property var    repositories:        []
@@ -27,6 +28,9 @@ Rectangle {
     property bool   reservesCatalogNames: true
     property var    buildCommits:        []
     property string userDirectory:       ""
+    // The theme manager's density choice ("" for Automatic) and its default.
+    property string densityChoice:       ""
+    property string defaultDensity:      "comfortable"
 
     signal repositoryRefreshRequested()
     signal repositoryAddRequested(string url)
@@ -57,6 +61,7 @@ Rectangle {
     signal themeInstallRequested(url file)
     signal themeSelectRequested(string themeId)
     signal themeRemoveRequested(string themeId)
+    signal densityRequested(string density)
 
     function reportRepositoryResult(operation, url, success, error) {
         repositoriesView.reportOperationResult(operation, url, success, error)
@@ -107,6 +112,7 @@ Rectangle {
         readonly property bool searchable: !!openInspector && !openInspector.canGoBack
     }
 
+    slot: "background"
     color: Theme.palette.background
 
     LogosSections {
@@ -193,6 +199,9 @@ Rectangle {
                 onInstallRequested: file => root.themeInstallRequested(file)
                 onSelectRequested:  themeId => root.themeSelectRequested(themeId)
                 onRemoveRequested:  themeId => root.themeRemoveRequested(themeId)
+                densityChoice: root.densityChoice
+                defaultDensity: root.defaultDensity
+                onDensityRequested: density => root.densityRequested(density)
             }
 
             // 4 — Package Repositories.

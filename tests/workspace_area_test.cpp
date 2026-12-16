@@ -1587,23 +1587,94 @@ private slots:
         const auto restore = qScopeGuard([store] { store->setCurrent("dark"); });
 
         WorkspaceArea ws;
+        ws.resize(800, 300);
         ws.addPluginDock(makePluginWidget("A"), "A");
         ws.addPluginDock(makePluginWidget("B"), "B");
+        ws.show();
         processDeferred();
         QTabBar* bar = tabBarOf(ws);
         QVERIFY(bar);
+        // The workspace paints the background; its tab strip lets it through.
+        const QPoint beside(5, 5);
+        const QPoint inStrip = bar->mapTo(&ws, QPoint(bar->width() - 5, bar->height() / 2));
+        QVERIFY2(bar->tabAt(bar->mapFrom(&ws, inStrip)) < 0, "a point of the strip past its tabs");
+        const auto pixel = [&ws](QPoint at) { return ws.grab().toImage().pixelColor(at); };
         QCOMPARE(ws.palette().color(QPalette::Window), QColor("#171717"));
-        QVERIFY(bar->styleSheet().contains("rgba(23, 23, 23, 1.000)"));
+        QCOMPARE(pixel(beside), QColor("#171717"));
+        QCOMPARE(pixel(inStrip), QColor("#171717"));
 
         QVERIFY(store->setCurrent("test.chrome"));
         QCOMPARE(ws.palette().color(QPalette::Window), QColor("#204060"));
-        QVERIFY2(bar->styleSheet().contains("background: rgba(32, 64, 96, 1.000)"),
-                 qPrintable(bar->styleSheet()));
+        QCOMPARE(pixel(beside), QColor("#204060"));
+        QCOMPARE(pixel(inStrip), QColor("#204060"));
         QVERIFY(bar->styleSheet().contains("background: rgba(48, 80, 112, 0.600)"));
         QVERIFY(!bar->styleSheet().contains("rgba(23, 23, 23"));
 
         QVERIFY(store->setCurrent("dark"));
         QCOMPARE(ws.palette().color(QPalette::Window), QColor("#171717"));
+        QCOMPARE(pixel(beside), QColor("#171717"));
+    }
+
+    // S2.5: a theme's background gradient spans the window, so the workspace,
+    // its tab strip and the corners cut round an app are painted with the part
+    // of it where they sit, lining up with the views around them.
+    void chromePaintsTheWindowsGradient()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("test.gradient"));
+        QFile f(dir.filePath("test.gradient/theme.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        // Black at the window's left edge to white at its right.
+        f.write("{\"formatVersion\": 1, \"id\": \"test.gradient\", \"name\": \"Gradient\","
+                " \"author\": \"tests\", \"mode\": \"dark\", \"palette\": {\"background\": \"#808080\"},"
+                " \"gradients\": {\"background\": {\"type\": \"linear\", \"angle\": 0,"
+                " \"stops\": [[0, \"#000000\"], [1, \"#FFFFFF\"]]}}}");
+        f.close();
+        auto* store = Logos::ThemeStore::instance();
+        store->addDirectory(dir.path());
+        const auto restore = qScopeGuard([store] { store->setCurrent("dark"); });
+        QVERIFY(store->setCurrent("test.gradient"));
+
+        QWidget window;
+        window.resize(1000, 400);
+        WorkspaceArea ws(nullptr, &window);
+        ws.setGeometry(200, 50, 800, 350);
+        ws.addPluginDock(makePluginWidget("A"), "A");
+        // An opaque app, so its corners show the gradient only where the cut paints it.
+        QWidget* app = makePluginWidget("B");
+        app->setAutoFillBackground(true);
+        QPalette red = app->palette();
+        red.setColor(QPalette::Window, Qt::red);
+        app->setPalette(red);
+        ws.addPluginDock(app, "B");
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.show();
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+
+        // The gradient's grey at a point of `ws`, from its x in the window.
+        const auto expected = [&](QPoint at) {
+            const int grey = qRound(255.0 * ws.mapTo(&window, at).x() / window.width());
+            return QColor(grey, grey, grey);
+        };
+        const QImage image = ws.grab().toImage();
+        const auto check = [&](QPoint at, const char* what) {
+            const QColor got = image.pixelColor(at), want = expected(at);
+            QVERIFY2(qAbs(got.red() - want.red()) <= 3 && got.red() == got.green() && got.green() == got.blue(),
+                     qPrintable(QStringLiteral("%1 at (%2, %3): %4, want %5").arg(what)
+                                .arg(at.x()).arg(at.y()).arg(got.name(), want.name())));
+        };
+        check(QPoint(5, 5), "the workspace");
+        check(QPoint(ws.width() - 5, 5), "the workspace");
+        check(bar->mapTo(&ws, QPoint(bar->width() - 5, bar->height() / 2)), "the tab strip past its tabs");
+
+        // The front app's card, corner cut: the corner shows the gradient.
+        QDockWidget* dock = ws.dockFor("B");
+        QVERIFY(dock && dock->widget());
+        QWidget* card = dock->widget();
+        QCOMPARE(image.pixelColor(card->mapTo(&ws, card->rect().center())), QColor(Qt::red));
+        check(card->mapTo(&ws, QPoint(card->width() - 1, card->height() - 1)), "an app's cut corner");
     }
 
     // --- View width ----------------------------------------------------------
@@ -1639,6 +1710,58 @@ private slots:
         reloading->reload();
         reloading->view()->rootObject()->setWidth(700);
         QCOMPARE(seen(reloading->view()), 700.0);
+    }
+
+    // S2.5: an app's view is told where it sits in the window, so a page it
+    // paints with the theme's background gradient lines up with the shell's;
+    // and so is the one hot reload puts in its place.
+    void appViewsKnowTheirPlaceInTheWindow()
+    {
+        QTemporaryDir dir;
+        QFile qml(dir.filePath("View.qml"));
+        QVERIFY(qml.open(QIODevice::WriteOnly));
+        qml.write("import QtQuick\nimport Logos.Theme\n"
+                  "Item { property point offset: Theme.windowOffset; property size windowSize: Theme.windowSize }\n");
+        qml.close();
+        const auto makeView = [&dir] {
+            auto* view = new QQuickWidget;
+            view->setResizeMode(QQuickWidget::SizeRootObjectToView);
+            view->setSource(QUrl::fromLocalFile(dir.filePath("View.qml")));
+            return view;
+        };
+
+        QWidget window;
+        window.resize(1000, 600);
+        WorkspaceArea ws(nullptr, &window);
+        ws.setGeometry(120, 30, 880, 570);
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.show();
+        QQuickWidget* docked = makeView();
+        QVERIFY2(docked->rootObject(), qPrintable(docked->errors().value(0).toString()));
+        ws.addPluginDock(docked, "A");
+        auto* reloading = new ReloadingView(makeView);
+        ws.addPluginDock(reloading, "B");
+        processDeferred();
+
+        const auto placed = [&window](QQuickWidget* view) {
+            QObject* root = view->rootObject();
+            QCOMPARE(root->property("offset").toPointF(), QPointF(view->mapTo(&window, QPoint(0, 0))));
+            QCOMPARE(root->property("windowSize").toSizeF(), QSizeF(window.size()));
+        };
+        ws.activatePluginDock("A");
+        processDeferred();
+        placed(docked);
+        QVERIFY(docked->mapTo(&window, QPoint(0, 0)).x() >= 120);
+
+        ws.activatePluginDock("B");
+        reloading->reload();
+        processDeferred();
+        placed(reloading->view());
+
+        window.resize(1200, 700);
+        ws.resize(1080, 670);
+        processDeferred();
+        placed(reloading->view());
     }
 };
 

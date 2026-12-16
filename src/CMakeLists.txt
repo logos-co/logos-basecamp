@@ -48,7 +48,9 @@ set(SOURCES
     ShortcutBridge.cpp
     ShellDevQml.h
     ShellDevQml.cpp
+    SidebarTooltip.h
     ThemeColours.h
+    ViewPlacement.h
     ${BASECAMP_INTERFACES}/IShellHost.h
     ${BASECAMP_INTERFACES}/IShellView.h
     ${BASECAMP_INTERFACES}/BasecampModelRoles.h

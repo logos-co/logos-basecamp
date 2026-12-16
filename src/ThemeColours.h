@@ -2,10 +2,15 @@
 
 #include <ThemeStore.h>
 
+#include <QBrush>
 #include <QColor>
+#include <QEvent>
 #include <QObject>
+#include <QPaintEvent>
+#include <QPainter>
 #include <QPalette>
 #include <QQuickWidget>
+#include <QRectF>
 #include <QString>
 #include <QWidget>
 
@@ -49,6 +54,38 @@ inline void clearToBackground(QQuickWidget* widget)
     bind(widget, [widget] { widget->setClearColor(color("background")); });
 }
 
+// The theme's background at `widget`'s place in its window: its gradient laid
+// over the whole window, as the QML views draw it, else the flat colour.
+inline QBrush background(const QWidget* widget)
+{
+    const QWidget* window = widget->window();
+    return Logos::ThemeStore::instance()->brush(
+        QStringLiteral("background"),
+        QRectF(-QPointF(widget->mapTo(window, QPoint(0, 0))), QSizeF(window->size())),
+        color("background"));
+}
+
+namespace detail {
+class BackgroundPainter : public QObject
+{
+public:
+    using QObject::QObject;
+
+protected:
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (event->type() != QEvent::Paint) return false;
+        auto* widget = static_cast<QWidget*>(watched);
+        const QBrush brush = background(widget);
+        if (brush.gradient()) {
+            QPainter p(widget);
+            p.fillRect(static_cast<QPaintEvent*>(event)->rect(), brush);
+        }
+        return false;
+    }
+};
+} // namespace detail
+
 inline void fillWithBackground(QWidget* widget)
 {
     widget->setAutoFillBackground(true);
@@ -57,6 +94,17 @@ inline void fillWithBackground(QWidget* widget)
         p.setColor(QPalette::Window, color("background"));
         widget->setPalette(p);
     });
+}
+
+// fillWithBackground(), with the theme's background gradient painted over the
+// fill, under what `widget` paints itself. The palette keeps the flat colour, so children
+// don't take the gradient laid out for this widget.
+inline void paintBackground(QWidget* widget)
+{
+    fillWithBackground(widget);
+    widget->installEventFilter(new detail::BackgroundPainter(widget));
+    QObject::connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::gradientsChanged,
+                     widget, [widget] { widget->update(); });
 }
 
 } // namespace ThemeColours

@@ -1,6 +1,8 @@
 #include <QtQuickTest/quicktest.h>
 #include <QtQml/qqml.h>
+#include <QAccessible>
 #include <QCoreApplication>
+#include <QQuickItem>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QTemporaryDir>
@@ -13,6 +15,7 @@
 #include "AppsModel.h"
 #include "ModulesFilterProxy.h"
 #include "InstallEnums.h"
+#include "ShellSections.h"
 
 // The catalogue model, filled by a test as the backend fills it.
 class TestAppsModel : public AppsModel {
@@ -25,6 +28,42 @@ public:
         markInstalled(name, version);
         setInstallType(name, installType);
     }
+};
+
+// What a screen reader does to a control, through Qt's accessibility
+// interface: set a value or run an action ("Toggle", "Increase"...). Qt then
+// changes the control without the signals a click or a drag sends.
+class ScreenReader : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE bool setValue(QQuickItem* item, const QVariant& value)
+    {
+        const Active active;
+        QAccessibleInterface* iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        QAccessibleValueInterface* v = iface ? iface->valueInterface() : nullptr;
+        if (!v)
+            return false;
+        v->setCurrentValue(value);
+        return true;
+    }
+    Q_INVOKABLE bool doAction(QQuickItem* item, const QString& action)
+    {
+        const Active active;
+        QAccessibleInterface* iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        QAccessibleActionInterface* a = iface ? iface->actionInterface() : nullptr;
+        if (!a || !a->actionNames().contains(action))
+            return false;
+        a->doAction(action);
+        return true;
+    }
+
+private:
+    // Controls take their accessible roles (and so their actions) once
+    // accessibility is on; off again after, for the tests that follow.
+    struct Active {
+        Active() { QAccessible::setActive(true); }
+        ~Active() { QAccessible::setActive(false); }
+    };
 };
 
 class Setup : public QObject {
@@ -52,19 +91,23 @@ public slots:
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
         // The host's theme object, as MainContainer gives it to ContentViews.
         engine->rootContext()->setContextProperty("themeManager", &m_themeManager);
-#else
-        Q_UNUSED(engine);
 #endif
+        engine->rootContext()->setContextProperty("screenReader", &m_screenReader);
         qmlRegisterUncreatableType<InstallStatus>("Basecamp.Backend", 1, 0,
             "InstallStatus",
             QStringLiteral("Use InstallStatus.Installed etc.; not instantiable."));
+        // The sidebar's sections, as main_ui's Basecamp.Backend has them.
+        qmlRegisterUncreatableType<ShellSection>("Basecamp.Backend", 1, 0,
+            "ShellSection",
+            QStringLiteral("Use ShellSection.Workspace etc.; not instantiable."));
         qmlRegisterType<AppsFilterProxy>("Basecamp.Backend", 1, 0, "AppsFilterProxy");
         qmlRegisterType<ModulesFilterProxy>("Basecamp.Backend", 1, 0, "ModulesFilterProxy");
         qmlRegisterType<TestAppsModel>("BasecampTests", 1, 0, "TestAppsModel");
     }
 
-#ifdef HAVE_LOGOS_DESIGN_SYSTEM
 private:
+    ScreenReader m_screenReader;
+#ifdef HAVE_LOGOS_DESIGN_SYSTEM
     QTemporaryDir m_installDir;
     Logos::ThemeManager m_themeManager{ m_installDir.path() };
 #endif

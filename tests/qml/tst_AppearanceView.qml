@@ -32,6 +32,7 @@ TestCase {
     // themeManager is the host's (main.cpp), as in Basecamp.
     function init() { themeManager.select("dark") }
     function cleanupTestCase() { themeManager.select("dark") }
+    function cleanup() { testCase.Window.window.height = testCase.height }
 
     // In the window, not the (invisible) TestCase, so `visible` means something.
     function makeView() {
@@ -39,6 +40,17 @@ TestCase {
         verify(view)
         // The rows are only in place once laid out, which clicks depend on.
         waitForRendering(view)
+        return view
+    }
+
+    // Density is below a 600 px window's fold, where clicks don't land.
+    function makeTallView() {
+        testCase.Window.window.height = 1200
+        const view = createTemporaryObject(viewComp, testCase.Window.window.contentItem, { height: 1200 })
+        verify(view)
+        waitForRendering(view)
+        const slider = findChild(view, "appearance.densitySlider")
+        verify(slider.mapToItem(null, 0, slider.height).y < testCase.Window.window.height, "on screen")
         return view
     }
 
@@ -306,5 +318,192 @@ TestCase {
         verify(text.text.indexOf("two or more apps") >= 0, text.text)
         verify(text.text.indexOf("%1") < 0, "shortcut placeholder left unfilled")
         verify(text.lineCount > 1, "description should wrap, not run off the page")
+    }
+
+    // Nothing saved: it matches the device, and the slider shows the
+    // device's size. Turning that off keeps the size in use. The view only
+    // asks; the page sets it (SettingsPage).
+    function test_density_matches_the_device_until_turned_off() {
+        const view = makeTallView()
+        const match = findChild(view, "appearance.densityMatchSwitch")
+        const slider = findChild(view, "appearance.densitySlider")
+        verify(match.checked, "nothing saved")
+        verify(!slider.enabled, "the device picks")
+        compare(slider.value, 1, "Comfortable on a computer")
+        view.defaultDensity = "touch"
+        compare(slider.value, 2, "Touch on a phone")
+
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "densityRequested" })
+        mouseClick(findChild(view, "appearance.densityMatchDevice"))
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "touch", "keeps the size in use")
+        verify(match.checked, "only the page changes it")
+
+        view.densityChoice = "compact"
+        verify(!match.checked)
+        verify(slider.enabled)
+        compare(slider.value, 0)
+        wait(0)
+        mouseClick(match)
+        compare(spy.count, 2)
+        compare(spy.signalArguments[1][0], "", "back to the device's")
+        verify(!match.checked, "only the page changes it")
+    }
+
+    // A step is asked for once the handle is let go, by mouse or keys; the
+    // name under the handle stands out.
+    function test_density_slider_asks_for_a_step() {
+        const view = makeTallView()
+        view.densityChoice = "comfortable"
+        const slider = findChild(view, "appearance.densitySlider")
+        const label = id => findChild(view, "appearance.densityStep." + id)
+        verify(Qt.colorEqual(label("comfortable").color, Theme.palette.text))
+        verify(Qt.colorEqual(label("touch").color, Theme.palette.textTertiary))
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "densityRequested" })
+
+        mousePress(slider, slider.width / 2, slider.height / 2)
+        mouseMove(slider, slider.width * 3 / 4, slider.height / 2)
+        mouseMove(slider, slider.width - 2, slider.height / 2)
+        compare(slider.value, 2)
+        compare(spy.count, 0, "not while dragged")
+        verify(Qt.colorEqual(label("touch").color, Theme.palette.text), "the step it's on")
+        mouseRelease(slider, slider.width - 2, slider.height / 2)
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "touch")
+        // Still bound after the drag: a choice made elsewhere moves it.
+        view.densityChoice = "compact"
+        compare(slider.value, 0)
+
+        view.densityChoice = "touch"
+        slider.forceActiveFocus()
+        keyClick(Qt.Key_Left)
+        compare(spy.count, 2)
+        compare(spy.signalArguments[1][0], "comfortable")
+
+        view.densityChoice = "comfortable"
+        compare(slider.value, 1)
+        wait(0)
+        mouseClick(slider, slider.width / 2, slider.height / 2)
+        compare(spy.count, 2, "the one in use asks for nothing")
+    }
+
+    // A screen reader changes the slider and the switch without the moved or
+    // toggled a drag or a click sends (screenReader: main.cpp). The change is
+    // asked for all the same, or put back while the slider is off.
+    function test_density_asks_for_a_screen_readers_change() {
+        const view = makeTallView()
+        view.densityChoice = "comfortable"
+        const slider = findChild(view, "appearance.densitySlider")
+        const match = findChild(view, "appearance.densityMatchSwitch")
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "densityRequested" })
+
+        // Between steps, nearest the one in use: back on it.
+        verify(screenReader.setValue(slider, 1.3))
+        compare(spy.count, 0)
+        compare(slider.value, 1)
+        verify(screenReader.setValue(slider, 2))
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "touch")
+        view.densityChoice = "touch"
+        verify(screenReader.doAction(slider, "Decrease"))
+        compare(spy.count, 2)
+        compare(spy.signalArguments[1][0], "comfortable")
+        view.densityChoice = "comfortable"
+
+        verify(screenReader.doAction(match, "Toggle"))
+        compare(spy.count, 3)
+        compare(spy.signalArguments[2][0], "", "back to the device's")
+        verify(!match.checked, "only the page changes it")
+
+        // Following the device: the slider asks for nothing and stays on its step.
+        view.densityChoice = ""
+        verify(match.checked)
+        verify(screenReader.setValue(slider, 0))
+        compare(spy.count, 3)
+        compare(slider.value, 1)
+
+        verify(screenReader.doAction(match, "Toggle"))
+        compare(spy.count, 4)
+        compare(spy.signalArguments[3][0], "comfortable", "keeps the size in use")
+        verify(match.checked, "only the page changes it")
+    }
+
+    // The steps are the design system's densities, each name under its
+    // step. One Basecamp has no name for yet still gets a step, named by its
+    // value.
+    function test_density_steps_are_the_design_systems() {
+        const view = makeTallView()
+        const slider = findChild(view, "appearance.densitySlider")
+        const label = id => findChild(view, "appearance.densityStep." + id)
+        const centreX = item => item.mapToItem(view, item.width / 2, 0).x
+        // Each inner name centred under the handle at its step; the ends
+        // kept inside.
+        function checkPlaces() {
+            const ids = view.densities
+            const names = label(ids[0]).parent
+            for (let i = 0; i < ids.length; ++i) {
+                view.densityChoice = ids[i]
+                compare(slider.value, i)
+                const name = label(ids[i])
+                if (i === 0)
+                    compare(name.x, 0)
+                else if (i === ids.length - 1)
+                    fuzzyCompare(name.x + name.width, names.width, 0.5)
+                else
+                    fuzzyCompare(centreX(name), centreX(slider.handleItem), 0.5)
+            }
+        }
+
+        compare(view.densities, Theme.densities)
+        compare(slider.to, Theme.densities.length - 1)
+        compare(Theme.densities.map(id => label(id).text), ["Compact", "Comfortable", "Touch"])
+        checkPlaces()
+
+        view.densities = ["compact", "comfortable", "touch", "spacious"]
+        compare(slider.to, 3)
+        compare(label("spacious").text, "spacious")
+        checkPlaces()
+
+        view.densityChoice = "touch"
+        const spy = createTemporaryObject(spyComp, testCase, { target: view, signalName: "densityRequested" })
+        slider.forceActiveFocus()
+        keyClick(Qt.Key_Right)
+        compare(spy.count, 1)
+        compare(spy.signalArguments[0][0], "spacious", "the step past Touch")
+
+        // Saved as one Basecamp has no name for: shown on its step.
+        view.densityChoice = "compact"
+        compare(slider.value, 0)
+        view.densityChoice = "spacious"
+        compare(slider.value, 3)
+        compare(slider.Accessible.description, "spacious")
+        verify(Qt.colorEqual(label("spacious").color, Theme.palette.text))
+        verify(Qt.colorEqual(label("touch").color, Theme.palette.textTertiary))
+    }
+
+    // The preview shows the size; nothing in it is clicked or tabbed to.
+    function test_density_preview_takes_no_input() {
+        const view = makeTallView()
+        const preview = findChild(view, "appearance.densityPreview")
+        const sw = findChild(view, "appearance.densityPreviewSwitch")
+        verify(preview && sw)
+        mouseClick(sw)
+        verify(sw.checked, "a click does nothing")
+        const cursor = findChild(view, "appearance.densityPreviewCursor")
+        verify(cursor && cursor.parent === findChild(view, "appearance.densityPreviewBlocker"))
+        compare(cursor.cursorShape, Qt.ArrowCursor, "no pointing hand over it")
+        const stops = []
+        const walk = item => {
+            if (item.activeFocusOnTab)
+                stops.push(item)
+            for (let i = 0; i < item.children.length; ++i)
+                walk(item.children[i])
+        }
+        walk(preview)
+        compare(stops.length, 0, "Tab stops in the preview: " + stops)
+        // A screen reader's Toggle would flip its switch: it reads the
+        // preview as one picture instead.
+        verify(sw.Accessible.ignored, "its switch is hidden from screen readers")
+        compare(findChild(view, "appearance.densityPreviewFrame").Accessible.name, "Preview of the size")
     }
 }

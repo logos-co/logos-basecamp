@@ -1,0 +1,11 @@
+{
+  "formatVersion": 1,
+  "id": "test.gradient",
+  "name": "Gradient",
+  "author": "tests",
+  "mode": "dark",
+  "palette": { "background": "#201848" },
+  "gradients": {
+    "background": { "type": "linear", "angle": 90, "stops": [[0, "#201848"], [1, "#000000"]] }
+  }
+}

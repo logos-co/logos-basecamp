@@ -105,6 +105,9 @@ TestCase {
             return { ok: true, id: "dusk", name: "Dusk", warnings: [], errors: [] }
         }
         function select(themeId) { calls = calls.concat(["select " + themeId]) }
+        property string densityChoice: ""
+        readonly property string defaultDensity: "touch"
+        function setDensity(density) { calls = calls.concat(["setDensity " + density]); return true }
         function remove(themeId) {
             calls = calls.concat(["remove " + themeId])
             return { ok: true, name: "Dusk", errors: [] }
@@ -131,6 +134,7 @@ TestCase {
         service.downloadSourceError = ""
         service.trustedPublisherChangeError = ""
         fakeThemes.calls = []
+        fakeThemes.densityChoice = ""
     }
 
     // A page whose own first requests are done, with none recorded yet.
@@ -219,7 +223,16 @@ TestCase {
         v.themeInstallRequested("file:///tmp/dusk.json")
         v.themeSelectRequested("light")
         v.themeRemoveRequested("dusk")
-        compare(fakeThemes.calls, ["install file:///tmp/dusk.json", "select dusk", "select light", "remove dusk"])
+        v.densityRequested("touch")
+        compare(fakeThemes.calls, ["install file:///tmp/dusk.json", "select dusk", "select light", "remove dusk",
+                                   "setDensity touch"])
+        // The choice and the device's default reach Appearance.
+        const slider = findChild(page, "appearance.densitySlider")
+        verify(findChild(page, "appearance.densityMatchSwitch").checked)
+        compare(slider.value, 2, "the device's: Touch")
+        fakeThemes.densityChoice = "compact"
+        verify(!findChild(page, "appearance.densityMatchSwitch").checked)
+        compare(slider.value, 0)
     }
 
     function test_each_answer_reaches_the_screen_that_asked() {
