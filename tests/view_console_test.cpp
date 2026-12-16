@@ -80,7 +80,7 @@ class ViewConsoleTest : public QObject {
         widget->show();
         if (!QTest::qWaitForWindowExposed(widget)) return seen;
         QMetaObject::invokeMethod(widget->rootObject(), "go");
-        QTest::qWaitFor([widget] { return widget->rootObject()->property("after").toBool(); }, 3000);
+        (void)QTest::qWaitFor([widget] { return widget->rootObject()->property("after").toBool(); }, 3000);
         seen.after = widget->rootObject()->property("after").toBool();
         seen.said = said();
         surface.unload();
