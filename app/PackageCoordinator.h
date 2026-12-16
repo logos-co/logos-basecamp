@@ -695,6 +695,8 @@ private:
     void snapshotGateBasis();
     // `name`'s release in `installed` (package_manager's records), "" if none.
     static QString releaseOf(const QVariantList& installed, const QString& name);
+    // The same with its signer, "" if none or unsigned.
+    static QString signedReleaseOf(const QVariantList& installed, const QString& name);
     // A ticket for the install or upgrade on screen, approved now with
     // `answer`; "" when it is to go ahead now.
     QString approveForLater(const QString& name, const QVariantMap& answer, qsizetype namesJudgedBy);

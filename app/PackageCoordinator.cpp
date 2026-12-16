@@ -2865,6 +2865,15 @@ QString PackageCoordinator::releaseOf(const QVariantList& installed, const QStri
          + record.value(QStringLiteral("hashes")).toMap().value(QStringLiteral("root")).toString();
 }
 
+QString PackageCoordinator::signedReleaseOf(const QVariantList& installed, const QString& name)
+{
+    const QString release = releaseOf(installed, name);
+    const QString signer = logos::trust::installedRecordOf(installed, name)
+                               .value(QStringLiteral("signerDid")).toString();
+    if (release.isEmpty() || signer.isEmpty()) return {};
+    return release + QLatin1Char('\x01') + signer;
+}
+
 void PackageCoordinator::snapshotGateBasis()
 {
     m_gateInstalled = m_installedPackagesCache;
@@ -2890,6 +2899,9 @@ QString PackageCoordinator::approveForLater(const QString& name, const QVariantM
     ticket.namesJudgedBy = namesJudgedBy;
     for (const QString& planned : m_gateTrust.plannedOn)
         ticket.basis.releases.insert(planned, releaseOf(m_gateInstalled, planned));
+    // The signed packages it brings besides the one asked for: on disk as it
+    // brings them, they leave it as approved.
+    ticket.basis.planned = logos::planbasis::plannedOf(name, answer.value(QStringLiteral("plan")).toList());
     // What runs on a package it replaces was told it closes, and may break.
     for (const QVariant& v : answer.value(QStringLiteral("plan")).toList()) {
         const QVariantMap row = v.toMap();
@@ -3000,7 +3012,8 @@ void PackageCoordinator::goAhead(const QString& dispatchId, const QString& inten
         const QString changed = logos::planbasis::changed(
             held.basis,
             [self](const QString& n) { return releaseOf(self->m_installedPackagesCache, n); },
-            [self](const QString& n) { return self->m_dependentsByModule.value(n); });
+            [self](const QString& n) { return self->m_dependentsByModule.value(n); },
+            [self](const QString& n) { return signedReleaseOf(self->m_installedPackagesCache, n); });
         if (!changed.isEmpty()) {
             qInfo().noquote() << "PackageCoordinator:" << changed << "changed since" << name
                               << "was approved; asking again";
