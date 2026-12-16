@@ -11,6 +11,8 @@
 #   - Subtest F: the gate's XmlListModel read, refused at its import in the confined host.
 #   - Subtest G: a person types a dead-key sequence into a view importing Logos.Theme and
 #                Logos.Controls, in the confined host.
+#   - Subtest R: a view's own `Window` is never shown: the host's guard refuses it, and with a
+#                test-only host without the guard the compositor closes the second toplevel unshown.
 #
 # Every host here confines itself (core's `view-host-sandbox`, a Landlock ABI of 3 or more): where it
 # cannot, the suite fails; nothing is skipped.
@@ -74,6 +76,7 @@ common.stdenv.mkDerivation {
     export BASECAMP_QML_HOST_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host"
     export BASECAMP_QML_HOST_CONTROL_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host-unconfined-control"
     export BASECAMP_QML_HOST_OPENER_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host-qt-opener"
+    export BASECAMP_QML_HOST_NO_GUARD_BIN="$(pwd)/build-wayland-isolation/qml_host/basecamp-qml-host-no-window-guard"
     export HOME="$TMPDIR/home"
     export XDG_CACHE_HOME="$TMPDIR/cache"
     export FONTCONFIG_FILE="${pkgs.fontconfig.out}/etc/fonts/fonts.conf"
@@ -84,6 +87,7 @@ common.stdenv.mkDerivation {
     test -x "$BASECAMP_QML_HOST_BIN" || { echo "FATAL: basecamp-qml-host missing" >&2; exit 1; }
     test -x "$BASECAMP_QML_HOST_CONTROL_BIN" || { echo "FATAL: the control host missing" >&2; exit 1; }
     test -x "$BASECAMP_QML_HOST_OPENER_BIN" || { echo "FATAL: the Qt-opener host missing" >&2; exit 1; }
+    test -x "$BASECAMP_QML_HOST_NO_GUARD_BIN" || { echo "FATAL: the host without its window guard missing" >&2; exit 1; }
     ctest --test-dir build-wayland-isolation --output-on-failure -V
     runHook postCheck
   '';
@@ -98,6 +102,8 @@ common.stdenv.mkDerivation {
       $out/libexec/basecamp-qml-host-unconfined-control
     install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host-qt-opener \
       $out/libexec/basecamp-qml-host-qt-opener
+    install -m 0755 build-wayland-isolation/qml_host/basecamp-qml-host-no-window-guard \
+      $out/libexec/basecamp-qml-host-no-window-guard
     install -m 0644 tests/sandbox/evil_app/FileReach.qml $out/share/evil_app/FileReach.qml
     install -m 0644 -D -t $out/share/evil_app/reach tests/sandbox/evil_app/reach/*
     install -m 0644 tests/sandbox/evil_app/XmlReach.qml $out/share/evil_app/XmlReach.qml
@@ -119,6 +125,7 @@ common.stdenv.mkDerivation {
     export BASECAMP_QML_HOST_BIN="\''${BASECAMP_QML_HOST_BIN:-$out/libexec/basecamp-qml-host}"
     export BASECAMP_QML_HOST_CONTROL_BIN="\''${BASECAMP_QML_HOST_CONTROL_BIN:-$out/libexec/basecamp-qml-host-unconfined-control}"
     export BASECAMP_QML_HOST_OPENER_BIN="\''${BASECAMP_QML_HOST_OPENER_BIN:-$out/libexec/basecamp-qml-host-qt-opener}"
+    export BASECAMP_QML_HOST_NO_GUARD_BIN="\''${BASECAMP_QML_HOST_NO_GUARD_BIN:-$out/libexec/basecamp-qml-host-no-window-guard}"
     home=\$(mktemp -d)
     trap 'rm -rf "\$home"' EXIT
     export HOME="\$home" XDG_CACHE_HOME="\$home/cache" XDG_DATA_HOME="\$home/data" XDG_CONFIG_HOME="\$home/config"

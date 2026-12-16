@@ -440,6 +440,22 @@ bool WaylandProcessQmlSurface::ensureCompositor() {
                     refuseUnconfinedHost(QStringLiteral("it drew before it reported its confinement"));
                     return;
                 }
+                // [Fable's covering-windows note §4] The host's first toplevel only, for its run: any
+                // other (a view's own `Window`, which the host's guard refuses already) is asked to
+                // close and never drawn, so it neither replaces the view nor leaves its area blank.
+                if (m_toplevelTaken && !m_showEveryToplevel) {
+                    ++m_closedToplevels;
+                    if (toplevel) toplevel->sendClose();
+                    if (!m_toplevelClosedSaid) {
+                        m_toplevelClosedSaid = true;
+                        qWarning().noquote()
+                            << QStringLiteral("WaylandProcessQmlSurface: %1's view host opened a second window; "
+                                              "closed it, the view shows one")
+                                   .arg(m_spec.appName);
+                    }
+                    return;
+                }
+                m_toplevelTaken = true;
                 m_xdgToplevel = toplevel;
                 m_waylandClient = xdgSurface->surface()->client();
                 m_waylandSurfaceMapped = true;
@@ -715,6 +731,8 @@ bool WaylandProcessQmlSurface::spawnHostProcess() {
     m_hung = false;
     m_awaitingPong = false;
     m_waylandSurfaceMapped = false;
+    m_toplevelTaken = false;
+    m_toplevelClosedSaid = false;
     m_pingSeq = 0;
     m_confined = false;
     m_confinedAbi = 0;

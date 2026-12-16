@@ -102,6 +102,10 @@ public:
     // type into the view as a person's keyboard would.
     QWaylandSeat* seatForTesting() const;
     QWaylandSurface* viewSurfaceForTesting() const;
+    // Tests only (subtest R): how many of the host's toplevels after its first the compositor closed
+    // unshown; and the planted control, which shows each new one in place of the last, as before.
+    int closedToplevelsForTesting() const { return m_closedToplevels; }
+    void showEveryToplevelForTesting() { m_showEveryToplevel = true; }
 #endif
 
 #ifdef BASECAMP_VIEW_HOST_TESTING
@@ -190,6 +194,12 @@ private:
     QPointer<QWaylandClient> m_waylandClient;
     QPointer<QWaylandXdgToplevel> m_xdgToplevel;
 #endif
+    // The host's first toplevel came in this run: the only one the compositor shows (Fable's
+    // covering-windows note §4). Until the next start.
+    bool m_toplevelTaken = false;
+    bool m_toplevelClosedSaid = false;  // the log says the first close once per run
+    int m_closedToplevels = 0;
+    bool m_showEveryToplevel = false;  // tests only: the planted control
 
     int m_controlFd = -1;
     std::unique_ptr<QSocketNotifier> m_controlNotifier;

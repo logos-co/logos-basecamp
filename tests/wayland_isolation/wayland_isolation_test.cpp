@@ -107,6 +107,13 @@ private:
         if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
         return QFileInfo(hostBin()).dir().filePath(QStringLiteral("basecamp-qml-host-qt-opener"));
     }
+    // Subtest R's host: confined, without its window guard (BASECAMP_QML_HOST_NO_WINDOW_GUARD), so a
+    // view's own window reaches the compositor as a second toplevel.
+    QString noGuardBin() const {
+        const QString envBin = qEnvironmentVariable("BASECAMP_QML_HOST_NO_GUARD_BIN");
+        if (!envBin.isEmpty() && QFile::exists(envBin)) return envBin;
+        return QFileInfo(hostBin()).dir().filePath(QStringLiteral("basecamp-qml-host-no-window-guard"));
+    }
     enum class Host { Confined, Control, QtOpener };
 
     // What evil_app/FileReach.qml reached from the view host, judged by the files (writes) and by
@@ -1132,6 +1139,112 @@ private slots:
         qWarning().noquote() << "A schema the host cannot read:" << (failed.isEmpty() ? QStringLiteral("loaded") : failed);
         QCOMPARE(readySpy.count(), 0);
         QVERIFY2(failed.contains(QLatin1String("Cannot read schema")), qUtf8Printable(failed));
+        surface.unload();
+    }
+
+    // A view shows one window (design note O13; Fable's covering-windows note §4, §5 items 1 and 3).
+    // The view opens its own `Window`, with only `import QtQuick`, once it shows. In the confined host
+    // the guard refuses it as it is about to be shown, so the compositor sees the host's one toplevel. A
+    // host without the guard (one that misbehaves) sends a second toplevel: the compositor asks it to
+    // close and never draws it, and the view keeps its area. Planted control: shown as before the
+    // rule, the second toplevel takes the view's area, which this test would see.
+    void subtestR_aViewShowsOneWindow_data()
+    {
+        QTest::addColumn<int>("which");
+        QTest::newRow("the host's guard") << 0;
+        QTest::newRow("no guard: the compositor's rule") << 1;
+        QTest::newRow("control: no guard, every toplevel shown") << 2;
+    }
+    void subtestR_aViewShowsOneWindow()
+    {
+        QFETCH(int, which);
+        const QString bin = which == 0 ? hostBin() : noGuardBin();
+        QVERIFY2(!bin.isEmpty() && QFile::exists(bin), qUtf8Printable(QStringLiteral("host missing: ") + bin));
+
+        QTemporaryDir qmlDir;
+        QVERIFY(qmlDir.isValid());
+        const QString qmlPath = qmlDir.filePath(QStringLiteral("Main.qml"));
+        {
+            QFile f(qmlPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            // After the host showed its own window: the order on the wire is the host's, then this.
+            f.write("import QtQuick\n"
+                    "Rectangle {\n"
+                    "    width: 320; height: 200; color: '#111827'\n"
+                    "    Window { id: own; width: 200; height: 120; title: 'own window'; color: 'red' }\n"
+                    "    Timer {\n"
+                    "        interval: 300; running: true\n"
+                    "        onTriggered: { own.visible = true; console.log('WINDOWS opened own') }\n"
+                    "    }\n"
+                    "}\n");
+        }
+
+        static QStringList lines;
+        static QtMessageHandler previous = nullptr;
+        lines.clear();
+        previous = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
+            if (msg.contains(QLatin1String("WINDOWS")) || msg.contains(QLatin1String("Refused a window"))
+                || msg.contains(QLatin1String("NO-WINDOW-GUARD")) || msg.contains(QLatin1String("second window")))
+                lines << msg;
+            if (previous) previous(type, ctx, msg);
+        });
+        const auto unhook = qScopeGuard([] { qInstallMessageHandler(previous); });
+        const auto said = [](const char* what) { return lines.join(QLatin1Char('\n')).count(QLatin1String(what)); };
+
+        WaylandProcessQmlSurface surface;
+        surface.setHostExecutableOverride(bin);
+        surface.setWatchdogIntervalMs(2000);
+        if (which == 2) surface.showEveryToplevelForTesting();
+        QSignalSpy readySpy(&surface, &IViewSurfaceHost::surfaceReady);
+        QSignalSpy failSpy(&surface, &IViewSurfaceHost::surfaceFailed);
+        QObject::connect(&surface, &IViewSurfaceHost::surfaceReady, &surface, [](const QString&, QWidget* w) {
+            if (w) {
+                w->resize(800, 600);
+                w->show();
+            }
+        });
+        ViewSurfaceSpec spec;
+        spec.appName = QStringLiteral("own_window");
+        spec.installDir = qmlDir.path();
+        spec.qmlViewPath = qmlPath;
+        surface.load(spec);
+
+        QTRY_VERIFY_WITH_TIMEOUT(readySpy.count() == 1 || failSpy.count() > 0, 15000);
+        QVERIFY2(failSpy.isEmpty(), failSpy.isEmpty() ? "" : qUtf8Printable(failSpy.first().at(1).toString()));
+        QVERIFY2(surface.confinedAbi() >= kViewHostAbiFloor, "the host did not report CONFINED at the floor");
+        QTRY_VERIFY_WITH_TIMEOUT(surface.isWaylandSurfaceMapped() && surface.viewSurfaceForTesting(), 10000);
+        const QPointer<QWaylandSurface> first = surface.viewSurfaceForTesting();
+        QTRY_VERIFY_WITH_TIMEOUT(said("WINDOWS opened own") == 1, 10000);
+
+        switch (which) {
+        case 0:
+            QTRY_VERIFY_WITH_TIMEOUT(said("Refused a window a view opened") >= 1, 5000);
+            QTest::qWait(1000);  // what the compositor would see of it has come by now
+            QCOMPARE(surface.closedToplevelsForTesting(), 0);
+            QCOMPARE(said("Refused a window a view opened"), 1);
+            QCOMPARE(said("NO-WINDOW-GUARD"), 0);
+            break;
+        case 1:
+            QTRY_COMPARE_WITH_TIMEOUT(surface.closedToplevelsForTesting(), 1, 10000);
+            QCOMPARE(said("NO-WINDOW-GUARD"), 1);
+            QCOMPARE(said("Refused a window a view opened"), 0);
+            QCOMPARE(said("opened a second window"), 1);
+            QTest::qWait(500);
+            QCOMPARE(surface.closedToplevelsForTesting(), 1);
+            break;
+        default:
+            QTRY_VERIFY_WITH_TIMEOUT(surface.viewSurfaceForTesting() != first.data(), 10000);
+            QVERIFY2(first, "the host's first surface went: the control proves nothing");
+            QCOMPARE(surface.closedToplevelsForTesting(), 0);
+            break;
+        }
+        if (which != 2) {
+            QVERIFY2(first && surface.viewSurfaceForTesting() == first.data(),
+                     "SANDBOX BREACH: a view's own window took the view's area");
+            QVERIFY(surface.isWaylandSurfaceMapped());
+        }
+        qWarning().noquote() << "subtest R:" << QTest::currentDataTag() << "closed" << surface.closedToplevelsForTesting()
+                             << "|" << lines.join(QStringLiteral(" | "));
         surface.unload();
     }
 

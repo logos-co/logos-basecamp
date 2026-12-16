@@ -85,4 +85,10 @@ if(BASECAMP_QML_HOST_UNCONFINED_CONTROL_TARGET)
     # to Qt.openUrlExternally. It says QT-OPENER-KEPT at its start; no shipped binary carries that.
     basecamp_qml_host_target(basecamp-qml-host-qt-opener)
     target_compile_definitions(basecamp-qml-host-qt-opener PRIVATE BASECAMP_QML_HOST_KEEP_QT_OPENER=1)
+    # Fable's covering-windows note §4: the confined host without its window guard, so a view's own
+    # `Window` reaches the shell's compositor as a second toplevel, and the test sees the compositor's
+    # rule (the first toplevel only) on its own. It says NO-WINDOW-GUARD at its start; no shipped binary
+    # carries that.
+    basecamp_qml_host_target(basecamp-qml-host-no-window-guard)
+    target_compile_definitions(basecamp-qml-host-no-window-guard PRIVATE BASECAMP_QML_HOST_NO_WINDOW_GUARD=1)
 endif()

@@ -209,6 +209,10 @@ WRAPPER_EOF
       if grep -l "QT-OPENER-KEPT" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
         echo "Error: a shipped binary keeps Qt's own opener" >&2; exit 1
       fi
+      # And for the test build without the window guard (wayland-isolation-test, the compositor's rule).
+      if grep -l "NO-WINDOW-GUARD" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
+        echo "Error: a shipped binary lets a view show its own windows" >&2; exit 1
+      fi
     ''}
 
     # Stage privilege-free main_ui shell plugin (zero Logos symbols)
