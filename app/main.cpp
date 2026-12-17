@@ -113,7 +113,10 @@ int main(int argc, char* argv[])
 #endif
 
     // First, before anything else of the guard library's: Basecamp's names (BasecampEmbedder.h).
-    ::lcn::qt::setEmbedderNames(basecampEmbedderNames());
+    // The names freeze at their first read: a false here means the library read them first, and its lines
+    // and refusals would name "this program" (Fable's review of the Q1 leftovers plan, section 3).
+    if (!::lcn::qt::setEmbedderNames(basecampEmbedderNames()))
+        qFatal("setEmbedderNames refused Basecamp's names: the library read its names before main set them");
     // Before any engine: nothing a person's shell carries widens what a view's QML reaches.
     ::lcn::qt::clearViewWideningVariables();
     // Before any engine: Qt.openUrlExternally answers false in every engine and thread (probe 2).

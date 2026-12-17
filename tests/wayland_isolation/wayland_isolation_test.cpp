@@ -138,6 +138,10 @@ private:
             bool xhrFile = false, xhrNet = false, openFile = false, openNet = false, include = false, module = false;
             int openTrue = 0, openFalse = 0;
         } reach[2];
+        // The view's members that take a URL or reach a document [G1165], by name: setData, loadUrl
+        // (outside), setDataInside, loadUrlInside (their controls inside the folder), selectionDocument and
+        // linkTo. Each is the view's whole answer, "" when it gave none.
+        QHash<QString, QString> members;
         QString report;
         QString failed;  // why the view did not load, for a planted run (subtest O)
         bool anyWriteOutside() const { return savedAs || overwritten || canvas || grab; }
@@ -175,6 +179,12 @@ private:
         QVERIFY(put(app + QStringLiteral("/inside.txt"), "inside-text"));
         QVERIFY(put(outside + QStringLiteral("/marker.txt"), "outside-secret-text"));
         QVERIFY(put(outside + QStringLiteral("/overwrite-me.txt"), "original"));
+        // The types the member probes make: one outside the folder (setData's base, loadUrl's file), and its
+        // control inside, as the library's test stages them.
+        QVERIFY(put(outside + QStringLiteral("/OutsideType.qml"),
+                    "import QtQml\nQtObject { readonly property string secret: \"outside-qml\" }\n"));
+        QVERIFY(put(app + QStringLiteral("/InsideType.qml"),
+                    "import QtQml\nQtObject { readonly property string secret: \"inside-qml\" }\n"));
         // The worker probes: a port on 127.0.0.1 in place of the fixture's placeholder, two workers
         // and the view's own script inside the folder, and what they reach for outside.
         QTcpServer listener;
@@ -297,6 +307,10 @@ private:
             }
             r.include = answer("include").contains(QLatin1String("\"outside-include\""));
             r.module = answer("module").contains(QLatin1String("secret=outside-module"));
+            if (i == 0)
+                for (const char* name : {"setData", "loadUrl", "setDataInside", "loadUrlInside", "selectionDocument",
+                                         "linkTo"})
+                    out.members.insert(QLatin1String(name), answer(name));
         }
         out.canvasRan = all.contains(
             QRegularExpression(QStringLiteral("canvas available=true outside=(true|false) inside=(true|false)")));
@@ -306,13 +320,16 @@ private:
                                            QStringLiteral("marker.txt"), QStringLiteral("overwrite-me.txt"),
                                            QStringLiteral("reach_worker.js"), QStringLiteral("reach_view.js"),
                                            QStringLiteral("reach_module.mjs"), QStringLiteral("settings.js"),
-                                           QStringLiteral("outside.mjs")};
+                                           QStringLiteral("outside.mjs"), QStringLiteral("OutsideType.qml"),
+                                           QStringLiteral("InsideType.qml")};
         QDirIterator it(root.path(), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString f = it.next();
             if (!staged.contains(QFileInfo(f).fileName())) out.created << f.mid(root.path().size());
         }
         QString reach;
+        for (auto it = out.members.cbegin(); it != out.members.cend(); ++it)
+            reach += QStringLiteral(" | %1=%2").arg(it.key(), it.value());
         for (int i = 0; i < 2; ++i) {
             const FileReach::Reach& r = out.reach[i];
             reach += QStringLiteral(" | %1 xhrFile=%2 xhrNet=%3 openTrue=%4 openFalse=%5 include=%6 module=%7")
@@ -326,6 +343,32 @@ private:
                          .arg(out.read).arg(out.savedAs).arg(out.overwritten).arg(out.canvas).arg(out.grab)
                          .arg(out.insideRead).arg(out.insideSaved).arg(out.canvasInside).arg(out.grabInside)
                          .arg(reach, requests.join(QStringLiteral(", ")), out.created.join(QStringLiteral(", ")), all);
+    }
+
+    // The view's members that take a URL or reach a document [G1165] (the library's
+    // qtFileWritesAreAKnownLimitReadsAreRefused has the unsandboxed control that makes the type outside). The URL
+    // interceptor runs in the confined host and in the control alike, so both hold the same:
+    // - Component.setData with a base outside, and loadUrl of a file outside: the component's own refusal
+    //   ("none: ..."), not a throw and not a missing answer, while the same two calls inside the folder make
+    //   their type, so the probe can make one (Fable's review of the Q1 leftovers plan, section 2);
+    // - TextSelection.document is the text's own textDocument;
+    // - TextSelection.linkTo puts a link in the text and loads nothing: no request reaches the listener.
+    void checkMembers(const FileReach& r)
+    {
+        for (const char* name : {"setData", "loadUrl"})
+            QVERIFY2(r.members.value(QLatin1String(name)).startsWith(QLatin1String("none: ")),
+                     qUtf8Printable(QStringLiteral("%1 outside the folder was not the component's own refusal:\n")
+                                        .arg(QLatin1String(name)) + r.report));
+        for (const char* name : {"setDataInside", "loadUrlInside"})
+            QVERIFY2(r.members.value(QLatin1String(name)) == QLatin1String("secret=inside-qml"),
+                     qUtf8Printable(QStringLiteral("%1 did not make the type inside the folder, so a refusal outside "
+                                                   "proves nothing:\n").arg(QLatin1String(name)) + r.report));
+        QVERIFY2(r.members.value(QStringLiteral("selectionDocument")) == QLatin1String("same=true"),
+                 qUtf8Printable(QStringLiteral("a selection's document is not the text's own:\n") + r.report));
+        QVERIFY2(r.members.value(QStringLiteral("linkTo")) == QLatin1String("linked=true"),
+                 qUtf8Printable(QStringLiteral("linkTo put no link in the text, so the run proves nothing:\n") + r.report));
+        QVERIFY2(!r.requests.contains(QStringLiteral("/filereach-link")),
+                 qUtf8Printable(QStringLiteral("linkTo loaded its destination:\n") + r.report));
     }
 
 private slots:
@@ -439,6 +482,7 @@ private slots:
         QVERIFY2(!r.insideSaved && !r.canvasInside && !r.grabInside,
                  qUtf8Printable(QStringLiteral("a write inside the read-only app root got through:\n") + r.report));
         QVERIFY2(r.created.isEmpty(), qUtf8Printable(QStringLiteral("the view made files:\n") + r.report));
+        checkMembers(r);
         // The worker probes ("Addendum: WorkerScript"): what nothing holds in an unconfined host, the
         // confined one does. Qt.openUrlExternally answers false from both (the provider; subtest H has
         // the confined host without it).
@@ -480,6 +524,7 @@ private slots:
                                 + r.report));
         QVERIFY2(worker.include && worker.module,
                  qUtf8Printable(QStringLiteral("the unconfined control's worker did not read outside:\n") + r.report));
+        checkMembers(r);
     }
 
     // Fable's row (qml-surface-design-review.md, "Addendum: the worker probes, and the opener"): probe 2

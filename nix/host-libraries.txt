@@ -1,0 +1,52 @@
+# [G1202] What the Linux bundle takes from the system, on Ubuntu 26.04: the README's list of host libraries
+# names exactly the packages here, and CI's linux-floor job installs them.
+#
+# <soname> <package> [x86_64|aarch64]
+#   A name the bundle needs (DT_NEEDED, or a program's interpreter) and carries nowhere the loader looks.
+#   host-sonames-gate holds the bundle to these lines both ways, for its architecture: a line with no
+#   architecture is for both. linux-floor-check.sh checks each against the host (ldconfig, dpkg).
+# run-time <package>
+#   A package the bundle opens or reads only at run time (dlopen, fonts, the AppImage's FUSE), which no
+#   DT_NEEDED shows: proven by the clean 26.04 VM's maps (G1202). The gate leaves these alone.
+
+# glibc
+ld-linux-x86-64.so.2 libc6 x86_64
+ld-linux-aarch64.so.1 libc6 aarch64
+libc.so.6 libc6
+libdl.so.2 libc6
+libm.so.6 libc6
+libpthread.so.0 libc6
+libresolv.so.2 libc6
+librt.so.1 libc6
+
+# the C++ runtime
+libstdc++.so.6 libstdc++6
+libgcc_s.so.1 libgcc-s1
+
+# graphics
+libdrm.so.2 libdrm2
+libEGL.so.1 libegl1
+libgbm.so.1 libgbm1
+libGLX.so.0 libglx0
+libOpenGL.so.0 libopengl0
+libvulkan.so.1 libvulkan1
+run-time libegl-mesa0
+run-time libgl1
+run-time libgl1-mesa-dri
+
+# fonts and text
+libfontconfig.so.1 libfontconfig1
+libfreetype.so.6 libfreetype6
+libfribidi.so.0 libfribidi0
+libharfbuzz.so.0 libharfbuzz0b
+run-time fontconfig-config
+run-time fonts-dejavu-core
+
+# the X11 and Wayland client libraries
+libX11.so.6 libx11-6
+libX11-xcb.so.1 libx11-xcb1
+libxcb.so.1 libxcb1
+libwayland-client.so.0 libwayland-client0
+
+# the AppImage file itself
+run-time fuse3

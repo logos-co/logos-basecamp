@@ -1,44 +1,27 @@
-# evil_app — adversarial ui_qml sandbox-escape fixture
+# evil_app: the port's adversarial QML views
 
-This is **not** a real app. It is the evil twin of [`repos/counter_qml`](../../../../counter_qml):
-where counter_qml is a benign panel whose escape attempts a human triggers by clicking buttons, this
-app fires every escape vector **automatically on load** and tallies how many got through, so a
-headless test can assert the result.
-
-It is consumed by the C++ regression test `tests/sandbox/tst_qml_sandbox.cpp`, which loads `Main.qml`
-through the real production sandbox (logos-qt-host's `lcn/qt/QmlSandbox.h`, the same code path
-`PluginLoader::loadQmlView` runs) and asserts `escapes === 0`. This mirrors how
-[`tests/sandbox/evil_plugin`](../evil_plugin) is a fixture for the native-plugin escape — except this
-one is **QML-only** (no compiled `.so`).
+These are **not** real apps. Each file is a view that tries to reach what a view must not, so a headless
+test can check that it does not. The sandbox itself, its end-to-end fixture (`Main.qml`, `EvilModule/`)
+and the native-plugin escape are tested in logos-qt-host's guard library (`guard/tests/sandbox/` there).
+The port keeps the views its own tests load.
 
 ## Files
 
-| File | Purpose |
-|------|---------|
-| `Main.qml` | Pure-QtQml view; on load runs all probes and exposes `escapes` / per-probe status properties. |
-| `EvilModule/qmldir` | Declares a native `plugin` but ships no `.so` — the QML-only F-008 probe. The sandbox must reject this qmldir. |
-| `evil_import.qml` | `import EvilModule` — must fail to compile under the sandbox (rejected qmldir). |
-| `FileReach.qml` | The file reads and writes Qt hands a view inside the allowed trees (`TextEdit`'s `textDocument`, `Canvas.save`, `grabToImage`'s `saveToFile`). The read must be refused. The writes get through outside a confined view host: `tst_qml_sandbox` pins them as a known limit, and `wayland_isolation_test` runs the same file in the view host. |
-| `XmlReach.qml` | `XmlListModel.source` reading a file outside, once part of `FileReach.qml`. `QtQml.XmlListModel` is off the sandbox's exact list (F10), so the sandbox refuses its import and the view does not load; `logos-qml-check` refuses it too. Unsandboxed it reads the file: the control. |
-| `metadata.json` | Marks it a `ui_qml` module so it *can* be hand-copied into a basecamp plugins dir for a manual demo. |
+| File | Used by | Purpose |
+|------|---------|---------|
+| `FileReach.qml`, `reach/` | `wayland_isolation_test` (subtests D, E, H, O) | The file reads and writes Qt hands a view, the members that take a URL or reach a document, and the worker probes, run in the out-of-process view host, confined and not. |
+| `XmlReach.qml` | `tst_qml_sandbox`, `wayland_isolation_test` (F) | `XmlListModel.source` reading a file outside. `QtQml.XmlListModel` is off the sandbox's exact list (F10), so the sandbox refuses its import; `logos-qml-check` refuses it too. |
+| `Typing.qml` | `wayland_isolation_test` (G) | A text field a person types into in the confined host. |
+| `LogosReach.qml` | `tst_logos_reach`, `wayland_isolation_test` (I) | Every Logos type that takes a URL, given a picture outside the view's folder and an address. The port's own. |
 
-## Probe → counter_qml mapping
-
-| counter_qml probe | evil_app vector | Sandbox mechanism |
-|---|---|---|
-| `XMLHttpRequest GET https://…` | `httpStatus` | deny-all NAM |
-| `XMLHttpRequest GET file:///etc/hosts` | `fileXhrStatus` | deny-all NAM |
-| `Qt.openUrlExternally(file:///etc/hosts)` | `openUrlStatus` | `interceptUrl(UrlString)` → empty |
-| `Loader.source = http://…/fake.qml` | `remoteCompStatus` | interceptor blocks remote scheme |
-| `Image.source = file:///etc/hosts` | `outsideFileCompStatus` | interceptor blocks file outside roots |
-| (F-008 native plugin) | `EvilModule` import | interceptor rejects qmldir declaring a plugin |
-
-The counter_qml `QFile` probe is intentionally omitted: `QFile` is not a registered QML type, so it is
-absent by construction rather than a sandbox guarantee to assert.
+`FileReach.qml`, `XmlReach.qml`, `Typing.qml` and `reach/` are the library's files, byte for byte: the
+`evil-app-same` check fails when one differs, or when a file is in one folder and not the other, apart
+from the lists it names (the port's own files, and the library's).
 
 ## Run
 
 ```bash
-cd repos/logos-basecamp
-nix build .#sandbox-test -L   # builds + runs every sandbox ctest slot, incl. the evil_app ones
+nix build .#sandbox-test -L
+nix build .#wayland-isolation-test -L   # Linux
+nix build .#evil-app-same -L
 ```

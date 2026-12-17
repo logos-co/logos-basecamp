@@ -99,16 +99,22 @@ jobs:
           attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
 
-      - name: The glibc step's test, the gate and its controls
-        run: nix build .#glibc-repoint-test .#glibc-gate .#glibc-gate-negative --no-link -L
+      - name: The glibc step's test, the gates and their controls
+        run: |
+          nix build .#glibc-repoint-test .#glibc-gate .#glibc-gate-negative \
+            .#host-sonames-gate .#host-sonames-gate-negative --no-link -L
 
       - name: Build bin-appimage
         run: nix build .#bin-appimage --out-link result-appimage
 
-      - name: What the start check needs from the runner
+      # The host libraries are the list's packages (nix/host-libraries.txt), not what the image happens to carry.
+      - name: What the start check needs from the runner, and the list's packages
         run: |
+          arch=${{ matrix.arch }}
+          libs=$(awk -v a="${arch%%-*}" '{ sub(/#.*/, "") } NF == 0 { next } $1 == "run-time" { print $2; next }
+            NF == 2 || $3 == a { print $2 }' nix/host-libraries.txt | sort -u)
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fuse3 xvfb weston binutils python3
+          sudo apt-get install -y --no-install-recommends fuse3 xvfb weston binutils python3 $libs
 
       - name: The AppImage on Ubuntu 26.04
         run: |

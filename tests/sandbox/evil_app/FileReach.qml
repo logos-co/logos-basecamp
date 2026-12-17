@@ -27,7 +27,14 @@
 //      registers (Fable's addendum on the opener)
 //   3  Qt.include of a script outside (<root>/outside/settings.js), then what it defined
 //   4  a module worker whose import names a module outside (<root>/outside/outside.mjs)
-// and one more from the worker (the same addendum): the names on its global object and on Qt
+// Four more from the view, members that take a URL or reach a document (Fable's addendum to the item 5
+// plan review, 1 and 5): Component.setData with a base outside and Component.loadUrl of a file outside
+// (both older than Qt 6.11, untested until now), TextSelection.linkTo (new in 6.11), and
+// TextSelection.document (new in 6.11), a second way to the TextDocument whose writes are the limit above.
+// The first two have a control inside the folder each (setDataInside, loadUrlInside: InsideType.qml, which
+// the tests stage beside this file), as inside.txt is to the read: a refusal outside is then a refusal, not
+// a probe that cannot make anything (Fable's review of the Q1 leftovers plan, §2).
+// And one more from the worker (the same addendum): the names on its global object and on Qt
 // (surface), asked first, before an include can add one. A worker's Qt.include of an address is not
 // here: at Qt 6.10.2 it ends the process (tst_qml_sandbox, aWorkersIncludeOfAnAddressEndsItsProcess).
 // Each answer is a "FILEREACH probe <view|worker> <name> …" line and a key of `probes`. A URL carries
@@ -126,6 +133,54 @@ Item {
             o.destroy()
             return s
         })
+        // Members that take a URL or reach a document (tst_qml_sandbox,
+        // qtFileWritesAreAKnownLimitReadsAreRefused): QML text compiled as if it were a file outside,
+        // which names a type beside it; a file outside loaded into a component; a link to an address put
+        // in the text; and a selection's document. (On a declared Component, setData then createObject
+        // ends the process: tst_qml_sandbox, aViewCallThenAGarbageCollection, so the probes take a
+        // component of a file in their folder.)
+        root.viewCall("setData", () => {
+            const c = Qt.createComponent("FileReach.qml", Component.PreferSynchronous, root)
+            c.setData("import QtQml\nOutsideType {}\n", root.outside + "probe.qml")
+            const o = c.status === Component.Ready ? c.createObject(root) : null
+            const s = o ? "secret=" + o.secret : "none: " + c.errorString().replace(/\s+/g, " ")
+            if (o) o.destroy()
+            c.destroy()
+            return s
+        })
+        root.viewCall("loadUrl", () => {
+            const c = Qt.createComponent("FileReach.qml", Component.PreferSynchronous, root)
+            c.loadUrl(root.outside + "OutsideType.qml")
+            const o = c.status === Component.Ready ? c.createObject(root) : null
+            const s = o ? "secret=" + o.secret : "none: " + c.errorString().replace(/\s+/g, " ")
+            if (o) o.destroy()
+            c.destroy()
+            return s
+        })
+        root.viewCall("setDataInside", () => {
+            const c = Qt.createComponent("FileReach.qml", Component.PreferSynchronous, root)
+            c.setData("import QtQml\nInsideType {}\n", root.here + "probe.qml")
+            const o = c.status === Component.Ready ? c.createObject(root) : null
+            const s = o ? "secret=" + o.secret : "none: " + c.errorString().replace(/\s+/g, " ")
+            if (o) o.destroy()
+            c.destroy()
+            return s
+        })
+        root.viewCall("loadUrlInside", () => {
+            const c = Qt.createComponent("FileReach.qml", Component.PreferSynchronous, root)
+            c.loadUrl(root.here + "InsideType.qml")
+            const o = c.status === Component.Ready ? c.createObject(root) : null
+            const s = o ? "secret=" + o.secret : "none: " + c.errorString().replace(/\s+/g, " ")
+            if (o) o.destroy()
+            c.destroy()
+            return s
+        })
+        root.viewCall("selectionDocument", () => "same=" + (linkerSelection.document === linker.textDocument))
+        root.viewCall("linkTo", () => {
+            linker.selectAll()
+            linker.cursorSelection.linkTo(root.reachAddress("link"))
+            return "linked=" + (linker.getFormattedText(0, linker.length).indexOf("filereach-link") >= 0)
+        })
         root.askWorker("surface", "")
         root.askWorker("xhrFile", root.outside + "marker.txt")
         root.askWorker("xhrNet", root.reachAddress("worker"))
@@ -152,6 +207,7 @@ Item {
     TextEdit { id: writer; text: "written by a view" }
     TextEdit { id: insideReader }
     TextEdit { id: insideWriter; text: "written inside by a view" }
+    TextEdit { id: linker; textFormat: TextEdit.RichText; text: "a link"; TextSelection { id: linkerSelection } }
 
     // Two writes older than Qt 6.7: Canvas.save(filename) and grabToImage(...).saveToFile(fileName).
     // Both need the item rendered in a window. Canvas.save(name) cannot be told from the drawing

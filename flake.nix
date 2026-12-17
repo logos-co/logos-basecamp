@@ -575,6 +575,54 @@ PY
             };
           };
           glibc-repoint-test = import ./nix/glibc-repoint-test.nix { inherit pkgs; };
+          # [G1202] The host's libraries, held to nix/host-libraries.txt both ways, and four controls.
+          host-sonames-gate = import ./nix/host-sonames.nix { inherit pkgs; bundle = binBundleDir; };
+          host-sonames-gate-negative =
+            let
+              listWith = name: text: pkgs.runCommand name { } ''
+                cat ${./nix/host-libraries.txt} > $out
+                printf '%s\n' ${lib.escapeShellArg text} >> $out
+              '';
+            in
+            import ./nix/host-sonames.nix {
+              inherit pkgs;
+              controls = [
+                {
+                  name = "the list without libvulkan.so.1";
+                  dir = binBundleDir;
+                  list = pkgs.runCommand "host-libraries-without-vulkan" { } ''
+                    grep -v '^libvulkan\.so\.1 ' ${./nix/host-libraries.txt} > $out
+                  '';
+                  expect = [ "unlisted libvulkan.so.1" ];
+                }
+                {
+                  name = "a line nothing needs";
+                  dir = binBundleDir;
+                  list = listWith "host-libraries-with-glu" "libGLU.so.1 libglu1-mesa";
+                  expect = [ "unneeded libGLU.so.1" ];
+                }
+                {
+                  name = "a line the gate cannot read";
+                  dir = binBundleDir;
+                  list = listWith "host-libraries-with-amd64" "libGLU.so.1 libglu1-mesa amd64";
+                  expect = [ "unreadable libGLU.so.1" ];
+                }
+                {
+                  # libpng in lib/, with zlib beside the bundle's share/ only: the loader does not find it.
+                  name = "a library where the loader does not look";
+                  dir = pkgs.runCommand "bundle-with-zlib-elsewhere" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
+                    mkdir -p $out/lib $out/share/elsewhere
+                    cp ${lib.getLib pkgs.libpng}/lib/libpng16.so.16 $out/lib/
+                    cp ${lib.getLib pkgs.zlib}/lib/libz.so.1 $out/share/elsewhere/
+                    chmod u+w $out/lib/* $out/share/elsewhere/*
+                    patchelf --set-rpath '$ORIGIN' $out/lib/libpng16.so.16
+                    patchelf --remove-rpath $out/share/elsewhere/libz.so.1
+                  '';
+                  list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
+                  expect = [ "unlisted libz.so.1" "elsewhere libz.so.1" ];
+                }
+              ];
+            };
           wayland-isolation-test = import ./nix/wayland-isolation-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime logosDesignSystem
                     lcnQtGuard viewHostSandbox;
@@ -690,6 +738,8 @@ PY
         qml-tests = self.packages.${system}.qml-tests;
         mock-tests = self.packages.${system}.mock-tests;
         sandbox-test = self.packages.${system}.sandbox-test;
+        # [G1165] The port's evil_app is the library's, apart from each one's own files.
+        evil-app-same = import ./nix/evil-app-same.nix { inherit pkgs; src = ./.; library = logos-qt-host; };
         live-daemon-test = self.packages.${system}.live-daemon-test;
         phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
         # [q1 item 5 plan §6] What is released is built and audited by the checks too.
@@ -711,6 +761,8 @@ PY
         glibc-gate = self.packages.${system}.glibc-gate;
         glibc-gate-negative = self.packages.${system}.glibc-gate-negative;
         glibc-repoint-test = self.packages.${system}.glibc-repoint-test;
+        host-sonames-gate = self.packages.${system}.host-sonames-gate;
+        host-sonames-gate-negative = self.packages.${system}.host-sonames-gate-negative;
         wayland-isolation-test = self.packages.${system}.wayland-isolation-test;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [G1060] Core's link check on the archive built here on hostPkgs (nix/view-host-sandbox.nix).

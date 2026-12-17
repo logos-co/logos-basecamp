@@ -14,6 +14,9 @@
 #      (--uri basecamp://app/package_manager_ui): still running at 75 s, Wayland's plugin in the main
 #      process, the view host running with NoNewPrivs 1 and Seccomp 2, and the log's "confined, Landlock ABI"
 #      line.
+#   6. The written list of host libraries (nix/host-libraries.txt, or HOST_LIBS=<file>) against this host: each
+#      name for this architecture found by ldconfig and owned by its package (dpkg -S), and each run-time
+#      package installed. Every mismatch is printed.
 #
 # HOST_FILES=<file>: also writes the host's files that the AppImage's processes had mapped at the end of each
 # start in 4 and 5 (40, 40 and 75 s), each with the package that owns it (dpkg -S), for the README's list of
@@ -144,5 +147,41 @@ if [ -n "${HOST_FILES:-}" ]; then
   done > "$HOST_FILES"
   echo "  host files mapped: $(wc -l < "$HOST_FILES"), from $(cut -f1 "$HOST_FILES" | sort -u | grep -vc '^-$') packages"
 fi
+# 6
+list=${HOST_LIBS:-$here/../nix/host-libraries.txt}
+ldconfig=${LDCONFIG:-$(command -v ldconfig || echo /sbin/ldconfig)}
+case "$(uname -m)" in x86_64) a=x86_64 tag=x86-64 ;; aarch64) a=aarch64 tag=AArch64 ;; *) a=$(uname -m) tag=$a ;; esac
+owner() {  # <path>: its package, by the path as given, its real path, and with and without /usr (dpkg records /usr/lib)
+  local q p
+  for q in "$1" "$(realpath "$1" 2>/dev/null)" "${1#/usr}" "/usr$1"; do
+    [ -n "$q" ] || continue
+    p=$(dpkg -S "$q" 2>/dev/null | head -1 | cut -d: -f1)
+    [ -n "$p" ] && { echo "$p"; return; }
+  done
+}
+if [ ! -f "$list" ]; then
+  fail "6. no list of host libraries at $list"
+else
+  cache=$("$ldconfig" -p)
+  lines=$(awk -v a="$a" '{ sub(/#.*/, "") } NF == 0 { next } $1 == "run-time" { print "run-time", $2; next }
+    NF == 2 || $3 == a { print $1, $2 }' "$list")
+  wrong=$(while read -r name pkg; do
+    if [ "$name" = run-time ]; then
+      dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null | grep -q 'install ok installed' || echo "run-time $pkg: not installed"
+      continue
+    fi
+    path=$(awk -v s="$name" -v t="$tag" '$1 == s && index($0, t) { print $NF; exit }' <<< "$cache")
+    [ -n "$path" ] || for d in /lib64 /lib; do [ -e "$d/$name" ] && { path=$d/$name; break; }; done
+    if [ -z "$path" ]; then echo "$name: not on this host"; continue; fi
+    got=$(owner "$path")
+    [ "$got" = "$pkg" ] || echo "$name: $path is ${got:-no package}'s, not $pkg's"
+  done <<< "$lines")
+  if [ -z "$wrong" ] && [ -n "$lines" ]; then
+    pass "6. the list's $(grep -vc '^run-time ' <<< "$lines") names for $a and $(grep -c '^run-time ' <<< "$lines") run-time packages, each from its package"
+  else
+    fail "6. the list of host libraries against this host:"; printf '%s\n' "${wrong:-the list names nothing for $a}" | sed 's/^/  /'
+  fi
+fi
+
 [ "$failed" = 0 ] && echo "linux-floor-check: all passed" || echo "linux-floor-check: FAILED"
 exit "$failed"

@@ -33,6 +33,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - `glibc-repoint-test` runs the step on 26.11's own `libsqlite3` and `libQt6Qml`, loads the changed files
     with the real loader (the bindings at the older version; a wrong hash refused), and on toy libraries
     against a stand-in libm for each refusal.
+  - **The host's libraries are a written list,** `nix/host-libraries.txt` (Q1's leftovers plan §1, Fable's
+    review of it): each name the bundle needs from the host, with its 26.04 package (and an architecture for the
+    loader's), and the packages it opens or reads only at run time, which the clean VM's maps proved.
+    `host-sonames-gate` holds `bin-bundle-dir` to the list both ways: a name some file needs (`DT_NEEDED`, or a
+    program's interpreter) that the bundle carries nowhere the loader looks (`lib/`, or a folder the file's own
+    `$ORIGIN` run path names) must be on the list, and every name on it must be needed. A library held where the
+    loader does not look, a run path outside the bundle and an interpreter that is not the host's are findings
+    too. `host-sonames-gate-negative` has four controls. CI's `linux-floor` installs the list's packages, and
+    `linux-floor-check.sh` (check 6) finds each name on the runner with `ldconfig` and its package with
+    `dpkg -S`. The README's list of host libraries names exactly the list's packages.
   - CI's `linux-floor` job starts the AppImage it builds on GitHub's Ubuntu 26.04 runners, x86-64 and arm64
     (`scripts/linux-floor-check.sh`), and `release` waits for it. Once `build-appimage` is repaired, the job is
     to test the AppImage that job uploads, which `release` publishes.
@@ -45,6 +55,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   unchanged one is refused at load on `GLIBC_2.44` from exactly those two files. Ubuntu 26.04's arm64
   libraries were read from its packages: libm has `cosh` and `sinh` at `GLIBC_2.17` only.
 - **Limits:**
+  - What Qt and Mesa open by name at run time (`dlopen`: `libGL.so.1`, Mesa's drivers) and fontconfig's files
+    are on the list as run-time packages from the VM's maps; no `DT_NEEDED` shows them, so the gate cannot.
+  - The list's aarch64 lines are the x86-64 names with aarch64's loader: CI's first arm64 run proves them.
   - App packages (LGX) are not bundled here. An app library built on 26.11 that calls `cosh` or `sinh` would
     ask for 2.44 too; the package builder (on 25.11 today) is to refuse an app library that needs more than
     Basecamp's floor before it moves.

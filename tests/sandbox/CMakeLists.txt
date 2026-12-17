@@ -19,20 +19,8 @@ enable_testing()
 # PluginLoader::loadQmlView runs — no re-implementation.
 set(BASECAMP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 
-# ---- The "evil" Qt QML plugin (attacker payload) -------------------------
-# A genuine Qt plugin with valid metadata so Qt will dlopen() it when a qmldir
-# 'plugin' directive resolves to it. Its constructor writes a sentinel file.
-add_library(evil_plugin MODULE evil_plugin/evil_plugin.cpp)
-target_link_libraries(evil_plugin PRIVATE Qt6::Core Qt6::Qml)
-set_target_properties(evil_plugin PROPERTIES
-    PREFIX "lib"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/evil")
-if(APPLE)
-    set_target_properties(evil_plugin PROPERTIES SUFFIX ".so") # match Qt unix suffix probing
-endif()
-
-# Resolve the final plugin path for the test to copy into attacker dirs.
-set(EVIL_PLUGIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/evil/libevil_plugin.so")
+# The native-plugin escape (F-008) and its "evil" plugin are tested in logos-qt-host's guard library
+# (guard/tests/sandbox), with the rest of the sandbox's own rows.
 
 # ---- The regression test -------------------------------------------------
 add_executable(tst_qml_sandbox
@@ -54,14 +42,12 @@ if(NOT LOGOS_VIEW_SDK_INCLUDE OR NOT LOGOS_QML_CHECK)
 endif()
 target_include_directories(tst_qml_sandbox PRIVATE ${BASECAMP_SRC} ${LOGOS_VIEW_SDK_INCLUDE})
 target_compile_definitions(tst_qml_sandbox PRIVATE
-    EVIL_PLUGIN_PATH="${EVIL_PLUGIN_PATH}"
     EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app"
     BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
     LOGOS_QML_CHECK="${LOGOS_QML_CHECK}")
 target_link_libraries(tst_qml_sandbox PRIVATE
     LcnQt::guard
     Qt6::Core Qt6::GuiPrivate Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test)
-add_dependencies(tst_qml_sandbox evil_plugin)
 
 # ---- The design system in a view's sandbox (tst_logos_reach.cpp) ----------
 # Its own executable: it links the design system's static QML plugins as the shell does, and a module
