@@ -57,6 +57,9 @@ private slots:
     // QQuickWidget: transparent when no dialog is open, so the sidebar and
     // content still receive clicks, intercepting when one is.
     void onOverlayActiveChanged(bool active);
+    // A toast of the overlay's shows or goes. With no dialog up the overlay
+    // is shown for it and stays click-through.
+    void onOverlayToastChanged(bool shown);
     void onSidebarTooltipRequested(const QString& text, qreal y);
     void onOnboardingFinished();
     void onOnlineChanged();

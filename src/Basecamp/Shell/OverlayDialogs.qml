@@ -41,10 +41,16 @@ Item {
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
                                   || linkInstallDialog.visible
+    // True while one of its toasts shows. With no dialog up, MainContainer
+    // shows the layer for it, still click-through.
+    readonly property bool anyToastShown: linkFailedToast.visible || linkInstallToast.visible
     property string sidebarTooltipText: ""
     property real   sidebarTooltipY:    0
 
     signal overlayActiveChanged(bool active)
+    signal toastShownChanged(bool shown)
+
+    onAnyToastShownChanged: root.toastShownChanged(anyToastShown)
 
     onAnyDialogOpenChanged: {
         root.overlayActiveChanged(anyDialogOpen)

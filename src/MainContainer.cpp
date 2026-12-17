@@ -327,6 +327,8 @@ void MainContainer::setupUi()
             Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
             connect(root, SIGNAL(overlayActiveChanged(bool)),
                     this, SLOT(onOverlayActiveChanged(bool)));
+            connect(root, SIGNAL(toastShownChanged(bool)),
+                    this, SLOT(onOverlayToastChanged(bool)));
             sizeOverlay();
         });
     m_overlayWidget->setVisible(false);
@@ -462,8 +464,19 @@ void MainContainer::onOverlayActiveChanged(bool active)
     // dialog is showing, pass every click through to the sidebar /
     // content behind it.
     m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, !active);
-    m_overlayWidget->setVisible(active);
-    if (active) m_overlayWidget->raise();
+    const QObject* root = m_overlayWidget->rootObject();
+    const bool toast = root && root->property("anyToastShown").toBool();
+    m_overlayWidget->setVisible(active || toast);
+    if (active || toast) m_overlayWidget->raise();
+}
+
+void MainContainer::onOverlayToastChanged(bool shown)
+{
+    if (!m_overlayWidget) return;
+    const QObject* root = m_overlayWidget->rootObject();
+    if (root && root->property("anyDialogOpen").toBool()) return;   // the dialog keeps it up
+    m_overlayWidget->setVisible(shown);
+    if (shown) m_overlayWidget->raise();
 }
 
 void MainContainer::onSidebarTooltipRequested(const QString& text, qreal y)
@@ -492,7 +505,8 @@ bool MainContainer::eventFilter(QObject* watched, QEvent* event)
             if (overlayRoot) {
                 overlayRoot->setProperty("sidebarTooltipText", QString());
                 const bool dialogUp = overlayRoot->property("anyDialogOpen").toBool();
-                if (!dialogUp) m_overlayWidget->setVisible(false);
+                const bool toast = overlayRoot->property("anyToastShown").toBool();
+                if (!dialogUp && !toast) m_overlayWidget->setVisible(false);
             }
         }
     }
