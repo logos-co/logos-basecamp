@@ -13,7 +13,22 @@
 // - the values leave as UTF-8 bytes in buffers the caller owns and wipes. Qt's line edit keeps the
 //   typed text in its own string, which the shell cannot wipe; the shell is trusted (A3), and the
 //   rule is that no secret reaches a view's engine or a log;
-// - every key typed into the sheet stays in it: no shortcut, a view's included, takes one (event()).
+// - a view's QML `Shortcut` takes no key typed into the sheet. For that the shell relies on
+//   QtQuick.Templates' shortcut context matcher (Fable's K1/P1 review §2). Qt Quick's own matches an
+//   application shortcut whichever window is in front, the sheet included (qquickshortcut.cpp), so a
+//   view's `Shortcut` for Return, Esc or Alt+<letter> would take those keys from the sheet: it could be
+//   neither confirmed nor cancelled by key, and a character typed with Option (Alt) would go missing
+//   from the value. QtQuick.Templates puts its own matcher in place when it loads
+//   (qtquicktemplates2plugin.cpp), and that one wants the shortcut's window visible, which a view's
+//   QQuickWidget's window never is (qquickshortcutcontext.cpp, qquickwidget.cpp). The shell's QML
+//   imports QtQuick.Controls, which loads Templates, before any view loads (the sidebar, in
+//   MainContainer). ShortcutBridge's copies of a view's shortcuts are widget shortcuts on the shell's
+//   window, and Qt passes over those while a modal window stands over it (qshortcut_widgets.cpp,
+//   tryModalHelper). view_windows_test checks both halves, with Qt Quick's matcher as the control.
+//   Accepting every ShortcutOverride in the sheet would not need Templates, but it turned off the
+//   buttons' Alt mnemonics and, on macOS, the menu bar's key equivalents (qcocoansmenu.mm) while the
+//   sheet has focus, so the shell doesn't (planning's call). A process that shows views without the
+//   shell's QML must put Templates' matcher, or one like it, in place before its first view.
 #include "views/HostControlFrames.h"
 
 #include <logos/qt/view/host.hpp>
@@ -50,24 +65,6 @@ public:
     logos::qt::view::SecretValues takeValues();
     // Why OK is off, or empty (tests).
     QString problem() const;
-
-protected:
-    // Accepts every ShortcutOverride, so each key reaches the focused field or the sheet as a key press
-    // (Fable's K1/P1 review §2). Qt offers a key to the shortcuts whenever the focus widget and its
-    // parents up to this window leave the ShortcutOverride ignored, and the line edit claims only plain
-    // and Shift keys. Whether a view's QML `Shortcut` with `context: Qt.ApplicationShortcut` then takes
-    // the key depends on which context matcher the process has. Qt Quick's own matches always, without
-    // asking about a modal window as a widget shortcut's does (qquickshortcut.cpp). There such a view
-    // took Return and Esc, so the sheet could be neither confirmed nor cancelled by key, and a
-    // character typed with Option (Alt), which went missing from the value. QtQuick.Templates replaces
-    // that matcher when it loads (qtquicktemplates2plugin.cpp), and its own wants a visible window,
-    // which a QQuickWidget's never is (qquickshortcutcontext.cpp, qquickwidget.cpp). The shell imports
-    // QtQuick.Controls, so with today's QML a view's application shortcut takes nothing; this keeps the
-    // sheet safe whichever matcher is in place. Return and Esc still confirm and cancel
-    // (QDialog::keyPressEvent). The cost: no shortcut fires while the sheet has focus, the buttons' Alt
-    // mnemonics included, and on macOS the menu bar's key equivalents (qcocoansmenu.mm asks the focus
-    // object first).
-    bool event(QEvent* e) override;
 
 private:
     void recheck();
