@@ -125,28 +125,14 @@ void SensitivePrompt::promptAndSubmit(QWidget* parent,
     layout->addWidget(buttons);
 
     const int result = dialog.exec();
-    QByteArray secretUtf8;
-    QString rawText = edit->text();
-    const qsizetype rawLen = rawText.size();
-    if (result == QDialog::Accepted) {
-        secretUtf8 = rawText.toUtf8();
-    }
-    // [P2-C2 / BC-C10]: zero the temporary QString UTF-16 buffer in place before dropping it.
-    if (!rawText.isEmpty() && rawText.isDetached()) {
-        logos::sdk::secure_zero(rawText.data(),
-                                static_cast<std::size_t>(rawText.size()) * sizeof(char16_t));
-    }
-    rawText.clear();
-    // Overwrite the QLineEdit buffer before destroying the dialog.
-    edit->setText(QString(rawLen, QLatin1Char('\0')));
-    edit->clear();
-
     if (result != QDialog::Accepted) {
-        wipeByteArray(secretUtf8);
         if (done) done(false, QStringLiteral("cancelled"));
         return;
     }
 
+    // Only this UTF-8 copy is wiped (by submitSecretAndWipe). The line edit's copies of the
+    // typed text are not erased: SensitivePrompt.h says why.
+    QByteArray secretUtf8 = edit->text().toUtf8();
     submitSecretAndWipe(session, req, secretUtf8, std::move(done));
 }
 

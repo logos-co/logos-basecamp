@@ -21,6 +21,12 @@ namespace logos::lcn {
 // `_sensitive` CBOR request in C++, submits it over the app's 1:1 `IAppRouteSession`
 // with `sensitive = true`, and immediately zero-wipes the QByteArray & CBOR buffers
 // via `logos::sdk::wipe` / `logos::sdk::secure_zero`.
+//
+// The typed text itself is not erased. The dialog's QLineEdit keeps it in its own string, in
+// its undo history (an entry per character, in password mode too) and in buffers it freed
+// without zeroing, and Qt offers no way to wipe them; the copy `text()` returns shares the
+// line edit's buffer, so zeroing it would detach and zero a fresh copy. See docs/project.md,
+// Known Limitations, "A typed secret stays in the shell's memory".
 class SensitivePrompt {
 public:
     struct Request {
@@ -31,7 +37,9 @@ public:
         QVariantMap extraFields;
     };
 
-    // Wipes a QByteArray in place using `logos::sdk::secure_zero` before clearing it.
+    // Zeroes a QByteArray in place with `logos::sdk::secure_zero`, then clears it. A buffer
+    // shared with another QByteArray is only released, not zeroed: zeroing through `buf` would
+    // detach and zero a fresh copy.
     static void wipeByteArray(QByteArray& buf) noexcept;
 
     // Encodes `{ fieldName: secretBytes, ...extraFields }` into deterministic CBOR,
@@ -42,8 +50,9 @@ public:
                                     QByteArray& secretUtf8,
                                     std::function<void(bool ok, const QString& error)> done);
 
-    // Interactive C++ QDialog prompt (uses QLineEdit::Password, wipes QLineEdit text and
-    // QByteArray immediately on accept/reject).
+    // Interactive C++ QDialog prompt (a QLineEdit in Password mode). On accept, the UTF-8
+    // copy of the text is wiped by `submitSecretAndWipe`; the line edit's own copies are not
+    // erased (see the class comment).
     static void promptAndSubmit(QWidget* parent,
                                 const std::shared_ptr<logos::qt::IAppRouteSession>& session,
                                 const Request& req,
