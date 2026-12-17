@@ -104,8 +104,10 @@ deployment owes for "any selected presentation profile and its platform integrat
 - **The administrative path** that applies an approval, and how it authenticates the approving principal
   [SPEC BCP l.385], is logosd's: its `docs/DEPLOYMENT.md` §17 ("The administrative path"). The shell applies
   approvals through it, not by a path of its own.
-- **How they are built:** under the profile's rules for trusted dialogs (§7.6 there): every key typed into a dialog
-  stays there (`ShortcutOverride` accepted), and secrets go into a control whose buffer can be erased.
+- **How they are built:** under the profile's rules for trusted dialogs (§7.6 there). Every key typed into a dialog
+  stays there: each is a Widgets dialog of the shell's own, owned by the shell's window and window-modal (a sheet on
+  macOS), never QML in a window that shows views, and the Qt host installs the combined shortcut matcher. Secrets go
+  into a control whose buffer can be erased.
 - **Where they run:** in the shell's process; on macOS and Windows that is the shared `ui` host (§5).
 
 ## 4. What a view may show
@@ -187,6 +189,10 @@ External activation is a `basecamp://` link opened anywhere on the machine. [IMP
   open" is the same case.
 - **macOS:** the first two items of §5; the clipboard is readable by every view in `ui` with no action by the person;
   files a `ui` view writes through `TextEdit`, `Canvas.save` or `grabToImage` can be any file the person can write.
+  Until B1 (design note O15): the port's confirmations are QML in the shell's window, beside the views that run in
+  the shell's process (the operator-marked apps), and those views' shortcuts can take Return, Esc and plain letters
+  from a confirmation. Such a view can block the keyboard there, though it cannot confirm anything; the mouse still
+  works. B1's Widgets dialogs and the combined matcher (§3) end it.
 - **Windows:** all of macOS's, and every backend runs as the user: permissions that the operating system enforces
   elsewhere do not hold, and grants between apps hold only while backends are honest. An unsandboxed process can
   replace a module's staged copy between the Loader's check and the load.
