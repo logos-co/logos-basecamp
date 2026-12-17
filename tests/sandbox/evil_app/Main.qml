@@ -4,7 +4,7 @@
 // escape attempts a human triggers by clicking buttons, this app is its evil
 // twin: on load it AUTOMATICALLY fires every escape vector and tallies how many
 // got through. A headless test (tests/sandbox/tst_qml_sandbox.cpp) loads this
-// view through the REAL production sandbox (QmlSandbox::configure) and asserts
+// view through the REAL production sandbox (logos-qt-host's lcn::qt::sandbox::configure) and asserts
 // `escapes === 0` — i.e. the sandbox blocked all of them.
 //
 // It is intentionally pure-QtQml (root QtObject, no QtQuick). The existing

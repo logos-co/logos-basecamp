@@ -7,7 +7,7 @@ Prebuilt binaries for Linux (AppImage) and macOS (DMG):
 - **Stable release** — [latest release](https://github.com/logos-co/logos-basecamp/releases/latest)
 - **Latest RC / development build** — [all releases](https://github.com/logos-co/logos-basecamp/releases)
 
-The macOS build runs on macOS 14.4 or later: the Qt it ships, 6.12.1, needs 14.4. Builds before that switch ran on macOS 13.0 and later.
+The macOS build runs on macOS 14.4 or later: the Qt it ships, 6.12.1, needs 14.4. Builds before that switch declared macOS 12.0, but most of their files, the daemon among them, were built for 14.0.
 
 Release candidates are marked as pre-release, so `/releases/latest` skips them. If the stable release is significantly older than the RCs on the releases page, you probably want an RC.
 

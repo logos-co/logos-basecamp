@@ -210,9 +210,12 @@ WRAPPER_EOF
       fi
       # [G1159] The view host links logos-qt-host's LcnQt::guard without its trusted-dialog helper: no
       # Qt Widgets in its process, so none of Qt Widgets' resources is a qrc: address a view can load.
-      # The control: the shell links it.
+      # The controls: the shell links it, and the view host's own list is read (it links Qt Quick), so
+      # a readelf that fails on it cannot pass the gate.
       ''${READELF:-readelf} -d build/LogosBasecamp | grep NEEDED | grep -E 'libQt6Widgets' > /dev/null
-      if ''${READELF:-readelf} -d $out/libexec/basecamp-qml-host | grep NEEDED | grep -E 'libQt6(Quick)?Widgets'; then
+      ''${READELF:-readelf} -d $out/libexec/basecamp-qml-host | grep NEEDED > view-host-needed.txt
+      grep -E 'libQt6Quick\.so' view-host-needed.txt > /dev/null
+      if grep -E 'libQt6(Quick)?Widgets' view-host-needed.txt; then
         echo "Error: the view host links Qt Widgets" >&2; exit 1
       fi
       # The same for the test build that keeps Qt's own opener (wayland-isolation-test, subtest H).

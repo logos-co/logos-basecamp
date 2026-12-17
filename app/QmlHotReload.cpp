@@ -45,9 +45,10 @@ bool QmlHotReloadView::load()
 {
     // The old view and its engine go first; see the class comment. The bridge
     // must survive them, and the old engine's intent callbacks must not.
-    bool wasActive = true;
+    // The last value the workspace gave the view, kept across a refused save, which leaves no view
+    // (a background tab stays one).
     if (m_view) {
-        wasActive = m_view->rootContext()->contextProperty(QStringLiteral("isActiveTab")).toBool();
+        m_wasActive = m_view->rootContext()->contextProperty(QStringLiteral("isActiveTab")).toBool();
         if (m_bridge) {
             m_bridge->abandonPendingIntents();
             m_bridge->setParent(this);
@@ -63,7 +64,7 @@ bool QmlHotReloadView::load()
         qWarning().noquote() << "Hot reload:" << m_moduleName << "was refused — fix and save again";
         return false;
     }
-    m_view->rootContext()->setContextProperty(QStringLiteral("isActiveTab"), wasActive);
+    m_view->rootContext()->setContextProperty(QStringLiteral("isActiveTab"), m_wasActive);
     // The engine, not the widget, owns the bridge (see PluginLoader::finishUiQmlLoad).
     if (m_bridge) m_bridge->setParent(m_view->engine());
     layout()->addWidget(m_view);

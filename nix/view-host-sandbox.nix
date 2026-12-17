@@ -4,7 +4,8 @@
 # recipe is core's (nix/core.nix l.141-189 at v0.6.1): the static archive, its one public header
 # (include/lcn/view_host_sandbox.h) and a pkg-config file. Linux only (null elsewhere). `link` is core's
 # link check (l.193-218): the header's version, the probe, and a refusal without an app root;
-# wayland-isolation-test proves the confinement itself.
+# wayland-isolation-test proves the confinement itself. When `logos-core-nim` is bumped, compare this
+# recipe with core's at the new tag: a change of its flags or a fifth file does not reach it by itself.
 { pkgs, logosCoreNim }:
 let
   inherit (pkgs) lib;

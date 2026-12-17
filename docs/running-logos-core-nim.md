@@ -142,7 +142,7 @@ This creates `/tmp/lcn-bc/t/session/daemon-config.cbor` with the 7 core modules 
 
 `package_manager_ui` and `app_manager_ui` are already embedded inside `./out-basecamp` (`plugins/`) and `./out-basecamp-app` (`LogosBasecamp.app/Contents/plugins/`).
 
-For the 5 feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`), unpack each LGX v1 package's staged variant into `<user-dir>/plugins/<app_id>/` with the layout expected by `InstalledIntegrity::examine()` and `IntentRegistry`:
+For the 5 feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`), unpack each LGX v1 package's staged variant into `<user-dir>/plugins/<app_id>/` with the layout expected by `InstalledIntegrity::examine()` and `IntentRegistry`. Copy only these files, not the variant's `lib/`: the backend is installed by package (step 4, item 4), and Basecamp refuses to load a view whose folder holds native code (logos-qt-host's `refuseViewFolders`, `tests/installed_app_folders_test.cpp`):
 
 ```text
 <user-dir>/plugins/<app_id>/

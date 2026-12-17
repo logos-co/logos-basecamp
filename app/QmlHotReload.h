@@ -61,6 +61,7 @@ private:
     QPointer<LogosQmlBridge> m_bridge;
     ViewFactory m_makeView;
     QQuickWidget* m_view = nullptr;
+    bool m_wasActive = true;  // isActiveTab of the last view, for the next one
     QFileSystemWatcher* m_watcher = nullptr;
     QTimer m_debounce;
     Snapshot m_snapshot;

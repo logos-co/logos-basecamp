@@ -1,5 +1,8 @@
 { pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem, lcnCommon
 , lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
+# installed_app_folders_test's real files: a built-in app as the bundle has it (mkEmbeddedUiApp's output)
+# and the same app's package (its staged/ variants), with the app's id.
+, builtInApp, uiPackage, builtInAppId
 }:
 
 let
@@ -60,6 +63,8 @@ common.stdenv.mkDerivation {
     # QtQuick.Controls (its overlay), which no test program links.
     export QML2_IMPORT_PATH="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
     export BASECAMP_TEST_O1_CONTRACT="${o1Contract}/o1_shown_backend.lcnbd"
+    export BASECAMP_TEST_BUILTIN_APP="${builtInApp}/plugins/${builtInAppId}"
+    export BASECAMP_TEST_UI_PACKAGE="${uiPackage}"
     ctest --test-dir build-unit-tests --output-on-failure
     runHook postCheck
   '';

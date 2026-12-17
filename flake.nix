@@ -25,6 +25,7 @@
 
     # Core and logosd keep their own nimble.lock-pinned logos-sdk-common (e701e580)
     # until core relocks to >= 515dd92.
+    # Bumping it: compare nix/view-host-sandbox.nix's recipe with core's at the new tag (Fable).
     logos-core-nim = {
       url = "github:logos-co/logos-core-nim/v0.6.1";
     };
@@ -486,6 +487,10 @@ PY
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon logosDesignSystem lcnQtGuard;
             lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
+            # [Fable's port review §3] A built-in app with a backend, and its package.
+            builtInApp = builtins.head embeddedBuiltInApps;
+            uiPackage = appPackageManagerUi;
+            builtInAppId = "package_manager_ui";
           };
 
           qmlTests = import ./nix/qml-tests.nix {

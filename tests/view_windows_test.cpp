@@ -43,7 +43,7 @@
 
 using namespace logos::views;
 
-// Set in the environment of a child run of this binary (aTypeNamedByTheViewEndsTheProcessAtExit).
+// Set in the environment of a child run of this binary (theLineBreakRowPassesInAProcessOfItsOwn).
 constexpr char kChildRun[] = "BASECAMP_VIEW_WINDOWS_CHILD";
 
 // For aHalfTypedShortcutTakesNothingFromThePrompt, out here because moc takes every declaration in the
@@ -399,7 +399,7 @@ private slots:
         QTest::addColumn<QByteArray>("script");  // lib.js beside Main.qml, if any
         QTest::addColumn<int>("least");          // the guard refuses at least this many shows
         QTest::addColumn<QString>("shows");      // the line also holds this, if any
-        QTest::addColumn<bool>("inAChild");      // run by aTypeNamedByTheViewEndsTheProcessAtExit only
+        QTest::addColumn<bool>("inAChild");      // run by theLineBreakRowPassesInAProcessOfItsOwn only
 
         const QByteArray item = "Item { id: root; width: 300; height: 300\n";
         QTest::newRow("two windows, each with a folder the view made up")
@@ -447,7 +447,7 @@ private slots:
         QFETCH(QString, shows);
         QFETCH(bool, inAChild);
         if (inAChild && qEnvironmentVariableIsEmpty(kChildRun))
-            QSKIP("run in a process of its own by aTypeNamedByTheViewEndsTheProcessAtExit");
+            QSKIP("run in a process of its own by theLineBreakRowPassesInAProcessOfItsOwn");
         Seen seen;
         QHash<QString, QByteArray> files;
         if (!script.isEmpty()) files.insert(QStringLiteral("lib.js"), script);
@@ -462,16 +462,13 @@ private slots:
         QVERIFY2(shows.isEmpty() || line.contains(shows), qPrintable(line));
     }
 
-    // Known issue (Qt 6.12.1), as in logos-qt-host's tst_view_windows (its G1165): Qt registers a QML
-    // document's type under the normalized form of the class name it makes from the document's URL, and
-    // unregisters it by the name as made (qmetatype.cpp l.144 and l.180), reading past the lookup's end
-    // when they differ, as with the line break the URL of the view's Qt.createQmlObject chose in the last
-    // row above. On Linux this binary then dies at exit (QQmlMetaTypeData::clearCompositeMetaTypes),
-    // after its rows have passed. A view can end the process it runs in, at its end. So that row runs in a
-    // child, this binary with that row only: the row passes there, and the child's end is pinned, a crash
-    // on Linux (an XPASS once Qt is fixed or the order of the process's static data changes), exit 0
-    // elsewhere.
-    void aTypeNamedByTheViewEndsTheProcessAtExit()
+    // The last row above names a type with a line break (the URL of the view's Qt.createQmlObject), which
+    // Qt 6.12.1 registers under its normalized name and unregisters by the name as made (qmetatype.cpp
+    // l.144, l.180): at the process's exit that reads past a lookup's end, or not, by the order in which
+    // static data goes (on Linux it did, after every row had passed). So the row runs in a child, this
+    // binary with that row only, and only its rows are checked, not how the child ends, as in
+    // logos-qt-host's tst_view_windows; its tst_qml_sandbox pins the bug itself (G1165).
+    void theLineBreakRowPassesInAProcessOfItsOwn()
     {
         QProcess p;
         p.setProcessChannelMode(QProcess::MergedChannels);
@@ -489,11 +486,6 @@ private slots:
         qWarning().noquote() << "the child ended:" << end;
         QVERIFY2(out.contains(QRegularExpression(QStringLiteral("Totals: \\d+ passed, 0 failed, 0 skipped"))),
                  qPrintable(QStringLiteral("the line-break row did not pass in the child:\n") + out.right(3000)));
-#ifdef Q_OS_LINUX
-        QEXPECT_FAIL("", "known issue: a view's type name with a line break ends the process at exit (Qt 6.12.1)",
-                     Continue);
-#endif
-        QVERIFY2(end == QLatin1String("exit 0"), qPrintable(end));
     }
 
     // Native menus are off before the application exists, in both mains, as in this test's main below
