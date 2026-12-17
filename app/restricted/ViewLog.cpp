@@ -89,8 +89,9 @@ qsizetype utf8Size(char32_t c)
     return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
 }
 
-// UTF-8 bytes of `text` as QString::toUtf8 would make them (a lone surrogate: U+FFFD, 3), without
-// making them.
+// UTF-8 bytes of `text`, counted without making them: what QString::toUtf8 makes, but a lone surrogate
+// counts 3 bytes (U+FFFD's), where toUtf8 drops it (Qt 6.10.2 and 6.12.1). A count a little high only
+// makes a limit stricter.
 qsizetype utf8Size(QStringView text)
 {
     qsizetype n = 0;
