@@ -75,6 +75,10 @@ Item {
                          result.errors.join("\n"))
             return
         }
+        // Added during a trial (the file picker doesn't block the page): the
+        // trial ends first, as Not now, so it is judged against what shows then.
+        if (d.trial)
+            d.endTrial(false)
         // A new version of the theme in use stays used: it is shown as it is.
         if (result.id !== Theme.currentTheme || result.id !== root.savedTheme)
             root.usedRequested(result.id, false)
@@ -177,16 +181,14 @@ Item {
         // A theme being tried: { id, name, before }, `before` the theme shown
         // until then, which it goes back to unless kept.
         property var trial: null
+        // The trial the dialog shows, kept until the next offer: a sheet
+        // sliding away still shows the trial, not the offer.
+        property var shownTrial: null
         property int secondsLeft: 0
 
         function nameOf(id) {
             const info = Theme.themeInfo[id]
             return info ? info.name : id
-        }
-
-        // One pass, unlike chained arg(): a name that reads "%2" stays as it is.
-        function fill(template, values) {
-            return template.replace(/%([1-9])/g, (match, n) => n <= values.length ? values[n - 1] : match)
         }
 
         // Built-in themes, the saved one and added ones used before.
@@ -206,18 +208,18 @@ Item {
         function offer(id, name, warnings, added) {
             hideNotice()
             offered = { id: id, name: name, warnings: warnings, added: added }
-            tryDialog.open()
+            shownTrial = null
+            trialDialog.open()
         }
 
+        // From the offer, which the dialog turns into the trial.
         function startTrial(id, name) {
-            // Started during another: back to where that one would go.
-            trial = { id: id, name: name, before: trial ? trial.before : Theme.currentTheme }
+            trial = { id: id, name: name, before: Theme.currentTheme }
+            shownTrial = trial
             secondsLeft = root.trialSeconds
             hideNotice()
             root.previewRequested(id)
             trialTimer.restart()
-            trialDialog.open()
-            trialUseButton.forceActiveFocus()
         }
 
         // Used, it is saved and switches at once from then on; not, it stays
@@ -641,145 +643,47 @@ Item {
     }
 
     // A theme added, or picked before it was used, is offered to try, never
-    // used outright: you decide in the trial. Later, or closing it, leaves it
-    // in the list, still to try.
-    LogosDialog {
-        id: tryDialog
-        objectName: "appearance.tryDialog"
-        preferredWidth: 420
-        title: !d.offered ? ""
-               : !d.offered.added ? qsTr("Try “%1”?").arg(d.offered.name)
-               : d.offered.warnings.length > 0 ? qsTr("Added “%1”, but some of it was ignored").arg(d.offered.name)
-               : qsTr("Added “%1”").arg(d.offered.name)
-        // Warnings quote keys from the file: a dialog's text is plain.
-        message: !d.offered ? ""
-                 : (d.offered.warnings.length > 0 ? d.offered.warnings.join("\n") + "\n\n" : "")
-                   + qsTr("Try it to see Basecamp with it, then choose whether to use it.")
-
-        leftActions: [
-            LogosButton {
-                objectName: "appearance.tryDialog.later"
-                text: qsTr("Later")
-                onClicked: tryDialog.close()
-            }
-        ]
-        rightActions: [
-            LogosButton {
-                objectName: "appearance.tryDialog.try"
-                text: qsTr("Try it")
-                variant: LogosButton.Variant.Primary
-                onClicked: {
-                    const offered = d.offered
-                    tryDialog.close()
-                    d.startTrial(offered.id, offered.name)
-                }
-            }
-        ]
-    }
-
-    // A theme tried is shown, not saved, until used: it goes back by itself,
-    // in case it can't be read. Nothing is dimmed, so Basecamp is seen as
-    // the theme shows it; a press outside doesn't end it, Escape is Not now.
-    LogosDialog {
+    // used outright: you decide in the trial. Later leaves it in the list,
+    // still to try. Tried, it is shown, not saved, until used, and goes back
+    // by itself in case it can't be read; closed any way, it is Not now.
+    ThemeTrialDialog {
         id: trialDialog
-        objectName: "appearance.trialDialog"
-        preferredWidth: 420
-        dim: false
-        closePolicy: Popup.CloseOnEscape
-        title: d.trial ? qsTr("Use “%1”?").arg(d.trial.name) : ""
-        message: d.trial ? d.fill(qsTr("Basecamp goes back to “%1” in %2 s."),
-                                  [d.nameOf(d.trial.before), d.secondsLeft]) : ""
+        themeName: d.shownTrial ? d.shownTrial.name : d.offered ? d.offered.name : ""
+        added: !!d.offered && d.offered.added
+        warnings: d.offered ? d.offered.warnings : []
+        trying: d.shownTrial !== null
+        beforeName: d.shownTrial ? d.nameOf(d.shownTrial.before) : ""
+        secondsLeft: d.secondsLeft
+        onTryRequested: d.startTrial(d.offered.id, d.offered.name)
+        onUseRequested: d.endTrial(true)
+        onNotNowRequested: d.endTrial(false)
+        onRemoveRequested: d.removeTried()
         onClosed: if (d.trial) d.endTrial(false)
-
-        leftActions: [
-            LogosButton {
-                objectName: "appearance.trialDialog.remove"
-                text: qsTr("Remove")
-                onClicked: d.removeTried()
-            }
-        ]
-        rightActions: [
-            LogosButton {
-                objectName: "appearance.trialDialog.notNow"
-                text: qsTr("Not now")
-                onClicked: d.endTrial(false)
-            },
-            LogosButton {
-                id: trialUseButton
-                objectName: "appearance.trialDialog.use"
-                text: qsTr("Use it")
-                variant: LogosButton.Variant.Primary
-                onClicked: d.endTrial(true)
-            }
-        ]
     }
 
-    LogosWarningDialog {
+    ReplaceThemeDialog {
         id: replaceDialog
-        objectName: "appearance.replaceDialog"
-        preferredWidth: 420
-        title: d.pendingReplace ? qsTr("Replace “%1”?").arg(d.pendingReplace.replaces) : ""
-        message: d.pendingReplace
-                 ? d.fill(qsTr("“%1” by %2 is a new version of it: it takes its place. You can add the old one again from its file."),
-                          [d.pendingReplace.name, d.pendingReplace.author])
-                 : ""
-
-        leftActions: [
-            LogosButton {
-                objectName: "appearance.replaceDialog.cancel"
-                text: qsTr("Cancel")
-                onClicked: replaceDialog.close()
-            }
-        ]
-        rightActions: [
-            LogosButton {
-                objectName: "appearance.replaceDialog.confirm"
-                text: qsTr("Replace")
-                variant: LogosButton.Variant.Primary
-                onClicked: {
-                    root.installRequested(d.pendingReplace.file, d.pendingReplace.id)
-                    replaceDialog.close()
-                }
-            }
-        ]
+        replacing: d.pendingReplace ? d.pendingReplace.replaces : ""
+        themeName: d.pendingReplace ? d.pendingReplace.name : ""
+        author: d.pendingReplace ? d.pendingReplace.author : ""
+        onReplaceRequested: root.installRequested(d.pendingReplace.file, d.pendingReplace.id)
     }
 
-    LogosWarningDialog {
+    RemoveThemeDialog {
         id: removeDialog
-        objectName: "appearance.removeDialog"
-        preferredWidth: 420
-        title: d.pendingRemove ? qsTr("Remove “%1”?").arg(d.pendingRemove.name) : ""
-        message: d.pendingRemove && d.trial && d.pendingRemove.id === d.trial.id
-                 ? qsTr("You're trying it, so Basecamp goes back to “%1”. You can add it again from its file.")
-                       .arg(d.nameOf(d.trial.before))
-                 : d.pendingRemove && d.removesShown(d.pendingRemove.id)
-                 ? qsTr("It's the theme in use, so Basecamp switches back to Dark. You can add it again from its file.")
-                 : qsTr("You can add it again from its file.")
-
-        leftActions: [
-            LogosButton {
-                objectName: "appearance.removeDialog.cancel"
-                text: qsTr("Cancel")
-                onClicked: removeDialog.close()
-            }
-        ]
-        rightActions: [
-            LogosButton {
-                objectName: "appearance.removeDialog.confirm"
-                text: qsTr("Remove")
-                variant: LogosButton.Variant.Primary
-                onClicked: {
-                    // As the dialog said, before a trial ends.
-                    d.removedWasCurrent = d.removesShown(d.pendingRemove.id)
-                    // Back to what was shown before it, not to the saved theme;
-                    // removing the saved one ends a trial too, for Dark.
-                    if (d.trial && (d.trial.id === d.pendingRemove.id
-                                    || root.savedTheme === d.pendingRemove.id))
-                        d.endTrial(false)
-                    root.removeRequested(d.pendingRemove.id)
-                    removeDialog.close()
-                }
-            }
-        ]
+        themeName: d.pendingRemove ? d.pendingRemove.name : ""
+        backTo: d.pendingRemove && d.trial && d.pendingRemove.id === d.trial.id
+                ? d.nameOf(d.trial.before) : ""
+        switchesToDark: !!d.pendingRemove && d.removesShown(d.pendingRemove.id)
+        onRemoveRequested: {
+            // As the dialog said, before a trial ends.
+            d.removedWasCurrent = d.removesShown(d.pendingRemove.id)
+            // Back to what was shown before it, not to the saved theme;
+            // removing the saved one ends a trial too, for Dark.
+            if (d.trial && (d.trial.id === d.pendingRemove.id
+                            || root.savedTheme === d.pendingRemove.id))
+                d.endTrial(false)
+            root.removeRequested(d.pendingRemove.id)
+        }
     }
 }

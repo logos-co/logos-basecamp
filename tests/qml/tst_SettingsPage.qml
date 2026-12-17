@@ -238,7 +238,7 @@ TestCase {
         v.themeInstallRequested("file:///tmp/dusk2.json", "dusk")
         // Its answers reach Appearance, which offers to try it (the page
         // isn't in a window here, so the dialog says it but can't open).
-        compare(findChild(page, "appearance.tryDialog").title, "Added “Dusk”")
+        compare(findChild(page, "themeTrialDialog").title, "Added “Dusk”")
         v.themePreviewRequested("dusk")
         v.themeSelectRequested("light")
         v.themeRemoveRequested("dusk")

@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtTest
 
 import Logos.Controls
@@ -152,7 +153,7 @@ TestCase {
         compare(selects.count, 1)
         compare(selects.signalArguments[0][0], "dark")
         compare(previews.count, 0)
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
     }
 
     // An added theme not used yet is offered to try, as when it was added;
@@ -162,19 +163,19 @@ TestCase {
         view.previewRequested.connect(themeManager.preview)
         const selects = spyOn(view, "selectRequested")
         mouseClick(row(view, "test.gradient"))
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened)
+        verify(!dialog.trying)
         compare(dialog.title, "Try “Gradient”?")
         compare(dialog.message, "Try it to see Basecamp with it, then choose whether to use it.")
         compare(Theme.currentTheme, "dark")
-        const trial = findChild(view, "appearance.trialDialog")
-        verify(!trial.opened)
-        findChild(view, "appearance.tryDialog.try").clicked()
+        findChild(view, "themeTrialDialog.try").clicked()
         compare(Theme.currentTheme, "test.gradient")
         compare(themeManager.saved, "dark")
         compare(selects.count, 0)
-        verify(trial.opened)
-        compare(trial.title, "Use “Gradient”?")
+        verify(dialog.opened, "the same dialog, now the trial")
+        verify(dialog.trying)
+        compare(dialog.title, "Use “Gradient”?")
     }
 
     // Later from the list changes nothing either.
@@ -183,8 +184,8 @@ TestCase {
         const previews = spyOn(view, "previewRequested")
         const selects = spyOn(view, "selectRequested")
         mouseClick(row(view, "test.gradient"))
-        const dialog = findChild(view, "appearance.tryDialog")
-        findChild(view, "appearance.tryDialog.later").clicked()
+        const dialog = findChild(view, "themeTrialDialog")
+        findChild(view, "themeTrialDialog.later").clicked()
         tryCompare(dialog, "visible", false)
         compare(previews.count + selects.count, 0)
         compare(Theme.currentTheme, "dark")
@@ -219,13 +220,12 @@ TestCase {
         const selects = spyOn(view, "selectRequested")
         view.showInstallResult({ ok: true, id: "test.sample", name: "Sample",
                                  errors: [], warnings: [] })
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened)
         compare(dialog.title, "Added “Sample”")
         compare(dialog.message, "Try it to see Basecamp with it, then choose whether to use it.")
-        compare(dialog.rightActions.length, 1, "only Try it")
-        compare(dialog.rightActions[0].text, "Try it")
-        compare(dialog.leftActions[0].text, "Later")
+        compare(shownTexts(dialog.leftActions), ["Later"])
+        compare(shownTexts(dialog.rightActions), ["Try it"])
         verify(!findChild(view, "appearance.resultNotice").shown)
         verify(!findChild(view, "appearance.toast").shown)
         compare(previews.count + selects.count, 0)
@@ -238,8 +238,8 @@ TestCase {
         const view = makeView()
         view.previewRequested.connect(themeManager.preview)
         view.showInstallResult({ ok: true, id: "test.sample", name: "Sample", errors: [], warnings: [] })
-        const dialog = findChild(view, "appearance.tryDialog")
-        findChild(view, "appearance.tryDialog.later").clicked()
+        const dialog = findChild(view, "themeTrialDialog")
+        findChild(view, "themeTrialDialog.later").clicked()
         tryCompare(dialog, "visible", false)
         compare(Theme.currentTheme, "dark")
         mouseClick(row(view, "test.sample"))
@@ -264,7 +264,7 @@ TestCase {
             () => view.showRemoveResult({ ok: true, id: "test.sample", name: "Sample", errors: [] }),
             () => view.showRemoveResult({ ok: false, id: "x", errors: ["e"] }),
         ]
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         for (let i = 0; i < results.length; ++i) {
             toast.shown = false
             dialog.close()
@@ -297,7 +297,7 @@ TestCase {
         const view = makeView()
         const spy = createTemporaryObject(spyComp, testCase,
                                           { target: view, signalName: "removeRequested" })
-        const dialog = findChild(view, "appearance.removeDialog")
+        const dialog = findChild(view, "removeThemeDialog")
         findChild(view, "appearance.remove.test.sample").clicked()
         verify(dialog.opened)
         compare(dialog.title, "Remove “Sample”?")
@@ -315,7 +315,7 @@ TestCase {
     function test_removing_the_theme_in_use_says_it_switches_to_dark() {
         verify(themeManager.select("test.sample"))
         const view = makeView()
-        const dialog = findChild(view, "appearance.removeDialog")
+        const dialog = findChild(view, "removeThemeDialog")
         findChild(view, "appearance.remove.test.sample").clicked()
         verify(dialog.message.indexOf("switches back to Dark") >= 0)
         dialog.rightActions[0].clicked()
@@ -335,7 +335,7 @@ TestCase {
         const view = makeView()
         view.showInstallResult({ ok: true, id: "test.sample", name: "Sample",
                                  errors: [], warnings: ["'radius' isn't supported yet; ignored"] })
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened, "installed all the same")
         compare(dialog.title, "Added “Sample”, but some of it was ignored")
         compare(dialog.message, "'radius' isn't supported yet; ignored\n\nTry it to see Basecamp with it, then choose whether to use it.")
@@ -368,7 +368,7 @@ TestCase {
         verify(notice.shown)
         compare(notice.severity, LogosNotice.Error)
         compare(notice.message, "invalid JSON")
-        verify(!findChild(view, "appearance.tryDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
     }
 
     function test_a_new_theme_installs_without_asking() {
@@ -379,13 +379,13 @@ TestCase {
         compare(installs.count, 1)
         compare(installs.signalArguments[0][0], "file:///tmp/dusk.json")
         compare(installs.signalArguments[0][1], "")
-        verify(!findChild(view, "appearance.replaceDialog").opened)
+        verify(!findChild(view, "replaceThemeDialog").opened)
     }
 
     function test_replacing_an_installed_theme_is_asked() {
         const view = makeView()
         const installs = spyOn(view, "installRequested")
-        const dialog = findChild(view, "appearance.replaceDialog")
+        const dialog = findChild(view, "replaceThemeDialog")
         const check = { ok: true, id: "test.sample", name: "Sample 2", author: "Ann",
                         replaces: "Sample", errors: [], warnings: [] }
         view.showCheckResult("file:///tmp/sample.json", check)
@@ -407,7 +407,7 @@ TestCase {
         const view = makeView()
         view.showCheckResult("file:///tmp/x.json", { ok: true, id: "test.sample", name: "50%2 off",
                                                       author: "Ann", replaces: "Sample", errors: [], warnings: [] })
-        const dialog = findChild(view, "appearance.replaceDialog")
+        const dialog = findChild(view, "replaceThemeDialog")
         verify(dialog.message.startsWith("“50%2 off” by Ann is"), dialog.message)
         dialog.leftActions[0].clicked()
     }
@@ -417,14 +417,32 @@ TestCase {
         view.previewRequested.connect(themeManager.preview)
         view.selectRequested.connect(themeManager.select)
     }
-    // Added, then "Try it" in the dialog.
+    // Added, then "Try it" in the dialog, which stays open for the trial.
     function addAndTry(view, id, name) {
         view.showInstallResult({ ok: true, id: id, name: name, errors: [], warnings: [] })
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened)
-        findChild(view, "appearance.tryDialog.try").clicked()
+        verify(!dialog.trying)
+        findChild(view, "themeTrialDialog.try").clicked()
         compare(Theme.currentTheme, id)
-        tryCompare(dialog, "visible", false)
+        verify(dialog.opened)
+        verify(dialog.trying)
+    }
+    // The texts of the buttons shown, in order.
+    function shownTexts(actions) {
+        const texts = []
+        for (let i = 0; i < actions.length; ++i)
+            if (actions[i].visible)
+                texts.push(actions[i].text)
+        return texts
+    }
+    // The modal scrim is the overlay's while a dialog dims.
+    function scrimShown(view) {
+        const children = view.Overlay.overlay.children
+        for (let i = 0; i < children.length; ++i)
+            if (children[i].objectName === "modalScrim" && children[i].visible)
+                return true
+        return false
     }
     function tryIt(view) {
         wire(view)
@@ -434,16 +452,18 @@ TestCase {
     function test_try_shows_the_theme_until_it_is_used() {
         const view = makeView()
         tryIt(view)
-        const trial = findChild(view, "appearance.trialDialog")
+        const trial = findChild(view, "themeTrialDialog")
         verify(trial.opened)
         compare(trial.title, "Use “Sample”?")
         compare(trial.message, "Basecamp goes back to “Dark” in 15 s.")
         compare(trial.headerItem.textFormat, Text.PlainText)
+        compare(shownTexts(trial.leftActions), ["Remove"])
+        compare(shownTexts(trial.rightActions), ["Not now", "Use it"])
         verify(!findChild(view, "appearance.resultNotice").shown)
-        verify(findChild(view, "appearance.trialDialog.use").activeFocus, "Enter uses it")
+        verify(findChild(view, "themeTrialDialog.use").activeFocus, "the keyboard is on Use it")
         const selects = spyOn(view, "selectRequested")
         const used = spyOn(view, "usedRequested")
-        findChild(view, "appearance.trialDialog.use").clicked()
+        findChild(view, "themeTrialDialog.use").clicked()
         compare(selects.count, 1)
         compare(selects.signalArguments[0][0], "test.sample")
         compare(used.count, 1)
@@ -457,13 +477,13 @@ TestCase {
     function test_a_theme_used_once_switches_at_once() {
         const view = makeView()
         tryIt(view)
-        findChild(view, "appearance.trialDialog.use").clicked()
+        findChild(view, "themeTrialDialog.use").clicked()
         verify(themeManager.select("dark"))
         const previews = spyOn(view, "previewRequested")
         mouseClick(row(view, "test.sample"))
         compare(themeManager.saved, "test.sample")
         compare(previews.count, 0)
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
     }
 
     // Not now: the theme from before, and the theme still to try.
@@ -471,13 +491,13 @@ TestCase {
         const view = makeView()
         tryIt(view)
         const used = spyOn(view, "usedRequested")
-        findChild(view, "appearance.trialDialog.notNow").clicked()
+        findChild(view, "themeTrialDialog.notNow").clicked()
         compare(Theme.currentTheme, "dark")
         compare(themeManager.saved, "dark")
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         compare(used.count, 0)
         mouseClick(row(view, "test.sample"))
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened, "offered again")
         dialog.close()
     }
@@ -488,12 +508,12 @@ TestCase {
         const view = makeView()
         tryIt(view)
         const removes = spyOn(view, "removeRequested")
-        findChild(view, "appearance.trialDialog.remove").clicked()
+        findChild(view, "themeTrialDialog.remove").clicked()
         compare(Theme.currentTheme, "dark")
         compare(removes.count, 1)
         compare(removes.signalArguments[0][0], "test.sample")
-        verify(!findChild(view, "appearance.removeDialog").opened)
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "removeThemeDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         view.showRemoveResult({ ok: true, id: "test.sample", name: "Sample", errors: [] })
         compare(findChild(view, "appearance.toast").message, "It's no longer in your themes.")
     }
@@ -513,22 +533,28 @@ TestCase {
         compare(previews.count, 0)
     }
 
-    // The trial is a dialog that dims nothing, so the theme is judged as it
-    // shows; a press outside doesn't end it, and its countdown closes it.
-    function test_the_trial_dialog_dims_nothing_and_holds() {
+    // The offer dims the page, as a question does; the trial dims nothing,
+    // so the theme is judged as it shows. A press outside doesn't end it,
+    // and its countdown closes it.
+    function test_the_trial_dims_nothing_and_holds() {
         const view = makeView()
         view.trialSeconds = 1
-        tryIt(view)
-        const trial = findChild(view, "appearance.trialDialog")
-        verify(trial.opened)
-        verify(!trial.dim)
-        verify(trial.modal)
+        wire(view)
+        view.showInstallResult({ ok: true, id: "test.sample", name: "Sample", errors: [], warnings: [] })
+        const dialog = findChild(view, "themeTrialDialog")
+        verify(dialog.opened)
+        verify(scrimShown(view), "the offer dims")
+        findChild(view, "themeTrialDialog.try").clicked()
+        verify(dialog.trying)
+        verify(!scrimShown(view), "the trial dims nothing")
+        verify(dialog.modal)
         mouseClick(row(view, "test.gradient"))
-        verify(trial.opened)
+        verify(dialog.opened)
+        verify(dialog.trying)
+        compare(dialog.title, "Use “Sample”?")
         compare(Theme.currentTheme, "test.sample")
-        verify(!findChild(view, "appearance.tryDialog").opened)
         tryCompare(Theme, "currentTheme", "dark", 5000, "the countdown ran out")
-        verify(!trial.opened)
+        verify(!dialog.opened)
         compare(themeManager.saved, "dark")
     }
 
@@ -539,7 +565,7 @@ TestCase {
         const used = spyOn(view, "usedRequested")
         keyClick(Qt.Key_Escape)
         compare(Theme.currentTheme, "dark")
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         compare(used.count, 0)
         compare(themeManager.saved, "dark")
     }
@@ -561,9 +587,9 @@ TestCase {
         view.usedThemes = ["test.sample"]
         view.showInstallResult({ ok: true, id: "test.sample", name: "Sample", errors: [], warnings: [] })
         compare(view.usedThemes, [])
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened)
-        findChild(view, "appearance.tryDialog.later").clicked()
+        findChild(view, "themeTrialDialog.later").clicked()
         tryCompare(dialog, "visible", false)
         mouseClick(row(view, "test.sample"))
         verify(dialog.opened, "offered again")
@@ -579,7 +605,7 @@ TestCase {
         const selects = spyOn(view, "selectRequested")
         mouseClick(row(view, "test.sample"))
         compare(previews.count + selects.count, 0)
-        verify(findChild(view, "appearance.trialDialog").opened)
+        verify(findChild(view, "themeTrialDialog").opened)
     }
 
     // Unanswered, as when the theme can't be read: it goes back by itself.
@@ -587,7 +613,7 @@ TestCase {
         const view = makeView()
         view.trialSeconds = 2
         tryIt(view)
-        const trial = findChild(view, "appearance.trialDialog")
+        const trial = findChild(view, "themeTrialDialog")
         tryCompare(trial, "message", "Basecamp goes back to “Dark” in 1 s.", 1800)
         tryCompare(Theme, "currentTheme", "dark", 3000)
         verify(!trial.opened)
@@ -599,7 +625,7 @@ TestCase {
         view.trialSeconds = 1
         tryIt(view)
         verify(themeManager.select("test.gradient"))
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         const previews = spyOn(view, "previewRequested")
         wait(1500)
         compare(previews.count, 0)
@@ -612,13 +638,13 @@ TestCase {
         const view = makeView()
         tryIt(view)
         const removes = spyOn(view, "removeRequested")
-        const dialog = findChild(view, "appearance.removeDialog")
+        const dialog = findChild(view, "removeThemeDialog")
         findChild(view, "appearance.remove.test.sample").clicked()
         compare(dialog.message, "You're trying it, so Basecamp goes back to “Dark”. You can add it again from its file.")
         dialog.rightActions[0].clicked()
         compare(Theme.currentTheme, "dark")
         compare(removes.count, 1)
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         view.showRemoveResult({ ok: true, id: "test.sample", name: "Sample", errors: [] })
         compare(findChild(view, "appearance.toast").message, "It's no longer in your themes.")
     }
@@ -642,9 +668,9 @@ TestCase {
     function test_the_dialog_is_only_for_a_theme_not_shown() {
         const view = makeView()
         view.showInstallResult({ ok: true, id: "dark", name: "Dark", errors: [], warnings: [] })
-        verify(!findChild(view, "appearance.tryDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         view.showInstallResult({ ok: true, id: "test.sample", name: "Sample", errors: [], warnings: [] })
-        const dialog = findChild(view, "appearance.tryDialog")
+        const dialog = findChild(view, "themeTrialDialog")
         verify(dialog.opened)
         dialog.close()
     }
@@ -660,7 +686,7 @@ TestCase {
         compare(toast.title, "Added “Sample”")
         compare(toast.message, "Basecamp shows it now.")
         verify(!findChild(view, "appearance.resultNotice").shown)
-        verify(!findChild(view, "appearance.tryDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
     }
 
     // Some of it ignored is a problem with the file: a notice.
@@ -674,17 +700,70 @@ TestCase {
         compare(notice.severity, LogosNotice.Warning)
         compare(notice.title, "Added “Sample”, but some of it was ignored")
         compare(notice.message, "'radius' isn't supported yet; ignored")
-        verify(!findChild(view, "appearance.tryDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
     }
 
-    // A second theme tried during the first goes back where the first would.
-    function test_a_trial_during_a_trial_goes_back_to_the_theme_from_before() {
+    // A theme added during a trial (the file picker doesn't block the page)
+    // ends the trial first, as Not now; then the dialog offers it.
+    function test_a_theme_added_during_a_trial_ends_it_first_data() {
+        return [
+            { tag: "another theme", id: "test.gradient", name: "Gradient" },
+            { tag: "a new version of the theme tried", id: "test.sample", name: "Sample" },
+        ]
+    }
+    function test_a_theme_added_during_a_trial_ends_it_first(data) {
         const view = makeView()
         tryIt(view)
-        addAndTry(view, "test.gradient", "Gradient")
-        compare(findChild(view, "appearance.trialDialog").message, "Basecamp goes back to “Dark” in 15 s.")
-        findChild(view, "appearance.trialDialog.notNow").clicked()
+        const used = spyOn(view, "usedRequested")
+        view.showInstallResult({ ok: true, id: data.id, name: data.name, errors: [], warnings: [] })
         compare(Theme.currentTheme, "dark")
+        compare(themeManager.saved, "dark")
+        const dialog = findChild(view, "themeTrialDialog")
+        verify(dialog.opened)
+        verify(!dialog.trying)
+        compare(dialog.title, "Added “" + data.name + "”")
+        compare(used.count, 1, "the theme added, as not tried yet")
+        compare(used.signalArguments[0][0], data.id)
+        compare(used.signalArguments[0][1], false)
+        findChild(view, "themeTrialDialog.try").clicked()
+        compare(dialog.message, "Basecamp goes back to “Dark” in 15 s.")
+        findChild(view, "themeTrialDialog.notNow").clicked()
+        compare(Theme.currentTheme, "dark")
+    }
+
+    // The theme from before added again during a trial: the trial ends, and
+    // it is shown as it is now, so there is nothing to try.
+    function test_the_theme_from_before_added_during_a_trial_is_not_offered() {
+        verify(themeManager.select("test.gradient"))
+        const view = makeView()
+        tryIt(view)
+        view.showInstallResult({ ok: true, id: "test.gradient", name: "Gradient", errors: [], warnings: [] })
+        compare(Theme.currentTheme, "test.gradient")
+        verify(!findChild(view, "themeTrialDialog").visible)
+        const toast = findChild(view, "appearance.toast")
+        verify(toast.shown)
+        compare(toast.title, "Added “Gradient”")
+    }
+
+    // In a phone-wide page the dialog is a sheet that slides away: it shows
+    // the trial until it has gone, and its buttons wait meanwhile.
+    function test_a_sheet_shows_the_trial_until_it_has_gone() {
+        const view = createTemporaryObject(viewComp, testCase.Window.window.contentItem, { width: 390 })
+        waitForRendering(view)
+        wire(view)
+        view.showInstallResult({ ok: true, id: "test.sample", name: "Sample", errors: [], warnings: [] })
+        const dialog = findChild(view, "themeTrialDialog")
+        verify(dialog.sheet)
+        tryCompare(dialog, "opened", true)
+        findChild(view, "themeTrialDialog.try").clicked()
+        verify(dialog.trying)
+        findChild(view, "themeTrialDialog.notNow").clicked()
+        compare(Theme.currentTheme, "dark")
+        verify(dialog.visible && !dialog.opened, "sliding away")
+        compare(dialog.title, "Use “Sample”?")
+        compare(shownTexts(dialog.rightActions), ["Not now", "Use it"])
+        verify(!findChild(view, "themeTrialDialog.use").enabled)
+        tryCompare(dialog, "visible", false)
     }
 
     // The saved theme removed while another is tried: Dark, the trial over.
@@ -693,12 +772,12 @@ TestCase {
         const view = makeView()
         tryIt(view)
         const removes = spyOn(view, "removeRequested")
-        const dialog = findChild(view, "appearance.removeDialog")
+        const dialog = findChild(view, "removeThemeDialog")
         findChild(view, "appearance.remove.test.gradient").clicked()
         verify(dialog.message.indexOf("switches back to Dark") >= 0, dialog.message)
         dialog.rightActions[0].clicked()
         compare(removes.count, 1)
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
         view.showRemoveResult({ ok: true, id: "test.gradient", name: "Gradient", errors: [] })
         compare(findChild(view, "appearance.toast").message, "Switched back to Dark.")
     }
@@ -769,7 +848,7 @@ TestCase {
         mouseClick(row(view, "test.sample"))
         compare(Theme.currentTheme, "test.sample")
         compare(previews.count, 0)
-        verify(!findChild(view, "appearance.trialDialog").opened)
+        verify(!findChild(view, "themeTrialDialog").opened)
     }
 
     // Dark's row can't be picked while Dark is shown: the notice keeps it.
@@ -787,7 +866,7 @@ TestCase {
         const notice = findChild(view, "appearance.setAsideNotice")
         addAndTry(view, "test.gradient", "Gradient")
         verify(!notice.shown)
-        findChild(view, "appearance.trialDialog.notNow").clicked()
+        findChild(view, "themeTrialDialog.notNow").clicked()
         compare(Theme.currentTheme, "dark")
         compare(themeManager.saved, "test.sample")
         verify(notice.shown)
@@ -796,7 +875,7 @@ TestCase {
     // Removed while set aside: Dark is shown already, so nothing switches.
     function test_removing_the_theme_set_aside_says_nothing_switches() {
         const view = startedInDark("unfinished")
-        const dialog = findChild(view, "appearance.removeDialog")
+        const dialog = findChild(view, "removeThemeDialog")
         findChild(view, "appearance.remove.test.sample").clicked()
         compare(dialog.message, "You can add it again from its file.")
         dialog.rightActions[0].clicked()
@@ -809,7 +888,7 @@ TestCase {
     function test_removing_the_theme_set_aside_from_its_trial_says_dark() {
         const view = startedInDark("unfinished")
         addAndTry(view, "test.sample", "Sample")
-        findChild(view, "appearance.trialDialog.remove").clicked()
+        findChild(view, "themeTrialDialog.remove").clicked()
         compare(Theme.currentTheme, "dark")
         view.showRemoveResult({ ok: true, id: "test.sample", name: "Sample", errors: [] })
         compare(findChild(view, "appearance.toast").message, "Switched back to Dark.")
@@ -820,7 +899,7 @@ TestCase {
     function test_removing_the_theme_set_aside_during_a_trial_says_dark() {
         const view = startedInDark("unfinished")
         addAndTry(view, "test.gradient", "Gradient")
-        const dialog = findChild(view, "appearance.removeDialog")
+        const dialog = findChild(view, "removeThemeDialog")
         findChild(view, "appearance.remove.test.sample").clicked()
         verify(dialog.message.indexOf("switches back to Dark") >= 0, dialog.message)
         dialog.rightActions[0].clicked()

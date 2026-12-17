@@ -153,6 +153,9 @@ qt_add_qml_module(basecamp_settings_qml
         Basecamp/Settings/RepositoriesView.qml
         Basecamp/Settings/AppearanceView.qml
         Basecamp/Settings/ThemeListDelegate.qml
+        Basecamp/Settings/ThemeTrialDialog.qml
+        Basecamp/Settings/ReplaceThemeDialog.qml
+        Basecamp/Settings/RemoveThemeDialog.qml
         Basecamp/Settings/TrustedPublishersView.qml
 )
 
