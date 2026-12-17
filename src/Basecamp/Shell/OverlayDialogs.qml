@@ -40,6 +40,7 @@ Item {
                                   || loadFailedDialog.visible
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
+                                  || linkInstallDialog.visible
     property string sidebarTooltipText: ""
     property real   sidebarTooltipY:    0
 
@@ -165,6 +166,18 @@ Item {
 
     }
 
+    // A link's "add this repository and install these apps"
+    // (#626): its state in, the answers out.
+    LinkInstallDialog {
+        id: linkInstallDialog
+        linkState: backend.linkInstall
+        onConfirmed: function(names) { backend.confirmLinkInstall(names); }
+        onDismissed: backend.dismissLinkInstall()
+        onRetryRequested: backend.retryLinkInstall()
+        onOpenRequested: function(name) { backend.openLinkInstallApp(name); }
+        onApplicationsRequested: backend.showApplicationsFromLink()
+    }
+
     ConfirmationDialog {
         id: installErrorDialog
         objectName: "confirmationDialog.installError"
@@ -194,6 +207,17 @@ Item {
         title: qsTr("Link could not be opened")
     }
 
+    // How the installs a link started ended, when its dialog was hidden.
+    LogosToast {
+        id: linkInstallToast
+        objectName: "linkInstallToast"
+        parent: root
+        anchors.horizontalCenter: root.horizontalCenter
+        anchors.bottom: root.bottom
+        anchors.bottomMargin: Theme.spacing.large
+        width: Math.min(root.width - Theme.spacing.large * 2, 480)
+    }
+
     LogosToolTip {
         id: sidebarTip
         parent: root
@@ -212,6 +236,11 @@ Item {
 
         function onLinkFailed(reason) {
             linkFailedToast.show(undefined, reason);
+        }
+
+        function onLinkInstallNotice(title, message, ok) {
+            linkInstallToast.severity = ok ? LogosNotice.Success : LogosNotice.Warning;
+            linkInstallToast.show(title, message);
         }
 
         function onIntentInstallOffered(intent, candidates, details) {

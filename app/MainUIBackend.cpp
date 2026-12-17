@@ -14,6 +14,8 @@
 #include "IntentChooserQueue.h"
 #include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
+#include "links/LinkFetch.h"
+#include "links/LinkInstallFlow.h"
 #include "UIPluginPresenter.h"
 #include "intents/IntentsModuleHost.h"
 #include "AppsModel.h"
@@ -37,6 +39,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
 #include <QPointer>
 #include <QLoggingCategory>
 #include <QMap>
@@ -655,8 +658,157 @@ void MainUIBackend::wireIntents()
         });
     }
 
+    wireLinkInstall();
+
     rebuildIntentRegistry();
     m_intentRegistryBootstrapped = true;
+}
+
+// ── Links that add a repository and install apps ────────────────────────────
+//
+// #626. The flow is LinkInstallFlow's; this is
+// what it may ask of Basecamp, every member a call that already exists.
+void MainUIBackend::wireLinkInstall()
+{
+    if (!m_hostProfile.packageCatalog || !m_packageCoordinator) return;   // nothing to install from
+
+    m_linkNetwork = new QNetworkAccessManager(this);
+    LinkInstallFlow::Host host;
+    host.fetch = [this](const QUrl& url, qint64 maxBytes, LinkFetch::Done done) {
+        LinkFetch::get(m_linkNetwork, url, maxBytes, 20 * 1000, std::move(done));
+    };
+    host.whenReady = [this](std::function<void()> then) {
+        m_packageCoordinator->whenCatalogLoaded(std::move(then));
+    };
+    host.repositories = [this]() { return m_packageCoordinator->repositories(); };
+    host.installedVersion = [this](const QString& name) {
+        return m_packageCoordinator->installedVersionOf(name);
+    };
+    host.installedIcon = [this](const QString& name) {
+        return m_uiPluginManager ? m_uiPluginManager->pluginIconUrl(name) : QString();
+    };
+    host.judge = [this](const QVariantMap& plans, std::function<void(const QVariantMap&)> done) {
+        m_packageCoordinator->judgeLinkApps(plans, std::move(done));
+    };
+    // One repository change, answered by its repositoryOperationCompleted.
+    const auto change = [this](const QString& operation, const QString& url,
+                               std::function<void()> ask,
+                               std::function<void(bool, const QString&)> done) {
+        auto connection = std::make_shared<QMetaObject::Connection>();
+        auto answered = std::make_shared<bool>(false);
+        auto finish = [connection, answered, done](bool ok, const QString& error) {
+            if (*answered) return;
+            *answered = true;
+            QObject::disconnect(*connection);
+            done(ok, error);
+        };
+        *connection = connect(m_packageCoordinator, &PackageCoordinator::repositoryOperationCompleted, this,
+            [operation, url, finish](const QString& op, const QString& changed, bool ok, const QString& error) {
+                if (op != operation
+                    || LinkInstallFlow::normalizedRepositoryUrl(changed) != url) return;
+                finish(ok, error);
+            });
+        QTimer::singleShot(60 * 1000, this, [finish]() { finish(false, tr("It took too long.")); });
+        ask();
+    };
+    host.addRepository = [this, change](const QString& url, std::function<void(bool, const QString&)> done) {
+        change(QStringLiteral("add"), url, [this, url]() { m_packageCoordinator->addRepository(url); },
+               std::move(done));
+    };
+    host.enableRepository = [this, change](const QString& url, std::function<void(bool, const QString&)> done) {
+        change(QStringLiteral("setEnabled"), url,
+               [this, url]() { m_packageCoordinator->setRepositoryEnabled(url, true); }, std::move(done));
+    };
+    // Basecamp's own catalog, polled: it is rebuilt on the downloader's
+    // catalogChanged after the add, and asked again once if that is slow.
+    host.awaitCatalog = [this](const QString& url, const QStringList& names,
+                               std::function<void(const QStringList&)> done) {
+        auto ticks = std::make_shared<int>(0);
+        auto timer = new QTimer(this);
+        timer->setInterval(500);
+        connect(timer, &QTimer::timeout, this, [this, timer, ticks, url, names, done]() {
+            QStringList listed;
+            for (const QString& n : names)
+                if (m_packageCoordinator->catalogLists(url, n)) listed.append(n);
+            ++*ticks;
+            if (*ticks == 20 && listed.size() < names.size()) m_packageCoordinator->refreshCatalogs();
+            if (listed.size() == names.size() || *ticks >= 120) {
+                timer->stop();
+                timer->deleteLater();
+                done(listed);
+            }
+        });
+        timer->start();
+    };
+    host.approve = [this](const QString& url, const QStringList& names) {
+        m_packageCoordinator->approveFromLink(url, names);
+    };
+    host.handOff = [this](const QString& url, const QStringList& names,
+                          std::function<void(bool, const QString&, const QVariantList&)> done) {
+        if (!m_intentsHost) {
+            done(false, tr("intents_module isn't running"), {});
+            return;
+        }
+        // A list, not a QStringList: the payload rules take only the former.
+        QVariantList list;
+        for (const QString& n : names) list.append(n);
+        const QVariantMap params{{QStringLiteral("name"), names.first()},
+                                 {QStringLiteral("repositoryUrl"), url},
+                                 {QStringLiteral("names"), list}};
+        // App Manager answers when the batch is over, with {results} (its
+        // metadata.json declares it); a refusal at once, without.
+        m_intentsHost->shellRequest(QStringLiteral("apps.install"), params, /*asLink=*/false,
+            [done](const QVariantMap& envelope) {
+                const bool ok = envelope.value(QStringLiteral("ok")).toBool();
+                done(ok, ok ? QString() : envelope.value(QStringLiteral("error")).toString(),
+                     envelope.value(QStringLiteral("data")).toMap().value(QStringLiteral("results")).toList());
+            });
+    };
+    host.showApps = [this]() { setCurrentActiveSectionIndex(ShellSection::AppManager); };
+    host.openApp = [this](const QString& name) { m_packageCoordinator->openApp(name, {}, true); };
+
+    m_linkInstall = new LinkInstallFlow(std::move(host), this);
+    reemit(m_linkInstall, &LinkInstallFlow::stateChanged, this, &MainUIBackend::linkInstallChanged);
+    // What Basecamp sees of the installs, for the dialog's progress.
+    connect(m_packageCoordinator, &PackageCoordinator::packageDownloadProgress,
+            m_linkInstall, &LinkInstallFlow::packageProgress);
+    connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
+            m_linkInstall, [this]() { m_linkInstall->installedChanged(); });
+    // Installs that ended with the dialog hidden: a toast says how.
+    reemit(m_linkInstall, &LinkInstallFlow::notice, this, &MainUIBackend::linkInstallNotice);
+    m_linkRequests->setAddAndInstallHandler([this](const QString& repository, const QStringList& apps) {
+        return m_linkInstall->start(repository, apps) ? QString() : m_linkInstall->refusal();
+    });
+}
+
+QVariantMap MainUIBackend::linkInstall() const
+{
+    return m_linkInstall ? m_linkInstall->state() : QVariantMap{{QStringLiteral("phase"), QStringLiteral("idle")}};
+}
+
+bool MainUIBackend::confirmLinkInstall(const QStringList& names)
+{
+    return m_linkInstall && m_linkInstall->confirm(names);
+}
+
+void MainUIBackend::dismissLinkInstall()
+{
+    if (m_linkInstall) m_linkInstall->cancel();
+}
+
+bool MainUIBackend::openLinkInstallApp(const QString& name)
+{
+    return m_linkInstall && m_linkInstall->openApp(name);
+}
+
+void MainUIBackend::showApplicationsFromLink()
+{
+    if (m_linkInstall) m_linkInstall->showApplications();
+}
+
+void MainUIBackend::retryLinkInstall()
+{
+    if (m_linkInstall) m_linkInstall->retry();
 }
 
 int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& intent,
