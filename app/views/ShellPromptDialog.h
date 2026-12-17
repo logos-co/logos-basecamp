@@ -17,20 +17,21 @@
 //   erases nothing, and the sheet doesn't pretend to. A documented limit (docs/project.md, Known
 //   Limitations, "A typed secret stays in the shell's memory"): reading a secret back needs the shell process's memory or a core dump of it. The
 //   shell is trusted (A3), and the rule is that no secret reaches a view's engine or a log;
-// - a view's QML `Shortcut` takes no key typed into the sheet, whatever its context. Otherwise one for
-//   Return, Esc or Alt+<letter> would take those keys: the sheet could be neither confirmed nor
-//   cancelled by key, and a character typed with Option (Alt) would go missing from the value. Qt Quick's
-//   own shortcut matcher lets a view's application shortcuts take them, QtQuick.Templates' its window
-//   shortcuts, the default (Fable's stack review §1). The shell's main installs one that needs both,
-//   each asked about the shortcut's window whatever its context (§6; restricted/ViewShortcuts.h says why
-//   each alone fails). A letter typed into the field is the field's under every matcher; with the
-//   focus on a button, the matcher keeps it too. ShortcutBridge's copies of a view's shortcuts
-//   are widget shortcuts on the shell's window, and Qt passes over those while a modal window stands
-//   over it (qshortcut_widgets.cpp, tryModalHelper). view_windows_test checks it for both contexts and
-//   both modalities and a letter on the button, with each matcher alone as the control. Accepting every ShortcutOverride in the
-//   sheet would need no matcher, but it turned off the buttons' Alt mnemonics and, on macOS, the menu
-//   bar's key equivalents (qcocoansmenu.mm) while the sheet has focus, so the shell doesn't (planning's
-//   call). A process that shows views must install the same matcher before any QML loads.
+// - no shortcut of a view's takes a key the sheet needs: Return and Esc, which end it, a character
+//   typed with a modifier (Option on macOS, AltGr elsewhere), and a letter typed with the focus on a
+//   button. Two guards (Fable's stack review §1, §6; planning's option A):
+//   - the shell's main installs a shortcut matcher that holds a view's QML `Shortcut`, of either
+//     context, off the sheet (restricted/ViewShortcuts.h says why Qt Quick's and Templates' each alone
+//     fail);
+//   - the sheet claims, before any shortcut, every key that types text or works it, as a key event
+//     (views/PromptKeys.h). That holds a view's Controls `Action` too (a `Button`'s or `MenuItem`'s),
+//     whose matcher is Templates' own whatever the shell installs (qquickaction.cpp). It leaves the
+//     shell's and the system's chords (Cmd+Q and Cmd+M on macOS) and, off macOS, the buttons' Alt
+//     mnemonics: claiming every key turned those off (planning's call).
+//   ShortcutBridge's copies of a view's shortcuts are widget shortcuts on the shell's window, and Qt
+//   passes over those while a modal window stands over it (qshortcut_widgets.cpp, tryModalHelper).
+//   view_windows_test checks each kind of shortcut with the sheet window-modal and app-modal, with each
+//   guard taken away as the control. A process that shows views and prompts must do both.
 #include "views/HostControlFrames.h"
 
 #include <logos/qt/view/host.hpp>

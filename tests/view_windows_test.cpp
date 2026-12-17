@@ -4,6 +4,7 @@
 #include "../app/restricted/ViewShortcuts.h"
 #include "../app/restricted/ViewWindows.h"
 #include "../app/views/InProcessQmlSurface.h"
+#include "../app/views/PromptKeys.h"
 #include "../app/views/ShellPromptDialog.h"
 
 #include <QApplication>
@@ -648,80 +649,117 @@ private slots:
         QVERIFY2(guarded.view.isEmpty(), qPrintable(guarded.view));
     }
 
-    // A view's QML shortcuts take no key typed into the shell's prompt (Fable's K1/P1 review §2, stack
-    // review §1), under the matcher the shell installs (theShellInstallsAMatcherThatNeedsBoth): the prompt
-    // keeps Return, Esc and a character typed with Option (Alt), with a view's shortcuts for all three, of
-    // either context, with the prompt window-modal (ShellViewHost opens it so) or app-modal (SensitivePrompt
-    // runs it so). The controls show each matcher alone lets the view take those keys: Qt Quick's own
-    // through application shortcuts (it matches one whichever window is in front), QtQuick.Templates'
-    // through window shortcuts (it asks QWindow::isActive(), true while the focus is in a transient child).
-    // QTest sends each key as the platforms do: the ShortcutOverride first, then the shortcut map, then the
-    // key press (qnsview_keys.mm on macOS, QGuiApplicationPrivate::processKeyEvent elsewhere).
+    // A view's shortcuts take no key the shell's prompt needs (Fable's K1/P1 review §2, stack review §1, §6;
+    // planning's option A): Return, Esc, a character typed with a modifier, and a letter typed with the
+    // focus on the prompt's button (a field claims a plain letter itself, under every matcher). The
+    // character is Option+A (å) on macOS; elsewhere AltGr+Q (@), which Windows reports as Ctrl+Alt.
+    // Two guards, as Basecamp has them: the shell's matcher (ViewShortcuts.h) holds a view's QML
+    // `Shortcut` of either context; the prompt's own claim (PromptKeys.h) holds every shortcut, a Controls
+    // `Action` included, whose matcher is Templates' own whatever the shell installs (qquickaction.cpp).
+    // Each kind is checked with the prompt window-modal (ShellViewHost opens it so) and app-modal
+    // (SensitivePrompt runs it so). The controls take one guard away: without the prompt's claim, the
+    // matcher still holds a `Shortcut` but no `Action`; and each matcher alone, without the claim, lets
+    // a `Shortcut` take the keys. QTest sends each key as the platforms do: the ShortcutOverride first,
+    // then the shortcut map, then the key press (qnsview_keys.mm on macOS, processKeyEvent elsewhere).
+    static QByteArray viewDeclaring(const QString& kind, const QByteArray& charSequence)
+    {
+        QByteArray qml = "import QtQuick\nimport QtQuick.Controls\n"
+                         "Item { id: root; width: 300; height: 300\n"
+                         "  property string opened: ''\n";
+        const QList<QPair<QByteArray, QByteArray>> keys = {
+            {"Return", "ret;"}, {"Escape", "esc;"}, {charSequence, "chr;"}, {"K", "k;"}};
+        for (const auto& [sequence, mark] : keys) {
+            const QByteArray action = "Action { shortcut: '" + sequence + "'; onTriggered: root.opened += '" + mark + "' }";
+            if (kind == QLatin1String("Shortcut, application"))
+                qml += "  Shortcut { sequence: '" + sequence + "'; context: Qt.ApplicationShortcut; onActivated: root.opened += '" + mark + "' }\n";
+            else if (kind == QLatin1String("Shortcut, window"))
+                qml += "  Shortcut { sequence: '" + sequence + "'; context: Qt.WindowShortcut; onActivated: root.opened += '" + mark + "' }\n";
+            else if (kind == QLatin1String("Action"))
+                qml += "  " + action + "\n";
+            else if (kind == QLatin1String("Button's action"))
+                qml += "  Button { action: " + action + " }\n";
+            else if (kind == QLatin1String("MenuItem's action"))
+                qml += "  Menu { MenuItem { action: " + action + " } }\n";
+        }
+        return qml + "  function go() {} }\n";
+    }
+
     void aViewsShortcutTakesNoKeyFromTheShellsPrompt_data()
     {
-        QTest::addColumn<int>("matcher");      // Matcher
-        QTest::addColumn<QString>("context");  // the view's shortcuts' context
-        QTest::addColumn<int>("modality");     // the prompt's
-        QTest::addColumn<int>("end");          // the key that ends the prompt
-        QTest::addColumn<int>("result");       // how it ends
-        QTest::addColumn<QString>("mark");     // what the view's shortcut for that key notes
-        struct Ending {
-            const char* name;
-            int key;
-            int result;
-            const char* mark;
+        QTest::addColumn<QString>("kind");   // what the view declares, for each key
+        QTest::addColumn<int>("matcher");    // Matcher
+        QTest::addColumn<bool>("claim");     // the prompt's own claim on (as Basecamp has it) or taken away
+        QTest::addColumn<int>("modality");   // the prompt's
+        QTest::addColumn<int>("key");        // Return or Esc after typing into the field; K on the button
+        QTest::addColumn<bool>("taken");     // the view takes the keys (the controls)
+        const QStringList shortcuts = {QStringLiteral("Shortcut, application"), QStringLiteral("Shortcut, window")};
+        const QStringList actions = {QStringLiteral("Action"), QStringLiteral("Button's action"),
+                                     QStringLiteral("MenuItem's action")};
+        const auto keyName = [](int key) {
+            return key == Qt::Key_Return ? "Return" : key == Qt::Key_Escape ? "Esc" : "K on the button";
         };
-        const Ending endings[] = {{"Return confirms", Qt::Key_Return, QDialog::Accepted, "ret;"},
-                                  {"Esc cancels", Qt::Key_Escape, QDialog::Rejected, "esc;"}};
-        for (const Ending& e : endings) {
-            for (const char* context : {"Qt.ApplicationShortcut", "Qt.WindowShortcut"}) {
-                for (const Qt::WindowModality modality : {Qt::WindowModal, Qt::ApplicationModal}) {
-                    QTest::addRow("shell's matcher, %s, %s, %s", context,
-                                  modality == Qt::WindowModal ? "window-modal" : "app-modal", e.name)
-                        << int(Matcher::Shell) << QString::fromLatin1(context) << int(modality) << e.key
-                        << e.result << QString::fromLatin1(e.mark);
+        for (const QString& kind : shortcuts + actions) {
+            for (const Qt::WindowModality modality : {Qt::WindowModal, Qt::ApplicationModal}) {
+                for (const int key : {int(Qt::Key_Return), int(Qt::Key_Escape), int(Qt::Key_K)}) {
+                    QTest::addRow("Basecamp, %s, %s, %s", qPrintable(kind),
+                                  modality == Qt::WindowModal ? "window-modal" : "app-modal", keyName(key))
+                        << kind << int(Matcher::Shell) << true << int(modality) << key << false;
                 }
             }
-            QTest::addRow("control: Qt Quick's matcher alone, Qt.ApplicationShortcut, %s", e.name)
-                << int(Matcher::QuickAlone) << QStringLiteral("Qt.ApplicationShortcut") << int(Qt::WindowModal)
-                << e.key << e.result << QString::fromLatin1(e.mark);
-            QTest::addRow("control: Templates' matcher alone, Qt.WindowShortcut, %s", e.name)
-                << int(Matcher::TemplatesAlone) << QStringLiteral("Qt.WindowShortcut") << int(Qt::WindowModal)
-                << e.key << e.result << QString::fromLatin1(e.mark);
+        }
+        for (const int key : {int(Qt::Key_Return), int(Qt::Key_K)}) {
+            for (const QString& kind : actions) {
+                QTest::addRow("control: no claim, the shell's matcher, %s, %s", qPrintable(kind), keyName(key))
+                    << kind << int(Matcher::Shell) << false << int(Qt::WindowModal) << key << true;
+            }
+            for (const QString& kind : shortcuts) {
+                QTest::addRow("no claim, the shell's matcher still holds a %s, %s", qPrintable(kind), keyName(key))
+                    << kind << int(Matcher::Shell) << false << int(Qt::WindowModal) << key << false;
+            }
+            QTest::addRow("control: no claim, Qt Quick's matcher alone, Shortcut, application, %s", keyName(key))
+                << QStringLiteral("Shortcut, application") << int(Matcher::QuickAlone) << false << int(Qt::WindowModal)
+                << key << true;
+            QTest::addRow("control: no claim, Templates' matcher alone, Shortcut, window, %s", keyName(key))
+                << QStringLiteral("Shortcut, window") << int(Matcher::TemplatesAlone) << false << int(Qt::WindowModal)
+                << key << true;
         }
     }
 
     void aViewsShortcutTakesNoKeyFromTheShellsPrompt()
     {
+        QFETCH(QString, kind);
         QFETCH(int, matcher);
-        QFETCH(QString, context);
+        QFETCH(bool, claim);
         QFETCH(int, modality);
-        QFETCH(int, end);
-        QFETCH(int, result);
-        QFETCH(QString, mark);
+        QFETCH(int, key);
+        QFETCH(bool, taken);
         QVERIFY2(m_shellMatcher, "theShellInstallsAMatcherThatNeedsBoth did not run first");
+#ifdef Q_OS_MACOS
+        const QByteArray charSequence = "Alt+A";
+        const Qt::Key charKey = Qt::Key_A;
+        const Qt::KeyboardModifiers charModifiers = Qt::AltModifier;
+        const QString charText(QChar(0x00e5));  // Option+A types å
+#else
+        const QByteArray charSequence = "Ctrl+Alt+Q";
+        const Qt::Key charKey = Qt::Key_Q;
+        const Qt::KeyboardModifiers charModifiers = Qt::ControlModifier | Qt::AltModifier;
+        const QString charText = QStringLiteral("@");  // AltGr+Q types @ on a German layout
+#endif
+        const bool onButton = key == Qt::Key_K;
         // The matcher a QML shortcut gets is the one in place when it loads (QQuickShortcut::grabShortcut).
         const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
         qt_quick_set_shortcut_context_matcher(Matcher(matcher) == Matcher::Shell        ? m_shellMatcher
                                               : Matcher(matcher) == Matcher::QuickAlone ? m_quickMatcher
                                                                                         : &QQuickShortcutContext::matcher);
         const auto restore = qScopeGuard([before] { qt_quick_set_shortcut_context_matcher(before); });
-        const QByteArray qml =
-            "import QtQuick\n"
-            "Item { id: root; width: 300; height: 300\n"
-            "  property string opened: ''\n"
-            "  Shortcut { sequence: 'Return'; context: " + context.toLatin1() + "; onActivated: root.opened += 'ret;' }\n"
-            "  Shortcut { sequence: 'Escape'; context: " + context.toLatin1() + "; onActivated: root.opened += 'esc;' }\n"
-            "  Shortcut { sequence: 'Alt+A'; context: " + context.toLatin1() + "; onActivated: root.opened += 'alt;' }\n"
-            "  function go() {} }\n";
-        const QString typedValue = QStringLiteral("x") + QChar(0x00e5) + QStringLiteral("y");  // Option+A types å
-        QString value;      // the sheet's field before the ending key
-        int finished = -1;  // how the sheet ended, or -1
+        const QString typedValue = QStringLiteral("x") + charText + QStringLiteral("y");
+        QString value;      // the prompt's field before the ending key
+        int finished = -1;  // how the prompt ended, or -1
         bool ran = false;
         QPointer<QDialog> sheet;
-        QLineEdit* field = nullptr;
+        QWidget* focus = nullptr;
         const Seen seen = run(
-            qml, /*guarded=*/true, {},
+            viewDeclaring(kind, charSequence), /*guarded=*/true, {},
             [&](QQuickItem* root) {
                 QQuickWidget* view = widgetOf(root);
                 QVERIFY(view);
@@ -730,6 +768,12 @@ private slots:
                 req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"),
                                                            QStringLiteral("Passphrase"), false, 0}};
                 sheet = new ShellPromptDialog(view, QStringLiteral("demo"), req);
+                QObject* keeper = sheet->findChild<QObject*>(QLatin1String(kPromptKeyKeeper), Qt::FindDirectChildrenOnly);
+                QVERIFY2(keeper, "the prompt makes no claim on its keys");
+                if (!claim) {
+                    sheet->removeEventFilter(keeper);
+                    delete keeper;
+                }
                 connect(sheet, &QDialog::finished, sheet, [&finished](int r) { finished = r; });
                 if (Qt::WindowModality(modality) == Qt::WindowModal) {
                     sheet->setWindowModality(Qt::WindowModal);
@@ -739,17 +783,27 @@ private slots:
                     sheet->show();
                 }
                 QVERIFY(QTest::qWaitForWindowExposed(sheet));
-                field = sheet->findChild<QLineEdit*>();
-                QVERIFY(field);
-                field->setFocus();
+                if (onButton) {
+                    auto* box = sheet->findChild<QDialogButtonBox*>();
+                    QVERIFY(box);
+                    focus = box->button(QDialogButtonBox::Cancel);
+                } else {
+                    focus = sheet->findChild<QLineEdit*>();
+                }
+                QVERIFY(focus);
+                focus->setFocus();
             },
             [&](QQuickItem*) {
-                QVERIFY(sheet && field);
-                QTest::sendKeyEvent(QTest::Click, field, Qt::Key_X, QStringLiteral("x"), Qt::NoModifier);
-                QTest::sendKeyEvent(QTest::Click, field, Qt::Key_A, QString(QChar(0x00e5)), Qt::AltModifier);
-                QTest::sendKeyEvent(QTest::Click, field, Qt::Key_Y, QStringLiteral("y"), Qt::NoModifier);
-                value = field->text();
-                QTest::sendKeyEvent(QTest::Click, field, Qt::Key(end), QString(), Qt::NoModifier);
+                QVERIFY(sheet && focus);
+                if (onButton) {
+                    QTest::sendKeyEvent(QTest::Click, focus, Qt::Key_K, QStringLiteral("k"), Qt::NoModifier);
+                } else {
+                    QTest::sendKeyEvent(QTest::Click, focus, Qt::Key_X, QStringLiteral("x"), Qt::NoModifier);
+                    QTest::sendKeyEvent(QTest::Click, focus, charKey, charText, charModifiers);
+                    QTest::sendKeyEvent(QTest::Click, focus, Qt::Key_Y, QStringLiteral("y"), Qt::NoModifier);
+                    value = static_cast<QLineEdit*>(focus)->text();
+                    QTest::sendKeyEvent(QTest::Click, focus, Qt::Key(key), QString(), Qt::NoModifier);
+                }
                 QCoreApplication::processEvents();
                 ran = true;
                 sheet->disconnect();
@@ -759,96 +813,39 @@ private slots:
             sheet->disconnect();
             delete sheet.data();
         }
-        qWarning().noquote() << "prompt: field" << (value == typedValue ? "got all 3 keys" : "MISSED a key")
+        qWarning().noquote() << "prompt:" << (onButton ? "letter on the button" : value == typedValue ? "field got all 3 keys" : "field MISSED a key")
                              << "ended" << finished << "view" << seen.opened;
         QVERIFY(ran);
-        if (Matcher(matcher) != Matcher::Shell) {
-            // The control proves the check: there the view's shortcuts take the keys from the prompt.
-            QVERIFY2(seen.opened.contains(mark) && seen.opened.contains(QLatin1String("alt;")),
-                     "the control's view took no key, so the check proves nothing");
+        const QString mark = onButton ? QStringLiteral("k;") : key == Qt::Key_Return ? QStringLiteral("ret;") : QStringLiteral("esc;");
+        if (taken) {
+            // The control proves the check: there the view takes the keys from the prompt.
+            QVERIFY2(seen.opened.contains(mark) && (onButton || seen.opened.contains(QLatin1String("chr;"))),
+                     qPrintable(QStringLiteral("the control's view took no key, so the check proves nothing: ") + seen.opened));
             QCOMPARE(finished, -1);
-            QVERIFY(value != typedValue);
+            if (!onButton) QVERIFY(value != typedValue);
             return;
         }
         QVERIFY2(seen.opened.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: the view's shortcuts took keys "
                                                                   "typed into the shell's prompt: ") + seen.opened));
-        QCOMPARE(value, typedValue);
-        QCOMPARE(finished, result);
-    }
-
-    // A plain letter typed with the focus on the prompt's button, not its field (a field claims a letter
-    // before any shortcut, under every matcher; Fable's stack review §6): under the shell's matcher a
-    // view's shortcut for it takes nothing, of either context. The controls: each matcher alone lets the
-    // view take it.
-    void aViewsShortcutTakesNoLetterWithTheFocusOnThePromptsButton_data()
-    {
-        QTest::addColumn<int>("matcher");      // Matcher
-        QTest::addColumn<QString>("context");  // the view's shortcut's context
-        QTest::newRow("shell's matcher, Qt.ApplicationShortcut") << int(Matcher::Shell) << QStringLiteral("Qt.ApplicationShortcut");
-        QTest::newRow("shell's matcher, Qt.WindowShortcut") << int(Matcher::Shell) << QStringLiteral("Qt.WindowShortcut");
-        QTest::newRow("control: Qt Quick's matcher alone, Qt.ApplicationShortcut")
-            << int(Matcher::QuickAlone) << QStringLiteral("Qt.ApplicationShortcut");
-        QTest::newRow("control: Templates' matcher alone, Qt.WindowShortcut")
-            << int(Matcher::TemplatesAlone) << QStringLiteral("Qt.WindowShortcut");
-    }
-
-    void aViewsShortcutTakesNoLetterWithTheFocusOnThePromptsButton()
-    {
-        QFETCH(int, matcher);
-        QFETCH(QString, context);
-        QVERIFY2(m_shellMatcher, "theShellInstallsAMatcherThatNeedsBoth did not run first");
-        const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
-        qt_quick_set_shortcut_context_matcher(Matcher(matcher) == Matcher::Shell        ? m_shellMatcher
-                                              : Matcher(matcher) == Matcher::QuickAlone ? m_quickMatcher
-                                                                                        : &QQuickShortcutContext::matcher);
-        const auto restore = qScopeGuard([before] { qt_quick_set_shortcut_context_matcher(before); });
-        const QByteArray qml = "import QtQuick\n"
-                               "Item { id: root; width: 300; height: 300\n"
-                               "  property string opened: ''\n"
-                               "  Shortcut { sequence: 'K'; context: " + context.toLatin1() + "; onActivated: root.opened += 'k;' }\n"
-                               "  function go() {} }\n";
-        bool ran = false;
-        QPointer<QDialog> sheet;
-        QPushButton* button = nullptr;
-        const Seen seen = run(
-            qml, /*guarded=*/true, {},
-            [&](QQuickItem* root) {
-                QQuickWidget* view = widgetOf(root);
-                QVERIFY(view);
-                logos::qt::view::PromptRequest req;
-                req.title = QStringLiteral("Unlock");
-                req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"),
-                                                           QStringLiteral("Passphrase"), false, 0}};
-                sheet = new ShellPromptDialog(view, QStringLiteral("demo"), req);
-                sheet->setWindowModality(Qt::WindowModal);
-                sheet->open();
-                QVERIFY(QTest::qWaitForWindowExposed(sheet));
-                auto* box = sheet->findChild<QDialogButtonBox*>();
-                QVERIFY(box);
-                button = box->button(QDialogButtonBox::Cancel);
-                QVERIFY(button);
-                button->setFocus();
-            },
-            [&](QQuickItem*) {
-                QVERIFY(sheet && button);
-                QVERIFY(button->hasFocus());
-                QTest::sendKeyEvent(QTest::Click, button, Qt::Key_K, QStringLiteral("k"), Qt::NoModifier);
-                QCoreApplication::processEvents();
-                ran = true;
-                sheet->disconnect();
-                delete sheet.data();  // before the view, its parent, goes
-            });
-        if (sheet) {
-            sheet->disconnect();
-            delete sheet.data();
-        }
-        QVERIFY(ran);
-        if (Matcher(matcher) != Matcher::Shell) {
-            QVERIFY2(seen.opened == QLatin1String("k;"), "the control's view took no letter, so the check proves nothing");
+        if (onButton) {
+            QCOMPARE(finished, -1);
             return;
         }
-        QVERIFY2(seen.opened.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: the view's shortcut took a letter "
-                                                                  "typed into the shell's prompt: ") + seen.opened));
+        QCOMPARE(value, typedValue);
+        QCOMPARE(finished, key == Qt::Key_Return ? int(QDialog::Accepted) : int(QDialog::Rejected));
+    }
+
+    // Both of the shell's prompts make the claim: ShellPromptDialog (tested above) and SensitivePrompt's
+    // dialog, which runs exec() and so is read here.
+    void bothPromptsClaimTheirKeys()
+    {
+        QFile sensitive(QStringLiteral(BASECAMP_SRC_DIR "/lcn/SensitivePrompt.cpp"));
+        QVERIFY2(sensitive.open(QIODevice::ReadOnly), qPrintable(sensitive.fileName()));
+        const QString text = QString::fromUtf8(sensitive.readAll());
+        const qsizetype dialogAt = text.indexOf(QStringLiteral("QDialog dialog(parent);"));
+        const qsizetype claimAt = text.indexOf(QStringLiteral("keepPromptKeys(&dialog);"));
+        QVERIFY2(dialogAt > 0 && claimAt > dialogAt && claimAt < text.indexOf(QStringLiteral("dialog.exec()")),
+                 "SensitivePrompt's dialog no longer claims its keys before it runs");
     }
 
     // With no prompt open, a view's shortcut still fires under the shell's matcher (Fable's stack review §1,

@@ -10,6 +10,7 @@
 // - the platform hook (ShellFileDialogs::platform) opens it window-modal and hands the values over,
 //   or nothing on a cancel.
 
+#include "../app/views/PromptKeys.h"
 #include "../app/views/ShellPromptDialog.h"
 #include "../app/views/ShellViewHost.h"
 
@@ -183,6 +184,57 @@ private slots:
                      qPrintable(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(text.utf16()),
                                                                text.size() * 2).toHex())));
         }
+    }
+
+    // The keys a prompt keeps from every shortcut (PromptKeys.h): what types text or works the dialog,
+    // decided by the text a key types, not its modifiers; not a chord of the shell's or the system's, nor
+    // a button's mnemonic off macOS.
+    void aPromptKeepsTheKeysThatTypeOrWorkIt_data()
+    {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<int>("modifiers");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<bool>("kept");
+        const auto row = [](const char* name, int key, Qt::KeyboardModifiers m, const QString& text, bool kept) {
+            QTest::newRow(name) << key << int(m) << text << kept;
+        };
+        row("Return", Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"), true);
+        row("Enter", Qt::Key_Enter, Qt::KeypadModifier, QStringLiteral("\r"), true);
+        row("Esc", Qt::Key_Escape, Qt::NoModifier, QStringLiteral("\x1b"), true);
+        row("Tab", Qt::Key_Tab, Qt::NoModifier, QStringLiteral("\t"), true);
+        row("Shift+Tab", Qt::Key_Backtab, Qt::ShiftModifier, QString(), true);
+        row("a letter", Qt::Key_K, Qt::NoModifier, QStringLiteral("k"), true);
+        row("a capital", Qt::Key_K, Qt::ShiftModifier, QStringLiteral("K"), true);
+        row("space", Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "), true);
+        row("a character outside the BMP", Qt::Key_unknown, Qt::NoModifier, QStringLiteral("\U0001F600"), true);
+        row("F2, no text", Qt::Key_F2, Qt::NoModifier, QString(), false);
+        row("an arrow, no text", Qt::Key_Up, Qt::NoModifier, QString(), false);
+        row("a control character", Qt::Key_A, Qt::NoModifier, QStringLiteral("\x01"), false);
+#ifdef Q_OS_MACOS
+        row("Option+A types å", Qt::Key_A, Qt::AltModifier, QStringLiteral("å"), true);
+        row("Cmd+. cancels", Qt::Key_Period, Qt::ControlModifier, QStringLiteral("."), true);
+        row("Cmd+Q, the menu's", Qt::Key_Q, Qt::ControlModifier, QStringLiteral("q"), false);
+        row("Cmd+Return", Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), false);
+        row("Ctrl+A", Qt::Key_A, Qt::MetaModifier, QStringLiteral("\x01"), false);
+        row("Cmd+Option+Q", Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("q"), false);
+#else
+        row("AltGr+Q types @ (Ctrl+Alt on Windows)", Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("@"), true);
+        row("AltGr+E types €", Qt::Key_E, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("€"), true);
+        row("Ctrl+Q, a chord", Qt::Key_Q, Qt::ControlModifier, QStringLiteral("q"), false);
+        row("Ctrl+Return", Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), false);
+        row("Alt+C, a mnemonic", Qt::Key_C, Qt::AltModifier, QStringLiteral("c"), false);
+        row("Super+A", Qt::Key_A, Qt::MetaModifier, QStringLiteral("a"), false);
+#endif
+    }
+
+    void aPromptKeepsTheKeysThatTypeOrWorkIt()
+    {
+        QFETCH(int, key);
+        QFETCH(int, modifiers);
+        QFETCH(QString, text);
+        QFETCH(bool, kept);
+        QKeyEvent e(QEvent::ShortcutOverride, key, Qt::KeyboardModifiers(modifiers), text);
+        QCOMPARE(logos::views::promptKeepsKey(&e), kept);
     }
 
     // Q4: the request's own rules, checked by the shell whatever the view host says. With no label the
