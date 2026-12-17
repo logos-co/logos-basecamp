@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QHash>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -80,10 +81,16 @@ class ViewLogTest : public QObject {
     };
 
     std::unique_ptr<View> show(const QByteArray& decl, const QByteArray& call, const QByteArray& lib = {},
-                               const QString& appName = QString::fromLatin1(kLabel))
+                               const QString& appName = QString::fromLatin1(kLabel),
+                               const QHash<QString, QByteArray>& files = {})
     {
         auto view = std::make_unique<View>();
         if (!view->dir.isValid()) return view;
+        for (auto it = files.begin(); it != files.end(); ++it) {  // the view's other files
+            QFile other(view->dir.filePath(it.key()));
+            if (!other.open(QIODevice::WriteOnly)) return view;
+            other.write(it.value());
+        }
         if (!lib.isEmpty()) {
             QFile f(view->dir.filePath(QStringLiteral("lib.js")));
             if (!f.open(QIODevice::WriteOnly)) return view;
@@ -300,6 +307,56 @@ private slots:
         QVERIFY(!afterDropped);
         QVERIFY2(bytes <= 1024 * 1024 && bytes > 1024 * 1024 - 100, qPrintable(QString::number(bytes)));
         QCOMPARE(holding(lines, QStringLiteral("SHELL-WARNS after the flood")).size(), 1);
+    }
+
+    // A view's WorkerScript (Fable's view-log review §2): its lines are the view's, found by the worker
+    // thread's parent, and count against the view's limit, then one "more output dropped".
+    void aWorkersLinesAreTheViewsAndBounded()
+    {
+        captured().clear();
+        g_quiet = true;
+        std::unique_ptr<View> view = show(
+            QByteArray("property bool answered: false\n"
+                       "  WorkerScript { id: worker; source: \"worker.js\"; onMessage: root.answered = true }"),
+            QByteArray("worker.sendMessage({ n: 2000 })"), {}, QString::fromLatin1(kLabel),
+            {{QStringLiteral("worker.js"), QByteArray("WorkerScript.onMessage = function (m) {\n"
+                                                      "    console.log('first from the worker')\n"
+                                                      "    for (var i = 0; i < m.n; ++i) console.log('w'.repeat(1000))\n"
+                                                      "    WorkerScript.sendMessage({})\n"
+                                                      "}\n")}});
+        bool answered = false;
+        if (view->loaded && go(*view)) {
+            QQuickItem* root = view->surface->quickWidget()->rootObject();
+            answered = QTest::qWaitFor([root] { return root->property("answered").toBool(); }, 20000);
+            view->surface->unload();
+            QCoreApplication::processEvents();
+        }
+        g_quiet = false;
+        QVERIFY(view->loaded);
+        QVERIFY(answered);
+        const QList<Line> lines = captured();
+        const QList<Line> first = holding(lines, QStringLiteral("first from the worker"));
+        QVERIFY2(first.size() == 1, qPrintable(dump(lines.mid(0, 20))));
+        QCOMPARE(first.first().category, QStringLiteral("basecamp.view"));
+        QCOMPARE(first.first().text, kNamed + QStringLiteral("first from the worker"));
+        int named = 0;
+        int unnamed = 0;
+        int dropped = 0;
+        for (const Line& l : lines) {
+            if (l.text.contains(QStringLiteral("wwwwwwwwww"))) {
+                if (l.category == QLatin1String("basecamp.view") && l.text.startsWith(kNamed))
+                    ++named;
+                else
+                    ++unnamed;
+            }
+            if (l.category == QLatin1String("basecamp.view") && l.text == kNamed + QStringLiteral("more output dropped"))
+                ++dropped;
+        }
+        qWarning().noquote() << "worker:" << named << "lines named," << unnamed << "not," << dropped << "drop notes";
+        QCOMPARE(unnamed, 0);
+        QCOMPARE(dropped, 1);
+        // 1 MiB of lines of about 1,030 bytes each.
+        QVERIFY2(named > 900 && named < 1100, qPrintable(QString::number(named)));
     }
 
     // A view's text is cut at 1,500 bytes, with how many are not shown.

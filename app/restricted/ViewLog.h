@@ -12,7 +12,10 @@
 //    Qt's libraries, and the shell's `default` (a plain qWarning()) is in the shell. The shell's line is
 //    passed on as it was, on one line.
 // 2. Which view? A line that isn't the shell's, logged on a view engine's thread while that engine is
-//    at work: its JavaScript stack is above where it was when configure() named the engine. It reads
+//    at work: its JavaScript stack is above where it was when configure() named the engine. Or logged
+//    on a thread Qt made for a view's engine: a WorkerScript's, which every view can make (`import
+//    QtQml` is enough, tst_qml_sandbox), or the image reader's. Such a thread's parent is the engine,
+//    compared by address, so also while the engine is being deleted. It reads
 //    `basecamp.view: "<label>": <text>`, with ` (as "<category>")` when the view gave one other than
 //    qml, js or default. Two engines at work at once (one view's call runs another's handler): the
 //    one whose running frame is the message's, else both by name.

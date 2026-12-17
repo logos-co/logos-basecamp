@@ -38,6 +38,10 @@ constexpr char kOtherCategory[] = "other";
 
 struct ViewEngine {
     QPointer<QQmlEngine> engine;
+    // The engine's address, compared only, never followed: the parent of a thread Qt makes for the
+    // engine (a WorkerScript's, its image reader's). Kept while the engine is being deleted, when both
+    // pointers are clear but its worker may still log.
+    const QObject* address = nullptr;
     // Gone first: ~QQmlEngine deletes its root context, after the view's onDestruction handlers and
     // before ~QJSEngine frees the JavaScript engine (`engine` is cleared only after that).
     QPointer<QQmlContext> root;
@@ -103,12 +107,17 @@ qsizetype utf8Size(QStringView text)
 }
 
 // The engines of views at work on this thread, the innermost alone when its running frame is the
-// message's.
+// message's. On a thread Qt made for a view's engine (a WorkerScript's, the image reader's: the thread's
+// parent is the engine, qquickworkerscript.cpp), that view (Fable's view-log review §2).
 ViewEngines enginesAtWork(const QMessageLogContext& context)
 {
     QThread* const here = QThread::currentThread();
     ViewEngines atWork;
     QMutexLocker locked(&g_lock);
+    if (const QObject* owner = here->parent()) {
+        for (const auto& view : g_engines)
+            if (view->address == owner) return {view};
+    }
     for (const auto& view : g_engines) {
         if (view->thread != here) continue;
         QQmlEngine* engine = view->engine.data();
@@ -279,6 +288,7 @@ void logViewEngine(QQmlEngine* engine, const QString& label)
     }
     auto view = std::make_shared<ViewEngine>();
     view->engine = engine;
+    view->address = engine;
     view->root = engine->rootContext();
     view->thread = engine->thread();
     view->rest = engine->handle()->jsStackTop;
