@@ -1,6 +1,6 @@
 #include "qml_host/ControlHostServices.h"
 
-#include "restricted/SandboxImages.h"
+#include <lcn/qt/SandboxImages.h>
 #include "views/HostControlFrames.h"
 
 #include <logos/sdk/wipe.hpp>
@@ -97,7 +97,7 @@ ControlHostServices::ControlHostServices(Send send, QObject* parent) : QObject(p
 
 ControlHostServices::~ControlHostServices() { failPending(QStringLiteral("the view host is closing")); }
 
-void ControlHostServices::setImages(SandboxImages* images) { m_images = images; }
+void ControlHostServices::setImages(::lcn::qt::sandbox::SandboxImages* images) { m_images = images; }
 
 void ControlHostServices::failPending(const QString& why)
 {

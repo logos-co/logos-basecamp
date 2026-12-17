@@ -30,7 +30,7 @@
 #include <memory>
 
 class QWidget;
-class SandboxImages;
+namespace lcn::qt::sandbox { class SandboxImages; }
 
 namespace logos::lcn {
 class ViewConnection;
@@ -100,7 +100,7 @@ public:
     // The window dialogs open over: the view's own widget.
     void setDialogParent(QWidget* widget);
     // In process: the view engine's images.
-    void setImages(SandboxImages* images);
+    void setImages(::lcn::qt::sandbox::SandboxImages* images);
     // Whether the view's tab is in front, as the shell's workspace says. Leaving the front closes the
     // view's open dialogs, as cancelled (Q5): a file dialog does not name the app.
     void setActive(bool active);
@@ -148,7 +148,7 @@ private:
     SaveRecords* m_records = nullptr;
     ShellFileDialogs m_dialogs;
     QPointer<QWidget> m_dialogParent;
-    QPointer<SandboxImages> m_images;
+    QPointer<::lcn::qt::sandbox::SandboxImages> m_images;
     bool m_active = false;
     bool m_picking = false;
     bool m_saving = false;

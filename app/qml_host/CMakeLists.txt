@@ -18,6 +18,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     find_package(LogosViewModule CONFIG REQUIRED)
     find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 endif()
+# [G1159] The sandbox and the window guard: logos-qt-host's LcnQt::guard, without the trusted-dialog
+# helper (LcnQt::guard_widgets). The view host loads no Qt Widgets, so none of its resources is a qrc:
+# address a view can load (tests/wayland_isolation/host_resources.txt).
+find_package(LcnQtGuard CONFIG REQUIRED)
 
 set(BASECAMP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 include(${BASECAMP_APP_ROOT}/ViewHostSandbox.cmake)
@@ -33,17 +37,6 @@ set(BASECAMP_QML_HOST_SOURCES
     ControlHostServices.cpp
     ${BASECAMP_APP_ROOT}/views/HostControlFrames.h
     ${BASECAMP_APP_ROOT}/views/HostControlFrames.cpp
-    ${BASECAMP_APP_ROOT}/restricted/DenyAllReply.cpp
-    ${BASECAMP_APP_ROOT}/restricted/DenyAllNetworkAccessManager.cpp
-    ${BASECAMP_APP_ROOT}/restricted/DenyAllNAMFactory.cpp
-    ${BASECAMP_APP_ROOT}/restricted/RestrictedUrlInterceptor.cpp
-    ${BASECAMP_APP_ROOT}/restricted/QmlSandbox.cpp
-    ${BASECAMP_APP_ROOT}/restricted/ViewConsoleFrames.cpp
-    ${BASECAMP_APP_ROOT}/restricted/ViewLog.cpp
-    ${BASECAMP_APP_ROOT}/restricted/SandboxImages.cpp
-    ${BASECAMP_APP_ROOT}/restricted/SandboxImages.h
-    ${BASECAMP_APP_ROOT}/restricted/SandboxLogging.cpp
-    ${BASECAMP_APP_ROOT}/restricted/QmlOpenUrlRefusal.cpp
 )
 
 # The view host confines itself through core's entry before Qt starts (G1060-G1069).
@@ -53,10 +46,10 @@ function(basecamp_qml_host_target name)
     target_include_directories(${name} PRIVATE
         ${BASECAMP_APP_ROOT}
         ${BASECAMP_APP_ROOT}/lcn
-        ${BASECAMP_APP_ROOT}/restricted
     )
 
     target_link_libraries(${name} PRIVATE
+        LcnQt::guard
         Qt6::QmlPrivate
         Qt6::Gui
         Qt6::Quick

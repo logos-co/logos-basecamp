@@ -28,6 +28,7 @@
 , logosViewModule
 , logosViewModuleRuntime
 , logosDesignSystem
+, lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
 , viewHostSandbox ? null
 }:
 
@@ -54,6 +55,7 @@ common.stdenv.mkDerivation {
     logosSdkCpp
     logosViewModule
     logosViewModuleRuntime
+    lcnQtGuard
     logosDesignSystem
    ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
 
@@ -63,7 +65,7 @@ common.stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     cmake -S tests/wayland_isolation -B build-wayland-isolation -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${logosDesignSystem}"
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${logosDesignSystem};${lcnQtGuard}"
     cmake --build build-wayland-isolation
     runHook postBuild
   '';

@@ -23,13 +23,11 @@ endif()
 
 # Zero Qt6::RemoteObjects, zero legacy liblogos / logos-protocol / logos-qt-host / liblgx.
 find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
-# QtQml's private API, re-checked on a Qt upgrade: restricted/QmlOpenUrlRefusal.cpp refuses
-# Qt.openUrlExternally, restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with
-# Qt's own parser, QQmlDirParser, restricted/ViewConsoleFrames.cpp swaps a view's console members, and
-# restricted/ViewLog.cpp reads a view engine's JavaScript stack. Qt Quick's too: restricted/ViewShortcuts.h
-# reads and replaces its shortcut context matcher. QtGui's too: views/PromptKeys.h ends a half-typed
-# shortcut in Qt's shortcut map when a prompt becomes active.
+# The shell's own uses of Qt's private API (the QML engine's, the shortcut map's).
 find_package(Qt6 COMPONENTS QmlPrivate GuiPrivate REQUIRED)
+# [G1159; q1 item 5 plan §3] The QML sandbox, the window guard, the trusted-dialog helper and the QML
+# resource checks: logos-qt-host's guard library, built against the one Qt it accepts (hostPkgs').
+find_package(LcnQtGuard CONFIG REQUIRED)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS WaylandCompositor QUIET)
     find_package(PkgConfig QUIET)
@@ -225,18 +223,6 @@ set(PROJECT_SOURCES
     ModuleInstanceModel.cpp
     PluginLoader.cpp
     QmlHotReload.cpp
-
-    restricted/DenyAllReply.cpp
-    restricted/DenyAllNetworkAccessManager.cpp
-    restricted/DenyAllNAMFactory.cpp
-    restricted/RestrictedUrlInterceptor.cpp
-    restricted/QmlSandbox.cpp
-    restricted/ViewConsoleFrames.cpp
-    restricted/ViewLog.cpp
-    restricted/SandboxImages.cpp
-    restricted/SandboxImages.h
-    restricted/SandboxLogging.cpp
-    restricted/QmlOpenUrlRefusal.cpp
 )
 
 if(APPLE)
@@ -281,6 +267,8 @@ target_link_libraries(LogosBasecamp PRIVATE
     Qt6::QuickWidgets
     Qt6::QuickControls2
     Qt6::Network
+    # The guard library and its trusted-dialog helper (the shell's prompts) [G1159, G1166].
+    LcnQt::guard_widgets
     LogosViewModuleRuntime::runtime
     LogosSdkQt::qt
     BasecampInstaller::qt

@@ -3,10 +3,10 @@
 #include "LogosQmlBridge.h"
 #include "QmlHotReload.h"
 #include "ShellViewHost.h"
-#include "restricted/QmlSandbox.h"
-#include "restricted/SandboxImages.h"
-#include "restricted/SandboxLogging.h"
-#include "restricted/ViewDrops.h"
+#include <lcn/qt/QmlSandbox.h>
+#include <lcn/qt/SandboxImages.h>
+#include <lcn/qt/SandboxLogging.h>
+#include <lcn/qt/ViewDrops.h>
 
 #include <logos/qt/view/context.hpp>
 #include <logos/qt/view/surface.hpp>
@@ -168,12 +168,24 @@ void InProcessQmlSurface::load(const ViewSurfaceSpec& spec) {
         mountQmlView();
 }
 
+namespace {
+// The QML resource checks on the view's folders, before its engine exists (lcn/qt/QmlSandbox.h,
+// refuseViewFolders) [G1163]: the refusal, logged, or an empty string when they pass. `developers`: the
+// QML file is a developer's --qml-source tree, a new engine per save.
+QString refusedFolders(const ViewSurfaceSpec& spec, bool developers)
+{
+    const QString installDir = !spec.installDir.isEmpty() ? spec.installDir
+                                                          : QFileInfo(spec.qmlViewPath).absolutePath();
+    return ::lcn::qt::sandbox::refuseViewFolders(installDir, spec.qmlViewPath, QString(), developers, spec.appName);
+}
+}  // namespace
+
 QQuickWidget* InProcessQmlSurface::createSandboxedQuickWidget() const {
     auto* qmlWidget = new QQuickWidget();
     qmlWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     // No drops on a view (QmlSandbox.h): its window refuses them through configure(), the widget here.
     qmlWidget->setAcceptDrops(false);
-    ::QmlSandbox::refuseDrops(qmlWidget);
+    ::lcn::qt::sandbox::refuseDrops(qmlWidget);
     qmlWidget->setObjectName(QStringLiteral("surface.") + m_spec.appName);
 
     if (QQmlEngine* engine = qmlWidget->engine()) {
@@ -182,7 +194,7 @@ QQuickWidget* InProcessQmlSurface::createSandboxedQuickWidget() const {
                                         : QFileInfo(m_spec.qmlViewPath).absolutePath();
         const QString appLibDir =
             QDir(QCoreApplication::applicationDirPath() + QStringLiteral("/../lib")).canonicalPath();
-        ::QmlSandbox::configure(engine, sandboxRoot, m_spec.qmlViewPath, appLibDir, m_spec.appName);
+        ::lcn::qt::sandbox::configure(engine, sandboxRoot, m_spec.qmlViewPath, appLibDir, m_spec.appName);
         engine->setBaseUrl(QUrl::fromLocalFile(sandboxRoot + QLatin1Char('/')));
     }
 
@@ -195,11 +207,16 @@ QQuickWidget* InProcessQmlSurface::createSandboxedQuickWidget() const {
 }
 
 void InProcessQmlSurface::mountQmlView() {
+    if (const QString refused = refusedFolders(m_spec, false); !refused.isEmpty()) {
+        teardownInternal();
+        emit surfaceFailed(m_spec.appName, refused);
+        return;
+    }
     QQuickWidget* qmlWidget = createSandboxedQuickWidget();
 
     // A view shares Basecamp's process: a refused Qt module the process has loaded would import
     // past the sandbox (QmlSandbox.h). Then no view loads.
-    if (const QStringList inProcess = ::QmlSandbox::refusedModulesInProcess(qmlWidget->engine());
+    if (const QStringList inProcess = ::lcn::qt::sandbox::refusedModulesInProcess(qmlWidget->engine());
         !inProcess.isEmpty()) {
         const QString errStr = QStringLiteral("Basecamp has loaded %1, which no view may use, so no view is loaded")
                                    .arg(inProcess.join(QStringLiteral(", ")));
@@ -223,9 +240,9 @@ void InProcessQmlSurface::mountQmlView() {
         QStringList errs;
         for (const QQmlError& e : qmlWidget->errors()) {
             errs.append(e.toString());
-            // One line for each error, its text (the view's) quoted (restricted/ViewLog.h).
+            // One line for each error, its text (the view's) quoted (lcn/qt/ViewLog.h).
             qWarning().noquote() << "InProcessQmlSurface: QML load error for" << m_spec.appName << ":"
-                                 << QmlSandbox::quoted(e.toString());
+                                 << ::lcn::qt::sandbox::quoted(e.toString());
         }
         const QString errStr = errs.join(QStringLiteral("\n"));
         delete qmlWidget;
@@ -245,10 +262,15 @@ void InProcessQmlSurface::mountQmlView() {
 }
 
 void InProcessQmlSurface::mountHotReloadView() {
+    if (const QString refused = refusedFolders(m_spec, true); !refused.isEmpty()) {
+        teardownInternal();
+        emit surfaceFailed(m_spec.appName, refused);
+        return;
+    }
     // As mountQmlView(): the check is the process's, so one engine answers for every reload.
     {
         QQuickWidget* probe = createSandboxedQuickWidget();
-        const QStringList inProcess = ::QmlSandbox::refusedModulesInProcess(probe->engine());
+        const QStringList inProcess = ::lcn::qt::sandbox::refusedModulesInProcess(probe->engine());
         delete probe;
         if (!inProcess.isEmpty()) {
             teardownInternal();
@@ -263,7 +285,9 @@ void InProcessQmlSurface::mountHotReloadView() {
         m_spec.hotReloadDir,
         QUrl::fromLocalFile(m_spec.qmlViewPath),
         m_bridge.data(),
-        [this]() {
+        [this]() -> QQuickWidget* {
+            // A new engine per save: the folders are checked again for each (QmlHotReload.cpp).
+            if (!refusedFolders(m_spec, true).isEmpty()) return nullptr;
             QQuickWidget* qw = createSandboxedQuickWidget();
             if (m_spec.beforeSetSource)
                 m_spec.beforeSetSource(m_bridge.data(), qw);
@@ -325,7 +349,7 @@ void InProcessQmlSurface::attachViewContext(QQuickWidget* widget) {
     if (!m_host || !m_viewSurface || !widget || !widget->engine()) return;
     QQmlEngine* engine = widget->engine();
     m_host->setDialogParent(widget);
-    m_host->setImages(qobject_cast<SandboxImages*>(
+    m_host->setImages(qobject_cast<::lcn::qt::sandbox::SandboxImages*>(
         engine->rootContext()->contextProperty(QStringLiteral("SandboxImages")).value<QObject*>()));
     logos::qt::view::registerLogosView();
     auto* context = new logos::qt::view::ViewContext(engine, m_viewSurface, m_spec.routeSession, m_host.get(), widget);

@@ -13,11 +13,12 @@
 #include "lcn/WorkerThreads.h"
 #include "links/SchemeRegistrar.h"
 #include "links/SingleInstanceGuard.h"
-#include "restricted/QmlOpenUrlRefusal.h"
-#include "restricted/ViewLog.h"
-#include "restricted/ViewShortcuts.h"
-#include "restricted/ViewWindows.h"
-#include "restricted/ViewEnvironment.h"
+#include "BasecampEmbedder.h"
+#include <lcn/qt/QmlOpenUrlRefusal.h>
+#include <lcn/qt/ViewLog.h>
+#include <lcn/qt/ViewShortcuts.h>
+#include <lcn/qt/ViewWindows.h>
+#include <lcn/qt/ViewEnvironment.h>
 #include "utils/BuiltInApps.h"
 #include "utils/InstallTrust.h"
 #include "utils/InstalledIntegrity.h"
@@ -111,10 +112,12 @@ int main(int argc, char* argv[])
     ::signal(SIGPIPE, SIG_IGN);
 #endif
 
+    // First, before anything else of the guard library's: Basecamp's names (BasecampEmbedder.h).
+    ::lcn::qt::setEmbedderNames(basecampEmbedderNames());
     // Before any engine: nothing a person's shell carries widens what a view's QML reaches.
-    logos::restricted::clearViewWideningVariables();
+    ::lcn::qt::clearViewWideningVariables();
     // Before any engine: Qt.openUrlExternally answers false in every engine and thread (probe 2).
-    logos::restricted::installQmlOpenUrlRefusal();
+    ::lcn::qt::installQmlOpenUrlRefusal();
 
     // Disable on-disk QML bytecode cache so cross-version plugin upgrades never reuse stale .qmlc.
     qputenv("QML_DISABLE_DISK_CACHE", "1");
@@ -123,19 +126,19 @@ int main(int argc, char* argv[])
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
 
     // Before the application: a view's native menu would be an AppKit menu, which the window guard
-    // below cannot see (restricted/ViewWindows.h).
-    QmlSandbox::refuseNativeMenus();
+    // below cannot see (lcn/qt/ViewWindows.h).
+    ::lcn::qt::sandbox::refuseNativeMenus();
 
     QApplication app(argc, argv);
     // Before the first view: no view shows a window of its own over the shell's confirmations (design
-    // note O13). The shell's windows are Qt Widgets, so it names none (restricted/ViewWindows.h).
-    QmlSandbox::refuseViewWindows();
+    // note O13). The shell's windows are Qt Widgets, so it names none (lcn/qt/ViewWindows.h).
+    ::lcn::qt::sandbox::refuseViewWindows();
     // Right after the application: what a view logs is named, one line each, bounded, and never reads as
-    // the shell's line (restricted/ViewLog.h).
-    QmlSandbox::installViewLog();
+    // the shell's line (lcn/qt/ViewLog.h).
+    ::lcn::qt::sandbox::installViewLog();
     // Before any QML loads: a view's QML shortcuts take no key from the shell's prompts, whatever their
-    // context (restricted/ViewShortcuts.h).
-    if (!QmlSandbox::keepViewShortcutsOffShellDialogs())
+    // context (lcn/qt/ViewShortcuts.h).
+    if (!::lcn::qt::sandbox::installCombinedShortcutMatcher())
         qCritical() << "Basecamp: the shortcut matcher that keeps a view's shortcuts off the shell's prompts"
                        " is not in place (QtQuick.Templates loaded before it, or not at all)";
 

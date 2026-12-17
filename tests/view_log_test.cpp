@@ -1,10 +1,11 @@
-// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/ViewConsoleFrames.cpp restricted/ViewLog.cpp restricted/QmlOpenUrlRefusal.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp views/HostControlFrames.cpp
 // libdeps: Qt6::QmlPrivate Qt6::GuiPrivate
 
-#include "../app/restricted/QmlOpenUrlRefusal.h"
-#include "../app/restricted/RestrictedUrlInterceptor.h"
-#include "../app/restricted/SandboxLogging.h"
-#include "../app/restricted/ViewLog.h"
+#include "../app/BasecampEmbedder.h"
+#include <lcn/qt/QmlOpenUrlRefusal.h>
+#include <lcn/qt/RestrictedUrlInterceptor.h>
+#include <lcn/qt/SandboxLogging.h>
+#include <lcn/qt/ViewLog.h>
 #include "../app/views/InProcessQmlSurface.h"
 
 #include <QApplication>
@@ -24,7 +25,7 @@
 
 using namespace logos::views;
 
-// A view's own output in the log (restricted/ViewLog.h; Fable's review of the plan §6). The handler is
+// A view's own output in the log (lcn/qt/ViewLog.h; Fable's review of the plan §6). The handler is
 // installed as both mains install it, over a capturing one that stands for Qt's: what the capture holds
 // is what the log would. Each view is shown as the shell shows one, in-process.
 namespace {
@@ -62,7 +63,7 @@ public:
     Q_INVOKABLE void shellWarns(const QString& what) { qWarning().noquote() << "SHELL-WARNS" << what; }
     Q_INVOKABLE void sandboxWarns(const QString& what)
     {
-        qCWarning(lcBasecampSandbox).noquote() << "SANDBOX-WARNS" << what;
+        qCWarning(::lcn::qt::sandbox::lcLcnSandbox).noquote() << "SANDBOX-WARNS" << what;
     }
     Q_INVOKABLE void poke() { emit poked(); }
 signals:
@@ -171,10 +172,12 @@ class ViewLogTest : public QObject {
 private slots:
     void initTestCase()
     {
+        // Basecamp's names first, as its mains pass them: the lines below are read as Basecamp's.
+        QVERIFY(::lcn::qt::setEmbedderNames(basecampEmbedderNames()));
         QQmlEngine::setObjectOwnership(&m_probe, QQmlEngine::CppOwnership);
         g_qtest = qInstallMessageHandler(capture);
-        QmlSandbox::installViewLog();
-        QVERIFY(QmlSandbox::viewLogInstalled());
+        ::lcn::qt::sandbox::installViewLog();
+        QVERIFY(::lcn::qt::sandbox::viewLogInstalled());
     }
 
     // Each way a view's line could pass for the shell's (Fable's §2 table, every row): named, on one line,
@@ -366,9 +369,9 @@ private slots:
     // The call doesn't say which engine made it, so the limit is the process's; any engine shows it.
     void openUrlRefusalsAreBounded()
     {
-        logos::restricted::installQmlOpenUrlRefusal();
-        logos::restricted::resetQmlOpenUrlRefusalBudgetForTesting();
-        const auto remove = qScopeGuard([] { logos::restricted::removeQmlOpenUrlRefusalForTesting(); });
+        ::lcn::qt::installQmlOpenUrlRefusal();
+        ::lcn::qt::resetQmlOpenUrlRefusalBudgetForTesting();
+        const auto remove = qScopeGuard([] { ::lcn::qt::removeQmlOpenUrlRefusalForTesting(); });
         captured().clear();
         g_quiet = true;
         {
@@ -503,9 +506,9 @@ private slots:
     void aLineFromTheShellsSecondFile()
     {
         const void* qtQml = &QQmlEngine::staticMetaObject;
-        QmlSandbox::addShellModule(qtQml);
+        ::lcn::qt::sandbox::addEmbedderModule(qtQml);
         const QList<Line> lines = run(QByteArray(), QByteArray("console.log('in the second file')"));
-        QmlSandbox::removeShellModuleForTesting(qtQml);
+        ::lcn::qt::sandbox::removeEmbedderModuleForTesting(qtQml);
         const QList<Line> hits = holding(lines, QStringLiteral("in the second file"));
         QVERIFY2(hits.size() == 1, qPrintable(dump(lines)));
         QCOMPARE(hits.first().category, QStringLiteral("qml"));
@@ -544,7 +547,7 @@ private slots:
         QFETCH(QString, text);
         QFETCH(qsizetype, max);
         QFETCH(QString, line);
-        QCOMPARE(QmlSandbox::oneLogLine(text, max), line);
+        QCOMPARE(::lcn::qt::sandbox::oneLogLine(text, max), line);
     }
 
     // Ten million control characters: escaped only as far as the cut, at once.
@@ -553,7 +556,7 @@ private slots:
         const QString text(10 * 1000 * 1000, QChar(1));
         QElapsedTimer t;
         t.start();
-        const QString line = QmlSandbox::oneLogLine(text, 1500);
+        const QString line = ::lcn::qt::sandbox::oneLogLine(text, 1500);
         QVERIFY2(t.elapsed() < 2000, qPrintable(QString::number(t.elapsed())));
         QVERIFY(line.endsWith(QStringLiteral(" … (cut, 9999750 bytes more)")));
     }
@@ -569,8 +572,8 @@ private slots:
         QFile f(odd);
         QVERIFY(f.open(QIODevice::WriteOnly));
         f.close();
-        RestrictedUrlInterceptor interceptor({QDir(root.path()).canonicalPath()}, {}, QString::fromLatin1(kLabel));
-        interceptor.setRefusalBudget(std::make_shared<QmlSandbox::RefusalBudget>(QString::fromLatin1(kLabel)));
+        ::lcn::qt::sandbox::RestrictedUrlInterceptor interceptor({QDir(root.path()).canonicalPath()}, {}, QString::fromLatin1(kLabel));
+        interceptor.setRefusalBudget(std::make_shared<::lcn::qt::sandbox::RefusalBudget>(QString::fromLatin1(kLabel)));
         captured().clear();
         g_quiet = true;
         for (int i = 0; i < 250; ++i)

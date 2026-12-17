@@ -27,6 +27,9 @@ qt_standard_project_setup(REQUIRES 6.5)
 # The design system ships Logos.Theme / .Icons / .Controls as STATIC
 # qt_add_qml_module targets behind the Logos::DesignSystem umbrella.
 find_package(LogosDesignSystem CONFIG REQUIRED)
+# [G1162] The six-module refusal on the shell's own engines (A4): logos-qt-host's header-only target, no
+# code of the library's in this plugin (it is loaded into LogosBasecamp, which links the library).
+find_package(LcnQtGuard CONFIG REQUIRED)
 
 # The ONLY host directory this target may see. Widening this to app/ would put
 # MainUIBackend.h, logos_api.h and token_manager.h one #include away.
@@ -215,8 +218,6 @@ endif()
 target_include_directories(main_ui PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${BASECAMP_INTERFACES}
-    # The six-module refusal on the shell's own engines (A4; header-only).
-    ${CMAKE_CURRENT_SOURCE_DIR}/../app/restricted
     ${LOGOS_VIEW_SDK_INCLUDE}
 )
 
@@ -225,6 +226,7 @@ target_include_directories(main_ui PRIVATE
 # so dropping one lets the linker collect it — no build error, blank pane.
 target_link_libraries(main_ui
     PRIVATE
+        LcnQt::guard_headers
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets

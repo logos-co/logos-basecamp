@@ -2,7 +2,7 @@
 
 #include "IntentRegistry.h"
 #include "LogosIntent.h"
-#include "restricted/SandboxLogging.h"
+#include <lcn/qt/SandboxLogging.h>
 
 #include <QDebug>
 #include <QTimer>
@@ -126,10 +126,10 @@ QString IntentBroker::nameForEndpoint(IntentEndpoint* endpoint) const
 
 bool IntentBroker::logLineFor(const QString& appName)
 {
-    std::shared_ptr<QmlSandbox::RefusalBudget>& budget = m_lineBudgets[appName];
+    std::shared_ptr<::lcn::qt::sandbox::RefusalBudget>& budget = m_lineBudgets[appName];
     if (!budget)
-        budget = std::make_shared<QmlSandbox::RefusalBudget>(
-            QString(), QStringLiteral("IntentBroker lines about app=%1").arg(QmlSandbox::quoted(appName)));
+        budget = std::make_shared<::lcn::qt::sandbox::RefusalBudget>(
+            QString(), QStringLiteral("IntentBroker lines about app=%1").arg(::lcn::qt::sandbox::quoted(appName)));
     return budget->take();
 }
 
@@ -144,8 +144,8 @@ constexpr qsizetype kIntentShown = 128;
 
 QString shownIntent(const QString& intent)
 {
-    if (intent.size() <= kIntentShown) return QmlSandbox::quoted(intent);
-    return QmlSandbox::quoted(intent.left(kIntentShown))
+    if (intent.size() <= kIntentShown) return ::lcn::qt::sandbox::quoted(intent);
+    return ::lcn::qt::sandbox::quoted(intent.left(kIntentShown))
            + QStringLiteral(" (cut, %1 characters more)").arg(intent.size() - kIntentShown);
 }
 

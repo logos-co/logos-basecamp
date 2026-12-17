@@ -15,6 +15,7 @@
 , logosViewModule
 , logosViewModuleRuntime
 , basecampInstallerCommon
+, lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
 , logosDesignSystem
 , logosdPkg ? null
 , logosctlPkg ? null
@@ -52,6 +53,7 @@ stdenv.mkDerivation rec {
     logosViewModule
     logosViewModuleRuntime
     basecampInstallerCommon
+    lcnQtGuard
     logosDesignSystem
     pkgs.spdlog
     pkgs.yaml-cpp
@@ -119,7 +121,7 @@ stdenv.mkDerivation rec {
 
   preConfigure = ''
     runHook prePreConfigure
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    export MACOSX_DEPLOYMENT_TARGET=14.4
 
     mkdir -p ./app/generated
     cp ${buildInfoHeader} ./app/generated/logos_build_info.h
@@ -140,8 +142,9 @@ stdenv.mkDerivation rec {
       $cmakeFlags \
       -GNinja \
       -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem}" \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
+      -DQT_QML_NO_QML_PREVIEW=ON \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem};${lcnQtGuard}" \
       -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
       -DLOGOS_DISTRIBUTED_BUILD=${if portable then "ON" else "OFF"} \
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
@@ -204,6 +207,13 @@ WRAPPER_EOF
       # only (wayland-isolation-test): no shipped binary carries their marker.
       if grep -l "UNCONFINED-CONTROL" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
         echo "Error: a shipped binary carries the unconfined control's marker" >&2; exit 1
+      fi
+      # [G1159] The view host links logos-qt-host's LcnQt::guard without its trusted-dialog helper: no
+      # Qt Widgets in its process, so none of Qt Widgets' resources is a qrc: address a view can load.
+      # The control: the shell links it.
+      ''${READELF:-readelf} -d build/LogosBasecamp | grep NEEDED | grep -E 'libQt6Widgets' > /dev/null
+      if ''${READELF:-readelf} -d $out/libexec/basecamp-qml-host | grep NEEDED | grep -E 'libQt6(Quick)?Widgets'; then
+        echo "Error: the view host links Qt Widgets" >&2; exit 1
       fi
       # The same for the test build that keeps Qt's own opener (wayland-isolation-test, subtest H).
       if grep -l "QT-OPENER-KEPT" build/LogosBasecamp $out/libexec/basecamp-qml-host; then

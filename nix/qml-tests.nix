@@ -27,9 +27,9 @@ common.stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests/qml -B build-qml-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${logosDesignSystem}"
     cmake --build build-qml-tests
     runHook postBuild

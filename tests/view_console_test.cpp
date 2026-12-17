@@ -1,7 +1,7 @@
-// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/ViewConsoleFrames.cpp restricted/ViewLog.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp views/HostControlFrames.cpp
 // libdeps: Qt6::QmlPrivate Qt6::GuiPrivate
 
-#include "../app/restricted/ViewConsoleFrames.h"
+#include <lcn/qt/ViewConsoleFrames.h>
 #include "../app/views/InProcessQmlSurface.h"
 
 #include <QApplication>
@@ -15,14 +15,14 @@
 
 using namespace logos::views;
 
-// A view's console calls with no JavaScript frame under them. Qt 6.10.2's console.count, assert,
-// profile, profileEnd and trace read the calling frame without checking that there is one. When Qt
-// calls one itself (Qt.callLater, a signal connected straight to it, a promise's then, a bound copy),
-// there is none, and the process dies: with a view shown in the shell, as on the Mac and Windows,
-// Basecamp itself. Each row is a view shown as the shell shows one that makes such a call. This test
-// process stands for the shell: it must still be running, the view's later timer must still fire, and
-// what the call logs must still be logged, from the frame the shell gives it (ViewConsoleFrames.h). A
-// call from the view's own code keeps the view's file, as without the shell's members.
+// A view's console calls with no JavaScript frame under them. Qt's console.count, assert, profile,
+// profileEnd and trace (6.10.2, and 6.12.1 still) read the calling frame without checking that there is
+// one. When Qt calls one itself (Qt.callLater, a signal connected straight to it, a promise's then, a
+// bound copy), there is none, and the process dies: with a view shown in the shell, as on the Mac and
+// Windows, Basecamp itself. Each row is a view shown as the shell shows one that makes such a call. This
+// test process stands for the shell: it must still be running, the view's later timer must still fire, and
+// what the call logs must still be logged, from the frame the shell gives it (ViewConsoleFrames.h). A call
+// from the view's own code keeps the view's file, as without the shell's members.
 class ViewConsoleTest : public QObject {
     Q_OBJECT
 
@@ -75,7 +75,7 @@ class ViewConsoleTest : public QObject {
             qWarning() << "the view did not load" << (widget ? widget->errors() : QList<QQmlError>{});
             return seen;
         }
-        seen.framed = ::QmlSandbox::consoleCallsHaveAFrame(widget->engine());
+        seen.framed = ::lcn::qt::sandbox::consoleCallsHaveAFrame(widget->engine());
         widget->resize(200, 200);
         widget->show();
         if (!QTest::qWaitForWindowExposed(widget)) return seen;
@@ -95,7 +95,7 @@ private slots:
         QTest::addColumn<QString>("logged");  // a line the call still logs, if any
         QTest::addColumn<QString>("from");    // the file of that line
         // QJSEngine::evaluate makes the frame's name a file URL.
-        const QString frame = QStringLiteral(" @ file:basecamp-console-frame:");
+        const QString frame = QStringLiteral(" @ file:lcn-console-frame:");
         const QString view = QStringLiteral("Main.qml:");
 
         QTest::newRow("Qt.callLater(console.count)")

@@ -7,8 +7,9 @@
 #include "views/HostControlFrames.h"
 #include "views/ShellFileFrames.h"
 #include "views/ShellViewHost.h"
-#include "restricted/RefusedModulesInterceptor.h"
-#include "restricted/ViewDrops.h"
+#include <lcn/qt/Embedder.h>
+#include <lcn/qt/RefusedModulesInterceptor.h>
+#include <lcn/qt/ViewDrops.h>
 #include "views/ViewHostConfinement.h"
 #include "views/ViewHostEnvironment.h"
 
@@ -311,12 +312,12 @@ void WaylandProcessQmlSurface::buildContainerWidget() {
     // Page 0: QQuickWidget hosting the WaylandQuickItem / QWaylandQuickShellSurfaceItem.
     m_hostQuickWidget = new QQuickWidget(m_container);
     // An engine of the shell's process: it refuses the six modules too (A4 on 8d64782).
-    QmlSandbox::refuseHandingModules(m_hostQuickWidget->engine());
+    ::lcn::qt::sandbox::refuseHandingModules(m_hostQuickWidget->engine(), ::lcn::qt::embedderNames().displayName);
     // No drops reach the view host (QmlSandbox.h): the compositor's widget takes none to forward, and
     // the host's own window refuses them too (configure()).
     m_container->setAcceptDrops(false);
     m_hostQuickWidget->setAcceptDrops(false);
-    QmlSandbox::refuseDrops(m_hostQuickWidget);
+    ::lcn::qt::sandbox::refuseDrops(m_hostQuickWidget);
     m_hostQuickWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_hostQuickWidget->setObjectName(QStringLiteral("waylandQuickHost.") + m_spec.appName);
     m_hostQuickWidget->resize(800, 600);

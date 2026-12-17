@@ -11,6 +11,11 @@
 #      symbols (proving `nm` + `c++filt` are reading real demangled symbols).
 #   4. `negativeControl = true` plants `LogosBasecamp` (which defines `logos::lcn::`)
 #      into `plugins/negative_control/main_ui.<ext>` and asserts the gate REJECTS it.
+#   5. [G1159, G1162; q1 item 5 plan §9.10] logos-qt-host's guard library (`lcn::qt::`) is
+#      in LogosBasecamp alone (one image per process): main_ui carries only the inline code
+#      of its header-only target, LcnQt::guard_headers (the six-module refusal on the
+#      shell's engines: RefusedModulesInterceptor.h and AllowedQtModules.h). Anchor:
+#      LogosBasecamp defines `lcn::qt::` symbols.
 { pkgs, appPkg, negativeControl ? false }:
 
 let
@@ -30,7 +35,10 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   export LC_ALL=C
 
   LEGACY_RE='^(TokenManager|StoreRegistry|LogosAPI|LogosAPIClient|ViewModuleHost)::|logos_core_|QRemoteObject'
-  LOGOS_HOST_RE='logos::(lcn|sdk|qt)::|LogosQmlBridge::|logos_runtime_|logos_route_|basecamp_bridge_|basecamp_view_'
+  LOGOS_HOST_RE='logos::(lcn|sdk|qt)::|LogosQmlBridge::|logos_runtime_|logos_route_|basecamp_bridge_|basecamp_view_|lcn::qt::'
+  # The names LcnQt::guard_headers defines inline (invariant 5): removed from a line before
+  # LOGOS_HOST_RE reads it, so a name of the library's next to them still counts.
+  GUARD_HEADERS_RE='lcn::qt::sandbox::(detail::)?(RefusedModulesInterceptor|RefusedModulesHolder|refuseHandingModules|RefusedQtModule|refusedQtModules|refusedQtModuleAt|kRefusedQtModules|kAllowedQtModules|kViewImportableQtModules)([^A-Za-z0-9_]|$)'
 
   FAIL=0
   note() { printf '  %-56s %s\n' "$1" "$2"; }
@@ -97,6 +105,10 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   if [ "$lcn_n" -gt 0 ]; then note "LogosBasecamp logos::lcn::" "$lcn_n  OK"
   else bad "LogosBasecamp logos::lcn::" "0  EXPECTED > 0 (vacuous demangler?)"; fi
 
+  qt_n=$(all_names "$HOST_BIN" | grep -Ec 'lcn::qt::(sandbox::)?(configure|installViewLog|trustDialog|refuseViewFolders)' || true)
+  if [ "$qt_n" -gt 0 ]; then note "LogosBasecamp lcn::qt:: (the guard library)" "$qt_n  OK"
+  else bad "LogosBasecamp lcn::qt:: (the guard library)" "0  EXPECTED > 0 (not linked?)"; fi
+
   echo
   echo "== Check 1: ZERO legacy symbols in any in-process image =="
   for img in "$HOST_BIN" "''${SHELL_PLUGINS[@]}"; do
@@ -110,9 +122,10 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   echo "== Check 2: ZERO Logos runtime/SDK/bridge symbols (defined OR undefined imports) in main_ui =="
   for img in "''${SHELL_PLUGINS[@]}"; do
     valid "$img" || continue
-    n=$(all_syms_including_undef "$img" | grep -Ec "$LOGOS_HOST_RE" || true)
-    if [ "$n" -eq 0 ]; then note "''${img#$ROOT/} logos-free" "0  OK"
-    else bad "''${img#$ROOT/} logos-free" "$n  LOGOS SYMBOL LEAK INTO SHELL"; (all_syms_including_undef "$img" | grep -E "$LOGOS_HOST_RE" | head -6 | sed 's/^/      /') || true; fi
+    n=$(all_syms_including_undef "$img" | sed -E "s/$GUARD_HEADERS_RE/\3/g" | grep -Ec "$LOGOS_HOST_RE" || true)
+    h=$(all_syms_including_undef "$img" | grep -Ec "$GUARD_HEADERS_RE" || true)
+    if [ "$n" -eq 0 ]; then note "''${img#$ROOT/} logos-free" "0  OK ($h of LcnQt::guard_headers)"
+    else bad "''${img#$ROOT/} logos-free" "$n  LOGOS SYMBOL LEAK INTO SHELL"; (all_syms_including_undef "$img" | sed -E "s/$GUARD_HEADERS_RE/\3/g" | grep -E "$LOGOS_HOST_RE" | head -6 | sed 's/^/      /') || true; fi
   done
 
   echo

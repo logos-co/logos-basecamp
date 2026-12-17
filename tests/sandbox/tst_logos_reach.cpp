@@ -19,7 +19,7 @@
 //     does not answer for them (Fable: one source). The sandbox has no folder for Logos.*: the design
 //     system's modules come from the program's resources.
 
-#include "restricted/QmlSandbox.h"
+#include <lcn/qt/QmlSandbox.h>
 
 #include <QDir>
 #include <QDirIterator>
@@ -143,7 +143,7 @@ class LogosReachTest : public QObject
         QVERIFY(picture.save(root + QStringLiteral("/outside/picture.png")));
 
         QQmlEngine engine;
-        if (sandboxed) QmlSandbox::configure(&engine, QFileInfo(view).absolutePath(), view, /*appLibDir=*/QString());
+        if (sandboxed) ::lcn::qt::sandbox::configure(&engine, QFileInfo(view).absolutePath(), view, /*appLibDir=*/QString());
         QQuickWindow window;
         window.resize(400, 900);
         QQmlComponent component(&engine, QUrl::fromLocalFile(view));
@@ -279,7 +279,7 @@ private slots:
         QVERIFY(put(viewView, "import QtQuick\nimport Logos.View\nItem { PlantedView { } }\n"));
 
         QQmlEngine engine;
-        QmlSandbox::configure(&engine, app, controlsView, /*appLibDir=*/QString());
+        ::lcn::qt::sandbox::configure(&engine, app, controlsView, /*appLibDir=*/QString());
         {
             QQmlComponent component(&engine, QUrl::fromLocalFile(controlsView));
             QScopedPointer<QObject> obj(component.create());

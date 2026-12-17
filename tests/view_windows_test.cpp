@@ -1,10 +1,11 @@
-// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/ViewConsoleFrames.cpp restricted/ViewLog.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp views/HostControlFrames.cpp
 // libdeps: Qt6::QmlPrivate Qt6::GuiPrivate Qt6::QuickPrivate Qt6::QuickTemplates2Private
 
-#include "../app/restricted/ViewShortcuts.h"
-#include "../app/restricted/ViewWindows.h"
+#include "../app/BasecampEmbedder.h"
+#include <lcn/qt/ViewShortcuts.h>
+#include <lcn/qt/ViewWindows.h>
 #include "../app/views/InProcessQmlSurface.h"
-#include "../app/views/PromptKeys.h"
+#include <lcn/qt/TrustedDialog.h>
 #include "../app/views/ShellPromptDialog.h"
 
 #include <QApplication>
@@ -16,6 +17,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
+#include <QProcess>
 #include <QPushButton>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -40,6 +42,9 @@
 #include <memory>
 
 using namespace logos::views;
+
+// Set in the environment of a child run of this binary (aTypeNamedByTheViewEndsTheProcessAtExit).
+constexpr char kChildRun[] = "BASECAMP_VIEW_WINDOWS_CHILD";
 
 // For aHalfTypedShortcutTakesNothingFromThePrompt, out here because moc takes every declaration in the
 // test's private slots for a slot.
@@ -97,8 +102,8 @@ class ViewWindowsTest : public QObject {
         Seen seen;
         const QList<QWindow*> existing = QGuiApplication::allWindows();
         const QSet<QWindow*> before(existing.begin(), existing.end());
-        std::unique_ptr<QmlSandbox::WindowGuard> guard;
-        if (guarded) guard = std::make_unique<QmlSandbox::WindowGuard>();
+        std::unique_ptr<::lcn::qt::sandbox::WindowGuard> guard;
+        if (guarded) guard = std::make_unique<::lcn::qt::sandbox::WindowGuard>();
         QTemporaryDir tmp;
         if (!tmp.isValid()) return seen;
         const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
@@ -164,7 +169,7 @@ private slots:
                  "QtQuick.Templates loaded before the test: Qt Quick's own shortcut matcher is gone");
     }
 
-    // The matcher aViewsShortcutTakesNoKeyFromTheShellsPrompt relies on (restricted/ViewShortcuts.h), installed
+    // The matcher aViewsShortcutTakesNoKeyFromTheShellsPrompt relies on (lcn/qt/ViewShortcuts.h), installed
     // as the shell's main installs it: after the application and before its window, the first QML, so where
     // Qt Quick's own is still in place. It loads QtQuick.Templates itself, so it doesn't depend on what the
     // shell's QML imports; it holds both matchers; a later import of QtQuick.Controls, the shell's or a
@@ -175,18 +180,18 @@ private slots:
         QVERIFY2(mainFile.open(QIODevice::ReadOnly), qPrintable(mainFile.fileName()));
         const QString text = QString::fromUtf8(mainFile.readAll());
         const qsizetype appAt = text.indexOf(QStringLiteral("QApplication app(argc, argv);"));
-        const qsizetype installAt = text.indexOf(QStringLiteral("QmlSandbox::keepViewShortcutsOffShellDialogs()"));
+        const qsizetype installAt = text.indexOf(QStringLiteral("::lcn::qt::sandbox::installCombinedShortcutMatcher()"));
         const qsizetype windowAt = text.indexOf(QStringLiteral("std::make_unique<Window>("));
         QVERIFY2(appAt > 0 && installAt > appAt && windowAt > installAt,
                  "the shell's main no longer installs the matcher between the application and its window");
 
         QVERIFY2(qt_quick_shortcut_context_matcher() == m_quickMatcher,
                  "QtQuick.Templates loaded before this test: run it first");
-        QVERIFY(QmlSandbox::keepViewShortcutsOffShellDialogs());
+        QVERIFY(::lcn::qt::sandbox::installCombinedShortcutMatcher());
         m_shellMatcher = qt_quick_shortcut_context_matcher();
-        QVERIFY(m_shellMatcher == &QmlSandbox::detail::bothShortcutMatchersAgree);
-        QVERIFY(QmlSandbox::detail::g_quickShortcutMatcher == m_quickMatcher);
-        QVERIFY2(QmlSandbox::detail::g_templatesShortcutMatcher == &QQuickShortcutContext::matcher,
+        QVERIFY(m_shellMatcher == &::lcn::qt::sandbox::detail::bothShortcutMatchersAgree);
+        QVERIFY(::lcn::qt::sandbox::detail::g_quickShortcutMatcher == m_quickMatcher);
+        QVERIFY2(::lcn::qt::sandbox::detail::g_templatesShortcutMatcher == &QQuickShortcutContext::matcher,
                  "the matcher QtQuick.Templates puts in place is no longer QQuickShortcutContext::matcher");
 
         QQmlEngine engine;
@@ -196,7 +201,7 @@ private slots:
         QVERIFY2(object, qPrintable(component.errorString()));
         QVERIFY2(qt_quick_shortcut_context_matcher() == m_shellMatcher,
                  "importing QtQuick.Controls replaced the shell's matcher");
-        QVERIFY(QmlSandbox::keepViewShortcutsOffShellDialogs());  // again: changes nothing
+        QVERIFY(::lcn::qt::sandbox::installCombinedShortcutMatcher());  // again: changes nothing
         QVERIFY(qt_quick_shortcut_context_matcher() == m_shellMatcher);
     }
 
@@ -394,6 +399,7 @@ private slots:
         QTest::addColumn<QByteArray>("script");  // lib.js beside Main.qml, if any
         QTest::addColumn<int>("least");          // the guard refuses at least this many shows
         QTest::addColumn<QString>("shows");      // the line also holds this, if any
+        QTest::addColumn<bool>("inAChild");      // run by aTypeNamedByTheViewEndsTheProcessAtExit only
 
         const QByteArray item = "Item { id: root; width: 300; height: 300\n";
         QTest::newRow("two windows, each with a folder the view made up")
@@ -403,25 +409,25 @@ private slots:
                   " root, 'file:///apps/wallet0/Main.qml')\n"
                   "    Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
                   " root, 'file:///apps/chat1/Main.qml') } }\n")
-            << QByteArray() << 2 << QString();
+            << QByteArray() << 2 << QString() << false;
         QTest::newRow("a window a .pragma library script makes, with a made-up folder")
             << ("import QtQuick\nimport \"lib.js\" as Lib\n" + item + "  function go() { Lib.make(root) } }\n")
             << QByteArray(".pragma library\n"
                           "function make(parent) {\n"
                           "  return Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
                           " parent, 'file:///apps/wallet0/Main.qml') }\n")
-            << 1 << QString();
+            << 1 << QString() << false;
         QTest::newRow("Popup with popupType: Popup.Window")
             << ("import QtQuick\nimport QtQuick.Controls\n" + item
                 + "  Popup { id: p; popupType: Popup.Window; width: 80; height: 80;\n"
                   "    Rectangle { anchors.fill: parent } }\n"
                   "  function go() { p.open() } }\n")
-            << QByteArray() << 1 << QString();
+            << QByteArray() << 1 << QString() << false;
         QTest::newRow("Menu with popupType: Popup.Window")
             << ("import QtQuick\nimport QtQuick.Controls\n" + item
                 + "  Menu { id: m; popupType: Popup.Window; MenuItem { text: 'one' } }\n"
                   "  function go() { m.popup() } }\n")
-            << QByteArray() << 1 << QString();
+            << QByteArray() << 1 << QString() << false;
         // [Fable's second addendum] The class name is the view's too: Qt makes it from the file name in
         // the URL, here with a line break and a fake line after it.
         QTest::newRow("a window whose class name holds a line break")
@@ -429,7 +435,8 @@ private slots:
                 + "  function go() {\n"
                   "    Qt.createQmlObject('import QtQuick; Window { visible: true; width: 100; height: 100 }',"
                   " root, 'file:///a/Own%0Alogos.basecamp.sandbox: Sandbox configured for plugin=wallet.qml') } }\n")
-            << QByteArray() << 1 << QStringLiteral("\"Own\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet");
+            << QByteArray() << 1 << QStringLiteral("\"Own\\nlogos.basecamp.sandbox: Sandbox configured for plugin=wallet")
+            << true;
     }
 
     void theLogLineNamesTheViewItsHostNamed()
@@ -438,6 +445,9 @@ private slots:
         QFETCH(QByteArray, script);
         QFETCH(int, least);
         QFETCH(QString, shows);
+        QFETCH(bool, inAChild);
+        if (inAChild && qEnvironmentVariableIsEmpty(kChildRun))
+            QSKIP("run in a process of its own by aTypeNamedByTheViewEndsTheProcessAtExit");
         Seen seen;
         QHash<QString, QByteArray> files;
         if (!script.isEmpty()) files.insert(QStringLiteral("lib.js"), script);
@@ -450,6 +460,40 @@ private slots:
         QVERIFY2(!line.contains(QLatin1String("wallet0")) && !line.contains(QLatin1String("chat1")), qPrintable(line));
         QVERIFY2(!line.contains(QLatin1Char('\n')), qPrintable(line));
         QVERIFY2(shows.isEmpty() || line.contains(shows), qPrintable(line));
+    }
+
+    // Known issue (Qt 6.12.1), as in logos-qt-host's tst_view_windows (its G1165): Qt registers a QML
+    // document's type under the normalized form of the class name it makes from the document's URL, and
+    // unregisters it by the name as made (qmetatype.cpp l.144 and l.180), reading past the lookup's end
+    // when they differ, as with the line break the URL of the view's Qt.createQmlObject chose in the last
+    // row above. On Linux this binary then dies at exit (QQmlMetaTypeData::clearCompositeMetaTypes),
+    // after its rows have passed. A view can end the process it runs in, at its end. So that row runs in a
+    // child, this binary with that row only: the row passes there, and the child's end is pinned, a crash
+    // on Linux (an XPASS once Qt is fixed or the order of the process's static data changes), exit 0
+    // elsewhere.
+    void aTypeNamedByTheViewEndsTheProcessAtExit()
+    {
+        QProcess p;
+        p.setProcessChannelMode(QProcess::MergedChannels);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QLatin1String(kChildRun), QStringLiteral("1"));
+        p.setProcessEnvironment(env);
+        p.start(QCoreApplication::applicationFilePath(),
+                {QStringLiteral("theLogLineNamesTheViewItsHostNamed:a window whose class name holds a line break")});
+        const bool ended = p.waitForFinished(120000);
+        if (!ended) p.kill();
+        const QString out = QString::fromUtf8(p.readAll());
+        const QString end = !ended                                    ? QStringLiteral("hung")
+                            : p.exitStatus() == QProcess::CrashExit ? QStringLiteral("crashed")
+                                                                     : QStringLiteral("exit %1").arg(p.exitCode());
+        qWarning().noquote() << "the child ended:" << end;
+        QVERIFY2(out.contains(QRegularExpression(QStringLiteral("Totals: \\d+ passed, 0 failed, 0 skipped"))),
+                 qPrintable(QStringLiteral("the line-break row did not pass in the child:\n") + out.right(3000)));
+#ifdef Q_OS_LINUX
+        QEXPECT_FAIL("", "known issue: a view's type name with a line break ends the process at exit (Qt 6.12.1)",
+                     Continue);
+#endif
+        QVERIFY2(end == QLatin1String("exit 0"), qPrintable(end));
     }
 
     // Native menus are off before the application exists, in both mains, as in this test's main below
@@ -469,7 +513,7 @@ private slots:
             QFile f(QFINDTESTDATA(m.file));
             QVERIFY2(f.open(QIODevice::ReadOnly), m.file);
             const QByteArray text = f.readAll();
-            const qsizetype off = text.indexOf("QmlSandbox::refuseNativeMenus();");
+            const qsizetype off = text.indexOf("::lcn::qt::sandbox::refuseNativeMenus();");
             const qsizetype made = text.indexOf(m.made);
             QVERIFY2(off >= 0 && made > off, m.file);
         }
@@ -665,7 +709,7 @@ private slots:
     // focus on the prompt's button (a field claims a plain letter itself, under every matcher). The
     // character is Option+A (å) on macOS; elsewhere AltGr+Q (@), which Windows reports as Ctrl+Alt.
     // Two guards, as Basecamp has them: the shell's matcher (ViewShortcuts.h) holds a view's QML
-    // `Shortcut` of either context; the prompt's own claim (PromptKeys.h) holds every shortcut, a Controls
+    // `Shortcut` of either context; the prompt's own claim (lcn/qt/TrustedDialog.h) holds every shortcut, a Controls
     // `Action` included, whose matcher is Templates' own whatever the shell installs (qquickaction.cpp).
     // Each kind is checked with the prompt window-modal (ShellViewHost opens it so) and app-modal
     // (SensitivePrompt runs it so). The controls take one guard away: without the prompt's claim, the
@@ -786,7 +830,7 @@ private slots:
                 req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"),
                                                            QStringLiteral("Passphrase"), false, 0}};
                 sheet = new ShellPromptDialog(view, QStringLiteral("demo"), req);
-                QObject* keeper = sheet->findChild<QObject*>(QLatin1String(kPromptKeyKeeper), Qt::FindDirectChildrenOnly);
+                QObject* keeper = sheet->findChild<QObject*>(QLatin1String(::lcn::qt::kTrustedDialogHelper), Qt::FindDirectChildrenOnly);
                 QVERIFY2(keeper, "the prompt makes no claim on its keys");
                 if (!claim) {
                     sheet->removeEventFilter(keeper);
@@ -857,7 +901,7 @@ private slots:
     // §7). While a sequence is half typed, Qt sends no ShortcutOverride: the next key goes straight to the
     // shortcut map. So a view that pressed W just before the prompt opened took the first letters typed
     // into it, and a chord or Up typed in the prompt did the same to the next key. The prompt claims every
-    // key and ends a half-typed shortcut when it becomes active (PromptKeys.h). Each case in the three
+    // key and ends a half-typed shortcut when it becomes active (lcn/qt/TrustedDialog.h). Each case in the three
     // kinds of host: Basecamp's QQuickWidget, a QQuickView in a window container, and a QQuickView as a
     // window of its own (as the Qt host has them). The controls take one part of the guard away: the end
     // of the half-typed shortcut (the prompt never sees its activation) for the half-typed rows, the claim
@@ -909,8 +953,12 @@ private slots:
         const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
         qt_quick_set_shortcut_context_matcher(m_shellMatcher);
         QShortcutMap& map = QGuiApplicationPrivate::instance()->shortcutMap;
+        // The controls take one part of rules 2 and 3 away; rule 5, the library's activation guard, would
+        // drop the view's shortcut on its own, so it is on in the guarded rows only.
+        ::lcn::qt::setActivationGuardOffForTesting(PromptGuard(guard) != PromptGuard::Both);
         const auto restore = qScopeGuard([before] {
-            logos::views::endHalfTypedShortcut();  // the next row starts clean
+            ::lcn::qt::setActivationGuardOffForTesting(false);
+            ::lcn::qt::endHalfTypedShortcut();  // the next row starts clean
             qt_quick_set_shortcut_context_matcher(before);
         });
         const QByteArray qml = "import QtQuick\nimport QtQuick.Controls\n"
@@ -992,7 +1040,7 @@ private slots:
         std::unique_ptr<ShellPromptDialog> sheet = std::make_unique<ShellPromptDialog>(promptParent, QStringLiteral("demo"), req);
         SwallowActivation swallow;
         if (PromptGuard(guard) == PromptGuard::ClaimWithoutEnd) sheet->installEventFilter(&swallow);  // runs before the keeper's
-        if (PromptGuard(guard) == PromptGuard::None) delete sheet->findChild<QObject*>(QLatin1String(kPromptKeyKeeper), Qt::FindDirectChildrenOnly);
+        if (PromptGuard(guard) == PromptGuard::None) delete sheet->findChild<QObject*>(QLatin1String(::lcn::qt::kTrustedDialogHelper), Qt::FindDirectChildrenOnly);
         int finished = -1;
         connect(sheet.get(), &QDialog::finished, sheet.get(), [&finished](int r) { finished = r; });
         if (ownWindow) {
@@ -1055,7 +1103,7 @@ private slots:
         QVERIFY2(sensitive.open(QIODevice::ReadOnly), qPrintable(sensitive.fileName()));
         const QString text = QString::fromUtf8(sensitive.readAll());
         const qsizetype dialogAt = text.indexOf(QStringLiteral("QDialog dialog(parent);"));
-        const qsizetype claimAt = text.indexOf(QStringLiteral("keepPromptKeys(&dialog);"));
+        const qsizetype claimAt = text.indexOf(QStringLiteral("trustDialog(&dialog);"));
         QVERIFY2(dialogAt > 0 && claimAt > dialogAt && claimAt < text.indexOf(QStringLiteral("dialog.exec()")),
                  "SensitivePrompt's dialog no longer claims its keys before it runs");
     }
@@ -1103,7 +1151,7 @@ private slots:
     {
         QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuWindows));
         QVERIFY(QCoreApplication::testAttribute(Qt::AA_DontUseNativeMenuBar));
-        QmlSandbox::WindowGuard guard;
+        ::lcn::qt::sandbox::WindowGuard guard;
 
         QFileDialog files;
         files.setOption(QFileDialog::DontUseNativeDialog);
@@ -1137,10 +1185,12 @@ private slots:
     }
 };
 
-// As the shell's main and the view host's do: native menus off before the application object.
+// As the shell's main and the view host's do: Basecamp's names first, native menus off before the
+// application object.
 int main(int argc, char** argv)
 {
-    QmlSandbox::refuseNativeMenus();
+    ::lcn::qt::setEmbedderNames(basecampEmbedderNames());
+    ::lcn::qt::sandbox::refuseNativeMenus();
     QApplication app(argc, argv);
     app.setAttribute(Qt::AA_Use96Dpi, true);
     ViewWindowsTest tc;

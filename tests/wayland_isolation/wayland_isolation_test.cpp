@@ -1248,10 +1248,10 @@ private slots:
         surface.unload();
     }
 
-    // A view's console calls with no JavaScript frame under them (view_console_test.cpp): Qt 6.10.2's
-    // console.count, assert, profile, profileEnd and trace read through a null frame when Qt calls them
-    // itself. In a view host only that host would go; the shell must stay up either way, and with the
-    // host's console given a frame (QmlSandbox::configure) the host stays up too.
+    // A view's console calls with no JavaScript frame under them (view_console_test.cpp): Qt's console.count,
+    // assert, profile, profileEnd and trace (6.10.2, and 6.12.1 still) read through a null frame when Qt calls
+    // them itself. In a view host only that host would go; the shell must stay up either way, and with the
+    // host's console given a frame (lcn::qt::sandbox::configure) the host stays up too.
     void subtestS_aViewsFramelessConsoleCallLeavesTheHostUp()
     {
         const QString bin = hostBin();
@@ -1322,7 +1322,7 @@ private slots:
         surface.unload();
     }
 
-    // A view's output from a view host (restricted/ViewLog.h): the host names it and keeps it on one
+    // A view's output from a view host (lcn/qt/ViewLog.h): the host names it and keeps it on one
     // line, so what the shell logs for it never reads as a line of the host's or the shell's own, a
     // line break, a line separator and the sandbox's own category notwithstanding.
     void subtestT_aViewsOutputFromTheHostIsNamedOnOneLine()

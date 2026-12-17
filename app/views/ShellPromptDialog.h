@@ -21,10 +21,10 @@
 //   character or a letter typed with the focus on a button (Fable's stack review §1, §6, §7). The sheet
 //   claims every key before any shortcut, except on macOS the menu bar's question (so Cmd+Q and Cmd+M
 //   still work) and elsewhere its own buttons' Alt mnemonics, and it ends a shortcut of several keys
-//   that a view half typed just before it opened (views/PromptKeys.h says how). That holds a view's
+//   that a view half typed just before it opened (lcn/qt/TrustedDialog.h says how). That holds a view's
 //   Controls `Action` too (a `Button`'s or `MenuItem`'s), whose matcher is Templates' own whatever the
 //   shell installs (qquickaction.cpp). The shell's main also installs a shortcut matcher that holds a
-//   view's QML `Shortcut`, of either context, off the sheet (restricted/ViewShortcuts.h); the sheet no
+//   view's QML `Shortcut`, of either context, off the sheet (lcn/qt/ViewShortcuts.h); the sheet no
 //   longer depends on it. ShortcutBridge's copies of a view's shortcuts are widget shortcuts on the
 //   shell's window, and Qt passes over those while a modal window stands over it
 //   (qshortcut_widgets.cpp, tryModalHelper). view_windows_test checks each kind of shortcut with the
@@ -65,7 +65,7 @@ public:
     static int limitOf(const logos::qt::view::PromptField& field);
     // The UTF-8 bytes QString::toUtf8() makes of `text`, counted without making them: recheck() runs at
     // each key, and a copy would be one more the shell doesn't wipe. 1 to 3 per UTF-16 unit, 4 per
-    // surrogate pair, none for a lone surrogate, which toUtf8() drops (Qt 6.10.2,
+    // surrogate pair, none for a lone surrogate, which toUtf8() drops (Qt 6.10.2 and 6.12.1,
     // QUtf8::convertFromUnicode). shell_prompt_dialog_test holds it to toUtf8().
     static qsizetype utf8Size(QStringView text);
 

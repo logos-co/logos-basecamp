@@ -11,7 +11,7 @@
 #include <memory>
 
 class IntentRegistry;
-namespace QmlSandbox { class RefusalBudget; }
+namespace lcn::qt::sandbox { class RefusalBudget; }
 class QTimer;
 
 
@@ -231,7 +231,7 @@ private:
     void drainActivationQueue(const QString& appName, bool ready);
     QString nameForEndpoint(IntentEndpoint* endpoint) const;
     // Whether to log one more line that an app's request or answer causes (a refusal, a request nothing
-    // serves, an answer to no request). Each app has its own budget (QmlSandbox::RefusalBudget: 200
+    // serves, an answer to no request). Each app has its own budget (lcn::qt::sandbox::RefusalBudget: 200
     // lines, then one saying the rest are not logged), so an app calling in a loop can't rotate the
     // shell's own lines out of the log, nor hide the next app's (Fable's stack review §3).
     bool logLineFor(const QString& appName);
@@ -266,5 +266,5 @@ private:
     int m_activationTimeoutMs = 45000;
     int m_responseTimeoutMs = 20000;
     int m_errorFloorMs = 400;
-    QHash<QString, std::shared_ptr<QmlSandbox::RefusalBudget>> m_lineBudgets;  // app name -> logLineFor's budget
+    QHash<QString, std::shared_ptr<::lcn::qt::sandbox::RefusalBudget>> m_lineBudgets;  // app name -> logLineFor's budget
 };

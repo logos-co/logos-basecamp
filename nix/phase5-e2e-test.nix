@@ -24,6 +24,7 @@
 , logosViewModule
 , logosViewModuleRuntime
 , basecampInstallerCommon
+, lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
 , logosdPkg
 , logosctlPkg
 , lcnPkg
@@ -63,6 +64,7 @@ common.stdenv.mkDerivation {
     logosViewModule
     logosViewModuleRuntime
     basecampInstallerCommon
+    lcnQtGuard
    ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
 
   dontUseCmakeConfigure = true;
@@ -70,10 +72,10 @@ common.stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests/phase5_e2e -B build-phase5-e2e -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon}"
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard}"
     cmake --build build-phase5-e2e
     runHook postBuild
   '';

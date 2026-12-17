@@ -9,12 +9,14 @@ find_package(Qt6 REQUIRED COMPONENTS Core Qml Quick Network Test)
 find_package(Qt6 REQUIRED COMPONENTS QmlPrivate)
 # GuiPrivate: tst_qml_sandbox enters a drag where the platform does (qpa/qwindowsysteminterface.h).
 find_package(Qt6 REQUIRED COMPONENTS GuiPrivate)
+# [G1159] The QML sandbox and the window guard: logos-qt-host's guard library.
+find_package(LcnQtGuard CONFIG REQUIRED)
 
 enable_testing()
 
 # Path to the production basecamp sources under test. The test links the real
-# sandbox code (QmlSandbox + the restricted/ helpers) so it exercises exactly
-# what PluginLoader::loadQmlView runs — no re-implementation.
+# sandbox (logos-qt-host's LcnQt::guard) so it exercises exactly what
+# PluginLoader::loadQmlView runs — no re-implementation.
 set(BASECAMP_SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 
 # ---- The "evil" Qt QML plugin (attacker payload) -------------------------
@@ -35,17 +37,6 @@ set(EVIL_PLUGIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/evil/libevil_plugin.so")
 # ---- The regression test -------------------------------------------------
 add_executable(tst_qml_sandbox
     tst_qml_sandbox.cpp
-    ${BASECAMP_SRC}/restricted/QmlSandbox.cpp
-    ${BASECAMP_SRC}/restricted/ViewConsoleFrames.cpp
-    ${BASECAMP_SRC}/restricted/ViewLog.cpp
-    ${BASECAMP_SRC}/restricted/SandboxImages.cpp
-    ${BASECAMP_SRC}/restricted/SandboxImages.h
-    ${BASECAMP_SRC}/restricted/RestrictedUrlInterceptor.cpp
-    ${BASECAMP_SRC}/restricted/DenyAllNAMFactory.cpp
-    ${BASECAMP_SRC}/restricted/DenyAllNetworkAccessManager.cpp
-    ${BASECAMP_SRC}/restricted/DenyAllReply.cpp
-    ${BASECAMP_SRC}/restricted/SandboxLogging.cpp
-    ${BASECAMP_SRC}/restricted/QmlOpenUrlRefusal.cpp
 )
 # The one list (F10): the view runtime's header-only, Qt-free logos/qt/view/qml_imports.hpp, and
 # logos-qml-check (T1), which reads it too.
@@ -68,6 +59,7 @@ target_compile_definitions(tst_qml_sandbox PRIVATE
     BASECAMP_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../.."
     LOGOS_QML_CHECK="${LOGOS_QML_CHECK}")
 target_link_libraries(tst_qml_sandbox PRIVATE
+    LcnQt::guard
     Qt6::Core Qt6::GuiPrivate Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test)
 add_dependencies(tst_qml_sandbox evil_plugin)
 
@@ -79,20 +71,11 @@ find_package(LogosDesignSystem CONFIG REQUIRED)
 find_package(Qt6 REQUIRED COMPONENTS QuickControls2)
 add_executable(tst_logos_reach
     tst_logos_reach.cpp
-    ${BASECAMP_SRC}/restricted/QmlSandbox.cpp
-    ${BASECAMP_SRC}/restricted/ViewConsoleFrames.cpp
-    ${BASECAMP_SRC}/restricted/ViewLog.cpp
-    ${BASECAMP_SRC}/restricted/SandboxImages.cpp
-    ${BASECAMP_SRC}/restricted/SandboxImages.h
-    ${BASECAMP_SRC}/restricted/RestrictedUrlInterceptor.cpp
-    ${BASECAMP_SRC}/restricted/DenyAllNAMFactory.cpp
-    ${BASECAMP_SRC}/restricted/DenyAllNetworkAccessManager.cpp
-    ${BASECAMP_SRC}/restricted/DenyAllReply.cpp
-    ${BASECAMP_SRC}/restricted/SandboxLogging.cpp
 )
 target_include_directories(tst_logos_reach PRIVATE ${BASECAMP_SRC} ${LOGOS_VIEW_SDK_INCLUDE})
 target_compile_definitions(tst_logos_reach PRIVATE EVIL_APP_DIR="${CMAKE_CURRENT_SOURCE_DIR}/evil_app")
 target_link_libraries(tst_logos_reach PRIVATE
+    LcnQt::guard
     Qt6::Core Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Test Logos::DesignSystem)
 qt_import_qml_plugins(tst_logos_reach)
 foreach(slot
@@ -110,54 +93,14 @@ endforeach()
 # escape. One process per slot guarantees each assertion stands alone. (Test
 # modules also use unique names as a second layer of defense.)
 foreach(slot
-    evilPluginReallyExecutes_whenUnsandboxed
-    sandboxBlocksNativePlugin_relativePath
-    sandboxBlocksNativePlugin_absolutePath
-    sandboxAllowsPureQmlModule
-    sandboxBlocksNativePlugin_unicodeSpaces
-    sandboxBlocksNativePlugin_linkedQmldir
-    sandboxSearchesPluginsOnlyBesideQmldir
-    sandboxAllowsQmldirWithoutPlugin
-    sandboxDeniesNetworkAccess
-    sandboxDeniesFileSchemeNetworkRequest
-    sandboxBlocksRemoteSchemeUrl
-    sandboxBlocksFileOutsideRoots
-    sandboxAllowsFileUnderInstallDir
-    sandboxPassesThroughNonExistentProbe
-    sandboxShadowsSharedLogosModules
-    sandboxAllowsQrcScheme
     sandboxRefusesQtModulesOffTheList
-    qtModuleFixturesLoadUnsandboxed
-    sandboxBlocksQtModuleCreatedFromString
     sandboxAllowsQtImportsAppsUse
     xmlListModelIsOffTheExactList
     workerScriptIsHeldByTheInterceptorNotTheList
-    aViewsWindowsRefuseDrops
-    sandboxSupportsScopedInMemoryImages
-    sandboxClampsRequestedSize
-    sandboxDecodesAtDisplaySizeAndTurnsPhotosUpright
-    sandboxEnforcesBudgetsAndRelease
-    sandboxKeepsCompressedBytesAfterEviction
-    sandboxRejectsMalformedImages
-    sandboxImageItemLoadsThroughProvider
-    sandboxSurvivesCancelReleaseAndTeardownMidLoad
-    sandboxReturnsBudgetWhenEngineIsDestroyedMidLoad
-    sandboxCancelFinishesTheResponseOnce
-    sandboxDecodedBudgetIsNeverOverCommitted
-    evilApp_allProbesBlocked
-    evilApp_qmldirPluginImportRejected
-    sandboxRefusesQtModulesThatHandPaths
-    refusedQtModulesLoadUnsandboxed
-    aPlantedViewCannotListOrWriteOutsideItsFolder
-    aRefusedModuleTheProcessLoadedIsCaughtAtLoad
     theShellsOwnQmlImportsNoRefusedModule
     theShellsOwnEnginesRefuseTheSixModules
     everyEngineOfTheShellRefusesTheSixModules
     theShellAndTheViewHostClearTheXhrFileVariables
-    qtFileWritesAreAKnownLimitReadsAreRefused
-    aWorkersIncludeOfAnAddressEndsItsProcess
-    theOpenerAnswersFalseInEveryEngine
-    theRefusingProviderPassesTheOtherCallsOn
     theShellsOwnQmlNeverCallsQtOpenUrlExternally)
   add_test(NAME qml_sandbox.${slot} COMMAND tst_qml_sandbox ${slot})
   # Headless: QML types are compiled and instantiated; the file-reach slot renders offscreen.

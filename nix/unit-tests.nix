@@ -1,4 +1,6 @@
-{ pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem, lcnCommon }:
+{ pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem, lcnCommon
+, lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
+}:
 
 let
   # The contract of view_surface_host_test's O1 row (QML surface design §3.9), described as an app's
@@ -31,6 +33,7 @@ common.stdenv.mkDerivation {
     logosViewModule
     logosViewModuleRuntime
     basecampInstallerCommon
+    lcnQtGuard
     logosDesignSystem
   ];
 
@@ -38,10 +41,10 @@ common.stdenv.mkDerivation {
 
   buildPhase = ''
     runHook preBuild
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests -B build-unit-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem}"
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem};${lcnQtGuard}"
     cmake --build build-unit-tests
     runHook postBuild
   '';

@@ -9,7 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Network Qml Test Widgets Quick QuickWi
 # QmlPrivate: RestrictedUrlInterceptor.cpp reads a qmldir with Qt's own parser (QQmlDirParser),
 # for the tests whose srcdeps name it (libdeps: Qt6::QmlPrivate). GuiPrivate: a test that enters a
 # drag where the platform does (qpa/qwindowsysteminterface.h), and every test that builds a prompt
-# (views/PromptKeys.h uses Qt's shortcut map; libdeps: Qt6::GuiPrivate).
+# (lcn/qt/TrustedDialog.h uses Qt's shortcut map; libdeps: Qt6::GuiPrivate).
 # QuickTemplates2Private: a test that reads whether Qt Quick makes a Menu native (qquickmenu_p_p.h,
 # which includes QtQuick's own private headers: libdeps: Qt6::QuickPrivate Qt6::QuickTemplates2Private).
 find_package(Qt6 REQUIRED COMPONENTS QmlPrivate GuiPrivate QuickPrivate QuickTemplates2Private)
@@ -21,6 +21,8 @@ find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 find_package(BasecampInstallerCommon CONFIG REQUIRED)
+# [G1159] The QML sandbox and the window guard: logos-qt-host's guard library.
+find_package(LcnQtGuard CONFIG REQUIRED)
 
 enable_testing()
 
@@ -84,9 +86,6 @@ foreach(test_src IN LISTS TEST_SOURCES)
         ${BASECAMP_SRC}/interfaces
         ${BASECAMP_SRC}/utils
         ${BASECAMP_SHELL}
-        # The shell's QQuickWidgets refuse the six modules (src/ShellQuickWidget.h); main_ui has
-        # this folder on its path too (src/CMakeLists.txt).
-        ${BASECAMP_SRC}/restricted
     )
     target_link_libraries(${test_name} PRIVATE
         Qt6::Core
@@ -96,6 +95,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
         Qt6::Quick
         Qt6::QuickWidgets
         Qt6::Test
+        LcnQt::guard_widgets
         LogosViewModuleRuntime::runtime
         LogosSdkQt::qt
         BasecampInstaller::qt

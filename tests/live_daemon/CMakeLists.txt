@@ -5,12 +5,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-# GuiPrivate: views/PromptKeys.h, which the prompt includes, uses Qt's shortcut map.
+# GuiPrivate: lcn/qt/TrustedDialog.h, which the prompt includes, uses Qt's shortcut map.
 find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Network Qml QmlPrivate Quick QuickWidgets Test)
 find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 find_package(BasecampInstallerCommon CONFIG REQUIRED)
+# [G1159] The QML sandbox and the window guard: logos-qt-host's guard library.
+find_package(LcnQtGuard CONFIG REQUIRED)
 
 enable_testing()
 
@@ -46,15 +48,6 @@ add_executable(live_daemon_test
     ${BASECAMP_APP}/views/HostControlFrames.h
     ${BASECAMP_APP}/views/HostControlFrames.cpp
     ${BASECAMP_APP}/QmlHotReload.cpp
-    ${BASECAMP_APP}/restricted/QmlSandbox.cpp
-    ${BASECAMP_APP}/restricted/ViewConsoleFrames.cpp
-    ${BASECAMP_APP}/restricted/ViewLog.cpp
-    ${BASECAMP_APP}/restricted/DenyAllNAMFactory.cpp
-    ${BASECAMP_APP}/restricted/DenyAllNetworkAccessManager.cpp
-    ${BASECAMP_APP}/restricted/DenyAllReply.cpp
-    ${BASECAMP_APP}/restricted/RestrictedUrlInterceptor.cpp
-    ${BASECAMP_APP}/restricted/SandboxImages.cpp
-    ${BASECAMP_APP}/restricted/SandboxLogging.cpp
 )
 
 target_include_directories(live_daemon_test PRIVATE
@@ -64,6 +57,7 @@ target_include_directories(live_daemon_test PRIVATE
 )
 
 target_link_libraries(live_daemon_test PRIVATE
+    LcnQt::guard_widgets
     Qt6::Core
     Qt6::Gui
     Qt6::Widgets

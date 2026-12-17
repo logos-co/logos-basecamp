@@ -57,6 +57,12 @@ bool QmlHotReloadView::load()
     }
 
     m_view = m_makeView();
+    if (!m_view) {
+        // The view's folders were refused before its engine (lcn/qt/QmlSandbox.h, refuseViewFolders,
+        // which logs why): nothing loads until a save passes.
+        qWarning().noquote() << "Hot reload:" << m_moduleName << "was refused — fix and save again";
+        return false;
+    }
     m_view->rootContext()->setContextProperty(QStringLiteral("isActiveTab"), wasActive);
     // The engine, not the widget, owns the bridge (see PluginLoader::finishUiQmlLoad).
     if (m_bridge) m_bridge->setParent(m_view->engine());

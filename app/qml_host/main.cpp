@@ -30,13 +30,14 @@
 #include "LogosQmlBridge.h"
 #include "qml_host/ControlHostServices.h"
 #include "views/HostControlFrames.h"
-#include "restricted/QmlSandbox.h"
-#include "restricted/SandboxImages.h"
-#include "restricted/QmlOpenUrlRefusal.h"
-#include "restricted/ViewEnvironment.h"
-#include "restricted/ViewDrops.h"
-#include "restricted/ViewLog.h"
-#include "restricted/ViewWindows.h"
+#include "BasecampEmbedder.h"
+#include <lcn/qt/QmlSandbox.h>
+#include <lcn/qt/SandboxImages.h>
+#include <lcn/qt/QmlOpenUrlRefusal.h>
+#include <lcn/qt/ViewEnvironment.h>
+#include <lcn/qt/ViewDrops.h>
+#include <lcn/qt/ViewLog.h>
+#include <lcn/qt/ViewWindows.h>
 
 #include <logos/qt/contract_desc.hpp>
 #include <logos/qt/ui_view_client.hpp>
@@ -422,28 +423,30 @@ int main(int argc, char* argv[]) {
     ::prctl(PR_SET_PDEATHSIG, SIGKILL);
     const EarlyArgs early = confineBeforeQt(argc, argv);
 #endif
+    // First, before anything else of the guard library's: Basecamp's names (BasecampEmbedder.h).
+    ::lcn::qt::setEmbedderNames(basecampEmbedderNames());
     // Before any engine: nothing the environment carries widens what the view's QML reaches.
-    logos::restricted::clearViewWideningVariables();
+    ::lcn::qt::clearViewWideningVariables();
     // Before any engine: Qt.openUrlExternally answers false in every engine and thread (probe 2).
 #ifndef BASECAMP_QML_HOST_KEEP_QT_OPENER
-    logos::restricted::installQmlOpenUrlRefusal();
+    ::lcn::qt::installQmlOpenUrlRefusal();
 #else
     // wayland_isolation_test's build only (qml_host/CMakeLists.txt): Qt Quick's own provider, confined.
     std::fputs("QT-OPENER-KEPT: a test build of the view host that keeps Qt's own opener\n", stderr);
 #endif
 
     // Before the application: the view's native menu would be a platform menu, which the window guard
-    // below cannot see (restricted/ViewWindows.h).
-    ::QmlSandbox::refuseNativeMenus();
+    // below cannot see (lcn/qt/ViewWindows.h).
+    ::lcn::qt::sandbox::refuseNativeMenus();
 
     QGuiApplication app(argc, argv);
     // Right after the application: what the view logs is named, one line each, bounded, and never reads
-    // as the host's line (restricted/ViewLog.h).
-    ::QmlSandbox::installViewLog();
+    // as the host's line (lcn/qt/ViewLog.h).
+    ::lcn::qt::sandbox::installViewLog();
     // Before the view: it shows no window of its own, only the QQuickView below (design note O13;
-    // restricted/ViewWindows.h). The shell's compositor shows a host's first toplevel only, too.
+    // lcn/qt/ViewWindows.h). The shell's compositor shows a host's first toplevel only, too.
 #ifndef BASECAMP_QML_HOST_NO_WINDOW_GUARD
-    ::QmlSandbox::refuseViewWindows();
+    ::lcn::qt::sandbox::refuseViewWindows();
 #else
     // wayland_isolation_test's build only (qml_host/CMakeLists.txt): a host whose view can open a second
     // toplevel, for the compositor's rule.
@@ -624,10 +627,10 @@ int main(int argc, char* argv[]) {
     view.resize(initWidth, initHeight);
     // No drops on the view (QML surface design §2 item 3): named outright, as the shell names its
     // QQuickWidget, so it refuses a drag from the start, before the view's root is in it (ViewDrops.h).
-    ::QmlSandbox::refuseDrops(&view);
+    ::lcn::qt::sandbox::refuseDrops(&view);
 #ifndef BASECAMP_QML_HOST_NO_WINDOW_GUARD
     // The one window this host shows.
-    ::QmlSandbox::allowWindow(&view);
+    ::lcn::qt::sandbox::allowWindow(&view);
 #endif
 
     // Control socket reader on the Qt GUI thread: handles PING -> PONG, RESIZE, DENSITY, QUIT.
@@ -701,11 +704,20 @@ int main(int argc, char* argv[]) {
 
     auto mountQml = [&]() {
         if (QQmlEngine* engine = view.engine()) {
-            ::QmlSandbox::configure(engine, installDir, qmlPath, appLibDir, appName);
+            // The QML resource checks on the view's folders, before its engine loads anything
+            // (lcn/qt/QmlSandbox.h, refuseViewFolders) [G1163].
+            if (const QString refused =
+                    ::lcn::qt::sandbox::refuseViewFolders(installDir, qmlPath, QString(), false, appName);
+                !refused.isEmpty()) {
+                sendControlLine(controlFd, QStringLiteral("ERROR:") + refused);
+                QTimer::singleShot(0, &app, [&app]() { app.exit(2); });
+                return;
+            }
+            ::lcn::qt::sandbox::configure(engine, installDir, qmlPath, appLibDir, appName);
             engine->setBaseUrl(QUrl::fromLocalFile(installDir + QLatin1Char('/')));
             // The view host's process is the view's alone, but it holds to the same rule
             // (QmlSandbox.h): a refused Qt module already loaded would import past the sandbox.
-            if (const QStringList inProcess = ::QmlSandbox::refusedModulesInProcess(engine);
+            if (const QStringList inProcess = ::lcn::qt::sandbox::refusedModulesInProcess(engine);
                 !inProcess.isEmpty()) {
                 sendControlLine(controlFd, QStringLiteral("ERROR:the view host has loaded %1, which no view may use")
                                                .arg(inProcess.join(QStringLiteral(", "))));
@@ -718,7 +730,7 @@ int main(int argc, char* argv[]) {
         view.rootContext()->setContextProperty(QStringLiteral("isActiveTab"), true);
         if (viewSurface && routeSession) {
             QQmlEngine* engine = view.engine();
-            hostServices.setImages(qobject_cast<SandboxImages*>(
+            hostServices.setImages(qobject_cast<::lcn::qt::sandbox::SandboxImages*>(
                 engine->rootContext()->contextProperty(QStringLiteral("SandboxImages")).value<QObject*>()));
             logos::qt::view::registerLogosView();
             viewContext = new logos::qt::view::ViewContext(engine, viewSurface, routeSession, &hostServices, &view);

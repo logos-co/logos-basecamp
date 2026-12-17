@@ -1,10 +1,14 @@
 # Builds the main UI shell as a Qt plugin: plugins/main_ui/main_ui.{so,dylib,dll}
 #
 # The shell talks to the host through IShellHost and compiles against Qt plus
-# app/interfaces/ alone. logosDesignSystem is the only logos input, and it is
-# QML-only. If this ever needs a logos input that carries CODE, something has
-# leaked across the boundary -- check nix/symbol-gate.nix before adding it.
-{ pkgs, common, src, logosDesignSystem, logosViewModuleRuntime, distributed ? false }:
+# app/interfaces/ alone. logosDesignSystem is the only logos input that it links,
+# and it is QML-only; from logos-qt-host it takes LcnQt::guard_headers, inline
+# headers with no archive of their own [G1162]. If this ever needs a logos input
+# that carries CODE, something has leaked across the boundary -- check
+# nix/symbol-gate.nix before adding it.
+{ pkgs, common, src, logosDesignSystem, logosViewModuleRuntime, distributed ? false
+, lcnQtGuard  # [G1162] LcnQt::guard_headers only: the six-module refusal on the shell's engines
+}:
 
 common.stdenv.mkDerivation {
   pname = "${common.pname}-main-ui-plugin";
@@ -19,13 +23,15 @@ common.stdenv.mkDerivation {
     pkgs.qt6.qtbase
     pkgs.qt6.qtdeclarative
     logosDesignSystem
+    lcnQtGuard
   ];
 
   configurePhase = ''
     runHook preConfigure
 
-    # Match the deployment target the Qt frameworks were built against.
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    # Match the deployment target the Qt frameworks were built against: Qt 6.12.1's QtCore says
+    # minos 14.4 (q1 item 5 plan §9.2, the owner's call), as does app/macos/Info.plist.in.
+    export MACOSX_DEPLOYMENT_TARGET=14.4
 
     # $cmakeFlags FIRST -- this hand-rolled configurePhase bypasses the cmake
     # setup hook, so without it -DCMAKE_SYSTEM_NAME=Windows is dropped and
@@ -37,10 +43,12 @@ common.stdenv.mkDerivation {
       ${pkgs.lib.escapeShellArgs (pkgs.logosQtCrossCmakeFlags or [ ])} \
       -GNinja \
       -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
+      -DQT_QML_NO_QML_PREVIEW=ON \
       -DLOGOS_DISTRIBUTED_BUILD=${if distributed then "ON" else "OFF"} \
       -DLOGOS_PORTABLE_BUILD=${if distributed then "ON" else "OFF"} \
       -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
+      -DLcnQtGuard_DIR=${lcnQtGuard}/lib/cmake/LcnQtGuard \
       -DLOGOS_VIEW_SDK_INCLUDE=${logosViewModuleRuntime}/include
 
     runHook postConfigure

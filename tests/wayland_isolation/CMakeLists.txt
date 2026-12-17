@@ -6,13 +6,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml Quick QuickWidgets QuickControls2 WaylandCompositor Test)
-# GuiPrivate: views/PromptKeys.h, which the prompt includes, uses Qt's shortcut map.
+# GuiPrivate: lcn/qt/TrustedDialog.h, which the prompt includes, uses Qt's shortcut map.
 find_package(Qt6 REQUIRED COMPONENTS QmlPrivate GuiPrivate)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
+# [G1159] The QML sandbox and the window guard: logos-qt-host's guard library.
+find_package(LcnQtGuard CONFIG REQUIRED)
 
 enable_testing()
 
@@ -37,9 +39,6 @@ add_executable(wayland_isolation_test
     ${BASECAMP_APP}/views/ShellPromptDialog.h
     ${BASECAMP_APP}/views/ShellPromptDialog.cpp
     ${BASECAMP_APP}/views/HostControlFrames.cpp
-    ${BASECAMP_APP}/restricted/SandboxImages.h
-    ${BASECAMP_APP}/restricted/SandboxImages.cpp
-    ${BASECAMP_APP}/restricted/SandboxLogging.cpp
     ${BASECAMP_APP}/views/ViewHostConfinement.h
     ${BASECAMP_APP}/views/ViewHostConfinement.cpp
     ${BASECAMP_APP}/views/ViewHostEnvironment.cpp
@@ -60,6 +59,7 @@ target_include_directories(wayland_isolation_test PRIVATE
 )
 
 target_link_libraries(wayland_isolation_test PRIVATE
+    LcnQt::guard_widgets
     Qt6::Core
     Qt6::Gui
     Qt6::GuiPrivate

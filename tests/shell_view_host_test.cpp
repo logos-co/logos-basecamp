@@ -1,4 +1,4 @@
-// srcdeps: views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// srcdeps: views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp views/HostControlFrames.cpp
 // libdeps: Qt6::GuiPrivate
 //
 // Basecamp's `Host` services (QML surface design §3.1, §3.8; step 1), against a fake view instance on a

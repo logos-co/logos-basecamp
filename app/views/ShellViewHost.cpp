@@ -1,7 +1,7 @@
 #include "views/ShellViewHost.h"
 
 #include "lcn/ViewConnection.h"
-#include "restricted/SandboxImages.h"
+#include <lcn/qt/SandboxImages.h>
 #include "views/ShellPromptDialog.h"
 
 #include <logos/sdk/wipe.hpp>
@@ -390,7 +390,7 @@ void ShellViewHost::closeDialogs()
 }
 
 void ShellViewHost::setDialogParent(QWidget* widget) { m_dialogParent = widget; }
-void ShellViewHost::setImages(SandboxImages* images) { m_images = images; }
+void ShellViewHost::setImages(::lcn::qt::sandbox::SandboxImages* images) { m_images = images; }
 
 void ShellViewHost::setActive(bool active)
 {

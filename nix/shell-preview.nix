@@ -30,7 +30,7 @@ pkgs.stdenv.mkDerivation {
   configurePhase = ''
     runHook preConfigure
 
-    export MACOSX_DEPLOYMENT_TARGET=12.0
+    export MACOSX_DEPLOYMENT_TARGET=14.4
 
     # $cmakeFlags FIRST, then Qt's host-TOOL paths -- see nix/main-ui.nix for
     # why this hand-rolled configurePhase needs both. Empty on native builds.
@@ -39,7 +39,7 @@ pkgs.stdenv.mkDerivation {
       ${pkgs.lib.escapeShellArgs (pkgs.logosQtCrossCmakeFlags or [ ])} \
       -GNinja \
       -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4
 
     runHook postConfigure
   '';

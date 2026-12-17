@@ -4,7 +4,7 @@
 #include <logos/sdk/cbor.hpp>
 #include <logos/sdk/wipe.hpp>
 
-#include "views/PromptKeys.h"  // after the logos headers: PromptKeys.h says why
+#include <lcn/qt/TrustedDialog.h>
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -106,7 +106,7 @@ void SensitivePrompt::promptAndSubmit(QWidget* parent,
                                       const Request& req,
                                       std::function<void(bool ok, const QString& error)> done) {
     QDialog dialog(parent);
-    logos::views::keepPromptKeys(&dialog);  // no shortcut, a view's included, takes its keys (PromptKeys.h)
+    ::lcn::qt::trustDialog(&dialog);  // no shortcut, a view's included, takes its keys (lcn/qt/TrustedDialog.h)
     dialog.setWindowTitle(req.title.isEmpty() ? QStringLiteral("Authentication Required") : req.title);
     dialog.setModal(true);
 

@@ -24,7 +24,7 @@
 #include "IShellHost.h"
 #include "IShellView.h"
 #include "win_dll_search.h"
-#include "restricted/ViewLog.h"
+#include <lcn/qt/ViewLog.h>
 #include <QPluginLoader>
 #ifdef Q_OS_MAC
     #include "trafficLightsTitleBar.h"
@@ -134,8 +134,8 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
                qUtf8Printable(mainUiPluginPath), qUtf8Printable(loader.errorString()));
     }
     QObject* mainUiInstance = loader.instance();
-    // The shell's second file: a line whose category lives in main_ui is the shell's (restricted/ViewLog.h).
-    if (mainUiInstance) QmlSandbox::addShellModule(mainUiInstance->metaObject());
+    // The shell's second file: a line whose category lives in main_ui is the shell's (lcn/qt/ViewLog.h).
+    if (mainUiInstance) ::lcn::qt::sandbox::addEmbedderModule(mainUiInstance->metaObject());
 
     // A real cast, not QMetaObject::invokeMethod("createWidget"): the string
     // form is a silent-failure path — change an argument type and both sides
@@ -403,7 +403,7 @@ void Window::setupMacOSDockReopen()
 void Window::createMenuBar()
 {
     // The shell's bar stays native although views get none (Qt::AA_DontUseNativeMenuBar,
-    // QmlSandbox::refuseNativeMenus): this overrides the attribute, and only before the first menu is
+    // lcn::qt::sandbox::refuseNativeMenus): this overrides the attribute, and only before the first menu is
     // added (after it, the native bar lacked that menu).
     menuBar()->setNativeMenuBar(true);
     QAction* quit = menuBar()->addMenu(tr("File"))->addAction(tr("Quit"));

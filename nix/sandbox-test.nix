@@ -2,10 +2,11 @@
 #
 # This is a focused C++ unit test (QtTest) — not a full app launch. It builds a
 # real malicious Qt QML plugin and asserts that the production sandbox config
-# (app/restricted/QmlSandbox.cpp, the code PluginLoader::loadQmlView runs) refuses
+# (logos-qt-host's guard library, the code PluginLoader::loadQmlView runs) refuses
 # to load it, while a legitimate pure-QML module still loads. See
 # tests/sandbox/tst_qml_sandbox.cpp for the full description (F-008).
 { pkgs, src, logosViewModuleRuntime, logosDesignSystem
+, lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
 , logosQmlCheck ? "${logosViewModuleRuntime}/bin/logos-qml-check" }:
 
 pkgs.stdenv.mkDerivation {
@@ -25,6 +26,7 @@ pkgs.stdenv.mkDerivation {
     pkgs.qt6.qtdeclarative
     # tst_logos_reach: the shared Logos modules, linked as the shell links them.
     logosDesignSystem
+    lcnQtGuard
   ];
 
   dontUseCmakeConfigure = true;
@@ -32,7 +34,7 @@ pkgs.stdenv.mkDerivation {
   buildPhase = ''
     runHook preBuild
     cmake -S tests/sandbox -B build-sandbox-test -GNinja -DCMAKE_BUILD_TYPE=Debug \
-      -DCMAKE_PREFIX_PATH="${logosDesignSystem}" \
+      -DCMAKE_PREFIX_PATH="${logosDesignSystem};${lcnQtGuard}" \
       -DLOGOS_VIEW_SDK_INCLUDE=${logosViewModuleRuntime}/include \
       -DLOGOS_QML_CHECK=${logosQmlCheck}
     cmake --build build-sandbox-test

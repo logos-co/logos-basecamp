@@ -4,18 +4,20 @@
 #
 # Taken in the control host (the host's build but for the confinement call) once a view importing every
 # module on the one list (View entries) and the four Logos modules is up, so each library that carries
-# resources is loaded. Recorded on Linux at Qt 6.10.2 and the design system Basecamp pins
+# resources is loaded. Recorded on Linux at Qt 6.12.1 and the design system Basecamp pins
 # (3f21d345); recorded again at a change of either pin (the run's list: host_resources.found.txt).
+# No Qt Widgets: the host links logos-qt-host's LcnQt::guard without its trusted-dialog helper, so Qt
+# Widgets' resources (its styles' images) are not in the process.
 #
 # Whose each prefix is:
-#   :/data/BlurItem.qml, :/data/shaders/       QtQuick.Effects (MultiEffect, RectangularShadow)
+#   :/data/shaders/                            QtQuick.Effects (MultiEffect, RectangularShadow)
 #   :/qpdf/sRGB2014.icc                        QtGui (the PDF writer's colour profile)
 #   :/qt-project.org/gui/                      QtGui (the backing store's shaders)
-#   :/qt-project.org/imports/                  the qmldir files of Qt's modules, and the Basic style
+#   :/qt-project.org/imports/                  the qmldir files of Qt's modules, the Basic style, Controls'
+#                                              text-editing actions and QtQuick.Effects' BlurItem.qml
 #   :/qt-project.org/scenegraph/               Qt Quick's scene graph shaders
 #   :/qt-project.org/shapes/                   QtQuick.Shapes's shaders
 #   :/qt/qml/Logos/                            the design system: Controls, Icons, Layouts, Theme
-:/data/BlurItem.qml
 :/data/shaders/bluritems.frag.qsb
 :/data/shaders/bluritems.frag.qsb.mv2qsb
 :/data/shaders/bluritems.vert.qsb
@@ -72,6 +74,8 @@
 :/data/shaders/rectangularshadow.frag.qsb.mv2qsb
 :/data/shaders/rectangularshadow.vert.qsb
 :/data/shaders/rectangularshadow.vert.qsb.mv2qsb
+:/data/shaders/rectangularshadow4r.frag.qsb
+:/data/shaders/rectangularshadow4r.frag.qsb.mv2qsb
 :/qpdf/sRGB2014.icc
 :/qt-project.org/gui/painting/shaders/backingstorecompose.frag.qsb
 :/qt-project.org/gui/painting/shaders/backingstorecompose.vert.qsb
@@ -99,6 +103,7 @@
 :/qt-project.org/imports/QtQuick/Controls/Basic/Dial.qml
 :/qt-project.org/imports/QtQuick/Controls/Basic/Dialog.qml
 :/qt-project.org/imports/QtQuick/Controls/Basic/DialogButtonBox.qml
+:/qt-project.org/imports/QtQuick/Controls/Basic/DoubleSpinBox.qml
 :/qt-project.org/imports/QtQuick/Controls/Basic/Drawer.qml
 :/qt-project.org/imports/QtQuick/Controls/Basic/Frame.qml
 :/qt-project.org/imports/QtQuick/Controls/Basic/GroupBox.qml
@@ -176,11 +181,20 @@
 :/qt-project.org/imports/QtQuick/Controls/Basic/images/search-magnifier@2x.png
 :/qt-project.org/imports/QtQuick/Controls/Basic/images/search-magnifier@3x.png
 :/qt-project.org/imports/QtQuick/Controls/Basic/images/search-magnifier@4x.png
+:/qt-project.org/imports/QtQuick/Controls/Basic/impl/TextEditingContextMenu.qml
 :/qt-project.org/imports/QtQuick/Controls/Basic/impl/qmldir
 :/qt-project.org/imports/QtQuick/Controls/Basic/qmldir
 :/qt-project.org/imports/QtQuick/Controls/IndirectBasic/qmldir
+:/qt-project.org/imports/QtQuick/Controls/impl/CopyAction.qml
+:/qt-project.org/imports/QtQuick/Controls/impl/CutAction.qml
+:/qt-project.org/imports/QtQuick/Controls/impl/DeleteAction.qml
+:/qt-project.org/imports/QtQuick/Controls/impl/PasteAction.qml
+:/qt-project.org/imports/QtQuick/Controls/impl/RedoAction.qml
+:/qt-project.org/imports/QtQuick/Controls/impl/SelectAllAction.qml
+:/qt-project.org/imports/QtQuick/Controls/impl/UndoAction.qml
 :/qt-project.org/imports/QtQuick/Controls/impl/qmldir
 :/qt-project.org/imports/QtQuick/Controls/qmldir
+:/qt-project.org/imports/QtQuick/Effects/BlurItem.qml
 :/qt-project.org/imports/QtQuick/Effects/qmldir
 :/qt-project.org/imports/QtQuick/Layouts/qmldir
 :/qt-project.org/imports/QtQuick/Shapes/qmldir
@@ -299,10 +313,40 @@
 :/qt-project.org/scenegraph/shaders_ng/shapestroke.frag.qsb.mv2qsb
 :/qt-project.org/scenegraph/shaders_ng/shapestroke.vert.qsb
 :/qt-project.org/scenegraph/shaders_ng/shapestroke.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg_derivatives.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg_derivatives.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg_expanding.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_cg_expanding.vert.qsb.mv2qsb
 :/qt-project.org/scenegraph/shaders_ng/shapestroke_derivatives.frag.qsb
 :/qt-project.org/scenegraph/shaders_ng/shapestroke_derivatives.frag.qsb.mv2qsb
 :/qt-project.org/scenegraph/shaders_ng/shapestroke_derivatives.vert.qsb
 :/qt-project.org/scenegraph/shaders_ng/shapestroke_derivatives.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_expanding.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_expanding.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg_derivatives.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg_derivatives.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg_expanding.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_lg_expanding.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg_derivatives.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg_derivatives.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg_expanding.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_rg_expanding.vert.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_wireframe.frag.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_wireframe.frag.qsb.mv2qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_wireframe.vert.qsb
+:/qt-project.org/scenegraph/shaders_ng/shapestroke_wireframe.vert.qsb.mv2qsb
 :/qt-project.org/scenegraph/shaders_ng/smoothcolor.frag.qsb
 :/qt-project.org/scenegraph/shaders_ng/smoothcolor.frag.qsb.mv2qsb
 :/qt-project.org/scenegraph/shaders_ng/smoothcolor.vert.qsb

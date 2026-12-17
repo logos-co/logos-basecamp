@@ -1,4 +1,4 @@
-// srcdeps: views/ShellPromptDialog.cpp views/ShellViewHost.cpp views/HostControlFrames.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp
+// srcdeps: views/ShellPromptDialog.cpp views/ShellViewHost.cpp views/HostControlFrames.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp
 // libdeps: Qt6::GuiPrivate
 //
 // The shell-drawn sheet itself (QML surface design §3.9, S1; step 1), its real widgets offscreen:
@@ -11,7 +11,7 @@
 // - the platform hook (ShellFileDialogs::platform) opens it window-modal and hands the values over,
 //   or nothing on a cancel.
 
-#include "../app/views/PromptKeys.h"
+#include <lcn/qt/TrustedDialog.h>
 #include "../app/views/ShellPromptDialog.h"
 #include "../app/views/ShellViewHost.h"
 
@@ -139,9 +139,9 @@ private slots:
     }
 
     // recheck() counts a value's UTF-8 bytes without making them (ShellPromptDialog::utf8Size), and must
-    // count what toUtf8() makes, which takeValues() hands on. A lone surrogate counts none: Qt 6.10.2's
-    // toUtf8() drops it (its '?' goes through a copy of the pointer). The `bytes` column is what toUtf8()
-    // made then, so a Qt that changes it turns this red.
+    // count what toUtf8() makes, which takeValues() hands on. A lone surrogate counts none: Qt's toUtf8()
+    // drops it, at 6.10.2 and 6.12.1 (its '?' goes through a copy of the pointer). The `bytes` column is what
+    // toUtf8() made then, so a Qt that changes it turns this red.
     void utf8SizeCountsWhatToUtf8Makes_data()
     {
         QTest::addColumn<QString>("text");
@@ -188,7 +188,7 @@ private slots:
         }
     }
 
-    // The keys a prompt keeps from every shortcut (PromptKeys.h, Fable's stack review §7): every key,
+    // The keys a prompt keeps from every shortcut (lcn/qt/TrustedDialog.h, Fable's stack review §7): every key,
     // except on macOS the menu bar's question (no text, Cmd or Ctrl held) and elsewhere Alt with the
     // letter of one of the prompt's own buttons that can take it. Each event carries the text a real key
     // press has, since the rule reads it.
@@ -253,7 +253,7 @@ private slots:
         dialog.show();
         QVERIFY(QTest::qWaitForWindowExposed(&dialog));
         QKeyEvent e(QEvent::ShortcutOverride, key, Qt::KeyboardModifiers(modifiers), text);
-        QCOMPARE(logos::views::promptKeepsKey(&dialog, &e), kept);
+        QCOMPARE(::lcn::qt::promptKeepsKey(&dialog, &e), kept);
     }
 
     // Q4: the request's own rules, checked by the shell whatever the view host says. With no label the

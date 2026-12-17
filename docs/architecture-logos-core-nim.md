@@ -427,15 +427,15 @@ Linux below 6.2 or with Landlock off) there is no view host: a view runs in Base
 authority, so only apps the operator marks open one (§4). **For a marked app, its screens are not confined: they can do
 what you can, such as read and write your files, start programs and reach the network.**
 
-`QmlSandbox` is a second line inside the QML engine. It refuses network access, reads outside the app's folder,
+`lcn::qt::sandbox` is a second line inside the QML engine. It refuses network access, reads outside the app's folder,
 native plugins and the Qt modules that hand a view file paths. It cannot refuse every write: Qt has file writes that
 take no URL the interceptor sees, among them `TextEdit`'s `textDocument` (`saveAs(url)`, and `save()` after setting
 its `source`), `Canvas.save(filename)` and `grabToImage`'s `saveToFile(fileName)`. `tst_qml_sandbox` plants them and
 pins the result as a known limit (`tier5-plans/fable-checks/qml-textdocument-write.md` in the planning workspace).
 
-### 7.1 The QML Sandbox (`QmlSandbox` + `app/restricted/`), a Second Line
+### 7.1 The QML Sandbox (logos-qt-host's `LcnQt::guard`), a Second Line
 
-Every UI app view loads through `QmlSandbox` (`logos-view-module-runtime` / `app/restricted/`):
+Every UI app view loads through `lcn::qt::sandbox` (logos-qt-host's guard library, `lcn/qt/QmlSandbox.h`; the list of QML modules a view may load is `logos-view-module-runtime`'s), after the resource checks on its folders (`refuseViewFolders`):
 
 - **Artifact Integrity (`InstalledIntegrity::examine()` & `BuiltInApps`)**: Before loading `Main.qml`, Basecamp verifies every QML, JS, SVG, and CBOR file in the app directory against its BLAKE3-256 digest in `artifacts.cbor`. Built-in apps (`package_manager_ui`, `app_manager_ui`) are loaded exclusively from Basecamp's own bundle directory so user-directory files cannot shadow them.
 - **URL Interception (`RestrictedUrlInterceptor`)**: Rejects all network schemes (`http:`, `https:`, `ftp:`, `ws:`, `wss:`) and limits the `file:` URLs Qt loads to the app's verified root directory plus allowlisted read-only shared imports (`Logos.Theme`, `Logos.Controls`, `Logos.Layouts`). It sees only what Qt loads by URL, not the writes named above.

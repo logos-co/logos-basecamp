@@ -1,6 +1,6 @@
 #include "views/ShellPromptDialog.h"
 
-#include "views/PromptKeys.h"
+#include <lcn/qt/TrustedDialog.h>
 
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -96,7 +96,7 @@ ShellPromptDialog::ShellPromptDialog(QWidget* parent, const QString& appLabel, c
 {
     setObjectName(QStringLiteral("shellPrompt"));
     setWindowTitle(tr("Logos Basecamp"));
-    keepPromptKeys(this);  // no shortcut, a view's Action included, takes its keys (PromptKeys.h)
+    ::lcn::qt::trustDialog(this);  // no shortcut, a view's Action included, takes its keys (lcn/qt/TrustedDialog.h)
     auto* layout = new QVBoxLayout(this);
     // The shell's own words first: which app asks, from the pair record, not from the view.
     layout->addWidget(plainLabel(tr("%1 asks for this:").arg(appLabel), this, "app"));

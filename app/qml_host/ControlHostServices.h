@@ -14,7 +14,7 @@
 #include <functional>
 #include <vector>
 
-class SandboxImages;
+namespace lcn::qt::sandbox { class SandboxImages; }
 
 namespace logos::views {
 
@@ -60,7 +60,7 @@ public:
     // Each request still waiting is answered UNAVAILABLE: the control descriptor is going.
     ~ControlHostServices() override;
 
-    void setImages(SandboxImages* images);
+    void setImages(::lcn::qt::sandbox::SandboxImages* images);
 
     // True when `line` was an answer to one of these requests (taken or dropped as unknown).
     bool handleLine(const QString& line);
@@ -90,7 +90,7 @@ private:
     quint64 next() { return ++m_seq; }
 
     Send m_send;
-    QPointer<SandboxImages> m_images;
+    QPointer<::lcn::qt::sandbox::SandboxImages> m_images;
     quint64 m_seq = 0;
     QHash<quint64, Pending> m_pending;
 };
