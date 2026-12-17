@@ -124,6 +124,15 @@ QString IntentBroker::nameForEndpoint(IntentEndpoint* endpoint) const
     return m_endpointNames.value(endpoint);
 }
 
+bool IntentBroker::logLineFor(const QString& appName)
+{
+    std::shared_ptr<QmlSandbox::RefusalBudget>& budget = m_lineBudgets[appName];
+    if (!budget)
+        budget = std::make_shared<QmlSandbox::RefusalBudget>(
+            QString(), QStringLiteral("IntentBroker lines about app=%1").arg(QmlSandbox::quoted(appName)));
+    return budget->take();
+}
+
 // ── Submission ───────────────────────────────────────────────────────────────
 
 namespace {
@@ -156,16 +165,10 @@ void IntentBroker::submit(IntentEndpoint* from, const QString& requestId,
     // bad_request: an instant answer would tell the caller no provider was
     // consulted, the existence oracle the merged `unavailable` prevents.
     const bool payloadOk = logos::intent::isCanonicalPayload(params);
-    if (!payloadOk && m_nonCanonicalLogged <= kNonCanonicalLogged) {
-        ++m_nonCanonicalLogged;
-        if (m_nonCanonicalLogged <= kNonCanonicalLogged)
-            qWarning().noquote()
-                << "IntentBroker: refusing non-canonical params for" << shownIntent(intent)
-                << "— a payload must be plain data (see isCanonicalPayload)";
-        else
-            qWarning().noquote() << "IntentBroker: more refusals of non-canonical params are not logged: the first"
-                                 << kNonCanonicalLogged << "were";
-    }
+    if (!payloadOk && logLineFor(nameForEndpoint(from)))
+        qWarning().noquote()
+            << "IntentBroker: refusing non-canonical params for" << shownIntent(intent)
+            << "— a payload must be plain data (see isCanonicalPayload)";
 
     PendingRequest request;
     request.dispatchId = mintDispatchId();
@@ -225,9 +228,10 @@ void IntentBroker::startRequest(const QString& dispatchId)
     // provides it" — the same reason `unavailable` covers denial: an app that
     // could tell the two apart would learn the intent exists.
     if (!m_registry->requesterAllowed(intent, requesterName)) {
-        qWarning().noquote()
-            << "IntentBroker: refusing" << intent << "from" << requesterName
-            << "— not a permitted requester";
+        if (logLineFor(requesterName))
+            qWarning().noquote()
+                << "IntentBroker: refusing" << intent << "from" << requesterName
+                << "— not a permitted requester";
         failWithFloor(dispatchId, logos::intent::errUnavailable());
         return;
     }
@@ -249,16 +253,18 @@ void IntentBroker::startRequest(const QString& dispatchId)
             m_registry->installableFor(requesterName, intent);
 
         if (installable.isEmpty()) {
-            qWarning().noquote()
-                << "IntentBroker: nothing installed provides" << intent
-                << "and the catalog knows no package that would";
+            if (logLineFor(requesterName))
+                qWarning().noquote()
+                    << "IntentBroker: nothing installed provides" << intent
+                    << "and the catalog knows no package that would";
             if (m_installer) m_installer->nothingInstallable(intent);
         }
 
         if (!installable.isEmpty() && m_installer) {
-            qWarning().noquote()
-                << "IntentBroker: suggesting an install for" << intent << "—"
-                << installable.join(QStringLiteral(", "));
+            if (logLineFor(requesterName))
+                qWarning().noquote()
+                    << "IntentBroker: suggesting an install for" << intent << "—"
+                    << installable.join(QStringLiteral(", "));
 
             // A SUGGESTION, not a continuation: the request is answered below
             // either way. If the user installs something they retry, and that
@@ -355,8 +361,9 @@ void IntentBroker::presentPendingChoice(const QString& dispatchId)
         ? m_chooser->present(dispatchId, intent, requesterName, providers)
         : 0;
     if (shown == 0) {
-        qWarning() << "IntentBroker: no chooser mounted for" << intent
-                   << "— answering unavailable";
+        if (logLineFor(requesterName))
+            qWarning() << "IntentBroker: no chooser mounted for" << intent
+                       << "— answering unavailable";
         failWithFloor(dispatchId, logos::intent::errUnavailable());
         return;
     }
@@ -573,9 +580,10 @@ void IntentBroker::dispatchTo(const QString& dispatchId)
     // what its developer reads.
     const QString violation = specViolation(it->providerName, it->intent, it->params);
     if (!violation.isEmpty()) {
-        qWarning() << "IntentBroker: refusing" << it->intent << "from"
-                   << it->requesterName << "—" << violation
-                   << "(declared by" << it->providerName << "in its metadata.json)";
+        if (logLineFor(it->requesterName))
+            qWarning() << "IntentBroker: refusing" << it->intent << "from"
+                       << it->requesterName << "—" << violation
+                       << "(declared by" << it->providerName << "in its metadata.json)";
         failWithFloor(dispatchId, logos::intent::errBadRequest());
         return;
     }
@@ -624,9 +632,10 @@ void IntentBroker::dispatchTo(const QString& dispatchId)
         // than failed immediately: a handler installed from an async Loader or
         // a later Component.onCompleted legitimately arrives after this point,
         // and the deadline is the honest bound on "it never showed up".
-        qWarning() << "IntentBroker: provider" << providerName
-                   << "has no handler for" << intent
-                   << "— the request will time out";
+        if (logLineFor(requesterName))
+            qWarning() << "IntentBroker: provider" << providerName
+                       << "has no handler for" << intent
+                       << "— the request will time out";
     }
 }
 
@@ -644,7 +653,8 @@ bool IntentBroker::submitResponse(IntentEndpoint* from, const QString& dispatchI
     else if (it->phase != Phase::Dispatched) reject = "not dispatched";
     else if (it->provider != from)        reject = "wrong endpoint";
     if (reject) {
-        qWarning() << "IntentBroker: dropped response —" << reject;
+        if (logLineFor(nameForEndpoint(from)))
+            qWarning() << "IntentBroker: dropped response —" << reject;
         return false;
     }
 
@@ -653,9 +663,10 @@ bool IntentBroker::submitResponse(IntentEndpoint* from, const QString& dispatchI
     // bad_request: the REQUESTER did nothing wrong, and telling it otherwise
     // would send a developer hunting through their own call site.
     if (!logos::intent::isCanonicalValue(data)) {
-        qWarning().noquote()
-            << "IntentBroker: provider" << it->providerName
-            << "answered" << it->intent << "with a non-canonical payload — dropped";
+        if (logLineFor(it->providerName))
+            qWarning().noquote()
+                << "IntentBroker: provider" << it->providerName
+                << "answered" << it->intent << "with a non-canonical payload — dropped";
         finish(dispatchId, false, QVariant(), logos::intent::errFailed(),
                CompletionPath::ProviderResponse);
         return false;

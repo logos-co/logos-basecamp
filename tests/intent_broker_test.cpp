@@ -1,4 +1,4 @@
-// srcdeps: IntentBroker.cpp IntentRegistry.cpp utils/ManifestFile.cpp
+// srcdeps: IntentBroker.cpp IntentRegistry.cpp utils/ManifestFile.cpp restricted/SandboxLogging.cpp
 //
 // The broker drives fakes and nothing else — no bridge, no LogosAPI, no
 // widgets. Deadlines are shortened so the timeout cases are affordable.
@@ -238,6 +238,7 @@ private slots:
     void testNonCanonicalParamsAreRefusedAsBadRequest();
     void testBadRequestIsFlooredLikeUnavailable();
     void testARefusedIntentNameIsQuotedAndBounded();
+    void testAnAppsBrokerLinesAreBoundedForThatAppAlone();
     void testDeclaredParamsAreEnforcedAtDispatch();
     void testUndescribedAndExtraParamsStillDispatch();
     void testProviderThatNeverAnswersTimesOut();
@@ -1276,7 +1277,7 @@ QtMessageHandler g_previousHandler = nullptr;
 
 void captureBrokerLines(QtMsgType type, const QMessageLogContext& context, const QString& text)
 {
-    if (text.startsWith(QStringLiteral("IntentBroker: "))) {
+    if (text.startsWith(QStringLiteral("IntentBroker: ")) || text.startsWith(QStringLiteral("More IntentBroker "))) {
         g_brokerLines << text;
         return;
     }
@@ -1290,7 +1291,7 @@ void TestIntentBroker::testARefusedIntentNameIsQuotedAndBounded()
     // Fable's view-log review §5: the refusal of non-canonical params logs the intent name before the
     // broker checks that the app declares it, so the name is the app's own text. It is quoted (a line
     // break escaped, so it cannot start a line of its own) and cut at 128 characters, and an app calling
-    // in a loop gets 200 such lines, then one line saying the rest are not logged.
+    // in a loop gets 200 such lines, then one line saying the rest of its lines are not logged.
     QTemporaryDir root;
     IntentRegistry registry;
     const QString chat = writeApp(root, QStringLiteral("chat"), R"({"uses":[{"intent":"wallet.send"}]})");
@@ -1319,7 +1320,7 @@ void TestIntentBroker::testARefusedIntentNameIsQuotedAndBounded()
         QVERIFY2(!line.contains(QLatin1Char('\n')), qPrintable(line));
         if (line.startsWith(QStringLiteral("IntentBroker: refusing non-canonical params for ")))
             refused << line;
-        else if (line.startsWith(QStringLiteral("IntentBroker: more refusals")))
+        else if (line.startsWith(QStringLiteral("More IntentBroker ")))
             more << line;
     }
     QCOMPARE(refused.size(), 200);
@@ -1330,7 +1331,54 @@ void TestIntentBroker::testARefusedIntentNameIsQuotedAndBounded()
                  + QStringLiteral("\" (cut, 117 characters more) — a payload must be plain data (see "
                                   "isCanonicalPayload)"));
     QCOMPARE(more, QStringList{QStringLiteral(
-                       "IntentBroker: more refusals of non-canonical params are not logged: the first 200 were")});
+                       "More IntentBroker lines about app=\"chat_ui\" are not logged: the first 200 were")});
+}
+
+void TestIntentBroker::testAnAppsBrokerLinesAreBoundedForThatAppAlone()
+{
+    // Fable's stack review §3: any view can call logos.respond() with a made-up id, nothing declared, and
+    // each call logged "dropped response" with no limit, as the shell's own line. Every line an app's
+    // request or answer causes now draws on one budget of that app's: 200 lines, then one saying the
+    // rest are not logged. Another app's lines still show, and the spent budget holds the app's other
+    // lines too (here its non-canonical params).
+    QTemporaryDir root;
+    IntentRegistry registry;
+    buildOneProviderWorld(root, registry);
+
+    FakePresenter presenter;
+    IntentBroker broker(&registry, &presenter);
+    broker.setTimeouts(1000, 1000, 20);
+    FakeEndpoint chatEndpoint, walletA;
+    broker.registerEndpoint(QStringLiteral("chat_ui"), &chatEndpoint);
+    broker.registerEndpoint(QStringLiteral("wallet_a"), &walletA);
+    QVariantMap tooLong;
+    tooLong.insert(QStringLiteral("s"), QString(70000, QLatin1Char('x')));
+
+    g_brokerLines.clear();
+    g_previousHandler = qInstallMessageHandler(captureBrokerLines);
+    for (int i = 0; i < 250; ++i)
+        QVERIFY(!broker.submitResponse(&chatEndpoint, QStringLiteral("made-up-%1").arg(i), true, QVariant(), QString()));
+    broker.submit(&chatEndpoint, QStringLiteral("req-chat"), QStringLiteral("wallet.send"), tooLong);
+    QVERIFY(!broker.submitResponse(&walletA, QStringLiteral("made-up-wallet"), true, QVariant(), QString()));
+    broker.submit(&walletA, QStringLiteral("req-wallet"), QStringLiteral("wallet.send"), tooLong);
+    qInstallMessageHandler(g_previousHandler);
+    spin(120);
+
+    int dropped = 0;
+    int nonCanonical = 0;
+    QStringList more;
+    for (const QString& line : std::as_const(g_brokerLines)) {
+        if (line.startsWith(QStringLiteral("IntentBroker: dropped response")))
+            ++dropped;
+        else if (line.startsWith(QStringLiteral("IntentBroker: refusing non-canonical params")))
+            ++nonCanonical;
+        else if (line.startsWith(QStringLiteral("More IntentBroker ")))
+            more << line;
+    }
+    QCOMPARE(dropped, 200 + 1);   // chat_ui's first 200, then wallet_a's one
+    QCOMPARE(nonCanonical, 1);    // wallet_a's: chat_ui's budget is spent
+    QCOMPARE(more, QStringList{QStringLiteral(
+                       "More IntentBroker lines about app=\"chat_ui\" are not logged: the first 200 were")});
 }
 
 void TestIntentBroker::testBadRequestIsFlooredLikeUnavailable()
