@@ -445,8 +445,9 @@ private slots:
         std::unique_ptr<View> f = show(QByteArray("Connections { target: root.probe; function onPoked() { "
                                                   "'no placeholder'.arg('heard while E is full') } }"),
                                        QByteArray(), {}, QStringLiteral("view_f"));
+        // 80,000 empty lines: a line named "view_e" is 26 bytes counted, so 40,000 stay under 1 MiB.
         std::unique_ptr<View> e = show(QByteArray(),
-                                       QByteArray("for (var i = 0; i < 40000; ++i) console.log('')\n    p.poke()"), {},
+                                       QByteArray("for (var i = 0; i < 80000; ++i) console.log('')\n    p.poke()"), {},
                                        QStringLiteral("view_e"));
         const bool ran = f->loaded && e->loaded && go(*f) && go(*e);
         g_quiet = false;
