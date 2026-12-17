@@ -106,8 +106,9 @@ deployment owes for "any selected presentation profile and its platform integrat
   approvals through it, not by a path of its own.
 - **How they are built:** under the profile's rules for trusted dialogs (§7.6 there). Every key typed into a dialog
   stays there: each is a Widgets dialog of the shell's own, owned by the shell's window and window-modal (a sheet on
-  macOS), never QML in a window that shows views; it claims its keys (all but the menu bar's question on macOS and
-  its own mnemonics elsewhere) and ends a half-typed shortcut when it becomes active. The Qt host also installs the
+  macOS), never QML in a window that shows views. Each uses `logos-qt-host`'s trusted-dialog helper: it ends a
+  half-typed shortcut when it becomes active, claims its keys (all but the menu bar's question on macOS and its own
+  mnemonics elsewhere), and while it is open the host refuses view-window activation. The Qt host also installs the
   combined shortcut matcher. Secrets go into a control whose buffer can be erased.
 - **Where they run:** in the shell's process; on macOS and Windows that is the shared `ui` host (§5).
 
@@ -193,7 +194,7 @@ External activation is a `basecamp://` link opened anywhere on the machine. [IMP
   Until B1 (design note O15): the port's confirmations are QML in the shell's window, beside the views that run in
   the shell's process (the operator-marked apps), and those views' shortcuts can take Return, Esc and plain letters
   from a confirmation. Such a view can block the keyboard there, though it cannot confirm anything; the mouse still
-  works. B1's Widgets dialogs, claiming their keys (§3), end it.
+  works. B1's Widgets dialogs, with the trusted-dialog helper (§3), end it.
 - **Windows:** all of macOS's, and the profile's mnemonic limit (§9 there): a `ui` view's `Action` on the letter of a
   trusted dialog's own button runs, though it types nothing. Every backend runs as the user: permissions that the
   operating system enforces elsewhere do not hold, and grants between apps hold only while backends are honest. An
