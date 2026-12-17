@@ -93,6 +93,7 @@ qt_add_qml_module(basecamp_common_qml
         Basecamp/Common/OutsideDependencyNotice.qml
         Basecamp/Common/InstallTrustLine.qml
         Basecamp/Common/InstallTrustMark.qml
+        Basecamp/Common/ChangeChip.qml
 )
 
 # The words and rules both installer apps share, from basecamp-installer-common:

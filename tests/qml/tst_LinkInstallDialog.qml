@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import Logos.Controls
 import Logos.Theme
 
 import "../../src/Basecamp/Shell"
@@ -515,7 +516,9 @@ TestCase {
         for (var i = 0; i < red.length; ++i)
             compare(find(dlg, "linkInstallAppStatus_" + red[i]).color, Theme.palette.error, red[i]);
         compare(find(dlg, "linkInstallAppStatus_ghost_ui").text, "Not in this repository");
-        compare(find(dlg, "linkInstallAppStatus_c_ui").color, Theme.palette.textSubtle);
+        // A pill, as the install dialog's rows: grey for what is in place.
+        compare(find(dlg, "linkInstallAppStatus_c_ui").color, Theme.palette.textTertiary);
+        compare(find(dlg, "linkInstallAppStatus_c_ui").radius, Theme.spacing.radiusLarge);
         dlg.destroy();
     }
 
@@ -620,7 +623,8 @@ TestCase {
         var dlg = openWith(readyState([testCase.appA, testCase.appC, testCase.ghost], false));
         waitFor(dlg, "linkInstallApp_ghost_ui");
         waitForRendering(testCase);
-        var cases = [["linkInstallApp_ghost_ui", ["linkInstallAppStatus_ghost_ui", "linkInstallAppSubtitle_ghost_ui"]], ["linkInstallApp_c_ui", ["linkInstallAppStatus_c_ui", "linkInstallAppSubtitle_c_ui"]], ["linkInstallSource", ["linkInstallSourceHost"]]];
+        // (A status is a pill on its own tint, so it isn't here.)
+        var cases = [["linkInstallApp_ghost_ui", ["linkInstallAppSubtitle_ghost_ui"]], ["linkInstallApp_c_ui", ["linkInstallAppSubtitle_c_ui"]], ["linkInstallSource", ["linkInstallSourceHost"]]];
         for (var i = 0; i < cases.length; ++i) {
             var row = find(dlg, cases[i][0]);
             // Desktop pointers hover; the offscreen test platform doesn't say so.
@@ -651,8 +655,11 @@ TestCase {
                     {
                         name: "a_ui",
                         displayName: "A",
+                        version: "1.0.0",
                         state: "installing",
-                        fraction: 0.45
+                        fraction: 0.45,
+                        received: 450 * 1024,
+                        total: 1000 * 1024
                     },
                     {
                         name: "b_ui",
@@ -664,8 +671,16 @@ TestCase {
         });
         compare(dlg.title, "Installing 2 apps");
         compare(shownButtons(dlg), ["Hide"]);
-        compare(waitFor(dlg, "linkInstallItemState_a_ui").text, "Downloading · 45%");
-        compare(find(dlg, "linkInstallItemState_b_ui").text, "Waiting");
+        // Applications' pills: the bytes while they move, with a bar under
+        // them, and "Queued" for the next, both in the warning colour.
+        compare(waitFor(dlg, "linkInstallItemState_a_ui").text, "v1.0.0 · a_ui");
+        compare(find(dlg, "linkInstallItemPill_a_ui").text, "450.0 / 1000.0 KB");
+        compare(find(dlg, "linkInstallItemPill_a_ui").color, Theme.palette.warning);
+        verify(find(dlg, "linkInstallItemProgress_a_ui").visible);
+        compare(find(dlg, "linkInstallItemProgress_a_ui").value, 450 * 1024);
+        compare(find(dlg, "linkInstallItemPill_b_ui").text, "Queued");
+        compare(find(dlg, "linkInstallItemPill_b_ui").color, Theme.palette.warning);
+        verify(!find(dlg, "linkInstallItemProgress_b_ui").visible);
         button(dlg, "linkInstallHide").clicked();
         compare(dismissedSpy.count, 1);
         compare(confirmedSpy.count, 0);
@@ -897,6 +912,113 @@ TestCase {
         dlg.destroy();
     }
 
+    // What the install dialog shows, the link dialog shows too: each package
+    // the click installs as a row of its "Dependency changes" (the action's
+    // pill, the package, its repository, its version, who signed it), what
+    // comes from elsewhere, and its warning in its words.
+    function test_what_changes_matches_the_install_dialog() {
+        var dlg = openWith(readyState([testCase.appA], true));
+        waitFor(dlg, "linkInstallChanges");
+        compare(waitFor(dlg, "linkInstallChange_a_ui").text, "a_ui (Example Apps)  v1.0.0");
+        compare(waitFor(dlg, "linkInstallChange_a_module").text, "a_module (Example Apps)  v1.0.0");
+        compare(waitFor(dlg, "linkInstallChange_deep_module").text, "deep_module (Example Apps)  v2.0.0");
+        verify(find(dlg, "linkInstallChange_have_module") === null, "what you have doesn't change");
+        verify(find(dlg, "linkInstallChangeTrust_a_ui").visible, "who signed it");
+        var outside = find(dlg, "linkInstallOutside");
+        verify(outside.visible);
+        compare(outside.severity, LogosNotice.Warning);
+        verify(outside.message.indexOf("elsewhere_module") >= 0);
+        // Nothing ticked: nothing changes, nothing to warn about.
+        find(dlg, "linkInstallApp_a_ui").clicked();
+        tryVerify(function () {
+            return !find(dlg, "linkInstallChanges").visible && !find(dlg, "linkInstallOutside").visible;
+        }, 2000, "no changes once unticked");
+        dlg.destroy();
+    }
+
+    function test_trust_warning_is_the_install_dialogs() {
+        var signed = Object.assign({}, testCase.appB, {
+            checked: true,
+            notice: {
+                needsPrompt: true,
+                blocked: false,
+                packages: [
+                    {
+                        name: "b_ui",
+                        version: "0.1.0",
+                        status: "untrusted",
+                        fingerprint: "ab12"
+                    }
+                ],
+                publishers: [
+                    {
+                        did: "did:key:acme",
+                        fingerprint: "ab12",
+                        name: "Acme",
+                        packages: ["b_ui"]
+                    }
+                ]
+            }
+        });
+        var dlg = openWith(readyState([signed], true));
+        var warning = waitFor(dlg, "installTrust.warning");
+        compare(warning.severity, LogosNotice.Warning);
+        compare(warning.title, "Not everything here is from a publisher you trust.");
+        verify(warning.message.indexOf("Install only if you trust its source.") >= 0);
+        verify(warning.message.indexOf("“Acme” · key ab12 · b_ui") >= 0);
+        // As the install dialog's button says it.
+        compare(button(dlg, "linkInstallConfirm").text, "Add and install anyway (1)");
+        // Never an offer to trust the publisher from a link.
+        verify(warning.message.indexOf("Trusting") < 0);
+        dlg.destroy();
+    }
+
+    // The success screen: each app a card, as in the intent chooser, with
+    // the installed copy's icon, its name and package, a green "Installed"
+    // pill, and Open.
+    function test_results_show_each_app_as_a_card() {
+        var dlg = openWith({
+            phase: "results",
+            repository: testCase.repo,
+            apps: [testCase.appA],
+            progress: {
+                step: "",
+                added: true,
+                items: [
+                    {
+                        name: "a_ui",
+                        displayName: "A",
+                        version: "1.0.0",
+                        state: "installed",
+                        iconSource: "file:///installed/a.png"
+                    }
+                ]
+            }
+        });
+        var card = waitFor(dlg, "linkInstallItem_a_ui");
+        verify(card.height >= find(dlg, "linkInstallItemIcon_a_ui").height);
+        compare(String(find(dlg, "linkInstallItemIcon_a_ui").source), "file:///installed/a.png");
+        compare(find(dlg, "linkInstallItemState_a_ui").text, "v1.0.0 · a_ui");
+        compare(find(dlg, "linkInstallItemPill_a_ui").text, "Installed");
+        compare(find(dlg, "linkInstallItemPill_a_ui").color, Theme.palette.success);
+        var open = find(dlg, "linkInstallItemOpen_a_ui");
+        verify(open.visible);
+        open.clicked();
+        compare(openSpy.count, 1);
+        compare(openSpy.signalArguments[0][0], "a_ui");
+        // The backend closes it: its phase goes back to idle (see
+        // link_install_flow_test openClosesTheDialog), and the dialog goes
+        // without a second answer.
+        dlg.linkState = {
+            phase: "idle"
+        };
+        tryVerify(function () {
+            return !dlg.visible;
+        }, 2000, "closed after Open");
+        compare(dismissedSpy.count, 0);
+        dlg.destroy();
+    }
+
     function test_unreachable_offers_retry_and_no_install() {
         var dlg = openWith({
             phase: "unreachable",
@@ -910,7 +1032,8 @@ TestCase {
         var problem = find(dlg, "linkInstallProblem");
         verify(problem.visible);
         // The reason as a sentence: capitalised, with a stop.
-        verify(problem.text.indexOf("It timed out.") >= 0);
+        verify(problem.message.indexOf("It timed out.") >= 0);
+        compare(problem.severity, LogosNotice.Error);
         button(dlg, "linkInstallRetry").clicked();
         compare(retrySpy.count, 1);
         compare(confirmedSpy.count, 0);

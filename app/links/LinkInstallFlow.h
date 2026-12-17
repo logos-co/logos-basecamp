@@ -112,14 +112,18 @@ public:
     //               "available", "installed", "no_build", "not_found",
     //               "not_app" or "blocked"; `trust` {pending: true} until
     //               judged; `ownTrust` when it differs from the repository's;
-    //               `packages` [{name, version, size, state}] with state
+    //               `notice` {needsPrompt, blocked, packages, publishers}, the
+    //               install dialog's warning for it, once judged;
+    //               `packages` [{name, version, size, state, trust}] with state
     //               "install", "have" or "outside"
     //   judging     some app's trust is still being checked
     //   progress    in working and results: {step ("adding", "listing",
     //               "installing", ""), hidden, repositoryOnly, added,
     //               repositoryError, items: [{name, displayName, version,
-    //               state, reason, error, fraction}]}; state "waiting",
-    //               "installing", "installed", "failed" or "skipped"
+    //               state, reason, error, fraction, received, total,
+    //               iconSource}]}; state "waiting", "installing",
+    //               "installed", "failed" or "skipped"; `iconSource` is the
+    //               installed copy's icon
     QVariantMap state() const { return m_state; }
 
     // The person's click, with the names checked. False when refused (G3): a
@@ -142,7 +146,7 @@ public:
     void showApplications();
 
     // What Basecamp sees while the installs run: a package's bytes, and that
-    // the installed packages were read again.
+    // the installed packages (or the apps among them) were read again.
     void packageProgress(const QString& name, qint64 received, qint64 total);
     void installedChanged();
 

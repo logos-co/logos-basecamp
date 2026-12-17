@@ -12,7 +12,7 @@ Settings/TrustedPublishersView.qml: size: 20 # a copy button smaller than any co
 Settings/TrustedPublishersView.qml: iconSize: 14 # no 14 px icon token
 Settings/TrustedPublishersView.qml: iconSize: 18 # no 18 px icon token
 Shell/ConfirmationDialog.qml: spacing: 6 # the dependency-change list; no 6 px spacing token
-Shell/ConfirmationDialog.qml: Layout.preferredHeight: 20 # an action chip, smaller than any control token
+Common/ChangeChip.qml: Layout.preferredHeight: 20 # an action chip, smaller than any control token
 Shell/IntentChooserDialog.qml: size: 20 # a copy button smaller than any control token
 Shell/IntentChooserDialog.qml: iconSize: 14 # no 14 px icon token
 Shell/IntentChooserDialog.qml: readonly property int iconSize: 32 # a provider's icon tile, not a control

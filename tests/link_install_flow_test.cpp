@@ -253,6 +253,8 @@ private slots:
     void cancelWhileWorkingHides();
     void openOnlyWhatIsInstalled();
     void openClosesTheDialog();
+    void carriesTheInstallDialogsWarning();
+    void progressCarriesBytesAndTheInstalledIcon();
     void repositoryOnlyAddsAndSaysHowManyApps();
     void handOffRefusedFailsEveryApp();
 };
@@ -1023,6 +1025,86 @@ void TestLinkInstallFlow::openClosesTheDialog()
     fake.pendingHandOff();
     QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
     QCOMPARE(notices.count(), 1);
+}
+
+// What the install dialog warns about an app, the link dialog can say in the
+// same words: the trust check's summary rides on the row, and each package
+// the app brings carries its own verdict.
+void TestLinkInstallFlow::carriesTheInstallDialogsWarning()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    const QVariantMap publisher{{QStringLiteral("did"), QStringLiteral("did:key:acme")},
+                                {QStringLiteral("name"), QStringLiteral("Acme")},
+                                {QStringLiteral("packages"), QStringList{QStringLiteral("a_ui")}}};
+    QVariantMap summary = summaryWith(QStringLiteral("a_ui"), verdict(QStringLiteral("untrusted"), QStringLiteral("Acme")),
+                                      false, {QVariantMap{{QStringLiteral("name"), QStringLiteral("a_ui")},
+                                                          {QStringLiteral("status"), QStringLiteral("untrusted")}}});
+    QVariantMap byName = summary.value(QStringLiteral("byName")).toMap();
+    byName.insert(QStringLiteral("a_module"), verdict(QStringLiteral("unsigned")));
+    summary.insert(QStringLiteral("byName"), byName);
+    summary.insert(QStringLiteral("needsPrompt"), true);
+    summary.insert(QStringLiteral("publishers"), QVariantList{publisher});
+    // Offered to trust in the install dialog; never from a link.
+    summary.insert(QStringLiteral("canTrust"), true);
+    fake.verdicts.insert(QStringLiteral("a_ui"), summary);
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+
+    const QVariantMap notice = rowOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("notice")).toMap();
+    QCOMPARE(notice.value(QStringLiteral("needsPrompt")).toBool(), true);
+    QCOMPARE(notice.value(QStringLiteral("blocked")).toBool(), false);
+    QCOMPARE(notice.value(QStringLiteral("publishers")).toList().size(), 1);
+    QCOMPARE(notice.value(QStringLiteral("packages")).toList().size(), 1);
+    QVERIFY(!notice.contains(QStringLiteral("canTrust")));
+    QVERIFY(!notice.contains(QStringLiteral("trust")));
+
+    for (const QVariant& p : rowOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("packages")).toList()) {
+        const QVariantMap pkg = p.toMap();
+        if (pkg.value(QStringLiteral("name")).toString() == QLatin1String("a_module"))
+            QCOMPARE(pkg.value(QStringLiteral("trust")).toMap().value(QStringLiteral("status")).toString(),
+                     QStringLiteral("unsigned"));
+        else
+            QVERIFY(!pkg.contains(QStringLiteral("trust")));   // nothing judged it
+    }
+}
+
+// The progress pill counts an app's bytes, its own and those of what it
+// brings; an installed app shows its installed copy's icon, never one the
+// repository names (G1).
+void TestLinkInstallFlow::progressCarriesBytesAndTheInstalledIcon()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    fake.deferHandOff = true;
+    fake.icons.insert(QStringLiteral("b_ui"), QStringLiteral("file:///installed/b.png"));
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+    flow.packageProgress(QStringLiteral("a_ui"), 100, 400);
+    flow.packageProgress(QStringLiteral("a_module"), 50, 100);
+    flow.packageProgress(QStringLiteral("stranger"), 999, 999);   // nobody's: ignored
+    const QVariantMap a = itemOf(flow, QStringLiteral("a_ui"));
+    QCOMPARE(a.value(QStringLiteral("state")).toString(), QStringLiteral("installing"));
+    QCOMPARE(a.value(QStringLiteral("received")).toLongLong(), 150);
+    QCOMPARE(a.value(QStringLiteral("total")).toLongLong(), 500);
+    QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("waiting"));
+
+    fake.installed.insert(QStringLiteral("b_ui"), QStringLiteral("0.1.0"));
+    flow.installedChanged();
+    QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("iconSource")).toString(),
+             QStringLiteral("file:///installed/b.png"));
+    fake.pendingHandOff();
+    QCOMPARE(phaseOf(flow), QStringLiteral("results"));
+    QCOMPARE(itemOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("iconSource")).toString(), QString());
+    QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("iconSource")).toString(),
+             QStringLiteral("file:///installed/b.png"));
+    // Basecamp reads the installed app after the install ended: its icon
+    // comes to the results then.
+    fake.icons.insert(QStringLiteral("a_ui"), QStringLiteral("file:///installed/a.png"));
+    flow.installedChanged();
+    QCOMPARE(itemOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("iconSource")).toString(),
+             QStringLiteral("file:///installed/a.png"));
 }
 
 void TestLinkInstallFlow::repositoryOnlyAddsAndSaysHowManyApps()

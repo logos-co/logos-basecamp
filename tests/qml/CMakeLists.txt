@@ -98,6 +98,7 @@ if(LogosDesignSystem_FOUND)
         ${BASECAMP_SHELL}/Basecamp/Common/OutsideDependencyNotice.qml
         ${BASECAMP_SHELL}/Basecamp/Common/InstallTrustLine.qml
         ${BASECAMP_SHELL}/Basecamp/Common/InstallTrustMark.qml
+        ${BASECAMP_SHELL}/Basecamp/Common/ChangeChip.qml
         ${BASECAMP_SHELL}/Basecamp/Common/LoadingOverlay.qml
     )
     foreach(qml_file IN LISTS COMMON_QML_FILES)

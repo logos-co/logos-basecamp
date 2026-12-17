@@ -19,9 +19,13 @@ import Basecamp.Installer
 // runs on, the size). The drill slides in inside the dialog, and the ticks
 // stay where they were.
 //
-// After the click the dialog stays: each app's progress, then what happened to
-// each (Open for those installed, the reason for the rest). Hide lets the
-// installs go on with App Manager's rows and a notification at the end.
+// It says what the install dialog says (ConfirmationDialog, "installGate"):
+// the repository, who signed each package, the version, and what changes, in
+// the same words, warning boxes and pills. Only the number of clicks differs.
+//
+// After the click the dialog stays: each app's progress, then each app as a
+// card (Open for those installed, the reason for the rest). Hide lets the
+// installs go on in Applications, and a toast says how they ended.
 //
 // DATA IN, SIGNALS OUT (G4). `linkState` is LinkInstallFlow::state(); the
 // dialog opens while its phase is anything but "idle" and closes when it goes
@@ -129,6 +133,89 @@ IntentDialog {
         }
 
         readonly property var installedApps: d.apps.filter(a => a.status === "installed")
+        readonly property var checkedApps: d.apps.filter(a => a.status === "available" && d.checks[a.name] === true)
+
+        // The install dialog's "Dependency changes", for everything ticked:
+        // each app, then each package it brings that installs, once.
+        readonly property var changes: {
+            const seen = {};
+            const out = [];
+            const add = function (name, version, trust) {
+                if (seen[name])
+                    return;
+                seen[name] = true;
+                out.push({
+                    name: name,
+                    version: version || "",
+                    action: "install",
+                    trust: trust
+                });
+            };
+            for (let i = 0; i < d.checkedApps.length; ++i) {
+                const a = d.checkedApps[i];
+                add(a.name, a.version, a.trust && !a.trust.pending ? a.trust : undefined);
+                const pkgs = a.packages || [];
+                for (let j = 0; j < pkgs.length; ++j)
+                    if (pkgs[j].state === "install")
+                        add(pkgs[j].name, pkgs[j].version, pkgs[j].trust);
+            }
+            return out;
+        }
+
+        // What the ticked apps need that this repository doesn't provide.
+        readonly property var outside: {
+            const out = [];
+            for (let i = 0; i < d.checkedApps.length; ++i) {
+                const pkgs = d.checkedApps[i].packages || [];
+                for (let j = 0; j < pkgs.length; ++j)
+                    if (pkgs[j].state === "outside" && out.indexOf(pkgs[j].name) < 0)
+                        out.push(pkgs[j].name);
+            }
+            return out;
+        }
+
+        // The install dialog's warning (InstallTrustNotice) for everything
+        // ticked, from each app's `notice`. A link never offers to trust.
+        readonly property var notice: {
+            if (d.count === 0)
+                return {};
+            if (d.judging)
+                return {
+                    pending: true
+                };
+            let needsPrompt = false;
+            let blocked = false;
+            const packages = [];
+            const publishers = [];
+            for (let i = 0; i < d.checkedApps.length; ++i) {
+                const n = d.checkedApps[i].notice || {};
+                needsPrompt = needsPrompt || n.needsPrompt === true;
+                blocked = blocked || n.blocked === true;
+                const pkgs = n.packages || [];
+                for (let j = 0; j < pkgs.length; ++j)
+                    if (!packages.some(p => p.name === pkgs[j].name))
+                        packages.push(pkgs[j]);
+                const pubs = n.publishers || [];
+                for (let j = 0; j < pubs.length; ++j) {
+                    const at = publishers.findIndex(p => p.did === pubs[j].did);
+                    if (at < 0) {
+                        publishers.push(Object.assign({}, pubs[j]));
+                        continue;
+                    }
+                    const merged = Object.assign({}, publishers[at]);
+                    merged.packages = (merged.packages || []).concat((pubs[j].packages || []).filter(x => (merged.packages || []).indexOf(x) < 0));
+                    publishers[at] = merged;
+                }
+            }
+            return {
+                needsPrompt: needsPrompt,
+                blocked: blocked,
+                packages: packages,
+                publishers: publishers
+            };
+        }
+        // The install dialog's button says "anyway" over its warning.
+        readonly property string anyway: d.notice.needsPrompt === true ? qsTr(" anyway") : ""
         readonly property bool allInstalled: d.apps.length > 0 && d.installedApps.length === d.apps.length
 
         // What the ticked apps download: each app, and each package that
@@ -180,10 +267,10 @@ IntentDialog {
 
         readonly property string primaryText: {
             if (!d.added)
-                return d.count > 0 ? qsTr("Add and install (%1)").arg(d.count) : qsTr("Add repository");
+                return d.count > 0 ? Stages.fill(qsTr("Add and install%1 (%2)"), d.anyway, d.count) : qsTr("Add repository");
             if (!d.turnedOn)
-                return d.count > 0 ? qsTr("Turn on and install (%1)").arg(d.count) : qsTr("Turn on repository");
-            return qsTr("Install (%1)").arg(d.count);
+                return d.count > 0 ? Stages.fill(qsTr("Turn on and install%1 (%2)"), d.anyway, d.count) : qsTr("Turn on repository");
+            return Stages.fill(qsTr("Install%1 (%2)"), d.anyway, d.count);
         }
 
         // ── Progress and results ───────────────────────────────────────────
@@ -341,18 +428,50 @@ IntentDialog {
             }
         }
 
-        function itemText(item) {
+        // An item's pill, in Applications' words and colours (App Manager's
+        // install badge): queued and in flight in the warning colour, with
+        // the bytes while they move.
+        function pillText(item) {
             switch (item.state) {
             case "waiting":
-                return qsTr("Waiting");
+                return Stages.stageWord(Types.InstallStage.Queued);
             case "installing":
-                return item.fraction > 0 ? qsTr("Downloading · %1%").arg(Math.round(item.fraction * 100)) : qsTr("Starting…");
+                return Stages.progressWord({
+                    queued: false,
+                    transport: "http",
+                    received: item.received || 0,
+                    total: item.total || 0
+                });
             case "installed":
                 return Stages.stageWord(Types.InstallStage.Installed);
+            case "failed":
+                return Stages.stageWord(Types.InstallStage.Failed);
+            }
+            return qsTr("Skipped");
+        }
+
+        function pillColor(item) {
+            switch (item.state) {
+            case "waiting":
+            case "installing":
+                return Theme.palette.warning;
+            case "installed":
+                return Theme.palette.success;
+            case "failed":
+                return Theme.palette.error;
+            }
+            return Theme.palette.textTertiary;
+        }
+
+        // The line under an item's name: what it is, or why it isn't there.
+        function itemLine(item) {
+            switch (item.state) {
             case "skipped":
                 return qsTr("Skipped: %1").arg(d.skippedWords(item.reason));
+            case "failed":
+                return d.failedLine(item);
             }
-            return d.failedLine(item);
+            return [item.version ? "v" + item.version : "", item.name].filter(s => s !== "").join(" · ");
         }
 
         // U7: a failed row's one line, a few plain words that fit at 390. No
@@ -505,7 +624,7 @@ IntentDialog {
             LogosNotice {
                 objectName: "linkInstallAnotherLink"
                 Layout.fillWidth: true
-                visible: !!root.linkState.anotherLink && (root.phase === "working" || root.phase === "results")
+                shown: !!root.linkState.anotherLink && (root.phase === "working" || root.phase === "results")
                 severity: LogosNotice.Warning
                 message: root.phase === "results" ? qsTr("Another link was opened while this was installing. Open it again now.") : qsTr("Another link was opened. Open it again once this install is done.")
             }
@@ -542,14 +661,12 @@ IntentDialog {
                 }
             }
 
-            LogosText {
+            LogosNotice {
                 objectName: "linkInstallProblem"
                 Layout.fillWidth: true
-                visible: root.phase === "unreachable" || root.phase === "invalid"
-                text: (root.phase === "unreachable" ? qsTr("Basecamp couldn't reach %1.") : qsTr("%1 isn't a Basecamp repository.")).arg(d.repository.url || "") + d.sentence(root.linkState ? root.linkState.message : "") + " " + qsTr("Nothing was added or installed.")
-                font.pixelSize: Theme.typography.primaryText
-                color: Theme.palette.text
-                wrapMode: Text.WrapAnywhere
+                shown: root.phase === "unreachable" || root.phase === "invalid"
+                severity: LogosNotice.Error
+                message: (root.phase === "unreachable" ? qsTr("Basecamp couldn't reach %1.") : qsTr("%1 isn't a Basecamp repository.")).arg(d.repository.url || "") + d.sentence(root.linkState ? root.linkState.message : "") + " " + qsTr("Nothing was added or installed.")
             }
 
             // ── The source ─────────────────────────────────────────────────
@@ -673,7 +790,7 @@ IntentDialog {
             LogosNotice {
                 objectName: "linkInstallSameName"
                 Layout.fillWidth: true
-                visible: root.phase === "ready" && (d.repository.sameNameAs || "") !== ""
+                shown: root.phase === "ready" && (d.repository.sameNameAs || "") !== ""
                 severity: LogosNotice.Warning
                 message: qsTr("Another repository you added is also called %1. Check the address before you add this one.").arg(d.repository.sameNameAs || "")
             }
@@ -829,16 +946,15 @@ IntentDialog {
                                     }
                                 }
 
-                                LogosText {
+                                // A pill, as the install dialog's rows say a
+                                // package's state (PackageRowDelegate).
+                                LogosBadge {
                                     objectName: "linkInstallAppStatus_" + row.appName
                                     Layout.alignment: Qt.AlignVCenter
-                                    Layout.maximumWidth: rowContent.width / 3
                                     visible: !row.canCheck
                                     text: d.statusText(row.modelData.status)
-                                    font.pixelSize: Theme.typography.secondaryText
-                                    color: d.onRow(row, d.statusIsProblem(row.modelData.status) ? Theme.palette.error : Theme.palette.textSubtle)
-                                    horizontalAlignment: Text.AlignRight
-                                    wrapMode: Text.Wrap
+                                    color: d.statusIsProblem(row.modelData.status) ? Theme.palette.error : Theme.palette.textTertiary
+                                    radius: Theme.spacing.radiusLarge
                                 }
 
                                 // The arrow's slot stays on rows without details, so
@@ -878,13 +994,68 @@ IntentDialog {
                 }
             }
 
-            LogosText {
+            LogosNotice {
                 objectName: "linkInstallTooMany"
                 Layout.fillWidth: true
-                visible: root.phase === "ready" && d.count > d.maxApps
-                text: qsTr("Up to %1 apps at a time.").arg(d.maxApps)
-                font.pixelSize: Theme.typography.secondaryText
-                color: Theme.palette.error
+                shown: root.phase === "ready" && d.count > d.maxApps
+                severity: LogosNotice.Error
+                message: qsTr("Up to %1 apps at a time.").arg(d.maxApps)
+            }
+
+            // What the click installs, as the install dialog lists its
+            // "Dependency changes": the action's pill, the package, where it
+            // comes from, its version and who signed it.
+            ColumnLayout {
+                objectName: "linkInstallChanges"
+                Layout.fillWidth: true
+                visible: root.phase === "ready" && d.changes.length > 0
+                spacing: Theme.spacing.tiny
+
+                SectionTitle {
+                    text: qsTr("What changes")
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    color: Theme.palette.surfaceRecessed
+                    radius: Theme.spacing.radiusSmall
+                    border.color: Theme.palette.border
+                    border.width: Theme.size.borderWidth
+                    implicitHeight: changeList.implicitHeight + 2 * Theme.spacing.small
+
+                    LogosListView {
+                        id: changeList
+
+                        anchors.fill: parent
+                        anchors.margins: Theme.spacing.small
+                        model: d.changes
+                        spacing: Theme.spacing.tiny
+                        clip: true
+                        interactive: contentHeight > height
+                        implicitHeight: Math.min(4.5 * (contentHeight / Math.max(1, count)), Math.max(contentHeight, 0))
+
+                        delegate: ChangeRow {
+                            width: ListView.view ? ListView.view.width : 0
+                        }
+                    }
+                }
+            }
+
+            // The install dialog's warning, in its words, for what is ticked.
+            InstallTrustNotice {
+                objectName: "linkInstallTrustNotice"
+                Layout.fillWidth: true
+                trust: root.phase === "ready" ? d.notice : ({})
+            }
+
+            // Packages from elsewhere: the install dialog asks about them
+            // after the click, and this says so before it.
+            LogosNotice {
+                objectName: "linkInstallOutside"
+                Layout.fillWidth: true
+                shown: root.phase === "ready" && d.outside.length > 0
+                severity: LogosNotice.Warning
+                message: Stages.fill(qsTr("This needs %1, which its repository doesn't provide. Basecamp asks before it installs anything from another repository."), d.outside.join(", "))
             }
 
             // What the click does, in one line.
@@ -934,80 +1105,142 @@ IntentDialog {
                 Repeater {
                     model: root.phase === "working" || root.phase === "results" ? d.items : []
 
-                    delegate: ColumnLayout {
+                    // One card per app, as in the intent chooser: its icon
+                    // (the installed copy's, else the monogram), its name and
+                    // package, and its state as a pill, as Applications says it.
+                    delegate: Item {
                         id: item
 
                         required property var modelData
                         readonly property string itemName: item.modelData.name
                         readonly property bool failed: item.modelData.state === "failed"
+                        readonly property bool inFlight: item.modelData.state === "installing" || item.modelData.state === "waiting"
                         property bool expanded: false
 
+                        objectName: "linkInstallItem_" + item.itemName
                         Layout.fillWidth: true
-                        spacing: Theme.spacing.tiny
+                        implicitHeight: itemContent.implicitHeight + 2 * Theme.spacing.small
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.minimumHeight: Theme.touch ? Theme.size.touchTarget : 0
-                            spacing: Theme.spacing.small
+                        LogosFrame {
+                            anchors.fill: parent
+                            padding: 0
+                        }
 
-                            ColumnLayout {
+                        ColumnLayout {
+                            id: itemContent
+
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.margins: Theme.spacing.small
+                            spacing: Theme.spacing.tiny
+
+                            RowLayout {
                                 Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                spacing: 0
+                                Layout.minimumHeight: Theme.touch ? Theme.size.touchTarget : 0
+                                spacing: Theme.spacing.small
 
-                                LogosText {
-                                    Layout.fillWidth: true
-                                    text: item.modelData.displayName || item.itemName
-                                    font.pixelSize: Theme.typography.primaryText
-                                    color: Theme.palette.text
-                                    elide: Text.ElideRight
+                                // Decoration only (G1): the installed copy's icon, never
+                                // one the repository names.
+                                LogosTile {
+                                    objectName: "linkInstallItemIcon_" + item.itemName
+                                    Layout.preferredWidth: Theme.size.controlSmall
+                                    Layout.preferredHeight: Theme.size.controlSmall
+                                    Layout.alignment: Qt.AlignVCenter
+                                    label: item.modelData.displayName || item.itemName
+                                    source: item.modelData.iconSource || ""
+                                    tileSize: Theme.size.controlSmall
+                                    interactive: false
+                                    Accessible.ignored: true
                                 }
-                                // One short line; a failure's whole message is behind Details.
-                                LogosText {
-                                    id: stateLine
 
-                                    objectName: "linkInstallItemState_" + item.itemName
+                                ColumnLayout {
                                     Layout.fillWidth: true
-                                    text: d.itemText(item.modelData)
-                                    font.pixelSize: Theme.typography.secondaryText
-                                    color: item.failed ? Theme.palette.error : Theme.palette.textSecondary
-                                    elide: Text.ElideRight
+                                    Layout.alignment: Qt.AlignVCenter
+                                    spacing: 0
+
+                                    LogosText {
+                                        Layout.fillWidth: true
+                                        text: item.modelData.displayName || item.itemName
+                                        font.pixelSize: Theme.typography.primaryText
+                                        color: Theme.palette.text
+                                        elide: Text.ElideRight
+                                    }
+                                    // One short line; a failure's whole message is behind Details.
+                                    LogosText {
+                                        objectName: "linkInstallItemState_" + item.itemName
+                                        Layout.fillWidth: true
+                                        text: d.itemLine(item.modelData)
+                                        font.pixelSize: Theme.typography.secondaryText
+                                        color: item.failed ? Theme.palette.error : Theme.palette.textSubtle
+                                        elide: Text.ElideRight
+                                    }
+                                }
+
+                                LogosBadge {
+                                    id: pill
+
+                                    objectName: "linkInstallItemPill_" + item.itemName
+                                    Layout.alignment: Qt.AlignVCenter
+                                    // As wide as the widest count of bytes while it
+                                    // installs, so the row doesn't jump as they move.
+                                    Layout.preferredWidth: item.inFlight ? Math.ceil(widest.width) + leftPadding + rightPadding : implicitWidth
+                                    text: d.pillText(item.modelData)
+                                    color: d.pillColor(item.modelData)
+                                    radius: Theme.spacing.radiusLarge
+
+                                    TextMetrics {
+                                        id: widest
+
+                                        font: pill.labelItem.font
+                                        text: Downloads.widestProgressLabel
+                                    }
+
+                                    LogosProgressBar {
+                                        objectName: "linkInstallItemProgress_" + item.itemName
+                                        visible: item.modelData.state === "installing"
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: pill.borderWidth + 1
+                                        height: 3
+                                        from: 0
+                                        to: (item.modelData.total || 0) > 0 ? item.modelData.total : 1
+                                        value: item.modelData.received || 0
+                                        indeterminate: !Downloads.transferring(item.modelData.received || 0, item.modelData.total || 0)
+                                        trackColor: "transparent"
+                                        fillColor: Theme.colors.getColor(Theme.palette.warning, 0.95)
+                                    }
+                                }
+
+                                LogosButton {
+                                    objectName: "linkInstallItemDetails_" + item.itemName
+                                    Layout.alignment: Qt.AlignVCenter
+                                    compact: true
+                                    // A failure always has more to read than its line.
+                                    visible: item.failed && d.failedDetails(item.modelData) !== ""
+                                    text: item.expanded ? qsTr("Hide details") : qsTr("Details")
+                                    onClicked: item.expanded = !item.expanded
+                                }
+                                LogosButton {
+                                    objectName: "linkInstallItemOpen_" + item.itemName
+                                    Layout.alignment: Qt.AlignVCenter
+                                    compact: true
+                                    visible: item.modelData.state === "installed"
+                                    text: qsTr("Open")
+                                    onClicked: root.openRequested(item.itemName)
                                 }
                             }
 
-                            LogosButton {
-                                objectName: "linkInstallItemDetails_" + item.itemName
-                                Layout.alignment: Qt.AlignVCenter
-                                compact: true
-                                // A failure always has more to read than its line.
-                                visible: item.failed && d.failedDetails(item.modelData) !== ""
-                                text: item.expanded ? qsTr("Hide details") : qsTr("Details")
-                                onClicked: item.expanded = !item.expanded
+                            LogosSelectableText {
+                                objectName: "linkInstallItemError_" + item.itemName
+                                Layout.fillWidth: true
+                                visible: item.expanded
+                                text: item.failed ? d.failedDetails(item.modelData) : ""
+                                font.pixelSize: Theme.typography.secondaryText
+                                color: Theme.palette.textSecondary
+                                wrapMode: TextEdit.Wrap
                             }
-                            LogosButton {
-                                objectName: "linkInstallItemOpen_" + item.itemName
-                                Layout.alignment: Qt.AlignVCenter
-                                compact: true
-                                visible: item.modelData.state === "installed"
-                                text: qsTr("Open")
-                                onClicked: root.openRequested(item.itemName)
-                            }
-                        }
-
-                        LogosProgressBar {
-                            Layout.fillWidth: true
-                            visible: item.modelData.state === "installing"
-                            value: item.modelData.fraction || 0
-                        }
-
-                        LogosSelectableText {
-                            objectName: "linkInstallItemError_" + item.itemName
-                            Layout.fillWidth: true
-                            visible: item.expanded
-                            text: item.failed ? d.failedDetails(item.modelData) : ""
-                            font.pixelSize: Theme.typography.secondaryText
-                            color: Theme.palette.textSecondary
-                            wrapMode: TextEdit.Wrap
                         }
                     }
                 }
@@ -1016,7 +1249,7 @@ IntentDialog {
             LogosText {
                 Layout.fillWidth: true
                 visible: root.phase === "working" && d.progress.step !== "adding"
-                text: qsTr("Hide lets it go on. Applications shows each install, and a notification says when it's done.")
+                text: qsTr("Hide lets it go on. Applications shows each install, and Basecamp tells you when it's done.")
                 font.pixelSize: Theme.typography.secondaryText
                 color: Theme.palette.textSubtle
                 wrapMode: Text.Wrap
@@ -1206,7 +1439,7 @@ IntentDialog {
 
             LogosNotice {
                 Layout.fillWidth: true
-                visible: (d.repository.sameNameAs || "") !== ""
+                shown: (d.repository.sameNameAs || "") !== ""
                 severity: LogosNotice.Warning
                 message: qsTr("Another repository you added is also called %1.").arg(d.repository.sameNameAs || "")
             }
@@ -1351,8 +1584,12 @@ IntentDialog {
                     id: willInstall
 
                     objectName: "linkInstallDetailsWillInstall"
-                    model: page.packages.filter(p => p.state === "install")
-                    delegate: PackageLine {}
+                    model: page.packages.filter(p => p.state === "install").map(p => Object.assign({
+                            action: "install"
+                        }, p))
+                    delegate: ChangeRow {
+                        Layout.fillWidth: true
+                    }
                 }
                 DetailsLabel {
                     text: qsTr("Already have")
@@ -1407,6 +1644,36 @@ IntentDialog {
             AddressRow {
                 url: d.repository.url || ""
             }
+        }
+    }
+
+    // A row of the install dialog's "Dependency changes": the action's pill,
+    // "name (repository)  vX", and who signed it.
+    component ChangeRow: RowLayout {
+        id: change
+
+        required property var modelData
+
+        spacing: Theme.spacing.small
+
+        ChangeChip {
+            action: change.modelData.action
+        }
+        LogosText {
+            objectName: "linkInstallChange_" + change.modelData.name
+            Layout.fillWidth: true
+            Layout.maximumWidth: Math.ceil(implicitWidth)
+            text: change.modelData.name + " (" + d.repoName + ")" + (change.modelData.version ? "  v" + change.modelData.version : "")
+            font.pixelSize: Theme.typography.primaryText
+            color: Theme.palette.text
+            elide: Text.ElideMiddle
+        }
+        InstallTrustMark {
+            objectName: "linkInstallChangeTrust_" + change.modelData.name
+            verdict: change.modelData.trust
+        }
+        Item {
+            Layout.fillWidth: true
         }
     }
 
