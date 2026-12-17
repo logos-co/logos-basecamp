@@ -1,6 +1,7 @@
-// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/ViewConsoleFrames.cpp restricted/ViewLog.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
+// srcdeps: views/IViewSurfaceHost.h views/InProcessQmlSurface.h views/InProcessQmlSurface.cpp views/ShellViewHost.cpp views/ShellPromptDialog.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp QmlHotReload.cpp restricted/QmlSandbox.cpp restricted/ViewConsoleFrames.cpp restricted/ViewLog.cpp restricted/QmlOpenUrlRefusal.cpp restricted/DenyAllNAMFactory.cpp restricted/DenyAllNetworkAccessManager.cpp restricted/DenyAllReply.cpp restricted/RestrictedUrlInterceptor.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp views/HostControlFrames.cpp
 // libdeps: Qt6::QmlPrivate
 
+#include "../app/restricted/QmlOpenUrlRefusal.h"
 #include "../app/restricted/RestrictedUrlInterceptor.h"
 #include "../app/restricted/SandboxLogging.h"
 #include "../app/restricted/ViewLog.h"
@@ -15,6 +16,7 @@
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -357,6 +359,39 @@ private slots:
         QCOMPARE(dropped, 1);
         // 1 MiB of lines of about 1,030 bytes each.
         QVERIFY2(named > 900 && named < 1100, qPrintable(QString::number(named)));
+    }
+
+    // Qt.openUrlExternally in a loop (Fable's view-log review §3): the shell's provider logs the first 200
+    // refusals of the process, the URL's scheme cut at 64 bytes, then one line saying the rest are not.
+    // The call doesn't say which engine made it, so the limit is the process's; any engine shows it.
+    void openUrlRefusalsAreBounded()
+    {
+        logos::restricted::installQmlOpenUrlRefusal();
+        logos::restricted::resetQmlOpenUrlRefusalBudgetForTesting();
+        const auto remove = qScopeGuard([] { logos::restricted::removeQmlOpenUrlRefusalForTesting(); });
+        captured().clear();
+        g_quiet = true;
+        {
+            QQmlEngine engine;
+            QQmlComponent component(&engine);
+            component.setData("import QtQml\nQtObject { Component.onCompleted: for (var i = 0; i < 250; ++i) "
+                              "Qt.openUrlExternally('" + QByteArray(1000, 'a') + ":x') }\n",
+                              QUrl(QStringLiteral("file:///opener/Main.qml")));
+            std::unique_ptr<QObject> object(component.create());
+            QVERIFY(object);
+        }
+        g_quiet = false;
+        const QList<Line> blocked = holding(captured(), QStringLiteral("Blocked Qt.openUrlExternally"));
+        QCOMPARE(blocked.size(), 200);
+        QCOMPARE(blocked.first().category, QStringLiteral("logos.basecamp.sandbox"));
+        QCOMPARE(blocked.first().text,
+                 QStringLiteral("Blocked Qt.openUrlExternally of a ") + QString(64, QLatin1Char('a'))
+                     + QStringLiteral(": URL: no QML in Logos Basecamp opens a link through Qt (the scheme cut, "
+                                      "936 bytes more)"));
+        const QList<Line> more = holding(captured(), QStringLiteral("More Qt.openUrlExternally refusals"));
+        QVERIFY2(more.size() == 1, qPrintable(dump(more)));
+        QCOMPARE(more.first().text,
+                 QStringLiteral("More Qt.openUrlExternally refusals are not logged: the first 200 were"));
     }
 
     // A view's text is cut at 1,500 bytes, with how many are not shown.

@@ -33,22 +33,29 @@ class RefusalBudget {
 public:
     static constexpr int kLogged = 200;
 
-    explicit RefusalBudget(const QString& label) : m_label(label) {}
+    // `label`: the plugin the refusals are for, if one. `what`: what is refused, when not one engine's
+    // refusals ("Qt.openUrlExternally refusals").
+    explicit RefusalBudget(const QString& label, const QString& what = QString()) : m_label(label), m_what(what) {}
 
-    // Whether to log this refusal. The first one past the budget logs the line that says so.
+    // Whether to log this refusal. The first one past the budget logs the line that says so. Past it, no
+    // more counting, so the count cannot wrap and start logging again (Fable's view-log review §5).
     bool take()
     {
+        if (m_taken.load(std::memory_order_relaxed) > kLogged) return false;
         const int n = ++m_taken;
         if (n == kLogged + 1)
             qCWarning(lcBasecampSandbox).noquote()
-                << QStringLiteral("More refusals%1 are not logged: the first %2 were")
-                       .arg(m_label.isEmpty() ? QString() : QStringLiteral(" for plugin=") + quoted(m_label))
+                << QStringLiteral("More %1 are not logged: the first %2 were")
+                       .arg(!m_what.isEmpty()   ? m_what
+                            : m_label.isEmpty() ? QStringLiteral("refusals")
+                                                : QStringLiteral("refusals for plugin=") + quoted(m_label))
                        .arg(kLogged);
         return n <= kLogged;
     }
 
 private:
     const QString m_label;
+    const QString m_what;
     std::atomic<int> m_taken{0};
 };
 

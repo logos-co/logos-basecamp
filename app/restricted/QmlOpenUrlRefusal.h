@@ -7,7 +7,10 @@
 // when its library loads, and that one calls QDesktopServices::openUrl, which hands the URL to the
 // system's opener: a program started, or an address fetched. A handler per scheme cannot close that
 // (any scheme reaches the opener). This installs a provider of the shell's own over Qt Quick's: it
-// passes the other five calls to the one it replaced and answers false to openUrlExternally.
+// passes the other five calls to the one it replaced and answers false to openUrlExternally. It logs the
+// first 200 refusals of the process, the URL's scheme cut at 64 bytes, then one line saying the rest are
+// not (Fable's view-log review §3): a view calling it in a loop would otherwise fill the log with lines
+// in the shell's own category.
 //
 // Rule: the shell's own QML never calls Qt.openUrlExternally (tst_qml_sandbox checks it). A link the
 // shell opens goes through C++ (RevealInFileManager.cpp: `open -R`, `explorer.exe`,
@@ -28,5 +31,8 @@ bool qmlOpenUrlRefusalInstalled();
 
 // Tests: put back the provider it replaced, so a control can measure Qt's own path.
 void removeQmlOpenUrlRefusalForTesting();
+
+// Tests: a fresh limit of 200 logged refusals. Not thread-safe: no engine may be running.
+void resetQmlOpenUrlRefusalBudgetForTesting();
 
 }  // namespace logos::restricted
