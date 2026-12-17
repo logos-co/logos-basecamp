@@ -288,7 +288,11 @@
           appOpenmetricsUi = openmetrics-ui.packages.${system}.default;
           logosDesignSystem = logos-design-system.packages.${system}.default;
           logosQtMcp = logos-qt-mcp.packages.${system}.default;
-          dirBundler = nix-bundle-dir.bundlers.${system}.qtApp;
+          # [G1202] On Linux every bundle (bin-bundle-dir, the mock bundle, the AppImage) also goes through
+          # nix/glibc-repoint.nix, so it asks Ubuntu 26.04's glibc for nothing it lacks; macOS is unchanged.
+          dirBundler = drv:
+            let bundle = nix-bundle-dir.bundlers.${system}.qtApp drv;
+            in if pkgs.stdenv.isLinux then import ./nix/glibc-repoint.nix { inherit pkgs bundle; } else bundle;
         }
       );
     in
@@ -539,6 +543,38 @@ PY
           phase5-e2e-test = phase5E2ETest;
         }
         // lib.optionalAttrs pkgs.stdenv.isLinux {
+          # [G1202] The Linux floor, Ubuntu 26.04: the gate over what ships, its controls, and the step's test.
+          glibc-gate = import ./nix/glibc-gate.nix { inherit pkgs; bundle = binBundleDir; };
+          glibc-gate-negative = import ./nix/glibc-gate.nix {
+            inherit pkgs;
+            controls = [
+              {
+                name = "the bundle before the step";
+                dir = binBundleDir.unrepointed;
+                expect = [ "GLIBC_2.44 libQt6Qml.so.6.12.1" "GLIBC_2.44 libsqlite3.so.3.54.1" ];
+              }
+              {
+                name = "26.11's own sqlite";
+                dir = lib.getLib pkgs.sqlite;
+                expect = [ "GLIBC_2.44 libsqlite3.so.3.54.1" "GLIBC_2.44 libsqlite3.54.1.so" ];
+              }
+              {
+                name = "version needs only the dynamic section shows";
+                dir = pkgs.runCommand "libsqlite3-without-sections" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+                  mkdir -p $out/lib
+                  python3 ${./nix/glibc-repoint-test.py} drop-sections \
+                    ${lib.getLib pkgs.sqlite}/lib/libsqlite3.so.3.54.1 $out/lib/libsqlite3.so.3.54.1
+                '';
+                expect = [ "- libsqlite3.so.3.54.1" ];
+              }
+            ] ++ lib.optional pkgs.stdenv.hostPlatform.isx86_64 {
+              name = "26.11's spdlog, with no markers allowed";
+              dir = lib.getLib pkgs.spdlog;
+              markers = "";
+              expect = [ "GLIBC_ABI_GNU2_TLS libspdlog.so.${pkgs.spdlog.version}" ];
+            };
+          };
+          glibc-repoint-test = import ./nix/glibc-repoint-test.nix { inherit pkgs; };
           wayland-isolation-test = import ./nix/wayland-isolation-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime logosDesignSystem
                     lcnQtGuard viewHostSandbox;
@@ -672,6 +708,9 @@ PY
           echo "$apps" > $out
         '';
       } // lib.optionalAttrs pkgs.stdenv.isLinux {
+        glibc-gate = self.packages.${system}.glibc-gate;
+        glibc-gate-negative = self.packages.${system}.glibc-gate-negative;
+        glibc-repoint-test = self.packages.${system}.glibc-repoint-test;
         wayland-isolation-test = self.packages.${system}.wayland-isolation-test;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [G1060] Core's link check on the archive built here on hostPkgs (nix/view-host-sandbox.nix).

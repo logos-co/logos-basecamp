@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# [G1202] linux-floor-check.sh <AppImage> [<work folder>]: the AppImage on this host, which is the Linux floor
+# (Ubuntu 26.04) or later. These are the checks the README's "Ubuntu 26.04 or later" rests on; CI's
+# linux-floor job runs them on its 26.04 runners. Run it as an ordinary user, with python3, readelf
+# (binutils; or READELF=<path>), ldd, Xvfb, weston and fusermount3 (fuse3) on PATH. Exits 1 if a check fails.
+#
+#   1. No ELF file in the AppImage asks for a GLIBC_2.* above the floor's 2.43 (FLOOR_GLIBC).
+#   2. `ldd -r` over every ELF file, LD_LIBRARY_PATH=usr/lib as AppRun sets it: nothing missing.
+#   3. The bundled libsqlite3, loaded by this host's python3 and libm, computes cosh and sinh
+#      (scripts/sqlite-cosh.py --check).
+#   4. 40 s offscreen, then 40 s under Xvfb (xcb): still running.
+#   5. The AppImage file itself (FUSE) under a headless weston, QT_QPA_PLATFORM unset, one app's view opened
+#      (--uri basecamp://app/package_manager_ui): still running at 75 s, Wayland's plugin in the main
+#      process, the view host running with NoNewPrivs 1 and Seccomp 2, and the log's "confined, Landlock ABI"
+#      line.
+#
+# HOST_FILES=<file>: also writes the host's files that the AppImage's processes mapped during 4 and 5, each
+# with the package that owns it (dpkg -S), for the README's list of host libraries.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+app=$(realpath "${1:?usage: linux-floor-check.sh <AppImage> [<work folder>]}")
+w=${2:-$(mktemp -d)}
+floor=${FLOOR_GLIBC:-2.43}
+readelf=${READELF:-readelf}
+mkdir -p "$w" && w=$(realpath "$w")
+me=$(id -u)
+failed=0
+pass() { echo "PASS $*"; }
+fail() { echo "FAIL $*"; failed=1; }
+isElf() { [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
+
+echo "== $(. /etc/os-release && echo "$PRETTY_NAME"); $(ldd --version | head -1); kernel $(uname -r); $(uname -m)"
+echo "   LSMs $(cat /sys/kernel/security/lsm 2>/dev/null || echo unknown); AppImage $app"
+cp "$app" "$w/floor.AppImage" && chmod 755 "$w/floor.AppImage"
+rm -rf "$w/squashfs-root"
+(cd "$w" && ./floor.AppImage --appimage-extract > /dev/null) || { fail "the AppImage does not extract"; exit 1; }
+root=$w/squashfs-root
+mapfile -d '' elves < <(find "$root" -type f -print0)
+
+# 1
+: > "$w/needs.txt"
+n=0
+for f in "${elves[@]}"; do
+  isElf "$f" || continue
+  n=$((n + 1))
+  "$readelf" -W -V "$f" | awk -v f="${f#"$root"/}" '/^Version needs section/ { s = 1 } s && $2 == "Name:" && $3 ~ /^GLIBC_2\./ { print $3, f }' >> "$w/needs.txt"
+done
+above=$(awk -v floor="$floor" '{ v = substr($1, 7); split(v, a, "."); split(floor, b, ".");
+  if (a[1] + 0 > b[1] + 0 || (a[1] + 0 == b[1] + 0 && a[2] + 0 > b[2] + 0)) print "  " $0 }' "$w/needs.txt" | sort -u)
+if [ "$n" -gt 0 ] && grep -q . "$w/needs.txt" && [ -z "$above" ]; then
+  pass "1. $n ELF files, none asks for more than GLIBC_$floor (highest $(cut -d' ' -f1 "$w/needs.txt" | sort -uV | tail -1))"
+else
+  fail "1. $n ELF files; above GLIBC_$floor:"; printf '%s\n' "$above"
+fi
+
+# 2
+problems=$(for f in "${elves[@]}"; do
+  isElf "$f" || continue
+  LD_LIBRARY_PATH=$root/usr/lib ldd -r "$f" 2>&1 | grep -E 'not found|undefined symbol' | sed "s|^|${f#"$root"/}: |"
+done)
+if [ -z "$problems" ]; then pass "2. ldd -r: nothing missing"
+else fail "2. ldd -r: $(wc -l <<< "$problems") problems:"; head -20 <<< "$problems" | sed 's/^/  /'; fi
+
+# 3
+sq=$(find "$root" -type f -name 'libsqlite3.so*' | head -1)
+said=$(python3 "$here/sqlite-cosh.py" --check "$sq" 2>&1)
+if [ $? = 0 ]; then pass "3. ${sq#"$root"/} under this host's libm: $said"
+else fail "3. ${sq#"$root"/}: $said"; fi
+
+# 4 and 5
+ours="($root/|\\.mount_floor\\.[^/ ]*/)"
+: > "$w/maps.txt"
+stop() {
+  pkill -TERM -u "$me" -f "$ours" 2>/dev/null; sleep 4
+  pkill -KILL -u "$me" -f "$ours" 2>/dev/null; sleep 1
+}
+start() {  # <name> <seconds> <env and command…>: 0 if still running at the end
+  local name=$1 secs=$2 i; shift 2
+  rm -rf "$w/home" "$w/xdg" && mkdir -p "$w/home" "$w/xdg" && chmod 700 "$w/xdg"
+  env -i HOME="$w/home" XDG_RUNTIME_DIR="$w/xdg" PATH=/usr/bin:/bin LANG=C.UTF-8 LOGOS_NO_SCHEME_REGISTER=1 "$@" \
+    > "$w/$name.log" 2>&1 &
+  local p=$!
+  for i in $(seq 1 "$secs"); do sleep 1; kill -0 "$p" 2>/dev/null || break; done
+  if ! kill -0 "$p" 2>/dev/null; then
+    wait "$p"; echo "  $name: exited $? before $secs s"
+    grep -E 'GLIBC|symbol lookup error|cannot open shared object|platform plugin|Segmentation|Aborted' "$w/$name.log" \
+      | head -5 | cut -c1-200 | sed 's/^/    /'
+    stop; return 1
+  fi
+  for q in $(pgrep -u "$me" -f "$ours"); do
+    awk '$6 ~ /^\// { print $6 }' "/proc/$q/maps" 2>/dev/null
+  done | grep -vE "^($w/|/dev/|/memfd:|/proc/)|/\\.mount_floor\\." >> "$w/maps.txt"
+  return 0
+}
+main() { pgrep -u "$me" -f "${ours}usr/bin/LogosBasecamp( |\$)" | head -1; }
+plugin() { grep -oE 'libq(wayland|xcb|offscreen)\.so' "/proc/$1/maps" 2>/dev/null | sort -u | paste -sd' '; }
+
+if start offscreen 40 QT_QPA_PLATFORM=offscreen "$root/AppRun" --new-instance; then
+  pass "4. offscreen: running at 40 s; $(plugin "$(main)")"; stop
+else fail "4. offscreen"; fi
+
+display=:97
+Xvfb "$display" -screen 0 1280x800x24 -nolisten tcp > "$w/xvfb.log" 2>&1 &
+x=$!; sleep 3
+if start xcb 40 DISPLAY="$display" QT_QPA_PLATFORM=xcb "$root/AppRun" --new-instance; then
+  pass "4. xcb: running at 40 s; $(plugin "$(main)")"; stop
+else fail "4. xcb"; fi
+kill "$x" 2>/dev/null; wait "$x" 2>/dev/null
+
+rm -rf "$w/wl" && mkdir -p "$w/wl" && chmod 700 "$w/wl"
+XDG_RUNTIME_DIR=$w/wl weston --backend=headless --renderer=pixman --socket=wl-floor --width=1280 --height=800 \
+  --idle-time=0 > "$w/weston.log" 2>&1 &
+ws=$!; sleep 4
+if ! kill -0 "$ws" 2>/dev/null; then
+  fail "5. weston did not start"; tail -5 "$w/weston.log" | sed 's/^/  /'
+elif start wayland-view 75 XDG_RUNTIME_DIR="$w/wl" XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wl-floor \
+    "$w/floor.AppImage" --new-instance --user-dir "$w/home/bc" --intents-attention immediate \
+    --uri basecamp://app/package_manager_ui; then
+  m=$(main); vh=$(pgrep -u "$me" -f "${ours}[^ ]*basecamp-qml-host" | head -1)
+  status=$([ -n "$vh" ] && grep -E '^(NoNewPrivs|Seccomp):' "/proc/$vh/status" | paste -sd' ' | tr -s '\t ' ' ')
+  confined=$(grep -rhoE 'confined, Landlock ABI [0-9]+' "$w/wayland-view.log" "$w/home" 2>/dev/null | head -1)
+  echo "  main process $(plugin "$m"); view host ${vh:-none}: $status; ${confined:-no confined line}"
+  if [ "$(plugin "$m")" = libqwayland.so ] && [ "$status" = "NoNewPrivs: 1 Seccomp: 2" ] && [ -n "$confined" ]; then
+    pass "5. the AppImage file under Wayland: running at 75 s, one view open and confined ($confined)"
+  else
+    fail "5. the AppImage file under Wayland: running, but not as expected"
+  fi
+  stop
+else fail "5. the AppImage file under Wayland"; fi
+kill "$ws" 2>/dev/null; wait "$ws" 2>/dev/null
+
+if [ -n "${HOST_FILES:-}" ]; then
+  sort -u "$w/maps.txt" | while IFS= read -r f; do
+    pkg=$(dpkg -S "$f" 2>/dev/null | head -1 | cut -d: -f1)
+    [ -n "$pkg" ] || pkg=$(dpkg -S "$(realpath "$f")" 2>/dev/null | head -1 | cut -d: -f1)
+    [ -n "$pkg" ] || pkg=$(dpkg -S "${f#/usr}" 2>/dev/null | head -1 | cut -d: -f1)
+    printf '%s\t%s\n' "${pkg:--}" "$f"
+  done > "$HOST_FILES"
+  echo "  host files mapped: $(wc -l < "$HOST_FILES"), from $(cut -f1 "$HOST_FILES" | sort -u | grep -vc '^-$') packages"
+fi
+[ "$failed" = 0 ] && echo "linux-floor-check: all passed" || echo "linux-floor-check: FAILED"
+exit "$failed"

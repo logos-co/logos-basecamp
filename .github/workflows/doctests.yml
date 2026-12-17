@@ -188,7 +188,10 @@ jobs:
           - basecamp-module-unload
           - basecamp-deep-links
           - basecamp-intents
-    runs-on: ${{ matrix.os }}
+    # [G1202] The bundle runs here outside Nix, on the host's own glibc, so the Linux runner is the floor,
+    # Ubuntu 26.04, by name: ubuntu-latest moves to 26.04 only gradually. The matrix keeps the name
+    # ubuntu-latest, which the artifacts and the report pages use.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-26.04' || matrix.os }}
     timeout-minutes: 60
 
     steps:

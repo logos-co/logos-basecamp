@@ -69,6 +69,57 @@ jobs:
           name: appimage-${{ matrix.arch }}
           path: logos-basecamp-*.AppImage
 
+  # [G1202] The Linux floor. The AppImage asks the host for glibc 2.43 at most, so it runs on Ubuntu 26.04
+  # or later: the gate and the glibc step's test check that in Nix, and then the AppImage this job builds
+  # starts on the runner, which is 26.04 itself (scripts/linux-floor-check.sh: needs, ldd -r, the bundled
+  # sqlite under the host's libm, offscreen and xcb starts, and the AppImage file under Wayland with one
+  # app's view open and confined). The README's "Ubuntu 26.04 or later" rests on this job on both runners.
+  linux-floor:
+    environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64-linux
+            runner: ubuntu-26.04
+          - arch: aarch64-linux
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: logos-co/setup-nix-cache-action@v1
+        with:
+          attic-token-ci: ${{ secrets.ATTIC_TOKEN_CI }}
+          attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
+
+      - name: The glibc step's test, the gate and its controls
+        run: nix build .#glibc-repoint-test .#glibc-gate .#glibc-gate-negative --no-link -L
+
+      - name: Build bin-appimage
+        run: nix build .#bin-appimage --out-link result-appimage
+
+      - name: What the start check needs from the runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fuse3 xvfb weston binutils python3
+
+      - name: The AppImage on Ubuntu 26.04
+        run: |
+          app=$(find -L result-appimage -name '*.AppImage' -type f -print -quit)
+          HOST_FILES="$RUNNER_TEMP/floor/host-files.txt" scripts/linux-floor-check.sh "$app" "$RUNNER_TEMP/floor"
+          cat "$RUNNER_TEMP/floor/host-files.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: linux-floor-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/floor/*.log
+            ${{ runner.temp }}/floor/*.txt
+            ${{ runner.temp }}/floor/home/**/*.log
+
   # ────────────────────────────────────────────────────────────────────────
   # Windows. A CROSS build on an ordinary Linux runner -- nix does not run on
   # Windows, so there is no Windows runner in this workflow; the executing of
