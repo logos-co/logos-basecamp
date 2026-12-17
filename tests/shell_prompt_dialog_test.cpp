@@ -18,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QtTest>
 
 #include <functional>
@@ -132,6 +133,56 @@ private slots:
         r.fields[0].minBytes = 0;
         ShellPromptDialog none(nullptr, QStringLiteral("demo"), r);
         QVERIFY(okOf(&none)->isEnabled());
+    }
+
+    // recheck() counts a value's UTF-8 bytes without making them (ShellPromptDialog::utf8Size), and must
+    // count what toUtf8() makes, which takeValues() hands on. A lone surrogate counts none: Qt 6.10.2's
+    // toUtf8() drops it (its '?' goes through a copy of the pointer). The `bytes` column is what toUtf8()
+    // made then, so a Qt that changes it turns this red.
+    void utf8SizeCountsWhatToUtf8Makes_data()
+    {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<qsizetype>("bytes");
+        const auto units = [](std::initializer_list<char16_t> u) {
+            return QString(reinterpret_cast<const QChar*>(u.begin()), qsizetype(u.size()));
+        };
+        QTest::newRow("empty") << QString() << qsizetype(0);
+        QTest::newRow("ASCII") << QStringLiteral("abc") << qsizetype(3);
+        QTest::newRow("each width's ends") << units({0x0, 0x7f, 0x80, 0x7ff, 0x800, 0xffff}) << qsizetype(12);
+        QTest::newRow("a surrogate pair") << QStringLiteral("a\U0001F600") << qsizetype(5);
+        QTest::newRow("a lone high surrogate") << units({u'a', 0xd800, u'b'}) << qsizetype(2);
+        QTest::newRow("a lone low surrogate") << units({0xdc00, u'b'}) << qsizetype(1);
+        QTest::newRow("a high surrogate at the end") << units({u'a', 0xd800}) << qsizetype(1);
+        QTest::newRow("two highs, then a low") << units({0xd800, 0xd800, 0xdc00}) << qsizetype(4);
+        QTest::newRow("a low, then a pair") << units({0xdc00, 0xdbff, 0xdfff}) << qsizetype(4);
+    }
+
+    void utf8SizeCountsWhatToUtf8Makes()
+    {
+        QFETCH(QString, text);
+        QFETCH(qsizetype, bytes);
+        QCOMPARE(text.toUtf8().size(), bytes);
+        QCOMPARE(ShellPromptDialog::utf8Size(text), bytes);
+    }
+
+    // The same, on 20,000 strings of random UTF-16 units, surrogates often, from a fixed seed.
+    void utf8SizeCountsWhatToUtf8MakesOnRandomText()
+    {
+        QRandomGenerator random(20261216);
+        for (int n = 0; n < 20000; ++n) {
+            QString text(random.bounded(0, 24), Qt::Uninitialized);
+            for (QChar& c : text) {
+                const quint32 pick = random.bounded(6u);
+                c = QChar(char16_t(pick == 0   ? random.bounded(0x80u)
+                                   : pick == 1 ? 0x80 + random.bounded(0x780u)
+                                   : pick == 2 ? 0x800 + random.bounded(0xd000u)
+                                   : pick == 3 ? 0xe000 + random.bounded(0x2000u)
+                                               : 0xd800 + random.bounded(0x800u)));
+            }
+            QVERIFY2(ShellPromptDialog::utf8Size(text) == text.toUtf8().size(),
+                     qPrintable(QString::fromLatin1(QByteArray(reinterpret_cast<const char*>(text.utf16()),
+                                                               text.size() * 2).toHex())));
+        }
     }
 
     // Q4: the request's own rules, checked by the shell whatever the view host says. With no label the

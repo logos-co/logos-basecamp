@@ -10,9 +10,13 @@
 // - 1 to 4 fields, each a password line; `confirm` asks twice and the sheet refuses a mismatch itself;
 //   each value is held to its field's declared size in UTF-8 bytes, least and largest (OK stays off
 //   below the least, Q4), and to kMaxSecretBytes [IMPL];
-// - the values leave as UTF-8 bytes in buffers the caller owns and wipes. Qt's line edit keeps the
-//   typed text in its own string, which the shell cannot wipe; the shell is trusted (A3), and the
-//   rule is that no secret reaches a view's engine or a log;
+// - the values leave as UTF-8 bytes in buffers the caller owns and wipes. Nothing else is wiped: Qt's
+//   line edit keeps what was typed in its own string, in its undo history (an entry per character,
+//   in password mode too) and in the buffers it freed, unzeroed, as the text grew or was cleared, and
+//   Qt offers no way to erase them (QLineEdit has no setUndoRedoEnabled). So clearing the fields
+//   erases nothing, and the sheet doesn't pretend to. A documented limit (docs/project.md, Known
+//   Limitations, "A typed secret stays in the shell's memory"): reading a secret back needs the shell process's memory or a core dump of it. The
+//   shell is trusted (A3), and the rule is that no secret reaches a view's engine or a log;
 // - a view's QML `Shortcut` takes no key typed into the sheet. For that the shell relies on
 //   QtQuick.Templates' shortcut context matcher (Fable's K1/P1 review §2). Qt Quick's own matches an
 //   application shortcut whichever window is in front, the sheet included (qquickshortcut.cpp), so a
@@ -36,6 +40,7 @@
 #include <QDialog>
 #include <QList>
 #include <QString>
+#include <QStringView>
 
 class QDialogButtonBox;
 class QLabel;
@@ -50,7 +55,6 @@ class ShellPromptDialog final : public QDialog {
 
 public:
     ShellPromptDialog(QWidget* parent, const QString& appLabel, const logos::qt::view::PromptRequest& request);
-    ~ShellPromptDialog() override;
 
     // The lines a prompt's text may have [IMPL] (Q4): 1024 bytes of newlines would be a sheet taller than
     // the screen.
@@ -60,8 +64,14 @@ public:
     static QString checkRequest(const logos::qt::view::PromptRequest& request);
     // The bytes field `i` may hold.
     static int limitOf(const logos::qt::view::PromptField& field);
+    // The UTF-8 bytes QString::toUtf8() makes of `text`, counted without making them: recheck() runs at
+    // each key, and a copy would be one more the shell doesn't wipe. 1 to 3 per UTF-16 unit, 4 per
+    // surrogate pair, none for a lone surrogate, which toUtf8() drops (Qt 6.10.2,
+    // QUtf8::convertFromUnicode). shell_prompt_dialog_test holds it to toUtf8().
+    static qsizetype utf8Size(QStringView text);
 
-    // The values typed, one per field; the line edits are emptied. Only after the sheet was accepted.
+    // The values typed, one per field; the line edits are emptied, which erases nothing (above). Only
+    // after the sheet was accepted.
     logos::qt::view::SecretValues takeValues();
     // Why OK is off, or empty (tests).
     QString problem() const;

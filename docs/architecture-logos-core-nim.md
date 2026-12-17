@@ -381,7 +381,7 @@ sequenceDiagram
     Bridge->>RLN: Invoke _sensitive method over bound route
     RLN-->>Bridge: CBOR response (ok or {failure: {code, detail}})
     Bridge-->>Host: call result (sensitive: true)
-    Host->>Host: Wipe password string & wire CBOR buffers
+    Host->>Host: Wipe the UTF-8 secret and wire CBOR buffers (not the line edit's own copies, see project.md Known Limitations)
     Host-->>QML: cb({ submitted: true, unlocked: true/false, error? })
 ```
 

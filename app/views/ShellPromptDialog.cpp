@@ -62,6 +62,26 @@ QString ShellPromptDialog::checkRequest(const qv::PromptRequest& request)
     return {};
 }
 
+qsizetype ShellPromptDialog::utf8Size(QStringView text)
+{
+    qsizetype bytes = 0;
+    for (qsizetype i = 0; i < text.size(); ++i) {
+        const char16_t u = text[i].unicode();
+        if (u < 0x80) {
+            bytes += 1;
+        } else if (u < 0x800) {
+            bytes += 2;
+        } else if (!QChar::isSurrogate(u)) {
+            bytes += 3;
+        } else if (QChar::isHighSurrogate(u) && i + 1 < text.size() && QChar::isLowSurrogate(text[i + 1].unicode())) {
+            bytes += 4;
+            ++i;
+        }
+        // A lone surrogate: none.
+    }
+    return bytes;
+}
+
 int ShellPromptDialog::limitOf(const qv::PromptField& field)
 {
     return field.maxBytes > 0 && field.maxBytes < static_cast<std::uint32_t>(kMaxSecretBytes)
@@ -112,20 +132,12 @@ ShellPromptDialog::ShellPromptDialog(QWidget* parent, const QString& appLabel, c
     recheck();
 }
 
-ShellPromptDialog::~ShellPromptDialog()
-{
-    for (Row& r : m_rows) {
-        if (r.value) r.value->clear();
-        if (r.again) r.again->clear();
-    }
-}
-
 void ShellPromptDialog::recheck()
 {
     QString why;
     bool tooShort = false;
     for (const Row& r : std::as_const(m_rows)) {
-        const qsizetype bytes = r.value->text().toUtf8().size();
+        const qsizetype bytes = utf8Size(r.value->text());
         if (bytes > r.limit) {
             why = tr("A value is over %1 bytes.").arg(r.limit);
             break;
@@ -161,6 +173,7 @@ qv::SecretValues ShellPromptDialog::takeValues()
         out.emplace_back(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
                          reinterpret_cast<const std::uint8_t*>(bytes.constData()) + bytes.size());
         bytes.fill('\0');
+        // Empties the fields; erases nothing (ShellPromptDialog.h).
         r.value->clear();
         if (r.again) r.again->clear();
     }
