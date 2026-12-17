@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTest>
+#include <QUrl>
 #include <QVariantMap>
 
 namespace {
@@ -55,7 +56,176 @@ private slots:
     void testRepeatedPayloadKeyRefused();
     void testOversizedUrlRefused();
     void testNonCanonicalPayloadRefused();
+
+    // Add a repository and install apps (#626).
+    void testAppFormWithRepositoryIsAddAndInstall();
+    void testInstallFormNamesSeveralOrNone();
+    void testIntentFormIsAddAndInstall();
+    void testRepositoryMustBeHttps_data();
+    void testRepositoryMustBeHttps();
+    void testBadAppNamesRefused_data();
+    void testBadAppNamesRefused();
+    void testDuplicateAppRefused();
+    void testTooManyAppsRefused();
+    void testAddAndInstallUnknownKeysRefused();
+    void testRepeatedRepositoryRefused();
+    void testIntentFormPayloadTyped();
 };
+
+namespace {
+const QString kRepo = QStringLiteral("https://example.org/logos-repo.json");
+QString enc(const QString& s) { return QString::fromUtf8(QUrl::toPercentEncoding(s)); }
+}
+
+void TestLinkUrl::testAppFormWithRepositoryIsAddAndInstall()
+{
+    const auto r = LinkUrl::parse(QStringLiteral("basecamp://app/chat_ui?repository=") + enc(kRepo));
+    QVERIFY2(r.kind == LinkUrl::Request::AddAndInstall, qPrintable(r.error));
+    QCOMPARE(r.repository, kRepo);
+    QCOMPARE(r.apps, QStringList{QStringLiteral("chat_ui")});
+
+    // Without it, today's launch link, unchanged.
+    const auto plain = LinkUrl::parse(QStringLiteral("basecamp://app/chat_ui"));
+    QCOMPARE(plain.kind, LinkUrl::Request::Intent);
+    QCOMPARE(plain.intent, ShellIntents::kAppLaunchIntent);
+}
+
+void TestLinkUrl::testInstallFormNamesSeveralOrNone()
+{
+    const auto two = LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo)
+                                    + QStringLiteral("&app=a_ui&app=b_ui"));
+    QVERIFY2(two.kind == LinkUrl::Request::AddAndInstall, qPrintable(two.error));
+    QCOMPARE(two.apps, (QStringList{QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+
+    // No app: the whole repository.
+    const auto all = LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo));
+    QVERIFY2(all.kind == LinkUrl::Request::AddAndInstall, qPrintable(all.error));
+    QVERIFY(all.apps.isEmpty());
+
+    // A path is not part of the form.
+    QCOMPARE(LinkUrl::parse(QStringLiteral("basecamp://install/x?repository=") + enc(kRepo)).kind,
+             LinkUrl::Request::Invalid);
+}
+
+void TestLinkUrl::testIntentFormIsAddAndInstall()
+{
+    QVariantMap p{{QStringLiteral("repository"), kRepo},
+                  {QStringLiteral("apps"), QVariantList{QStringLiteral("a_ui")}}};
+    const auto r = LinkUrl::parse(QStringLiteral("basecamp://intent/basecamp.apps.install?p=")
+                                  + encodeParams(p));
+    QVERIFY2(r.kind == LinkUrl::Request::AddAndInstall, qPrintable(r.error));
+    QCOMPARE(r.repository, kRepo);
+    QCOMPARE(r.apps, QStringList{QStringLiteral("a_ui")});
+
+    p.remove(QStringLiteral("apps"));
+    const auto all = LinkUrl::parse(QStringLiteral("basecamp://intent/basecamp.apps.install?p=")
+                                    + encodeParams(p));
+    QCOMPARE(all.kind, LinkUrl::Request::AddAndInstall);
+    QVERIFY(all.apps.isEmpty());
+}
+
+void TestLinkUrl::testRepositoryMustBeHttps_data()
+{
+    QTest::addColumn<QString>("repository");
+    QTest::newRow("http") << QStringLiteral("http://example.org/logos-repo.json");
+    QTest::newRow("file") << QStringLiteral("file:///etc/passwd");
+    QTest::newRow("javascript") << QStringLiteral("javascript:alert(1)");
+    QTest::newRow("no host") << QStringLiteral("https:///logos-repo.json");
+    QTest::newRow("user info") << QStringLiteral("https://user:pw@example.org/logos-repo.json");
+    QTest::newRow("fragment") << QStringLiteral("https://example.org/logos-repo.json#x");
+    QTest::newRow("empty") << QString();
+    QTest::newRow("too long") << QStringLiteral("https://example.org/") + QString(2100, QLatin1Char('a'));
+}
+
+void TestLinkUrl::testRepositoryMustBeHttps()
+{
+    QFETCH(QString, repository);
+    for (const QString& link : {QStringLiteral("basecamp://app/chat_ui?repository=") + enc(repository),
+                                QStringLiteral("basecamp://install?repository=") + enc(repository)}) {
+        const auto r = LinkUrl::parse(link);
+        QVERIFY2(r.kind == LinkUrl::Request::Invalid, qPrintable(link));
+        QVERIFY(r.repository.isEmpty());
+    }
+    QVERIFY(!LinkUrl::repositoryUrlProblem(repository).isEmpty());
+}
+
+void TestLinkUrl::testBadAppNamesRefused_data()
+{
+    QTest::addColumn<QString>("app");
+    QTest::newRow("leading dot") << QStringLiteral(".hidden");
+    QTest::newRow("leading dash") << QStringLiteral("-x");
+    QTest::newRow("space") << QStringLiteral("a b");
+    QTest::newRow("slash") << QStringLiteral("a/b");
+    QTest::newRow("unicode") << QStringLiteral("w\u0430llet");
+    QTest::newRow("too long") << QString(129, QLatin1Char('a'));
+    QTest::newRow("empty") << QString();
+}
+
+void TestLinkUrl::testBadAppNamesRefused()
+{
+    QFETCH(QString, app);
+    const auto r = LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo)
+                                  + QStringLiteral("&app=") + enc(app));
+    QCOMPARE(r.kind, LinkUrl::Request::Invalid);
+    QVERIFY(!LinkUrl::isValidAppName(app));
+}
+
+void TestLinkUrl::testDuplicateAppRefused()
+{
+    const auto r = LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo)
+                                  + QStringLiteral("&app=a_ui&app=a_ui"));
+    QCOMPARE(r.kind, LinkUrl::Request::Invalid);
+}
+
+void TestLinkUrl::testTooManyAppsRefused()
+{
+    QString link = QStringLiteral("basecamp://install?repository=") + enc(kRepo);
+    for (int i = 0; i < LinkUrl::kMaxLinkApps; ++i)
+        link += QStringLiteral("&app=app_%1").arg(i);
+    QCOMPARE(LinkUrl::parse(link).kind, LinkUrl::Request::AddAndInstall);   // 20: fine
+    link += QStringLiteral("&app=one_more");
+    const auto r = LinkUrl::parse(link);
+    QCOMPARE(r.kind, LinkUrl::Request::Invalid);
+    QVERIFY(r.error.contains(QStringLiteral("more than")));
+}
+
+void TestLinkUrl::testAddAndInstallUnknownKeysRefused()
+{
+    QCOMPARE(LinkUrl::parse(QStringLiteral("basecamp://app/chat_ui?repository=") + enc(kRepo)
+                            + QStringLiteral("&autoinstall=1")).kind,
+             LinkUrl::Request::Invalid);
+    QCOMPARE(LinkUrl::parse(QStringLiteral("basecamp://app/chat_ui?repo=") + enc(kRepo)).kind,
+             LinkUrl::Request::Invalid);
+    QCOMPARE(LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo)
+                            + QStringLiteral("&apps=a_ui")).kind,
+             LinkUrl::Request::Invalid);
+}
+
+void TestLinkUrl::testRepeatedRepositoryRefused()
+{
+    const auto r = LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo)
+                                  + QStringLiteral("&repository=")
+                                  + enc(QStringLiteral("https://evil.example/logos-repo.json")));
+    QCOMPARE(r.kind, LinkUrl::Request::Invalid);
+}
+
+void TestLinkUrl::testIntentFormPayloadTyped()
+{
+    const auto parse = [](const QVariantMap& p) {
+        return LinkUrl::parse(QStringLiteral("basecamp://intent/basecamp.apps.install?p=") + encodeParams(p));
+    };
+    // An unknown key, a repository that isn't a string, apps that aren't names.
+    QCOMPARE(parse({{QStringLiteral("repository"), kRepo}, {QStringLiteral("silent"), true}}).kind,
+             LinkUrl::Request::Invalid);
+    QCOMPARE(parse({{QStringLiteral("repository"), 12}}).kind, LinkUrl::Request::Invalid);
+    QCOMPARE(parse({{QStringLiteral("repository"), kRepo}, {QStringLiteral("apps"), QStringLiteral("a_ui")}}).kind,
+             LinkUrl::Request::Invalid);
+    QCOMPARE(parse({{QStringLiteral("repository"), kRepo},
+                    {QStringLiteral("apps"), QVariantList{1, 2}}}).kind,
+             LinkUrl::Request::Invalid);
+    QCOMPARE(parse({{QStringLiteral("repository"), QStringLiteral("http://example.org/r.json")}}).kind,
+             LinkUrl::Request::Invalid);
+}
 
 void TestLinkUrl::testBareUrlRaisesOnly()
 {
