@@ -13,7 +13,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
-import { readFileSync, statSync, writeSync } from "node:fs";
+import { readFileSync, renameSync, statSync, writeSync } from "node:fs";
 import {
   assertNoNewQmlErrors, assertResponsive, expectAbsent, findByObjectName, makeTest,
   markQmlErrorBaseline, pollProperty, sleep,
@@ -3259,6 +3259,9 @@ test("intents: a remembered choice answers without the chooser, and says so", as
            "remembering for a link");
   assertEq(await evalOn(app, overlay.id, 'backend.canRememberIntentChoice("intent_requester_demo")'), true,
            "remembering for an app");
+  // Nothing installed to hold "this app" to.
+  assertEq(await evalOn(app, overlay.id, 'backend.canRememberIntentChoice("no_such_app")'), false,
+           "remembering for an app that isn't installed");
 
   await ask();
   await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
@@ -3289,6 +3292,55 @@ test("intents: a remembered choice answers without the chooser, and says so", as
   assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.title"), "Switching to Provider B", "toast title");
   assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.message"),
            "To answer test.echo for Intent Requester.", "the toast names the intent and the app");
+  await evalOn(app, overlay.id, "intentSwitchedToast.hide()");
+});
+
+// An update uninstalls the provider, then installs it again, and Basecamp
+// rescans in between (#612). The remembered choice has to be there after.
+// Done here by moving the provider's folder out for one scan and back for the
+// next: gone, then back as the same build.
+test("intents: a remembered choice survives its provider going and coming back", async (app) => {
+  const anchor = await openIntentRequester(app);
+  const overlay = await findByObjectName(app.inspector, "overlayDialogs");
+  if (!overlay) throw new Error("shell overlay not found");
+  const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+  const userDir = await evalOn(app, overlay.id, "backend.settings.userDirectory");
+  const installed = resolve(userDir, "plugins", "intent_provider_b");
+  const away = resolve(userDir, "intent_provider_b.away");
+  // Who provider_b is, as the last read of the installed packages says.
+  const status = () => evalOn(app, overlay.id, 'backend.providerDetailsFor("intent_provider_b").trust.status');
+  const rescan = async (want, description) => {
+    await evalOn(app, overlay.id, "backend.settings.refreshApps()");
+    await app.waitFor(async () => {
+      const got = await status();
+      if (got !== want) throw new Error(`provider_b reads "${got}"`);
+    }, { timeout: 30000, interval: 300, description });
+  };
+
+  renameSync(installed, away);
+  try {
+    await rescan("unknown", "a scan without provider_b");
+  } finally {
+    renameSync(away, installed);
+  }
+  await rescan("unsigned", "a scan with provider_b back");
+
+  let sawChooser = false;
+  await ask();
+  await app.waitFor(async () => {
+    if (await evalOn(app, overlay.id, "intentChooserDialog.visible")) {
+      sawChooser = true;
+      return;
+    }
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 200, description: "the remembered provider answered after coming back" });
+  if (sawChooser) {
+    const cancel = await findByObjectName(app.inspector, "intentChooserCancel");
+    if (cancel) await app.inspector.send("click", { objectId: cancel.id });
+    throw new Error("the remembered choice was gone after provider_b came back: the chooser opened");
+  }
+  assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.title"), "Switching to Provider B", "toast title");
   await evalOn(app, overlay.id, "intentSwitchedToast.hide()");
 });
 
