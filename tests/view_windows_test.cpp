@@ -41,6 +41,15 @@
 
 using namespace logos::views;
 
+// For aHalfTypedShortcutTakesNothingFromThePrompt, out here because moc takes every declaration in the
+// test's private slots for a slot.
+enum class PromptHost { QuickWidget, QuickViewInContainer, QuickViewWindow };
+enum class PromptGuard { Both, ClaimWithoutEnd, None };
+
+struct SwallowActivation : QObject {
+    bool eventFilter(QObject*, QEvent* e) override { return e->type() == QEvent::WindowActivate; }
+};
+
 // No window of a view's own (design note O13; Fable's covering-windows note §2, §5): each row of the
 // note's table is a view shown as the shell shows one, in a QQuickWidget, that opens a window its own
 // way. Without the guard (the planted control) the window shows; with it, as Basecamp's main installs
@@ -853,13 +862,6 @@ private slots:
     // window of its own (as the Qt host has them). The controls take one part of the guard away: the end
     // of the half-typed shortcut (the prompt never sees its activation) for the half-typed rows, the claim
     // for the chord rows. "secret" is typed, then Return.
-    enum class Host { QuickWidget, QuickViewInContainer, QuickViewWindow };
-    enum class Guard { Both, ClaimWithoutEnd, None };
-
-    struct SwallowActivation : QObject {
-        bool eventFilter(QObject*, QEvent* e) override { return e->type() == QEvent::WindowActivate; }
-    };
-
     void aHalfTypedShortcutTakesNothingFromThePrompt_data()
     {
         QTest::addColumn<int>("host");
@@ -880,18 +882,18 @@ private slots:
             {"Action Up, S", "Action { shortcut: 'Up, S'; onTriggered: root.opened += 'up;' }", false, Qt::Key_Up},
             {"Action Ctrl+J, S", "Action { shortcut: 'Ctrl+J, S'; onTriggered: root.opened += 'cj;' }", false, Qt::Key_J},
         };
-        const QList<QPair<Host, const char*>> hosts = {{Host::QuickWidget, "QQuickWidget"},
-                                                       {Host::QuickViewInContainer, "QQuickView in a container"},
-                                                       {Host::QuickViewWindow, "QQuickView, its own window"}};
+        const QList<QPair<PromptHost, const char*>> hosts = {{PromptHost::QuickWidget, "QQuickWidget"},
+                                                       {PromptHost::QuickViewInContainer, "QQuickView in a container"},
+                                                       {PromptHost::QuickViewWindow, "QQuickView, its own window"}};
         for (const auto& [host, hostName] : hosts) {
             for (const Case& c : cases) {
                 // In a container the view's window is a child, never the focus window, so the shell's
                 // matcher keeps a `Shortcut` from starting there: nothing to show.
-                if (host == Host::QuickViewInContainer && c.declaration.startsWith("Shortcut")) continue;
+                if (host == PromptHost::QuickViewInContainer && c.declaration.startsWith("Shortcut")) continue;
                 QTest::addRow("Basecamp, %s, %s", hostName, c.name)
-                    << int(host) << c.declaration << c.w << c.chord << int(Guard::Both);
+                    << int(host) << c.declaration << c.w << c.chord << int(PromptGuard::Both);
                 QTest::addRow("control: %s, %s, %s", c.w ? "the claim without the end" : "no claim", hostName, c.name)
-                    << int(host) << c.declaration << c.w << c.chord << int(c.w ? Guard::ClaimWithoutEnd : Guard::None);
+                    << int(host) << c.declaration << c.w << c.chord << int(c.w ? PromptGuard::ClaimWithoutEnd : PromptGuard::None);
             }
         }
     }
@@ -924,7 +926,7 @@ private slots:
         QQuickView* quickView = nullptr;
         QWidget* promptParent = nullptr;
         QObject* root = nullptr;
-        if (Host(host) == Host::QuickWidget) {
+        if (PromptHost(host) == PromptHost::QuickWidget) {
             const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
             QFile f(qmlPath);
             QVERIFY(f.open(QIODevice::WriteOnly));
@@ -947,7 +949,7 @@ private slots:
             root = widget->rootObject();
         } else {
             const QUrl url(QStringLiteral("data:text/plain,") + QString::fromLatin1(qml.toPercentEncoding()));
-            if (Host(host) == Host::QuickViewInContainer) {
+            if (PromptHost(host) == PromptHost::QuickViewInContainer) {
                 top = std::make_unique<QWidget>();
                 auto* layout = new QVBoxLayout(top.get());
                 quickView = new QQuickView();  // the container owns it
@@ -989,8 +991,8 @@ private slots:
         req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), false, 0}};
         std::unique_ptr<ShellPromptDialog> sheet = std::make_unique<ShellPromptDialog>(promptParent, QStringLiteral("demo"), req);
         SwallowActivation swallow;
-        if (Guard(guard) == Guard::ClaimWithoutEnd) sheet->installEventFilter(&swallow);  // runs before the keeper's
-        if (Guard(guard) == Guard::None) delete sheet->findChild<QObject*>(QLatin1String(kPromptKeyKeeper), Qt::FindDirectChildrenOnly);
+        if (PromptGuard(guard) == PromptGuard::ClaimWithoutEnd) sheet->installEventFilter(&swallow);  // runs before the keeper's
+        if (PromptGuard(guard) == PromptGuard::None) delete sheet->findChild<QObject*>(QLatin1String(kPromptKeyKeeper), Qt::FindDirectChildrenOnly);
         int finished = -1;
         connect(sheet.get(), &QDialog::finished, sheet.get(), [&finished](int r) { finished = r; });
         if (ownWindow) {
@@ -1033,7 +1035,7 @@ private slots:
         if (surface) surface->unload();
         QCoreApplication::processEvents();
 
-        if (Guard(guard) != Guard::Both) {
+        if (PromptGuard(guard) != PromptGuard::Both) {
             // The control proves the check: there the view's shortcut takes letters typed into the prompt.
             QVERIFY2(value != typed, "the control's prompt lost no key, so the check proves nothing");
             if (!declaration.startsWith("Shortcut")) QVERIFY2(!opened.isEmpty(), "the control's view ran nothing");
