@@ -9,10 +9,18 @@
 
 // What the person told the chooser to remember (#612).
 //
-// A rule is { intent, requester | "*", provider, createdAt }. It routes a
-// request without the chooser only while its provider is among the ones the
-// chooser would have offered, which is "still installed and still declares the
-// intent". A requester's own rule wins over an "any app" one.
+// A rule is { intent, requester | "*", provider, createdAt }, and who the
+// requester and the provider were when it was made: their publisher, or for
+// an unsigned package its exact build (logos::trust::installedIdentity()). It
+// routes a request without the chooser only while its provider is among the
+// ones the chooser would have offered ("installed and declares the intent"),
+// and only while both still are who they were: an update from the same
+// publisher keeps it, another package under either name doesn't get it. A
+// requester's own rule wins over an "any app" one.
+//
+// Nothing drops a rule when its provider goes: an update uninstalls, then
+// installs, and the rule has to be there after. A rule that no longer matches
+// anything just answers nothing; Settings lists and revokes them.
 //
 // The shell's alone: no app reads the rules, and a request answers exactly as
 // it would through the chooser, so this adds no way to learn what is
@@ -24,10 +32,15 @@ class IntentChoices {
 public:
     static inline const QString kAnyApp = QStringLiteral("*");
 
+    // Who the app or module `name` is now, or "" when that can't be told.
+    using IdentityOf = std::function<QString(const QString& name)>;
+
     struct Rule {
         QString intent;
-        QString requester;   // an app, or kAnyApp
+        QString requester;     // an app, or kAnyApp
+        QString requesterId;   // who it was; "" for kAnyApp
         QString provider;
+        QString providerId;
         QDateTime createdAt;
     };
 
@@ -36,15 +49,14 @@ public:
 
     // The provider a rule routes this request to, or "" for the chooser.
     QString providerFor(const QString& intent, const QString& requester,
-                        const QStringList& offered) const;
+                        const QStringList& offered, const IdentityOf& identityOf) const;
 
-    // Replaces the rule for the same intent and requester.
-    void remember(const QString& intent, const QString& requester, const QString& provider);
+    // Replaces the rule for the same intent and requester. Keeps nothing, and
+    // says so, when either side can't be told apart from another package
+    // under its name.
+    bool remember(const QString& intent, const QString& requester, const QString& provider,
+                  const IdentityOf& identityOf);
     bool revoke(const QString& intent, const QString& requester);
-
-    // Drops the rules whose provider no longer provides their intent. A new
-    // provider of the intent never inherits them. Returns how many went.
-    int prune(const std::function<bool(const QString& provider, const QString& intent)>& stillProvides);
 
     const QList<Rule>& rules() const { return m_rules; }
 

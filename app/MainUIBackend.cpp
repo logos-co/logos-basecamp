@@ -856,7 +856,6 @@ void MainUIBackend::rebuildIntentRegistry()
         [this](const QString& name) {
             return m_uiPluginManager->pluginIconUrl(name);
         });
-    pruneIntentChoices();
 
     // Surface what was skipped or refused. Without this a malformed `uses`
     // block is invisible: the app's request comes back `not_declared` and the
@@ -952,11 +951,13 @@ void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
 {
     const ChooserAsk ask = m_chooserAsks.take(dispatchId);
     if (!ask.intent.isEmpty() && canRememberIntentChoice(ask.requester)
-        && (remember == QLatin1String("app") || remember == QLatin1String("any")))
-        m_intentChoices->remember(ask.intent,
-                                  remember == QLatin1String("any") ? IntentChoices::kAnyApp
-                                                                   : ask.requester,
-                                  providerName);
+        && (remember == QLatin1String("app") || remember == QLatin1String("any"))
+        && !m_intentChoices->remember(ask.intent,
+                                      remember == QLatin1String("any") ? IntentChoices::kAnyApp
+                                                                       : ask.requester,
+                                      providerName, intentPartyIdentity()))
+        qWarning().noquote() << "Intents: not remembering" << providerName << "for" << ask.intent
+                             << "from" << ask.requester << "- who one of them is isn't known yet";
     routeIntentChoice(dispatchId, providerName);
 }
 
@@ -1158,7 +1159,7 @@ void MainUIBackend::requestIntentChooser(const QString& id, const QString& inten
     for (const QVariant& provider : providers)
         offered.append(provider.toMap().value(QStringLiteral("moduleName")).toString());
     const QString remembered = canRememberIntentChoice(requester)
-        ? m_intentChoices->providerFor(intent, requester, offered) : QString();
+        ? m_intentChoices->providerFor(intent, requester, offered, intentPartyIdentity()) : QString();
     if (remembered.isEmpty()) {
         m_chooserAsks.insert(id, {intent, requester});
         m_chooserQueue->request({id, intent, requester, providers});
@@ -1178,27 +1179,24 @@ void MainUIBackend::withdrawIntentChooser(const QString& id)
     m_chooserQueue->withdraw(id);
 }
 
-bool MainUIBackend::canRememberIntentChoice(const QString& requesterName) const
+// Who an app or module is beyond its name, for a remembered choice: its
+// publisher, or its exact build (PackageCoordinator::installedIdentity()).
+// Basecamp itself is the shell's name, which no package may take.
+std::function<QString(const QString&)> MainUIBackend::intentPartyIdentity() const
 {
-    return !requesterName.isEmpty()
-        && !(m_intentRegistry && m_intentRegistry->isLinkRequester(requesterName));
+    return [this](const QString& name) -> QString {
+        if (name == kShellName) return QStringLiteral("basecamp");
+        return m_packageCoordinator ? m_packageCoordinator->installedIdentity(name) : QString();
+    };
 }
 
-// A provider that went, or stopped declaring the intent, takes its rules with
-// it. Judged only where the shell can: an app's own declaration, or a module
-// no longer installed. A backend's declarations are intents_module's, and the
-// live check (the chooser's offer) covers those.
-void MainUIBackend::pruneIntentChoices()
+bool MainUIBackend::canRememberIntentChoice(const QString& requesterName) const
 {
-    if (!m_intentRegistry || !m_uiPluginManager) return;
-    const QMap<QString, QVariantMap> apps = m_uiPluginManager->uiPluginMetadataSnapshot();
-    if (apps.isEmpty()) return;   // the bootstrap rebuild, before the scan
-    const QStringList modules = m_coreModuleManager ? m_coreModuleManager->knownModules() : QStringList();
-    m_intentChoices->prune([&](const QString& provider, const QString& intent) {
-        if (m_intentRegistry->declaresProvide(provider, intent)) return true;
-        if (apps.contains(provider)) return !m_uiPluginManager->backendOfApp(provider).isEmpty();
-        return modules.contains(provider);
-    });
+    // A link's request is a web page's doing, and an app nobody can tell from
+    // another package under its name can't be held to "this app".
+    return !requesterName.isEmpty()
+        && !(m_intentRegistry && m_intentRegistry->isLinkRequester(requesterName))
+        && !intentPartyIdentity()(requesterName).isEmpty();
 }
 
 void MainUIBackend::noticeBuiltInCopy(const QString& name, const QString& from, const QString& to,

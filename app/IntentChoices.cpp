@@ -16,25 +16,38 @@ IntentChoices::IntentChoices(QString filePath)
 }
 
 QString IntentChoices::providerFor(const QString& intent, const QString& requester,
-                                   const QStringList& offered) const
+                                   const QStringList& offered, const IdentityOf& identityOf) const
 {
     // The requester's own rule first, then "any app"; each only while its
-    // provider is one the chooser would offer.
+    // provider is one the chooser would offer, and both sides are still who
+    // they were when it was made.
+    const auto same = [&](const QString& name, const QString& id) {
+        return !id.isEmpty() && identityOf(name) == id;
+    };
     for (const QString& who : {requester, kAnyApp}) {
         for (const Rule& rule : m_rules) {
             if (rule.intent != intent || rule.requester != who) continue;
-            if (offered.contains(rule.provider)) return rule.provider;
+            if (!offered.contains(rule.provider) || !same(rule.provider, rule.providerId)) continue;
+            if (who != kAnyApp && !same(requester, rule.requesterId)) continue;
+            return rule.provider;
         }
     }
     return QString();
 }
 
-void IntentChoices::remember(const QString& intent, const QString& requester, const QString& provider)
+bool IntentChoices::remember(const QString& intent, const QString& requester, const QString& provider,
+                             const IdentityOf& identityOf)
 {
-    if (intent.isEmpty() || requester.isEmpty() || provider.isEmpty()) return;
+    if (intent.isEmpty() || requester.isEmpty() || provider.isEmpty()) return false;
+    // The person's latest answer replaces the one before, kept or not.
     revoke(intent, requester);
-    m_rules.prepend({intent, requester, provider, QDateTime::currentDateTimeUtc()});
+    const QString requesterId = requester == kAnyApp ? QString() : identityOf(requester);
+    const QString providerId = identityOf(provider);
+    if (providerId.isEmpty() || (requester != kAnyApp && requesterId.isEmpty())) return false;
+    m_rules.prepend({intent, requester, requesterId, provider, providerId,
+                     QDateTime::currentDateTimeUtc()});
     save();
+    return true;
 }
 
 bool IntentChoices::revoke(const QString& intent, const QString& requester)
@@ -48,15 +61,6 @@ bool IntentChoices::revoke(const QString& intent, const QString& requester)
     return true;
 }
 
-int IntentChoices::prune(const std::function<bool(const QString&, const QString&)>& stillProvides)
-{
-    const qsizetype gone = m_rules.removeIf([&](const Rule& rule) {
-        return !stillProvides(rule.provider, rule.intent);
-    });
-    if (gone > 0) save();
-    return int(gone);
-}
-
 void IntentChoices::load()
 {
     if (m_path.isEmpty()) return;
@@ -68,10 +72,15 @@ void IntentChoices::load()
         const QJsonObject o = v.toObject();
         Rule rule{o.value(QStringLiteral("intent")).toString(),
                   o.value(QStringLiteral("requester")).toString(),
+                  o.value(QStringLiteral("requesterId")).toString(),
                   o.value(QStringLiteral("provider")).toString(),
+                  o.value(QStringLiteral("providerId")).toString(),
                   QDateTime::fromString(o.value(QStringLiteral("createdAt")).toString(), Qt::ISODate)};
-        // A hand-edited file never yields a rule that matches everything.
-        if (rule.intent.isEmpty() || rule.requester.isEmpty() || rule.provider.isEmpty()) continue;
+        // A hand-edited file never yields a rule that matches everything, or
+        // one held to nobody, which any package taking the name would get.
+        if (rule.intent.isEmpty() || rule.requester.isEmpty() || rule.provider.isEmpty()
+            || rule.providerId.isEmpty() || (rule.requester != kAnyApp && rule.requesterId.isEmpty()))
+            continue;
         m_rules.append(rule);
     }
 }
@@ -83,7 +92,9 @@ void IntentChoices::save() const
     for (const Rule& rule : m_rules) {
         rules.append(QJsonObject{{QStringLiteral("intent"), rule.intent},
                                  {QStringLiteral("requester"), rule.requester},
+                                 {QStringLiteral("requesterId"), rule.requesterId},
                                  {QStringLiteral("provider"), rule.provider},
+                                 {QStringLiteral("providerId"), rule.providerId},
                                  {QStringLiteral("createdAt"), rule.createdAt.toString(Qt::ISODate)}});
     }
     QDir().mkpath(QFileInfo(m_path).absolutePath());

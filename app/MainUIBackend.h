@@ -209,7 +209,8 @@ public slots:
                                           const QString& providerName,
                                           const QString& remember = QString());
     // Whether the chooser offers to remember: never for a link, whose request
-    // a web page causes.
+    // a web page causes, nor for a requester Basecamp can't yet tell apart
+    // from another package under its name.
     Q_INVOKABLE bool canRememberIntentChoice(const QString& requesterName) const;
     Q_INVOKABLE void cancelIntentChooser(const QString& dispatchId);
     // The chooser dialog has closed, after its exit transition: the next one may come up.
@@ -493,7 +494,8 @@ private:
                               const QString& requester, const QVariantList& providers);
     void withdrawIntentChooser(const QString& id);
     void routeIntentChoice(const QString& id, const QString& provider);
-    void pruneIntentChoices();
+    std::function<QString(const QString&)> intentPartyIdentity() const;
+    static inline const QString kShellName = QStringLiteral("main_ui");
     ConfirmationQueue*   m_confirmations   = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;

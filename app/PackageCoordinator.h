@@ -211,6 +211,11 @@ public slots:
     // ({status, publisher, impersonates}): unknown until the installed
     // packages and the keyring are loaded.
     QVariantMap installedTrust(const QString& name) const;
+    // Who the installed `name` is beyond its name: its publisher, or for an
+    // unsigned package its exact build (logos::trust::installedIdentity()).
+    // "" until the installed packages are read, and while the record read
+    // last is older than the app the last scan found under that name.
+    QString installedIdentity(const QString& name) const;
     // True when the requester is an embedded (bundled) package.
     bool requesterIsBundled(const QString& requesterName) const;
     // A confirmation request the shell was answering ended without that
