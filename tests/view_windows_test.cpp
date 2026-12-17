@@ -25,6 +25,7 @@
 #include <QtQuickTemplates2/private/qquickmenu_p_p.h>
 #include <QtQuickTemplates2/private/qquickmenubar_p.h>
 #include <QtQuickTemplates2/private/qquickmenubar_p_p.h>
+#include <QtQuickTemplates2/private/qquickshortcutcontext_p_p.h>
 #include <private/qguiapplication_p.h>
 #include <qpa/qwindowsysteminterface.h>
 
@@ -32,6 +33,12 @@
 #include <memory>
 
 using namespace logos::views;
+
+// Qt Quick's shortcut context matcher (qquickshortcut.cpp). QtQuick.Templates replaces it with its own
+// when it loads (qtquicktemplates2plugin.cpp), and uses these two to do so.
+using ShortcutContextMatcher = bool (*)(QObject*, Qt::ShortcutContext);
+ShortcutContextMatcher qt_quick_shortcut_context_matcher();
+void qt_quick_set_shortcut_context_matcher(ShortcutContextMatcher matcher);
 
 // No window of a view's own (design note O13; Fable's covering-windows note §2, §5): each row of the
 // note's table is a view shown as the shell shows one, in a QQuickWidget, that opens a window its own
@@ -48,6 +55,7 @@ class ViewWindowsTest : public QObject {
         QString opened;     // what the view says opened inside it
     };
     QString m_lastFolder;  // the last run's view folder
+    ShortcutContextMatcher m_quickMatcher = nullptr;  // Qt Quick's own, before QtQuick.Templates loads
 
     // The view's windows Qt shows: every Qt Quick window made since `before` but the QQuickWidget's
     // own, which stays invisible (qquickwidget.cpp).
@@ -132,6 +140,9 @@ private slots:
     {
         // The Controls style the shell sets (MainContainer.cpp): only Basic's folders are on the list.
         qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+        m_quickMatcher = qt_quick_shortcut_context_matcher();
+        QVERIFY2(m_quickMatcher && m_quickMatcher != &QQuickShortcutContext::matcher,
+                 "QtQuick.Templates loaded before the test: Qt Quick's own shortcut matcher is gone");
     }
 
     void aViewOpensNoWindowOfItsOwn_data()
@@ -594,28 +605,46 @@ private slots:
         QVERIFY2(guarded.view.isEmpty(), qPrintable(guarded.view));
     }
 
-    // A view's QML shortcuts take no key typed into the shell's prompt (Fable's K1/P1 review §2). Qt
-    // Quick's application shortcuts match whichever window is in front, a modal sheet included
-    // (qquickshortcut.cpp), so the prompt keeps every key itself (ShellPromptDialog::event). The
-    // control is a plain QDialog with the same password line and buttons, which is what the prompt
-    // was before: there the view's shortcuts took Return, Esc and a character typed with Option
-    // (Alt). The sheet opens window-modal on the view's window, as ShellViewHost opens it. QTest
-    // sends each key as the platforms do: the ShortcutOverride first, then the shortcut map, then
-    // the key press (qnsview_keys.mm on macOS, QGuiApplicationPrivate::processKeyEvent elsewhere).
+    // A view's QML shortcuts take no key typed into the shell's prompt (Fable's K1/P1 review §2). The
+    // prompt keeps every key itself (ShellPromptDialog::event), whichever shortcut context matcher the
+    // process has:
+    // - Qt Quick's own (a process where QtQuick.Templates never loaded) matches an application
+    //   shortcut whichever window is in front, a modal sheet included (qquickshortcut.cpp);
+    // - Controls' (QtQuick.Templates puts it in place when it loads, and the shell imports
+    //   QtQuick.Controls) wants a visible window, and a QQuickWidget's own never is one
+    //   (qquickshortcutcontext.cpp, qquickwidget.cpp).
+    // The control is a plain QDialog with the same password line and buttons, which is what the prompt
+    // was before. With Qt Quick's matcher the view's shortcuts take Return, Esc and a character typed
+    // with Option (Alt) from it, which proves the check. With Controls' they take nothing: that is why
+    // Basecamp as built today doesn't show the problem. The sheet opens window-modal on the view's
+    // window, as ShellViewHost opens it. QTest sends each key as the platforms do: the
+    // ShortcutOverride first, then the shortcut map, then the key press (qnsview_keys.mm on macOS,
+    // QGuiApplicationPrivate::processKeyEvent elsewhere).
     void aViewsShortcutTakesNoKeyFromTheShellsPrompt_data()
     {
-        QTest::addColumn<int>("end");       // the key that ends the sheet
-        QTest::addColumn<int>("result");    // how it ends
-        QTest::addColumn<QString>("mark");  // what the view's shortcut for that key notes
-        QTest::newRow("Return confirms") << int(Qt::Key_Return) << int(QDialog::Accepted) << QStringLiteral("ret;");
-        QTest::newRow("Esc cancels") << int(Qt::Key_Escape) << int(QDialog::Rejected) << QStringLiteral("esc;");
+        QTest::addColumn<bool>("quickMatcher");  // Qt Quick's matcher, else Controls'
+        QTest::addColumn<int>("end");            // the key that ends the sheet
+        QTest::addColumn<int>("result");         // how it ends
+        QTest::addColumn<QString>("mark");       // what the view's shortcut for that key notes
+        for (const bool quick : {true, false}) {
+            const char* matcher = quick ? "Qt Quick's matcher" : "Controls' matcher";
+            QTest::addRow("%s, Return confirms", matcher)
+                << quick << int(Qt::Key_Return) << int(QDialog::Accepted) << QStringLiteral("ret;");
+            QTest::addRow("%s, Esc cancels", matcher)
+                << quick << int(Qt::Key_Escape) << int(QDialog::Rejected) << QStringLiteral("esc;");
+        }
     }
 
     void aViewsShortcutTakesNoKeyFromTheShellsPrompt()
     {
+        QFETCH(bool, quickMatcher);
         QFETCH(int, end);
         QFETCH(int, result);
         QFETCH(QString, mark);
+        // The matcher a QML shortcut gets is the one in place when it loads (QQuickShortcut::grabShortcut).
+        const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
+        qt_quick_set_shortcut_context_matcher(quickMatcher ? m_quickMatcher : &QQuickShortcutContext::matcher);
+        const auto restore = qScopeGuard([before] { qt_quick_set_shortcut_context_matcher(before); });
         const QByteArray qml =
             "import QtQuick\n"
             "Item { id: root; width: 300; height: 300\n"
@@ -694,11 +723,18 @@ private slots:
                              << (prompt.value == typedValue ? "got all 3 keys" : "MISSED a key") << "ended"
                              << prompt.finished << "view" << prompt.view;
         QVERIFY(open.ran && prompt.ran);
-        // The control proves the check: there the view's shortcuts took the keys.
-        QVERIFY2(open.view.contains(mark) && open.view.contains(QLatin1String("alt;")),
-                 "the control's view took no key, so the check proves nothing");
-        QCOMPARE(open.finished, -1);
-        QVERIFY(open.value != typedValue);
+        if (quickMatcher) {
+            // The control proves the check: there the view's shortcuts took the keys.
+            QVERIFY2(open.view.contains(mark) && open.view.contains(QLatin1String("alt;")),
+                     "the control's view took no key, so the check proves nothing");
+            QCOMPARE(open.finished, -1);
+            QVERIFY(open.value != typedValue);
+        } else {
+            // Controls' matcher: the view's shortcuts match nothing in a QQuickWidget.
+            QVERIFY2(open.view.isEmpty(), qPrintable(open.view));
+            QCOMPARE(open.value, typedValue);
+            QCOMPARE(open.finished, result);
+        }
         QVERIFY2(prompt.view.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: the view's shortcuts took keys "
                                                                   "typed into the shell's prompt: ") + prompt.view));
         QCOMPARE(prompt.value, typedValue);

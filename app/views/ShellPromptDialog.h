@@ -53,15 +53,20 @@ public:
 
 protected:
     // Accepts every ShortcutOverride, so each key reaches the focused field or the sheet as a key press
-    // (Fable's K1/P1 review §2). A view's QML `Shortcut` with `context: Qt.ApplicationShortcut` matches
-    // whichever window is in front: Qt Quick's context matcher doesn't ask about a modal window, as a
-    // widget shortcut's does (qquickshortcut.cpp). Qt offers a key to the shortcuts whenever the focus
-    // widget and its parents up to this window leave the ShortcutOverride ignored, and the line edit
-    // claims only plain and Shift keys. So such a view took Return and Esc, and the sheet could be
-    // neither confirmed nor cancelled by key, and a character typed with Option (Alt), which went
-    // missing from the value. Return and Esc still confirm and cancel (QDialog::keyPressEvent). The
-    // cost: no shortcut fires while the sheet has focus, the buttons' Alt mnemonics included, and on
-    // macOS the menu bar's key equivalents (qcocoansmenu.mm asks the focus object first).
+    // (Fable's K1/P1 review §2). Qt offers a key to the shortcuts whenever the focus widget and its
+    // parents up to this window leave the ShortcutOverride ignored, and the line edit claims only plain
+    // and Shift keys. Whether a view's QML `Shortcut` with `context: Qt.ApplicationShortcut` then takes
+    // the key depends on which context matcher the process has. Qt Quick's own matches always, without
+    // asking about a modal window as a widget shortcut's does (qquickshortcut.cpp). There such a view
+    // took Return and Esc, so the sheet could be neither confirmed nor cancelled by key, and a
+    // character typed with Option (Alt), which went missing from the value. QtQuick.Templates replaces
+    // that matcher when it loads (qtquicktemplates2plugin.cpp), and its own wants a visible window,
+    // which a QQuickWidget's never is (qquickshortcutcontext.cpp, qquickwidget.cpp). The shell imports
+    // QtQuick.Controls, so with today's QML a view's application shortcut takes nothing; this keeps the
+    // sheet safe whichever matcher is in place. Return and Esc still confirm and cancel
+    // (QDialog::keyPressEvent). The cost: no shortcut fires while the sheet has focus, the buttons' Alt
+    // mnemonics included, and on macOS the menu bar's key equivalents (qcocoansmenu.mm asks the focus
+    // object first).
     bool event(QEvent* e) override;
 
 private:
