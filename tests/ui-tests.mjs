@@ -3273,7 +3273,7 @@ test("intents: a remembered choice answers without the chooser, and says so", as
     const r = await lastResult(app, anchor);
     if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
   }, { timeout: 45000, interval: 500, description: "provider_b answered the chosen request" });
-  assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.visible"), false,
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.visible"), false,
            "no toast for a choice made in the chooser");
 
   // Again: no chooser at any point, provider_b answers, and the toast says so.
@@ -3282,17 +3282,20 @@ test("intents: a remembered choice answers without the chooser, and says so", as
   await ask();
   await app.waitFor(async () => {
     if (await evalOn(app, overlay.id, "intentChooserDialog.visible")) sawChooser = true;
-    if (await evalOn(app, overlay.id, "intentSwitchedToast.visible")) sawToast = true;
+    if (await evalOn(app, overlay.id, "shellToasts.switched.visible")) sawToast = true;
     const r = await lastResult(app, anchor);
     if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
   }, { timeout: 45000, interval: 200, description: "the remembered provider answered" });
   if (sawChooser) throw new Error("a remembered choice raised the chooser");
-  if (!sawToast && !(await evalOn(app, overlay.id, "intentSwitchedToast.visible")))
+  if (!sawToast && !(await evalOn(app, overlay.id, "shellToasts.switched.visible")))
     throw new Error("an automatic switch showed no toast");
-  assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.title"), "Switching to Provider B", "toast title");
-  assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.message"),
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.title"), "Switching to Provider B", "toast title");
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.message"),
            "To answer test.echo for Intent Requester.", "the toast names the intent and the app");
-  await evalOn(app, overlay.id, "intentSwitchedToast.hide()");
+  // Beside the sidebar, never over it.
+  assertEq(await evalOn(app, overlay.id, "contentArea.x > 0 && shellToasts.toastRect.x >= contentArea.x"), true,
+           "the toast stays in the content area");
+  await evalOn(app, overlay.id, "shellToasts.switched.hide()");
 });
 
 // An update uninstalls the provider, then installs it again, and Basecamp
@@ -3340,8 +3343,8 @@ test("intents: a remembered choice survives its provider going and coming back",
     if (cancel) await app.inspector.send("click", { objectId: cancel.id });
     throw new Error("the remembered choice was gone after provider_b came back: the chooser opened");
   }
-  assertEq(await evalOn(app, overlay.id, "intentSwitchedToast.title"), "Switching to Provider B", "toast title");
-  await evalOn(app, overlay.id, "intentSwitchedToast.hide()");
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.title"), "Switching to Provider B", "toast title");
+  await evalOn(app, overlay.id, "shellToasts.switched.hide()");
 });
 
 test("intents: a single provider still asks before dispatching", async (app) => {

@@ -251,8 +251,10 @@ signals:
                                 const QVariantList& providers);
     void intentChooserDismissed(const QString& dispatchId);
     // A remembered choice routed a request without the chooser: the toast.
+    // `providerShown`: the provider is an app, brought up to answer; false for
+    // one with no screen (a core module).
     void intentSwitched(const QString& providerLabel, const QString& intent,
-                        const QString& requesterLabel);
+                        const QString& requesterLabel, bool providerShown);
 
     // Nothing installed provides the requested capability, but the catalog
     // knows packages that would. `candidates` is sorted. The REQUESTER is never

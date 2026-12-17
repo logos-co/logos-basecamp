@@ -105,6 +105,7 @@ private:
     bool isOffline() const;
     void placeOfflineToast();
     void sizeOverlay();
+    void placeOverlayContent();
 
     // Floats over the bottom of the content while offline, until closed;
     // comes back if still offline a while later, or offline again.

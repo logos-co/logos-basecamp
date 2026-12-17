@@ -195,6 +195,7 @@ void ShellCore::setupOverlays()
             connect(root, SIGNAL(overlayActiveChanged(bool)),
                     this, SLOT(onOverlayActiveChanged(bool)));
             sizeOverlay();
+            placeOverlayContent();
             connect(root, SIGNAL(toastRectChanged()), this, SLOT(syncOverlay()));
         });
     m_overlayWidget->setVisible(false);
@@ -230,6 +231,7 @@ void ShellCore::resizeEvent(QResizeEvent* event)
     if (m_overlayWidget) {
         m_overlayWidget->setGeometry(0, 0, width(), height());
         sizeOverlay();
+        placeOverlayContent();
         // Qt re-stacks siblings on resize in some cases; keep the
         // overlay on top explicitly.
         m_overlayWidget->raise();
@@ -304,6 +306,19 @@ void ShellCore::maskOfflineToast()
     m_offlineToast->setMask(QRegion(r.toAlignedRect()));
 }
 
+// The overlay spans the window, the frame's navigation included; its toasts
+// sit in the frame's content area, so they never cover the navigation or take
+// its taps.
+void ShellCore::placeOverlayContent()
+{
+    QWidget* area = m_frame ? m_frame->contentArea() : nullptr;
+    if (!m_overlayWidget || !area) return;
+    QObject* overlayRoot = m_overlayWidget->rootObject();
+    if (!overlayRoot) return;
+    overlayRoot->setProperty("contentArea",
+                             QRectF(QRect(area->mapTo(this, QPoint(0, 0)), area->size())));
+}
+
 void ShellCore::onOnboardingFinished()
 {
     if (!m_onboardingWidget) return;
@@ -360,9 +375,9 @@ bool ShellCore::eventFilter(QObject* watched, QEvent* event)
 {
     // A frame may move its content without resizing it (a narrower bar).
     const bool moved = event->type() == QEvent::Resize || event->type() == QEvent::Move;
-    if (moved && m_frame && watched == m_frame->contentArea()
-        && m_offlineToast && !m_offlineToast->isHidden()) {
-        placeOfflineToast();
+    if (moved && m_frame && watched == m_frame->contentArea()) {
+        if (m_offlineToast && !m_offlineToast->isHidden()) placeOfflineToast();
+        placeOverlayContent();
     }
     return QWidget::eventFilter(watched, event);
 }

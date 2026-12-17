@@ -1251,8 +1251,12 @@ void MainUIBackend::requestIntentChooser(const QString& id, const QString& inten
         return;
     }
     // Answered as the person said to, and said so every time: switching apps
-    // without a click is dramatic even when approved before.
-    emit intentSwitched(displayNameFor(remembered), intent, displayNameFor(requester));
+    // without a click is dramatic even when approved before. A provider with
+    // no screen (a core module) is named too: nothing else would show that it
+    // answered.
+    const bool shown = remembered == kShellName
+        || (m_uiPluginManager && m_uiPluginManager->uiPluginMetadataSnapshot().contains(remembered));
+    emit intentSwitched(displayNameFor(remembered), intent, displayNameFor(requester), shown);
     // Not from inside the broker's present() call.
     QMetaObject::invokeMethod(this, [this, id, remembered]() { routeIntentChoice(id, remembered); },
                               Qt::QueuedConnection);
