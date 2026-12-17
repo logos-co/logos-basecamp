@@ -374,13 +374,13 @@ private slots:
         {
             QQmlEngine engine;
             QQmlComponent component(&engine);
-            component.setData("import QtQml\nQtObject { Component.onCompleted: for (var i = 0; i < 250; ++i) "
-                              "Qt.openUrlExternally('" + QByteArray(1000, 'a') + ":x') }\n",
+            component.setData("import QtQml\nQtObject { Component.onCompleted: { for (var i = 0; i < 250; ++i) "
+                              "Qt.openUrlExternally('" + QByteArray(1000, 'a') + ":x') } }\n",
                               QUrl(QStringLiteral("file:///opener/Main.qml")));
             std::unique_ptr<QObject> object(component.create());
-            QVERIFY(object);
+            g_quiet = false;
+            QVERIFY2(object, qPrintable(component.errorString()));
         }
-        g_quiet = false;
         const QList<Line> blocked = holding(captured(), QStringLiteral("Blocked Qt.openUrlExternally"));
         QCOMPARE(blocked.size(), 200);
         QCOMPARE(blocked.first().category, QStringLiteral("logos.basecamp.sandbox"));
@@ -433,16 +433,18 @@ private slots:
     }
 
     // A line with two names is dropped only when neither view has room (Fable's view-log review §4).
-    // view_e uses up its limit and then pokes the probe; view_f's bound console.log runs on that signal
-    // with no script frame of its own, so both views are at work and the line gets both names. It is
-    // logged, counted against view_f, and the one "more output dropped" names view_e alone.
+    // view_e uses up its limit and then pokes the probe. view_f's handler runs on that signal and makes
+    // Qt warn in C++ (String.arg with no placeholder: QString::arg's "Argument missing"), a line with no
+    // frame of its own while both views are at work, so it gets both names. It is logged, counted
+    // against view_f, and the one "more output dropped" names view_e alone. (A console call from a
+    // view always has its frame, ViewConsoleFrames.h, so it gets one name.)
     void aLineWithTwoNamesNeedsOneWithRoom()
     {
         captured().clear();
         g_quiet = true;
-        std::unique_ptr<View> f = show(QByteArray(),
-                                       QByteArray("p.poked.connect(console.log.bind(console, 'heard while E is full'))"),
-                                       {}, QStringLiteral("view_f"));
+        std::unique_ptr<View> f = show(QByteArray("Connections { target: root.probe; function onPoked() { "
+                                                  "'no placeholder'.arg('heard while E is full') } }"),
+                                       QByteArray(), {}, QStringLiteral("view_f"));
         std::unique_ptr<View> e = show(QByteArray(),
                                        QByteArray("for (var i = 0; i < 40000; ++i) console.log('')\n    p.poke()"), {},
                                        QStringLiteral("view_e"));
