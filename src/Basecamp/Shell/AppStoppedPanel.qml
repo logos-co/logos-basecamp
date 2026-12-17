@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Logos.Theme
 import Logos.Controls
 
+// The shell sets `picture`, the theme's (ShellPicture).
 LogosSurface {
     id: root
     objectName: "appStopped.root"

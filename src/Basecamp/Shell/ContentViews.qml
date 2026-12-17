@@ -15,6 +15,8 @@ Item {
     readonly property int sidebarPackages:   ShellSection.PackageManager
     // Settings' part of Basecamp's API, for the Settings page.
     readonly property var settings: backend.settings
+    // Set by MainContainer when a safe start set the theme aside.
+    property var themeSetAside: null
 
     Connections {
         target: backend
@@ -66,6 +68,7 @@ Item {
         settings: root.settings
         // themeManager is set on this view only (MainContainer).
         themes: themeManager
+        themeSetAside: root.themeSetAside
     }
 }
 

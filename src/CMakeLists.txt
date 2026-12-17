@@ -49,6 +49,8 @@ set(SOURCES
     ShellDevQml.h
     ShellDevQml.cpp
     SidebarTooltip.h
+    ShellPicture.h
+    ShellPicture.cpp
     ThemeColours.h
     ViewPlacement.h
     ${BASECAMP_INTERFACES}/IShellHost.h
@@ -151,6 +153,9 @@ qt_add_qml_module(basecamp_settings_qml
         Basecamp/Settings/RepositoriesView.qml
         Basecamp/Settings/AppearanceView.qml
         Basecamp/Settings/ThemeListDelegate.qml
+        Basecamp/Settings/ThemeTrialDialog.qml
+        Basecamp/Settings/ReplaceThemeDialog.qml
+        Basecamp/Settings/RemoveThemeDialog.qml
         Basecamp/Settings/TrustedPublishersView.qml
 )
 
