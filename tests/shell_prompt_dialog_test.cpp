@@ -1,4 +1,5 @@
 // srcdeps: views/ShellPromptDialog.cpp views/ShellViewHost.cpp views/HostControlFrames.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp
+// libdeps: Qt6::GuiPrivate
 //
 // The shell-drawn sheet itself (QML surface design §3.9, S1; step 1), its real widgets offscreen:
 // - the shell names the app; the view's title, text and labels show as plain text, markup letter for
@@ -20,6 +21,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
+#include <QVBoxLayout>
 #include <QtTest>
 
 #include <functional>
@@ -186,10 +188,11 @@ private slots:
         }
     }
 
-    // The keys a prompt keeps from every shortcut (PromptKeys.h): what types text or works the dialog,
-    // decided by the text a key types, not its modifiers; not a chord of the shell's or the system's, nor
-    // a button's mnemonic off macOS.
-    void aPromptKeepsTheKeysThatTypeOrWorkIt_data()
+    // The keys a prompt keeps from every shortcut (PromptKeys.h, Fable's stack review §7): every key,
+    // except on macOS the menu bar's question (no text, Cmd or Ctrl held) and elsewhere Alt with the
+    // letter of one of the prompt's own buttons that can take it. Each event carries the text a real key
+    // press has, since the rule reads it.
+    void aPromptKeepsEveryKeyButOne_data()
     {
         QTest::addColumn<int>("key");
         QTest::addColumn<int>("modifiers");
@@ -205,36 +208,52 @@ private slots:
         row("Shift+Tab", Qt::Key_Backtab, Qt::ShiftModifier, QString(), true);
         row("a letter", Qt::Key_K, Qt::NoModifier, QStringLiteral("k"), true);
         row("a capital", Qt::Key_K, Qt::ShiftModifier, QStringLiteral("K"), true);
-        row("space", Qt::Key_Space, Qt::NoModifier, QStringLiteral(" "), true);
         row("a character outside the BMP", Qt::Key_unknown, Qt::NoModifier, QStringLiteral("\U0001F600"), true);
-        row("F2, no text", Qt::Key_F2, Qt::NoModifier, QString(), false);
-        row("an arrow, no text", Qt::Key_Up, Qt::NoModifier, QString(), false);
-        row("a control character", Qt::Key_A, Qt::NoModifier, QStringLiteral("\x01"), false);
+        row("Up, no text", Qt::Key_Up, Qt::NoModifier, QString(), true);
+        row("F2, no text", Qt::Key_F2, Qt::NoModifier, QString(), true);
 #ifdef Q_OS_MACOS
         row("Option+A types å", Qt::Key_A, Qt::AltModifier, QStringLiteral("å"), true);
-        row("Cmd+. cancels", Qt::Key_Period, Qt::ControlModifier, QStringLiteral("."), true);
-        row("Cmd+Q, the menu's", Qt::Key_Q, Qt::ControlModifier, QStringLiteral("q"), false);
-        row("Cmd+Return", Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), false);
-        row("Ctrl+A", Qt::Key_A, Qt::MetaModifier, QStringLiteral("\x01"), false);
-        row("Cmd+Option+Q", Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("q"), false);
+        row("Option+E, a dead key, no text", Qt::Key_E, Qt::AltModifier, QString(), true);
+        row("Option+G, a letter of the prompt's button", Qt::Key_G, Qt::AltModifier, QStringLiteral("©"), true);
+        row("Cmd+J typed", Qt::Key_J, Qt::ControlModifier, QStringLiteral("j"), true);
+        row("Cmd+. typed", Qt::Key_Period, Qt::ControlModifier, QStringLiteral("."), true);
+        row("Ctrl+A typed", Qt::Key_A, Qt::MetaModifier, QStringLiteral("\x01"), true);
+        row("Cmd+Q, the menu's question", Qt::Key_Q, Qt::ControlModifier, QString(), false);
+        row("Cmd+M, the menu's question", Qt::Key_M, Qt::ControlModifier, QString(), false);
+        row("Cmd+Option+Q, the menu's question", Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier, QString(), false);
+        row("Ctrl+A, the menu's question", Qt::Key_A, Qt::MetaModifier, QString(), false);
 #else
         row("AltGr+Q types @ (Ctrl+Alt on Windows)", Qt::Key_Q, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("@"), true);
-        row("AltGr+E types €", Qt::Key_E, Qt::ControlModifier | Qt::AltModifier, QStringLiteral("€"), true);
-        row("Ctrl+Q, a chord", Qt::Key_Q, Qt::ControlModifier, QStringLiteral("q"), false);
-        row("Ctrl+Return", Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), false);
-        row("Alt+C, a mnemonic", Qt::Key_C, Qt::AltModifier, QStringLiteral("c"), false);
-        row("Super+A", Qt::Key_A, Qt::MetaModifier, QStringLiteral("a"), false);
+        row("Ctrl+Q", Qt::Key_Q, Qt::ControlModifier, QStringLiteral("\x11"), true);
+        row("Ctrl+Return", Qt::Key_Return, Qt::ControlModifier, QStringLiteral("\r"), true);
+        row("Super+A", Qt::Key_A, Qt::MetaModifier, QStringLiteral("a"), true);
+        row("Alt+K, no button's letter", Qt::Key_K, Qt::AltModifier, QStringLiteral("k"), true);
+        row("Shift+Alt+G", Qt::Key_G, Qt::ShiftModifier | Qt::AltModifier, QStringLiteral("G"), true);
+        row("Alt+H, a hidden button's letter", Qt::Key_H, Qt::AltModifier, QStringLiteral("h"), true);
+        row("Alt+O, a disabled button's letter", Qt::Key_O, Qt::AltModifier, QStringLiteral("o"), true);
+        row("Alt+G, the prompt's button's letter", Qt::Key_G, Qt::AltModifier, QStringLiteral("g"), false);
 #endif
     }
 
-    void aPromptKeepsTheKeysThatTypeOrWorkIt()
+    void aPromptKeepsEveryKeyButOne()
     {
         QFETCH(int, key);
         QFETCH(int, modifiers);
         QFETCH(QString, text);
         QFETCH(bool, kept);
+        QDialog dialog;
+        auto* layout = new QVBoxLayout(&dialog);
+        layout->addWidget(new QPushButton(QStringLiteral("&Go"), &dialog));
+        auto* hidden = new QPushButton(QStringLiteral("&Hidden"), &dialog);
+        layout->addWidget(hidden);
+        hidden->hide();
+        auto* off = new QPushButton(QStringLiteral("&Off"), &dialog);
+        layout->addWidget(off);
+        off->setEnabled(false);
+        dialog.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&dialog));
         QKeyEvent e(QEvent::ShortcutOverride, key, Qt::KeyboardModifiers(modifiers), text);
-        QCOMPARE(logos::views::promptKeepsKey(&e), kept);
+        QCOMPARE(logos::views::promptKeepsKey(&dialog, &e), kept);
     }
 
     // Q4: the request's own rules, checked by the shell whatever the view host says. With no label the

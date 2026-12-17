@@ -8,7 +8,8 @@ set(CMAKE_AUTOMOC ON)
 find_package(Qt6 REQUIRED COMPONENTS Core Network Qml Test Widgets Quick QuickWidgets)
 # QmlPrivate: RestrictedUrlInterceptor.cpp reads a qmldir with Qt's own parser (QQmlDirParser),
 # for the tests whose srcdeps name it (libdeps: Qt6::QmlPrivate). GuiPrivate: a test that enters a
-# drag where the platform does (qpa/qwindowsysteminterface.h; libdeps: Qt6::GuiPrivate).
+# drag where the platform does (qpa/qwindowsysteminterface.h), and every test that builds a prompt
+# (views/PromptKeys.h uses Qt's shortcut map; libdeps: Qt6::GuiPrivate).
 # QuickTemplates2Private: a test that reads whether Qt Quick makes a Menu native (qquickmenu_p_p.h,
 # which includes QtQuick's own private headers: libdeps: Qt6::QuickPrivate Qt6::QuickTemplates2Private).
 find_package(Qt6 REQUIRED COMPONENTS QmlPrivate GuiPrivate QuickPrivate QuickTemplates2Private)

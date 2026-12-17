@@ -27,8 +27,9 @@ find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Networ
 # Qt.openUrlExternally, restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with
 # Qt's own parser, QQmlDirParser, restricted/ViewConsoleFrames.cpp swaps a view's console members, and
 # restricted/ViewLog.cpp reads a view engine's JavaScript stack. Qt Quick's too: restricted/ViewShortcuts.h
-# reads and replaces its shortcut context matcher.
-find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
+# reads and replaces its shortcut context matcher. QtGui's too: views/PromptKeys.h ends a half-typed
+# shortcut in Qt's shortcut map when a prompt becomes active.
+find_package(Qt6 COMPONENTS QmlPrivate GuiPrivate REQUIRED)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS WaylandCompositor QUIET)
     find_package(PkgConfig QUIET)
@@ -269,6 +270,7 @@ endif()
 
 target_link_libraries(LogosBasecamp PRIVATE
     Qt6::QmlPrivate
+    Qt6::GuiPrivate
     spdlog::spdlog
     yaml-cpp::yaml-cpp
     ICU::i18n

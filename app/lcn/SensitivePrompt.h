@@ -50,8 +50,8 @@ public:
                                     QByteArray& secretUtf8,
                                     std::function<void(bool ok, const QString& error)> done);
 
-    // Interactive C++ QDialog prompt (a QLineEdit in Password mode), keeping the keys that type text
-    // or work it from every shortcut, a view's included (views/PromptKeys.h). On accept, the UTF-8
+    // Interactive C++ QDialog prompt (a QLineEdit in Password mode), keeping its keys from every
+    // shortcut, a view's included (views/PromptKeys.h). On accept, the UTF-8
     // copy of the text is wiped by `submitSecretAndWipe`; the line edit's own copies are not
     // erased (see the class comment).
     static void promptAndSubmit(QWidget* parent,

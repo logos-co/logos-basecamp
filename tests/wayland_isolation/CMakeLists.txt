@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml Quick QuickWidgets QuickControls2 WaylandCompositor Test)
-find_package(Qt6 REQUIRED COMPONENTS QmlPrivate)
+# GuiPrivate: views/PromptKeys.h, which the prompt includes, uses Qt's shortcut map.
+find_package(Qt6 REQUIRED COMPONENTS QmlPrivate GuiPrivate)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
 find_package(LogosSdk CONFIG REQUIRED)
@@ -61,6 +62,7 @@ target_include_directories(wayland_isolation_test PRIVATE
 target_link_libraries(wayland_isolation_test PRIVATE
     Qt6::Core
     Qt6::Gui
+    Qt6::GuiPrivate
     Qt6::Widgets
     Qt6::Network
     Qt6::Qml

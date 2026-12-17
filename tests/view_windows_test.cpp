@@ -21,10 +21,12 @@
 #include <QQmlEngine>
 #include <QRegularExpression>
 #include <QQuickItem>
+#include <QQuickView>
 #include <QQuickWidget>
 #include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QToolTip>
+#include <QVBoxLayout>
 #include <QtTest>
 #include <QtQuickTemplates2/private/qquickmenu_p.h>
 #include <QtQuickTemplates2/private/qquickmenu_p_p.h>
@@ -722,6 +724,13 @@ private slots:
             QTest::addRow("control: no claim, Templates' matcher alone, Shortcut, window, %s", keyName(key))
                 << QStringLiteral("Shortcut, window") << int(Matcher::TemplatesAlone) << false << int(Qt::WindowModal)
                 << key << true;
+            // The claim alone holds those too: the prompts no longer depend on the matcher (Fable §7).
+            QTest::addRow("the claim alone, Qt Quick's matcher alone, Shortcut, application, %s", keyName(key))
+                << QStringLiteral("Shortcut, application") << int(Matcher::QuickAlone) << true << int(Qt::WindowModal)
+                << key << false;
+            QTest::addRow("the claim alone, Templates' matcher alone, Shortcut, window, %s", keyName(key))
+                << QStringLiteral("Shortcut, window") << int(Matcher::TemplatesAlone) << true << int(Qt::WindowModal)
+                << key << false;
         }
     }
 
@@ -833,6 +842,207 @@ private slots:
         }
         QCOMPARE(value, typedValue);
         QCOMPARE(finished, key == Qt::Key_Return ? int(QDialog::Accepted) : int(QDialog::Rejected));
+    }
+
+    // A shortcut of several keys, half typed, takes nothing typed into the prompt (Fable's stack review
+    // §7). While a sequence is half typed, Qt sends no ShortcutOverride: the next key goes straight to the
+    // shortcut map. So a view that pressed W just before the prompt opened took the first letters typed
+    // into it, and a chord or Up typed in the prompt did the same to the next key. The prompt claims every
+    // key and ends a half-typed shortcut when it becomes active (PromptKeys.h). Each case in the three
+    // kinds of host: Basecamp's QQuickWidget, a QQuickView in a window container, and a QQuickView as a
+    // window of its own (as the Qt host has them). The controls take one part of the guard away: the end
+    // of the half-typed shortcut (the prompt never sees its activation) for the half-typed rows, the claim
+    // for the chord rows. "secret" is typed, then Return.
+    enum class Host { QuickWidget, QuickViewInContainer, QuickViewWindow };
+    enum class Guard { Both, ClaimWithoutEnd, None };
+
+    struct SwallowActivation : QObject {
+        bool eventFilter(QObject*, QEvent* e) override { return e->type() == QEvent::WindowActivate; }
+    };
+
+    void aHalfTypedShortcutTakesNothingFromThePrompt_data()
+    {
+        QTest::addColumn<int>("host");
+        QTest::addColumn<QByteArray>("declaration");  // the view's
+        QTest::addColumn<bool>("wInTheView");         // W pressed in the view before the prompt opens
+        QTest::addColumn<int>("chord");               // typed in the prompt before "secret", or 0
+        QTest::addColumn<int>("guard");
+        struct Case {
+            const char* name;
+            QByteArray declaration;
+            bool w;
+            int chord;
+        };
+        const QList<Case> cases = {
+            {"Action W, S", "Action { shortcut: 'W, S'; onTriggered: root.opened += 'ws;' }", true, 0},
+            {"Action W, S, E, C", "Action { shortcut: 'W, S, E, C'; onTriggered: root.opened += 'wsec;' }", true, 0},
+            {"Shortcut W, S", "Shortcut { sequence: 'W, S'; onActivated: root.opened += 'ws;' }", true, 0},
+            {"Action Up, S", "Action { shortcut: 'Up, S'; onTriggered: root.opened += 'up;' }", false, Qt::Key_Up},
+            {"Action Ctrl+J, S", "Action { shortcut: 'Ctrl+J, S'; onTriggered: root.opened += 'cj;' }", false, Qt::Key_J},
+        };
+        const QList<QPair<Host, const char*>> hosts = {{Host::QuickWidget, "QQuickWidget"},
+                                                       {Host::QuickViewInContainer, "QQuickView in a container"},
+                                                       {Host::QuickViewWindow, "QQuickView, its own window"}};
+        for (const auto& [host, hostName] : hosts) {
+            for (const Case& c : cases) {
+                // In a container the view's window is a child, never the focus window, so the shell's
+                // matcher keeps a `Shortcut` from starting there: nothing to show.
+                if (host == Host::QuickViewInContainer && c.declaration.startsWith("Shortcut")) continue;
+                QTest::addRow("Basecamp, %s, %s", hostName, c.name)
+                    << int(host) << c.declaration << c.w << c.chord << int(Guard::Both);
+                QTest::addRow("control: %s, %s, %s", c.w ? "the claim without the end" : "no claim", hostName, c.name)
+                    << int(host) << c.declaration << c.w << c.chord << int(c.w ? Guard::ClaimWithoutEnd : Guard::None);
+            }
+        }
+    }
+
+    void aHalfTypedShortcutTakesNothingFromThePrompt()
+    {
+        QFETCH(int, host);
+        QFETCH(QByteArray, declaration);
+        QFETCH(bool, wInTheView);
+        QFETCH(int, chord);
+        QFETCH(int, guard);
+        QVERIFY2(m_shellMatcher, "theShellInstallsAMatcherThatNeedsBoth did not run first");
+        const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
+        qt_quick_set_shortcut_context_matcher(m_shellMatcher);
+        QShortcutMap& map = QGuiApplicationPrivate::instance()->shortcutMap;
+        const auto restore = qScopeGuard([before] {
+            logos::views::endHalfTypedShortcut();  // the next row starts clean
+            qt_quick_set_shortcut_context_matcher(before);
+        });
+        const QByteArray qml = "import QtQuick\nimport QtQuick.Controls\n"
+                               "Item { id: root; width: 300; height: 300\n"
+                               "  property string opened: ''\n  " + declaration + "\n}\n";
+
+        // The view, in its host.
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        std::unique_ptr<InProcessQmlSurface> surface;
+        std::unique_ptr<QWidget> top;
+        std::unique_ptr<QQuickView> ownWindow;
+        QQuickView* quickView = nullptr;
+        QWidget* promptParent = nullptr;
+        QObject* root = nullptr;
+        if (Host(host) == Host::QuickWidget) {
+            const QString qmlPath = tmp.filePath(QStringLiteral("Main.qml"));
+            QFile f(qmlPath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(qml);
+            f.close();
+            surface = std::make_unique<InProcessQmlSurface>();
+            ViewSurfaceSpec spec;
+            spec.appName = QStringLiteral("window_probe");
+            spec.installDir = tmp.path();
+            spec.qmlViewPath = qmlPath;
+            surface->load(spec);
+            QQuickWidget* widget = surface->quickWidget();
+            QVERIFY(widget && widget->rootObject());
+            widget->resize(300, 300);
+            widget->show();
+            QVERIFY(QTest::qWaitForWindowExposed(widget));
+            widget->activateWindow();
+            QVERIFY(QTest::qWaitForWindowActive(widget));
+            promptParent = widget;
+            root = widget->rootObject();
+        } else {
+            const QUrl url(QStringLiteral("data:text/plain,") + QString::fromLatin1(qml.toPercentEncoding()));
+            if (Host(host) == Host::QuickViewInContainer) {
+                top = std::make_unique<QWidget>();
+                auto* layout = new QVBoxLayout(top.get());
+                quickView = new QQuickView();  // the container owns it
+                quickView->setSource(url);
+                layout->addWidget(QWidget::createWindowContainer(quickView, top.get()));
+                top->resize(300, 300);
+                top->show();
+                QVERIFY(QTest::qWaitForWindowExposed(top.get()));
+                top->activateWindow();
+                QVERIFY(QTest::qWaitForWindowActive(top.get()));
+                promptParent = top.get();
+            } else {
+                ownWindow = std::make_unique<QQuickView>();
+                quickView = ownWindow.get();
+                quickView->setSource(url);
+                quickView->resize(300, 300);
+                quickView->show();
+                QVERIFY(QTest::qWaitForWindowExposed(quickView));
+                quickView->requestActivate();
+                QVERIFY(QTest::qWaitForWindowActive(quickView));
+            }
+            QVERIFY2(quickView->rootObject(), qPrintable(quickView->errors().value(0).toString()));
+            root = quickView->rootObject();
+        }
+
+        if (wInTheView) {
+            if (quickView)
+                QTest::sendKeyEvent(QTest::Click, quickView, Qt::Key_W, QStringLiteral("w"), Qt::NoModifier);
+            else
+                QTest::sendKeyEvent(QTest::Click, static_cast<QWidget*>(promptParent), Qt::Key_W, QStringLiteral("w"),
+                                    Qt::NoModifier);
+            QVERIFY2(map.state() == QKeySequence::PartialMatch, "W in the view started no shortcut, so the row proves nothing");
+        }
+
+        // The prompt: window-modal on the view's window, as ShellViewHost opens it; app-modal over a
+        // QQuickView of its own, with the view as its transient parent.
+        logos::qt::view::PromptRequest req;
+        req.title = QStringLiteral("Unlock");
+        req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"), QStringLiteral("Passphrase"), false, 0}};
+        std::unique_ptr<ShellPromptDialog> sheet = std::make_unique<ShellPromptDialog>(promptParent, QStringLiteral("demo"), req);
+        SwallowActivation swallow;
+        if (Guard(guard) == Guard::ClaimWithoutEnd) sheet->installEventFilter(&swallow);  // runs before the keeper's
+        if (Guard(guard) == Guard::None) delete sheet->findChild<QObject*>(QLatin1String(kPromptKeyKeeper), Qt::FindDirectChildrenOnly);
+        int finished = -1;
+        connect(sheet.get(), &QDialog::finished, sheet.get(), [&finished](int r) { finished = r; });
+        if (ownWindow) {
+            sheet->winId();
+            sheet->windowHandle()->setTransientParent(ownWindow.get());
+            sheet->setWindowModality(Qt::ApplicationModal);
+            sheet->show();
+        } else {
+            sheet->setWindowModality(Qt::WindowModal);
+            sheet->open();
+        }
+        QVERIFY(QTest::qWaitForWindowExposed(sheet.get()));
+        sheet->activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(sheet.get()));
+        QVERIFY(sheet->windowHandle()->transientParent());
+        auto* field = sheet->findChild<QLineEdit*>();
+        QVERIFY(field);
+        field->setFocus();
+
+        if (chord == Qt::Key_Up) {
+            QTest::sendKeyEvent(QTest::Click, field, Qt::Key_Up, QString(), Qt::NoModifier);
+        } else if (chord == Qt::Key_J) {
+#ifdef Q_OS_MACOS
+            const QString jText = QStringLiteral("j");  // Cmd+J
+#else
+            const QString jText = QStringLiteral("\n");  // Ctrl+J
+#endif
+            QTest::sendKeyEvent(QTest::Click, field, Qt::Key_J, jText, Qt::ControlModifier);
+        }
+        const QString typed = QStringLiteral("secret");
+        for (const QChar c : typed)
+            QTest::sendKeyEvent(QTest::Click, field, Qt::Key(Qt::Key_A + (c.unicode() - u'a')), QString(c), Qt::NoModifier);
+        const QString value = field->text();
+        QTest::sendKeyEvent(QTest::Click, field, Qt::Key_Return, QStringLiteral("\r"), Qt::NoModifier);
+        QCoreApplication::processEvents();
+        const QString opened = root->property("opened").toString();
+        qWarning().noquote() << "prompt: field" << (value == typed ? "got all of it" : "MISSED keys") << "ended" << finished
+                             << "view" << opened;
+        sheet.reset();
+        if (surface) surface->unload();
+        QCoreApplication::processEvents();
+
+        if (Guard(guard) != Guard::Both) {
+            // The control proves the check: there the view's shortcut takes letters typed into the prompt.
+            QVERIFY2(value != typed, "the control's prompt lost no key, so the check proves nothing");
+            if (!declaration.startsWith("Shortcut")) QVERIFY2(!opened.isEmpty(), "the control's view ran nothing");
+            return;
+        }
+        QVERIFY2(opened.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: a view's shortcut took keys typed "
+                                                             "into the shell's prompt: ") + opened));
+        QCOMPARE(value, typed);
+        QCOMPARE(finished, int(QDialog::Accepted));
     }
 
     // Both of the shell's prompts make the claim: ShellPromptDialog (tested above) and SensitivePrompt's

@@ -5,7 +5,8 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml QmlPrivate Quick QuickWidgets Test)
+# GuiPrivate: views/PromptKeys.h, which the prompt includes, uses Qt's shortcut map.
+find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate Widgets Network Qml QmlPrivate Quick QuickWidgets Test)
 find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
@@ -69,6 +70,7 @@ target_link_libraries(live_daemon_test PRIVATE
     Qt6::Network
     Qt6::Qml
     Qt6::QmlPrivate
+    Qt6::GuiPrivate
     Qt6::Quick
     Qt6::QuickWidgets
     Qt6::Test

@@ -1,4 +1,5 @@
 // srcdeps: lcn/DaemonCtlClient.cpp lcn/SensitivePrompt.cpp utils/BasecampAppMeta.cpp
+// libdeps: Qt6::GuiPrivate
 
 #include "../app/lcn/DaemonCtlClient.h"
 #include "../app/lcn/SensitivePrompt.h"

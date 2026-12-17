@@ -1,4 +1,5 @@
 // srcdeps: views/ShellViewHost.cpp views/ShellPromptDialog.cpp views/ShellFileFrames.cpp views/HostControlFrames.cpp qml_host/ControlHostServices.cpp lcn/ViewConnection.cpp lcn/DaemonCtlClient.cpp lcn/ViewPairs.cpp restricted/SandboxImages.cpp restricted/SandboxLogging.cpp
+// libdeps: Qt6::GuiPrivate
 //
 // `Host` out of process (QML surface design §3.1, §3.8; step 1): the view host's ControlHostServices
 // and the shell's ShellFileFrames joined line by line, as the control descriptor joins them, with the
