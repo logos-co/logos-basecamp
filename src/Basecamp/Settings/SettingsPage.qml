@@ -69,6 +69,7 @@ Item {
     Connections {
         target: root.themes
         function onSavedChanged() { d.markSaved() }
+        function onChecked(file, result) { view.showThemeCheckResult(file, result) }
     }
     Component.onCompleted: d.markSaved()
 
@@ -141,9 +142,10 @@ Item {
         onAppUnloadRequested:         name => root.settings.unloadApp(name)
         onAppsInspectorBecameVisible: Qt.callLater(root.settings.refreshApps)
 
-        // Installing doesn't switch: the view offers to try it first.
+        // Installing doesn't switch: the view offers to try it first. Read
+        // off the GUI thread; install() then writes what was read.
         onThemeCheckRequested: file => {
-            if (root.themes) view.showThemeCheckResult(file, root.themes.check(file))
+            if (root.themes) root.themes.startCheck(file)
         }
         onThemeInstallRequested: (file, replacing) => {
             if (root.themes) view.showThemeInstallResult(root.themes.install(file, replacing))

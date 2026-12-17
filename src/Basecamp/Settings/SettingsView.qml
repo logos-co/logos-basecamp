@@ -207,6 +207,7 @@ LogosSurface {
             // 3 — Appearance (themes).
             AppearanceView {
                 id: appearanceView
+                objectName: "settingsView.appearance"
                 setAside: root.themeSetAside
                 savedTheme: root.savedTheme
                 usedThemes: root.usedThemes

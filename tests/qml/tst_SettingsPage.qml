@@ -102,9 +102,12 @@ TestCase {
         id: fakeThemes
         property var calls: []
         property url picture: ""
-        function check(file) {
-            calls = calls.concat(["check " + file])
-            return { ok: true, id: "dusk", name: "Dusk", author: "Ann", replaces: "", warnings: [], errors: [] }
+        // Answered later, as the real one answers from another thread.
+        signal checked(url file, var result)
+        function startCheck(file) {
+            calls = calls.concat(["startCheck " + file])
+            Qt.callLater(() => checked(file, { ok: true, id: "dusk", name: "Dusk", author: "Ann", replaces: "",
+                                               warnings: [], errors: [] }))
         }
         function install(file, replacing) {
             calls = calls.concat(["install " + file + (replacing ? " replacing " + replacing : "")])
@@ -233,8 +236,11 @@ TestCase {
     function test_themes_go_to_the_theme_manager_it_is_given() {
         const page = makePage()
         const v = view(page)
-        // Checked, then installed (it would replace nothing), and not switched to.
-        v.themeCheckRequested("file:///tmp/dusk.json")
+        // Chosen in Appearance, checked in the background, then installed once
+        // the answer comes (it would replace nothing), and not switched to.
+        findChild(page, "settingsView.appearance").chooseFile("file:///tmp/dusk.json")
+        compare(fakeThemes.calls, ["startCheck file:///tmp/dusk.json"])
+        tryCompare(fakeThemes, "calls", ["startCheck file:///tmp/dusk.json", "install file:///tmp/dusk.json"])
         v.themeInstallRequested("file:///tmp/dusk2.json", "dusk")
         // Its answers reach Appearance, which offers to try it (the page
         // isn't in a window here, so the dialog says it but can't open).
@@ -243,7 +249,7 @@ TestCase {
         v.themeSelectRequested("light")
         v.themeRemoveRequested("dusk")
         v.densityRequested("touch")
-        compare(fakeThemes.calls, ["check file:///tmp/dusk.json", "install file:///tmp/dusk.json",
+        compare(fakeThemes.calls, ["startCheck file:///tmp/dusk.json", "install file:///tmp/dusk.json",
                                    "install file:///tmp/dusk2.json replacing dusk", "preview dusk",
                                    "select light", "remove dusk", "setDensity touch"])
         // The choice and the device's default reach Appearance.

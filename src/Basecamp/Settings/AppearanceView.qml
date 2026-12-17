@@ -49,10 +49,22 @@ Item {
     // The slider's steps, smallest first: the design system's densities.
     property var densities: Theme.densities
 
+    // A theme file chosen to add, as the file dialog hands it over: checked
+    // first, and answered by showCheckResult().
+    function chooseFile(file) {
+        d.checkingFile = file
+        d.checking = true
+        root.checkRequested(file)
+    }
+
     // `result` is Logos::ThemeManager::check()'s { ok, id, name, author,
     // replaces, errors, warnings }: installed at once unless it would
     // replace one, which is asked first.
     function showCheckResult(file, result) {
+        // Only the answer to the file this view asked about.
+        if (!d.checking || String(file) !== String(d.checkingFile))
+            return
+        d.checking = false
         if (!result.ok) {
             d.showNotice(LogosNotice.Error, qsTr("That file isn't a valid theme"),
                          result.errors.join("\n"))
@@ -151,6 +163,18 @@ Item {
         // The theme the remove dialog asks about.
         property var pendingRemove: null
         property bool removedWasCurrent: false
+        // A file chosen is read in the background (its picture can take a
+        // moment); said so only past `busyDelay`, so a quick read doesn't flash.
+        property bool checking: false
+        property url checkingFile
+        property bool slow: false
+        onCheckingChanged: {
+            slow = false
+            if (checking)
+                busyDelay.restart()
+            else
+                busyDelay.stop()
+        }
         // Removing the saved theme saves Dark: a change on screen unless
         // Dark is shown already, as after a safe start.
         function removesShown(id) {
@@ -292,7 +316,14 @@ Item {
         title: qsTr("Choose a theme file")
         modality: Qt.NonModal
         nameFilters: [qsTr("Logos theme (*.json)")]
-        onAccepted: root.checkRequested(selectedFile)
+        onAccepted: root.chooseFile(selectedFile)
+    }
+
+    Timer {
+        id: busyDelay
+        objectName: "appearance.busyDelay"
+        interval: 300
+        onTriggered: d.slow = true
     }
 
     LogosScrollView {
@@ -386,11 +417,24 @@ Item {
                 }
             }
 
-            LogosButton {
-                objectName: "appearance.addButton"
-                text: qsTr("Add custom theme…")
-                variant: LogosButton.Variant.Primary
-                onClicked: fileDialog.open()
+            RowLayout {
+                spacing: Theme.spacing.medium
+
+                LogosButton {
+                    id: addButton
+                    objectName: "appearance.addButton"
+                    readonly property bool busy: d.checking && d.slow
+                    text: busy ? qsTr("Reading the theme…") : qsTr("Add custom theme…")
+                    enabled: !busy
+                    variant: LogosButton.Variant.Primary
+                    onClicked: if (!d.checking) fileDialog.open()
+                }
+
+                LogosSpinner {
+                    objectName: "appearance.addSpinner"
+                    visible: addButton.busy
+                    running: visible
+                }
             }
 
             // Errors and warnings quote keys from the file: keep them plain text.

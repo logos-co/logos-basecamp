@@ -361,6 +361,7 @@ TestCase {
     function test_a_file_that_fails_the_check_is_not_installed() {
         const view = makeView()
         const installs = spyOn(view, "installRequested")
+        chooseFile(view, "file:///tmp/bad.json")
         view.showCheckResult("file:///tmp/bad.json", { ok: false, id: "", name: "", author: "",
                                                         replaces: "", errors: ["invalid JSON"], warnings: [] })
         compare(installs.count, 0)
@@ -374,6 +375,7 @@ TestCase {
     function test_a_new_theme_installs_without_asking() {
         const view = makeView()
         const installs = spyOn(view, "installRequested")
+        chooseFile(view, "file:///tmp/dusk.json")
         view.showCheckResult("file:///tmp/dusk.json", { ok: true, id: "dusk", name: "Dusk", author: "Ann",
                                                          replaces: "", errors: [], warnings: [] })
         compare(installs.count, 1)
@@ -388,6 +390,7 @@ TestCase {
         const dialog = findChild(view, "replaceThemeDialog")
         const check = { ok: true, id: "test.sample", name: "Sample 2", author: "Ann",
                         replaces: "Sample", errors: [], warnings: [] }
+        chooseFile(view, "file:///tmp/sample.json")
         view.showCheckResult("file:///tmp/sample.json", check)
         verify(dialog.opened)
         compare(dialog.title, "Replace “Sample”?")
@@ -395,6 +398,7 @@ TestCase {
         compare(installs.count, 0)
         dialog.leftActions[0].clicked()
         compare(installs.count, 0, "cancelled")
+        chooseFile(view, "file:///tmp/sample.json")
         view.showCheckResult("file:///tmp/sample.json", check)
         dialog.rightActions[0].clicked()
         compare(installs.count, 1)
@@ -405,6 +409,7 @@ TestCase {
     // Names come from theme files: one that reads "%2" stays as it is.
     function test_names_are_filled_in_one_pass() {
         const view = makeView()
+        chooseFile(view, "file:///tmp/x.json")
         view.showCheckResult("file:///tmp/x.json", { ok: true, id: "test.sample", name: "50%2 off",
                                                       author: "Ann", replaces: "Sample", errors: [], warnings: [] })
         const dialog = findChild(view, "replaceThemeDialog")
@@ -654,6 +659,7 @@ TestCase {
     function test_a_closed_notice_shows_the_next_result() {
         const view = makeView()
         const notice = findChild(view, "appearance.resultNotice")
+        chooseFile(view, "file:///tmp/bad.json")
         view.showCheckResult("file:///tmp/bad.json", { ok: false, errors: ["bad"], warnings: [] })
         verify(notice.shown)
         notice.hide()
@@ -780,6 +786,68 @@ TestCase {
         verify(!findChild(view, "themeTrialDialog").opened)
         view.showRemoveResult({ ok: true, id: "test.gradient", name: "Gradient", errors: [] })
         compare(findChild(view, "appearance.toast").message, "Switched back to Dark.")
+    }
+
+    // ----- reading a file chosen (in the background) -----
+
+    // As the file dialog hands a file over: the view then waits for its check.
+    function chooseFile(view, file) {
+        view.chooseFile(file)
+    }
+
+    // Only the answer to the file chosen is acted on: not one nobody here
+    // asked for, nor one for another file.
+    function test_an_answer_not_asked_for_is_ignored() {
+        const view = makeView()
+        const installs = spyOn(view, "installRequested")
+        const ok = { ok: true, id: "dusk", name: "Dusk", author: "Ann", replaces: "", errors: [], warnings: [] }
+        view.showCheckResult("file:///tmp/dusk.json", ok)
+        compare(installs.count, 0, "nothing was chosen")
+        chooseFile(view, "file:///tmp/mine.json")
+        view.showCheckResult("file:///tmp/dusk.json", ok)
+        compare(installs.count, 0, "another file")
+        verify(!findChild(view, "appearance.resultNotice").shown)
+        view.showCheckResult("file:///tmp/mine.json", ok)
+        compare(installs.count, 1)
+        compare(installs.signalArguments[0][0], "file:///tmp/mine.json")
+        view.showCheckResult("file:///tmp/mine.json", ok)
+        compare(installs.count, 1, "answered once")
+    }
+
+    // Read off the GUI thread: said so on the button once it takes a moment,
+    // and back to "Add custom theme…" with the answer.
+    function test_a_slow_read_says_so() {
+        const view = makeView()
+        const asked = spyOn(view, "checkRequested")
+        const add = findChild(view, "appearance.addButton")
+        const spinner = findChild(view, "appearance.addSpinner")
+        chooseFile(view, "file:///tmp/x.json")
+        compare(asked.count, 1)
+        compare(add.text, "Add custom theme…", "not at once")
+        verify(!spinner.visible)
+        tryCompare(add, "text", "Reading the theme…", 2000)
+        verify(!add.enabled)
+        verify(spinner.visible)
+        view.showCheckResult("file:///tmp/x.json", { ok: false, id: "", name: "", author: "", replaces: "",
+                                                     errors: ["broken"], warnings: [] })
+        compare(add.text, "Add custom theme…")
+        verify(add.enabled)
+        verify(!spinner.visible)
+        compare(findChild(view, "appearance.resultNotice").title, "That file isn't a valid theme")
+    }
+
+    // A quick answer shows nothing in between.
+    function test_a_quick_read_shows_nothing() {
+        const view = makeView()
+        const add = findChild(view, "appearance.addButton")
+        findChild(view, "appearance.fileDialog").accepted()
+        chooseFile(view, "file:///tmp/x.json")
+        view.showCheckResult("file:///tmp/x.json", { ok: false, id: "", name: "", author: "", replaces: "",
+                                                     errors: ["broken"], warnings: [] })
+        wait(500)
+        compare(add.text, "Add custom theme…")
+        verify(add.enabled)
+        verify(!findChild(view, "appearance.addSpinner").visible)
     }
 
     // ----- a safe start in Dark (ThemeSafeStart) -----
