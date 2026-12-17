@@ -28,8 +28,14 @@
 // Every line: what QChar::isPrint refuses, and U+2028 and U+2029, escaped (tab kept); escaped first,
 // then cut: a view's text at 1,500 bytes of UTF-8, any other at 16 KiB, a category in `(as "…")` at 64
 // (its quotes escaped), each with a note of how many bytes are not shown. A view's engine logs at most 1 MiB, whole lines
-// counted, then one `more output dropped`. Its QML warnings and errors (bindings, thrown errors) come
+// counted, then one `more output dropped`. A line with two names counts against each view with room,
+// and is dropped only when neither has any. Its QML warnings and errors (bindings, thrown errors) come
 // through the engine's `warnings` signal, one line each, named the same way, also outside script.
+//
+// Nested event loops: while a view's script waits in one (a dialog's exec(), a QEventLoop the shell runs
+// inside the view's call), its stack stays above rest, so Qt's own lines and the shell's own QML console
+// lines logged meanwhile read as that view's, and count against its limit, dropped once it is used up.
+// The shell's C++ lines stay the shell's (question 1). Accepted (Fable's view-log review §5).
 //
 // The engine is a view's from configure() until ~QQmlEngine deletes its root context, after the view's
 // onDestruction handlers and before the engine's JavaScript engine is freed.

@@ -142,8 +142,10 @@ void pass(QtMsgType type, const QMessageLogContext& context, const QString& text
         qt_message_output(type, context, text);  // not installed (tests): to whatever handler is
 }
 
-// A view's line: named, its category shown when it chose one, counted against each named engine's
-// budget whole.
+// A view's line: named, its category shown when it chose one, counted whole against each named engine
+// with room. Dropped only when no named engine has room (Fable's view-log review §4): a line of Qt's
+// with two names, one of them a view that used up its limit, is still the other view's. "more output
+// dropped" names only the engines that just reached their limit.
 void passViewLine(const ViewEngines& views, QtMsgType type, const QString& text, const char* category)
 {
     QString names;
@@ -163,27 +165,29 @@ void passViewLine(const ViewEngines& views, QtMsgType type, const QString& text,
     // The whole line as the log holds it: the category, its ": ", the text and the line feed.
     const qint64 bytes = qint64(sizeof(kViewCategory)) + 2 + utf8Size(line);
 
-    bool drop = false;
-    bool sayDropped = false;
+    QString justDropped;  // the engines this line takes past their limit, by name
+    bool room = false;
     {
         QMutexLocker locked(&g_lock);
         for (const auto& view : views) {
-            if (view->dropped) {
-                drop = true;
-            } else if (view->logged + bytes > kViewBytesPerEngine) {
+            if (view->dropped) continue;
+            if (view->logged + bytes > kViewBytesPerEngine) {
                 view->dropped = true;
-                sayDropped = true;
+                if (!justDropped.isEmpty()) justDropped += QStringLiteral(", ");
+                justDropped += quoted(view->label);
+            } else {
+                room = true;
             }
         }
-        if (!drop && !sayDropped)
-            for (const auto& view : views) view->logged += bytes;
+        if (room)
+            for (const auto& view : views)
+                if (!view->dropped) view->logged += bytes;
     }
     // No file or function: they are the view's to choose.
     const QMessageLogContext viewContext(nullptr, 0, nullptr, kViewCategory);
-    if (sayDropped)
-        pass(QtWarningMsg, viewContext, names + QStringLiteral(": more output dropped"));
-    if (drop || sayDropped) return;
-    pass(type, viewContext, line);
+    if (!justDropped.isEmpty())
+        pass(QtWarningMsg, viewContext, justDropped + QStringLiteral(": more output dropped"));
+    if (room) pass(type, viewContext, line);
 }
 
 void viewLogHandler(QtMsgType type, const QMessageLogContext& context, const QString& message)

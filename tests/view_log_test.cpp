@@ -432,6 +432,53 @@ private slots:
         heard->surface->unload();
     }
 
+    // A line with two names is dropped only when neither view has room (Fable's view-log review §4).
+    // view_e uses up its limit and then pokes the probe; view_f's bound console.log runs on that signal
+    // with no script frame of its own, so both views are at work and the line gets both names. It is
+    // logged, counted against view_f, and the one "more output dropped" names view_e alone.
+    void aLineWithTwoNamesNeedsOneWithRoom()
+    {
+        captured().clear();
+        g_quiet = true;
+        std::unique_ptr<View> f = show(QByteArray(),
+                                       QByteArray("p.poked.connect(console.log.bind(console, 'heard while E is full'))"),
+                                       {}, QStringLiteral("view_f"));
+        std::unique_ptr<View> e = show(QByteArray(),
+                                       QByteArray("for (var i = 0; i < 40000; ++i) console.log('')\n    p.poke()"), {},
+                                       QStringLiteral("view_e"));
+        const bool ran = f->loaded && e->loaded && go(*f) && go(*e);
+        g_quiet = false;
+        QVERIFY(ran);
+        const QList<Line> hits = holding(captured(), QStringLiteral("heard while E is full"));
+        QVERIFY2(hits.size() == 1, qPrintable(dump(hits)));
+        QCOMPARE(hits.first().category, QStringLiteral("basecamp.view"));
+        QVERIFY2(hits.first().text.contains(QStringLiteral("\"view_e\"")) && hits.first().text.contains(QStringLiteral("\"view_f\"")),
+                 qPrintable(hits.first().text));
+        const QList<Line> notes = holding(captured(), QStringLiteral("more output dropped"));
+        QVERIFY2(notes.size() == 1, qPrintable(dump(notes)));
+        QCOMPARE(notes.first().text, QStringLiteral("\"view_e\": more output dropped"));
+        e->surface->unload();
+        f->surface->unload();
+    }
+
+    // A view that fails to load: Qt's QQuickWidget logs the error with no script running, so it reads
+    // `other:` (the header's claim; Fable's view-log review §5). The shell's own line about it names the
+    // app (InProcessQmlSurface).
+    void aFailedLoadReadsOther()
+    {
+        captured().clear();
+        std::unique_ptr<View> view = show(QByteArray("property int broken: ("), QByteArray());
+        QVERIFY(!view->loaded);
+        view->surface->unload();
+        QCoreApplication::processEvents();
+        QList<Line> qtsOwn;
+        for (const Line& l : captured())
+            if (l.category == QLatin1String("other") && l.text.contains(QStringLiteral("Main.qml"))) qtsOwn << l;
+        QVERIFY2(!qtsOwn.isEmpty(), qPrintable(dump(captured())));
+        for (const Line& l : captured())
+            QVERIFY2(l.category != QLatin1String("basecamp.view"), qPrintable(dump(captured())));
+    }
+
     // An engine no view runs in (the shell's own QML): its lines are neither the shell's nor a view's.
     void anotherEnginesLineIsOther()
     {
