@@ -34,7 +34,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     with the real loader (the bindings at the older version; a wrong hash refused), and on toy libraries
     against a stand-in libm for each refusal.
   - CI's `linux-floor` job starts the AppImage it builds on GitHub's Ubuntu 26.04 runners, x86-64 and arm64
-    (`scripts/linux-floor-check.sh`). `doctests.yml` runs its Linux bundle there too.
+    (`scripts/linux-floor-check.sh`), and `release` waits for it. Once `build-appimage` is repaired, the job is
+    to test the AppImage that job uploads, which `release` publishes.
+  - `doctests.yml`'s run job is set to `ubuntu-26.04` too, for when its bundle is back: `bin-bundle-dir-inspector`
+    has not been in the flake since 9f7b6dc4. When it returns, it must go through `dirBundler`, or it asks for
+    2.44.
 - **Measured** (q1 item 5 plan draft 4, Fable's reviews of drafts 3 and 4): a clean Ubuntu 26.04 with only its
   released packages, and a 26.04.1 desktop host with its updates, both x86-64: the changed AppImage starts
   offscreen, under X and, as the file itself, under Wayland with one app's view open in its sandbox; the

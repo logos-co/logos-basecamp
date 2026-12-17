@@ -7,7 +7,8 @@
 #   FLOOR_GLIBCXX  FLOOR_CXXABI  FLOOR_GCC                              (3.4.35, 1.3.17, 14.0.0)
 #
 # Prints one line per finding under a heading and exits 1 if there is any. A version name in these families
-# that is not a number (GLIBC_PRIVATE) is a finding: the floor's library defines it for itself only.
+# that is not a number is a finding too, since the gate has no limit for it: GLIBC_PRIVATE is glibc's own, and
+# a public one such as CXXABI_TM_1 would need a written allowance here first.
 #
 # The versions are read where the loader reads them: when a file's dynamic section names version needs
 # (DT_VERNEED) and objdump, which reads the section table, shows none, that is a finding too.
@@ -72,7 +73,7 @@ report "files needing more than CXXABI_$FLOOR_CXXABI:" "$(over CXXABI_ "$FLOOR_C
 report "files needing more than GCC_$FLOOR_GCC:" "$(over GCC_ "$FLOOR_GCC")"
 report "GLIBC_ABI_* markers the floor's glibc lacks, so it refuses the file:" "$(
   awk -v ok=" $FLOOR_ABI " '$1 ~ /^GLIBC_ABI_/ && index(ok, " " $1 " ") == 0 { print "  " $1 " " $2 }' "$work/needs" | sort -u)"
-report "version names that are not numbers (the floor's library keeps them for itself):" "$(
+report "version names without a number, which this gate has no limit for:" "$(
   awk '$1 ~ /^(GLIBC|GLIBCXX|CXXABI|GCC)_/ && $1 !~ /^GLIBC_ABI_/ && $1 !~ /^[A-Z]+_[0-9]+(\.[0-9]+)*$/ { print "  " $1 " " $2 }' \
     "$work/needs" | sort -u)"
 report "files whose dynamic section names version needs that objdump does not show:" "$(sed 's/^/  - /' "$work/hidden")"

@@ -5,7 +5,8 @@
 # (binutils; or READELF=<path>), ldd, Xvfb, weston and fusermount3 (fuse3) on PATH. Exits 1 if a check fails.
 #
 #   1. No ELF file in the AppImage asks for a GLIBC_2.* above the floor's 2.43 (FLOOR_GLIBC).
-#   2. `ldd -r` over every ELF file, LD_LIBRARY_PATH=usr/lib as AppRun sets it: nothing missing.
+#   2. `ldd -r` over every ELF file, LD_LIBRARY_PATH=usr/lib as AppRun sets it: nothing missing, and ldd
+#      exits 0 for each (the bundle has no static file that it would reject).
 #   3. The bundled libsqlite3, loaded by this host's python3 and libm, computes cosh and sinh
 #      (scripts/sqlite-cosh.py --check).
 #   4. 40 s offscreen, then 40 s under Xvfb (xcb): still running.
@@ -14,8 +15,9 @@
 #      process, the view host running with NoNewPrivs 1 and Seccomp 2, and the log's "confined, Landlock ABI"
 #      line.
 #
-# HOST_FILES=<file>: also writes the host's files that the AppImage's processes mapped during 4 and 5, each
-# with the package that owns it (dpkg -S), for the README's list of host libraries.
+# HOST_FILES=<file>: also writes the host's files that the AppImage's processes had mapped at the end of each
+# start in 4 and 5 (40, 40 and 75 s), each with the package that owns it (dpkg -S), for the README's list of
+# host libraries. A library opened and closed before then is not seen.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 app=$(realpath "${1:?usage: linux-floor-check.sh <AppImage> [<work folder>]}")
@@ -31,6 +33,7 @@ isElf() { [ "$(head -c 4 "$1" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; }
 
 echo "== $(. /etc/os-release && echo "$PRETTY_NAME"); $(ldd --version | head -1); kernel $(uname -r); $(uname -m)"
 echo "   LSMs $(cat /sys/kernel/security/lsm 2>/dev/null || echo unknown); AppImage $app"
+echo "   SHA-256 $(sha256sum "$app" | cut -d' ' -f1)"
 cp "$app" "$w/floor.AppImage" && chmod 755 "$w/floor.AppImage"
 rm -rf "$w/squashfs-root"
 (cd "$w" && ./floor.AppImage --appimage-extract > /dev/null) || { fail "the AppImage does not extract"; exit 1; }
@@ -56,7 +59,10 @@ fi
 # 2
 problems=$(for f in "${elves[@]}"; do
   isElf "$f" || continue
-  LD_LIBRARY_PATH=$root/usr/lib ldd -r "$f" 2>&1 | grep -E 'not found|undefined symbol' | sed "s|^|${f#"$root"/}: |"
+  said=$(LD_LIBRARY_PATH=$root/usr/lib ldd -r "$f" 2>&1)
+  rc=$?
+  [ "$rc" = 0 ] || echo "${f#"$root"/}: ldd exited $rc: $(head -1 <<< "$said")"
+  grep -E 'not found|undefined symbol' <<< "$said" | sed "s|^|${f#"$root"/}: |"
 done)
 if [ -z "$problems" ]; then pass "2. ldd -r: nothing missing"
 else fail "2. ldd -r: $(wc -l <<< "$problems") problems:"; head -20 <<< "$problems" | sed 's/^/  /'; fi

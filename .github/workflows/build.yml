@@ -73,9 +73,14 @@ jobs:
   # or later: the gate and the glibc step's test check that in Nix, and then the AppImage this job builds
   # starts on the runner, which is 26.04 itself (scripts/linux-floor-check.sh: needs, ldd -r, the bundled
   # sqlite under the host's libm, offscreen and xcb starts, and the AppImage file under Wayland with one
-  # app's view open and confined). The README's "Ubuntu 26.04 or later" rests on this job on both runners.
+  # app's view open and confined). The README's "Ubuntu 26.04 or later" rests on this job on both runners,
+  # and `release` waits for it.
+  # It builds its own AppImage, from the same commit as build-appimage's. Once build-appimage is repaired (its
+  # smoke-test output is missing from the flake), this job should need it and test the downloaded
+  # appimage-<arch> instead, so the file tested is the file published; the check prints its SHA-256.
   linux-floor:
     environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -426,7 +431,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
-    needs: [build-appimage, build-macos-app, build-windows]
+    needs: [build-appimage, build-macos-app, build-windows, linux-floor]
     runs-on: ubuntu-latest
     permissions:
       contents: write
