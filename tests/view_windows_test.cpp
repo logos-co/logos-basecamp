@@ -166,7 +166,8 @@ private slots:
         QVERIFY2(controls.match(QString::fromUtf8(sidebar.readAll())).hasMatch(),
                  "the shell's sidebar no longer imports QtQuick.Controls");
 
-        QCOMPARE(qt_quick_shortcut_context_matcher(), m_quickMatcher);
+        QVERIFY2(qt_quick_shortcut_context_matcher() == m_quickMatcher,
+                 "QtQuick.Templates loaded before this test: run it first");
         QQmlEngine engine;
         QQmlComponent component(&engine);
         component.setData("import QtQuick\nimport QtQuick.Controls\nItem {}\n", QUrl(QStringLiteral("file:///shell/Main.qml")));
