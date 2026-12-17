@@ -374,6 +374,23 @@ The first instance keeps the socket, so a `--new-instance` process is
 **link-deaf** on Linux and Windows: clicked `basecamp://` links keep going to
 whichever instance started first.
 
+#### Starting in Dark (`--dark-theme`)
+
+If a theme makes Basecamp hard to read, or keeps it from starting, start it in
+Dark:
+
+```bash
+./result/bin/LogosBasecamp --dark-theme   # or LOGOS_DARK_THEME=1
+```
+
+The saved theme stays as it is: Settings → Appearance says it was set aside
+and offers it again. Basecamp does the same by itself after a start with a
+theme that didn't get 15 seconds in (a crash, or it was killed): until then it
+leaves `theme-starting` in its user directory. An instance that may share
+its user directory with another (`--new-instance`, or a `--module` host)
+neither reads nor leaves that file, as it would read the other one's: only
+`--dark-theme` starts it in Dark.
+
 #### Session logging (`config.yaml`)
 
 Everything Basecamp and its module hosts write to stdout/stderr goes to a

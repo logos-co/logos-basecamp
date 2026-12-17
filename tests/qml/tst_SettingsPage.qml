@@ -42,7 +42,8 @@ TestCase {
         readonly property bool devPortableBuild: false
         readonly property bool reservesCatalogNames: true
         readonly property var buildCommits: []
-        readonly property string userDirectory: "/home/me/Logos"
+        // main.cpp's: the page keeps a file there.
+        property string userDirectory: testUserDirectory
         property bool repositoryManagement: true
         readonly property var protectedModules: ["package_manager"]
         readonly property var apps: appsModel
@@ -100,11 +101,18 @@ TestCase {
     QtObject {
         id: fakeThemes
         property var calls: []
-        function install(file) {
-            calls = calls.concat(["install " + file])
+        property url picture: ""
+        function check(file) {
+            calls = calls.concat(["check " + file])
+            return { ok: true, id: "dusk", name: "Dusk", author: "Ann", replaces: "", warnings: [], errors: [] }
+        }
+        function install(file, replacing) {
+            calls = calls.concat(["install " + file + (replacing ? " replacing " + replacing : "")])
             return { ok: true, id: "dusk", name: "Dusk", warnings: [], errors: [] }
         }
         function select(themeId) { calls = calls.concat(["select " + themeId]) }
+        function preview(themeId) { calls = calls.concat(["preview " + themeId]); return true }
+        property string saved: "dark"
         property string densityChoice: ""
         readonly property string defaultDensity: "touch"
         function setDensity(density) { calls = calls.concat(["setDensity " + density]); return true }
@@ -135,6 +143,9 @@ TestCase {
         service.trustedPublisherChangeError = ""
         fakeThemes.calls = []
         fakeThemes.densityChoice = ""
+        fakeThemes.saved = "dark"
+        fakeThemes.picture = ""
+        service.userDirectory = testUserDirectory
     }
 
     // A page whose own first requests are done, with none recorded yet.
@@ -144,6 +155,8 @@ TestCase {
         waitForRendering(page)
         wait(0)
         service.calls = []
+        // No theme used yet: the file outlives a page.
+        findChild(page, "settingsPage.appearanceStore").usedThemes = "[]"
         return page
     }
 
@@ -176,7 +189,7 @@ TestCase {
         compare(v.coreModulesModel, modulesModel)
         compare(v.protectedModules, ["package_manager"])
         compare(v.buildVersion, "0.5.0")
-        compare(v.userDirectory, "/home/me/Logos")
+        compare(v.userDirectory, testUserDirectory)
         verify(!!findChild(page, "repositories.remove.https://default/"))
 
         service.repositories = service.repositories.concat([{ url: "https://added/", displayName: "Added", enabled: true }])
@@ -220,12 +233,19 @@ TestCase {
     function test_themes_go_to_the_theme_manager_it_is_given() {
         const page = makePage()
         const v = view(page)
-        v.themeInstallRequested("file:///tmp/dusk.json")
+        // Checked, then installed (it would replace nothing), and not switched to.
+        v.themeCheckRequested("file:///tmp/dusk.json")
+        v.themeInstallRequested("file:///tmp/dusk2.json", "dusk")
+        // Its answers reach Appearance, which offers to try it (the page
+        // isn't in a window here, so the dialog says it but can't open).
+        compare(findChild(page, "appearance.tryDialog").title, "Added “Dusk”")
+        v.themePreviewRequested("dusk")
         v.themeSelectRequested("light")
         v.themeRemoveRequested("dusk")
         v.densityRequested("touch")
-        compare(fakeThemes.calls, ["install file:///tmp/dusk.json", "select dusk", "select light", "remove dusk",
-                                   "setDensity touch"])
+        compare(fakeThemes.calls, ["check file:///tmp/dusk.json", "install file:///tmp/dusk.json",
+                                   "install file:///tmp/dusk2.json replacing dusk", "preview dusk",
+                                   "select light", "remove dusk", "setDensity touch"])
         // The choice and the device's default reach Appearance.
         const slider = findChild(page, "appearance.densitySlider")
         verify(findChild(page, "appearance.densityMatchSwitch").checked)
@@ -233,6 +253,90 @@ TestCase {
         fakeThemes.densityChoice = "compact"
         verify(!findChild(page, "appearance.densityMatchSwitch").checked)
         compare(slider.value, 0)
+    }
+
+    // The added themes used are kept in the user directory: a page made
+    // later knows them, and a new version is to try again.
+    function test_the_themes_used_are_remembered() {
+        const page = makePage()
+        const v = view(page)
+        const store = findChild(page, "settingsPage.appearanceStore")
+        const location = String(store.location)
+        verify(location.indexOf("file://") === 0 && location.endsWith("/appearance.ini"), location)
+        verify(decodeURIComponent(location).indexOf(testUserDirectory) >= 0, location)
+        v.themeUsedRequested("dusk", true)
+        v.themeUsedRequested("dawn", true)
+        compare(v.usedThemes, ["dusk", "dawn"])
+        v.themeInstallRequested("file:///tmp/dusk2.json", "dusk")
+        compare(v.usedThemes, ["dawn"])
+        page.destroy()
+        wait(0)
+        const later = createTemporaryObject(pageComp, testCase, { width: testCase.width, height: testCase.height })
+        compare(view(later).usedThemes, ["dawn"])
+    }
+
+    // An added theme saved counts as used, one saved before Basecamp asked
+    // to try themes too; a built-in one isn't listed.
+    function test_the_saved_theme_counts_as_used() {
+        const page = makePage()
+        const v = view(page)
+        fakeThemes.saved = "test.sample"
+        compare(v.usedThemes, ["test.sample"])
+        fakeThemes.saved = "light"
+        compare(v.usedThemes, ["test.sample"])
+        v.themeUsedRequested("test.sample", false)
+        page.destroy()
+        wait(0)
+        fakeThemes.saved = "test.gradient"
+        const later = createTemporaryObject(pageComp, testCase, { width: testCase.width, height: testCase.height })
+        compare(view(later).usedThemes, ["test.gradient"])
+    }
+
+    // The file's URL keeps the user directory's every character.
+    function test_the_store_is_in_the_user_directory_data() {
+        return [
+            { tag: "posix", dir: "/home/me/Logos", url: "file:///home/me/Logos/appearance.ini" },
+            // Qt shows a space as it is; '#', '%' and '?' stay in the path.
+            { tag: "odd characters", dir: "/home/me/a b#c%d?e", url: "file:///home/me/a b%23c%25d%3Fe/appearance.ini" },
+            { tag: "windows", dir: "C:\\Users\\me\\Logos", url: "file:///C%3A/Users/me/Logos/appearance.ini" },
+            { tag: "unc", dir: "\\\\srv\\share\\Logos", url: "file:////srv/share/Logos/appearance.ini" },
+        ]
+    }
+    function test_the_store_is_in_the_user_directory(data) {
+        service.userDirectory = data.dir
+        // Not makePage(), which writes: nothing is changed, so nothing is written.
+        const page = createTemporaryObject(pageComp, testCase, { width: testCase.width, height: testCase.height })
+        compare(String(findChild(page, "settingsPage.appearanceStore").location), data.url)
+    }
+
+    // What isn't a list of ids, hand-edited or older, counts as none used.
+    function test_a_stored_list_that_isnt_one_counts_as_none() {
+        const page = makePage()
+        const store = findChild(page, "settingsPage.appearanceStore")
+        store.usedThemes = "not json"
+        compare(view(page).usedThemes, [])
+        store.usedThemes = "{\"dusk\": true}"
+        compare(view(page).usedThemes, [])
+        store.usedThemes = "[1, \"dusk\", null]"
+        compare(view(page).usedThemes, ["dusk"])
+    }
+
+    // The page shows the current theme's picture; a safe start's theme set
+    // aside, and the theme saved, reach Appearance.
+    function test_the_picture_and_a_set_aside_theme_reach_the_view() {
+        const page = makePage()
+        const v = view(page)
+        compare(v.picture.toString(), "")
+        fakeThemes.picture = "image://logos-theme/dusk/0123456789abcdef"
+        compare(v.picture.toString(), "image://logos-theme/dusk/0123456789abcdef")
+        page.themeSetAside = { id: "dusk", reason: "asked" }
+        compare(findChild(page, "settingsPage.view").themeSetAside.id, "dusk")
+        // Offered only while it is the theme saved: `saved` reaches Appearance.
+        page.themeSetAside = { id: "test.sample", reason: "asked" }
+        const notice = findChild(page, "appearance.setAsideNotice")
+        verify(!notice.shown)
+        fakeThemes.saved = "test.sample"
+        verify(notice.shown)
     }
 
     function test_each_answer_reaches_the_screen_that_asked() {

@@ -6,7 +6,8 @@ import Logos.Controls
 import Logos.Layouts
 import Logos.Theme
 
-// The page: the theme's background gradient where it has one.
+// The page: the theme's background, gradient and picture (`picture`, from
+// SettingsPage).
 LogosSurface {
     id: root
 
@@ -31,6 +32,12 @@ LogosSurface {
     // The theme manager's density choice ("" for Automatic) and its default.
     property string densityChoice:       ""
     property string defaultDensity:      "comfortable"
+    // The theme a safe start set aside: { id, reason }, or null.
+    property var    themeSetAside:       null
+    // The theme kept, whatever is being tried.
+    property string savedTheme:          "dark"
+    // Added themes used before, which switch at once (AppearanceView).
+    property var    usedThemes:          []
 
     signal repositoryRefreshRequested()
     signal repositoryAddRequested(string url)
@@ -58,15 +65,19 @@ LogosSurface {
     signal moduleInterfaceRequested(string name)
     signal moduleCallRequested(string name, string method, string parametersJson, string argsJson)
 
-    signal themeInstallRequested(url file)
+    signal themeCheckRequested(url file)
+    signal themeInstallRequested(url file, string replacing)
     signal themeSelectRequested(string themeId)
+    signal themePreviewRequested(string themeId)
     signal themeRemoveRequested(string themeId)
+    signal themeUsedRequested(string themeId, bool used)
     signal densityRequested(string density)
 
     function reportRepositoryResult(operation, url, success, error) {
         repositoriesView.reportOperationResult(operation, url, success, error)
     }
 
+    function showThemeCheckResult(file, result) { appearanceView.showCheckResult(file, result) }
     function showThemeInstallResult(result) { appearanceView.showInstallResult(result) }
     function showThemeRemoveResult(result)  { appearanceView.showRemoveResult(result) }
     function reportOpenUserDirectoryFailed() { dashboardView.reportOpenUserDirectoryFailed() }
@@ -196,9 +207,15 @@ LogosSurface {
             // 3 — Appearance (themes).
             AppearanceView {
                 id: appearanceView
-                onInstallRequested: file => root.themeInstallRequested(file)
+                setAside: root.themeSetAside
+                savedTheme: root.savedTheme
+                usedThemes: root.usedThemes
+                onCheckRequested:   file => root.themeCheckRequested(file)
+                onInstallRequested: (file, replacing) => root.themeInstallRequested(file, replacing)
                 onSelectRequested:  themeId => root.themeSelectRequested(themeId)
+                onPreviewRequested: themeId => root.themePreviewRequested(themeId)
                 onRemoveRequested:  themeId => root.themeRemoveRequested(themeId)
+                onUsedRequested:    (themeId, used) => root.themeUsedRequested(themeId, used)
                 densityChoice: root.densityChoice
                 defaultDensity: root.defaultDensity
                 onDensityRequested: density => root.densityRequested(density)

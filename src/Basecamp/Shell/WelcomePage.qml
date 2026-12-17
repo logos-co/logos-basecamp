@@ -13,6 +13,9 @@ import Basecamp.Icons
 Item {
     id: root
 
+    // The theme's picture, set by the shell (ShellPicture); "" for none.
+    property url picture: ""
+
     signal discoverApplicationsClicked()
     signal managePackagesClicked()
     signal reopenAppRequested(string moduleName)
@@ -99,12 +102,13 @@ Item {
     readonly property bool catalogAvailable:
         typeof backend === "undefined" || backend === null || backend.packageCatalog !== false
 
-    // The page: the theme's background gradient where it has one.
+    // The page: the theme's background, gradient and picture.
     LogosSurface {
         objectName: "welcomePage.page"
         anchors.fill: parent
         slot: "background"
         color: Theme.palette.background
+        picture: root.picture
     }
 
     EmptyView {

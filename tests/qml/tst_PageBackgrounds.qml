@@ -1,5 +1,6 @@
 import QtQuick
 import QtTest
+import QtQuick.Window
 
 import Logos.Theme
 
@@ -10,8 +11,10 @@ import "../../src/Basecamp/Sidebar"
 
 // S2.5: each page of the shell paints the theme's background gradient where it
 // has one (fixtures/themes/test.gradient), and the flat colour where it hasn't.
-// The C++ chrome around them, and each view's place in the window, are
-// workspace_area_test's and view_placement_test's.
+// S2.7: the shell's own pages show the theme's picture they are handed, over
+// the window, uncached; onboarding doesn't. The C++ chrome around them, and
+// each view's place in the window, are workspace_area_test's,
+// shell_picture_test's and view_placement_test's.
 TestCase {
     id: testCase
     name: "PageBackgrounds"
@@ -52,7 +55,77 @@ TestCase {
         failOnWarning(/ReferenceError|TypeError/)
         themeManager.select("dark")
     }
-    function cleanupTestCase() { themeManager.select("dark") }
+    function cleanupTestCase() {
+        themeManager.select("dark")
+        themeManager.remove("test.picture")
+        Theme.windowOffset = Qt.point(0, 0)
+        Theme.windowSize = Qt.size(0, 0)
+    }
+
+    function installPicture() {
+        const r = themeManager.install(Qt.resolvedUrl("fixtures/install/picture.theme.json"), "test.picture")
+        verify(r.ok, r.errors.join("; "))
+        verify(themeManager.select("test.picture"))
+        verify(themeManager.picture.toString().startsWith("image://logos-theme/test.picture/"))
+    }
+
+    function test_picture_data() {
+        return [
+            { tag: "sidebar", comp: sidebarComp, surface: "sidebar.page" },
+            { tag: "welcome", comp: welcomeComp, surface: "welcomePage.page" },
+            { tag: "settings", comp: settingsComp, surface: "" },
+            { tag: "app stopped", comp: stoppedComp, surface: "appStopped.root" },
+        ]
+    }
+
+    // Over the whole window, as the gradient: from where the view sits in it.
+    function test_picture(data) {
+        installPicture()
+        Theme.windowOffset = Qt.point(120, 40)
+        Theme.windowSize = Qt.size(1200, 800)
+        const view = createTemporaryObject(data.comp, testCase, { width: 900, height: 700 })
+        verify(view)
+        const page = data.surface === "" || view.objectName === data.surface
+            ? view : findChild(view, data.surface)
+        verify("pictureItem" in page, "a LogosSurface")
+        compare(page.pictureItem, null, "nothing until handed one")
+
+        view.picture = themeManager.picture
+        compare(page.picture, themeManager.picture)
+        tryCompare(page.pictureItem, "status", Image.Ready)
+        verify(page.pictureItem.parent.visible)
+        verify(page.pictureItem.parent.clip, "cut to the page")
+        compare(page.pictureItem.cache, false, "Qt's image cache would hand it to apps' engines")
+        compare(page.pictureItem.fillMode, Image.PreserveAspectCrop)
+        compare(page.pictureItem.x, -120)
+        compare(page.pictureItem.y, -40)
+        compare(page.pictureItem.width, 1200)
+        compare(page.pictureItem.height, 800)
+
+        view.picture = ""
+        compare(page.pictureItem, null, "gone with the theme's picture")
+        Theme.windowOffset = Qt.point(0, 0)
+        Theme.windowSize = Qt.size(0, 0)
+    }
+
+    // Read at the screen's pixels, as the chrome reads it (ShellPicture):
+    // for the provider's URL Qt multiplies the screen's size by the ratio.
+    function test_picture_is_read_at_the_screens_size() {
+        installPicture()
+        const view = createTemporaryObject(stoppedComp, testCase, { width: 400, height: 300 })
+        view.picture = themeManager.picture
+        tryCompare(view.pictureItem, "status", Image.Ready)
+        compare(view.pictureItem.sourceSize, Qt.size(Screen.width, Screen.height))
+    }
+
+    // Onboarding covers the window before any theme is picked: the shell
+    // never hands it the picture (MainContainer), and it takes none itself.
+    function test_onboarding_has_no_picture() {
+        const view = createTemporaryObject(onboardingComp, testCase, { width: 900, height: 700 })
+        verify(view)
+        compare(view.picture.toString(), "")
+        compare(view.pictureItem, null)
+    }
 
     function test_page_data() {
         return [

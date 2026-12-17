@@ -49,6 +49,8 @@ set(SOURCES
     ShellDevQml.h
     ShellDevQml.cpp
     SidebarTooltip.h
+    ShellPicture.h
+    ShellPicture.cpp
     ThemeColours.h
     ViewPlacement.h
     ${BASECAMP_INTERFACES}/IShellHost.h
