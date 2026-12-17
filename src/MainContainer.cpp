@@ -328,6 +328,7 @@ void MainContainer::setupUi()
             connect(root, SIGNAL(overlayActiveChanged(bool)),
                     this, SLOT(onOverlayActiveChanged(bool)));
             sizeOverlay();
+            placeOverlayContent();
             connect(root, SIGNAL(toastRectChanged()), this, SLOT(syncOverlay()));
         });
     m_overlayWidget->setVisible(false);
@@ -374,6 +375,7 @@ void MainContainer::resizeEvent(QResizeEvent* event)
     if (m_overlayWidget) {
         m_overlayWidget->setGeometry(0, 0, width(), height());
         sizeOverlay();
+        placeOverlayContent();
         // Qt re-stacks siblings on resize in some cases; keep the
         // overlay on top explicitly.
         m_overlayWidget->raise();
@@ -448,6 +450,17 @@ void MainContainer::maskOfflineToast()
     m_offlineToast->setMask(QRegion(r.toAlignedRect()));
 }
 
+// The overlay spans the window, sidebar included; its toasts sit in the content
+// area beside the sidebar, so they never cover the navigation or take its taps.
+void MainContainer::placeOverlayContent()
+{
+    if (!m_overlayWidget || !m_contentStack) return;
+    QObject* overlayRoot = m_overlayWidget->rootObject();
+    if (!overlayRoot) return;
+    overlayRoot->setProperty("contentArea",
+                             QRectF(QRect(m_contentStack->mapTo(this, QPoint(0, 0)), m_contentStack->size())));
+}
+
 void MainContainer::onOnboardingFinished()
 {
     if (!m_onboardingWidget) return;
@@ -496,9 +509,9 @@ void MainContainer::syncOverlay()
 
 bool MainContainer::eventFilter(QObject* watched, QEvent* event)
 {
-    if (watched == m_contentStack && event->type() == QEvent::Resize
-        && m_offlineToast && !m_offlineToast->isHidden()) {
-        placeOfflineToast();
+    if (watched == m_contentStack && event->type() == QEvent::Resize) {
+        if (m_offlineToast && !m_offlineToast->isHidden()) placeOfflineToast();
+        placeOverlayContent();
     }
     if (watched == m_sidebarWidget && event->type() == QEvent::Leave) {
         if (m_overlayWidget) {
