@@ -196,7 +196,10 @@ void ShellCore::setupOverlays()
                     this, SLOT(onOverlayActiveChanged(bool)));
             sizeOverlay();
             placeOverlayContent();
-            connect(root, SIGNAL(toastRectChanged()), this, SLOT(syncOverlay()));
+            // Queued: showing the overlay lays the toast out, and its new size
+            // would change toastRect inside this very change (a binding loop
+            // that keeps the old rect, and the mask cuts the toast short).
+            connect(root, SIGNAL(toastRectChanged()), this, SLOT(syncOverlay()), Qt::QueuedConnection);
         });
     m_overlayWidget->setVisible(false);
 
