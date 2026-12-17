@@ -774,6 +774,9 @@ void MainUIBackend::wireLinkInstall()
             m_linkInstall, &LinkInstallFlow::packageProgress);
     connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
             m_linkInstall, [this]() { m_linkInstall->installedChanged(); });
+    if (m_uiPluginManager)
+        connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
+                m_linkInstall, &LinkInstallFlow::installedChanged);
     // Installs that ended with the dialog hidden: a toast says how.
     reemit(m_linkInstall, &LinkInstallFlow::notice, this, &MainUIBackend::linkInstallNotice);
     m_linkRequests->setAddAndInstallHandler([this](const QString& repository, const QStringList& apps) {

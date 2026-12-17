@@ -512,6 +512,23 @@ void LinkInstallFlow::judged(const QVariantMap& byApp)
         }
         if (blockedBy.isEmpty() && summary.value(QStringLiteral("blocked")).toBool()) blockedBy = app;
         row.insert(key("trust"), verdict);
+        // What the install dialog's warning says for it, in its words
+        // (InstallTrustNotice). A link never offers to trust a publisher.
+        row.insert(key("notice"), QVariantMap{
+            {key("needsPrompt"), summary.value(QStringLiteral("needsPrompt")).toBool()},
+            {key("blocked"), summary.value(QStringLiteral("blocked")).toBool()},
+            {key("packages"), summary.value(QStringLiteral("packages")).toList()},
+            {key("publishers"), summary.value(QStringLiteral("publishers")).toList()}});
+        // Each package it brings, with its own verdict, for its mark.
+        const QVariantMap byName = summary.value(QStringLiteral("byName")).toMap();
+        QVariantList packages = row.value(QStringLiteral("packages")).toList();
+        for (QVariant& p : packages) {
+            QVariantMap pkg = p.toMap();
+            const QVariant own = byName.value(pkg.value(QStringLiteral("name")).toString());
+            if (own.isValid()) pkg.insert(key("trust"), own);
+            p = pkg;
+        }
+        row.insert(key("packages"), packages);
         if (!blockedBy.isEmpty()) {
             row.insert(key("status"), kBlocked);
             row.insert(key("checked"), false);
@@ -739,6 +756,7 @@ void LinkInstallFlow::ended(bool ok, const QString& error, const QVariantList& r
         item.insert(key("reason"), to == kInstalled ? QString() : reason);
         item.insert(key("error"), to == kInstalled ? QString() : why);
         item.insert(key("fraction"), to == kInstalled ? 1.0 : item.value(QStringLiteral("fraction")).toDouble());
+        if (to == kInstalled) item.insert(key("iconSource"), m_host.installedIcon(n));
         v = item;
     }
     progress.insert(key("items"), items);
@@ -878,6 +896,8 @@ void LinkInstallFlow::packageProgress(const QString& name, qint64 received, qint
         item.insert(key("state"), kInstalling);
         // The download is most of it; what is left is the install.
         item.insert(key("fraction"), all > 0 ? 0.9 * double(got) / double(all) : 0.0);
+        item.insert(key("received"), got);
+        item.insert(key("total"), all);
         v = item;
     }
     progress.insert(key("items"), items);
@@ -886,20 +906,32 @@ void LinkInstallFlow::packageProgress(const QString& name, qint64 received, qint
 
 void LinkInstallFlow::installedChanged()
 {
-    if (m_state.value(QStringLiteral("phase")).toString() != kWorking) return;
+    const QString phase = m_state.value(QStringLiteral("phase")).toString();
+    if (phase != kWorking && phase != kResults) return;
     QVariantMap progress = this->progress();
     QVariantList items = progress.value(QStringLiteral("items")).toList();
     bool changed = false;
     for (QVariant& v : items) {
         QVariantMap item = v.toMap();
+        const QString name = item.value(QStringLiteral("name")).toString();
         const QString state = item.value(QStringLiteral("state")).toString();
-        if ((state != kWaiting && state != kInstalling)
-            || m_host.installedVersion(item.value(QStringLiteral("name")).toString()).isEmpty())
-            continue;
-        item.insert(key("state"), kInstalled);
-        item.insert(key("fraction"), 1.0);
+        if (phase == kWorking && (state == kWaiting || state == kInstalling)
+            && !m_host.installedVersion(name).isEmpty()) {
+            item.insert(key("state"), kInstalled);
+            item.insert(key("fraction"), 1.0);
+            changed = true;
+        }
+        // An app's icon is known once Basecamp has read the installed copy,
+        // which may be after the install ended.
+        if (item.value(QStringLiteral("state")).toString() == kInstalled
+            && item.value(QStringLiteral("iconSource")).toString().isEmpty()) {
+            const QString icon = m_host.installedIcon(name);
+            if (!icon.isEmpty() || !item.contains(QStringLiteral("iconSource"))) {
+                item.insert(key("iconSource"), icon);
+                changed = true;
+            }
+        }
         v = item;
-        changed = true;
     }
     if (!changed) return;
     progress.insert(key("items"), items);
