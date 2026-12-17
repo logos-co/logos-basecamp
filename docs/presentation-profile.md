@@ -80,7 +80,9 @@ deployment owes for "any selected presentation profile and its platform integrat
 - Basecamp's installer runs the profile's checks before anything is written: the stub check (profile §2.1) and the
   resource checks (profile §3). A package that fails either is refused with the reason.
 - The view's `resource_folder` is written by the deployment from the installed location of its `view.cbor`, as
-  protected configuration (logosd step D1). Nothing else supplies it (profile §2.3).
+  protected configuration (logosd step D1). Nothing else supplies it (profile §2.3): Basecamp accepts no package
+  default for `qt_view.config` [SPEC CONFIGURATION l.134], and the installer refuses a view package that declares
+  one.
 - On macOS and Windows, opening a newly trusted app needs a restart of Basecamp (the shell and its views, not the
   node) until admission into a running host is built: a changed group definition applies to hosts started after it.
   This is a first step, marked temporary by the owner. Upgrading a trusted view needs no restart, since each
@@ -125,7 +127,8 @@ trusts. That keeps one window without off-screen rendering, which the owner rule
     permissions and install or uninstall packages in the person's name, and read the secrets typed into the shell's
     prompts;
   - every process of the same user: on Windows by sending input to the shell's window or writing into its memory;
-    on macOS by synthetic input only if Basecamp is ever given the Accessibility permission;
+    on macOS by synthetic input from any program the person has given the Accessibility permission (giving it to
+    Basecamp itself would extend that to every member of `ui`, which runs under Basecamp's name);
   - on Windows, every app's backend, since backends there are not sandboxed.
 - **So "trust this app to share Basecamp's window"** says, in plain words, that the app can do anything Basecamp can,
   including approving and installing in the person's name and reading the passwords typed into Basecamp. On Windows
@@ -137,30 +140,41 @@ trusts. That keeps one window without off-screen rendering, which the owner rule
 
 ## 6. Activation [SPEC BCP l.389-394]
 
-External activation is a `basecamp://` link opened anywhere on the machine.
-- **Mechanism.** The operating system delivers the link: on macOS to the launcher on a cold start, and to the running
-  Qt host after that; on Linux and Windows to a new process, which forwards it to the running one through a
-  single-instance channel named from the resolved user directory, and exits. The launcher hands a cold-start link to
-  the shell by calling a method of the shell module with `logosctl call` (logosd's administrative socket, so only
-  the session's user can) [IMPL].
-- **Admission.** A link is application input [SPEC BCP l.394]: it becomes an intent submitted on behalf of a
-  requester the shell mints for links, never the shell itself and never the caller of that method, so the chooser
-  always applies. A link reaches only what providers opted in to with `"web": true`; anything else answers
-  `unavailable` ([app-to-app intents](app-to-app-intents.md), "Opening an app from a link outside Basecamp").
-- **Selection** [SPEC BCP l.391-392]. A link names an intent or an app by name, never an artifact, a module-instance
+External activation is a `basecamp://` link opened anywhere on the machine. [IMPL; B1 builds it]
+- **Mechanism.**
+  - **macOS:** on a cold start the system gives the link to the launcher; while the shell's Qt host runs, to that
+    host directly, as an open-URL event the shell receives.
+  - **Linux and Windows:** each link starts the launcher, whether Basecamp runs or not.
+  - **The launcher** starts what is missing (the node, in Managed mode, and the shell), waits for the shell's
+    window, hands the link to the shell and exits. It hands the link by calling the shell's link method with
+    `logosctl call`, which goes to logosd's `lcn_call` module (logosd `docs/DAEMON.md` §7a), with the link's text on
+    standard input (`@-`), never on the command line, where other programs can read it in the process list.
+  - **`lcn_call`'s grant** names the shell's link contract alone, a contract of its own beside the shell's others,
+    and never `consent_prompt`: otherwise `logosctl call` could open a secret prompt and print the answer in a
+    terminal. So the shell's grants are written explicitly, not left to logosd's automatic grants for a package
+    instance created at run time, which cover every contract of the package (logosd `docs/DAEMON.md`, "Option 2
+    protected auto-grants").
+- **Admission.** The consumer of that call is `lcn_call`; the link is only its argument, application input
+  [SPEC BCP l.390, l.394]. It becomes an intent submitted on behalf of a requester the shell mints for links, never
+  the shell itself and never the caller, so the chooser always applies. A link reaches only what providers opted in
+  to with `"web": true`; anything else answers `unavailable` ([app-to-app intents](app-to-app-intents.md), "Opening
+  an app from a link outside Basecamp").
+- **Selection** [SPEC BCP l.391-393]. A link names an intent or an app by name, never an artifact, a module-instance
   identity or a grant. It resolves to an installed package's accepted module declaration, started through Runtime
-  Control under the Runtime's own identity, lifecycle, authority and realization checks; on macOS and Windows only a
-  view `ui` admits opens.
+  Control under the Runtime's own identity, lifecycle, authority and realization checks, and realized through the
+  bound Module Loader before any of the app's code runs. On macOS and Windows only a view that `ui` admits opens.
 - **Presentation handoff.** The started view's surface reaches the shell in the profile's form for the platform
   (form A or B); the link carries none.
 - **Failure.** Each outcome is shown in the shell and logged; nothing goes back to the link's source. A link that
   arrives before the shell knows what apps provide waits for that, with a deadline, and reports failure rather than
-  vanishing. If the node cannot be reached, the shell says so.
+  vanishing. If the node cannot be reached or the shell does not start, the launcher says so in a window of its own,
+  since the shell is not there to.
 
 ## 7. After a shared failure
 
-- On macOS and Windows one view can end the `ui` host, and with it the shell and every other view (profile §9: one
-  line of QML crashes Qt 6.10.2). On Linux it ends only its own host.
+- On macOS and Windows one view can end the `ui` host, and with it the shell and every other view (profile §9:
+  plain QML can crash Qt, and on 6.10.2 corrupt its memory). On Linux it ends only its own host. If the shell's
+  host ends there, the views it shows run on without a surface until the restarted shell restarts them (profile §4).
 - The recovery (who restarts the members, in which order, how retries count when one member keeps crashing the
   host) is documented by logosd's step D2 in its `docs/DEPLOYMENT.md`, as the amended BCP §5.4 asks. The shell's
   restart is the only remedy; what the members held in memory is lost.
