@@ -138,4 +138,13 @@ QString sha256Of(const QString& path);
 // else is a catalogue release, with or without a repository.
 bool requestsLocalFile(const QVariantMap& params);
 
+// Who an installed package is beyond its name, from package_manager's record
+// of it ({installType, signerDid, hashes}), for what Basecamp keeps about an
+// app across updates (a remembered intent choice): "logos" for Logos's own
+// (shipped with Basecamp, or signed with a current Logos key), "key:<did>" for
+// another signer, and "build:<rootHash>" for an unsigned package, which names
+// one exact build. Empty when that can't be told: no record, a revoked Logos
+// key, a key not spelled canonically, an unsigned record without a root hash.
+QString installedIdentity(const QVariantMap& record, const LogosKeys& logos = logosKeys());
+
 } // namespace logos::trust

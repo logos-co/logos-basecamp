@@ -1103,6 +1103,53 @@ private slots:
         QVERIFY(!plan.at(1).toMap().contains(QStringLiteral("sha256")));
     }
 
+    // Who an installed app is beyond its name (a remembered intent choice
+    // holds to it, #612): its publisher when signed, its exact build when not.
+    void anInstalledPackageIsItsPublisherOrItsBuild()
+    {
+        const auto record = [](const QString& type, const QString& did, const QString& root) {
+            return QVariantMap{{QStringLiteral("installType"), type},
+                               {QStringLiteral("signerDid"), did},
+                               {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("root"), root}}}};
+        };
+        const QString user = QStringLiteral("user");
+        // Logos's, shipped or signed with any current key of its: one publisher.
+        QCOMPARE(installedIdentity(record(QStringLiteral("embedded"), {}, {})), QStringLiteral("logos"));
+        QCOMPARE(installedIdentity(record(user, logosDid(), QStringLiteral("r1"))), QStringLiteral("logos"));
+        const LogosKeys rotated{{kThirdDid, logosDid()}, {}};
+        QCOMPARE(installedIdentity(record(user, kThirdDid, QStringLiteral("r1")), rotated),
+                 installedIdentity(record(user, logosDid(), QStringLiteral("r2")), rotated));
+        // Anyone else's key: that key, whatever the build.
+        QCOMPARE(installedIdentity(record(user, kOtherDid, QStringLiteral("r1"))),
+                 QStringLiteral("key:") + kOtherDid);
+        QCOMPARE(installedIdentity(record(user, kOtherDid, QStringLiteral("r1"))),
+                 installedIdentity(record(user, kOtherDid, QStringLiteral("r2"))));
+        // Unsigned: that exact build, so an update is someone new.
+        QCOMPARE(installedIdentity(record(user, {}, QStringLiteral("r1"))), QStringLiteral("build:r1"));
+        QVERIFY(installedIdentity(record(user, {}, QStringLiteral("r1")))
+                != installedIdentity(record(user, {}, QStringLiteral("r2"))));
+    }
+
+    // Nothing to hold an app to is no identity, never a shared one.
+    void anInstalledPackageWithNothingToGoByHasNoIdentity()
+    {
+        const QString user = QStringLiteral("user");
+        QCOMPARE(installedIdentity({}), QString());
+        QCOMPARE(installedIdentity({{QStringLiteral("installType"), user}}), QString());
+        // A revoked Logos key signs nothing any more.
+        const QString revoked = logosKeys().revoked.value(0);
+        QVERIFY(!revoked.isEmpty());
+        QCOMPARE(installedIdentity({{QStringLiteral("installType"), user},
+                                    {QStringLiteral("signerDid"), revoked},
+                                    {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("root"), QStringLiteral("r1")}}}}),
+                 QString());
+        // Another spelling of a key could be made to read as someone else's.
+        QCOMPARE(installedIdentity({{QStringLiteral("installType"), user},
+                                    {QStringLiteral("signerDid"), kOtherDid + QStringLiteral("=")},
+                                    {QStringLiteral("hashes"), QVariantMap{{QStringLiteral("root"), QStringLiteral("r1")}}}}),
+                 QString());
+    }
+
 
 
 

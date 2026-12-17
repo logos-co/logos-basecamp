@@ -1,0 +1,237 @@
+// srcdeps: IntentChoices.cpp
+//
+// Remembered chooser answers (#612): which rule routes a request and when one
+// stops applying. Persistence is checked through a second store over the same
+// file, as a restart reads it.
+//
+// Who an app is beyond its name comes from a map here: in Basecamp it is its
+// publisher, or for an unsigned package its exact build
+// (logos::trust::installedIdentity(), tested in install_trust_test.cpp).
+
+#include "../app/IntentChoices.h"
+
+#include <QFile>
+#include <QHash>
+#include <QTemporaryDir>
+#include <QTest>
+
+namespace {
+
+// Who each installed app is; a name not in it is not installed.
+struct Installed {
+    QHash<QString, QString> who{{"chat_ui", "key:alice"},
+                                {"notes_ui", "key:alice"},
+                                {"wallet_a", "logos"},
+                                {"wallet_b", "key:bob"},
+                                {"wallet_c", "build:c1"}};
+    IntentChoices::IdentityOf identity() const
+    {
+        return [this](const QString& name) { return who.value(name); };
+    }
+};
+
+} // namespace
+
+class IntentChoicesTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void noRuleOpensTheChooser()
+    {
+        Installed installed;
+        IntentChoices choices;
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QString());
+    }
+
+    void requesterRuleBeatsAnyApp()
+    {
+        Installed installed;
+        IntentChoices choices;
+        QVERIFY(choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_a", installed.identity()));
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
+        const QStringList offered{"wallet_a", "wallet_b"};
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", offered, installed.identity()),
+                 QStringLiteral("wallet_b"));
+        QCOMPARE(choices.providerFor("wallet.send", "notes_ui", offered, installed.identity()),
+                 QStringLiteral("wallet_a"));
+        // Another intent is untouched.
+        QCOMPARE(choices.providerFor("wallet.sign", "chat_ui", offered, installed.identity()), QString());
+    }
+
+    void appliesOnlyToAnOfferedProvider()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        // wallet_b no longer installed or no longer declares it: the chooser.
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a"}, installed.identity()), QString());
+        // An "any app" rule still applies when the requester's own can't.
+        choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_a", installed.identity());
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a"}, installed.identity()),
+                 QStringLiteral("wallet_a"));
+    }
+
+    void rememberReplacesAndRevokeRemoves()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity());
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        QCOMPARE(choices.rules().size(), 1);
+        QCOMPARE(choices.rules().first().provider, QStringLiteral("wallet_b"));
+        QVERIFY(choices.revoke("wallet.send", "chat_ui"));
+        QVERIFY(!choices.revoke("wallet.send", "chat_ui"));
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()), QString());
+    }
+
+    void anIncompleteChoiceIsNotKept()
+    {
+        Installed installed;
+        IntentChoices choices;
+        QVERIFY(!choices.remember("", "chat_ui", "wallet_a", installed.identity()));
+        QVERIFY(!choices.remember("wallet.send", "", "wallet_a", installed.identity()));
+        QVERIFY(!choices.remember("wallet.send", "chat_ui", "", installed.identity()));
+        QVERIFY(choices.rules().isEmpty());
+    }
+
+    // Who either side is, kept with the rule. An app that can't be told apart
+    // from another package under its name gets nothing remembered for it.
+    void aChoiceIsKeptOnlyWithWhoBothSidesAre()
+    {
+        Installed installed;
+        installed.who.remove("chat_ui");     // not read yet
+        installed.who.remove("wallet_c");
+        IntentChoices choices;
+        QVERIFY(!choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity()));
+        QVERIFY(!choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_c", installed.identity()));
+        QVERIFY(choices.rules().isEmpty());
+        // "Any app" holds to the provider alone.
+        QVERIFY(choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_b", installed.identity()));
+        QCOMPARE(choices.rules().first().requesterId, QString());
+        QCOMPARE(choices.rules().first().providerId, QStringLiteral("key:bob"));
+    }
+
+    // Another package under the provider's name, signed by someone else or an
+    // unsigned build that isn't the one chosen: the chooser, as for a
+    // provider never chosen.
+    void anotherProviderUnderTheSameNameGetsTheChooser()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        choices.remember("wallet.sign", IntentChoices::kAnyApp, "wallet_c", installed.identity());
+        installed.who["wallet_b"] = "key:mallory";
+        installed.who["wallet_c"] = "build:c2";
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QString());
+        QCOMPARE(choices.providerFor("wallet.sign", "chat_ui", {"wallet_c"}, installed.identity()), QString());
+        // Not read yet is no better.
+        installed.who.remove("wallet_b");
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QString());
+    }
+
+    // An update from the same publisher is the same app, on either side.
+    void anUpdateFromTheSamePublisherKeepsTheRule()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        // Both updated: new builds, the same keys.
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QStringLiteral("wallet_b"));
+    }
+
+    // An app updates by being uninstalled, then installed: in between it is
+    // neither offered nor known. Its rule is there for it after.
+    void aRuleSurvivesAnUninstallFollowedByAnInstall()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        IntentChoices choices(path);
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+
+        const QString wallet = installed.who.take("wallet_b");   // uninstalled
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a"}, installed.identity()), QString());
+        QCOMPARE(choices.rules().size(), 1);
+
+        installed.who.insert("wallet_b", wallet);                 // installed again
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QStringLiteral("wallet_b"));
+        QCOMPARE(IntentChoices(path).providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()),
+                 QStringLiteral("wallet_b"));
+    }
+
+    // The requester uninstalled, and a new app installed under its name by
+    // someone else: "Always for this app" was said of the other one.
+    void anUninstalledRequestersRuleDoesNotPassToANewAppWithItsName()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        installed.who["chat_ui"] = "key:mallory";
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QString());
+        installed.who["chat_ui"] = "build:x1";
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QString());
+        // Any app's rule is any app's.
+        choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_a", installed.identity());
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QStringLiteral("wallet_a"));
+    }
+
+    void aNewProviderInheritsNothing()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_c"}, installed.identity()),
+                 QString());
+    }
+
+    void survivesARestart()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("profile/intent-choices.json");
+        {
+            IntentChoices choices(path);
+            choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        }
+        IntentChoices again(path);
+        QCOMPARE(again.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()),
+                 QStringLiteral("wallet_b"));
+        QCOMPARE(again.rules().first().requesterId, QStringLiteral("key:alice"));
+        QCOMPARE(again.rules().first().providerId, QStringLiteral("key:bob"));
+    }
+
+    // A hand-edited file never yields a rule that names no provider, no
+    // intent, or nobody to hold either side to: such a rule would answer for
+    // nobody, for everything, or for whoever takes a name.
+    void aBadRuleOnDiskIsDropped()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"({"rules":[
+            {"intent":"wallet.send","requester":"*","provider":"","providerId":"key:bob"},
+            {"intent":"","requester":"chat_ui","requesterId":"key:alice","provider":"wallet_a","providerId":"logos"},
+            {"intent":"wallet.sign","requester":"","provider":"wallet_a","providerId":"logos"},
+            {"intent":"wallet.sign","requester":"chat_ui","provider":"wallet_a","providerId":"logos"},
+            {"intent":"wallet.sign","requester":"*","provider":"wallet_a"},
+            {"intent":"wallet.sign","requester":"chat_ui","requesterId":"key:alice","provider":"wallet_a","providerId":"logos"}
+        ]})");
+        file.close();
+        IntentChoices edited(path);
+        QCOMPARE(edited.rules().size(), 1);
+        QCOMPARE(edited.rules().first().intent, QStringLiteral("wallet.sign"));
+        QCOMPARE(edited.rules().first().requesterId, QStringLiteral("key:alice"));
+    }
+};
+
+QTEST_GUILESS_MAIN(IntentChoicesTest)
+#include "intent_choices_test.moc"

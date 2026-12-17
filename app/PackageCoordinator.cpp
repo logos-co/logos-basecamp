@@ -2735,6 +2735,18 @@ QVariantMap PackageCoordinator::installedTrust(const QString& name) const
     return verdict;
 }
 
+QString PackageCoordinator::installedIdentity(const QString& name) const
+{
+    const QVariantMap record = installedRecord(name);
+    // The apps' scan lands before the full read of the installed packages: in
+    // between, the record can be of the copy a new one just replaced.
+    const QString scanned = m_installedHashByName.value(name);
+    if (!scanned.isEmpty()
+        && scanned != record.value(QStringLiteral("hashes")).toMap().value(QStringLiteral("root")).toString())
+        return {};
+    return logos::trust::installedIdentity(record);
+}
+
 void PackageCoordinator::shellIntentEnded(const QString& dispatchId)
 {
     if (dispatchId.isEmpty()) return;
