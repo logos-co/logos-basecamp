@@ -1,5 +1,5 @@
 // srcdeps: ShellPicture.cpp
-// libdeps: Logos::DesignSystem
+// libdeps: Logos::DesignSystem Qt6::GuiPrivate
 //
 // S2.7: the theme's picture on the shell's own views and on the C++ chrome
 // between them (ShellPicture, ThemeColours::background). Which pages draw it,
@@ -11,14 +11,20 @@
 #include <ThemeStore.h>
 
 #include <QBuffer>
+#include <QMutex>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QScopeGuard>
 #include <QScreen>
+#include <QSemaphore>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QtTest/QtTest>
+#include <qpa/qwindowsysteminterface.h>
+
+#include <atomic>
+#include <thread>
 
 namespace {
 
@@ -112,7 +118,9 @@ private slots:
         QCOMPARE(shown->rootObject()->property("picture").toUrl(), QUrl());
     }
 
-    // Asked for at the screen's size, as LogosSurface asks.
+    // Asked for at the screen's size, as LogosSurface asks. (Its ratio is the
+    // window's, which only differs from the screen's on Wayland with
+    // fractional scaling: not something an offscreen test can make.)
     void readAtTheScreensSize()
     {
         QWidget window;
@@ -184,6 +192,111 @@ private slots:
         QVERIFY(image.pixelColor(5, image.height() / 2).blue() > image.pixelColor(5, image.height() / 2).red());
     }
 
+    // Switching on while a picture is read: only the newest read waits its
+    // turn, not every one asked for meanwhile.
+    void aNewerReadDropsTheQueuedOnes()
+    {
+        installOther();
+        QSemaphore hold;
+        std::atomic<int> reads = 0;
+        ShellPicture::beforeReadForTests = [&](QSize) {
+            if (reads++ == 0)
+                hold.acquire();
+        };
+        auto reset = qScopeGuard([] { ShellPicture::beforeReadForTests = nullptr; });
+        QWidget window;
+        ShellPicture picture(m_themes.get(), &window);
+        auto unblock = qScopeGuard([&] { hold.release(8); });
+        QVERIFY(m_themes->select(QStringLiteral("test.split")));
+        QTRY_COMPARE(reads.load(), 1);
+        QVERIFY(m_themes->select(QStringLiteral("test.other")));
+        QVERIFY(m_themes->select(QStringLiteral("test.split")));
+        QVERIFY(m_themes->select(QStringLiteral("test.other")));
+        hold.release();
+        QTRY_VERIFY(!picture.image().isNull());
+        QCOMPARE(reads.load(), 2);
+        const QImage image = picture.image();
+        QVERIFY(image.pixelColor(5, image.height() / 2).blue() > image.pixelColor(5, image.height() / 2).red());
+    }
+
+    // Quitting waits for the read under way only.
+    void quittingDropsTheQueuedReads()
+    {
+        installOther();
+        QSemaphore hold;
+        std::atomic<int> reads = 0;
+        ShellPicture::beforeReadForTests = [&](QSize) {
+            if (reads++ == 0)
+                hold.acquire();
+        };
+        auto reset = qScopeGuard([] { ShellPicture::beforeReadForTests = nullptr; });
+        std::thread release;
+        auto join = qScopeGuard([&] {
+            if (release.joinable())
+                release.join();
+        });
+        {
+            QWidget window;
+            ShellPicture picture(m_themes.get(), &window);
+            auto unblock = qScopeGuard([&] {
+                if (!release.joinable())
+                    hold.release(8);
+            });
+            QVERIFY(m_themes->select(QStringLiteral("test.split")));
+            QTRY_COMPARE(reads.load(), 1);
+            QVERIFY(m_themes->select(QStringLiteral("test.other")));
+            release = std::thread([&] {
+                QThread::msleep(100);
+                hold.release();
+            });
+        }
+        QCOMPARE(reads.load(), 1);
+    }
+
+    // A theme without a picture makes no engine.
+    void anEngineOnlyForAPicture()
+    {
+        QWidget window;
+        ShellPicture picture(m_themes.get(), &window);
+        QVERIFY(!picture.findChild<QQmlEngine*>());
+        QVERIFY(m_themes->select(QStringLiteral("test.split")));
+        QVERIFY(picture.findChild<QQmlEngine*>());
+        QTRY_VERIFY(!picture.image().isNull());
+    }
+
+    // A new resolution on the same screen: read again at its size, as QML's
+    // Screen asks again.
+    void aNewResolutionIsReadAgain()
+    {
+        QMutex lock;
+        QList<QSize> sizes;
+        ShellPicture::beforeReadForTests = [&](QSize size) {
+            QMutexLocker locked(&lock);
+            sizes << size;
+        };
+        auto reset = qScopeGuard([] { ShellPicture::beforeReadForTests = nullptr; });
+        QWidget window;
+        ShellPicture picture(m_themes.get(), &window);
+        QVERIFY(m_themes->select(QStringLiteral("test.split")));
+        QTRY_VERIFY(!picture.image().isNull());
+        QScreen* screen = window.screen();
+        QVERIFY(screen);
+        const QRect geometry = screen->geometry();
+        const QRect available = screen->availableGeometry();
+        auto restore = qScopeGuard([&] {
+            QWindowSystemInterface::handleScreenGeometryChange(screen, geometry, available);
+            QCoreApplication::processEvents();
+        });
+        const QRect larger(geometry.topLeft(), geometry.size() + QSize(320, 200));
+        QWindowSystemInterface::handleScreenGeometryChange(screen, larger, larger);
+        QTRY_COMPARE(screen->size(), larger.size());
+        QCOMPARE(picture.requestSize(), larger.size() * screen->devicePixelRatio());
+        QTRY_VERIFY([&] {
+            QMutexLocker locked(&lock);
+            return sizes.contains(picture.requestSize());
+        }());
+    }
+
     // Only while it lives: ThemeColours asks it.
     void currentIsTheLiveOne()
     {
@@ -197,6 +310,13 @@ private slots:
     }
 
 private:
+    void installOther()
+    {
+        const auto r = m_themes->install(QUrl::fromLocalFile(
+            writePictureTheme(m_dir, QStringLiteral("test.other"), Qt::darkBlue, Qt::darkBlue)), QStringLiteral("test.other"));
+        QVERIFY(r.value("ok").toBool());
+    }
+
     QTemporaryDir m_dir;
     std::unique_ptr<Logos::ThemeManager> m_themes;
 };

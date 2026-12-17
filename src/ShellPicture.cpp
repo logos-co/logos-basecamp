@@ -9,6 +9,7 @@
 #include <QQuickWidget>
 #include <QScreen>
 #include <QWidget>
+#include <QWindow>
 
 namespace {
 
@@ -27,11 +28,9 @@ ShellPicture::ShellPicture(Logos::ThemeManager* themes, QWidget* window)
     : QObject(window)
     , m_themes(themes)
     , m_window(window)
-    , m_engine(new QQmlEngine(this))
 {
     g_current = this;
     m_pool.setMaxThreadCount(1);
-    Logos::ThemeManager::addPictureProvider(m_engine);
     connect(themes, &Logos::ThemeManager::pictureChanged, this, [this] {
         for (const QPointer<QQuickWidget>& view : std::as_const(m_views))
             if (view)
@@ -39,6 +38,7 @@ ShellPicture::ShellPicture(Logos::ThemeManager* themes, QWidget* window)
         read();
     });
     window->installEventFilter(this);
+    watchScreen();
     read();
 }
 
@@ -46,7 +46,8 @@ ShellPicture::~ShellPicture()
 {
     if (g_current == this)
         g_current = nullptr;
-    // A read under way uses m_engine's provider.
+    // A read under way uses m_engine's provider; one not started yet is dropped.
+    m_pool.clear();
     m_pool.waitForDone();
 }
 
@@ -80,15 +81,30 @@ void ShellPicture::setRoot(QQuickWidget* view)
 QSize ShellPicture::requestSize() const
 {
     const QScreen* screen = m_window ? m_window->screen() : nullptr;
-    return screen ? screen->size() * screen->devicePixelRatio() : QSize();
+    if (!screen)
+        return {};
+    // The window's ratio, which Qt Quick asks at: on Wayland with fractional
+    // scaling it isn't the screen's. The screen's until the window is made.
+    const QWindow* handle = m_window->window()->windowHandle();
+    return screen->size() * (handle ? handle->devicePixelRatio() : screen->devicePixelRatio());
 }
 
 bool ShellPicture::eventFilter(QObject*, QEvent* event)
 {
+    if (event->type() == QEvent::ScreenChangeInternal)
+        watchScreen();
     if (event->type() == QEvent::ScreenChangeInternal
         || event->type() == QEvent::DevicePixelRatioChange)
         read();
     return false;
+}
+
+// A new resolution on the same screen changes the size QML asks for too.
+void ShellPicture::watchScreen()
+{
+    disconnect(m_screenGeometry);
+    if (QScreen* screen = m_window ? m_window->screen() : nullptr)
+        m_screenGeometry = connect(screen, &QScreen::geometryChanged, this, [this] { read(); });
 }
 
 void ShellPicture::read()
@@ -107,11 +123,22 @@ void ShellPicture::read()
         m_image = QImage();
         emit changed();
     }
+    // Reads asked for before this one aren't wanted now.
+    m_pool.clear();
+    if (url.isEmpty())
+        return;
+    // Made with the first picture: a theme without one needs no engine.
+    if (!m_engine) {
+        m_engine = new QQmlEngine(this);
+        Logos::ThemeManager::addPictureProvider(m_engine);
+    }
     auto* provider = dynamic_cast<QQuickImageProvider*>(m_engine->imageProvider(url.host()));
-    if (url.isEmpty() || !provider)
+    if (!provider)
         return;
     const QString id = url.path().mid(1);
     m_pool.start([this, provider, id, size, read] {
+        if (beforeReadForTests)
+            beforeReadForTests(size);
         QSize full;
         const QImage image = provider->requestImage(id, &full, size);
         QMetaObject::invokeMethod(this, [this, image, read] {

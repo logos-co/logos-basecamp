@@ -197,9 +197,12 @@ Item {
             return !info || info.builtin || id === root.savedTheme || root.usedThemes.indexOf(id) >= 0
         }
 
-        // A row picked: switched to at once if used before, else offered to try.
+        // A row picked: switched to at once if used before, else offered to
+        // try; the theme set aside at start is tried again.
         function pick(id) {
-            if (isUsed(id))
+            if (setAsideNotice.shown && id === setAsideNotice.themeId)
+                tryAgain(id)
+            else if (isUsed(id))
                 root.selectRequested(id)
             else
                 offer(id, nameOf(id), [], false)
@@ -220,6 +223,14 @@ Item {
             hideNotice()
             root.previewRequested(id)
             trialTimer.restart()
+        }
+
+        // After a safe start, as a trial: one that can't be used goes back to
+        // Dark by itself.
+        function tryAgain(id) {
+            offered = null
+            startTrial(id, nameOf(id))
+            trialDialog.open()
         }
 
         // Used, it is saved and switches at once from then on; not, it stays
@@ -337,7 +348,7 @@ Item {
                         objectName: "appearance.setAsideNotice.use"
                         text: qsTr("Use “%1” again").arg(d.nameOf(setAsideNotice.themeId))
                         variant: LogosButton.Variant.Primary
-                        onClicked: root.previewRequested(setAsideNotice.themeId)
+                        onClicked: d.tryAgain(setAsideNotice.themeId)
                     },
                     // Dark is shown, so its row can't be picked to keep it.
                     LogosButton {

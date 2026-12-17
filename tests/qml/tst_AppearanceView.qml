@@ -819,6 +819,49 @@ TestCase {
         verify(!notice.shown)
     }
 
+    // Shown again as a trial, from the notice or its row: unanswered, Dark is
+    // back with the notice; the saved theme stays as it was.
+    function test_the_theme_set_aside_is_tried_again_data() {
+        return [
+            { tag: "from the notice", byRow: false },
+            { tag: "from its row", byRow: true },
+        ]
+    }
+    function test_the_theme_set_aside_is_tried_again(data) {
+        const view = startedInDark("unfinished")
+        view.trialSeconds = 1
+        const notice = findChild(view, "appearance.setAsideNotice")
+        const dialog = findChild(view, "themeTrialDialog")
+        if (data.byRow)
+            mouseClick(row(view, "test.sample"))
+        else
+            findChild(view, "appearance.setAsideNotice.use").clicked()
+        compare(Theme.currentTheme, "test.sample")
+        verify(!notice.shown)
+        verify(dialog.opened)
+        verify(dialog.trying)
+        compare(dialog.title, "Use “Sample”?")
+        compare(dialog.message, "Basecamp goes back to “Dark” in 1 s.")
+        tryCompare(Theme, "currentTheme", "dark", 5000, "the countdown ran out")
+        verify(!dialog.opened)
+        verify(notice.shown)
+        compare(themeManager.saved, "test.sample")
+    }
+
+    function test_the_theme_set_aside_can_be_used_again() {
+        const view = startedInDark("asked")
+        const used = spyOn(view, "usedRequested")
+        findChild(view, "appearance.setAsideNotice.use").clicked()
+        const dialog = findChild(view, "themeTrialDialog")
+        verify(dialog.opened)
+        findChild(view, "themeTrialDialog.use").clicked()
+        verify(!dialog.opened)
+        compare(Theme.currentTheme, "test.sample")
+        compare(themeManager.saved, "test.sample")
+        verify(!findChild(view, "appearance.setAsideNotice").shown)
+        compare(used.count, 1)
+    }
+
     function test_no_notice_without_a_theme_set_aside() {
         const view = makeView()
         verify(!findChild(view, "appearance.setAsideNotice").shown)
@@ -841,9 +884,14 @@ TestCase {
         verify(!notice.shown, "nor back with Dark: the theme set aside isn't saved now")
     }
 
-    // The theme set aside is the one saved: picked, it switches at once.
+    // The saved theme switches at once, unless it is the one set aside at
+    // start (above).
     function test_the_saved_theme_switches_at_once() {
-        const view = startedInDark("asked")
+        verify(themeManager.select("test.sample"))
+        verify(themeManager.preview("test.gradient"))
+        const view = makeView()
+        view.previewRequested.connect(themeManager.preview)
+        view.selectRequested.connect(themeManager.select)
         const previews = spyOn(view, "previewRequested")
         mouseClick(row(view, "test.sample"))
         compare(Theme.currentTheme, "test.sample")
