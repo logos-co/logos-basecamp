@@ -258,4 +258,8 @@ private:
     int m_activationTimeoutMs = 45000;
     int m_responseTimeoutMs = 20000;
     int m_errorFloorMs = 400;
+    // Refusals of non-canonical params logged so far: the first kNonCanonicalLogged, then one line
+    // saying the rest are not, so an app calling in a loop cannot fill the log (Fable's view-log review §5).
+    static constexpr int kNonCanonicalLogged = 200;
+    int m_nonCanonicalLogged = 0;
 };

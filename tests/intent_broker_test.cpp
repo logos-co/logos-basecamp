@@ -237,6 +237,7 @@ private slots:
     void testAnAppProvidingItsOwnIntentSkipsTheChooser();
     void testNonCanonicalParamsAreRefusedAsBadRequest();
     void testBadRequestIsFlooredLikeUnavailable();
+    void testARefusedIntentNameIsQuotedAndBounded();
     void testDeclaredParamsAreEnforcedAtDispatch();
     void testUndescribedAndExtraParamsStillDispatch();
     void testProviderThatNeverAnswersTimesOut();
@@ -1266,6 +1267,70 @@ void TestIntentBroker::testNonCanonicalParamsAreRefusedAsBadRequest()
     // Refused before resolution — no provider was consulted, and none loaded.
     QVERIFY(presenter.ensureCalls.isEmpty());
     QVERIFY(presenter.presented.isEmpty());
+}
+
+namespace {
+
+QStringList g_brokerLines;
+QtMessageHandler g_previousHandler = nullptr;
+
+void captureBrokerLines(QtMsgType type, const QMessageLogContext& context, const QString& text)
+{
+    if (text.startsWith(QStringLiteral("IntentBroker: "))) {
+        g_brokerLines << text;
+        return;
+    }
+    if (g_previousHandler) g_previousHandler(type, context, text);
+}
+
+} // namespace
+
+void TestIntentBroker::testARefusedIntentNameIsQuotedAndBounded()
+{
+    // Fable's view-log review §5: the refusal of non-canonical params logs the intent name before the
+    // broker checks that the app declares it, so the name is the app's own text. It is quoted (a line
+    // break escaped, so it cannot start a line of its own) and cut at 128 characters, and an app calling
+    // in a loop gets 200 such lines, then one line saying the rest are not logged.
+    QTemporaryDir root;
+    IntentRegistry registry;
+    const QString chat = writeApp(root, QStringLiteral("chat"), R"({"uses":[{"intent":"wallet.send"}]})");
+    registry.rebuild({ { QStringLiteral("chat_ui"), plugin(chat) } }, nullptr, nullptr);
+
+    FakePresenter presenter;
+    IntentBroker broker(&registry, &presenter);
+    broker.setTimeouts(1000, 1000, 20);
+    FakeEndpoint chatEndpoint;
+    broker.registerEndpoint(QStringLiteral("chat_ui"), &chatEndpoint);
+
+    QVariantMap tooLong;
+    tooLong.insert(QStringLiteral("s"), QString(70000, QLatin1Char('x')));
+    const QString name = QStringLiteral("x\nlogos.basecamp.sandbox: Sandbox configured ") + QString(200, QLatin1Char('a'));
+
+    g_brokerLines.clear();
+    g_previousHandler = qInstallMessageHandler(captureBrokerLines);
+    for (int i = 0; i < 250; ++i)
+        broker.submit(&chatEndpoint, QStringLiteral("req-%1").arg(i), name, tooLong);
+    qInstallMessageHandler(g_previousHandler);
+    spin(120);
+
+    QStringList refused;
+    QStringList more;
+    for (const QString& line : std::as_const(g_brokerLines)) {
+        QVERIFY2(!line.contains(QLatin1Char('\n')), qPrintable(line));
+        if (line.startsWith(QStringLiteral("IntentBroker: refusing non-canonical params for ")))
+            refused << line;
+        else if (line.startsWith(QStringLiteral("IntentBroker: more refusals")))
+            more << line;
+    }
+    QCOMPARE(refused.size(), 200);
+    QCOMPARE(refused.first(),
+             QStringLiteral("IntentBroker: refusing non-canonical params for \"x\\nlogos.basecamp.sandbox: Sandbox "
+                            "configured ")
+                 + QString(128 - 45, QLatin1Char('a'))
+                 + QStringLiteral("\" (cut, 117 characters more) — a payload must be plain data (see "
+                                  "isCanonicalPayload)"));
+    QCOMPARE(more, QStringList{QStringLiteral(
+                       "IntentBroker: more refusals of non-canonical params are not logged: the first 200 were")});
 }
 
 void TestIntentBroker::testBadRequestIsFlooredLikeUnavailable()

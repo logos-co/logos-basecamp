@@ -2,6 +2,7 @@
 
 #include "IntentRegistry.h"
 #include "LogosIntent.h"
+#include "restricted/SandboxLogging.h"
 
 #include <QDebug>
 #include <QTimer>
@@ -125,6 +126,22 @@ QString IntentBroker::nameForEndpoint(IntentEndpoint* endpoint) const
 
 // ── Submission ───────────────────────────────────────────────────────────────
 
+namespace {
+
+// An intent name in a line logged before the broker has checked that the app declares it: the app's own
+// text, quoted (its quotes and line breaks escaped) and cut, so it cannot end the shell's line or go on as
+// the shell's words.
+constexpr qsizetype kIntentShown = 128;
+
+QString shownIntent(const QString& intent)
+{
+    if (intent.size() <= kIntentShown) return QmlSandbox::quoted(intent);
+    return QmlSandbox::quoted(intent.left(kIntentShown))
+           + QStringLiteral(" (cut, %1 characters more)").arg(intent.size() - kIntentShown);
+}
+
+}  // namespace
+
 void IntentBroker::submit(IntentEndpoint* from, const QString& requestId,
                           const QString& intent, const QVariantMap& params)
 {
@@ -139,10 +156,15 @@ void IntentBroker::submit(IntentEndpoint* from, const QString& requestId,
     // bad_request: an instant answer would tell the caller no provider was
     // consulted, the existence oracle the merged `unavailable` prevents.
     const bool payloadOk = logos::intent::isCanonicalPayload(params);
-    if (!payloadOk) {
-        qWarning().noquote()
-            << "IntentBroker: refusing non-canonical params for" << intent
-            << "— a payload must be plain data (see isCanonicalPayload)";
+    if (!payloadOk && m_nonCanonicalLogged <= kNonCanonicalLogged) {
+        ++m_nonCanonicalLogged;
+        if (m_nonCanonicalLogged <= kNonCanonicalLogged)
+            qWarning().noquote()
+                << "IntentBroker: refusing non-canonical params for" << shownIntent(intent)
+                << "— a payload must be plain data (see isCanonicalPayload)";
+        else
+            qWarning().noquote() << "IntentBroker: more refusals of non-canonical params are not logged: the first"
+                                 << kNonCanonicalLogged << "were";
     }
 
     PendingRequest request;
