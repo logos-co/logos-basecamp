@@ -24,6 +24,8 @@ class UIPluginManager;
 class IntentRegistry;
 class IntentBroker;
 class LinkRequestCoordinator;
+class LinkInstallFlow;
+class QNetworkAccessManager;
 class IntentBridgeAdapter;
 class UIPluginPresenter;
 class IntentsModuleHost;
@@ -80,6 +82,9 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QObject* home READ home CONSTANT)
     // The frame's part (FrameService): what a shell's frame draws.
     Q_PROPERTY(QObject* frame READ frame CONSTANT)
+    // A link's "add this repository and install these apps", for its dialog
+    // (LinkInstallFlow::state()): phase, repository, apps, progress, ...
+    Q_PROPERTY(QVariantMap linkInstall READ linkInstall NOTIFY linkInstallChanged)
 
     Q_PROPERTY(bool onboardingRequired READ onboardingRequired NOTIFY onboardingRequiredChanged)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
@@ -228,6 +233,17 @@ public slots:
     // Views that read the catalog call this when they show: it is fetched the
     // first time something needs it, not at launch.
     Q_INVOKABLE void requestCatalog();
+    // The link dialog's answers (LinkInstallFlow). confirmLinkInstall()
+    // returns false when it was refused: a name the dialog didn't offer, too
+    // many, not judged yet, or nothing to do. dismissLinkInstall() is Cancel
+    // before the click, Hide while installing, Done on the results.
+    // openLinkInstallApp() opens only an app the dialog shows as installed.
+    QVariantMap linkInstall() const;
+    Q_INVOKABLE bool confirmLinkInstall(const QStringList& names);
+    Q_INVOKABLE void dismissLinkInstall();
+    Q_INVOKABLE void retryLinkInstall();
+    Q_INVOKABLE bool openLinkInstallApp(const QString& name);
+    Q_INVOKABLE void showApplicationsFromLink();
     Q_INVOKABLE void chooseOnboardingSource(const QString& source);
     Q_INVOKABLE void completeOnboarding();
     Q_INVOKABLE void retryStorage();
@@ -331,6 +347,10 @@ signals:
     // identity the shell can vouch for and rendering its string would be the
     // spoofing surface the chooser is careful to avoid.
     void linkFailed(const QString& reason);
+    void linkInstallChanged();
+    // The installs a link started ended while its dialog was hidden. `ok`:
+    // everything chosen installed. Basecamp's own words, for a toast.
+    void linkInstallNotice(const QString& title, const QString& message, bool ok);
 
 public:
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.
@@ -405,6 +425,9 @@ private:
     // order — see the comment there.
     IntentRegistry*      m_intentRegistry  = nullptr;
     LinkRequestCoordinator* m_linkRequests = nullptr;
+    LinkInstallFlow* m_linkInstall = nullptr;
+    QNetworkAccessManager* m_linkNetwork = nullptr;
+    void wireLinkInstall();
     // False until wireIntents() has done its bootstrap rebuild, so the
     // cold-start link gate opens on a registry that has actually seen disk.
     bool m_intentRegistryBootstrapped = false;
