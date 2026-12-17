@@ -26,7 +26,8 @@ find_package(Qt6 COMPONENTS Widgets Quick Qml QuickWidgets QuickControls2 Networ
 # QtQml's private API, re-checked on a Qt upgrade: restricted/QmlOpenUrlRefusal.cpp refuses
 # Qt.openUrlExternally, restricted/RestrictedUrlInterceptor.cpp reads an app's qmldir with
 # Qt's own parser, QQmlDirParser, restricted/ViewConsoleFrames.cpp swaps a view's console members, and
-# restricted/ViewLog.cpp reads a view engine's JavaScript stack.
+# restricted/ViewLog.cpp reads a view engine's JavaScript stack. Qt Quick's too: restricted/ViewShortcuts.h
+# reads and replaces its shortcut context matcher.
 find_package(Qt6 COMPONENTS QmlPrivate REQUIRED)
 if(UNIX AND NOT APPLE)
     find_package(Qt6 COMPONENTS WaylandCompositor QUIET)

@@ -15,6 +15,7 @@
 #include "links/SingleInstanceGuard.h"
 #include "restricted/QmlOpenUrlRefusal.h"
 #include "restricted/ViewLog.h"
+#include "restricted/ViewShortcuts.h"
 #include "restricted/ViewWindows.h"
 #include "restricted/ViewEnvironment.h"
 #include "utils/BuiltInApps.h"
@@ -132,6 +133,11 @@ int main(int argc, char* argv[])
     // Right after the application: what a view logs is named, one line each, bounded, and never reads as
     // the shell's line (restricted/ViewLog.h).
     QmlSandbox::installViewLog();
+    // Before any QML loads: a view's QML shortcuts take no key from the shell's prompts, whatever their
+    // context (restricted/ViewShortcuts.h).
+    if (!QmlSandbox::keepViewShortcutsOffShellDialogs())
+        qCritical() << "Basecamp: the shortcut matcher that keeps a view's shortcuts off the shell's prompts"
+                       " is not in place (QtQuick.Templates loaded before it, or not at all)";
 
     LinkUrlInbox::installEventFilter(&app);
 
