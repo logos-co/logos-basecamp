@@ -19,6 +19,7 @@
 #include <QIcon>
 #include <QPixmap>
 #include <QQuickItem>
+#include <QQmlContext>
 #include <QQuickWidget>
 #include <QTabBar>
 #include <QTabWidget>
@@ -1639,6 +1640,55 @@ private slots:
         reloading->reload();
         reloading->view()->rootObject()->setWidth(700);
         QCOMPARE(seen(reloading->view()), 700.0);
+    }
+
+    // The view a hot reload puts in its place takes its tab's state then: `isActiveTab` and the
+    // `logosViewActive` its Host follows. A refused save leaves the app no view for a while, and a tab
+    // change meanwhile reaches none [Fable's review of the port's follow-up]. ReloadingView's new view
+    // starts with neither set, so each is read as set and with the tab's state.
+    void aReloadedViewTakesItsTabsState()
+    {
+        QTemporaryDir dir;
+        QFile qml(dir.filePath("View.qml"));
+        QVERIFY(qml.open(QIODevice::WriteOnly));
+        qml.write("import QtQuick\nItem {}\n");
+        qml.close();
+        const auto makeView = [&dir] {
+            auto* view = new QQuickWidget;
+            view->setSource(QUrl::fromLocalFile(dir.filePath("View.qml")));
+            return view;
+        };
+        const auto state = [](QQuickWidget* view) {
+            const QVariant tab = view->rootContext()->contextProperty(QStringLiteral("isActiveTab"));
+            const QVariant host = view->property("logosViewActive");
+            if (!tab.isValid() || !host.isValid()) return QStringLiteral("unset");
+            return QStringLiteral("%1 %2").arg(tab.toBool()).arg(host.toBool());
+        };
+
+        WorkspaceArea ws;
+        ws.resize(900, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        auto* reloading = new ReloadingView(makeView);
+        ws.addPluginDock(reloading, "A");
+        ws.addPluginDock(makePluginWidget("B"), "B");
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+
+        bar->setCurrentIndex(tabIndexFor(bar, "A"));
+        processDeferred();
+        QTRY_COMPARE(state(reloading->view()), QStringLiteral("1 1"));
+        reloading->reload();
+        processDeferred();
+        QCOMPARE(state(reloading->view()), QStringLiteral("1 1"));
+
+        bar->setCurrentIndex(tabIndexFor(bar, "B"));
+        processDeferred();
+        QTRY_COMPARE(state(reloading->view()), QStringLiteral("0 0"));
+        reloading->reload();
+        processDeferred();
+        QCOMPARE(state(reloading->view()), QStringLiteral("0 0"));
     }
 };
 

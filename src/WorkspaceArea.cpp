@@ -592,7 +592,16 @@ void WorkspaceArea::followAppViewWidth(QWidget* appView)
     // The app side's hot-reload view replaces its QQuickWidget on every save.
     if (appView && appView->metaObject()->indexOfSignal("viewReplaced(QQuickWidget*)") >= 0)
         connect(appView, SIGNAL(viewReplaced(QQuickWidget*)),
-                this, SLOT(followQuickWidgetWidth(QQuickWidget*)), Qt::UniqueConnection);
+                this, SLOT(appViewReplaced(QQuickWidget*)), Qt::UniqueConnection);
+}
+
+// A new view from a hot reload: it follows the width, and takes the tab's state now. A refused save left no
+// view the workspace could reach, so a tab change meanwhile reached neither `isActiveTab` nor its Host's
+// `logosViewActive` [Fable's review of the port's follow-up].
+void WorkspaceArea::appViewReplaced(QQuickWidget* view)
+{
+    followQuickWidgetWidth(view);
+    updateQmlPluginActiveStates();
 }
 
 void WorkspaceArea::followQuickWidgetWidth(QQuickWidget* view)

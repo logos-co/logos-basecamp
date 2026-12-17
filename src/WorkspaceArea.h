@@ -74,6 +74,7 @@ protected:
 
 private slots:
     void followQuickWidgetWidth(QQuickWidget* view);
+    void appViewReplaced(QQuickWidget* view);
 
 private:
     void wireWelcomePage(QObject* root);
