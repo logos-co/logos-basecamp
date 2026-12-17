@@ -61,6 +61,16 @@ QVariantMap row(const QString& name,
     return r;
 }
 
+QVariantMap app(const QString& name,
+                const QString& displayName,
+                const QString& description = QString())
+{
+    QVariantMap r = row(name, "r", "1.0", "H-" + name);
+    r.insert("displayName", displayName);
+    r.insert("description", description);
+    return r;
+}
+
 } // namespace
 
 class AppsFilterProxyTest : public QObject {
@@ -261,7 +271,106 @@ private slots:
         QCOMPARE(m_proxy->visibleCount(), 0);
     }
 
+    // ── ranking: best match first ─────────────────────────────────────
+    //
+    // The welcome page shows only the first few results of each row, so the
+    // order decides what is seen. With a query: every word starting a word of
+    // the title or name first, then one starting a word of the description,
+    // then a match inside a word. Within that, more words in the title, then a
+    // title that starts with the first word, then title, then name.
+
+    void ranking_wordStartBeatsMidWord()
+    {
+        m_model->replaceCatalog({
+            app("swallow_ui",    "Swallow"),
+            app("lez_wallet_ui", "LEZ Wallet"),
+        });
+        m_proxy->setSearchText("wal");
+        QCOMPARE(names(), (QStringList{ "lez_wallet_ui", "swallow_ui" }));
+    }
+
+    void ranking_titleLeadingWithTheWordFirst()
+    {
+        m_model->replaceCatalog({
+            app("notes_ui",  "Notes Wallet"),
+            app("wallet_ui", "Wallet"),
+        });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "wallet_ui", "notes_ui" }));
+    }
+
+    void ranking_titleBeforeNameOnly()
+    {
+        m_model->replaceCatalog({
+            app("chat_relay_ui", "Relay"),
+            app("group_ui",      "Group Chat"),
+        });
+        m_proxy->setSearchText("chat");
+        QCOMPARE(names(), (QStringList{ "group_ui", "chat_relay_ui" }));
+    }
+
+    void ranking_nameBeforeDescription_descriptionBeforeMidWord()
+    {
+        m_model->replaceCatalog({
+            app("planet_ui",   "Planet"),
+            app("node_ui",     "Blockchain", "Network node"),
+            app("netstat_ui",  "Net Status"),
+        });
+        m_proxy->setSearchText("net");
+        QCOMPARE(names(), (QStringList{ "netstat_ui", "node_ui", "planet_ui" }));
+    }
+
+    void ranking_tiesByTitleCaseInsensitiveThenName()
+    {
+        m_model->replaceCatalog({
+            app("wallet_pro",  "Wallet Pro"),
+            app("wallet_lite", "wallet lite"),
+            app("wallet_b",    "Wallet"),
+            app("wallet_a",    "Wallet"),
+        });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "wallet_a", "wallet_b", "wallet_lite", "wallet_pro" }));
+    }
+
+    // The order follows the query, not the first one typed.
+    void ranking_resortsWhenTheQueryChanges()
+    {
+        m_model->replaceCatalog({
+            app("notes_wallet_ui", "Notes Wallet"),
+            app("wallet_notes_ui", "Wallet Notes"),
+        });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "wallet_notes_ui", "notes_wallet_ui" }));
+        m_proxy->setSearchText("notes");
+        QCOMPARE(names(), (QStringList{ "notes_wallet_ui", "wallet_notes_ui" }));
+    }
+
+    // No query: the model's own order, also after a search is cleared (a
+    // filter-only refresh used to put the rows a search had hidden back at
+    // the end).
+    void ranking_emptyQueryKeepsTheModelOrder()
+    {
+        m_model->replaceCatalog({
+            app("zeta_ui",  "Zeta"),
+            app("alpha_ui", "Alpha"),
+            app("mid_ui",   "Mid Alpha"),
+        });
+        const QStringList modelOrder{ "zeta_ui", "alpha_ui", "mid_ui" };
+        QCOMPARE(names(), modelOrder);
+        m_proxy->setSearchText("alpha");
+        QCOMPARE(names(), (QStringList{ "alpha_ui", "mid_ui" }));
+        m_proxy->setSearchText("");
+        QCOMPARE(names(), modelOrder);
+    }
+
 private:
+    QStringList names() const
+    {
+        QStringList out;
+        for (int r = 0; r < m_proxy->rowCount(); ++r) out << nameAt(r);
+        return out;
+    }
+
     QString nameAt(int proxyRow) const
     {
         int nameRole = -1;
