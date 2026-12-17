@@ -7,6 +7,7 @@
 #include "../app/views/ShellPromptDialog.h"
 
 #include <QApplication>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -14,6 +15,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPointer>
+#include <QPushButton>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QRegularExpression>
@@ -774,10 +776,94 @@ private slots:
         QCOMPARE(finished, result);
     }
 
-    // With no prompt open, a view's window shortcut still fires under the shell's matcher (Fable's stack
-    // review §1): the matcher keeps keys from the prompt, not from the view.
-    void aViewsWindowShortcutStillFiresWithNoPrompt()
+    // A plain letter typed with the focus on the prompt's button, not its field (a field claims a letter
+    // before any shortcut, under every matcher; Fable's stack review §6): under the shell's matcher a
+    // view's shortcut for it takes nothing, of either context. The controls: each matcher alone lets the
+    // view take it.
+    void aViewsShortcutTakesNoLetterWithTheFocusOnThePromptsButton_data()
     {
+        QTest::addColumn<int>("matcher");      // Matcher
+        QTest::addColumn<QString>("context");  // the view's shortcut's context
+        QTest::newRow("shell's matcher, Qt.ApplicationShortcut") << int(Matcher::Shell) << QStringLiteral("Qt.ApplicationShortcut");
+        QTest::newRow("shell's matcher, Qt.WindowShortcut") << int(Matcher::Shell) << QStringLiteral("Qt.WindowShortcut");
+        QTest::newRow("control: Qt Quick's matcher alone, Qt.ApplicationShortcut")
+            << int(Matcher::QuickAlone) << QStringLiteral("Qt.ApplicationShortcut");
+        QTest::newRow("control: Templates' matcher alone, Qt.WindowShortcut")
+            << int(Matcher::TemplatesAlone) << QStringLiteral("Qt.WindowShortcut");
+    }
+
+    void aViewsShortcutTakesNoLetterWithTheFocusOnThePromptsButton()
+    {
+        QFETCH(int, matcher);
+        QFETCH(QString, context);
+        QVERIFY2(m_shellMatcher, "theShellInstallsAMatcherThatNeedsBoth did not run first");
+        const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
+        qt_quick_set_shortcut_context_matcher(Matcher(matcher) == Matcher::Shell        ? m_shellMatcher
+                                              : Matcher(matcher) == Matcher::QuickAlone ? m_quickMatcher
+                                                                                        : &QQuickShortcutContext::matcher);
+        const auto restore = qScopeGuard([before] { qt_quick_set_shortcut_context_matcher(before); });
+        const QByteArray qml = "import QtQuick\n"
+                               "Item { id: root; width: 300; height: 300\n"
+                               "  property string opened: ''\n"
+                               "  Shortcut { sequence: 'K'; context: " + context.toLatin1() + "; onActivated: root.opened += 'k;' }\n"
+                               "  function go() {} }\n";
+        bool ran = false;
+        QPointer<QDialog> sheet;
+        QPushButton* button = nullptr;
+        const Seen seen = run(
+            qml, /*guarded=*/true, {},
+            [&](QQuickItem* root) {
+                QQuickWidget* view = widgetOf(root);
+                QVERIFY(view);
+                logos::qt::view::PromptRequest req;
+                req.title = QStringLiteral("Unlock");
+                req.fields = {logos::qt::view::PromptField{QStringLiteral("passphrase"),
+                                                           QStringLiteral("Passphrase"), false, 0}};
+                sheet = new ShellPromptDialog(view, QStringLiteral("demo"), req);
+                sheet->setWindowModality(Qt::WindowModal);
+                sheet->open();
+                QVERIFY(QTest::qWaitForWindowExposed(sheet));
+                auto* box = sheet->findChild<QDialogButtonBox*>();
+                QVERIFY(box);
+                button = box->button(QDialogButtonBox::Cancel);
+                QVERIFY(button);
+                button->setFocus();
+            },
+            [&](QQuickItem*) {
+                QVERIFY(sheet && button);
+                QVERIFY(button->hasFocus());
+                QTest::sendKeyEvent(QTest::Click, button, Qt::Key_K, QStringLiteral("k"), Qt::NoModifier);
+                QCoreApplication::processEvents();
+                ran = true;
+                sheet->disconnect();
+                delete sheet.data();  // before the view, its parent, goes
+            });
+        if (sheet) {
+            sheet->disconnect();
+            delete sheet.data();
+        }
+        QVERIFY(ran);
+        if (Matcher(matcher) != Matcher::Shell) {
+            QVERIFY2(seen.opened == QLatin1String("k;"), "the control's view took no letter, so the check proves nothing");
+            return;
+        }
+        QVERIFY2(seen.opened.isEmpty(), qPrintable(QStringLiteral("SANDBOX BREACH: the view's shortcut took a letter "
+                                                                  "typed into the shell's prompt: ") + seen.opened));
+    }
+
+    // With no prompt open, a view's shortcut still fires under the shell's matcher (Fable's stack review §1,
+    // §6): the matcher keeps keys from the prompt, not from the view. An application shortcut works as a
+    // window shortcut does, while the view's window has the focus.
+    void aViewsShortcutStillFiresWithNoPrompt_data()
+    {
+        QTest::addColumn<QString>("context");
+        QTest::newRow("Qt.WindowShortcut") << QStringLiteral("Qt.WindowShortcut");
+        QTest::newRow("Qt.ApplicationShortcut") << QStringLiteral("Qt.ApplicationShortcut");
+    }
+
+    void aViewsShortcutStillFiresWithNoPrompt()
+    {
+        QFETCH(QString, context);
         QVERIFY2(m_shellMatcher, "theShellInstallsAMatcherThatNeedsBoth did not run first");
         const ShortcutContextMatcher before = qt_quick_shortcut_context_matcher();
         qt_quick_set_shortcut_context_matcher(m_shellMatcher);
@@ -785,7 +871,7 @@ private slots:
         const QByteArray qml = "import QtQuick\n"
                                "Item { id: root; width: 300; height: 300\n"
                                "  property string opened: ''\n"
-                               "  Shortcut { sequence: 'Return'; onActivated: root.opened += 'ret;' }\n"
+                               "  Shortcut { sequence: 'Return'; context: " + context.toLatin1() + "; onActivated: root.opened += 'ret;' }\n"
                                "  function go() {} }\n";
         bool ran = false;
         const Seen seen = run(qml, /*guarded=*/true, {}, {}, [&](QQuickItem* root) {

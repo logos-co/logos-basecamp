@@ -21,11 +21,13 @@
 //   Return, Esc or Alt+<letter> would take those keys: the sheet could be neither confirmed nor
 //   cancelled by key, and a character typed with Option (Alt) would go missing from the value. Qt Quick's
 //   own shortcut matcher lets a view's application shortcuts take them, QtQuick.Templates' its window
-//   shortcuts, the default (Fable's stack review §1). The shell's main installs one that needs both
-//   (restricted/ViewShortcuts.h says why each alone fails). ShortcutBridge's copies of a view's shortcuts
+//   shortcuts, the default (Fable's stack review §1). The shell's main installs one that needs both,
+//   each asked about the shortcut's window whatever its context (§6; restricted/ViewShortcuts.h says why
+//   each alone fails). A letter typed into the field is the field's under every matcher; with the
+//   focus on a button, the matcher keeps it too. ShortcutBridge's copies of a view's shortcuts
 //   are widget shortcuts on the shell's window, and Qt passes over those while a modal window stands
 //   over it (qshortcut_widgets.cpp, tryModalHelper). view_windows_test checks it for both contexts and
-//   both modalities, with each matcher alone as the control. Accepting every ShortcutOverride in the
+//   both modalities and a letter on the button, with each matcher alone as the control. Accepting every ShortcutOverride in the
 //   sheet would need no matcher, but it turned off the buttons' Alt mnemonics and, on macOS, the menu
 //   bar's key equivalents (qcocoansmenu.mm) while the sheet has focus, so the shell doesn't (planning's
 //   call). A process that shows views must install the same matcher before any QML loads.

@@ -14,7 +14,11 @@
 //   only in a visible window, which a QQuickWidget's own never is; a window shortcut while the view's
 //   window is active, and QWindow::isActive() is true too while the focus is in a transient child of
 //   it: the prompt, whose parent is the shell's window.
-// So the shell installs a matcher that says yes only when both do.
+// So the shell installs a matcher that says yes only when both do, and asks both about the window
+// whatever context the shortcut names (Fable's stack review §6). For an application shortcut Templates
+// asks only whether the window is visible: a QQuickWidget's never is, but a QQuickView's, in a window
+// container or on its own, is, and there Qt Quick's own says yes too. Asked about the window, a view's
+// application shortcut works as a window shortcut does: while the view's window has the focus.
 //
 // Private API, tied to the Qt version: the two functions below are exported by Qt Quick but declared in
 // no header (Templates declares them the same way). Checked on Qt 6.10.2 by view_windows_test, and on
@@ -40,7 +44,8 @@ inline ShortcutContextMatcher g_templatesShortcutMatcher = nullptr;
 
 inline bool bothShortcutMatchersAgree(QObject* object, Qt::ShortcutContext context)
 {
-    return g_quickShortcutMatcher(object, context) && g_templatesShortcutMatcher(object, context);
+    if (context != Qt::WindowShortcut && context != Qt::ApplicationShortcut) return false;  // as both do
+    return g_quickShortcutMatcher(object, Qt::WindowShortcut) && g_templatesShortcutMatcher(object, Qt::WindowShortcut);
 }
 }  // namespace detail
 
