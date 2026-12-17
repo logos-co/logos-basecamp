@@ -135,7 +135,8 @@ public:
     // While working: the dialog goes, the installs go on, and a notice says
     // how they ended.
     void hide();
-    // Opens `name`: only an app this dialog shows as installed.
+    // Opens `name`, only an app this dialog shows as installed, and the
+    // dialog goes: it closes, or while others still install it hides.
     bool openApp(const QString& name);
     // Applications to the front; the results close.
     void showApplications();
@@ -165,6 +166,9 @@ private:
     void handOver(const QStringList& names);
     void ended(bool ok, const QString& error, const QVariantList& results);
     void finish();
+    // While working: the dialog goes and the installs go on. False when
+    // there was nothing to hide.
+    bool setHidden();
     void setProgress(const QVariantMap& progress);
     QVariantMap progress() const { return m_state.value(QStringLiteral("progress")).toMap(); }
 

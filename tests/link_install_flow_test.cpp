@@ -252,6 +252,7 @@ private slots:
     void hiddenInstallsEndInANotice();
     void cancelWhileWorkingHides();
     void openOnlyWhatIsInstalled();
+    void openClosesTheDialog();
     void repositoryOnlyAddsAndSaysHowManyApps();
     void handOffRefusedFailsEveryApp();
 };
@@ -972,15 +973,56 @@ void TestLinkInstallFlow::openOnlyWhatIsInstalled()
     QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui"), QStringLiteral("c_ui")}));
     // Before the click: only what is installed already.
     QVERIFY(!flow.openApp(QStringLiteral("a_ui")));
-    QVERIFY(flow.openApp(QStringLiteral("c_ui")));
     QVERIFY(!flow.openApp(QStringLiteral("evil_ui")));
     QVERIFY(flow.confirm({QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
-    QVERIFY(flow.openApp(QStringLiteral("a_ui")));
     QVERIFY(!flow.openApp(QStringLiteral("b_ui")));
-    QCOMPARE(fake.changes().filter(QStringLiteral("open ")),
-             (QStringList{QStringLiteral("open c_ui"), QStringLiteral("open a_ui")}));
-    // Opening keeps the results up.
+    QVERIFY(!flow.openApp(QStringLiteral("evil_ui")));
+    QVERIFY(flow.openApp(QStringLiteral("a_ui")));
+    QCOMPARE(fake.changes().filter(QStringLiteral("open ")), QStringList{QStringLiteral("open a_ui")});
+}
+
+// Open on the results, or on a link whose apps are all installed, opens the
+// app and closes the dialog: the app is what the person asked to see. While
+// others still install, the dialog hides and they go on.
+void TestLinkInstallFlow::openClosesTheDialog()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    LinkInstallFlow flow(fake.host());
+    QSignalSpy notices(&flow, &LinkInstallFlow::notice);
+
+    // The results.
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("a_ui")}));
     QCOMPARE(phaseOf(flow), QStringLiteral("results"));
+    QVERIFY(flow.openApp(QStringLiteral("a_ui")));
+    QCOMPARE(fake.changes().last(), QStringLiteral("open a_ui"));
+    QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
+
+    // Everything the link names is installed already.
+    fake.installed.insert(QStringLiteral("c_ui"), QStringLiteral("0.1.0"));
+    QVERIFY(flow.start(kRepo, {QStringLiteral("c_ui")}));
+    QCOMPARE(phaseOf(flow), QStringLiteral("ready"));
+    QVERIFY(flow.openApp(QStringLiteral("c_ui")));
+    QCOMPARE(fake.changes().last(), QStringLiteral("open c_ui"));
+    QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
+
+    // One installed while another still installs: the dialog hides, the
+    // installs go on, and Applications isn't pushed over the app.
+    fake.installed.remove(QStringLiteral("c_ui"));
+    fake.deferHandOff = true;
+    QVERIFY(flow.start(kRepo, {QStringLiteral("b_ui"), QStringLiteral("c_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("b_ui"), QStringLiteral("c_ui")}));
+    QCOMPARE(phaseOf(flow), QStringLiteral("working"));
+    fake.installed.insert(QStringLiteral("b_ui"), QStringLiteral("0.1.0"));
+    flow.installedChanged();
+    QVERIFY(flow.openApp(QStringLiteral("b_ui")));
+    QCOMPARE(fake.changes().last(), QStringLiteral("open b_ui"));
+    QCOMPARE(phaseOf(flow), QStringLiteral("working"));
+    QCOMPARE(progressOf(flow).value(QStringLiteral("hidden")).toBool(), true);
+    fake.pendingHandOff();
+    QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
+    QCOMPARE(notices.count(), 1);
 }
 
 void TestLinkInstallFlow::repositoryOnlyAddsAndSaysHowManyApps()

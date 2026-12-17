@@ -813,13 +813,18 @@ void LinkInstallFlow::cancel()
 
 void LinkInstallFlow::hide()
 {
-    if (m_state.value(QStringLiteral("phase")).toString() != kWorking) return;
+    if (setHidden())
+        m_host.showApps();   // where the installs show while the dialog is away
+}
+
+bool LinkInstallFlow::setHidden()
+{
+    if (m_state.value(QStringLiteral("phase")).toString() != kWorking) return false;
     QVariantMap progress = this->progress();
-    if (progress.value(QStringLiteral("hidden")).toBool()) return;
+    if (progress.value(QStringLiteral("hidden")).toBool()) return false;
     progress.insert(key("hidden"), true);
     setProgress(progress);
-    // Where the installs show while the dialog is away.
-    m_host.showApps();
+    return true;
 }
 
 bool LinkInstallFlow::openApp(const QString& name)
@@ -834,6 +839,13 @@ bool LinkInstallFlow::openApp(const QString& name)
                     .value(QStringLiteral("state")).toString() == kInstalled;
     if (!shown || name.isEmpty()) return false;
     m_host.openApp(name);
+    // The app is what the person asked to see: the dialog goes. While others
+    // still install it hides (they go on, and a notice ends them); otherwise
+    // it closes.
+    if (phase == kWorking)
+        setHidden();
+    else
+        cancel();
     return true;
 }
 
