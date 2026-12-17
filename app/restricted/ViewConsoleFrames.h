@@ -19,7 +19,11 @@
 //
 // Not covered: a Qt.binding() that a built-in Qt calls itself assigns to a property
 // (`Qt.callLater(Object.assign, item, {width: Qt.binding(f)})`) reads the missing frame the same way
-// (QQmlBindingFunction::currentLocation), and is not a console member.
+// (QQmlBindingFunction::currentLocation), and is not a console member. Nor a WorkerScript's engine:
+// any view can make one (`import QtQml` is enough), and `Promise.resolve("x").then(console.count)` in
+// the worker's script ends the process the same way, on the worker's thread (Qt 6.10.2, and 6.12.1
+// still). Qt makes a worker's engine itself, on that thread, and runs its script at once: the shell has
+// no place to swap that console's members first. Both wait for Qt's fix.
 //
 // QtQml's private API (qv4engine_p.h, qv4object_p.h, qv4functionobject_p.h), re-checked on a Qt
 // upgrade: view_console_test fails when this no longer holds.
