@@ -25,7 +25,7 @@ inside() { case "$1" in "$b" | "$b"/*) return 0 ;; *) return 1 ;; esac; }
 carriedIn() {  # <folder> <name>: the loader finds <name> there, and it is the bundle's own file
   local r
   r=$(realpath -e -- "$1/$2" 2>/dev/null) || return 1
-  inside "$r"
+  [ -f "$r" ] && inside "$r"
 }
 
 t=$(mktemp -d)
@@ -70,9 +70,9 @@ while IFS= read -r -d '' f; do
   dirs=()
   for p in "${paths[@]}"; do
     q=$p
-    case "$q" in '${ORIGIN}'*) q='$ORIGIN'${q#'${ORIGIN}'} ;; esac
+    case "$q" in '${ORIGIN}' | '${ORIGIN}'/*) q='$ORIGIN'${q#'${ORIGIN}'} ;; esac
     case "$q" in
-      '$ORIGIN'*)
+      '$ORIGIN' | '$ORIGIN'/*)
         d=$(realpath -m -- "$dir${q#'$ORIGIN'}")
         if inside "$d"; then dirs+=("$d"); continue; fi ;;
     esac

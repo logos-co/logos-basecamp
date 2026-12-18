@@ -584,6 +584,10 @@ PY
               # A loader that is not this architecture's: the old rule (anything under /lib or /lib64) passed it.
               otherLoader = if pkgs.stdenv.hostPlatform.isx86_64 then "/lib/ld-linux-aarch64.so.1"
                 else "/lib64/ld-linux-x86-64.so.2";
+              # [Fable's second code review of the Q1 leftovers] On aarch64 a file built with the stack
+              # protector needs the loader by name (glibc keeps __stack_chk_guard there); the controls' short
+              # lists have no loader line, so their files drop that need. Nothing where it is absent.
+              dropLoaderNeed = "patchelf --remove-needed ld-linux-aarch64.so.1";
               listWith = name: text: pkgs.runCommand name { } ''
                 cat ${./nix/host-libraries.txt} > $out
                 printf '%s\n' ${lib.escapeShellArg text} >> $out
@@ -622,6 +626,7 @@ PY
                     chmod u+w $out/lib/* $out/share/elsewhere/*
                     patchelf --set-rpath '$ORIGIN' $out/lib/libpng16.so.16
                     patchelf --remove-rpath $out/share/elsewhere/libz.so.1
+                    ${dropLoaderNeed} $out/lib/libpng16.so.16 $out/share/elsewhere/libz.so.1
                   '';
                   list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
                   expect = [ "unlisted libz.so.1" "elsewhere libz.so.1" ];
@@ -634,11 +639,12 @@ PY
                     mkdir -p $out/lib
                     cp ${lib.getLib pkgs.libpng}/lib/libpng16.so.16 ${lib.getLib pkgs.zlib}/lib/libz.so.1 $out/lib/
                     chmod u+w $out/lib/*
-                    patchelf --set-rpath '$ORIGIN:$ORIGIN/../../made-up:/opt/made-up/lib' $out/lib/libpng16.so.16
+                    patchelf --set-rpath '$ORIGIN:$ORIGIN/../../made-up:/opt/made-up/lib:$ORIGINAL/sub' $out/lib/libpng16.so.16
                     patchelf --remove-rpath $out/lib/libz.so.1
+                    ${dropLoaderNeed} $out/lib/libpng16.so.16 $out/lib/libz.so.1
                   '';
                   list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
-                  expect = [ "runpath $ORIGIN/../../made-up" "runpath /opt/made-up/lib" ];
+                  expect = [ "runpath $ORIGIN/../../made-up" "runpath /opt/made-up/lib" "runpath $ORIGINAL/sub" ];
                 }
                 {
                   name = "a program whose interpreter is the other architecture's loader";
@@ -647,6 +653,7 @@ PY
                     cp ${pkgs.hello}/bin/hello $out/bin/
                     chmod u+w $out/bin/hello
                     patchelf --remove-rpath --set-interpreter ${otherLoader} $out/bin/hello
+                    ${dropLoaderNeed} $out/bin/hello
                   '';
                   list = pkgs.writeText "host-libraries-libc" "libc.so.6 libc6\n";
                   expect = [ "interpreter ${otherLoader}" "unlisted ${baseNameOf otherLoader}" ];
@@ -658,7 +665,10 @@ PY
                     cp ${lib.getLib pkgs.libpng}/lib/libpng16.so.16 $out/lib/
                     chmod u+w $out/lib/*
                     patchelf --set-rpath '$ORIGIN' $out/lib/libpng16.so.16
+                    ${dropLoaderNeed} $out/lib/libpng16.so.16
                     ln -s ${lib.getLib pkgs.zlib}/lib/libz.so.1 $out/lib/libz.so.1
+                    # A folder named like a needed library carries nothing: libm stays a host need.
+                    mkdir $out/lib/libm.so.6
                   '';
                   list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
                   expect = [ "unlisted libz.so.1" "outside lib/libz.so.1" ];
