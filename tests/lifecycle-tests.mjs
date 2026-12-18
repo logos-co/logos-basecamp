@@ -52,7 +52,7 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { makeBadManifestLgx, makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
 import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -91,6 +91,13 @@ const TRUNC_LGX = makeTruncatedLgx(FIXTURES.A_0_1_1, fixtureDir);
 // no_manifest.lgx: fixture A's payload in an archive with no manifest.json
 // (test L17).
 const NO_MANIFEST_LGX = makeNoManifestLgx(fixtureDir);
+// empty_version.lgx and no_name.lgx: fixture A, sound but for its manifest,
+// which has `"version": ""` in the first and no `name` key in the second
+// (test L18). Each says which way it was built.
+const EMPTY_VERSION_LGX = makeBadManifestLgx(fixtureDir, {
+  fileName: "empty_version.lgx", edit: (manifest) => { manifest.version = ""; } });
+const NO_NAME_LGX = makeBadManifestLgx(fixtureDir, {
+  fileName: "no_name.lgx", edit: (manifest) => { delete manifest.name; } });
 
 // ---------------------------------------------------------------------------
 // The app as a test body sees it: a thin layer over the inspector protocol.
@@ -502,8 +509,24 @@ const UNSPECIFIED_INSTALL_FAILURE = "The package manager reported an unspecified
 // packages in `absent` has a sidebar tile or an entry under <userDir>/plugins
 // (a partial extraction would leave "<name>" or "<name>.something"). Returns
 // the reason. The caller proves the pending slot free with its next install.
-async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, note, absent = [] }) {
+// A caller whose file the product may ask about instead passes `ifGate`: an
+// install gate that opens before the notice is then handed to it, open, to
+// judge and close; nothing may be installed after it either, and null is
+// returned. Without it any install gate fails the test.
+async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, note, absent = [], ifGate = null }) {
   const accepted = [].concat(labels);
+  // Nothing installed, nothing half-extracted.
+  const nothingInstalled = async () => {
+    const pluginsDir = join(userDir, "plugins");
+    for (const name of absent) {
+      await expectAbsent(app, `sidebar.app.${name}`, 2000);
+      const left = existsSync(pluginsDir)
+        ? readdirSync(pluginsDir).filter((entry) => entry.startsWith(name)) : [];
+      if (left.length > 0) {
+        throw new Error(`${pluginsDir} has ${JSON.stringify(left)} after the file was rejected`);
+      }
+    }
+  };
   await openPackageManager(app);
   const store = await app.requireObject("pmui.BackendStore");
   const gate = await app.requireObject(INSTALL_GATE);
@@ -519,6 +542,12 @@ async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, 
 
   const requested = await installLocalPackage(app, store, lgxPath);
   for (;;) {
+    if (ifGate && (await app.evalOn(gate, "visible")) === true) {
+      note(`${INSTALL_GATE} opened ${Date.now() - requested} ms after the request`);
+      await ifGate(gate);
+      await nothingInstalled();
+      return null;
+    }
     await gateStaysShut("for a file that cannot be installed");
     if ((await app.evalOn(notice, "visible")) === true) break;
     if (Date.now() - requested >= 10000) {
@@ -537,10 +566,12 @@ async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, 
   note(`Install Failed notice: body=${JSON.stringify(body)} errorMessage=${JSON.stringify(message)}`);
   assertEq(title, "Install Failed", `${INSTALL_ERROR} title`);
   const wanted = accepted.map((label) => `'${label}' could not be installed. The package manager reported:`);
-  if (!wanted.some((start) => body.startsWith(start))) {
+  const shown = wanted.findIndex((start) => body.startsWith(start));
+  if (shown < 0) {
     throw new Error(`${INSTALL_ERROR} body ${JSON.stringify(body)} does not start ` +
                     wanted.map((w) => JSON.stringify(w)).join(" or "));
   }
+  if (accepted.length > 1) note(`the notice names it '${accepted[shown]}'`);
   if (typeof message !== "string" || message.trim().length === 0) {
     throw new Error(`${INSTALL_ERROR} errorMessage is empty: ${JSON.stringify(message)}`);
   }
@@ -560,16 +591,7 @@ async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, 
   }
   await gateStaysShut("after the Install Failed notice was closed");
 
-  // Nothing installed, nothing half-extracted.
-  const pluginsDir = join(userDir, "plugins");
-  for (const name of absent) {
-    await expectAbsent(app, `sidebar.app.${name}`, 2000);
-    const left = existsSync(pluginsDir)
-      ? readdirSync(pluginsDir).filter((entry) => entry.startsWith(name)) : [];
-    if (left.length > 0) {
-      throw new Error(`${pluginsDir} has ${JSON.stringify(left)} after the file was rejected`);
-    }
-  }
+  await nothingInstalled();
   return message;
 }
 
@@ -2037,6 +2059,53 @@ results.push(await runTest("install: .lgx without manifest.json",
     await openPackageManager(app);
     await expectLocalInstallRejected(app, NO_MANIFEST_LGX, "no_manifest.lgx",
                                      { userDir, log, note, absent: ["test_qml_only"] });
+    await installViaPmu(app, FIXTURES.A_0_1_1, { confirm: true });
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+  }));
+
+// L18. Fixture A's package, sound but for its manifest. One with no `name`
+// is nobody's package: refused as L16's file is, and an install gate for it
+// fails the test. One with `"version": ""` is expected to be refused the same
+// way; should the product ask about it instead, its gate must name the
+// package and render no version at all (no `''`, no bare `v.`), and is
+// cancelled with nothing installed: that outcome is noted as a finding
+// against the plan, which expects the notice. The notice may name the file
+// or, where the manifest could be read, the package. The valid package
+// installs right afterwards.
+results.push(await runTest("install: manifest with invalid/missing version or name",
+  async ({ app, userDir, log, note }) => {
+    await openPackageManager(app);
+    for (const [fixture, fault] of [[EMPTY_VERSION_LGX, "an empty version"], [NO_NAME_LGX, "no name"]]) {
+      note(`${fixture.file} (${fault}) was built with ${fixture.built}` +
+           (fixture.why ? ` (lgx add: ${fixture.why})` : ""));
+    }
+
+    const reason = await expectLocalInstallRejected(app, EMPTY_VERSION_LGX.file,
+      ["empty_version.lgx", "test_qml_only"],
+      { userDir, log, note, absent: ["test_qml_only", "empty_version"],
+        ifGate: async (gate) => {
+          const { body } = await gateTexts(app, gate);
+          note("FINDING: empty_version.lgx opened an install gate, not the Install Failed notice: " +
+               JSON.stringify(body));
+          if (!body.startsWith("Install '")) {
+            throw new Error(`${INSTALL_GATE} body does not read "Install '<name>'…": ${JSON.stringify(body)}`);
+          }
+          if (body.includes("''") || /(?<![A-Za-z0-9])v\./.test(body)) {
+            throw new Error(`${INSTALL_GATE} renders an empty name or an empty version: ${JSON.stringify(body)}`);
+          }
+          await app.click(`${INSTALL_GATE}.cancel`);
+          await waitGateHidden(app, 5000);
+          const notice = await app.requireObject(INSTALL_ERROR);
+          assertEq(await app.evalOn(notice, "visible"), false, `${INSTALL_ERROR} visible after Cancel`);
+        } });
+    note(reason === null ? "empty_version.lgx: install gate, cancelled, nothing installed"
+                         : `empty_version.lgx: refused, ${JSON.stringify(reason)}`);
+
+    const noName = await expectLocalInstallRejected(app, NO_NAME_LGX.file,
+      ["no_name.lgx", "test_qml_only"],
+      { userDir, log, note, absent: ["test_qml_only", "no_name"] });
+    note(`no_name.lgx: refused, ${JSON.stringify(noName)}`);
+
     await installViaPmu(app, FIXTURES.A_0_1_1, { confirm: true });
     await app.requireObject("sidebar.app.test_qml_only", 60000);
   }));
