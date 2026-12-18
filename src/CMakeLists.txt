@@ -97,6 +97,7 @@ qt_add_qml_module(basecamp_common_qml
         Basecamp/Common/OutsideDependencyNotice.qml
         Basecamp/Common/InstallTrustLine.qml
         Basecamp/Common/InstallTrustMark.qml
+        Basecamp/Common/ChangeChip.qml
 )
 
 qt_add_qml_module(basecamp_sidebar_qml
@@ -167,6 +168,7 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/IntentDialog.qml
         Basecamp/Shell/IntentChooserDialog.qml
         Basecamp/Shell/IntentInstallDialog.qml
+        Basecamp/Shell/LinkInstallDialog.qml
         Basecamp/Shell/UninstallDialog.qml
         Basecamp/Shell/WelcomePage.qml
         Basecamp/Shell/OnboardingShell.qml

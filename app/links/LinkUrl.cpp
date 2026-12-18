@@ -6,6 +6,7 @@
 #include <QByteArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QJsonParseError>
 #include <QUrlQuery>
 
@@ -45,6 +46,44 @@ LinkUrl::Request invalid(const QString& why)
     return r;
 }
 
+// Every AddAndInstall spelling ends here, so the three cannot check
+// differently. Duplicates are refused rather than merged, as a repeated `p` is:
+// a link that says one thing twice was not written by hand with care, and
+// guessing what it meant is the parser's job least of all.
+LinkUrl::Request addAndInstall(const QString& repository, const QStringList& apps)
+{
+    const QString problem = LinkUrl::repositoryUrlProblem(repository);
+    if (!problem.isEmpty())
+        return invalid(QStringLiteral("repository: %1").arg(problem));
+    if (apps.size() > LinkUrl::kMaxLinkApps)
+        return invalid(QStringLiteral("more than %1 apps in one link").arg(LinkUrl::kMaxLinkApps));
+    QStringList seen;
+    for (const QString& app : apps) {
+        if (!LinkUrl::isValidAppName(app))
+            return invalid(QStringLiteral("'%1' is not a valid app name").arg(app.left(kMaxAppNameChars)));
+        if (seen.contains(app))
+            return invalid(QStringLiteral("app '%1' is named more than once").arg(app));
+        seen.append(app);
+    }
+    LinkUrl::Request r;
+    r.kind = LinkUrl::Request::AddAndInstall;
+    r.repository = repository;
+    r.apps = seen;
+    return r;
+}
+
+// The one key a query may hold once. Repeated: refused (see `p` below).
+bool singleValue(const QUrlQuery& query, const QString& key, QString* value, QString* error)
+{
+    const QStringList values = query.allQueryItemValues(key, QUrl::FullyDecoded);
+    if (values.size() > 1) {
+        *error = QStringLiteral("'%1' is given more than once").arg(key);
+        return false;
+    }
+    *value = values.isEmpty() ? QString() : values.first();
+    return true;
+}
+
 } // namespace
 
 namespace LinkUrl {
@@ -52,6 +91,52 @@ namespace LinkUrl {
 QString scheme()
 {
     return QStringLiteral("basecamp");
+}
+
+QString addAndInstallIntent()
+{
+    return QStringLiteral("basecamp.apps.install");
+}
+
+QString repositoryUrlProblem(const QString& raw)
+{
+    if (raw.isEmpty())
+        return QStringLiteral("missing");
+    if (raw.size() > kMaxRepositoryUrlChars)
+        return QStringLiteral("longer than %1 characters").arg(kMaxRepositoryUrlChars);
+    if (hasControlCharacters(raw))
+        return QStringLiteral("contains control characters");
+    const QUrl url(raw, QUrl::StrictMode);
+    if (!url.isValid())
+        return QStringLiteral("not a valid URL");
+    // package_downloader takes nothing else for a repository either; checked
+    // here so a refusal names the link rather than a module call.
+    if (url.scheme() != QStringLiteral("https"))
+        return QStringLiteral("must be https, not '%1'").arg(url.scheme());
+    if (url.host().isEmpty())
+        return QStringLiteral("has no host");
+    if (!url.userInfo().isEmpty())
+        return QStringLiteral("user info is not accepted");
+    if (url.hasFragment())
+        return QStringLiteral("fragments are not accepted");
+    return {};
+}
+
+bool isValidAppName(const QString& name)
+{
+    if (name.isEmpty() || name.size() > kMaxAppNameChars)
+        return false;
+    for (int i = 0; i < name.size(); ++i) {
+        const QChar c = name.at(i);
+        const bool alnum = (c >= QLatin1Char('a') && c <= QLatin1Char('z'))
+                        || (c >= QLatin1Char('A') && c <= QLatin1Char('Z'))
+                        || (c >= QLatin1Char('0') && c <= QLatin1Char('9'));
+        if (alnum) continue;
+        if (i > 0 && (c == QLatin1Char('_') || c == QLatin1Char('.') || c == QLatin1Char('-')))
+            continue;
+        return false;
+    }
+    return true;
 }
 
 Request parse(const QString& rawUrl)
@@ -111,11 +196,42 @@ Request parse(const QUrl& url)
             return invalid(QStringLiteral("app name longer than %1 characters")
                                .arg(kMaxAppNameChars));
 
+        // `?repository=` makes it an AddAndInstall of this one app. Without a
+        // query it is today's launch link, unchanged; any other key is
+        // refused, as on the intent form.
+        if (url.hasQuery()) {
+            const QUrlQuery query(url);
+            for (const auto& item : query.queryItems())
+                if (item.first != QStringLiteral("repository"))
+                    return invalid(QStringLiteral("unknown query key '%1'").arg(item.first));
+            QString repository, error;
+            if (!singleValue(query, QStringLiteral("repository"), &repository, &error))
+                return invalid(error);
+            return addAndInstall(repository, {tail});
+        }
+
         Request r;
         r.kind   = Request::Intent;
         r.intent = ShellIntents::kAppLaunchIntent;
         r.params.insert(ShellIntents::kAppLaunchParam, tail);
         return r;
+    }
+
+    if (host == QStringLiteral("install")) {
+        if (!tail.isEmpty())
+            return invalid(QStringLiteral("basecamp://install takes no path"));
+        const QUrlQuery query(url);
+        QStringList apps;
+        for (const auto& item : query.queryItems(QUrl::FullyDecoded)) {
+            if (item.first == QStringLiteral("app"))
+                apps.append(item.second);
+            else if (item.first != QStringLiteral("repository"))
+                return invalid(QStringLiteral("unknown query key '%1'").arg(item.first));
+        }
+        QString repository, error;
+        if (!singleValue(query, QStringLiteral("repository"), &repository, &error))
+            return invalid(error);
+        return addAndInstall(repository, apps);
     }
 
     if (host != QStringLiteral("intent"))
@@ -168,6 +284,30 @@ Request parse(const QUrl& url)
         return invalid(QStringLiteral("'p' must decode to a JSON object"));
 
     r.params = doc.object().toVariantMap();
+
+    // #626's spelling. Typed and closed: `repository` a string, `apps` a list
+    // of strings, nothing else. The intent is the shell's, for links only, so
+    // it never reaches the broker.
+    if (r.intent == addAndInstallIntent()) {
+        const QJsonObject o = doc.object();
+        for (auto it = o.constBegin(); it != o.constEnd(); ++it)
+            if (it.key() != QStringLiteral("repository") && it.key() != QStringLiteral("apps"))
+                return invalid(QStringLiteral("unknown payload key '%1'").arg(it.key().left(64)));
+        if (!o.value(QStringLiteral("repository")).isString())
+            return invalid(QStringLiteral("'repository' must be a string"));
+        QStringList apps;
+        const QJsonValue appsValue = o.value(QStringLiteral("apps"));
+        if (!appsValue.isUndefined() && !appsValue.isNull()) {
+            if (!appsValue.isArray())
+                return invalid(QStringLiteral("'apps' must be a list"));
+            for (const QJsonValue& v : appsValue.toArray()) {
+                if (!v.isString())
+                    return invalid(QStringLiteral("'apps' must hold names"));
+                apps.append(v.toString());
+            }
+        }
+        return addAndInstall(o.value(QStringLiteral("repository")).toString(), apps);
+    }
 
     // The broker checks this too, immediately after submit. Checking here as
     // well is not redundant: params from a link are fully attacker-controlled,
