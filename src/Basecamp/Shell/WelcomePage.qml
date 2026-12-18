@@ -358,6 +358,10 @@ Item {
         sourceModel: typeof backend !== "undefined" && backend ? backend.appsModel : null
         typeFilter: "ui_qml"
         excludeMainUi: true
+        runningNames: typeof backend !== "undefined" && backend
+                      ? (backend.launcherApps || []).filter(app => app && app.isLoaded === true)
+                                                     .map(app => app.name)
+                      : []
         searchText: d.query
     }
 
