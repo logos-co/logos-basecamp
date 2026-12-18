@@ -36,7 +36,9 @@ import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { connect as tcpConnect } from "node:net";
 import {
+  assertNoNewPartialFiles,
   assertResponsive,
   expectAbsent,
   findByObjectName,
@@ -45,6 +47,7 @@ import {
   pollProperty,
   scanForQmlErrors,
   sleep,
+  snapshotPartialFiles,
   spawnBasecamp,
   waitForExit,
   waitForPort,
@@ -3642,6 +3645,119 @@ for (const c of matrixCases) {
   }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
   if (ctx.repo) await ctx.repo.close();
 }
+
+// L15. The plan's number, continuing after the trust tests (L8-L14); the
+// matrix tests around it carry none. A catalog install with no network: the
+// repository's host stops answering once App Manager has read the catalog and
+// shows the app, so every request the install makes is refused at connect.
+// "failed download" above is a server that answers 404; this one answers
+// nothing. The install must end, and say so: the tile "Failed", the action
+// "Retry", nothing installed, nothing left on disk, no dialog left open.
+//
+// The reason for the failure is not asserted from App Manager: its QML is a
+// flake input, not in this tree, and no object the tests know there is known
+// to carry it. What its footer and banner read is only noted. Basecamp's own
+// "Install Failed" notice is in this tree: where it is open, it must say why.
+const connectTo = (port) => new Promise((done) => {
+  const socket = tcpConnect({ host: "127.0.0.1", port });
+  socket.setTimeout(3000);
+  socket.once("connect", () => { socket.destroy(); done("accepted"); });
+  socket.once("timeout", () => { socket.destroy(); done("no answer"); });
+  socket.once("error", (e) => done(e.code || e.message));
+});
+const entriesLike = (dir, prefix) =>
+  existsSync(dir) ? readdirSync(dir).filter((entry) => entry.startsWith(prefix)) : [];
+let noNetwork;
+try {
+  noNetwork = await matrixRepo("no-network", []);
+} catch (e) {
+  noNetwork = { skip: `no local HTTPS repository: ${e.message}` };
+}
+results.push(await runTest("install: catalog install with no network fails visibly",
+  async ({ app, userDir, note }) => {
+    const { repo } = noNetwork;
+    const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
+    await openMatrixAppManager(app, repo, "mx_app");
+    const before = await look();
+    note(`before: ${JSON.stringify(before)}`);
+    assertShown("before", before, AM_ABSENT);
+
+    // The host goes: its port refuses a connection before anything is asked.
+    await repo.close();
+    noNetwork.closed = true;
+    const port = Number(new URL(repo.url).port);
+    assertEq(await connectTo(port), "ECONNREFUSED", `a connection to the closed repository (port ${port})`);
+    const served = repo.requests.length;
+    const partial = snapshotPartialFiles(userDir);
+
+    await clickWhenReady(app, "appManager.details.action");
+    const clicked = Date.now();
+    // Basecamp's dialog is approved if it opens, as the matrix does. The
+    // tile must reach "Failed" within a minute of the click, and the app is
+    // at no point installed.
+    const badges = [];
+    let approved = "";
+    let failedAfter = -1;
+    while (Date.now() - clicked < 60000) {
+      const badge = await badgeOf(app, "mx_app");
+      if (badges[badges.length - 1] !== badge) badges.push(badge);
+      if (badge === "Failed") {
+        failedAfter = Date.now() - clicked;
+        break;
+      }
+      for (const name of MATRIX_PACKAGES)
+        assertEq(onDiskVersion(userDir, name), "", `${name} on disk, with no network`);
+      if (await app.findByObjectName("sidebar.app.mx_app"))
+        throw new Error("mx_app is in the sidebar, with no network to install it from");
+      for (const mode of approved ? [] : ["installGate", "upgradeCascade"]) {
+        const dialog = await app.findByObjectName(`confirmationDialog.${mode}`);
+        if (dialog && await app.evalOn(dialog, "visible")) {
+          approved = await approveChange(app);
+          break;
+        }
+      }
+      await sleep(300);
+    }
+    note(`dialog: ${JSON.stringify(approved || "(none opened)")}; the tile: ${JSON.stringify(badges)}`);
+    if (failedAfter < 0 || failedAfter > 60000) {
+      throw new Error(`mx_app's tile did not read "Failed" within 60 s of the click: ` +
+                      `it read ${JSON.stringify(badges)}`);
+    }
+    note(`"Failed" ${failedAfter} ms after the click`);
+
+    // The same end state as a download that failed.
+    await sleep(3000);
+    const after = await look();
+    note(`after: ${JSON.stringify(after)}`);
+    assertShown("after", after, { tile: "Failed", action: "Retry", open: "(hidden)", uninstall: "(hidden)",
+                                  mx_app: "Retry", mx_module: "Retry" });
+
+    // Nothing was served, and nothing is on disk.
+    assertEq(repo.requests.length, served, "requests the closed repository answered");
+    assertEq(await connectTo(port), "ECONNREFUSED", `a connection to the closed repository (port ${port})`);
+    assertEq(entriesLike(join(userDir, "plugins"), "mx_app").join(", "), "", "mx_app* under plugins");
+    assertEq(entriesLike(join(userDir, "modules"), "mx_module").join(", "), "", "mx_module* under modules");
+    if (await app.findByObjectName("sidebar.app.mx_app"))
+      throw new Error("mx_app is in the sidebar after its install failed");
+    assertNoNewPartialFiles(userDir, partial);
+
+    // No confirmation is left open.
+    for (const name of ["confirmationDialog.installGate", "confirmationDialog.upgradeCascade", "uninstallDialog"]) {
+      const dialog = await app.findByObjectName(name);
+      if (dialog) assertEq(await app.evalOn(dialog, "visible"), false, `${name} visible`);
+    }
+    // The reason, where this tree can read one.
+    const notice = await app.findByObjectName(INSTALL_ERROR);
+    if (notice && (await app.evalOn(notice, "visible")) === true) {
+      const reason = String(await app.evalOn(notice, "errorMessage") ?? "").trim();
+      if (!reason) throw new Error("Basecamp's Install Failed notice is open and gives no reason");
+      note(`reason (${INSTALL_ERROR}): ${reason}`);
+    } else {
+      note("reason: none readable from this tree (no Install Failed notice; App Manager's QML is a flake input)");
+    }
+    await assertResponsive(app);
+  }, noNetwork.skip ? { skip: noNetwork.skip } : { env: noNetwork.repo.env }));
+if (noNetwork.repo && !noNetwork.closed) await noNetwork.repo.close();
 
 // basecamp#595: Matrix App 2.0.0 needs an mx_module no repository has yet.
 // Its tile offers no upgrade it can't make, and the details say why: the
