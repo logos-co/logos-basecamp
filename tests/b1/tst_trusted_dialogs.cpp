@@ -1,0 +1,246 @@
+// tst_trusted_dialogs.cpp: Verifies all Widgets decision dialogs (`app/dialogs/`, `G1263`, `O15`),
+// Form A Wayland keyboard focus revocation via `FormACompositor` + `lcn_trusted_qt_host_v1` (`NC-B1-7`),
+// and removal of all 7 QML decision dialogs from `OverlayDialogs.qml`.
+
+#include "dialogs/ConsentPromptDialog.h"
+#include "dialogs/TrustedApprovalDialog.h"
+#include "dialogs/TrustedDialogUtil.h"
+#include "dialogs/TrustedInstallDialog.h"
+#include "dialogs/TrustedIntentChooserDialog.h"
+#include "dialogs/TrustedNoticeDialog.h"
+#include "dialogs/TrustedUninstallDialog.h"
+#if defined(__linux__)
+#include "views/FormAViewManager.h"
+#endif
+
+#include <QApplication>
+#include <QDir>
+#include <QFile>
+#include <QLabel>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <QWidget>
+
+#include <cassert>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+// Minimal in-process single-image `lcn_trusted_qt_host_v1_t` fixture wiring
+// `trust_dialog` -> `register_trusted_dialog_observer` (mirroring `lcn-qt-host`!).
+struct FakeHostCtx {
+    lcn_trusted_dialog_observer_fn observer = nullptr;
+    void* observerUser = nullptr;
+    int openCount = 0;
+
+    void notify(bool open) {
+        if (observer) observer(observerUser, open ? 1 : 0);
+    }
+};
+
+void* hostTrustDialog(void* ctxVoid, void* dlgVoid) {
+    auto* ctx = static_cast<FakeHostCtx*>(ctxVoid);
+    auto* dlg = static_cast<QDialog*>(dlgVoid);
+    if (!ctx || !dlg) return nullptr;
+    QObject::connect(dlg, &QDialog::finished, dlg, [ctx](int) {
+        if (ctx->openCount > 0) --ctx->openCount;
+        if (ctx->openCount == 0) ctx->notify(false);
+    });
+    // Track show/open via event filter so `open()` immediately notifies observers.
+    struct ShowFilter : QObject {
+        FakeHostCtx* ctx;
+        bool active = false;
+        ShowFilter(FakeHostCtx* c, QObject* p) : QObject(p), ctx(c) {}
+        bool eventFilter(QObject*, QEvent* ev) override {
+            if (ev->type() == QEvent::Show && !active) {
+                active = true;
+                ++ctx->openCount;
+                ctx->notify(true);
+            } else if ((ev->type() == QEvent::Hide || ev->type() == QEvent::Close) && active) {
+                active = false;
+                if (ctx->openCount > 0) --ctx->openCount;
+                if (ctx->openCount == 0) ctx->notify(false);
+            }
+            return false;
+        }
+    };
+    dlg->installEventFilter(new ShowFilter(ctx, dlg));
+    return dlg;
+}
+
+int hostRegisterObserver(void* ctxVoid, lcn_trusted_dialog_observer_fn fn, void* user) {
+    auto* ctx = static_cast<FakeHostCtx*>(ctxVoid);
+    if (!ctx) return -1;
+    ctx->observer = fn;
+    ctx->observerUser = user;
+    return 0;
+}
+
+void assertCommonDialogInvariants(QDialog* dlg) {
+    assert(dlg != nullptr);
+    assert(dlg->windowModality() == Qt::WindowModal);
+    assert(!dlg->testAttribute(Qt::WA_DeleteOnClose));
+    // Every QLabel inside a trusted dialog MUST use Qt::PlainText (no HTML injection!).
+    const auto labels = dlg->findChildren<QLabel*>();
+    assert(!labels.isEmpty());
+    for (QLabel* lbl : labels) {
+        assert(lbl->textFormat() == Qt::PlainText);
+    }
+}
+
+void testAllTrustedDialogsAndFocusRevocation() {
+    FakeHostCtx ctx;
+    lcn_trusted_qt_host_v1_t table{};
+    table.version = LCN_TRUSTED_QT_HOST_VERSION;
+    table.size = sizeof(lcn_trusted_qt_host_v1_t);
+    table.host_ctx = &ctx;
+    table.trust_dialog = &hostTrustDialog;
+    table.register_trusted_dialog_observer = &hostRegisterObserver;
+
+    QWidget parentWin;
+    parentWin.resize(800, 600);
+    parentWin.show();
+    QApplication::processEvents();
+
+#if defined(__linux__)
+    QTemporaryDir tmpDir;
+    assert(tmpDir.isValid());
+    logos::views::FormAViewManager formA(&table, &parentWin, tmpDir.path() + "/saves.cbor");
+    QString err;
+    assert(formA.start(&err));
+    assert(!formA.isTrustedDialogOpen());
+#endif
+
+    auto verifyOpenAndClose = [&](QDialog* dlg) {
+        assertCommonDialogInvariants(dlg);
+        dlg->open();
+        QApplication::processEvents();
+#if defined(__linux__)
+        // CRITICAL (`NC-B1-7`): opening ANY trusted dialog MUST flip FormACompositor's
+        // trusted-dialog flag to true (revoking Wayland keyboard focus from embedded views)!
+        assert(formA.isTrustedDialogOpen());
+#endif
+        dlg->reject();
+        QApplication::processEvents();
+#if defined(__linux__)
+        assert(!formA.isTrustedDialogOpen());
+#endif
+    };
+
+    // 1. TrustedInstallDialog
+    {
+        logos::dialogs::InstallDialogSpec d;
+        d.packageName = QStringLiteral("wallet_app");
+        d.version = QStringLiteral("1.2.3");
+        d.requesterName = QStringLiteral("<b>Untrusted HTML</b>");
+        d.publisherDescription = QStringLiteral("<a href='evil'>Click</a>");
+        d.requestedPermissions = {QStringLiteral("net-outbound"), QStringLiteral("display")};
+        logos::dialogs::TrustedInstallDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+    // 2. TrustedUninstallDialog
+    {
+        logos::dialogs::UninstallDialogSpec d;
+        d.targets = {QStringLiteral("wallet_app")};
+        d.stoppedModules = {QStringLiteral("swap_app")};
+        logos::dialogs::TrustedUninstallDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+    // 3. TrustedIntentChooserDialog
+    {
+        logos::dialogs::IntentChooserSpec d;
+        d.dispatchId = QStringLiteral("disp-1");
+        d.intentName = QStringLiteral("wallet.pay");
+        d.requesterName = QStringLiteral("external link");
+        d.fromExternalLink = true;
+        d.choices = {{QStringLiteral("wallet_ui"), QStringLiteral("Wallet UI"), false}};
+        logos::dialogs::TrustedIntentChooserDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+    // 4. TrustedApprovalDialog
+    {
+        logos::dialogs::ApprovalDialogSpec d;
+        d.consumerInstance = QStringLiteral("wallet_ui");
+        d.targetProvider = QStringLiteral("net-outbound");
+        d.scopeSummary = QStringLiteral("Allows outbound TCP on port 443");
+        d.untrustedReason = QStringLiteral("<b>Need internet</b>");
+        logos::dialogs::TrustedApprovalDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+    // 5. TrustedNoticeDialog
+    {
+        logos::dialogs::TrustedNoticeDialog dlg(
+            QStringLiteral("Install Failed"),
+            QStringLiteral("Package verification failed"),
+            QStringLiteral("Stub digest mismatch"),
+            {QStringLiteral("b1_probe_view")},
+            &parentWin,
+            &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+    // 6. ConsentPromptDialog
+    {
+        logos::dialogs::ConsentPromptViewModel d;
+        d.authenticatedCallerBadge = QStringLiteral("wallet_backend (package wallet@1.0.0)");
+        d.purpose = logos::dialogs::ConsentPurpose::Create;
+        d.untrustedMessage = QStringLiteral("Create a new vault passphrase");
+        d.minBytes = 6;
+        d.maxBytes = 128;
+        logos::dialogs::ConsentPromptDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+#if defined(__linux__)
+    formA.shutdown();
+#endif
+    std::cout << "[PASS] testAllTrustedDialogsAndFocusRevocation\n";
+}
+
+void testOverlayDialogsQmlHasZeroDecisionDialogs() {
+    const QString repoRoot = QString::fromUtf8(qgetenv("BASECAMP_SOURCE_DIR"));
+    assert(!repoRoot.isEmpty());
+    QFile f(repoRoot + QStringLiteral("/src/Basecamp/Shell/OverlayDialogs.qml"));
+    assert(f.open(QIODevice::ReadOnly));
+    const QString src = QString::fromUtf8(f.readAll());
+
+    // All 7 QML decision dialogs MUST be absent from OverlayDialogs.qml!
+    const QStringList forbidden = {
+        QStringLiteral("installGateDialog"),
+        QStringLiteral("upgradeCascadeDialog"),
+        QStringLiteral("uninstallDialog"),
+        QStringLiteral("unloadCascadeDialog"),
+        QStringLiteral("intentChooserDialog"),
+        QStringLiteral("intentInstallDialog"),
+        QStringLiteral("missingDepsDialog"),
+        QStringLiteral("installErrorDialog"),
+        QStringLiteral("loadFailedDialog"),
+    };
+    for (const QString& id : forbidden) {
+        assert(!src.contains(id));
+    }
+    assert(src.contains(QStringLiteral("linkFailedToast")));
+    assert(src.contains(QStringLiteral("sidebarTip")));
+    std::cout << "[PASS] testOverlayDialogsQmlHasZeroDecisionDialogs\n";
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    testAllTrustedDialogsAndFocusRevocation();
+    testOverlayDialogsQmlHasZeroDecisionDialogs();
+    std::cout << "tst_trusted_dialogs: ALL PASSED\n";
+    return 0;
+}

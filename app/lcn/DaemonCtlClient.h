@@ -47,6 +47,59 @@ struct ReloadTrustResult {
     std::uint32_t anchors = 0;
 };
 
+// [D1, G1190-G1197, G1268] Generic per-module install bindings (`ctl.cddl`).
+struct CtlResourceBinding {
+    std::string subdir;
+    std::string config_field;  // optional; e.g. "resource_folder"
+};
+
+struct CtlHostChannelSpec {
+    std::string name;                          // e.g. "surface"
+    std::string target_module;                 // e.g. "basecamp_shell"
+    std::optional<std::string> target_instance; // [B1-C1] omit when targeting module "basecamp_shell"
+    std::optional<bool> require_display;
+};
+
+struct CtlPermissionSetting {
+    std::string permission;                    // e.g. "logos-core-nim.display"
+    std::vector<std::uint8_t> constraints_cbor; // deterministic CBOR map (e.g. h'a0')
+};
+
+struct ConfigureModuleInstallRequest {
+    std::string module;
+    std::optional<std::string> instance;
+    std::optional<std::string> host_program;
+    std::optional<CtlResourceBinding> resource;
+    std::vector<CtlHostChannelSpec> host_channels;
+    std::vector<CtlPermissionSetting> permissions;
+};
+
+struct ConfigureModuleInstallResult {
+    std::string module;
+    std::string host_program;
+    std::string resource_folder;
+    std::uint32_t channels_set = 0;
+    bool permissions_applied = false;
+};
+
+struct ClearModuleInstallResult {
+    std::string module;
+    bool cleared = false;
+    std::uint32_t permissions_revoked = 0;
+};
+
+struct ModuleInstallConfigEntry {
+    std::string module;
+    std::string host_program;
+    std::string resource_folder;
+    std::vector<CtlHostChannelSpec> host_channels;
+};
+
+struct ModuleInstallConfigResult {
+    std::uint64_t revision = 0;
+    std::vector<ModuleInstallConfigEntry> entries;
+};
+
 struct CtlReply {
     bool ok = false;
     bool is_rc_error = false;
@@ -107,17 +160,40 @@ public:
                            std::string_view package,
                            std::string_view version,
                            int timeoutMs = 10000) const;
-    // `set-package-pin` with `expected_manifest_root` (G967 on): the value root of the manifest
-    // commitment the person approved; logosd retires an instance created under the pin whose
-    // verified handoff carries another.
+    // `set-package-pin` with `expected_manifest_root` (G967 on) and optional explicit `placement`
+    // (`"process"` | `"sandbox"`, D1-C1(b), B1-C6).
     CtlReply setPackagePin(std::string_view module,
                            std::string_view package,
                            std::string_view version,
                            std::span<const std::uint8_t> expectedManifestRoot,
                            int timeoutMs = 10000) const;
+    CtlReply setPackagePin(std::string_view module,
+                           std::string_view package,
+                           std::string_view version,
+                           std::span<const std::uint8_t> expectedManifestRoot,
+                           std::optional<std::string_view> placement,
+                           int timeoutMs = 10000) const;
 
     // `clear-package-pin` ([BC-C5])
     CtlReply clearPackagePin(std::string_view module, int timeoutMs = 10000) const;
+
+    // [D1, G1268] Ordered `configure-module-install`, reverse `clear-module-install`,
+    // and `module-install-config` inspection.
+    std::optional<ConfigureModuleInstallResult> configureModuleInstall(
+        const ConfigureModuleInstallRequest& req,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 15000) const;
+
+    std::optional<ClearModuleInstallResult> clearModuleInstall(
+        std::string_view module,
+        std::optional<std::string_view> instance = std::nullopt,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 15000) const;
+
+    std::optional<ModuleInstallConfigResult> moduleInstallConfig(
+        std::optional<std::string_view> module = std::nullopt,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 10000) const;
 
     // `revoke-auto-grants` ([BC-C5])
     std::optional<RevokeAutoGrantsResult> revokeAutoGrants(

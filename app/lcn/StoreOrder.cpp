@@ -305,6 +305,18 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                         .arg(plan.package, plan.version));
     }
 
+    // 2b. [G1267, B1-C6] Pre-write view package verification (stub digest, no qt_view.config
+    //     default, QML resource/folder/AST checks) BEFORE ANY protected write (pin/create/D1)!
+    if (ops.verifyViewPackage) {
+        QString verErr;
+        if (!ops.verifyViewPackage(plan.package, plan.version, plan.approved.valueRoot, &verErr)) {
+            undo();
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 failed security verification: %3")
+                            .arg(plan.package, plan.version, verErr));
+        }
+    }
+
     const auto module = ops.module(*record, &err);
     if (!module) {
         undo();
@@ -366,6 +378,14 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                         QStringLiteral("%1 %2 is installed, but whether it started could not be confirmed: %3. "
                                        "Nothing was removed.")
                             .arg(plan.package, plan.version, e3.isEmpty() ? why : e3));
+        }
+    }
+    if (ops.configureInstall) {
+        QString cfgErr;
+        if (!ops.configureInstall(*module, *instance, &cfgErr)) {
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 created instance %3, but host/view configuration failed: %4")
+                            .arg(plan.package, plan.version, *instance, cfgErr));
         }
     }
     out.ok = true;

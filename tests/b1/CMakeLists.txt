@@ -1,0 +1,149 @@
+cmake_minimum_required(VERSION 3.24)
+project(basecamp_b1_unit_tests LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+
+enable_testing()
+
+find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickControls2 Network REQUIRED)
+find_package(LcnQtGuard CONFIG REQUIRED)
+find_package(LogosSdk CONFIG REQUIRED)
+find_package(LogosViewModule CONFIG REQUIRED)
+find_package(BasecampInstallerCommon CONFIG REQUIRED)
+
+set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
+set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
+set(LCN_QT_HOST_INCLUDE_DIR "" CACHE PATH "Prefix holding include/lcn/trusted_qt_host.h")
+
+find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+
+set(B1_EMBED_LIBS "")
+set(B1_EMBED_SOURCES "")
+if(UNIX AND NOT APPLE)
+    find_package(LcnQtEmbed CONFIG REQUIRED)
+    list(APPEND B1_EMBED_LIBS LcnQt::embed)
+    list(APPEND B1_EMBED_SOURCES
+        ../../app/views/FormAViewManager.h
+        ../../app/views/FormAViewManager.cpp
+    )
+endif()
+
+# 1. tst_link_activation (pure C++, zero Qt!)
+add_executable(tst_link_activation
+    tst_link_activation.cpp
+    ../../launcher/DaemonConfigBuilder.h
+    ../../launcher/DaemonConfigBuilder.cpp
+    ../../launcher/LinkDelivery.h
+    ../../launcher/LinkDelivery.cpp
+)
+target_include_directories(tst_link_activation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher")
+target_link_libraries(tst_link_activation PRIVATE LogosSdk::sdk)
+add_test(NAME tst_link_activation COMMAND tst_link_activation)
+
+# 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
+add_executable(tst_consent_prompt
+    tst_consent_prompt.cpp
+    ../../app/dialogs/TrustedDialogUtil.h
+    ../../app/dialogs/TrustedDialogUtil.cpp
+    ../../app/dialogs/SecretInputWidget.h
+    ../../app/dialogs/SecretInputWidget.cpp
+    ../../app/dialogs/ConsentPromptDialog.h
+    ../../app/dialogs/ConsentPromptDialog.cpp
+    ../../app/lcn/ConsentPromptService.h
+    ../../app/lcn/ConsentPromptService.cpp
+)
+target_include_directories(tst_consent_prompt PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${LCN_QT_HOST_INCLUDE_DIR}"
+)
+target_link_libraries(tst_consent_prompt PRIVATE
+    LcnQt::guard_headers
+    LogosSdk::sdk
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+)
+add_test(NAME tst_consent_prompt COMMAND tst_consent_prompt)
+
+# 3. tst_trusted_dialogs (all 6 Widgets dialogs + FormACompositor focus revocation + OverlayDialogs check)
+add_executable(tst_trusted_dialogs
+    tst_trusted_dialogs.cpp
+    ../../app/dialogs/TrustedDialogUtil.h
+    ../../app/dialogs/TrustedDialogUtil.cpp
+    ../../app/dialogs/SecretInputWidget.h
+    ../../app/dialogs/SecretInputWidget.cpp
+    ../../app/dialogs/ConsentPromptDialog.h
+    ../../app/dialogs/ConsentPromptDialog.cpp
+    ../../app/dialogs/TrustedInstallDialog.h
+    ../../app/dialogs/TrustedInstallDialog.cpp
+    ../../app/dialogs/TrustedUninstallDialog.h
+    ../../app/dialogs/TrustedUninstallDialog.cpp
+    ../../app/dialogs/TrustedIntentChooserDialog.h
+    ../../app/dialogs/TrustedIntentChooserDialog.cpp
+    ../../app/dialogs/TrustedApprovalDialog.h
+    ../../app/dialogs/TrustedApprovalDialog.cpp
+    ../../app/dialogs/TrustedNoticeDialog.h
+    ../../app/dialogs/TrustedNoticeDialog.cpp
+    ${B1_EMBED_SOURCES}
+)
+target_include_directories(tst_trusted_dialogs PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${LCN_QT_HOST_INCLUDE_DIR}"
+)
+target_link_libraries(tst_trusted_dialogs PRIVATE
+    LcnQt::guard_headers
+    LogosSdk::sdk
+    ${B1_EMBED_LIBS}
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+)
+add_test(NAME tst_trusted_dialogs COMMAND tst_trusted_dialogs)
+
+# 4. tst_view_verifier (pre-write Q5 package verification + StoreOrder zero-writes check)
+add_executable(tst_view_verifier
+    tst_view_verifier.cpp
+    ../../app/lcn/ViewPackageVerifier.h
+    ../../app/lcn/ViewPackageVerifier.cpp
+    ../../app/lcn/StoreOrder.h
+    ../../app/lcn/StoreOrder.cpp
+)
+target_include_directories(tst_view_verifier PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${LCN_STUBCHECK_DIR}/include"
+    "${LCN_VIEW_KIT_DIR}/include"
+)
+target_link_libraries(tst_view_verifier PRIVATE
+    LogosSdk::sdk
+    BasecampInstaller::core
+    "${LCN_VIEW_KIT_CORE_LIB}"
+    "${LCN_STUBCHECK_LIB}"
+    "${LCN_VIEWSTUB_LIB}"
+    "${LCN_BLAKE3_LIB}"
+    Qt6::Core
+)
+add_test(NAME tst_view_verifier COMMAND tst_view_verifier)
+
+# 5. tst_shell_qml_compliance (static AllowedQtModules scan + runtime RefusedModulesInterceptor)
+add_executable(tst_shell_qml_compliance
+    tst_shell_qml_compliance.cpp
+)
+target_include_directories(tst_shell_qml_compliance PRIVATE
+    "${LCN_VIEW_KIT_DIR}/include"
+)
+target_link_libraries(tst_shell_qml_compliance PRIVATE
+    LcnQt::guard
+    "${LCN_VIEW_KIT_CORE_LIB}"
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::QuickControls2
+)
+add_test(NAME tst_shell_qml_compliance COMMAND tst_shell_qml_compliance)

@@ -1,0 +1,19 @@
+; Protected deployment configuration for `basecamp_shell` (`G1260`, `B1-C6`).
+; Startup-only (NO `default_artifact`, NO `live_reconfiguration`): supplied strictly
+; by the deployment (`daemon-config.cbor` / managed launcher session config).
+
+basecamp_shell_config.config = {
+  ctl_socket: tstr .size (1..4096),
+  cli_socket: tstr .size (1..4096),
+  user_dir: tstr .size (1..4096),
+  session_dir: tstr .size (1..4096),
+  pm_state_dir: tstr .size (1..4096),
+  node_mode: "managed" / "external" / "remote",
+  ? remote_endpoint: tstr .size (1..512),
+  ? remote_node_name: tstr .size (1..128),
+  ? remote_runtime_id: tstr .size (1..128),
+  ? intents_attention: "bundled" / "interactive" / "immediate",
+  ? development_trust: bool,
+  ? window_width: uint32,
+  ? window_height: uint32,
+}

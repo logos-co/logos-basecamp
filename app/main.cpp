@@ -15,7 +15,9 @@
 #include "links/SingleInstanceGuard.h"
 #include "BasecampEmbedder.h"
 #include <lcn/qt/QmlOpenUrlRefusal.h>
+#include <lcn/qt/TrustedDialog.h>
 #include <lcn/qt/ViewLog.h>
+#include "dialogs/TrustedDialogUtil.h"
 #include <lcn/qt/ViewShortcuts.h>
 #include <lcn/qt/ViewWindows.h>
 #include <lcn/qt/ViewEnvironment.h>
@@ -136,6 +138,10 @@ int main(int argc, char* argv[])
     // Before the first view: no view shows a window of its own over the shell's confirmations (design
     // note O13). The shell's windows are Qt Widgets, so it names none (lcn/qt/ViewWindows.h).
     ::lcn::qt::sandbox::refuseViewWindows();
+    // Bind Stage-2's trusted-dialog hook to this process's LcnQt::guard_widgets image.
+    logos::dialogs::setDefaultTrustDialogHook([](QDialog* dlg) -> void* {
+        return ::lcn::qt::trustDialog(dlg);
+    });
     // Right after the application: what a view logs is named, one line each, bounded, and never reads as
     // the shell's line (lcn/qt/ViewLog.h).
     ::lcn::qt::sandbox::installViewLog();

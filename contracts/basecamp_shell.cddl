@@ -1,0 +1,17 @@
+; -- metadata --
+_module = "basecamp_shell"
+_implements = [
+  h'eb0d586ad29d538834a27098bfd0fb2a45f784e5ed83e242597376daf4010c8c',
+  h'f33d6a5b3d1ae5cca0a729fbac55338b014e656e26797bb2c84a176ba39bdb59',
+]
+
+; Primary contract for Logos Basecamp's shell module (G1260).
+; Generated _implements roots are verified by the generated-current check;
+; never hand-edit the hex roots above.
+
+basecamp_shell.shell_status_request = {}
+
+basecamp_shell.shell_status_response = {
+  ready: bool,
+  mode: "managed" / "external" / "remote",
+}

@@ -1,0 +1,326 @@
+#include "TrustedDialogsController.h"
+#include "TrustedInstallDialog.h"
+#include "TrustedIntentChooserDialog.h"
+#include "TrustedNoticeDialog.h"
+#include "TrustedUninstallDialog.h"
+
+#include "../MainUIBackend.h"
+
+#include <QDialog>
+#include <QVariantList>
+#include <QVariantMap>
+
+namespace logos::dialogs {
+
+TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
+                                                   QWidget* parentWindow,
+                                                   const lcn_trusted_qt_host_v1_t* hostTable,
+                                                   QObject* parent)
+    : QObject(parent),
+      m_backend(backend),
+      m_parentWindow(parentWindow),
+      m_hostTable(hostTable) {
+    if (!m_backend) return;
+
+    // 1. Install gate (replaces QML `installGateDialog`).
+    connect(m_backend, &MainUIBackend::installGateConfirmationRequested, this,
+            [this](const QString& name, const QString& releaseTag, const QVariantList& depChanges,
+                   const QString& requesterName, bool requesterBundled, bool /*depChangesResolved*/,
+                   const QString& requestId, const QString& source, bool /*namesRequester*/) {
+                InstallDialogSpec spec;
+                spec.isUpgrade = false;
+                spec.packageName = name;
+                spec.version = releaseTag;
+                spec.depChanges = depChanges;
+                spec.requesterName = requesterName;
+                spec.requesterBundled = requesterBundled;
+                spec.requestId = requestId;
+                spec.sourceLabel = source;
+
+                auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) {
+                    delete dlg;
+                    m_backend->cancelInstallGate(name);
+                    return;
+                }
+                m_activeInstall = dlg;
+                connect(dlg, &TrustedInstallDialog::confirmed, this,
+                        [this](const QString& pkg, bool trustPub) {
+                            m_backend->confirmInstallGate(pkg, {}, {}, trustPub);
+                        });
+                connect(dlg, &TrustedInstallDialog::cancelled, this,
+                        [this](const QString& pkg) { m_backend->cancelInstallGate(pkg); });
+                trackAndOpen(dlg);
+            });
+
+    // 2. Upgrade / downgrade / reinstall cascade (replaces QML `upgradeCascadeDialog`).
+    connect(m_backend, &MainUIBackend::upgradeCascadeConfirmationRequested, this,
+            [this](const QString& name, const QString& releaseTag, int mode,
+                   const QStringList& /*installedDependents*/, const QStringList& loadedDependents,
+                   const QVariantList& depChanges, const QString& requesterName,
+                   bool requesterBundled, const QString& requestId) {
+                InstallDialogSpec spec;
+                spec.isUpgrade = true;
+                spec.upgradeModeKind = mode;
+                spec.packageName = name;
+                spec.version = releaseTag;
+                spec.loadedDependents = loadedDependents;
+                spec.depChanges = depChanges;
+                spec.requesterName = requesterName;
+                spec.requesterBundled = requesterBundled;
+                spec.requestId = requestId;
+
+                auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) {
+                    delete dlg;
+                    m_backend->cancelPendingAction(name);
+                    return;
+                }
+                m_activeInstall = dlg;
+                connect(dlg, &TrustedInstallDialog::confirmed, this,
+                        [this](const QString& pkg, bool trustPub) {
+                            m_backend->confirmUninstallCascade(pkg, {}, {}, trustPub);
+                        });
+                connect(dlg, &TrustedInstallDialog::cancelled, this,
+                        [this](const QString& pkg) { m_backend->cancelPendingAction(pkg); });
+                trackAndOpen(dlg);
+            });
+
+    connect(m_backend, &MainUIBackend::installTrustUpdated, this,
+            [this](const QString& name, const QVariantMap& trust) {
+                if (m_activeInstall && m_activeInstall->packageName() == name) {
+                    m_activeInstall->updateTrustSummary(trust);
+                }
+            });
+
+    connect(m_backend, &MainUIBackend::confirmationWithdrawn, this, [this](const QString& requestId) {
+        if (requestId.isEmpty()) return;
+        if (m_activeInstall && m_activeInstall->requestId() == requestId) {
+            m_activeInstall->disconnect(this);
+            m_activeInstall->close();
+        }
+        if (m_activeUninstall && m_activeUninstall->requestId() == requestId) {
+            m_activeUninstall->disconnect(this);
+            m_activeUninstall->close();
+        }
+    });
+
+    // 3. Uninstall plan & unload cascade (replaces QML `uninstallDialog` & `unloadCascadeDialog`).
+    connect(m_backend, &MainUIBackend::uninstallPlanRequested, this, [this](const QVariantMap& plan) {
+        UninstallDialogSpec spec;
+        spec.isUnloadCascade = false;
+        spec.isMulti = plan.value(QStringLiteral("multi")).toBool();
+        spec.targets = plan.value(QStringLiteral("batch")).toStringList();
+        if (spec.targets.isEmpty()) {
+            const QString single = plan.value(QStringLiteral("targetName")).toString();
+            if (!single.isEmpty()) spec.targets.append(single);
+        }
+        spec.requestId = plan.value(QStringLiteral("requestId")).toString();
+        spec.stoppedModules = plan.value(QStringLiteral("stops")).toStringList();
+
+        auto* dlg = new TrustedUninstallDialog(spec, m_parentWindow, m_hostTable);
+        if (!dlg->isTrusted()) {
+            delete dlg;
+            if (spec.isMulti) m_backend->cancelMultiUninstall(spec.targets);
+            else if (!spec.targets.isEmpty()) m_backend->cancelPendingAction(spec.targets.first());
+            return;
+        }
+        m_activeUninstall = dlg;
+        connect(dlg, &TrustedUninstallDialog::confirmed, this, [this](const UninstallDialogSpec& s) {
+            if (s.isMulti) m_backend->confirmUninstallMultiCascade(s.targets);
+            else if (!s.targets.isEmpty()) m_backend->confirmUninstallCascade(s.targets.first());
+        });
+        connect(dlg, &TrustedUninstallDialog::cancelled, this, [this](const UninstallDialogSpec& s) {
+            if (s.isMulti) m_backend->cancelMultiUninstall(s.targets);
+            else if (!s.targets.isEmpty()) m_backend->cancelPendingAction(s.targets.first());
+        });
+        trackAndOpen(dlg);
+    });
+
+    connect(m_backend, &MainUIBackend::unloadCascadeConfirmationRequested, this,
+            [this](const QString& name, const QStringList& loadedDependents) {
+                UninstallDialogSpec spec;
+                spec.isUnloadCascade = true;
+                spec.targets = {name};
+                spec.stoppedModules = loadedDependents;
+
+                auto* dlg = new TrustedUninstallDialog(spec, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) {
+                    delete dlg;
+                    m_backend->cancelPendingAction(name);
+                    return;
+                }
+                m_activeUninstall = dlg;
+                connect(dlg, &TrustedUninstallDialog::confirmed, this,
+                        [this, name](const UninstallDialogSpec&) { m_backend->confirmUnloadCascade(name); });
+                connect(dlg, &TrustedUninstallDialog::cancelled, this,
+                        [this, name](const UninstallDialogSpec&) { m_backend->cancelPendingAction(name); });
+                trackAndOpen(dlg);
+            });
+
+    // 4. Intent chooser & install offer (replaces QML `intentChooserDialog` & `intentInstallDialog`).
+    connect(m_backend, &MainUIBackend::intentChooserRequested, this,
+            [this](const QString& dispatchId, const QString& intent, const QString& requesterName,
+                   const QVariantList& providers) {
+                IntentChooserSpec spec;
+                spec.dispatchId = dispatchId;
+                spec.intentName = intent;
+                spec.requesterName = requesterName;
+                spec.fromExternalLink = (requesterName == QLatin1String("link") ||
+                                         requesterName.startsWith(QLatin1String("basecamp://")));
+                for (const QVariant& v : providers) {
+                    const QVariantMap m = v.toMap();
+                    IntentProviderChoice c;
+                    c.moduleName = m.value(QStringLiteral("moduleName")).toString();
+                    if (c.moduleName.isEmpty()) c.moduleName = v.toString();
+                    c.appTitle = m.value(QStringLiteral("displayName")).toString();
+                    if (c.appTitle.isEmpty()) c.appTitle = m_backend->displayNameFor(c.moduleName);
+                    spec.choices.append(c);
+                }
+                auto* dlg = new TrustedIntentChooserDialog(spec, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) {
+                    delete dlg;
+                    m_backend->cancelIntentChooser(dispatchId);
+                    return;
+                }
+                m_activeIntentChooser = dlg;
+                connect(dlg, &TrustedIntentChooserDialog::providerChosen, this,
+                        [this](const QString& did, const QString& prov) {
+                            m_backend->resolveIntentChooser(did, prov);
+                        });
+                connect(dlg, &TrustedIntentChooserDialog::installRequested, this,
+                        [this](const QString& intentName, const QString& prov) {
+                            m_backend->offerInstallFor(intentName, prov);
+                        });
+                connect(dlg, &TrustedIntentChooserDialog::cancelled, this,
+                        [this](const QString& did) { m_backend->cancelIntentChooser(did); });
+                trackAndOpen(dlg);
+            });
+
+    connect(m_backend, &MainUIBackend::intentChooserDismissed, this, [this](const QString& dispatchId) {
+        if (m_activeIntentChooser && m_activeIntentChooser->dispatchId() == dispatchId) {
+            m_activeIntentChooser->disconnect(this);
+            m_activeIntentChooser->close();
+        }
+    });
+
+    connect(m_backend, &MainUIBackend::intentInstallOffered, this,
+            [this](const QString& intent, const QStringList& candidates, const QVariantList& /*details*/) {
+                IntentChooserSpec spec;
+                spec.intentName = intent;
+                spec.installOfferMode = true;
+                for (const QString& cand : candidates) {
+                    IntentProviderChoice c;
+                    c.moduleName = cand;
+                    c.appTitle = m_backend->displayNameFor(cand);
+                    c.installRequired = true;
+                    spec.choices.append(c);
+                }
+                auto* dlg = new TrustedIntentChooserDialog(spec, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) {
+                    delete dlg;
+                    return;
+                }
+                connect(dlg, &TrustedIntentChooserDialog::installRequested, this,
+                        [this](const QString&, const QString& prov) {
+                            m_backend->beginIntentInstall(prov);
+                        });
+                trackAndOpen(dlg);
+            });
+
+    // 5. Informational error / missing-deps notices (replaces QML notice dialogs).
+    connect(m_backend, &MainUIBackend::missingDepsPopupRequested, this,
+            [this](const QString& name, const QVariantList& blockers, const QString& summary) {
+                QStringList items;
+                for (const QVariant& b : blockers) {
+                    const QVariantMap m = b.toMap();
+                    const QString bName = m.value(QStringLiteral("name")).toString();
+                    const QString detail = m.value(QStringLiteral("detail")).toString();
+                    items.append(detail.isEmpty() ? bName : QStringLiteral("%1 — %2").arg(bName, detail));
+                }
+                auto* dlg = new TrustedNoticeDialog(
+                    QStringLiteral("Logos Basecamp — Missing Dependencies"),
+                    QStringLiteral("\"%1\" cannot be loaded (%2).").arg(name, summary),
+                    QString(), items, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) { delete dlg; return; }
+                trackAndOpen(dlg);
+            });
+
+    connect(m_backend, &MainUIBackend::installFailureNoticeRequested, this,
+            [this](const QString& name, const QString& errorMessage) {
+                auto* dlg = new TrustedNoticeDialog(
+                    QStringLiteral("Logos Basecamp — Install Failed"),
+                    QStringLiteral("\"%1\" could not be installed.").arg(name),
+                    errorMessage, {}, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) { delete dlg; return; }
+                trackAndOpen(dlg);
+            });
+
+    connect(m_backend, &MainUIBackend::loadFailureNoticeRequested, this,
+            [this](const QString& name, const QString& errorMessage) {
+                auto* dlg = new TrustedNoticeDialog(
+                    QStringLiteral("Logos Basecamp — Couldn't Load App"),
+                    QStringLiteral("\"%1\" failed to load.").arg(name),
+                    errorMessage, {}, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) { delete dlg; return; }
+                trackAndOpen(dlg);
+            });
+
+    connect(m_backend, &MainUIBackend::startupNoticeRequested, this,
+            [this](const QString& title, const QString& name, const QString& message) {
+                auto* dlg = new TrustedNoticeDialog(
+                    title.isEmpty() ? QStringLiteral("Logos Basecamp") : title,
+                    name, message, {}, m_parentWindow, m_hostTable);
+                if (!dlg->isTrusted()) { delete dlg; return; }
+                trackAndOpen(dlg);
+            });
+}
+
+TrustedDialogsController::~TrustedDialogsController() {
+    closeAll();
+}
+
+void TrustedDialogsController::closeAll() {
+    auto list = std::move(m_openDialogs);
+    m_openDialogs.clear();
+    m_activeInstall = nullptr;
+    m_activeUninstall = nullptr;
+    m_activeIntentChooser = nullptr;
+    for (const QPointer<QDialog>& p : list) {
+        if (p) {
+            p->disconnect(this);
+            p->reject();
+            delete p.data();
+        }
+    }
+    if (m_backend) {
+        m_backend->setOverlayActive(false);
+    }
+}
+
+int TrustedDialogsController::openDialogCount() const {
+    int count = 0;
+    for (const QPointer<QDialog>& p : m_openDialogs) {
+        if (p && p->isVisible()) ++count;
+    }
+    return count;
+}
+
+void TrustedDialogsController::trackAndOpen(QDialog* dlg) {
+    if (!dlg) return;
+    m_openDialogs.append(dlg);
+    if (m_backend) m_backend->setOverlayActive(true);
+
+    connect(dlg, &QDialog::finished, this, [this, dlg](int) {
+        m_openDialogs.removeAll(QPointer<QDialog>(dlg));
+        if (m_backend && openDialogCount() == 0) {
+            m_backend->setOverlayActive(false);
+        }
+        dlg->deleteLater();
+    });
+
+    // Normative G1109: NEVER exec(); always window-modal non-blocking open().
+    dlg->open();
+}
+
+}  // namespace logos::dialogs

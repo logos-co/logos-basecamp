@@ -4,12 +4,8 @@ The presentation profile Logos Basecamp selects, and how Basecamp integrates it 
 deployment owes for "any selected presentation profile and its platform integration"
 (BOOTSTRAP-COMPOSITION-PROFILES (BCP) §5.4, l.378).
 
-- **Status (2026-12-16): the target of the all-modules refactor, not built yet.** Today's Basecamp runs the Stage 2
-  form: one Basecamp process with in-process and Linux Wayland views, served by logosd's consumer-only module
-  `basecamp_view` (logosd `docs/DEPLOYMENT.md` rows 15b, 18b and 19, §15 and §17;
-  [the architecture guide](architecture-logos-core-nim.md) §6 and §7). That form stays until the spec owner answers
-  the host-groups amendment (logos-lips `98328ef0`) and the refactor's steps land. Until then, logosd's rows
-  describe what runs; they change with logosd's steps D1 and D2.
+- **Status (2026-12-18): Stage `B1-A` (Linux Form A `basecamp_shell` module, lightweight launcher, trusted Widgets dialogs, `consent_prompt`, pre-write `ViewPackageVerifier`, and `D1` wiring) is built and verified on Linux; Stage `B1-B` (macOS Form B shared `ui` host group) awaits `Q4`/`D2`.** Stage-2 `basecamp_view` remains intact alongside `B1-A` until Phase 6 and the spec owner's answer on the host-groups amendment (`98328ef0`).
+  ([the architecture guide](architecture-logos-core-nim.md) §6 and §7).
 - Specs at logos-lips `6cac8335`; `l.N` is a line of the named spec there. Labels: `[SPEC X l.N]` mandated, `[Gn]`
   a recorded decision (logos-core-nim `docs/DECISIONS.md`; this document's is G1179), `[IMPL]` our default.
 
@@ -95,7 +91,12 @@ deployment owes for "any selected presentation profile and its platform integrat
   intents chooser.
 - **Secret prompts** are the shell's provider of the `consent_prompt` interface contract (`logos-ui-contracts`,
   `docs/CONSENT-PROMPT.md`): a backend asks, the shell shows, and the secret goes back to that backend only, in a
-  sensitive response. A view never shows a password field of its own for a secret its backend needs.
+  sensitive response. A view never shows a password field of its own for a secret its backend needs. Prompt queuing
+  is bounded to **1 pending prompt per caller**, **16 pending prompts globally**, with **foreground rule S2**
+  (background callers queue behind a sidebar badge until foregrounded) and a **3-refusal-in-60 s → 30 s cooldown**
+  per caller (`G1264`). Secrets are entered into a custom undo-free `SecretInputWidget` (`lcnSecretField = true`)
+  whose byte buffer is erased with `logos::sdk::secure_zero`, and neither secret bytes nor `failure.code`/`failure.detail`
+  are ever written to logs.
 - **What each shows** [SPEC BCP l.386]: the authenticated operation and scope identifiers (module names, package and
   version, signer, permission names) apart from, and visibly distinct from, text a caller or publisher supplied (a
   prompt's message, a manifest's descriptions, a `view.cbor` title), which is always marked as the app's own words.

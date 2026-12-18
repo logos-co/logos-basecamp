@@ -1,5 +1,6 @@
 { pkgs, common, src, logosSdkCpp, logosViewModule, logosViewModuleRuntime, basecampInstallerCommon, logosDesignSystem, lcnCommon
 , lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
+, qtHostPkg ? null  # [B1] include/lcn/trusted_qt_host.h
 # installed_app_folders_test's real files: a built-in app as the bundle has it (mkEmbeddedUiApp's output)
 # and the same app's package (its staged/ variants), with the app's id.
 , builtInApp, uiPackage, builtInAppId
@@ -47,7 +48,8 @@ common.stdenv.mkDerivation {
     export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests -B build-unit-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem};${lcnQtGuard}"
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem};${lcnQtGuard}" \
+      ${pkgs.lib.optionalString (qtHostPkg != null) "-DCMAKE_CXX_FLAGS=\"-I${qtHostPkg}/include\""}
     cmake --build build-unit-tests
     runHook postBuild
   '';

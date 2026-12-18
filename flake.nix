@@ -2,26 +2,32 @@
   description = "Logos Basecamp — Qt6 desktop host shell on logos-core-nim";
 
   inputs = {
-    logos-sdk-common.url = "github:logos-co/logos-sdk-common/515dd92de549d66792483e4f335bb1c69dcc402e";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common/fab4259a29eb64770e0b562e265af905c6b4cf82";
 
-    # [G1142, G1159; q1 item 5 plan §3] logos-qt-host: the guard library (LcnQt::guard) and hostPkgs,
-    # the one nixpkgs for everything in Basecamp's process (release-26.11, Qt 6.12.1). Root nixpkgs
-    # follows it, never the reverse.
+    # [G1142, G1159; G1210-G1219] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
+    # Linux Form A embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
+    # (`lcn-qt-host`, `lcn-qt-view-host`), and `hostPkgs` (release-26.11, Qt 6.12.1).
+    # Root nixpkgs follows it, never the reverse.
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/e5db3ccfa7250887821d8a74a754c912b486cf39";
+      url = "github:logos-co/logos-qt-host/b7066d886a8e2fe41d03b4339d8ded03cc4a1167";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
 
-    logos-sdk-cpp = {
-      url = "github:logos-co/logos-sdk-cpp/master";
+    # [G1170-G1173] Interface contracts for deployment UI (`consent_prompt`).
+    logos-ui-contracts = {
+      url = "github:logos-co/logos-ui-contracts/f36ff00cc5049f8ed65f99fc8505e54f51530d0b";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
-    # Core and logosd keep their own nimble.lock-pinned logos-sdk-common (e701e580)
-    # until core relocks to >= 515dd92.
+    logos-sdk-cpp = {
+      url = "github:logos-co/logos-sdk-cpp/f25f36c736d559301ffb434e6a4be3fcc2d01f4e";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+    };
+
+    # Logos Core (C1 host kit + C2 host channels/permissions, pre-amendment).
     # Bumping it: compare nix/view-host-sandbox.nix's recipe with core's at the new tag (Fable).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/v0.6.1";
+      url = "github:logos-co/logos-core-nim/c4b0387aaba5d9c023cbbb75f933e333b1e9c2a6";
     };
 
     logosd-nim = {
@@ -80,10 +86,11 @@
     };
 
     logos-module-builder = {
-      url = "github:logos-co/logos-module-builder/logos-core-nim";
+      url = "github:logos-co/logos-module-builder/3675b41531c641433eb9d1bb4b40f22e900faccb";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-qt-host.follows = "logos-qt-host";
       inputs.logos-view-module-v2.follows = "logos-view-module";
       inputs.logos-view-module-runtime-v2.follows = "logos-view-module-runtime";
     };
@@ -162,7 +169,7 @@
     };
 
     logos-design-system = {
-      url = "github:logos-co/logos-design-system/3f21d345bf717a2cd6dd8fc13b2a606e599dbb7a";
+      url = "github:logos-co/logos-design-system/3154821d5eba598004b3e89208688183474e9c37";
       inputs.logos-nix.follows = "logos-nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
@@ -206,6 +213,7 @@
     , logos-view-module
     , logos-view-module-runtime
     , logos-qt-host
+    , logos-ui-contracts
     , basecamp-installer-common
     , basecamp-installer-common-qt
     , https-fetch-module
@@ -267,6 +275,13 @@
           basecampInstallerCommon = basecamp-installer-common-qt.packages.${system}.qt;
           # [G1159] The QML sandbox, the window guard, the trusted-dialog helper and the resource checks.
           lcnQtGuard = logos-qt-host.packages.${system}.lcn-qt-guard;
+          lcnQtHost = logos-qt-host.packages.${system}.default;
+          lcnViewKit = logos-qt-host.packages.${system}.lcn-view-kit;
+          qtHostPkg = logos-qt-host.packages.${system}.qt-host;
+          lcnQtEmbed = if pkgs.stdenv.isLinux then logos-qt-host.packages.${system}.lcn-qt-embed else null;
+          lcnCommonPkg = logos-sdk-common.packages.${system}.lcn-common;
+          logosCppGenPkg = logos-sdk-cpp.packages.${system}.cppGen;
+          uiContractsPkg = logos-ui-contracts.packages.${system}.default;
           logosdPkg = logosd-nim.packages.${system}.logosd;
           logosctlPkg = logosd-nim.packages.${system}.logosctl;
           lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
@@ -299,6 +314,13 @@
         , logosViewModuleRuntime
         , basecampInstallerCommon
         , lcnQtGuard
+        , lcnQtHost
+        , lcnViewKit
+        , qtHostPkg
+        , lcnQtEmbed
+        , lcnCommonPkg
+        , logosCppGenPkg
+        , uiContractsPkg
         , logosdPkg
         , logosctlPkg
         , lcnPkg
@@ -322,6 +344,20 @@
 
           mainUIPlugin = import ./nix/main-ui.nix {
             inherit pkgs common src logosDesignSystem logosViewModuleRuntime lcnQtGuard;
+          };
+
+          mainUIPluginShell = import ./nix/main-ui.nix {
+            inherit pkgs common src logosDesignSystem logosViewModuleRuntime lcnQtGuard;
+            linkDesignSystem = false;
+          };
+
+          shellModule = import ./nix/shell-module.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
+          };
+
+          launcherPkg = import ./nix/launcher.nix {
+            inherit pkgs common src logosSdkCpp lcnQtHost;
           };
 
           # Stages an LGX v1 built-in UI app (resources + ui/basecamp-app.cbor +
@@ -416,7 +452,8 @@ PY
 
           app = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard logosDesignSystem logosdPkg logosctlPkg
+                    basecampInstallerCommon lcnQtGuard qtHostPkg shellModule launcherPkg
+                    logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin viewHostSandbox;
             preinstalledApps = embeddedBuiltInApps;
             enableInspector = false;
@@ -425,7 +462,8 @@ PY
 
           appInspector = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard logosDesignSystem logosdPkg logosctlPkg
+                    basecampInstallerCommon lcnQtGuard qtHostPkg shellModule launcherPkg
+                    logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin viewHostSandbox;
             preinstalledApps = embeddedBuiltInApps;
             enableInspector = true;
@@ -434,14 +472,16 @@ PY
 
           appMock = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
+                    basecampInstallerCommon lcnQtGuard qtHostPkg
+                    logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
             enableInspector = false;
             useMockBackend = true;
           };
 
           appDistributed = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard logosDesignSystem logosdPkg logosctlPkg
+                    basecampInstallerCommon lcnQtGuard qtHostPkg shellModule launcherPkg
+                    logosDesignSystem logosdPkg logosctlPkg
                     httpsFetchModule intentsModule buildInfo mainUIPlugin viewHostSandbox;
             preinstalledApps = embeddedBuiltInApps;
             portable = true;
@@ -451,7 +491,8 @@ PY
 
           appMockPortable = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
+                    basecampInstallerCommon lcnQtGuard qtHostPkg
+                    logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
             portable = true;
             enableInspector = false;
             useMockBackend = true;
@@ -469,6 +510,22 @@ PY
             inherit pkgs; appPkg = app; negativeControl = true;
           };
 
+          shellSingleImageGate = import ./nix/shell-single-image-gate.nix {
+            inherit pkgs shellModule qtHostPkg;
+            bundlePkg = if pkgs.stdenv.isLinux then app else null;
+          };
+          shellSingleImageGateNegative = import ./nix/shell-single-image-gate.nix {
+            inherit pkgs shellModule qtHostPkg;
+            negativeControl = true;
+          };
+
+          generatedCurrent = import ./nix/generated-current.nix {
+            inherit pkgs src;
+            lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
+            logosCppGen = logos-sdk-cpp.packages.${system}.cppGen;
+            logosUiContracts = logos-ui-contracts.packages.${system}.default;
+          };
+
           # [q1 item 5 plan §9.9] Qt's QML debugger and preview stay off in what is released.
           qmlDebuggerTest = import ./nix/qml-debugger-test.nix {
             inherit pkgs;
@@ -483,12 +540,24 @@ PY
 
           unitTests = import ./nix/unit-tests.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon logosDesignSystem lcnQtGuard;
+                    basecampInstallerCommon logosDesignSystem lcnQtGuard qtHostPkg;
             lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
             # [Fable's port review §3] A built-in app with a backend, and its package.
             builtInApp = builtins.head embeddedBuiltInApps;
             uiPackage = appPackageManagerUi;
             builtInAppId = "package_manager_ui";
+          };
+
+          b1UnitTests = import ./nix/b1-unit-tests.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule basecampInstallerCommon
+                    lcnQtGuard lcnQtHost lcnViewKit lcnPkg lcnQtEmbed qtHostPkg;
+          };
+
+          b1E2ETest = import ./nix/b1-e2e-test.nix {
+            inherit pkgs common src logosSdkCpp lcnPkg logosdPkg logosctlPkg
+                    shellModule launcherPkg qtHostPkg lcnViewKit;
+            lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
+            logosCppGen = logos-sdk-cpp.packages.${system}.cppGen;
           };
 
           qmlTests = import ./nix/qml-tests.nix {
@@ -521,15 +590,22 @@ PY
           logos-qt-mcp = logosQtMcp;
           app-mock = appMock;
           main-ui-plugin = mainUIPlugin;
+          main-ui-plugin-shell = mainUIPluginShell;
+          shell-module = shellModule;
+          launcher = launcherPkg;
           bin-bundle-dir = binBundleDir;
           bin-bundle-dir-mock = binBundleDirMock;
 
           symbol-gate = symbolGate;
           symbol-gate-negative = symbolGateNegative;
+          shell-single-image-gate = shellSingleImageGate;
+          shell-single-image-gate-negative = shellSingleImageGateNegative;
+          generated-current = generatedCurrent;
           link-gate = linkGate;
           link-gate-negative = linkGateNegative;
           qml-debugger-test = qmlDebuggerTest;
           unit-tests = unitTests;
+          b1-unit-tests = b1UnitTests;
           qml-tests = qmlTests;
           mock-tests = mockTests;
           sandbox-test = sandboxTest;
@@ -673,6 +749,7 @@ PY
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime logosDesignSystem
                     lcnQtGuard viewHostSandbox;
           };
+          b1-e2e-test = b1E2ETest;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
             name = "logos-basecamp";
@@ -777,10 +854,14 @@ PY
         '';
         symbol-gate = self.packages.${system}.symbol-gate;
         symbol-gate-negative = self.packages.${system}.symbol-gate-negative;
+        shell-single-image-gate = self.packages.${system}.shell-single-image-gate;
+        shell-single-image-gate-negative = self.packages.${system}.shell-single-image-gate-negative;
+        generated-current = self.packages.${system}.generated-current;
         link-gate = self.packages.${system}.link-gate;
         link-gate-negative = self.packages.${system}.link-gate-negative;
         qml-debugger-test = self.packages.${system}.qml-debugger-test;
         unit-tests = self.packages.${system}.unit-tests;
+        b1-unit-tests = self.packages.${system}.b1-unit-tests;
         qml-tests = self.packages.${system}.qml-tests;
         mock-tests = self.packages.${system}.mock-tests;
         sandbox-test = self.packages.${system}.sandbox-test;
@@ -809,6 +890,7 @@ PY
         host-sonames-gate = self.packages.${system}.host-sonames-gate;
         host-sonames-gate-negative = self.packages.${system}.host-sonames-gate-negative;
         wayland-isolation-test = self.packages.${system}.wayland-isolation-test;
+        b1-e2e-test = self.packages.${system}.b1-e2e-test;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [G1060] Core's link check on the archive built here on hostPkgs (nix/view-host-sandbox.nix).
         view-host-sandbox-link = (import ./nix/view-host-sandbox.nix {

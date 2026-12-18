@@ -1,0 +1,274 @@
+// tst_link_activation.cpp: Verifies DaemonConfigBuilder (`B1-C1`, `B1-C3`, §13.2 #2, `NC-B1-4`)
+// and LinkDelivery (`G1269`, `NC-B1-5`: `url=@-` strictly on stdin, NEVER in `argv`).
+
+#include "DaemonConfigBuilder.h"
+#include "LinkDelivery.h"
+
+#include <logos/sdk/cbor.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cstdlib>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+using logos::sdk::cbor::Kind;
+using logos::sdk::cbor::Value;
+
+std::array<std::uint8_t, 32> fakeRoot(std::uint8_t tag) {
+    std::array<std::uint8_t, 32> r{};
+    for (std::size_t i = 0; i < 32; ++i) r[i] = static_cast<std::uint8_t>(tag + i);
+    return r;
+}
+
+bool arrayHasText(const Value& arr, const std::string& needle) {
+    if (!arr.is(Kind::Array)) return false;
+    for (const auto& item : arr.items()) {
+        if (item.is(Kind::Text) && item.text_view() == needle) return true;
+    }
+    return false;
+}
+
+bool bytesEq(const Value& v, const std::array<std::uint8_t, 32>& r) {
+    if (!v.is(Kind::Bytes) || v.data().size() != 32) return false;
+    return std::equal(r.begin(), r.end(), v.data().begin());
+}
+
+void testDaemonConfigPolicy() {
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = "11111111-2222-4333-8444-555555555555";
+    spec.runDir = "/tmp/test-session/run";
+    spec.moduleHostPath = "/usr/bin/logos-module-host";
+    spec.qtHostPath = "/usr/bin/lcn-qt-host";
+    spec.qtViewHostPath = "/usr/bin/lcn-qt-view-host";
+    spec.isLinux = true;
+    spec.forwardLdLibraryPathToQtHost = true;
+
+    spec.shell.libPath = "/usr/lib/logos-core/libbasecamp_shell.so";
+    spec.shell.blake3Hash = fakeRoot(0x10);
+    spec.shell.primaryRoot = fakeRoot(0x20);
+    spec.shell.consentRoot = fakeRoot(0x30);
+    spec.shell.linkRoot = fakeRoot(0x40);
+    spec.shell.openLinkRoot = fakeRoot(0x50);
+    spec.shell.waitWindowRoot = fakeRoot(0x60);
+    spec.shell.configDeclaration = {0xa0};
+
+    spec.shellConfig.ctlSocket = "/tmp/test-session/run/logosctl.sock";
+    spec.shellConfig.cliSocket = "/tmp/test-session/run/lcn_call.sock";
+    spec.shellConfig.userDir = "/tmp/test-user";
+    spec.shellConfig.sessionDir = "/tmp/test-session";
+    spec.shellConfig.pmStateDir = "/tmp/test-session/state/modules/pm";
+    spec.shellConfig.nodeMode = "managed";
+
+    logos::launcher::PackageManagerSpec pm;
+    pm.catalogDigest = fakeRoot(0x70);
+    pm.extraReaders = {"package_manager_ui_backend", "app_manager_ui_backend"};
+    spec.packageManager = pm;
+
+    logos::launcher::IntentsPolicySpec ip;
+    ip.contractRoot = fakeRoot(0x80);
+    ip.presenterMethods = {fakeRoot(0x81)};
+    ip.shellRequesterMethods = {fakeRoot(0x82)};
+    ip.backendRequesterMethods = {fakeRoot(0x83)};
+    ip.invokeIntentMethodRoot = fakeRoot(0x84);
+    ip.invokeIntentCallers = {"package_manager_ui_backend", "blockchain_ui_backend"};
+    spec.intentsPolicy = ip;
+
+    const auto cborBytes = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    assert(dec && dec->is(Kind::Map));
+
+    // 1. `ui_views` MUST be omitted (`B1-C3`).
+    assert(dec->find("ui_views") == nullptr);
+
+    // 2. `permissions.profile` MUST be v3 (`logos-core-nim.display`).
+    const Value* perms = dec->find("permissions");
+    assert(perms && perms->is(Kind::Map));
+    const Value* prof = perms->find("profile");
+    assert(prof && prof->is(Kind::Text) && prof->text_view() == "logos-core-nim.permission-profile.v3");
+
+    // 3. `runtime.host_programs`: `qt-host` forwards `LD_LIBRARY_PATH`, `qt-view-host` env is EMPTY!
+    const Value* rt = dec->find("runtime");
+    assert(rt && rt->is(Kind::Map));
+    const Value* hps = rt->find("host_programs");
+    assert(hps && hps->is(Kind::Array) && hps->items().size() == 2);
+    bool sawQtHost = false;
+    bool sawQtViewHost = false;
+    for (const auto& hp : hps->items()) {
+        assert(hp.is(Kind::Map));
+        const Value* name = hp.find("name");
+        const Value* env = hp.find("env");
+        assert(name && name->is(Kind::Text));
+        if (name->text_view() == "qt-host") {
+            sawQtHost = true;
+            assert(env && env->is(Kind::Array));
+            assert(arrayHasText(*env, "LD_LIBRARY_PATH"));
+        } else if (name->text_view() == "qt-view-host") {
+            sawQtViewHost = true;
+            // `logosd` rejects explicit empty `"env": []`; omitting `"env"` means zero forwarded vars.
+            assert(env == nullptr);
+        }
+    }
+    assert(sawQtHost && sawQtViewHost);
+
+    // 4. `B1-C1`: module `"basecamp_shell"`, non-reserved instance `"shell"`, assigned to `"qt-host"`.
+    const Value* hpa = dec->find("host_program_assignments");
+    assert(hpa && hpa->is(Kind::Array) && hpa->items().size() == 1);
+    const Value& a0 = hpa->items()[0];
+    assert(a0.find("module")->text_view() == "basecamp_shell");
+    assert(a0.find("instance")->text_view() == "shell");
+    assert(a0.find("program")->text_view() == "qt-host");
+
+    const Value* mods = dec->find("modules");
+    assert(mods && mods->is(Kind::Array));
+    bool sawShellMod = false;
+    for (const auto& m : mods->items()) {
+        if (m.find("module")->text_view() == "basecamp_shell") {
+            sawShellMod = true;
+            assert(m.find("instance")->text_view() == "shell");
+            // Check provisioned_configuration carries pm_state_dir (`B1-C6`).
+            const Value* prov = m.find("provisioned_configuration");
+            assert(prov && prov->is(Kind::Bytes));
+            auto cfgDec = logos::sdk::cbor::decode(prov->data());
+            assert(cfgDec && cfgDec->is(Kind::Map));
+            assert(cfgDec->find("pm_state_dir")->text_view() == "/tmp/test-session/state/modules/pm");
+        }
+    }
+    assert(sawShellMod);
+
+    // 5. `B1-C3`: explicit `package_manager.readers` includes `lcn_call`, `shell`, and built-ins.
+    const Value* pmVal = dec->find("package_manager");
+    assert(pmVal && pmVal->is(Kind::Map));
+    const Value* readers = pmVal->find("readers");
+    assert(readers && readers->is(Kind::Array));
+    assert(arrayHasText(*readers, "lcn_call"));
+    assert(arrayHasText(*readers, "shell"));
+    assert(arrayHasText(*readers, "package_manager_ui_backend"));
+    assert(arrayHasText(*readers, "app_manager_ui_backend"));
+
+    // 6. `NC-B1-4` + `B1-C3`: inspect CA rules!
+    const Value* policy = dec->find("policy");
+    assert(policy && policy->is(Kind::Map));
+    const Value* rules = policy->find("rules");
+    assert(rules && rules->is(Kind::Array));
+
+    bool cliHasLinkCall = false;
+    bool cliHasConsentCallOrRoute = false;
+    bool shellHasRcAndExec = false;
+    bool pmBackendHasInvokeIntent = false;
+    bool anyConsentRetainCommitment = false;
+
+    for (const auto& r : rules->items()) {
+        assert(r.is(Kind::Map));
+        const Value* kind = r.find("kind");
+        const Value* subj = r.find("subject");
+        if (!kind || !subj || kind->text_view() != "allow") continue;
+        const Value* insts = subj->find("instances");
+        const Value* scopes = r.find("scopes");
+        const Value* commitment = r.find("commitment");
+        if (!insts || !scopes) continue;
+
+        const bool isCli = arrayHasText(*insts, "lcn_call");
+        const bool isShell = arrayHasText(*insts, "shell");
+        const bool isPmBackend = arrayHasText(*insts, "package_manager_ui_backend");
+
+        for (const auto& sc : scopes->items()) {
+            const std::string_view sk = sc.find("kind")->text_view();
+            if (sk == "provider-access") {
+                const Value* contract = sc.find("contract");
+                const Value* actions = sc.find("actions");
+                if (contract && contract->is(Kind::Map)) {
+                    const Value* sroot = contract->find("schema_root");
+                    if (sroot && bytesEq(*sroot, spec.shell.consentRoot)) {
+                        if (commitment != nullptr) {
+                            anyConsentRetainCommitment = true;
+                        }
+                        if (isCli && (arrayHasText(*actions, "call") ||
+                                      arrayHasText(*actions, "establish-route") ||
+                                      arrayHasText(*actions, "renew-route"))) {
+                            cliHasConsentCallOrRoute = true;
+                        }
+                    }
+                    if (isCli && sroot && bytesEq(*sroot, spec.shell.linkRoot) &&
+                        arrayHasText(*actions, "call")) {
+                        cliHasLinkCall = true;
+                    }
+                    if (isPmBackend && sroot && bytesEq(*sroot, ip.contractRoot)) {
+                        const Value* acc = sc.find("access");
+                        if (acc && acc->find("methods")) {
+                            for (const auto& m : acc->find("methods")->items()) {
+                                if (bytesEq(m, *ip.invokeIntentMethodRoot)) {
+                                    pmBackendHasInvokeIntent = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (isShell && sk == "module-execution") {
+                shellHasRcAndExec = true;
+            }
+        }
+    }
+
+    assert(cliHasLinkCall);
+    assert(!cliHasConsentCallOrRoute);
+    assert(shellHasRcAndExec);
+    assert(pmBackendHasInvokeIntent);
+    assert(!anyConsentRetainCommitment);
+
+    std::cout << "[PASS] testDaemonConfigPolicy\n";
+}
+
+void testLinkDeliveryStdinOnly() {
+    logos::launcher::ProcessCommand captured;
+    int calls = 0;
+    auto spy = [&](const logos::launcher::ProcessCommand& cmd) -> logos::launcher::ProcessResult {
+        ++calls;
+        captured = cmd;
+        return logos::launcher::ProcessResult{0, "{\"accepted\":true}", ""};
+    };
+
+    const std::string rootHex(64, 'a');
+    const std::string secretUrl = "basecamp://intent/wallet.pay?p=eyJ0b2tlbiI6InNlY3JldC1wYXlsb2FkLTEyMyJ9";
+    std::string err;
+    const bool ok = logos::launcher::deliverOpenLink(
+        "/usr/bin/logosctl", "/tmp/sess", rootHex, secretUrl, &err, spy);
+    assert(ok);
+    assert(calls == 1);
+
+    // Must target instance `"shell"` and pass `url=@-` (`B1-C1`, `NC-B1-5`).
+    assert(std::find(captured.args.begin(), captured.args.end(), "basecamp_shell") != captured.args.end());
+    assert(std::find(captured.args.begin(), captured.args.end(), "--instance") != captured.args.end());
+    assert(std::find(captured.args.begin(), captured.args.end(), "shell") != captured.args.end());
+    assert(std::find(captured.args.begin(), captured.args.end(), "url=@-") != captured.args.end());
+
+    // CRITICAL (`NC-B1-5`): the URL MUST NEVER appear in any `argv` entry!
+    for (const auto& a : captured.args) {
+        assert(a.find("basecamp://") == std::string::npos);
+        assert(a.find("secret-payload") == std::string::npos);
+        assert(a.find("eyJ0b2tlbiI") == std::string::npos);
+    }
+    // And the exact URL MUST be passed on stdin!
+    assert(captured.stdinBytes == secretUrl);
+
+    // Control characters / empty URL must be rejected before invoking runner.
+    assert(!logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", rootHex, "", &err, spy));
+    assert(!logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", rootHex,
+                                             "basecamp://app/foo\nbar", &err, spy));
+    assert(calls == 1);
+
+    std::cout << "[PASS] testLinkDeliveryStdinOnly\n";
+}
+
+}  // namespace
+
+int main() {
+    testDaemonConfigPolicy();
+    testLinkDeliveryStdinOnly();
+    std::cout << "tst_link_activation: ALL PASSED\n";
+    return 0;
+}

@@ -25,6 +25,10 @@ class QResizeEvent;
 class QShowEvent;
 class QWidget;
 
+namespace logos::dialogs {
+class TrustedDialogsController;
+}
+
 
 class Window : public QMainWindow
 {
@@ -105,6 +109,7 @@ private:
     // explicitly and in order by ~Window; see the comment there.
     MainUIBackend*    m_backend    = nullptr;
     ShellHostAdapter* m_hostAdapter = nullptr;
+    logos::dialogs::TrustedDialogsController* m_trustedDialogs = nullptr;
     // The plugin's root instance, reached only through the interface — this
     // image never names MainShellView. Owned by QPluginLoader, not by us.
     IShellView*       m_shellView  = nullptr;

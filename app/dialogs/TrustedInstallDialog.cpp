@@ -1,0 +1,189 @@
+#include "TrustedInstallDialog.h"
+#include "TrustedDialogUtil.h"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QVBoxLayout>
+
+namespace logos::dialogs {
+
+TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
+                                           QWidget* parent,
+                                           const lcn_trusted_qt_host_v1_t* hostTable)
+    : QDialog(parent), m_spec(spec) {
+    setObjectName(spec.isUpgrade ? QStringLiteral("trustedUpgradeDialog")
+                                 : QStringLiteral("trustedInstallDialog"));
+
+    QString verb = QStringLiteral("Install");
+    if (spec.isUpgrade) {
+        if (spec.upgradeModeKind == 1) verb = QStringLiteral("Downgrade");
+        else if (spec.upgradeModeKind == 2) verb = QStringLiteral("Reinstall");
+        else verb = QStringLiteral("Upgrade");
+    }
+    setWindowTitle(QStringLiteral("Logos Basecamp — %1 Package?").arg(verb));
+    setMinimumWidth(480);
+
+    auto* root = new QVBoxLayout(this);
+    root->setSpacing(10);
+    root->setContentsMargins(16, 16, 16, 16);
+
+    const QString heading = spec.version.isEmpty()
+        ? QStringLiteral("%1 package \"%2\"?").arg(verb, spec.packageName)
+        : QStringLiteral("%1 package \"%2\" (v%3)?").arg(verb, spec.packageName, spec.version);
+    auto* headingLbl = makePlainLabel(heading, this, "trustedInstallHeading");
+    QFont hf = headingLbl->font();
+    hf.setBold(true);
+    hf.setPointSize(hf.pointSize() + 1);
+    headingLbl->setFont(hf);
+    root->addWidget(headingLbl);
+
+    // Authenticated requester provenance (kept apart from consumer authority, SPEC BCP l.387).
+    if (!spec.requesterName.isEmpty()) {
+        const QString reqText = spec.requesterBundled
+            ? QStringLiteral("Requested by: %1 (ships with Logos)").arg(spec.requesterName)
+            : QStringLiteral("Requested by: %1 (third-party app)").arg(spec.requesterName);
+        root->addWidget(makePlainLabel(reqText, this, "trustedInstallRequester"));
+    }
+
+    if (!spec.sourceLabel.isEmpty()) {
+        root->addWidget(makePlainLabel(QStringLiteral("Source: %1").arg(spec.sourceLabel),
+                                       this, "trustedInstallSource"));
+    }
+
+    if (!spec.verifiedSignerFingerprint.isEmpty()) {
+        root->addWidget(makePlainLabel(
+            QStringLiteral("Verified signer key: %1").arg(spec.verifiedSignerFingerprint),
+            this, "trustedInstallSigner"));
+    }
+
+    if (!spec.manifestCommitmentHex.isEmpty()) {
+        root->addWidget(makePlainLabel(
+            QStringLiteral("Manifest commitment: %1").arg(spec.manifestCommitmentHex),
+            this, "trustedInstallCommitment"));
+    }
+
+    m_trustLabel = makePlainLabel(QString(), this, "trustedInstallTrustSummary");
+    m_trustLabel->setVisible(false);
+    root->addWidget(m_trustLabel);
+
+    if (!spec.requestedPermissions.isEmpty()) {
+        root->addWidget(makePlainLabel(QStringLiteral("Requested permissions:"), this));
+        auto* permList = new QListWidget(this);
+        permList->setObjectName(QStringLiteral("trustedInstallPermissions"));
+        permList->setMaximumHeight(90);
+        permList->setSelectionMode(QAbstractItemView::NoSelection);
+        for (const QString& p : spec.requestedPermissions) {
+            permList->addItem(p);
+        }
+        root->addWidget(permList);
+    }
+
+    if (!spec.loadedDependents.isEmpty()) {
+        root->addWidget(makePlainLabel(QStringLiteral("Running dependents to be temporarily stopped:"), this));
+        auto* depList = new QListWidget(this);
+        depList->setObjectName(QStringLiteral("trustedInstallLoadedDependents"));
+        depList->setMaximumHeight(90);
+        depList->setSelectionMode(QAbstractItemView::NoSelection);
+        for (const QString& d : spec.loadedDependents) {
+            depList->addItem(d);
+        }
+        root->addWidget(depList);
+    }
+
+    if (!spec.depChanges.isEmpty()) {
+        root->addWidget(makePlainLabel(QStringLiteral("Resolved dependency changes:"), this));
+        auto* changeList = new QListWidget(this);
+        changeList->setObjectName(QStringLiteral("trustedInstallDepChanges"));
+        changeList->setMaximumHeight(110);
+        changeList->setSelectionMode(QAbstractItemView::NoSelection);
+        for (const QVariant& item : spec.depChanges) {
+            const QVariantMap m = item.toMap();
+            const QString line = QStringLiteral("[%1] %2 %3")
+                .arg(m.value(QStringLiteral("action")).toString(),
+                     m.value(QStringLiteral("name")).toString(),
+                     m.value(QStringLiteral("toVersion")).toString());
+            changeList->addItem(line.trimmed());
+        }
+        root->addWidget(changeList);
+    }
+
+    // Untrusted publisher description visibly separated from authenticated metadata (SPEC BCP l.386).
+    if (!spec.publisherDescription.isEmpty()) {
+        root->addWidget(makeUntrustedMessageBox(
+            QStringLiteral("Publisher description (unverified text):"),
+            spec.publisherDescription,
+            this,
+            "trustedInstallPublisherDesc"));
+    }
+
+    auto* btnRow = new QHBoxLayout();
+    btnRow->addStretch(1);
+
+    m_cancelBtn = new QPushButton(tr("Cancel"), this);
+    m_cancelBtn->setObjectName(QStringLiteral("trustedInstallCancel"));
+    connect(m_cancelBtn, &QPushButton::clicked, this, &TrustedInstallDialog::reject);
+
+    m_confirmBtn = new QPushButton(verb, this);
+    m_confirmBtn->setObjectName(QStringLiteral("trustedInstallConfirm"));
+    m_confirmBtn->setAutoDefault(false);
+    m_confirmBtn->setDefault(false);
+    connect(m_confirmBtn, &QPushButton::clicked, this, [this]() {
+        if (m_answered) return;
+        m_answered = true;
+        m_trustRequested = false;
+        emit confirmed(m_spec.packageName, false);
+        accept();
+    });
+
+    m_trustAndConfirmBtn = new QPushButton(QStringLiteral("Trust & %1").arg(verb), this);
+    m_trustAndConfirmBtn->setObjectName(QStringLiteral("trustedInstallTrustAndConfirm"));
+    m_trustAndConfirmBtn->setAutoDefault(false);
+    m_trustAndConfirmBtn->setDefault(false);
+    m_trustAndConfirmBtn->setVisible(false);
+    connect(m_trustAndConfirmBtn, &QPushButton::clicked, this, [this]() {
+        if (m_answered) return;
+        m_answered = true;
+        m_trustRequested = true;
+        emit confirmed(m_spec.packageName, true);
+        accept();
+    });
+
+    btnRow->addWidget(m_cancelBtn);
+    btnRow->addWidget(m_confirmBtn);
+    btnRow->addWidget(m_trustAndConfirmBtn);
+    root->addLayout(btnRow);
+
+    m_trusted = configureTrustedDialog(this, hostTable, m_cancelBtn);
+    if (!m_trusted) {
+        m_confirmBtn->setEnabled(false);
+        m_trustAndConfirmBtn->setEnabled(false);
+    }
+}
+
+void TrustedInstallDialog::updateTrustSummary(const QVariantMap& trust) {
+    const bool blocked = trust.value(QStringLiteral("blocked")).toBool();
+    const bool pending = trust.value(QStringLiteral("pending")).toBool();
+    const bool canTrust = trust.value(QStringLiteral("canTrust")).toBool();
+    const bool needsPrompt = trust.value(QStringLiteral("needsPrompt")).toBool();
+    const QString summary = trust.value(QStringLiteral("summary")).toString();
+
+    if (!summary.isEmpty()) {
+        m_trustLabel->setText(summary);
+        m_trustLabel->setVisible(true);
+    }
+    m_confirmBtn->setEnabled(m_trusted && !blocked && !pending);
+    m_trustAndConfirmBtn->setVisible(needsPrompt && canTrust && !blocked && !pending);
+    m_trustAndConfirmBtn->setEnabled(m_trusted && !blocked && !pending);
+}
+
+void TrustedInstallDialog::reject() {
+    if (!m_answered) {
+        m_answered = true;
+        emit cancelled(m_spec.packageName);
+    }
+    QDialog::reject();
+}
+
+}  // namespace logos::dialogs

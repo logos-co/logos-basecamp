@@ -436,16 +436,29 @@ CtlReply DaemonCtlClient::setPackagePin(std::string_view module,
                                         std::string_view version,
                                         std::span<const std::uint8_t> expectedManifestRoot,
                                         int timeoutMs) const {
-    return roundTrip(Value::map({
-                         Entry{Value::text("expected_manifest_root"),
-                               Value::bytes(std::vector<std::uint8_t>(expectedManifestRoot.begin(),
-                                                                      expectedManifestRoot.end()))},
-                         Entry{Value::text("module"), Value::text(module)},
-                         Entry{Value::text("op"), Value::text("set-package-pin")},
-                         Entry{Value::text("package"), Value::text(package)},
-                         Entry{Value::text("version"), Value::text(version)},
-                     }),
-                     timeoutMs);
+    return setPackagePin(module, package, version, expectedManifestRoot, std::nullopt, timeoutMs);
+}
+
+CtlReply DaemonCtlClient::setPackagePin(std::string_view module,
+                                        std::string_view package,
+                                        std::string_view version,
+                                        std::span<const std::uint8_t> expectedManifestRoot,
+                                        std::optional<std::string_view> placement,
+                                        int timeoutMs) const {
+    std::vector<Entry> entries;
+    if (!expectedManifestRoot.empty()) {
+        entries.push_back(Entry{Value::text("expected_manifest_root"),
+                                Value::bytes(std::vector<std::uint8_t>(expectedManifestRoot.begin(),
+                                                                       expectedManifestRoot.end()))});
+    }
+    entries.push_back(Entry{Value::text("module"), Value::text(module)});
+    entries.push_back(Entry{Value::text("op"), Value::text("set-package-pin")});
+    entries.push_back(Entry{Value::text("package"), Value::text(package)});
+    if (placement && !placement->empty()) {
+        entries.push_back(Entry{Value::text("placement"), Value::text(*placement)});
+    }
+    entries.push_back(Entry{Value::text("version"), Value::text(version)});
+    return roundTrip(Value::map(std::move(entries)), timeoutMs);
 }
 
 CtlReply DaemonCtlClient::clearPackagePin(std::string_view module, int timeoutMs) const {
@@ -454,6 +467,167 @@ CtlReply DaemonCtlClient::clearPackagePin(std::string_view module, int timeoutMs
                          Entry{Value::text("module"), Value::text(module)},
                      }),
                      timeoutMs);
+}
+
+std::optional<ConfigureModuleInstallResult> DaemonCtlClient::configureModuleInstall(
+    const ConfigureModuleInstallRequest& req,
+    std::string* errorOut,
+    int timeoutMs) const {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("op"), Value::text("configure-module-install")});
+    entries.push_back(Entry{Value::text("module"), Value::text(req.module)});
+    if (req.instance && !req.instance->empty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(*req.instance)});
+    }
+    if (req.host_program && !req.host_program->empty()) {
+        entries.push_back(Entry{Value::text("host_program"), Value::text(*req.host_program)});
+    }
+    if (req.resource) {
+        std::vector<Entry> resEntries;
+        resEntries.push_back(Entry{Value::text("subdir"), Value::text(req.resource->subdir)});
+        if (!req.resource->config_field.empty()) {
+            resEntries.push_back(
+                Entry{Value::text("config_field"), Value::text(req.resource->config_field)});
+        }
+        entries.push_back(Entry{Value::text("resource"), Value::map(std::move(resEntries))});
+    }
+    if (!req.host_channels.empty()) {
+        std::vector<Value> chans;
+        chans.reserve(req.host_channels.size());
+        for (const auto& ch : req.host_channels) {
+            std::vector<Entry> ce;
+            ce.push_back(Entry{Value::text("name"), Value::text(ch.name)});
+            ce.push_back(Entry{Value::text("target_module"), Value::text(ch.target_module)});
+            if (ch.target_instance && !ch.target_instance->empty()) {
+                ce.push_back(Entry{Value::text("target_instance"), Value::text(*ch.target_instance)});
+            }
+            if (ch.require_display.has_value()) {
+                ce.push_back(Entry{Value::text("require_display"), Value::boolean(*ch.require_display)});
+            }
+            chans.push_back(Value::map(std::move(ce)));
+        }
+        entries.push_back(Entry{Value::text("host_channels"), Value::array(std::move(chans))});
+    }
+    if (!req.permissions.empty()) {
+        std::vector<Value> perms;
+        perms.reserve(req.permissions.size());
+        for (const auto& p : req.permissions) {
+            perms.push_back(Value::map({
+                Entry{Value::text("constraints"), Value::bytes(p.constraints_cbor)},
+                Entry{Value::text("permission"), Value::text(p.permission)},
+            }));
+        }
+        entries.push_back(Entry{Value::text("permissions"), Value::array(std::move(perms))});
+    }
+
+    const CtlReply rep = roundTrip(Value::map(std::move(entries)), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    ConfigureModuleInstallResult out;
+    out.module = req.module;
+    if (!rep.result_cbor.empty()) {
+        auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        if (dec && dec->is(Kind::Map)) {
+            if (const Value* v = dec->find("module"); v && v->is(Kind::Text))
+                out.module = std::string(v->text_view());
+            if (const Value* v = dec->find("host_program"); v && v->is(Kind::Text))
+                out.host_program = std::string(v->text_view());
+            if (const Value* v = dec->find("resource_folder"); v && v->is(Kind::Text))
+                out.resource_folder = std::string(v->text_view());
+            if (const Value* v = dec->find("channels_set"); v && v->is(Kind::Uint))
+                out.channels_set = static_cast<std::uint32_t>(v->arg());
+            if (const Value* v = dec->find("permissions_applied"); v && v->is(Kind::Bool))
+                out.permissions_applied = v->as_bool();
+        }
+    }
+    return out;
+}
+
+std::optional<ClearModuleInstallResult> DaemonCtlClient::clearModuleInstall(
+    std::string_view module,
+    std::optional<std::string_view> instance,
+    std::string* errorOut,
+    int timeoutMs) const {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("op"), Value::text("clear-module-install")});
+    entries.push_back(Entry{Value::text("module"), Value::text(module)});
+    if (instance && !instance->empty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(*instance)});
+    }
+    const CtlReply rep = roundTrip(Value::map(std::move(entries)), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    ClearModuleInstallResult out;
+    out.module = std::string(module);
+    if (!rep.result_cbor.empty()) {
+        auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        if (dec && dec->is(Kind::Map)) {
+            if (const Value* v = dec->find("module"); v && v->is(Kind::Text))
+                out.module = std::string(v->text_view());
+            if (const Value* v = dec->find("cleared"); v && v->is(Kind::Bool))
+                out.cleared = v->as_bool();
+            if (const Value* v = dec->find("permissions_revoked"); v && v->is(Kind::Uint))
+                out.permissions_revoked = static_cast<std::uint32_t>(v->arg());
+        }
+    }
+    return out;
+}
+
+std::optional<ModuleInstallConfigResult> DaemonCtlClient::moduleInstallConfig(
+    std::optional<std::string_view> module,
+    std::string* errorOut,
+    int timeoutMs) const {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("op"), Value::text("module-install-config")});
+    if (module && !module->empty()) {
+        entries.push_back(Entry{Value::text("module"), Value::text(*module)});
+    }
+    const CtlReply rep = roundTrip(Value::map(std::move(entries)), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+    if (!dec || !dec->is(Kind::Map)) {
+        if (errorOut) *errorOut = "invalid module-install-config payload";
+        return std::nullopt;
+    }
+    ModuleInstallConfigResult out;
+    if (const Value* v = dec->find("revision"); v && v->is(Kind::Uint))
+        out.revision = v->arg();
+    if (const Value* arr = dec->find("entries"); arr && arr->is(Kind::Array)) {
+        for (const Value& item : arr->items()) {
+            if (!item.is(Kind::Map)) continue;
+            ModuleInstallConfigEntry e;
+            if (const Value* v = item.find("module"); v && v->is(Kind::Text))
+                e.module = std::string(v->text_view());
+            if (const Value* v = item.find("host_program"); v && v->is(Kind::Text))
+                e.host_program = std::string(v->text_view());
+            if (const Value* v = item.find("resource_folder"); v && v->is(Kind::Text))
+                e.resource_folder = std::string(v->text_view());
+            if (const Value* chs = item.find("host_channels"); chs && chs->is(Kind::Array)) {
+                for (const Value& c : chs->items()) {
+                    if (!c.is(Kind::Map)) continue;
+                    CtlHostChannelSpec cs;
+                    if (const Value* v = c.find("name"); v && v->is(Kind::Text))
+                        cs.name = std::string(v->text_view());
+                    if (const Value* v = c.find("target_module"); v && v->is(Kind::Text))
+                        cs.target_module = std::string(v->text_view());
+                    if (const Value* v = c.find("target_instance"); v && v->is(Kind::Text))
+                        cs.target_instance = std::string(v->text_view());
+                    if (const Value* v = c.find("require_display"); v && v->is(Kind::Bool))
+                        cs.require_display = v->as_bool();
+                    e.host_channels.push_back(std::move(cs));
+                }
+            }
+            out.entries.push_back(std::move(e));
+        }
+    }
+    return out;
 }
 
 std::optional<RevokeAutoGrantsResult> DaemonCtlClient::revokeAutoGrants(

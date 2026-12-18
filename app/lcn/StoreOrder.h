@@ -127,6 +127,12 @@ struct StoreOps {
         install;
     // lcn_call `package remove`.
     std::function<bool(const QString& package, const QString& version, QString* err)> remove;
+    // [G1267, B1-C6] Pre-write trust verification of any view modules in the installed package
+    // (no qt_view.config default, liblcn_stubcheck format-1 stub digest, lcn_view_kit_core
+    // resource/QML checks) BEFORE any pin, instance, channel, or permission is written!
+    // Null when unused (Stage-2 unit tests). Returns false with `err` to fail closed and undo.
+    std::function<bool(const QString& package, const QString& version,
+                       const QByteArray& expectedManifestRoot, QString* err)> verifyViewPackage;
     // The module to create for the installed record (moduleToCreate with the metadata reader).
     std::function<std::optional<QString>(const QJsonObject& installedRecord, QString* err)> module;
     // logosctl.sock `set-package-pin` with `expected_manifest_root`.
@@ -138,6 +144,9 @@ struct StoreOps {
     std::function<std::optional<bool>(const QString& module, QString* err)> hasInstance;
     // logosctl.sock `rc create_module` `{request_key, module}`: the new instance's id.
     std::function<std::optional<QString>(const QString& module, const QString& requestKey, QString* err)> create;
+    // [G1268, B1-C1, B1-C6] Optional post-create D1 `configure-module-install` step for view modules
+    // (sets host_program FIRST, server-derived resource_folder & surface channel SECOND, permissions LAST).
+    std::function<bool(const QString& module, const QString& instance, QString* err)> configureInstall;
 };
 
 struct InstallPlan {

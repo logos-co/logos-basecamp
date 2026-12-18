@@ -1,0 +1,17 @@
+; -- metadata --
+_module = "b1_probe_backend"
+
+b1_probe_backend.ping_request = {
+  echo: tstr .size (1..128),
+}
+
+b1_probe_backend.ping_response = {
+  reply: tstr .size (1..256),
+}
+
+b1_probe_backend.stats_request = {}
+
+b1_probe_backend.stats_response = {
+  pings: uint32,
+  last_echo: tstr .size (0..128),
+}

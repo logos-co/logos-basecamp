@@ -26,6 +26,10 @@ qt_standard_project_setup(REQUIRES 6.5)
 
 # The design system ships Logos.Theme / .Icons / .Controls as STATIC
 # qt_add_qml_module targets behind the Logos::DesignSystem umbrella.
+# [B2-C2] When loaded into `lcn-qt-host` (which already links `Logos::DesignSystem`
+# with `WHOLE_ARCHIVE` and `ENABLE_EXPORTS ON`), set `-DBASECAMP_LINK_DESIGN_SYSTEM=OFF`
+# so only one image of `Logos::DesignSystem` exists in the process!
+option(BASECAMP_LINK_DESIGN_SYSTEM "Link Logos::DesignSystem statically into main_ui" ON)
 find_package(LogosDesignSystem CONFIG REQUIRED)
 # [G1162] The six-module refusal on the shell's own engines (A4): logos-qt-host's header-only target, no
 # code of the library's in this plugin (it is loaded into LogosBasecamp, which links the library).
@@ -223,6 +227,13 @@ target_include_directories(main_ui PRIVATE
 
 # The WHOLE_ARCHIVE entries must not be trimmed: a STATIC qt_add_qml_module
 # registers its types from a static initializer inside the *_qmlplugin archive,
+target_include_directories(main_ui PRIVATE
+    $<$<NOT:$<BOOL:${BASECAMP_LINK_DESIGN_SYSTEM}>>:$<TARGET_PROPERTY:Logos::DesignSystem,INTERFACE_INCLUDE_DIRECTORIES>>
+)
+if(APPLE AND NOT BASECAMP_LINK_DESIGN_SYSTEM)
+    target_link_options(main_ui PRIVATE "-Wl,-undefined,dynamic_lookup")
+endif()
+
 # so dropping one lets the linker collect it — no build error, blank pane.
 target_link_libraries(main_ui
     PRIVATE
@@ -234,7 +245,7 @@ target_link_libraries(main_ui
         Qt6::Qml
         Qt6::QuickWidgets
         Qt6::QuickControls2
-        Logos::DesignSystem
+        $<$<BOOL:${BASECAMP_LINK_DESIGN_SYSTEM}>:Logos::DesignSystem>
         basecamp_backend_qml
         basecamp_common_qml
         basecamp_sidebar_qml

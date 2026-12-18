@@ -53,6 +53,12 @@ struct UninstallOps {
     // The instance's lifecycle state now (RUNTIME `state`: unloaded, loaded, ready, stopping,
     // error); empty when the Runtime no longer lists it; nullopt, with `err`, when it cannot be read.
     std::function<std::optional<QString>(const UninstallInstance&, QString* err)> stateOf;
+    // [B1-C6] Strict LIFO teardown hooks for D2 group membership (B1-B) and D1 module install config:
+    //   1. stop & wait for stopped
+    //   2. removeGroupMember (Stage B1-B macOS, BEFORE clearModuleInstall!)
+    //   3. clearModuleInstall (D1 clear-module-install BEFORE clearPin / retire / removePackage!)
+    std::function<bool(const QString& module, QString* err)> removeGroupMember;
+    std::function<bool(const QString& module, const QString& instance, QString* err)> clearModuleInstall;
     // logosd's revoke-auto-grants for the instance (empty when there is none) and the package.
     std::function<bool(const QString& instance, const QString& package, QString* err)> revokeAutoGrants;
     std::function<bool(const QString& module, QString* err)> clearPin;

@@ -63,6 +63,11 @@ if(ENABLE_QML_INSPECTOR)
     add_subdirectory(${LOGOS_QT_MCP_ROOT}/qt-plugin ${CMAKE_CURRENT_BINARY_DIR}/qml-inspector)
 endif()
 
+set(LCN_QT_HOST_INCLUDE_DIR "" CACHE PATH "Include directory providing lcn/trusted_qt_host.h")
+if(LCN_QT_HOST_INCLUDE_DIR)
+    include_directories("${LCN_QT_HOST_INCLUDE_DIR}")
+endif()
+
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/interfaces
@@ -111,8 +116,31 @@ set(LCN_RUNTIME_SOURCES
     lcn/GrantBuilder.cpp
     lcn/SensitivePrompt.h
     lcn/SensitivePrompt.cpp
+    lcn/ConsentPromptService.h
+    lcn/ConsentPromptService.cpp
     lcn/LcnCoreRuntime.h
     lcn/LcnCoreRuntime.cpp
+)
+
+set(TRUSTED_DIALOG_SOURCES
+    dialogs/TrustedDialogUtil.h
+    dialogs/TrustedDialogUtil.cpp
+    dialogs/SecretInputWidget.h
+    dialogs/SecretInputWidget.cpp
+    dialogs/ConsentPromptDialog.h
+    dialogs/ConsentPromptDialog.cpp
+    dialogs/TrustedInstallDialog.h
+    dialogs/TrustedInstallDialog.cpp
+    dialogs/TrustedUninstallDialog.h
+    dialogs/TrustedUninstallDialog.cpp
+    dialogs/TrustedIntentChooserDialog.h
+    dialogs/TrustedIntentChooserDialog.cpp
+    dialogs/TrustedApprovalDialog.h
+    dialogs/TrustedApprovalDialog.cpp
+    dialogs/TrustedNoticeDialog.h
+    dialogs/TrustedNoticeDialog.cpp
+    dialogs/TrustedDialogsController.h
+    dialogs/TrustedDialogsController.cpp
 )
 
 set(VIEW_SURFACE_SOURCES
@@ -234,6 +262,7 @@ option(LOGOS_DISTRIBUTED_BUILD "Build for distribution (DMG/AppImage)" OFF)
 
 qt_add_executable(LogosBasecamp
     ${LCN_RUNTIME_SOURCES}
+    ${TRUSTED_DIALOG_SOURCES}
     ${VIEW_SURFACE_SOURCES}
     ${PROJECT_SOURCES}
 )

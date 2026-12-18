@@ -1,0 +1,27 @@
+£fschemay; -- metadata --
+_interface = "basecamp_shell_link"
+
+; Link-activation interface contract for Logos Basecamp's shell module (`G1260`, `G1269`).
+;
+; ONLY this contract is granted to `lcn_call` in `daemon-config.cbor`'s CA policy
+; (`presentation-profile.md` Â§6, `CONSENT-PROMPT.md` Â§4): `lcn_call` MUST NEVER be
+; granted `consent_prompt`. Method names (`open_link`, `wait_window`) are disjoint
+; from `consent_prompt.prompt_secret` (`SPEC INTERFACE l.319-322`).
+
+basecamp_shell_link.open_link_request = {
+  url: tstr .size (1..4096),
+}
+
+basecamp_shell_link.open_link_response = {
+  accepted: bool,
+  ? reason: tstr .size (1..256),
+}
+
+basecamp_shell_link.wait_window_request = {
+  ? timeout_ms: uint32,
+}
+
+basecamp_shell_link.wait_window_response = {
+  ready: bool,
+}
+qinterface_schemas€rsupporting_schemas€

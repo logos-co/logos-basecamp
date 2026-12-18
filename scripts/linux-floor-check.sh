@@ -101,7 +101,7 @@ start() {  # <name> <seconds> <env and command…>: 0 if still running at the en
   done | grep -vE "^($w/|/dev/|/memfd:|/proc/)|/\\.mount_floor\\." >> "$w/maps.txt"
   return 0
 }
-main() { pgrep -u "$me" -f "${ours}usr/bin/LogosBasecamp( |\$)" | head -1; }
+main() { pgrep -u "$me" -f "${ours}usr/bin/(lcn-qt-host|LogosBasecamp)( |\$)" | head -1; }
 plugin() { grep -oE 'libq(wayland|xcb|offscreen)\.so' "/proc/$1/maps" 2>/dev/null | sort -u | paste -sd' '; }
 
 if start offscreen 40 QT_QPA_PLATFORM=offscreen "$root/AppRun" --new-instance; then
@@ -125,11 +125,12 @@ if ! kill -0 "$ws" 2>/dev/null; then
 elif start wayland-view 75 XDG_RUNTIME_DIR="$w/wl" XDG_SESSION_TYPE=wayland WAYLAND_DISPLAY=wl-floor \
     "$w/floor.AppImage" --new-instance --user-dir "$w/home/bc" --intents-attention immediate \
     --uri basecamp://app/package_manager_ui; then
-  m=$(main); vh=$(pgrep -u "$me" -f "${ours}[^ ]*basecamp-qml-host" | head -1)
+  m=$(main); vh=$(pgrep -u "$me" -f "${ours}[^ ]*(lcn-qt-view-host|basecamp-qml-host)" | head -1)
   status=$([ -n "$vh" ] && grep -E '^(NoNewPrivs|Seccomp):' "/proc/$vh/status" | paste -sd' ' | tr -s '\t ' ' ')
+  vh_widgets=$([ -n "$vh" ] && grep -E 'libQt6(Quick)?Widgets' "/proc/$vh/maps" 2>/dev/null | head -1 || true)
   confined=$(grep -rhoE 'confined, Landlock ABI [0-9]+' "$w/wayland-view.log" "$w/home" 2>/dev/null | head -1)
-  echo "  main process $(plugin "$m"); view host ${vh:-none}: $status; ${confined:-no confined line}"
-  if [ "$(plugin "$m")" = libqwayland.so ] && [ "$status" = "NoNewPrivs: 1 Seccomp: 2" ] && [ -n "$confined" ]; then
+  echo "  main process $(plugin "$m"); view host ${vh:-none}: $status; ${confined:-no confined line}; widgets=${vh_widgets:-none}"
+  if [ "$(plugin "$m")" = libqwayland.so ] && [ "$status" = "NoNewPrivs: 1 Seccomp: 2" ] && [ -n "$confined" ] && [ -z "$vh_widgets" ]; then
     pass "5. the AppImage file under Wayland: running at 75 s, one view open and confined ($confined)"
   else
     fail "5. the AppImage file under Wayland: running, but not as expected"

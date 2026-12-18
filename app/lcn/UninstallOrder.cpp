@@ -124,6 +124,24 @@ bool runUninstall(const std::vector<UninstallInstance>& instances, const QString
     };
     for (std::size_t n = 0; n < instances.size(); ++n) {
         const UninstallInstance& i = instances[n];
+        // [B1-C6] Strict LIFO: remove D2 group membership FIRST (before clear-module-install),
+        // then clear D1 module install bindings BEFORE revoking grants / clearing pins / retiring!
+        if (!i.module.isEmpty() && ops.removeGroupMember) {
+            QString why;
+            if (!ops.removeGroupMember(i.module, &why)) {
+                firstError(errorOut, QStringLiteral("the host-group entry of %1 could not be removed: %2. %3")
+                                         .arg(i.module, orUnknown(why), notRemoved()));
+                return false;
+            }
+        }
+        if (!i.module.isEmpty() && ops.clearModuleInstall) {
+            QString why;
+            if (!ops.clearModuleInstall(i.module, i.instance, &why)) {
+                firstError(errorOut, QStringLiteral("the install configuration of %1 could not be cleared: %2. %3")
+                                         .arg(i.module, orUnknown(why), notRemoved()));
+                return false;
+            }
+        }
         if (ops.revokeAutoGrants) {
             QString why;
             if (!ops.revokeAutoGrants(i.instance, package, &why)) {

@@ -21,6 +21,7 @@
 #include "LogosBasecampPaths.h"
 #include "MainUIBackend.h"
 #include "ShellHostAdapter.h"
+#include "dialogs/TrustedDialogsController.h"
 #include "IShellHost.h"
 #include "IShellView.h"
 #include "win_dll_search.h"
@@ -67,6 +68,12 @@ Window::~Window()
     //      no late host callback reaches a destroyed observer.
     //   3. only then the backend: PackageCoordinator -> UIPluginManager ->
     //      CoreModuleManager, the order MainUIBackend.h documents.
+    if (m_trustedDialogs) {
+        m_trustedDialogs->closeAll();
+        delete m_trustedDialogs;
+        m_trustedDialogs = nullptr;
+    }
+
     if (m_backend) {
         m_backend->beginShutdown();
     }
@@ -105,6 +112,7 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
     // destroys them explicitly and in order.
     m_backend     = new MainUIBackend(m_core, hostProfile, intentsHost, nullptr);
     m_hostAdapter = new ShellHostAdapter(m_backend, nullptr);
+    m_trustedDialogs = new logos::dialogs::TrustedDialogsController(m_backend, this, nullptr, nullptr);
 
     QString pluginExtension;
     #if defined(Q_OS_WIN)

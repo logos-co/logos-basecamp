@@ -1,0 +1,751 @@
+// launcher/main.cpp: Lightweight, zero-Qt `LogosBasecamp` launcher (`G1260`, `G1263`, `B1-C1`, `B1-C3`, `B1-C5`).
+//
+// Responsibilities:
+//   1. Resolve companion bundle files relative to our own binary (`logosd`, `logosctl`,
+//      `logos-module-host`, `lcn-qt-host`, `lcn-qt-view-host`, `libbasecamp_shell.{so,dylib}`,
+//      `share/logos-basecamp/shell-digest.json`, `share/logos-basecamp/contracts/*`).
+//   2. Verify `libbasecamp_shell.{so,dylib}` BLAKE3-256 digest matches `shell-digest.json` (fail-closed).
+//   3. In Managed mode, initialize `<session_dir>` (owner-only 0700) and start `logosd` if not already
+//      running (`logosctl --session-dir <dir> daemon start --wait-ready`), with `dc.ui_views` omitted,
+//      instance `"shell"`, explicit `package_manager.readers`, and explicit `"shell"` / `lcn_call` CA rules.
+//   4. Wait for `"shell"` window readiness (`wait_window`), deliver any cold-start `basecamp://` link
+//      strictly over stdin (`logosctl call ... open_link url=@-`, NEVER `argv`), and exit 0 immediately!
+
+#include "DaemonConfigBuilder.h"
+#include "LinkDelivery.h"
+
+extern "C" {
+struct alignas(64) lcn_blake3_hasher_storage {
+    unsigned char opaque[2048];
+};
+void blake3_hasher_init(lcn_blake3_hasher_storage* self);
+void blake3_hasher_update(lcn_blake3_hasher_storage* self, const void* input, std::size_t input_len);
+void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t* out, std::size_t out_len);
+}
+
+#include <array>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <random>
+#include <thread>
+#include <sstream>
+#include <string>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
+
+namespace fs = std::filesystem;
+
+namespace {
+
+std::optional<std::string> selfExecutablePath() {
+#if defined(__linux__)
+    std::vector<char> buf(4096);
+    const ssize_t n = ::readlink("/proc/self/exe", buf.data(), buf.size() - 1);
+    if (n <= 0) return std::nullopt;
+    buf[static_cast<std::size_t>(n)] = '\0';
+    return std::string(buf.data());
+#elif defined(__APPLE__)
+    uint32_t sz = 0;
+    _NSGetExecutablePath(nullptr, &sz);
+    std::vector<char> buf(sz + 1);
+    if (_NSGetExecutablePath(buf.data(), &sz) != 0) return std::nullopt;
+    return fs::canonical(buf.data()).string();
+#else
+    return std::nullopt;
+#endif
+}
+
+std::optional<std::vector<std::uint8_t>> readFileBytes(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in) return std::nullopt;
+    return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in),
+                                     std::istreambuf_iterator<char>());
+}
+
+std::optional<std::string> readFileText(const fs::path& p) {
+    std::ifstream in(p);
+    if (!in) return std::nullopt;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, mode_t mode) {
+    const fs::path tmp = p.string() + ".tmp." + std::to_string(::getpid());
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        if (!bytes.empty()) {
+            out.write(reinterpret_cast<const char*>(bytes.data()),
+                      static_cast<std::streamsize>(bytes.size()));
+        }
+        out.flush();
+        if (!out) return false;
+    }
+    ::chmod(tmp.c_str(), mode);
+    std::error_code ec;
+    fs::rename(tmp, p, ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        return false;
+    }
+    return true;
+}
+
+std::optional<std::array<std::uint8_t, 32>> parseHex32(std::string s) {
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) {
+        s.pop_back();
+    }
+    std::size_t start = 0;
+    while (start < s.size() && (s[start] == ' ' || s[start] == '\t')) ++start;
+    s = s.substr(start);
+    if (s.size() != 64) return std::nullopt;
+    std::array<std::uint8_t, 32> out{};
+    auto hexVal = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    for (std::size_t i = 0; i < 32; ++i) {
+        const int hi = hexVal(s[2 * i]);
+        const int lo = hexVal(s[2 * i + 1]);
+        if (hi < 0 || lo < 0) return std::nullopt;
+        out[i] = static_cast<std::uint8_t>((hi << 4) | lo);
+    }
+    return out;
+}
+
+std::string toHex32(const std::array<std::uint8_t, 32>& h) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out(64, '0');
+    for (std::size_t i = 0; i < 32; ++i) {
+        out[2 * i] = kHex[(h[i] >> 4) & 0xf];
+        out[2 * i + 1] = kHex[h[i] & 0xf];
+    }
+    return out;
+}
+
+std::array<std::uint8_t, 32> blake3Bytes(const std::vector<std::uint8_t>& bytes) {
+    lcn_blake3_hasher_storage hasher{};
+    blake3_hasher_init(&hasher);
+    if (!bytes.empty()) {
+        blake3_hasher_update(&hasher, bytes.data(), bytes.size());
+    }
+    std::array<std::uint8_t, 32> out{};
+    blake3_hasher_finalize(&hasher, out.data(), out.size());
+    return out;
+}
+
+std::string toHexLower(const std::array<std::uint8_t, 32>& h) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (std::uint8_t b : h) {
+        out.push_back(kHex[(b >> 4) & 0xfu]);
+        out.push_back(kHex[b & 0xfu]);
+    }
+    return out;
+}
+
+std::vector<std::uint8_t> buildEmptyCatalogCbor() {
+    using logos::sdk::cbor::Entry;
+    using logos::sdk::cbor::Value;
+    return logos::sdk::cbor::encode(Value::map({
+        Entry{Value::text("entries"), Value::array({})},
+        Entry{Value::text("format"), Value::text("logos-core-nim.catalog.v1")},
+        Entry{Value::text("sequence"), Value::uint(1u)},
+    }));
+}
+
+std::optional<std::array<std::uint8_t, 32>> blake3File(const fs::path& p) {
+    auto bytes = readFileBytes(p);
+    if (!bytes) return std::nullopt;
+    return blake3Bytes(*bytes);
+}
+
+// Extracts `"key": "<64-hex>"` from a tiny generated JSON file (`shell-digest.json`,
+// `basecamp_shell_link_meta.json`) without pulling in external JSON libraries.
+std::optional<std::string> extractJsonStringField(const std::string& json, const std::string& key) {
+    const std::string needle = "\"" + key + "\"";
+    std::size_t pos = json.find(needle);
+    if (pos == std::string::npos) return std::nullopt;
+    pos = json.find(':', pos + needle.size());
+    if (pos == std::string::npos) return std::nullopt;
+    pos = json.find('"', pos + 1);
+    if (pos == std::string::npos) return std::nullopt;
+    const std::size_t end = json.find('"', pos + 1);
+    if (end == std::string::npos) return std::nullopt;
+    return json.substr(pos + 1, end - pos - 1);
+}
+
+std::string generateUuidV4() {
+    std::random_device rd;
+    std::array<std::uint8_t, 16> b{};
+    for (auto& x : b) x = static_cast<std::uint8_t>(rd() & 0xffu);
+    b[6] = static_cast<std::uint8_t>((b[6] & 0x0fu) | 0x40u);
+    b[8] = static_cast<std::uint8_t>((b[8] & 0x3fu) | 0x80u);
+    char buf[37];
+    std::snprintf(buf, sizeof(buf),
+                  "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+                  b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
+                  b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
+    return std::string(buf);
+}
+
+bool ensureDir0700(const fs::path& dir) {
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) return false;
+    ::chmod(dir.c_str(), 0700);
+    return true;
+}
+
+std::string envOr(const char* name, const std::string& fallback) {
+    if (const char* v = std::getenv(name); v && *v) return std::string(v);
+    return fallback;
+}
+
+void logFailure(const fs::path& sessionDir, const std::string& msg) {
+    std::cerr << "LogosBasecamp: " << msg << "\n";
+    if (!sessionDir.empty()) {
+        std::error_code ec;
+        fs::create_directories(sessionDir / "logs", ec);
+        std::ofstream out(sessionDir / "logs" / "launcher-error.log", std::ios::app);
+        if (out) out << msg << "\n";
+    }
+}
+
+void printUsage() {
+    std::cout
+        << "Usage: LogosBasecamp [options] [basecamp://...]\n"
+        << "Options:\n"
+        << "  --session-dir <dir>       logosd session directory\n"
+        << "  --user-dir <dir>          Basecamp user data directory\n"
+        << "  --mode <managed|external|remote>\n"
+        << "  --remote-endpoint <addr>  Remote node endpoint (remote mode)\n"
+        << "  --remote-node-name <name> Remote node name (remote mode)\n"
+        << "  --remote-runtime-id <id>  Remote runtime UUID (remote mode)\n"
+        << "  --dev-trust               Initialize trust.cbor with development=true\n"
+        << "  --timeout-ms <ms>         Startup / wait_window timeout (default 30000)\n"
+        << "  --no-wait-window          Skip wait_window RPC after daemon ready\n"
+        << "  --config-only             Write daemon-config.cbor & trust.cbor and exit 0\n"
+        << "  --help, -h                Show this help\n";
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::string home = envOr("HOME", "/tmp");
+    const std::string xdgState = envOr("XDG_STATE_HOME", home + "/.local/state");
+    const std::string xdgData = envOr("XDG_DATA_HOME", home + "/.local/share");
+
+    std::string sessionDir = xdgState + "/logos-basecamp/session";
+    std::string userDir = xdgData + "/logos-basecamp";
+    std::string nodeMode = "managed";
+    std::optional<std::string> remoteEndpoint;
+    std::optional<std::string> remoteNodeName;
+    std::optional<std::string> remoteRuntimeId;
+    bool devTrust = false;
+    bool noWaitWindow = false;
+    bool configOnly = false;
+    std::uint32_t timeoutMs = 30000u;
+    std::string linkUrl;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        auto needNext = [&](const char* flag) -> std::string {
+            if (i + 1 >= argc) {
+                std::cerr << "LogosBasecamp: missing value for " << flag << "\n";
+                std::exit(2);
+            }
+            return argv[++i];
+        };
+        if (arg == "--help" || arg == "-h") {
+            printUsage();
+            return 0;
+        } else if (arg == "--session-dir") {
+            sessionDir = needNext("--session-dir");
+        } else if (arg == "--user-dir") {
+            userDir = needNext("--user-dir");
+        } else if (arg == "--mode") {
+            nodeMode = needNext("--mode");
+        } else if (arg == "--remote-endpoint") {
+            remoteEndpoint = needNext("--remote-endpoint");
+        } else if (arg == "--remote-node-name") {
+            remoteNodeName = needNext("--remote-node-name");
+        } else if (arg == "--remote-runtime-id") {
+            remoteRuntimeId = needNext("--remote-runtime-id");
+        } else if (arg == "--dev-trust") {
+            devTrust = true;
+        } else if (arg == "--no-wait-window") {
+            noWaitWindow = true;
+        } else if (arg == "--config-only") {
+            configOnly = true;
+        } else if (arg == "--timeout-ms") {
+            timeoutMs = static_cast<std::uint32_t>(std::strtoul(needNext("--timeout-ms").c_str(), nullptr, 10));
+        } else if (arg.rfind("basecamp://", 0) == 0) {
+            linkUrl = arg;
+        } else if (!arg.empty() && arg[0] != '-') {
+            linkUrl = arg;
+        } else {
+            std::cerr << "LogosBasecamp: unknown option: " << arg << "\n";
+            return 2;
+        }
+    }
+
+    if (nodeMode != "managed" && nodeMode != "external" && nodeMode != "remote") {
+        std::cerr << "LogosBasecamp: --mode must be managed, external, or remote\n";
+        return 2;
+    }
+
+    const auto exeOpt = selfExecutablePath();
+    if (!exeOpt) {
+        logFailure(sessionDir, "unable to determine LogosBasecamp executable path");
+        return 1;
+    }
+    const fs::path binDir = fs::path(*exeOpt).parent_path();
+    const fs::path prefix = binDir.parent_path();
+
+    const fs::path logosdPath = binDir / "logosd";
+    const fs::path logosctlPath = binDir / "logosctl";
+    const fs::path moduleHostPath = binDir / "logos-module-host";
+    const fs::path qtHostPath = binDir / "lcn-qt-host";
+    const fs::path qtViewHostPath = binDir / "lcn-qt-view-host";
+
+#if defined(__APPLE__)
+    const fs::path shellLibPath = prefix / "lib" / "logos-core" / "libbasecamp_shell.dylib";
+#else
+    const fs::path shellLibPath = prefix / "lib" / "logos-core" / "libbasecamp_shell.so";
+#endif
+
+    const fs::path shareDir = prefix / "share" / "logos-basecamp";
+    const fs::path contractsDir = shareDir / "contracts";
+
+    // Fail-closed verification of companion metadata & shell binary hash.
+    auto checkFile = [&](const fs::path& p, const char* label) -> bool {
+        if (!fs::exists(p)) {
+            logFailure(sessionDir, std::string("missing companion ") + label + ": " + p.string());
+            return false;
+        }
+        return true;
+    };
+
+    if (!checkFile(logosctlPath, "logosctl") ||
+        !checkFile(moduleHostPath, "logos-module-host") ||
+        !checkFile(qtHostPath, "lcn-qt-host") ||
+        !checkFile(qtViewHostPath, "lcn-qt-view-host") ||
+        !checkFile(shellLibPath, "libbasecamp_shell") ||
+        !checkFile(shareDir / "shell-digest.json", "shell-digest.json") ||
+        !checkFile(contractsDir / "basecamp_shell.root", "basecamp_shell.root") ||
+        !checkFile(contractsDir / "consent_prompt.root", "consent_prompt.root") ||
+        !checkFile(contractsDir / "basecamp_shell.configuration-declaration.cbor", "shell config decl") ||
+        !checkFile(contractsDir / "basecamp_shell_link_meta.json", "basecamp_shell_link_meta.json")) {
+        return 1;
+    }
+
+    const auto digestJson = readFileText(shareDir / "shell-digest.json");
+    const auto expectedHex = digestJson ? extractJsonStringField(*digestJson, "digest") : std::nullopt;
+    const auto expectedHash = expectedHex ? parseHex32(*expectedHex) : std::nullopt;
+    const auto actualHash = blake3File(shellLibPath);
+    if (!expectedHash || !actualHash || *expectedHash != *actualHash) {
+        logFailure(sessionDir, "shell binary BLAKE3-256 digest mismatch against shell-digest.json");
+        return 1;
+    }
+
+    const auto primaryRootTxt = readFileText(contractsDir / "basecamp_shell.root");
+    const auto consentRootTxt = readFileText(contractsDir / "consent_prompt.root");
+    const auto linkMetaTxt = readFileText(contractsDir / "basecamp_shell_link_meta.json");
+    const auto configDeclBytes = readFileBytes(contractsDir / "basecamp_shell.configuration-declaration.cbor");
+
+    const auto primaryRoot = primaryRootTxt ? parseHex32(*primaryRootTxt) : std::nullopt;
+    const auto consentRoot = consentRootTxt ? parseHex32(*consentRootTxt) : std::nullopt;
+    const auto linkRootHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "contract_root") : std::nullopt;
+    const auto openLinkHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "open_link") : std::nullopt;
+    const auto waitWindowHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "wait_window") : std::nullopt;
+
+    const auto linkRoot = linkRootHex ? parseHex32(*linkRootHex) : std::nullopt;
+    const auto openLinkRoot = openLinkHex ? parseHex32(*openLinkHex) : std::nullopt;
+    const auto waitWindowRoot = waitWindowHex ? parseHex32(*waitWindowHex) : std::nullopt;
+
+    if (!primaryRoot || !consentRoot || !linkRoot || !openLinkRoot || !waitWindowRoot ||
+        !configDeclBytes || configDeclBytes->empty()) {
+        logFailure(sessionDir, "failed to parse basecamp_shell contract metadata in share/logos-basecamp/contracts/");
+        return 1;
+    }
+
+    const fs::path sessPath(sessionDir);
+    const fs::path runDir = sessPath / "run";
+    const fs::path stateDir = sessPath / "state";
+    const fs::path pmStateDir = stateDir / "modules" / "pm";
+    const fs::path storeStatePath = stateDir / "store" / "runtime-state.cbor";
+
+    if (!ensureDir0700(userDir)) {
+        logFailure(sessionDir, "failed to create owner-only user directory");
+        return 1;
+    }
+
+    const std::string placeholderRtId = generateUuidV4();
+
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = placeholderRtId;
+    spec.runDir = runDir.string();
+    spec.moduleHostPath = moduleHostPath.string();
+    spec.qtHostPath = qtHostPath.string();
+    spec.qtViewHostPath = qtViewHostPath.string();
+#if defined(__linux__)
+    spec.isLinux = true;
+    spec.forwardLdLibraryPathToQtHost = true;
+#else
+    spec.isLinux = false;
+    spec.forwardLdLibraryPathToQtHost = false;
+#endif
+
+    // Optional bundled `liblcn_call.so` override if present next to `libbasecamp_shell.so`.
+#if defined(__APPLE__)
+    const char* kLibExt = ".dylib";
+#else
+    const char* kLibExt = ".so";
+#endif
+    const fs::path cliLibPath = prefix / "lib" / "logos-core" / (std::string("liblcn_call") + kLibExt);
+    if (fs::exists(cliLibPath)) {
+        if (auto h = blake3File(cliLibPath)) {
+            spec.cliLibPath = cliLibPath.string();
+            spec.cliLibHash = *h;
+        }
+    }
+
+    // Optional companion `lcn_local_store` + `logos_package_manager` (`B1-C3`, `D1`).
+    // Roots are decoded directly from `share/logos-core/lcn_local_store/lcn_local_store.lcnbd`
+    // (never hand-typed!).
+    const fs::path localStoreDir = stateDir / "local-store";
+    const std::vector<std::uint8_t> emptyCatalogCbor = buildEmptyCatalogCbor();
+    const std::array<std::uint8_t, 32> emptyCatalogHash = blake3Bytes(emptyCatalogCbor);
+    bool wiredLocalStore = false;
+    {
+        const fs::path lsLib = prefix / "lib" / "logos-core" / (std::string("liblcn_local_store") + kLibExt);
+        const fs::path pmLib = prefix / "lib" / "logos-core" / (std::string("liblogos_package_manager") + kLibExt);
+        const fs::path lsShare = prefix / "share" / "logos-core" / "lcn_local_store";
+        const fs::path lsDeclPath = lsShare / "configuration-declaration.cbor";
+        const fs::path lsDescPath = lsShare / "lcn_local_store.lcnbd";
+        if (fs::exists(lsLib) && fs::exists(lsDeclPath) && fs::exists(lsDescPath)) {
+            auto lsHash = blake3File(lsLib);
+            auto lsDecl = readFileBytes(lsDeclPath);
+            auto lsDescBytes = readFileBytes(lsDescPath);
+            if (lsHash && lsDecl && lsDescBytes) {
+                if (auto descVal = logos::sdk::cbor::decode(*lsDescBytes);
+                    descVal && descVal->is(logos::sdk::cbor::Kind::Map)) {
+                    std::optional<std::array<std::uint8_t, 32>> lsPrimary;
+                    std::vector<std::array<std::uint8_t, 32>> lsImpls;
+                    if (const auto* docs = descVal->find("documents");
+                        docs && docs->is(logos::sdk::cbor::Kind::Array)) {
+                        for (const auto& doc : docs->items()) {
+                            if (!doc.is(logos::sdk::cbor::Kind::Map)) continue;
+                            const auto* place = doc.find("place");
+                            const auto* root = doc.find("root");
+                            if (!place || !place->is(logos::sdk::cbor::Kind::Text) ||
+                                !root || !root->is(logos::sdk::cbor::Kind::Bytes) ||
+                                root->data().size() != 32) {
+                                continue;
+                            }
+                            std::array<std::uint8_t, 32> r{};
+                            std::memcpy(r.data(), root->data().data(), 32);
+                            if (place->text_view() == "primary") {
+                                lsPrimary = r;
+                            } else if (place->text_view() == "interface") {
+                                lsImpls.push_back(r);
+                            }
+                        }
+                    }
+                    if (lsPrimary && !lsImpls.empty()) {
+                        logos::launcher::CompanionModuleSpec ls;
+                        ls.instance = "local_store";
+                        ls.module = "lcn_local_store";
+                        ls.libPath = lsLib.string();
+                        ls.blake3Hash = *lsHash;
+                        ls.placement = "process";
+                        ls.autoStart = true;
+                        ls.stateAssignment = "local_store";
+                        ls.primaryContract = *lsPrimary;
+                        ls.implements = std::move(lsImpls);
+                        ls.configDeclaration = std::move(*lsDecl);
+                        ls.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map({
+                            logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("root"),
+                                                    logos::sdk::cbor::Value::text(localStoreDir.string())},
+                        }));
+                        spec.extraModules.push_back(std::move(ls));
+                        wiredLocalStore = true;
+
+                        logos::launcher::PackageManagerSpec pm;
+                        pm.state = "pm";
+                        pm.storageName = "local";
+                        pm.storageInstance = "local_store";
+                        pm.catalogDigest = emptyCatalogHash;
+                        pm.allowRuntimePins = true;
+                        if (fs::exists(pmLib)) {
+                            if (auto pmHash = blake3File(pmLib)) {
+                                pm.libPath = pmLib.string();
+                                pm.libHash = *pmHash;
+                            }
+                        }
+                        spec.packageManager = std::move(pm);
+                    }
+                }
+            }
+        }
+    }
+
+    spec.shell.libPath = shellLibPath.string();
+    spec.shell.blake3Hash = *actualHash;
+    spec.shell.primaryRoot = *primaryRoot;
+    spec.shell.consentRoot = *consentRoot;
+    spec.shell.linkRoot = *linkRoot;
+    spec.shell.openLinkRoot = *openLinkRoot;
+    spec.shell.waitWindowRoot = *waitWindowRoot;
+    spec.shell.configDeclaration = *configDeclBytes;
+
+    spec.shellConfig.ctlSocket = (runDir / "logosctl.sock").string();
+    spec.shellConfig.cliSocket = (runDir / "lcn_call.sock").string();
+    spec.shellConfig.userDir = userDir;
+    spec.shellConfig.sessionDir = sessPath.string();
+    spec.shellConfig.pmStateDir = pmStateDir.string();
+    spec.shellConfig.nodeMode = nodeMode;
+    spec.shellConfig.remoteEndpoint = remoteEndpoint;
+    spec.shellConfig.remoteNodeName = remoteNodeName;
+    spec.shellConfig.remoteRuntimeId = remoteRuntimeId;
+    if (devTrust) spec.shellConfig.developmentTrust = true;
+
+    const auto daemonCfgCbor = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+
+    if (configOnly) {
+        if (!ensureDir0700(sessPath) || !ensureDir0700(runDir) || !ensureDir0700(stateDir)) {
+            logFailure(sessionDir, "failed to create owner-only session directories");
+            return 1;
+        }
+        if (!writeFileAtomic(sessPath / "daemon-config.cbor", daemonCfgCbor, 0600)) {
+            logFailure(sessionDir, "failed to write daemon-config.cbor");
+            return 1;
+        }
+        if (!fs::exists(sessPath / "trust.cbor")) {
+            const auto trustCbor = logos::launcher::DaemonConfigBuilder::buildInitialTrustCbor(devTrust);
+            if (!writeFileAtomic(sessPath / "trust.cbor", trustCbor, 0600)) {
+                logFailure(sessionDir, "failed to write initial trust.cbor");
+                return 1;
+            }
+        }
+        return 0;
+    }
+
+    // Initialize brand-new session via `logosctl init` (creates runtime-state.cbor,
+    // evidence key + binding, trust.cbor + mark, and daemon-config.cbor).
+    // Never delete a non-empty uninitialized session directory, and never clobber an
+    // existing initialized session's `daemon-config.cbor` (which may hold D1 installs).
+    if (!fs::exists(storeStatePath)) {
+        if (nodeMode != "managed") {
+            logFailure(sessionDir,
+                       "session is not initialized (" + storeStatePath.string() +
+                           " missing) in " + nodeMode + " mode");
+            return 1;
+        }
+        std::error_code ec;
+        if (fs::exists(sessPath, ec)) {
+            if (!fs::is_directory(sessPath, ec) || !fs::is_empty(sessPath, ec)) {
+                std::cerr << "LogosBasecamp: session directory " << sessPath.string()
+                          << " holds files but no runtime state (state/store/runtime-state.cbor); "
+                             "refusing to delete it.\n";
+                return 1;
+            }
+            ::chmod(sessPath.c_str(), 0700);
+        }
+        const fs::path tmpCfg =
+            fs::temp_directory_path() / ("lcn-bc-init-" + placeholderRtId.substr(0, 12) + ".cbor");
+        if (!writeFileAtomic(tmpCfg, daemonCfgCbor, 0600)) {
+            std::cerr << "LogosBasecamp: failed to write temporary init config " << tmpCfg.string() << "\n";
+            return 1;
+        }
+        logos::launcher::ProcessCommand initCmd;
+        initCmd.program = logosctlPath.string();
+        initCmd.args = {
+            "--session-dir",
+            sessPath.string(),
+            "init",
+            "--config",
+            "@" + tmpCfg.string(),
+        };
+        if (devTrust) {
+            initCmd.args.push_back("--development");
+        }
+        const auto initRes = logos::launcher::runPosixProcess(initCmd);
+        fs::remove(tmpCfg, ec);
+        if (initRes.exitCode != 0) {
+            std::cerr << "LogosBasecamp: logosctl init failed (exit " << initRes.exitCode
+                      << "): stderr=" << initRes.stdErr << " stdout=" << initRes.stdOut << "\n";
+            return 1;
+        }
+    }
+
+    // Ensure local content-addressed store directory and empty catalog object exist (0700 / 0600).
+    if (wiredLocalStore) {
+        if (!ensureDir0700(localStoreDir)) {
+            logFailure(sessionDir, "failed to create 0700 local-store directory");
+            return 1;
+        }
+        const fs::path catObj = localStoreDir / toHexLower(emptyCatalogHash);
+        if (!fs::exists(catObj)) {
+            if (!writeFileAtomic(catObj, emptyCatalogCbor, 0600)) {
+                logFailure(sessionDir, "failed to write empty catalog object");
+                return 1;
+            }
+        }
+    }
+
+    // Check if logosd is already running for this session.
+    logos::launcher::ProcessCommand statusCmd;
+    statusCmd.program = logosctlPath.string();
+    statusCmd.args = {"--session-dir", sessPath.string(), "daemon", "status"};
+    const auto statusRes = logos::launcher::runPosixProcess(statusCmd);
+
+    if (statusRes.exitCode != 0) {
+        if (nodeMode != "managed") {
+            logFailure(sessionDir, "daemon is not running in " + nodeMode + " mode: " + statusRes.stdErr);
+            return 1;
+        }
+        if (!fs::exists(logosdPath)) {
+            logFailure(sessionDir, "logosd executable not found at " + logosdPath.string());
+            return 1;
+        }
+        const fs::path logsDir = sessPath / "logs";
+        if (!ensureDir0700(logsDir)) {
+            logFailure(sessionDir, "failed to create owner-only logs directory " + logsDir.string());
+            return 1;
+        }
+        // Spawn `logosd` directly (detached, `setsid`, 0600 log) with strictly the allowlisted
+        // env vars required by `module_host_env` + `host_programs["qt-host"].env`.
+        // `logosd` in turn filters every child host strictly to its declared `env`
+        // (`qt-view-host` has no `env` key -> zero forwarded vars, never `LD_LIBRARY_PATH`).
+        std::vector<std::string> daemonEnvAllow = {
+            "HOME",
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XDG_RUNTIME_DIR",
+            "XDG_SESSION_TYPE",
+            "QT_QPA_PLATFORM",
+            "QT_QPA_PLATFORMTHEME",
+            "QT_PLUGIN_PATH",
+            "QT_SCALE_FACTOR",
+            "QT_AUTO_SCREEN_SCALE_FACTOR",
+            "QT_SCREEN_SCALE_FACTORS",
+            "LCN_QT_QML_DIR",
+            "LCN_QT_PLUGINS_DIR",
+            "XAUTHORITY",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+        };
+#if defined(__linux__)
+        daemonEnvAllow.push_back("LD_LIBRARY_PATH");
+#endif
+        std::string spawnErr;
+        if (!logos::launcher::spawnDetachedDaemon(
+                logosdPath.string(),
+                {"--session-dir", sessPath.string()},
+                sessPath.string(),
+                (logsDir / "logosd.log").string(),
+                daemonEnvAllow,
+                &spawnErr)) {
+            logFailure(sessionDir, "failed to start logosd: " + spawnErr);
+            return 1;
+        }
+
+        // Wait until logosd answers `daemon status` and `"shell"` is ready (or fails).
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        bool shellReady = false;
+        std::string lastStatusOut;
+        while (std::chrono::steady_clock::now() < deadline) {
+            logos::launcher::ProcessCommand stCmd;
+            stCmd.program = logosctlPath.string();
+            stCmd.args = {"--session-dir", sessPath.string(), "--json", "module", "list"};
+            const auto stRes = logos::launcher::runPosixProcess(stCmd);
+            if (stRes.exitCode == 0) {
+                lastStatusOut = stRes.stdOut;
+                const std::size_t pos = stRes.stdOut.find("\"instance\":\"shell\"");
+                if (pos != std::string::npos) {
+                    // Scan forward with brace depth tracking from inside the module object.
+                    int depth = 1;
+                    std::size_t end = pos;
+                    bool inStr = false;
+                    for (std::size_t i = pos; i < stRes.stdOut.size() && depth > 0; ++i) {
+                        const char ch = stRes.stdOut[i];
+                        if (ch == '"' && (i == 0 || stRes.stdOut[i - 1] != '\\')) {
+                            inStr = !inStr;
+                        } else if (!inStr) {
+                            if (ch == '{') ++depth;
+                            else if (ch == '}') {
+                                --depth;
+                                if (depth == 0) {
+                                    end = i + 1;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    const std::string slice = stRes.stdOut.substr(pos, end - pos);
+                    if (slice.find("\"state\":\"ready\"") != std::string::npos) {
+                        shellReady = true;
+                        break;
+                    }
+                    if (slice.find("\"state\":\"error\"") != std::string::npos) {
+                        logFailure(sessionDir, "shell module entered error state: " + slice);
+                        return 1;
+                    }
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!shellReady) {
+            logFailure(sessionDir,
+                       "timed out waiting for logosd + shell readiness; last status=" + lastStatusOut);
+            return 1;
+        }
+    } else {
+        // Daemon already running: ensure `"shell"` is started if it was stopped.
+        logos::launcher::ProcessCommand startShellCmd;
+        startShellCmd.program = logosctlPath.string();
+        startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "shell"};
+        (void)logos::launcher::runPosixProcess(startShellCmd);
+    }
+
+    if (!noWaitWindow) {
+        std::string waitErr;
+        if (!logos::launcher::waitShellWindow(
+                logosctlPath.string(), sessPath.string(), *linkRootHex, timeoutMs, &waitErr)) {
+            logFailure(sessionDir, "shell window did not become ready: " + waitErr);
+            return 1;
+        }
+    }
+
+    if (!linkUrl.empty()) {
+        std::string linkErr;
+        if (!logos::launcher::deliverOpenLink(
+                logosctlPath.string(), sessPath.string(), *linkRootHex, linkUrl, &linkErr)) {
+            logFailure(sessionDir, "failed to deliver basecamp:// link: " + linkErr);
+            return 1;
+        }
+    }
+
+    // Launcher exits immediately; logosd + lcn-qt-host + basecamp_shell stay alive!
+    return 0;
+}

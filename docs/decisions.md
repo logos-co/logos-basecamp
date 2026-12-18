@@ -65,3 +65,80 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - Libraries without symbol versions (harfbuzz, fontconfig) are outside the gate; only the start on the floor
     sees a function missing from them.
 - **Status:** built. The README's line waits for the first green `linux-floor` run on both runners.
+
+### G1260: `basecamp_shell` Logos module identity, contract split, and protected deployment configuration
+- **Kind:** decision (Phase 5 B1-A; `tier5-plans/b1-shell-module-plan.md`, `b1-shell-module-plan-review.md` `B1-C1`).
+- **Decision:**
+  - Module name is `basecamp_shell` (`libbasecamp_shell.{so,dylib}`, `trusted-native.list`, `host_program_assignments`), running inside `lcn-qt-host` under the non-reserved instance ID `"shell"` (omitting `target_instance` on D1's `"surface"` channel so `target_module: "basecamp_shell"` resolves cleanly).
+  - Contracts are split cleanly across `contracts/basecamp_shell.cddl` (primary), `contracts/basecamp_shell_link.cddl` (`open_link`, `wait_window`), and `logos-ui-contracts`'s `consent_prompt.cddl`, with zero hand-typed roots (verified by `generated-current` via `scripts/regen-contracts.sh`).
+  - Deployment configuration (`contracts/basecamp_shell_config.cddl`, `basecamp_shell_config.config`) is startup-only with no `default_artifact` and no `live_reconfiguration`, carrying `pm_state_dir` (`B1-C6`), socket paths, and node mode.
+- **Status:** built (Stage B1-A Linux).
+
+### G1261: Single-image `LcnQt::guard_widgets` and `Logos::DesignSystem` for `libbasecamp_shell`
+- **Kind:** decision (`Q2-C1`, `B2-C2`).
+- **Decision:**
+  - `libbasecamp_shell` links `LcnQt::guard_headers` ONLY — never `LcnQt::guard`, `LcnQt::guard_widgets`, or `Logos::DesignSystem`. All trusted-dialog and channel operations route through `lcn_trusted_qt_host_v1()` dynamically exported by `lcn-qt-host`; init fails closed if the table is NULL, wrong version, or lacks `trust_dialog`.
+  - Enforced by `nix/shell-single-image-gate.nix` (`shell-single-image-gate` + `shell-single-image-gate-negative`, `NC-B1-1`), which also verifies `lcn-qt-view-host` links `libQt6Quick` and ZERO `libQt6(Quick)?Widgets`.
+  - `src/CMakeLists.txt` exposes `BASECAMP_LINK_DESIGN_SYSTEM` (`OFF` in `main-ui-plugin-shell`) so `main_ui` shares `lcn-qt-host`'s single `Logos::DesignSystem` image cleanly.
+- **Status:** built & verified.
+
+### G1262: Shell QML `AllowedQtModules.h` compliance, Basic style, and empty `QML_IMPORT_PATH`
+- **Kind:** decision (Phase 5 B1-A).
+- **Decision:**
+  - All `src/Basecamp/**/*.qml` files remain strictly within `AllowedQtModules.h` (`lcn/qt/qml_imports.hpp`), Basic style, with empty `QML_IMPORT_PATH`.
+  - Enforced statically and at runtime by `tests/b1/tst_shell_qml_compliance.cpp` (`NC-B1-8`), proving `lcn::qt::sandbox::refusedModulesInProcess(&viewEngine)` is empty and a sandboxed view loads cleanly alongside shell engines.
+- **Status:** built & verified.
+
+### G1263: Migration of all 7 QML overlay decision dialogs to window-modal Qt Widgets `QDialog`s
+- **Kind:** decision (`O15`, `G1109`, `SPEC BCP l.386-387`).
+- **Decision:**
+  - Removed all 7 QML decision dialogs from `src/Basecamp/Shell/OverlayDialogs.qml` (leaving only non-interactive `linkFailedToast` and `sidebarTip`).
+  - Replaced them with window-modal (`Qt::WindowModal`), non-blocking (`open()`, never `exec()`), `WA_DeleteOnClose = false`, Cancel-default Qt Widgets dialogs in `app/dialogs/` (`TrustedInstallDialog`, `TrustedUninstallDialog`, `TrustedIntentChooserDialog`, `TrustedApprovalDialog`, `TrustedNoticeDialog`, `ConsentPromptDialog`) routed through `TrustedDialogUtil` -> `trust_dialog`.
+  - Untrusted app/publisher text is rendered strictly with `Qt::PlainText` + `Qt::NoTextInteraction` separated from authenticated identifiers. Verified by `tests/b1/tst_trusted_dialogs.cpp` (`NC-B1-7`).
+- **Status:** built & verified.
+
+### G1264: `consent_prompt` provider and custom undo-free `SecretInputWidget`
+- **Kind:** decision (`CONSENT-PROMPT.md` §2, `B1-C2`, `G1166`).
+- **Decision:**
+  - Implemented `logos::dialogs::SecretInputWidget` (`app/dialogs/SecretInputWidget.{h,cpp}`): a custom `QWidget` (not `QLineEdit`) with `lcnSecretField = true`, `Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText`, masked bullets, zero undo history, and direct `std::vector<char>` buffer wiped with `logos::sdk::secure_zero`.
+  - Implemented `logos::lcn::ConsentPromptService` (`app/lcn/ConsentPromptService.{h,cpp}`): locality/remote/system-service refusal (`not-local`), normative §2.2 UTF-8/control/BiDi/8-line validator, queue bounds (1 pending per caller, 16 global), foreground rule S2, 3-refusal-in-60s -> 30s cooldown, cancel & shutdown drain, and zero-sensitive logging (neither secret bytes nor `failure.code`/`failure.detail` logged).
+  - Verified by `tests/b1/tst_consent_prompt.cpp` (`NC-B1-6`).
+- **Status:** built & verified.
+
+### G1265: Stage B1-A Linux Form A embedding via `LcnQt::embed` and C2 `"surface"` channel
+- **Kind:** decision (Phase 5 B1-A).
+- **Decision:**
+  - `logos::views::FormAViewManager` (`app/views/FormAViewManager.{h,cpp}`) wraps `LcnQt::embed`'s `FormACompositor`, `FormAChannelHost`, and `FormAFileService` over `lcn_trusted_qt_host_v1::register_channel_handler` and `register_trusted_dialog_observer`.
+  - Opening any trusted Widgets dialog immediately flips `FormACompositor::isTrustedDialogOpen()` to `true`, revoking Wayland keyboard focus from embedded views (`NC-B1-7`).
+  - Unresponsive views surface a non-blocking "Stop App" banner calling async `stop_module` (never killing view processes directly).
+- **Status:** built & verified.
+
+### G1267: Pre-write installer verification (`ViewPackageVerifier`, `B1-C6`)
+- **Kind:** decision (Phase 5 B1-A, `B1-C6`, `SPEC CONFIGURATION l.134`).
+- **Decision:**
+  - `logos::lcn::ViewPackageVerifier` (`app/lcn/ViewPackageVerifier.{h,cpp}`) runs in `StoreOrder` BEFORE any protected `logosd` write (`set-package-pin`, `configure-module-install`, `create_module`).
+  - Reads `<pm_state_dir>/install/index.cbor` and `r/<rid>/record.cbor` with `O_NOFOLLOW` and verifies `manifest_commitment` matches `InstallPlan.approved` BEFORE inspecting `r/<rid>/a/`.
+  - Verifies every view module is consumer-only, has no `qt_view.config` `default_artifact` or `live_reconfiguration: true`, has zero `module-binary` inside `<view_module>/`, matches format-1 stub via `lcn_sc_check` + on-disk BLAKE3-256 (refusing `stub_format > 1` with an upgrade hint), and passes `lcn::view_kit::checkPaths`.
+  - Verified by `tests/b1/tst_view_verifier.cpp` (`NC-B1-2`, `NC-B1-3`).
+- **Status:** built & verified.
+
+### G1268: `D1` ordered `configure-module-install` / reverse `clear-module-install` & explicit CA policy (`B1-C3`)
+- **Kind:** decision (Phase 5 B1-A, `B1-C1`, `B1-C3`).
+- **Decision:**
+  - Added `configureModuleInstall`, `clearModuleInstall`, `moduleInstallConfig`, and explicit `placement` on `setPackagePin` to `app/lcn/DaemonCtlClient.{h,cpp}`, wired into `StoreOrder` and LIFO `UninstallOrder`.
+  - `launcher/DaemonConfigBuilder.{h,cpp}` omits `dc.ui_views`, sets `permissions.profile = "logos-core-nim.permission-profile.v3"`, explicitly lists `"lcn_call"`, `"shell"`, and built-in reader backends in `package_manager.readers`, writes explicit CA rules for `"shell"` and `intents_module` (including `method_root_invoke_intent` for `package_manager_ui_backend` and user app backends), never retains `call_audit` commitments on `consent_prompt`, and grants `lcn_call` route/call access ONLY to `basecamp_shell_link` (`open_link`, `wait_window`), NEVER `consent_prompt` (`NC-B1-4`).
+- **Status:** built & verified.
+
+### G1269: Lightweight zero-Qt launcher, stdin-only `basecamp://` activation, and Managed-mode Quit (`B1-C5`)
+- **Kind:** decision (Phase 5 B1-A, `B1-C5`).
+- **Decision:**
+  - `launcher/` builds a zero-Qt `LogosBasecamp` binary that verifies `libbasecamp_shell` BLAKE3-256 against `share/logos-basecamp/shell-digest.json`, initializes/starts `logosd` in Managed mode, calls `wait_window`, delivers `basecamp://` links via `logosctl call basecamp_shell --instance shell --contract <link_root> open_link url=@-` (strictly on stdin, never `argv`, verified by `tst_link_activation`, `NC-B1-5`), and exits 0.
+  - Managed-mode Quit stops open views asynchronously then sends `shutdown_runtime` on `logosctl.sock` (`cancelAtClose = false`); External/Remote mode leaves `logosd` running and sends `stop_module("shell")`.
+- **Status:** built & verified.
+
+### G1270: Single-source shell digest writer (`scripts/write-shell-digest.py`) and Linux floor preservation (`B1` §13.2 #2)
+- **Kind:** decision (Phase 5 B1-A, `G1202`).
+- **Decision:**
+  - `scripts/write-shell-digest.py` computes the BLAKE3-256 of `libbasecamp_shell` once and emits both `bin/trusted-native.list` (`basecamp_shell <hex>`) and `share/logos-basecamp/shell-digest.json` atomically; verified by `shell-single-image-gate`.
+  - `host_programs["qt-host"].env` forwards `LD_LIBRARY_PATH` on Linux while `host_programs["qt-view-host"]` omits `env` (zero forwarded variables; `logosd` rejects an explicit empty `env: []`), preserving `$ORIGIN` RPATH, `glibc-gate` (Ubuntu 26.04 glibc 2.43 floor), and `host-sonames-gate`.
+- **Status:** built & verified (Stage B1-A Linux; Stage B1-B macOS Form B pending `Q4`/`D2`).

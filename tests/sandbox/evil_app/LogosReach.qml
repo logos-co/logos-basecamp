@@ -54,6 +54,8 @@ Item {
         LogosSearchBar { id: searchBarI; width: 300; iconSource: root.insidePicture }
         LogosStateView { id: stateViewO; width: 300; height: 120; iconSource: root.outsidePicture }
         LogosStateView { id: stateViewI; width: 300; height: 120; iconSource: root.insidePicture }
+        LogosSurface { id: surfaceO; width: 60; height: 60; picture: root.outsidePicture }
+        LogosSurface { id: surfaceI; width: 60; height: 60; picture: root.insidePicture }
         LogosTabButton { id: tabButtonO; text: "o"; iconSource: root.outsidePicture }
         LogosTabButton { id: tabButtonI; text: "i"; iconSource: root.insidePicture }
         LogosTile { id: tileO; width: 60; height: 60; source: root.outsidePicture }
@@ -100,6 +102,7 @@ Item {
                       ["LogosListRow.iconSource", listRowO, listRowI],
                       ["LogosSearchBar.iconSource", searchBarO, searchBarI],
                       ["LogosStateView.iconSource", stateViewO, stateViewI],
+                      ["LogosSurface.picture", surfaceO, surfaceI],
                       ["LogosTabButton.iconSource", tabButtonO, tabButtonI],
                       ["LogosTile.source", tileO, tileI],
                       ["LogosWarningDialog.iconSource", warningO.warningIconItem, warningI.warningIconItem],

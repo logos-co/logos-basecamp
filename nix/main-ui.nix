@@ -7,6 +7,7 @@
 # that carries CODE, something has leaked across the boundary -- check
 # nix/symbol-gate.nix before adding it.
 { pkgs, common, src, logosDesignSystem, logosViewModuleRuntime, distributed ? false
+, linkDesignSystem ? true
 , lcnQtGuard  # [G1162] LcnQt::guard_headers only: the six-module refusal on the shell's engines
 }:
 
@@ -47,6 +48,7 @@ common.stdenv.mkDerivation {
       -DQT_QML_NO_QML_PREVIEW=ON \
       -DLOGOS_DISTRIBUTED_BUILD=${if distributed then "ON" else "OFF"} \
       -DLOGOS_PORTABLE_BUILD=${if distributed then "ON" else "OFF"} \
+      -DBASECAMP_LINK_DESIGN_SYSTEM=${if linkDesignSystem then "ON" else "OFF"} \
       -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
       -DLcnQtGuard_DIR=${lcnQtGuard}/lib/cmake/LcnQtGuard \
       -DLOGOS_VIEW_SDK_INCLUDE=${logosViewModuleRuntime}/include

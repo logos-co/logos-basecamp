@@ -1,0 +1,73 @@
+#pragma once
+// LinkDelivery.h: Cold-start & warm-start `basecamp://` link delivery and `wait_window`
+// via `logosctl call` (`G1263`, `B1-C1`, `B1-C3`, `NC-B1-5`).
+//
+// SECURITY INVARIANT (`NC-B1-5`):
+//   - `deliverOpenLink` MUST pass `url=@-` in `argv` and write the URL strictly to the child's
+//     stdin pipe. The URL MUST NEVER appear in `argv` (neither as a raw argument nor as `url=<url>`).
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace logos::launcher {
+
+struct ProcessCommand {
+    std::string program;
+    std::vector<std::string> args;
+    std::string stdinBytes;
+};
+
+struct ProcessResult {
+    int exitCode = -1;
+    std::string stdOut;
+    std::string stdErr;
+};
+
+using CommandRunner = std::function<ProcessResult(const ProcessCommand&)>;
+
+// Default POSIX fork/exec + stdin pipe runner (zero shell interpolation!).
+ProcessResult runPosixProcess(const ProcessCommand& cmd);
+
+// Spawns a detached daemon (`logosd`) in its own session (`setsid`), redirecting stdin to
+// `/dev/null` and stdout/stderr to `logPath` (0600), forwarding ONLY `envAllowlist` variables
+// currently present in this process's environment.
+bool spawnDetachedDaemon(const std::string& program,
+                         const std::vector<std::string>& args,
+                         const std::string& workDir,
+                         const std::string& logPath,
+                         const std::vector<std::string>& envAllowlist,
+                         std::string* errorOut = nullptr);
+
+// Builds the exact `logosctl call` command for `basecamp_shell_link.open_link`.
+// Guarantees `url=@-` in `args` and places `url` strictly in `stdinBytes`.
+ProcessCommand buildOpenLinkCommand(const std::string& logosctlPath,
+                                    const std::string& sessionDir,
+                                    const std::string& linkContractRootHex,
+                                    const std::string& url);
+
+// Builds the exact `logosctl call` command for `basecamp_shell_link.wait_window`.
+ProcessCommand buildWaitWindowCommand(const std::string& logosctlPath,
+                                      const std::string& sessionDir,
+                                      const std::string& linkContractRootHex,
+                                      std::uint32_t timeoutMs = 30000u);
+
+// Delivers a `basecamp://` link to `"shell"` via `logosctl call ... open_link url=@-`.
+// Refuses empty URLs or URLs containing NUL/control characters before spawning.
+bool deliverOpenLink(const std::string& logosctlPath,
+                     const std::string& sessionDir,
+                     const std::string& linkContractRootHex,
+                     const std::string& url,
+                     std::string* errorOut = nullptr,
+                     const CommandRunner& runner = {});
+
+// Waits for `"shell"` to report its window visible via `basecamp_shell_link.wait_window`.
+bool waitShellWindow(const std::string& logosctlPath,
+                     const std::string& sessionDir,
+                     const std::string& linkContractRootHex,
+                     std::uint32_t timeoutMs = 30000u,
+                     std::string* errorOut = nullptr,
+                     const CommandRunner& runner = {});
+
+}  // namespace logos::launcher
