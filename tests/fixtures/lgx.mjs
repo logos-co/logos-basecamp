@@ -187,6 +187,22 @@ export function makeBadApp(outDir) {
   return outFile;
 }
 
+// The first `bytes` bytes of a valid package: a gzip stream cut short, which
+// no reader can open. Copied byte for byte, NOT run through makeLgx or the
+// lgx CLI (they would refuse it).
+export function makeTruncatedLgx(sourceLgx, outDir, opts = {}) {
+  const { bytes = 200, fileName = "trunc.lgx" } = opts;
+  const whole = readFileSync(sourceLgx);
+  if (whole.length <= bytes) {
+    throw new Error(
+      `makeTruncatedLgx: ${sourceLgx} is ${whole.length} bytes, nothing to cut at ${bytes}`);
+  }
+  const outFile = join(outDir, fileName);
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(outFile, whole.subarray(0, bytes));
+  return outFile;
+}
+
 export function readLgxManifest(lgxPath) {
   const out = execFileSync("tar", ["-xzOf", lgxPath, "manifest.json"],
     { encoding: "utf-8" });
