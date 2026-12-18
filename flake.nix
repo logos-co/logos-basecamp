@@ -539,6 +539,8 @@ PY
           qml-tests = qmlTests;
           mock-tests = mockTests;
           sandbox-test = sandboxTest;
+          # [G1165] The port's evil_app is the library's, apart from each one's own files.
+          evil-app-same = import ./nix/evil-app-same.nix { inherit pkgs src; library = logos-qt-host; };
           live-daemon-test = liveDaemonTest;
           phase5-e2e-test = phase5E2ETest;
         }
@@ -579,6 +581,9 @@ PY
           host-sonames-gate = import ./nix/host-sonames.nix { inherit pkgs; bundle = binBundleDir; };
           host-sonames-gate-negative =
             let
+              # A loader that is not this architecture's: the old rule (anything under /lib or /lib64) passed it.
+              otherLoader = if pkgs.stdenv.hostPlatform.isx86_64 then "/lib/ld-linux-aarch64.so.1"
+                else "/lib64/ld-linux-x86-64.so.2";
               listWith = name: text: pkgs.runCommand name { } ''
                 cat ${./nix/host-libraries.txt} > $out
                 printf '%s\n' ${lib.escapeShellArg text} >> $out
@@ -620,6 +625,43 @@ PY
                   '';
                   list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
                   expect = [ "unlisted libz.so.1" "elsewhere libz.so.1" ];
+                }
+                # [Fable's code review of the Q1 leftovers, points 2 and 3] Real files from patchelf, so the
+                # controls prove what the gate reads of what readelf prints, not only its logic.
+                {
+                  name = "run paths that leave the bundle";
+                  dir = pkgs.runCommand "bundle-with-run-paths-out" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
+                    mkdir -p $out/lib
+                    cp ${lib.getLib pkgs.libpng}/lib/libpng16.so.16 ${lib.getLib pkgs.zlib}/lib/libz.so.1 $out/lib/
+                    chmod u+w $out/lib/*
+                    patchelf --set-rpath '$ORIGIN:$ORIGIN/../../made-up:/opt/made-up/lib' $out/lib/libpng16.so.16
+                    patchelf --remove-rpath $out/lib/libz.so.1
+                  '';
+                  list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
+                  expect = [ "runpath $ORIGIN/../../made-up" "runpath /opt/made-up/lib" ];
+                }
+                {
+                  name = "a program whose interpreter is the other architecture's loader";
+                  dir = pkgs.runCommand "bundle-with-the-other-loader" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
+                    mkdir -p $out/lib $out/bin
+                    cp ${pkgs.hello}/bin/hello $out/bin/
+                    chmod u+w $out/bin/hello
+                    patchelf --remove-rpath --set-interpreter ${otherLoader} $out/bin/hello
+                  '';
+                  list = pkgs.writeText "host-libraries-libc" "libc.so.6 libc6\n";
+                  expect = [ "interpreter ${otherLoader}" "unlisted ${baseNameOf otherLoader}" ];
+                }
+                {
+                  name = "a link in lib/ to a library outside the bundle";
+                  dir = pkgs.runCommand "bundle-with-a-link-out" { nativeBuildInputs = [ pkgs.patchelf ]; } ''
+                    mkdir -p $out/lib
+                    cp ${lib.getLib pkgs.libpng}/lib/libpng16.so.16 $out/lib/
+                    chmod u+w $out/lib/*
+                    patchelf --set-rpath '$ORIGIN' $out/lib/libpng16.so.16
+                    ln -s ${lib.getLib pkgs.zlib}/lib/libz.so.1 $out/lib/libz.so.1
+                  '';
+                  list = pkgs.writeText "host-libraries-glibc" "libc.so.6 libc6\nlibm.so.6 libc6\n";
+                  expect = [ "unlisted libz.so.1" "outside lib/libz.so.1" ];
                 }
               ];
             };
@@ -738,8 +780,7 @@ PY
         qml-tests = self.packages.${system}.qml-tests;
         mock-tests = self.packages.${system}.mock-tests;
         sandbox-test = self.packages.${system}.sandbox-test;
-        # [G1165] The port's evil_app is the library's, apart from each one's own files.
-        evil-app-same = import ./nix/evil-app-same.nix { inherit pkgs; src = ./.; library = logos-qt-host; };
+        evil-app-same = self.packages.${system}.evil-app-same;
         live-daemon-test = self.packages.${system}.live-daemon-test;
         phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
         # [q1 item 5 plan §6] What is released is built and audited by the checks too.

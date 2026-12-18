@@ -38,9 +38,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     loader's), and the packages it opens or reads only at run time, which the clean VM's maps proved.
     `host-sonames-gate` holds `bin-bundle-dir` to the list both ways: a name some file needs (`DT_NEEDED`, or a
     program's interpreter) that the bundle carries nowhere the loader looks (`lib/`, or a folder the file's own
-    `$ORIGIN` run path names) must be on the list, and every name on it must be needed. A library held where the
-    loader does not look, a run path outside the bundle and an interpreter that is not the host's are findings
-    too. `host-sonames-gate-negative` has four controls. CI's `linux-floor` installs the list's packages, and
+    `$ORIGIN` run path names) must be on the list, and every name on it must be needed. Only a file whose real
+    path is in the bundle carries or holds a name. A library held where the loader does not look, a run path
+    that leaves the bundle, a link that leaves it and an interpreter that is not the architecture's loader are
+    findings too. `host-sonames-gate-negative` has seven controls, the last three on files made with patchelf. CI's `linux-floor` installs the list's packages, and
     `linux-floor-check.sh` (check 6) finds each name on the runner with `ldconfig` and its package with
     `dpkg -S`. The README's list of host libraries names exactly the list's packages.
   - CI's `linux-floor` job starts the AppImage it builds on GitHub's Ubuntu 26.04 runners, x86-64 and arm64

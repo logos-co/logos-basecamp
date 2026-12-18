@@ -265,6 +265,10 @@ jobs:
       - name: Sandbox test
         run: nix build .#sandbox-test -L
 
+      # The port's evil_app is logos-qt-host's, apart from each one's own files (G1165).
+      - name: The evil app is the library's
+        run: nix build .#evil-app-same --no-link -L
+
       # Built so the cache carries them: module repos' `nix run .#ui-dev` runs
       # these hosts.
       - name: Standalone hosts
