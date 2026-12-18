@@ -5,7 +5,7 @@
 # Taken in the control host (the host's build but for the confinement call) once a view importing every
 # module on the one list (View entries) and the four Logos modules is up, so each library that carries
 # resources is loaded. Recorded on Linux at Qt 6.12.1 and the design system Basecamp pins
-# (3f21d345); recorded again at a change of either pin (the run's list: host_resources.found.txt).
+# (3154821d); recorded again at a change of either pin (the run's list: host_resources.found.txt).
 # No Qt Widgets: the host links logos-qt-host's LcnQt::guard without its trusted-dialog helper, so Qt
 # Widgets' resources (its styles' images) are not in the process.
 #
@@ -405,7 +405,9 @@
 :/qt-project.org/shapes/shaders_ng/wireframe.frag.qsb.mv2qsb
 :/qt-project.org/shapes/shaders_ng/wireframe.vert.qsb
 :/qt-project.org/shapes/shaders_ng/wireframe.vert.qsb.mv2qsb
+:/qt/qml/Logos/Controls/CardShadow.qml
 :/qt/qml/Logos/Controls/LogosAbstractButton.qml
+:/qt/qml/Logos/Controls/LogosAccountItem.qml
 :/qt/qml/Logos/Controls/LogosArtwork.qml
 :/qt/qml/Logos/Controls/LogosBadge.qml
 :/qt/qml/Logos/Controls/LogosButton.qml
@@ -432,11 +434,13 @@
 :/qt/qml/Logos/Controls/LogosNotice.qml
 :/qt/qml/Logos/Controls/LogosPaginator.qml
 :/qt/qml/Logos/Controls/LogosProgressBar.qml
+:/qt/qml/Logos/Controls/LogosQrCode.qml
 :/qt/qml/Logos/Controls/LogosRadioButton.qml
 :/qt/qml/Logos/Controls/LogosScrollBar.qml
 :/qt/qml/Logos/Controls/LogosScrollView.qml
 :/qt/qml/Logos/Controls/LogosSearchBar.qml
 :/qt/qml/Logos/Controls/LogosSearchToggle.qml
+:/qt/qml/Logos/Controls/LogosSegmentedControl.qml
 :/qt/qml/Logos/Controls/LogosSelectableText.qml
 :/qt/qml/Logos/Controls/LogosSlider.qml
 :/qt/qml/Logos/Controls/LogosSpinBox.qml
@@ -446,6 +450,7 @@
 :/qt/qml/Logos/Controls/LogosStageLane.qml
 :/qt/qml/Logos/Controls/LogosStatCard.qml
 :/qt/qml/Logos/Controls/LogosStateView.qml
+:/qt/qml/Logos/Controls/LogosSurface.qml
 :/qt/qml/Logos/Controls/LogosSwitch.qml
 :/qt/qml/Logos/Controls/LogosTabBar.qml
 :/qt/qml/Logos/Controls/LogosTabButton.qml
@@ -453,6 +458,7 @@
 :/qt/qml/Logos/Controls/LogosTableColumn.qml
 :/qt/qml/Logos/Controls/LogosText.qml
 :/qt/qml/Logos/Controls/LogosTextArea.qml
+:/qt/qml/Logos/Controls/LogosTextContextMenu.qml
 :/qt/qml/Logos/Controls/LogosTextField.qml
 :/qt/qml/Logos/Controls/LogosTile.qml
 :/qt/qml/Logos/Controls/LogosToast.qml
@@ -463,6 +469,7 @@
 :/qt/qml/Logos/Controls/LogosWarningDialog.qml
 :/qt/qml/Logos/Controls/LongPressToolTips.qml
 :/qt/qml/Logos/Controls/qmldir
+:/qt/qml/Logos/Controls/qrcodegen.js
 :/qt/qml/Logos/Icons/LogosIcons.qml
 :/qt/qml/Logos/Icons/icons/arrow-left-double-line.svg
 :/qt/qml/Logos/Icons/icons/arrow-left-s-line.svg

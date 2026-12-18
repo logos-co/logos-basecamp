@@ -25,7 +25,9 @@
 #include "IShellHost.h"
 #include "IShellView.h"
 #include "win_dll_search.h"
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
 #include <lcn/qt/ViewLog.h>
+#endif
 #include <QPluginLoader>
 #ifdef Q_OS_MAC
     #include "trafficLightsTitleBar.h"
@@ -34,16 +36,20 @@
 
 Window::Window(ICoreRuntime* core,
                const LogosBasecamp::HostProfile& hostProfile,
-               IntentsModuleHost* intentsHost, QWidget *parent)
+               IntentsModuleHost* intentsHost,
+               QWidget *parent,
+               const lcn_trusted_qt_host_v1_t* hostTable,
+               std::function<void()> quitHandler)
     : QMainWindow(parent)
     , m_core(core)
+    , m_quitHandler(std::move(quitHandler))
     , m_trayIcon(nullptr)
     , m_trayIconMenu(nullptr)
     , m_showHideAction(nullptr)
     , m_quitAction(nullptr)
 {
     setObjectName(QStringLiteral("logosMainWindow"));
-    setupUi(hostProfile, intentsHost);
+    setupUi(hostProfile, intentsHost, hostTable);
     createTrayIcon();
 #ifdef Q_OS_MAC
     createMenuBar();
@@ -100,7 +106,9 @@ Window::~Window()
     }
 }
 
-void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModuleHost* intentsHost)
+void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile,
+                     IntentsModuleHost* intentsHost,
+                     const lcn_trusted_qt_host_v1_t* hostTable)
 {
     // The UI shell is a Qt plugin — plugins/main_ui/main_ui.{so,dylib,dll} —
     // reached through IShellView / IShellHost. It gets a QWidget* out and eight
@@ -112,7 +120,7 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
     // destroys them explicitly and in order.
     m_backend     = new MainUIBackend(m_core, hostProfile, intentsHost, nullptr);
     m_hostAdapter = new ShellHostAdapter(m_backend, nullptr);
-    m_trustedDialogs = new logos::dialogs::TrustedDialogsController(m_backend, this, nullptr, nullptr);
+    m_trustedDialogs = new logos::dialogs::TrustedDialogsController(m_backend, this, hostTable, nullptr);
 
     QString pluginExtension;
     #if defined(Q_OS_WIN)
@@ -142,8 +150,10 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
                qUtf8Printable(mainUiPluginPath), qUtf8Printable(loader.errorString()));
     }
     QObject* mainUiInstance = loader.instance();
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
     // The shell's second file: a line whose category lives in main_ui is the shell's (lcn/qt/ViewLog.h).
     if (mainUiInstance) ::lcn::qt::sandbox::addEmbedderModule(mainUiInstance->metaObject());
+#endif
 
     // A real cast, not QMetaObject::invokeMethod("createWidget"): the string
     // form is a silent-failure path — change an argument type and both sides
@@ -593,7 +603,12 @@ void Window::quitApplication()
     if (m_trayIcon) {
         m_trayIcon->hide();
     }
-    
+
+    if (m_quitHandler) {
+        m_quitHandler();
+        return;
+    }
+
     // Quit the application
     QApplication::quit();
 } 

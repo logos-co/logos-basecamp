@@ -1027,7 +1027,7 @@ private slots:
             QVERIFY2(m.captured(2) != QLatin1String("1"),
                      qUtf8Printable(m.captured(1) + QStringLiteral(": a picture outside showed:\n") + r.all()));
         }
-        QCOMPARE(rows, 15);
+        QCOMPARE(rows, 16);
         QVERIFY2(r.all().contains(QRegularExpression(QStringLiteral("LOGOSREACH LogosArtwork\\.source address=(?!1\\b)"))),
                  qUtf8Printable(r.all()));
         QVERIFY2(r.all().contains(QRegularExpression(QStringLiteral("LOGOSREACH LogosLink\\.href activated=\\S+/logosreach\\.png"))),

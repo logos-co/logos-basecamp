@@ -11,12 +11,14 @@
 #include "utils/BasecampAppMeta.h"
 #include "utils/DependencyEntry.h"
 #include "utils/InstalledIntegrity.h"
-#include "views/FilePick.h"
 #include "views/IViewSurfaceHost.h"
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
+#include "views/FilePick.h"
 #include "views/InProcessQmlSurface.h"
 #include "views/ViewHostConfinement.h"
 #ifdef Q_OS_LINUX
 #include "views/WaylandProcessQmlSurface.h"
+#endif
 #endif
 
 #include <logos/qt/contract_desc.hpp>
@@ -81,6 +83,21 @@ std::vector<std::uint8_t> hexToBytes(const QString& hex)
 }
 
 }  // namespace
+
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+namespace {
+PluginLoader::FormASurfaceFactory& formASurfaceFactorySlot()
+{
+    static PluginLoader::FormASurfaceFactory s_factory;
+    return s_factory;
+}
+}  // namespace
+
+void PluginLoader::setFormASurfaceFactory(FormASurfaceFactory factory)
+{
+    formASurfaceFactorySlot() = std::move(factory);
+}
+#endif
 
 PluginLoader::PluginLoader(CoreModuleManager* coreModuleManager, QObject* parent)
     : QObject(parent)
@@ -198,7 +215,7 @@ void PluginLoader::startLoadVerified(const PluginLoadRequest& incoming)
             refuse(QStringLiteral("no core runtime"));
             return;
         }
-#ifndef LOGOS_MOCK_BACKEND
+#if !defined(LOGOS_MOCK_BACKEND) && !defined(LOGOS_BASECAMP_SHELL_MODULE)
         // [G967 on] The app's backend is the instance logosd paired with the app's view instance
         // when the package was installed (logosd's `view-pairs`), not a name derived from the app's.
         auto* lcn = m_coreModuleManager->lcnRuntime();
@@ -302,6 +319,51 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
 
 void PluginLoader::mountSurface(const PluginLoadRequest& request)
 {
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    // [B1-A] Under `basecamp_shell` (`lcn-qt-host`), apps open as sandboxed Q5 view modules over
+    // Form A (`FormAViewManager` + `C2` `"surface"` channel). Never fall back to in-process QML!
+    auto& factory = formASurfaceFactorySlot();
+    if (!factory) {
+        setLoading(request.name, false);
+        emit pluginLoadFailed(request.name, QStringLiteral("Form A view host is not initialized"));
+        return;
+    }
+    logos::views::ViewSurfaceSpec spec;
+    spec.appName = request.name;
+    spec.installDir = request.installDir;
+    spec.qmlViewPath = request.qmlViewPath;
+    spec.iconPath = request.iconPath;
+    spec.backendModule = request.backendModule;
+    spec.readyTimeoutMs = kBackendReadyTimeoutMs;
+
+    logos::views::IViewSurfaceHost* surface = factory(this);
+    if (!surface) {
+        setLoading(request.name, false);
+        emit pluginLoadFailed(request.name, QStringLiteral("Could not allocate Form A view surface for %1").arg(request.name));
+        return;
+    }
+    const QString appName = request.name;
+    const QString backendMod = request.backendModule;
+    connect(surface, &logos::views::IViewSurfaceHost::surfaceReady, this,
+            [this, surface, appName, backendMod](const QString& name, QWidget*) {
+                if (m_intentsHost && !backendMod.isEmpty())
+                    m_intentsHost->registerBackend(appName, backendMod);
+                setLoading(name, false);
+                emit surfaceLoaded(name, surface);
+            });
+    connect(surface, &logos::views::IViewSurfaceHost::surfaceFailed, this,
+            [this, surface](const QString& name, const QString& error) {
+                surface->deleteLater();
+                setLoading(name, false);
+                emit pluginLoadFailed(name, error);
+            });
+    connect(surface, &logos::views::IViewSurfaceHost::backendCrashed, this,
+            [this](const QString& name) {
+                emit moduleBackendStopped(name);
+            });
+    surface->load(spec);
+    return;
+#else
     if (request.qmlViewPath.isEmpty() || !QFile::exists(request.qmlViewPath)) {
         setLoading(request.name, false);
         emit pluginLoadFailed(request.name,
@@ -513,6 +575,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
         return;
     }
     surface->load(spec);
+#endif
 }
 
 void PluginLoader::viewClosed(const QString& name)

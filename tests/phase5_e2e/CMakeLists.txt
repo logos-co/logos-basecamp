@@ -20,6 +20,13 @@ enable_testing()
 set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 include(${BASECAMP_APP}/ViewHostSandbox.cmake)
 
+set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
+set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
+find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+
 add_executable(phase5_e2e_test
     phase5_e2e_test.cpp
 
@@ -37,6 +44,7 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/lcn/WorkerThreads.cpp
     ${BASECAMP_APP}/lcn/GrantBuilder.cpp
     ${BASECAMP_APP}/lcn/SensitivePrompt.cpp
+    ${BASECAMP_APP}/lcn/ViewPackageVerifier.cpp
     ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp
 
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
@@ -99,6 +107,8 @@ target_include_directories(phase5_e2e_test PRIVATE
     ${BASECAMP_APP}
     ${BASECAMP_APP}/interfaces
     ${BASECAMP_APP}/utils
+    "${LCN_STUBCHECK_DIR}/include"
+    "${LCN_VIEW_KIT_DIR}/include"
 )
 
 target_link_libraries(phase5_e2e_test PRIVATE
@@ -120,6 +130,10 @@ target_link_libraries(phase5_e2e_test PRIVATE
     LogosSdkQt::qt
     BasecampInstaller::qt
     BasecampInstaller::core
+    "${LCN_VIEW_KIT_CORE_LIB}"
+    "${LCN_STUBCHECK_LIB}"
+    "${LCN_VIEWSTUB_LIB}"
+    "${LCN_BLAKE3_LIB}"
     LogosViewModule::view_cbor
     LogosSdk::sdk
 )

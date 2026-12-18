@@ -89,6 +89,10 @@ struct NodeConnectionConfig {
     // Basecamp's built-in apps as configured view pairs (G984), written for a session Basecamp
     // initializes: empty, managed mode takes them from the bundle (BuiltInPairs.h).
     std::vector<BuiltInAppSpec> builtInApps;
+    // [B1-C6] Package Manager state dir (`<session>/state/modules/pm`) and `qt_view.config`
+    // configuration declaration CBOR path for pre-write `ViewPackageVerifier` checks.
+    QString pmStateDir;
+    QString qtViewConfigDeclPath;
 };
 
 struct ModuleRecordInfo {
@@ -170,6 +174,9 @@ public:
 
     QString activeSessionDir() const { return m_activeSessionDir; }
     QString runDir() const { return m_runDir; }
+    QString runtimeInstanceId() const { return m_runtimeInstanceId; }
+    QString pmStateDir() const;
+    QString qtViewConfigDeclPath() const;
     QString ctlSocketPath() const { return m_ctlSocketPath; }
     QString cliSocketPath() const { return m_cliSocketPath; }
     QString shellSocketPath() const { return m_shellSocketPath; }

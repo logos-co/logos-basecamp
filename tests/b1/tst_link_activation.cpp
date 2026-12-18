@@ -107,6 +107,11 @@ void testDaemonConfigPolicy() {
             sawQtHost = true;
             assert(env && env->is(Kind::Array));
             assert(arrayHasText(*env, "LD_LIBRARY_PATH"));
+            // [B1A-R5] Never forward plugin-hijack / view-widening vars.
+            assert(!arrayHasText(*env, "QT_QPA_PLATFORMTHEME"));
+            assert(!arrayHasText(*env, "QT_PLUGIN_PATH"));
+            assert(!arrayHasText(*env, "LCN_QT_QML_DIR"));
+            assert(!arrayHasText(*env, "LCN_QT_PLUGINS_DIR"));
         } else if (name->text_view() == "qt-view-host") {
             sawQtViewHost = true;
             // `logosd` rejects explicit empty `"env": []`; omitting `"env"` means zero forwarded vars.
@@ -208,6 +213,13 @@ void testDaemonConfigPolicy() {
                         }
                     }
                 }
+            } else if (isShell && sk == "runtime-control") {
+                const Value* evs = sc.find("events");
+                assert(evs && evs->is(Kind::Array));
+                // [B1A-R3] Canonical bare RcEvent names including inventory_changed.
+                assert(arrayHasText(*evs, "inventory_changed"));
+                assert(arrayHasText(*evs, "module_state_changed"));
+                assert(arrayHasText(*evs, "execution_state_changed"));
             } else if (isShell && sk == "module-execution") {
                 shellHasRcAndExec = true;
             }

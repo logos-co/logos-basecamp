@@ -2,7 +2,7 @@
 
 #include "MainUIBackend.h"
 #include "utils/LogosBasecampPaths.h"
-#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
+#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR) && !defined(LOGOS_BASECAMP_SHELL_MODULE)
 #include "views/WaylandProcessQmlSurface.h"
 #endif
 
@@ -104,7 +104,7 @@ QString ShellHostAdapter::themesDirectory() const
 void ShellHostAdapter::setViewDensity(const QString& density)
 {
     // A view in the shell's process reads the shell's own store; only a view host needs telling.
-#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
+#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR) && !defined(LOGOS_BASECAMP_SHELL_MODULE)
     logos::views::WaylandProcessQmlSurface::setPersonsDensity(density);
 #else
     Q_UNUSED(density);

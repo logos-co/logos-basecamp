@@ -153,6 +153,31 @@ void testLocalityAndRemoteRefusal() {
     });
     assert(got && !out.hasSecret && out.failureCode == "not-local");
 
+    // 4. [B1A-R4] Empty caller.runtimeId refused with `not-local`.
+    got = false;
+    logos::lcn::ConsentCallerIdentity emptyRtCaller{"", "wallet_backend", "wallet_backend", false};
+    svc.submitPrompt(emptyRtCaller, req, [&](logos::lcn::ConsentPromptOutcome&& o) {
+        got = true;
+        out = std::move(o);
+    });
+    assert(got && !out.hasSecret && out.failureCode == "not-local");
+
+    // 5. [B1A-R4] Unresolved localRuntimeId fails closed with `unavailable` (never fails open!).
+    svc.setLocalRuntimeId("");
+    got = false;
+    svc.submitPrompt(localCaller, req, [&](logos::lcn::ConsentPromptOutcome&& o) {
+        got = true;
+        out = std::move(o);
+    });
+    assert(got && !out.hasSecret && out.failureCode == "unavailable");
+    got = false;
+    svc.submitPrompt(emptyRtCaller, req, [&](logos::lcn::ConsentPromptOutcome&& o) {
+        got = true;
+        out = std::move(o);
+    });
+    assert(got && !out.hasSecret && out.failureCode == "unavailable");
+    svc.setLocalRuntimeId("rt-local-1");
+
     std::cout << "[PASS] testLocalityAndRemoteRefusal\n";
 }
 

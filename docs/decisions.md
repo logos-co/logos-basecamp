@@ -70,6 +70,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Kind:** decision (Phase 5 B1-A; `tier5-plans/b1-shell-module-plan.md`, `b1-shell-module-plan-review.md` `B1-C1`).
 - **Decision:**
   - Module name is `basecamp_shell` (`libbasecamp_shell.{so,dylib}`, `trusted-native.list`, `host_program_assignments`), running inside `lcn-qt-host` under the non-reserved instance ID `"shell"` (omitting `target_instance` on D1's `"surface"` channel so `target_module: "basecamp_shell"` resolves cleanly).
+  - `libbasecamp_shell.so` hosts the real Basecamp `Window`, `MainUIBackend`, `ShellHostAdapter`, `TrustedDialogsController`, `plugins/main_ui/main_ui.so` (`mainUIPluginShell`), `LcnCoreRuntime` (`ExternalLocal`), `LinkUrlInbox` / `LinkRequestCoordinator`, and `FormAViewManager` / `FormASurfaceHost`.
+  - Linux `packages.${system}.{app,appDistributed,bin-bundle-dir,bin-appimage}` are cut over to Stage B1-A (`nix/app-b1.nix`), while Stage-2 is preserved as `packages.${system}.app-stage2` (and macOS remains on Stage-2 until Stage B1-B).
   - Contracts are split cleanly across `contracts/basecamp_shell.cddl` (primary), `contracts/basecamp_shell_link.cddl` (`open_link`, `wait_window`), and `logos-ui-contracts`'s `consent_prompt.cddl`, with zero hand-typed roots (verified by `generated-current` via `scripts/regen-contracts.sh`).
   - Deployment configuration (`contracts/basecamp_shell_config.cddl`, `basecamp_shell_config.config`) is startup-only with no `default_artifact` and no `live_reconfiguration`, carrying `pm_state_dir` (`B1-C6`), socket paths, and node mode.
 - **Status:** built (Stage B1-A Linux).
@@ -78,7 +80,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Kind:** decision (`Q2-C1`, `B2-C2`).
 - **Decision:**
   - `libbasecamp_shell` links `LcnQt::guard_headers` ONLY — never `LcnQt::guard`, `LcnQt::guard_widgets`, or `Logos::DesignSystem`. All trusted-dialog and channel operations route through `lcn_trusted_qt_host_v1()` dynamically exported by `lcn-qt-host`; init fails closed if the table is NULL, wrong version, or lacks `trust_dialog`.
-  - Enforced by `nix/shell-single-image-gate.nix` (`shell-single-image-gate` + `shell-single-image-gate-negative`, `NC-B1-1`), which also verifies `lcn-qt-view-host` links `libQt6Quick` and ZERO `libQt6(Quick)?Widgets`.
+  - Enforced by `nix/shell-single-image-gate.nix` (`shell-single-image-gate` on `app`, `shell-single-image-gate-bundle` on `bin-bundle-dir`, and `shell-single-image-gate-negative`, `NC-B1-1`), which checks `libbasecamp_shell` defines zero `LcnQt::guard*` and zero `Logos::DesignSystem`, `plugins/main_ui/main_ui.so` defines zero `Logos::DesignSystem`, `lcn-qt-view-host` is a native ELF linking `libQt6Quick` and ZERO `libQt6(Quick)?Widgets`, and live `b3sum` of `libbasecamp_shell` matches both `bin/trusted-native.list` and `share/logos-basecamp/shell-digest.json` (with a planted 1-byte tamper negative control).
   - `src/CMakeLists.txt` exposes `BASECAMP_LINK_DESIGN_SYSTEM` (`OFF` in `main-ui-plugin-shell`) so `main_ui` shares `lcn-qt-host`'s single `Logos::DesignSystem` image cleanly.
 - **Status:** built & verified.
 
@@ -101,8 +103,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Kind:** decision (`CONSENT-PROMPT.md` §2, `B1-C2`, `G1166`).
 - **Decision:**
   - Implemented `logos::dialogs::SecretInputWidget` (`app/dialogs/SecretInputWidget.{h,cpp}`): a custom `QWidget` (not `QLineEdit`) with `lcnSecretField = true`, `Qt::ImhHiddenText | Qt::ImhSensitiveData | Qt::ImhNoPredictiveText`, masked bullets, zero undo history, and direct `std::vector<char>` buffer wiped with `logos::sdk::secure_zero`.
-  - Implemented `logos::lcn::ConsentPromptService` (`app/lcn/ConsentPromptService.{h,cpp}`): locality/remote/system-service refusal (`not-local`), normative §2.2 UTF-8/control/BiDi/8-line validator, queue bounds (1 pending per caller, 16 global), foreground rule S2, 3-refusal-in-60s -> 30s cooldown, cancel & shutdown drain, and zero-sensitive logging (neither secret bytes nor `failure.code`/`failure.detail` logged).
-  - Verified by `tests/b1/tst_consent_prompt.cpp` (`NC-B1-6`).
+  - Implemented `logos::lcn::ConsentPromptService` (`app/lcn/ConsentPromptService.{h,cpp}`): fail-closed locality gate (`unavailable` when `m_localRuntimeId` is empty, `not-local` when `caller.runtimeId` is empty or differs from `m_localRuntimeId` or caller is a system service / remote mode), normative §2.2 UTF-8/control/BiDi/8-line validator, queue bounds (1 pending per caller, 16 global), foreground rule S2, 3-refusal-in-60s -> 30s cooldown, cancel & shutdown drain, and zero-sensitive logging (neither secret bytes nor `failure.code`/`failure.detail` logged).
+  - Verified by `tests/b1/tst_consent_prompt.cpp` (`NC-B1-6`, `NC-B1A-R4`).
 - **Status:** built & verified.
 
 ### G1265: Stage B1-A Linux Form A embedding via `LcnQt::embed` and C2 `"surface"` channel
@@ -116,29 +118,31 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 ### G1267: Pre-write installer verification (`ViewPackageVerifier`, `B1-C6`)
 - **Kind:** decision (Phase 5 B1-A, `B1-C6`, `SPEC CONFIGURATION l.134`).
 - **Decision:**
-  - `logos::lcn::ViewPackageVerifier` (`app/lcn/ViewPackageVerifier.{h,cpp}`) runs in `StoreOrder` BEFORE any protected `logosd` write (`set-package-pin`, `configure-module-install`, `create_module`).
-  - Reads `<pm_state_dir>/install/index.cbor` and `r/<rid>/record.cbor` with `O_NOFOLLOW` and verifies `manifest_commitment` matches `InstallPlan.approved` BEFORE inspecting `r/<rid>/a/`.
-  - Verifies every view module is consumer-only, has no `qt_view.config` `default_artifact` or `live_reconfiguration: true`, has zero `module-binary` inside `<view_module>/`, matches format-1 stub via `lcn_sc_check` + on-disk BLAKE3-256 (refusing `stub_format > 1` with an upgrade hint), and passes `lcn::view_kit::checkPaths`.
-  - Verified by `tests/b1/tst_view_verifier.cpp` (`NC-B1-2`, `NC-B1-3`).
+  - `logos::lcn::ViewPackageVerifier` (`app/lcn/ViewPackageVerifier.{h,cpp}`) is wired into `LcnCoreRuntime::storeOps()` (`StoreOrder`) and runs BEFORE any protected `logosd` write (`set-package-pin`, `configure-module-install`, `create_module`).
+  - Fails closed if `opts.qtViewConfigSchemaRoot` or `opts.qtViewConfigSubtreeRoot` is zero (`NC-B1A-R7`).
+  - Reads `<pm_state_dir>/install/index` (matching `logos_core/pm/installed.cddl`), `r/<rid>/m/record.<generation>` (verifying `record` / `manifest_commitment` matches `InstallPlan.approved` BEFORE reading `r/<rid>/a/`), and `r/<rid>/m/manifest.cbor` using `O_NOFOLLOW`.
+  - Verifies every view module is consumer-only (rejecting non-array or non-empty `implements`), declares `configuration.root == "qt_view.config"` with valid `[SPEC PM §4]` / `[Q5-C1]` 4-key `schema_commitment` (and matching 32-byte `schema_subtree_root` if a 5th key is present, rejecting unknown keys), has no `default_artifact` or non-bool/true `live_reconfiguration`, has zero `module-binary` inside `<view_module>/`, matches format-1 stub via `lcn_sc_check` + on-disk BLAKE3-256 (refusing `stub_format > 1` with an upgrade hint), and passes `lcn::view_kit::checkPaths`.
+  - Verified by `tests/b1/tst_view_verifier.cpp` (`NC-B1-2`, `NC-B1-3`, `NC-B1A-R7`) and live Q5 install/uninstall/evil-stub rejection in `nix/b1-e2e-test.nix`.
 - **Status:** built & verified.
 
 ### G1268: `D1` ordered `configure-module-install` / reverse `clear-module-install` & explicit CA policy (`B1-C3`)
 - **Kind:** decision (Phase 5 B1-A, `B1-C1`, `B1-C3`).
 - **Decision:**
-  - Added `configureModuleInstall`, `clearModuleInstall`, `moduleInstallConfig`, and explicit `placement` on `setPackagePin` to `app/lcn/DaemonCtlClient.{h,cpp}`, wired into `StoreOrder` and LIFO `UninstallOrder`.
-  - `launcher/DaemonConfigBuilder.{h,cpp}` omits `dc.ui_views`, sets `permissions.profile = "logos-core-nim.permission-profile.v3"`, explicitly lists `"lcn_call"`, `"shell"`, and built-in reader backends in `package_manager.readers`, writes explicit CA rules for `"shell"` and `intents_module` (including `method_root_invoke_intent` for `package_manager_ui_backend` and user app backends), never retains `call_audit` commitments on `consent_prompt`, and grants `lcn_call` route/call access ONLY to `basecamp_shell_link` (`open_link`, `wait_window`), NEVER `consent_prompt` (`NC-B1-4`).
+  - Added `configureModuleInstall`, `clearModuleInstall`, `moduleInstallConfig`, and explicit `placement` on `setPackagePin` to `app/lcn/DaemonCtlClient.{h,cpp}`, wired live into `LcnCoreRuntime::storeOps()` (`StoreOrder`) and `LcnCoreRuntime::runUninstallJob()` (LIFO `UninstallOrder`), verified live in `nix/b1-e2e-test.nix`.
+  - `launcher/DaemonConfigBuilder.{h,cpp}` omits `dc.ui_views`, sets `permissions.profile = "logos-core-nim.permission-profile.v3"`, explicitly lists `"lcn_call"`, `"shell"`, and built-in reader backends in `package_manager.readers`, subscribes `"shell"` to canonical `logos.runtime_control.*` events including `"inventory_changed"`, writes explicit CA rules for `"shell"` and `intents_module` (including `method_root_invoke_intent` for `package_manager_ui_backend` and user app backends), omits plugin-hijack/view-widening env vars (`QT_QPA_PLATFORMTHEME`, `QT_PLUGIN_PATH`, `LCN_QT_QML_DIR`, `LCN_QT_PLUGINS_DIR`) from both `qt-host.env` and `logosd` `envp`, never retains `call_audit` commitments on `consent_prompt`, and grants `lcn_call` route/call access ONLY to `basecamp_shell_link` (`open_link`, `wait_window`), NEVER `consent_prompt` (`NC-B1-4`).
 - **Status:** built & verified.
 
 ### G1269: Lightweight zero-Qt launcher, stdin-only `basecamp://` activation, and Managed-mode Quit (`B1-C5`)
 - **Kind:** decision (Phase 5 B1-A, `B1-C5`).
 - **Decision:**
-  - `launcher/` builds a zero-Qt `LogosBasecamp` binary that verifies `libbasecamp_shell` BLAKE3-256 against `share/logos-basecamp/shell-digest.json`, initializes/starts `logosd` in Managed mode, calls `wait_window`, delivers `basecamp://` links via `logosctl call basecamp_shell --instance shell --contract <link_root> open_link url=@-` (strictly on stdin, never `argv`, verified by `tst_link_activation`, `NC-B1-5`), and exits 0.
+  - `launcher/` builds a zero-Qt `LogosBasecamp` binary that resolves `libexec/logos-core/logos-module-host`, supports full §7.1 CLI flags (`--new-instance`, `--uri`, `--intents-attention`, `--node-mode`, `--development-trust`, `--remote-*`, `--width`, `--height`, positional URLs), verifies `libbasecamp_shell` BLAKE3-256 against `share/logos-basecamp/shell-digest.json`, writes temp files exclusively (`O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC`) inside `0700` `userDir`/`sessionDir`, initializes/starts `logosd` in Managed mode, calls `wait_window`, delivers `basecamp://` links via `logosctl call basecamp_shell --instance shell --contract <link_root> open_link url=@-` (strictly on stdin, never `argv`, verified by `tst_link_activation`, `NC-B1-5`), stays alive under FUSE `APPIMAGE` until daemon exit (and exits 0 immediately otherwise).
+  - `basecamp_shell`'s `open_link` routes strictly through `LinkUrlInbox` -> `LinkRequestCoordinator`, enforcing `docs/presentation-profile.md` §6 link admission (`"web": true` opt-in, untrusted requester, startup registry-load deadline, `linkFailedToast`).
   - Managed-mode Quit stops open views asynchronously then sends `shutdown_runtime` on `logosctl.sock` (`cancelAtClose = false`); External/Remote mode leaves `logosd` running and sends `stop_module("shell")`.
 - **Status:** built & verified.
 
 ### G1270: Single-source shell digest writer (`scripts/write-shell-digest.py`) and Linux floor preservation (`B1` §13.2 #2)
 - **Kind:** decision (Phase 5 B1-A, `G1202`).
 - **Decision:**
-  - `scripts/write-shell-digest.py` computes the BLAKE3-256 of `libbasecamp_shell` once and emits both `bin/trusted-native.list` (`basecamp_shell <hex>`) and `share/logos-basecamp/shell-digest.json` atomically; verified by `shell-single-image-gate`.
+  - `scripts/write-shell-digest.py` computes the BLAKE3-256 of `libbasecamp_shell` once and emits both `bin/trusted-native.list` (`basecamp_shell <hex>`) and `share/logos-basecamp/shell-digest.json` atomically; in `flake.nix`'s `dirBundler`, it is re-run AFTER all `patchelf` / `glibc-repoint.nix` passes, and `dirBundler` unwraps the B1-A ELFs (`LogosBasecamp`, `lcn-qt-host`, `lcn-qt-view-host`, `logosd`, `logosctl`) from `nix-bundle-dir`'s `#!/bin/sh` wrappers with `lib/qt-6 -> qt` for `HostPaths`; verified by `shell-single-image-gate` (`app`) and `shell-single-image-gate-bundle` (`bin-bundle-dir`).
   - `host_programs["qt-host"].env` forwards `LD_LIBRARY_PATH` on Linux while `host_programs["qt-view-host"]` omits `env` (zero forwarded variables; `logosd` rejects an explicit empty `env: []`), preserving `$ORIGIN` RPATH, `glibc-gate` (Ubuntu 26.04 glibc 2.43 floor), and `host-sonames-gate`.
 - **Status:** built & verified (Stage B1-A Linux; Stage B1-B macOS Form B pending `Q4`/`D2`).

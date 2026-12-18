@@ -81,12 +81,19 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
 
   HOST_BIN="$(resolve_image "$ROOT/bin/LogosBasecamp")"
   [ -e "$HOST_BIN" ] || { echo "FATAL: no bin/LogosBasecamp in bundle"; exit 1; }
+  _ext="${if isDarwin then "dylib" else "so"}"
+  QT_HOST_BIN=""
+  SHELL_MOD=""
+  if [ -e "$ROOT/bin/lcn-qt-host" ] && [ -e "$ROOT/lib/logos-core/libbasecamp_shell.$_ext" ]; then
+    QT_HOST_BIN="$(resolve_image "$ROOT/bin/lcn-qt-host")"
+    SHELL_MOD="$(resolve_image "$ROOT/lib/logos-core/libbasecamp_shell.$_ext")"
+  fi
 
   ${pkgs.lib.optionalString negativeControl ''
     mkdir -p "$ROOT/plugins/negative_control"
-    _ext="${if isDarwin then "dylib" else "so"}"
-    cp "$HOST_BIN" "$ROOT/plugins/negative_control/main_ui.$_ext"
-    echo "NEGATIVE CONTROL: planted LogosBasecamp into plugins/negative_control/main_ui.$_ext; gate MUST reject."
+    PLANT_SRC="${if isDarwin then "$HOST_BIN" else "\${SHELL_MOD:-$HOST_BIN}"}"
+    cp "$PLANT_SRC" "$ROOT/plugins/negative_control/main_ui.$_ext"
+    echo "NEGATIVE CONTROL: planted host/shell binary into plugins/negative_control/main_ui.$_ext; gate MUST reject."
   ''}
 
   SHELL_PLUGINS=()
@@ -96,22 +103,30 @@ pkgs.runCommand "logos-basecamp-symbol-gate${pkgs.lib.optionalString negativeCon
   [ "''${#SHELL_PLUGINS[@]}" -gt 0 ] || { echo "FATAL: no main_ui plugin found"; exit 1; }
 
   echo "host binary   = ''${HOST_BIN#$ROOT/}"
+  [ -n "$QT_HOST_BIN" ] && echo "qt host       = ''${QT_HOST_BIN#$ROOT/}"
+  [ -n "$SHELL_MOD" ]   && echo "shell module  = ''${SHELL_MOD#$ROOT/}"
   printf 'shell plugins = '; for c in "''${SHELL_PLUGINS[@]}"; do printf '%s ' "''${c#$ROOT/}"; done; echo
 
   echo
-  echo "== Anchor check: LogosBasecamp defines logos::lcn:: symbols (non-vacuous) =="
-  valid "$HOST_BIN"
-  lcn_n=$(all_names "$HOST_BIN" | grep -Ec 'logos::lcn::' || true)
-  if [ "$lcn_n" -gt 0 ]; then note "LogosBasecamp logos::lcn::" "$lcn_n  OK"
-  else bad "LogosBasecamp logos::lcn::" "0  EXPECTED > 0 (vacuous demangler?)"; fi
+  echo "== Anchor check: host/shell defines logos::lcn:: and lcn::qt:: symbols (non-vacuous) =="
+  LCN_ANCHOR="''${SHELL_MOD:-$HOST_BIN}"
+  QT_ANCHOR="''${QT_HOST_BIN:-$HOST_BIN}"
+  valid "$LCN_ANCHOR"
+  lcn_n=$(all_names "$LCN_ANCHOR" | grep -Ec 'logos::lcn::' || true)
+  if [ "$lcn_n" -gt 0 ]; then note "$(basename "$LCN_ANCHOR") logos::lcn::" "$lcn_n  OK"
+  else bad "$(basename "$LCN_ANCHOR") logos::lcn::" "0  EXPECTED > 0 (vacuous demangler?)"; fi
 
-  qt_n=$(all_names "$HOST_BIN" | grep -Ec 'lcn::qt::(sandbox::)?(configure|installViewLog|trustDialog|refuseViewFolders)' || true)
-  if [ "$qt_n" -gt 0 ]; then note "LogosBasecamp lcn::qt:: (the guard library)" "$qt_n  OK"
-  else bad "LogosBasecamp lcn::qt:: (the guard library)" "0  EXPECTED > 0 (not linked?)"; fi
+  valid "$QT_ANCHOR"
+  qt_n=$(all_names "$QT_ANCHOR" | grep -Ec 'lcn::qt::(sandbox::)?(configure|installViewLog|trustDialog|refuseViewFolders)' || true)
+  if [ "$qt_n" -gt 0 ]; then note "$(basename "$QT_ANCHOR") lcn::qt:: (the guard library)" "$qt_n  OK"
+  else bad "$(basename "$QT_ANCHOR") lcn::qt:: (the guard library)" "0  EXPECTED > 0 (not linked?)"; fi
 
   echo
   echo "== Check 1: ZERO legacy symbols in any in-process image =="
-  for img in "$HOST_BIN" "''${SHELL_PLUGINS[@]}"; do
+  CHECK_IMGS=("$HOST_BIN" "''${SHELL_PLUGINS[@]}")
+  [ -n "$QT_HOST_BIN" ] && CHECK_IMGS+=("$QT_HOST_BIN")
+  [ -n "$SHELL_MOD" ]   && CHECK_IMGS+=("$SHELL_MOD")
+  for img in "''${CHECK_IMGS[@]}"; do
     valid "$img" || continue
     n=$(names "$img" | grep -Ec "$LEGACY_RE" || true)
     if [ "$n" -eq 0 ]; then note "$(basename "$img") legacy" "0  OK"

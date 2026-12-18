@@ -1,8 +1,12 @@
 cmake_minimum_required(VERSION 3.24)
 project(basecamp_shell LANGUAGES C CXX)
 
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
+
 # `libbasecamp_shell.{so,dylib}`: Logos Basecamp shell module running inside `lcn-qt-host`
-# (`G1260`, `G1261`, `G1264`, `G1265`, `B1-C1`, `B1-C2`, `B2-C2`).
+# (`G1260`, `G1261`, `G1264`, `G1265`, `B1-C1`, `B1-C2`, `B2-C2`, `B1A-R1`).
 #
 # CRITICAL SINGLE-IMAGE INVARIANTS (enforced by `shell-single-image-gate`):
 #   1. NEVER link `LcnQt::guard` or `LcnQt::guard_widgets`! Link ONLY header-only
@@ -14,11 +18,12 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 
 set(QT_QML_NO_QML_PREVIEW ON CACHE BOOL "" FORCE)
-add_compile_definitions(QT_NO_QML_DEBUGGER)
+add_compile_definitions(QT_NO_QML_DEBUGGER LOGOS_BASECAMP_SHELL_MODULE=1)
 
 find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
 find_package(LcnQtGuard CONFIG REQUIRED)
@@ -26,6 +31,7 @@ find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 find_package(BasecampInstallerCommon CONFIG REQUIRED)
+find_package(ICU REQUIRED COMPONENTS uc i18n)
 
 set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
 set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
@@ -51,7 +57,17 @@ if(UNIX AND NOT APPLE)
         ../app/views/FormAViewManager.cpp
     )
     list(APPEND SHELL_EXTRA_LIBS LcnQt::embed)
+elseif(APPLE)
+    list(APPEND SHELL_EXTRA_SOURCES
+        ../app/macos/trafficLightsTitleBar.h
+        ../app/macos/trafficLightsTitleBar.cpp
+        ../app/macos/macWindowStyle.h
+        ../app/macos/macWindowStyle.mm
+    )
+    list(APPEND SHELL_EXTRA_LIBS "-framework Cocoa" "-framework QuartzCore")
 endif()
+
+option(LOGOS_PORTABLE_BUILD "Build as a portable/distributed shell" OFF)
 
 add_library(basecamp_shell SHARED
     ../contracts/generated/basecamp_shell_module.cpp
@@ -59,16 +75,55 @@ add_library(basecamp_shell SHARED
     BasecampShellModule.cpp
     ShellRuntimeAdapter.h
     ShellRuntimeAdapter.cpp
+
+    ../app/window.h
+    ../app/window.cpp
+    ../app/resources.qrc
+
+    ../app/interfaces/ICoreRuntime.h
+    ../app/interfaces/IComponent.h
+    ../app/interfaces/IShellHost.h
+    ../app/interfaces/IShellView.h
+    ../app/interfaces/InstallEnums.h
+    ../app/interfaces/ShellSections.h
+    ../app/interfaces/BasecampModelRoles.h
+    ../app/interfaces/DefaultApps.h
+
+    ../app/lcn/ShortSocketDir.h
+    ../app/lcn/ShortSocketDir.cpp
     ../app/lcn/DaemonCtlClient.h
     ../app/lcn/DaemonCtlClient.cpp
+    ../app/lcn/LcnCallClient.h
+    ../app/lcn/LcnCallClient.cpp
+    ../app/lcn/ShellClient.h
+    ../app/lcn/ShellClient.cpp
+    ../app/lcn/ViewConnection.h
+    ../app/lcn/ViewConnection.cpp
+    ../app/lcn/ViewPairs.h
+    ../app/lcn/ViewPairs.cpp
+    ../app/lcn/BuiltInPairs.h
+    ../app/lcn/BuiltInPairs.cpp
+    ../app/lcn/StoreOrder.h
+    ../app/lcn/StoreOrder.cpp
+    ../app/lcn/ModuleList.h
+    ../app/lcn/ModuleList.cpp
+    ../app/lcn/UninstallOrder.h
+    ../app/lcn/UninstallOrder.cpp
     ../app/lcn/WorkerThreads.h
     ../app/lcn/WorkerThreads.cpp
+    ../app/lcn/StoreOrderRunner.h
+    ../app/lcn/StoreOrderRunner.cpp
+    ../app/lcn/GrantBuilder.h
+    ../app/lcn/GrantBuilder.cpp
+    ../app/lcn/SensitivePrompt.h
+    ../app/lcn/SensitivePrompt.cpp
     ../app/lcn/ConsentPromptService.h
     ../app/lcn/ConsentPromptService.cpp
     ../app/lcn/ViewPackageVerifier.h
     ../app/lcn/ViewPackageVerifier.cpp
-    ../app/links/LinkUrl.h
-    ../app/links/LinkUrl.cpp
+    ../app/lcn/LcnCoreRuntime.h
+    ../app/lcn/LcnCoreRuntime.cpp
+
     ../app/dialogs/TrustedDialogUtil.h
     ../app/dialogs/TrustedDialogUtil.cpp
     ../app/dialogs/SecretInputWidget.h
@@ -85,8 +140,107 @@ add_library(basecamp_shell SHARED
     ../app/dialogs/TrustedApprovalDialog.cpp
     ../app/dialogs/TrustedNoticeDialog.h
     ../app/dialogs/TrustedNoticeDialog.cpp
+    ../app/dialogs/TrustedDialogsController.h
+    ../app/dialogs/TrustedDialogsController.cpp
+
+    ../app/views/IViewSurfaceHost.h
+    ../app/views/FilePick.h
+    ../app/views/FilePick.cpp
+    ../app/views/ViewHostConfinement.h
+    ../app/views/ViewHostConfinement.cpp
+
+    ../app/utils/AccessPolicyOption.h
+    ../app/utils/AccessPolicyOption.cpp
+    ../app/utils/BasecampAppMeta.h
+    ../app/utils/BasecampAppMeta.cpp
+    ../app/utils/HostProfile.h
+    ../app/utils/HostProfile.cpp
+    ../app/utils/BuiltInApps.h
+    ../app/utils/BuiltInApps.cpp
+    ../app/utils/InstalledIntegrity.h
+    ../app/utils/InstalledIntegrity.cpp
+    ../app/utils/InstalledPlacement.h
+    ../app/utils/InstalledPlacement.cpp
+    ../app/utils/InstallTrust.h
+    ../app/utils/InstallTrust.cpp
+    ../app/utils/ManifestFile.h
+    ../app/utils/ManifestFile.cpp
+    ../app/utils/PublisherKeyring.h
+    ../app/utils/PublisherKeyring.cpp
+    ../app/utils/RevealInFileManager.h
+    ../app/utils/RevealInFileManager.cpp
+    ../app/utils/SemverRange.h
+    ../app/utils/StandaloneMode.h
+    ../app/utils/StandaloneMode.cpp
+    ../app/utils/DependencyBlocker.h
+    ../app/utils/DependencyEntry.h
+    ../app/utils/win_dll_search.h
+
+    ../app/ShellHostAdapter.h
+    ../app/ShellHostAdapter.cpp
+    ../app/MainUIBackend.h
+    ../app/MainUIBackend.cpp
+    ../app/ShellIntents.h
+    ../app/ShellIntents.cpp
+
+    ../app/links/LinkUrl.h
+    ../app/links/LinkUrl.cpp
+    ../app/links/LinkUrlInbox.h
+    ../app/links/LinkUrlInbox.cpp
+    ../app/links/LinkRequestCoordinator.h
+    ../app/links/LinkRequestCoordinator.cpp
+
+    ../app/IntentRegistry.h
+    ../app/IntentRegistry.cpp
+    ../app/IntentBroker.h
+    ../app/IntentBroker.cpp
+    ../app/IntentBridgeAdapter.h
+    ../app/IntentBridgeAdapter.cpp
+    ../app/IntentChooserQueue.h
+    ../app/IntentChooserQueue.cpp
+    ../app/ConfirmationQueue.h
+    ../app/ConfirmationQueue.cpp
+    ../app/intents/IntentsModuleHost.h
+    ../app/intents/IntentsModuleHost.cpp
+    ../app/intents/IntentsEventFeed.h
+    ../app/intents/IntentsEventFeed.cpp
+    ../app/UIPluginPresenter.h
+    ../app/UIPluginPresenter.cpp
+    ../app/CoreModuleManager.h
+    ../app/CoreModuleManager.cpp
+    ../app/CoreDependencyLoader.h
+    ../app/CoreDependencyLoader.cpp
+    ../app/RecentlyClosedStore.h
+    ../app/RecentlyClosedStore.cpp
+    ../app/OnboardingState.h
+    ../app/OnboardingState.cpp
+    ../app/UIPluginManager.h
+    ../app/UIPluginManager.cpp
+    ../app/PackageCoordinator.h
+    ../app/PackageCoordinator.cpp
+    ../app/RepositorySource.h
+    ../app/RepositorySource.cpp
+    ../app/ModuleCallFailure.h
+    ../app/ModuleCallFailure.cpp
+    ../app/InspectorArgs.h
+    ../app/InspectorArgs.cpp
+    ../app/UninstallPlan.h
+    ../app/UninstallPlan.cpp
+    ../app/AppsModel.h
+    ../app/AppsModel.cpp
+    ../app/ModuleInstanceModel.h
+    ../app/ModuleInstanceModel.cpp
+    ../app/PluginLoader.h
+    ../app/PluginLoader.cpp
+    ../app/QmlHotReload.h
+    ../app/QmlHotReload.cpp
+
     ${SHELL_EXTRA_SOURCES}
 )
+
+if(LOGOS_PORTABLE_BUILD)
+    target_compile_definitions(basecamp_shell PRIVATE LOGOS_PORTABLE_BUILD LOGOS_DISTRIBUTED_BUILD)
+endif()
 
 set_target_properties(basecamp_shell PROPERTIES
     PREFIX "lib"
@@ -97,6 +251,10 @@ target_include_directories(basecamp_shell PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated"
     "${CMAKE_CURRENT_SOURCE_DIR}/../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../app/interfaces"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../app/utils"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../app/macos"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../app/generated"
     "${LCN_STUBCHECK_DIR}/include"
     "${LCN_VIEW_KIT_DIR}/include"
 )
@@ -105,13 +263,17 @@ target_include_directories(basecamp_shell PRIVATE
 target_link_libraries(basecamp_shell PRIVATE
     LcnQt::guard_headers
     LogosSdk::sdk
+    LogosSdkQt::qt
     LogosViewModule::view_cbor
     LogosViewModuleRuntime::runtime
+    BasecampInstaller::qt
     BasecampInstaller::core
     "${LCN_VIEW_KIT_CORE_LIB}"
     "${LCN_STUBCHECK_LIB}"
     "${LCN_VIEWSTUB_LIB}"
     "${LCN_BLAKE3_LIB}"
+    ICU::i18n
+    ICU::uc
     ${SHELL_EXTRA_LIBS}
     Qt6::Core
     Qt6::Gui
@@ -129,6 +291,7 @@ if(UNIX AND NOT APPLE)
     )
     set_target_properties(basecamp_shell PROPERTIES
         INSTALL_RPATH "\$ORIGIN/..:\$ORIGIN"
+        INSTALL_RPATH_USE_LINK_PATH TRUE
     )
 elseif(APPLE)
     target_link_options(basecamp_shell PRIVATE

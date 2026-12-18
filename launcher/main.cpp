@@ -26,9 +26,11 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -48,6 +50,12 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 namespace fs = std::filesystem;
 
 namespace {
+
+volatile std::sig_atomic_t gStopRequested = 0;
+
+void handleTermSignal(int) {
+    gStopRequested = 1;
+}
 
 std::optional<std::string> selfExecutablePath() {
 #if defined(__linux__)
@@ -82,23 +90,37 @@ std::optional<std::string> readFileText(const fs::path& p) {
     return ss.str();
 }
 
+std::string generateUuidV4();
+
+// [B1A-R6] Atomic owner-only file write using O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC + fsync + rename.
 bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, mode_t mode) {
-    const fs::path tmp = p.string() + ".tmp." + std::to_string(::getpid());
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) return false;
-        if (!bytes.empty()) {
-            out.write(reinterpret_cast<const char*>(bytes.data()),
-                      static_cast<std::streamsize>(bytes.size()));
+    const fs::path tmp = p.string() + ".tmp." + std::to_string(::getpid()) + "." + generateUuidV4().substr(0, 8);
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+    if (fd < 0) return false;
+    std::size_t off = 0;
+    while (off < bytes.size()) {
+        const ssize_t n = ::write(fd, bytes.data() + off, bytes.size() - off);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ::close(fd);
+            ::unlink(tmp.c_str());
+            return false;
         }
-        out.flush();
-        if (!out) return false;
+        off += static_cast<std::size_t>(n);
     }
-    ::chmod(tmp.c_str(), mode);
+    if (::fsync(fd) != 0) {
+        ::close(fd);
+        ::unlink(tmp.c_str());
+        return false;
+    }
+    if (::close(fd) != 0) {
+        ::unlink(tmp.c_str());
+        return false;
+    }
     std::error_code ec;
     fs::rename(tmp, p, ec);
     if (ec) {
-        fs::remove(tmp, ec);
+        ::unlink(tmp.c_str());
         return false;
     }
     return true;
@@ -232,17 +254,22 @@ void printUsage() {
     std::cout
         << "Usage: LogosBasecamp [options] [basecamp://...]\n"
         << "Options:\n"
-        << "  --session-dir <dir>       logosd session directory\n"
-        << "  --user-dir <dir>          Basecamp user data directory\n"
-        << "  --mode <managed|external|remote>\n"
-        << "  --remote-endpoint <addr>  Remote node endpoint (remote mode)\n"
-        << "  --remote-node-name <name> Remote node name (remote mode)\n"
-        << "  --remote-runtime-id <id>  Remote runtime UUID (remote mode)\n"
-        << "  --dev-trust               Initialize trust.cbor with development=true\n"
-        << "  --timeout-ms <ms>         Startup / wait_window timeout (default 30000)\n"
-        << "  --no-wait-window          Skip wait_window RPC after daemon ready\n"
-        << "  --config-only             Write daemon-config.cbor & trust.cbor and exit 0\n"
-        << "  --help, -h                Show this help\n";
+        << "  --session-dir <dir>         logosd session directory\n"
+        << "  --user-dir <dir>            Basecamp user data directory\n"
+        << "  --node-mode, --mode <managed|external|remote>\n"
+        << "  --remote-endpoint <addr>    Remote node endpoint (remote mode)\n"
+        << "  --remote-node-name <name>   Remote node name (remote mode)\n"
+        << "  --remote-runtime-id <id>    Remote runtime UUID (remote mode)\n"
+        << "  --development-trust, --dev-trust  Initialize trust.cbor with development=true\n"
+        << "  --uri <basecamp://...>      Deliver a basecamp:// link\n"
+        << "  --new-instance              Start an isolated instance session\n"
+        << "  --intents-attention <mode>  bundled | interactive | immediate\n"
+        << "  --width <px>                Initial shell window width\n"
+        << "  --height <px>               Initial shell window height\n"
+        << "  --timeout-ms <ms>           Startup / wait_window timeout (default 30000)\n"
+        << "  --no-wait-window            Skip wait_window RPC after daemon ready\n"
+        << "  --config-only               Write daemon-config.cbor & trust.cbor and exit 0\n"
+        << "  --help, -h                  Show this help\n";
 }
 
 }  // namespace
@@ -253,12 +280,18 @@ int main(int argc, char** argv) {
     const std::string xdgData = envOr("XDG_DATA_HOME", home + "/.local/share");
 
     std::string sessionDir = xdgState + "/logos-basecamp/session";
+    bool sessionDirExplicit = false;
     std::string userDir = xdgData + "/logos-basecamp";
+    bool userDirExplicit = false;
     std::string nodeMode = "managed";
     std::optional<std::string> remoteEndpoint;
     std::optional<std::string> remoteNodeName;
     std::optional<std::string> remoteRuntimeId;
+    std::optional<std::string> intentsAttention;
+    std::optional<std::uint32_t> windowWidth;
+    std::optional<std::uint32_t> windowHeight;
     bool devTrust = false;
+    bool newInstance = false;
     bool noWaitWindow = false;
     bool configOnly = false;
     std::uint32_t timeoutMs = 30000u;
@@ -278,18 +311,35 @@ int main(int argc, char** argv) {
             return 0;
         } else if (arg == "--session-dir") {
             sessionDir = needNext("--session-dir");
+            sessionDirExplicit = true;
         } else if (arg == "--user-dir") {
             userDir = needNext("--user-dir");
-        } else if (arg == "--mode") {
-            nodeMode = needNext("--mode");
+            userDirExplicit = true;
+        } else if (arg == "--mode" || arg == "--node-mode") {
+            nodeMode = needNext(arg.c_str());
         } else if (arg == "--remote-endpoint") {
             remoteEndpoint = needNext("--remote-endpoint");
         } else if (arg == "--remote-node-name") {
             remoteNodeName = needNext("--remote-node-name");
         } else if (arg == "--remote-runtime-id") {
             remoteRuntimeId = needNext("--remote-runtime-id");
-        } else if (arg == "--dev-trust") {
+        } else if (arg == "--dev-trust" || arg == "--development-trust") {
             devTrust = true;
+        } else if (arg == "--new-instance") {
+            newInstance = true;
+        } else if (arg == "--uri") {
+            linkUrl = needNext("--uri");
+        } else if (arg == "--intents-attention") {
+            const std::string mode = needNext("--intents-attention");
+            if (mode != "bundled" && mode != "interactive" && mode != "immediate") {
+                std::cerr << "LogosBasecamp: --intents-attention must be bundled, interactive, or immediate\n";
+                return 2;
+            }
+            intentsAttention = mode;
+        } else if (arg == "--width") {
+            windowWidth = static_cast<std::uint32_t>(std::strtoul(needNext("--width").c_str(), nullptr, 10));
+        } else if (arg == "--height") {
+            windowHeight = static_cast<std::uint32_t>(std::strtoul(needNext("--height").c_str(), nullptr, 10));
         } else if (arg == "--no-wait-window") {
             noWaitWindow = true;
         } else if (arg == "--config-only") {
@@ -306,8 +356,14 @@ int main(int argc, char** argv) {
         }
     }
 
+    if (!sessionDirExplicit && userDirExplicit) {
+        sessionDir = (fs::path(userDir) / "session").string();
+    } else if (!sessionDirExplicit && newInstance) {
+        sessionDir = (fs::path(xdgState) / "logos-basecamp" / ("session-" + std::to_string(::getpid()))).string();
+    }
+
     if (nodeMode != "managed" && nodeMode != "external" && nodeMode != "remote") {
-        std::cerr << "LogosBasecamp: --mode must be managed, external, or remote\n";
+        std::cerr << "LogosBasecamp: --node-mode must be managed, external, or remote\n";
         return 2;
     }
 
@@ -321,7 +377,12 @@ int main(int argc, char** argv) {
 
     const fs::path logosdPath = binDir / "logosd";
     const fs::path logosctlPath = binDir / "logosctl";
-    const fs::path moduleHostPath = binDir / "logos-module-host";
+    // [B1A-R2] Prefer canonical `libexec/logos-core/logos-module-host` matching `nix/app.nix`;
+    // fall back to `bin/logos-module-host` only if absent.
+    fs::path moduleHostPath = prefix / "libexec" / "logos-core" / "logos-module-host";
+    if (!fs::exists(moduleHostPath) && fs::exists(binDir / "logos-module-host")) {
+        moduleHostPath = binDir / "logos-module-host";
+    }
     const fs::path qtHostPath = binDir / "lcn-qt-host";
     const fs::path qtViewHostPath = binDir / "lcn-qt-view-host";
 
@@ -525,6 +586,9 @@ int main(int argc, char** argv) {
     spec.shellConfig.remoteEndpoint = remoteEndpoint;
     spec.shellConfig.remoteNodeName = remoteNodeName;
     spec.shellConfig.remoteRuntimeId = remoteRuntimeId;
+    spec.shellConfig.intentsAttention = intentsAttention;
+    spec.shellConfig.windowWidth = windowWidth;
+    spec.shellConfig.windowHeight = windowHeight;
     if (devTrust) spec.shellConfig.developmentTrust = true;
 
     const auto daemonCfgCbor = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
@@ -569,8 +633,9 @@ int main(int argc, char** argv) {
             }
             ::chmod(sessPath.c_str(), 0700);
         }
+        // [B1A-R6] Write temporary init config strictly inside the 0700 `userDir` (never `/tmp`).
         const fs::path tmpCfg =
-            fs::temp_directory_path() / ("lcn-bc-init-" + placeholderRtId.substr(0, 12) + ".cbor");
+            fs::path(userDir) / (".lcn-bc-init-" + placeholderRtId.substr(0, 12) + ".cbor");
         if (!writeFileAtomic(tmpCfg, daemonCfgCbor, 0600)) {
             std::cerr << "LogosBasecamp: failed to write temporary init config " << tmpCfg.string() << "\n";
             return 1;
@@ -617,6 +682,7 @@ int main(int argc, char** argv) {
     statusCmd.args = {"--session-dir", sessPath.string(), "daemon", "status"};
     const auto statusRes = logos::launcher::runPosixProcess(statusCmd);
 
+    bool startedDaemon = false;
     if (statusRes.exitCode != 0) {
         if (nodeMode != "managed") {
             logFailure(sessionDir, "daemon is not running in " + nodeMode + " mode: " + statusRes.stdErr);
@@ -635,6 +701,8 @@ int main(int argc, char** argv) {
         // env vars required by `module_host_env` + `host_programs["qt-host"].env`.
         // `logosd` in turn filters every child host strictly to its declared `env`
         // (`qt-view-host` has no `env` key -> zero forwarded vars, never `LD_LIBRARY_PATH`).
+        // [B1A-R5] Never forward plugin-hijack / view-widening vars (`QT_QPA_PLATFORMTHEME`,
+        // `QT_PLUGIN_PATH`, `LCN_QT_QML_DIR`, `LCN_QT_PLUGINS_DIR`).
         std::vector<std::string> daemonEnvAllow = {
             "HOME",
             "DISPLAY",
@@ -642,13 +710,9 @@ int main(int argc, char** argv) {
             "XDG_RUNTIME_DIR",
             "XDG_SESSION_TYPE",
             "QT_QPA_PLATFORM",
-            "QT_QPA_PLATFORMTHEME",
-            "QT_PLUGIN_PATH",
             "QT_SCALE_FACTOR",
             "QT_AUTO_SCREEN_SCALE_FACTOR",
             "QT_SCREEN_SCALE_FACTORS",
-            "LCN_QT_QML_DIR",
-            "LCN_QT_PLUGINS_DIR",
             "XAUTHORITY",
             "DBUS_SESSION_BUS_ADDRESS",
             "SSL_CERT_FILE",
@@ -668,6 +732,7 @@ int main(int argc, char** argv) {
             logFailure(sessionDir, "failed to start logosd: " + spawnErr);
             return 1;
         }
+        startedDaemon = true;
 
         // Wait until logosd answers `daemon status` and `"shell"` is ready (or fails).
         const auto deadline =
@@ -746,6 +811,30 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Launcher exits immediately; logosd + lcn-qt-host + basecamp_shell stay alive!
+    // When launched from a FUSE-mounted AppImage (`APPIMAGE` set), the AppImage runtime unmounts
+    // `$APPDIR` as soon as `AppRun` / `LogosBasecamp` exits. Keep this process alive while the
+    // managed `logosd` it started is running so `$APPDIR` stays mounted for `logosd` and `lcn-qt-host`.
+    const char* appImageEnv = std::getenv("APPIMAGE");
+    if (startedDaemon && appImageEnv != nullptr && appImageEnv[0] != '\0') {
+        std::signal(SIGTERM, handleTermSignal);
+        std::signal(SIGINT, handleTermSignal);
+        while (!gStopRequested) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            if (gStopRequested) break;
+            logos::launcher::ProcessCommand pingCmd;
+            pingCmd.program = logosctlPath.string();
+            pingCmd.args = {"--session-dir", sessPath.string(), "daemon", "status"};
+            if (logos::launcher::runPosixProcess(pingCmd).exitCode != 0) break;
+        }
+        if (gStopRequested) {
+            logos::launcher::ProcessCommand stopCmd;
+            stopCmd.program = logosctlPath.string();
+            stopCmd.args = {"--session-dir", sessPath.string(), "daemon", "stop"};
+            (void)logos::launcher::runPosixProcess(stopCmd);
+        }
+        return 0;
+    }
+
+    // Outside FUSE AppImage, launcher exits immediately; logosd + lcn-qt-host + basecamp_shell stay alive!
     return 0;
 }

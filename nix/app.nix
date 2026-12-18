@@ -16,6 +16,8 @@
 , logosViewModuleRuntime
 , basecampInstallerCommon
 , lcnQtGuard  # [G1159] logos-qt-host's guard library (LcnQt::guard)
+, lcnQtHost   # [B1] liblcn_stubcheck.a + liblcn_viewstub.a + liblcn_blake3.a
+, lcnViewKit  # [B1] liblcn_view_kit_core.a + lcn-view-kit
 , qtHostPkg ? null  # [B1] lcn-qt-host + lcn-qt-view-host + liblcn_qml_adapter + trusted_qt_host.h
 , shellModule ? null  # [B1] libbasecamp_shell.{so,dylib} + contracts metadata
 , launcherPkg ? null  # [B1] lightweight zero-Qt LogosBasecamp launcher
@@ -57,6 +59,8 @@ stdenv.mkDerivation rec {
     logosViewModuleRuntime
     basecampInstallerCommon
     lcnQtGuard
+    lcnQtHost
+    lcnViewKit
     logosDesignSystem
     pkgs.spdlog
     pkgs.yaml-cpp
@@ -148,6 +152,8 @@ stdenv.mkDerivation rec {
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DQT_QML_NO_QML_PREVIEW=ON \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${logosDesignSystem};${lcnQtGuard}" \
+      -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
+      -DLCN_VIEW_KIT_DIR="${lcnViewKit}" \
       ${pkgs.lib.optionalString (qtHostPkg != null) "-DLCN_QT_HOST_INCLUDE_DIR=${qtHostPkg}/include"} \
       -DLogosDesignSystem_DIR=${logosDesignSystem}/lib/cmake/LogosDesignSystem \
       -DLOGOS_DISTRIBUTED_BUILD=${if portable then "ON" else "OFF"} \

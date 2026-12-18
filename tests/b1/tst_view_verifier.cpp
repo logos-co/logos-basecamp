@@ -333,6 +333,152 @@ int main() {
         std::cout << "[PASS] NC-B1-3d qt_view.config default_artifact refused\n";
     }
 
+    // 8b. [B1A-R7] Zero-initialized ViewPackageVerifyOptions MUST fail closed!
+    {
+        auto fx = buildPmFixtureFromStage(stageDir, "zero_opts");
+        logos::lcn::ViewPackageVerifyOptions zeroOpts;
+        const auto res = logos::lcn::ViewPackageVerifier::verifyInstalledPackage(
+            fx.pmStateDir.string(), fx.packageName, fx.packageVersion, fx.manifestRoot, zeroOpts);
+        assert(!res.ok);
+        assert(res.error.find("non-zero") != std::string::npos);
+        fs::remove_all(fx.root);
+        std::cout << "[PASS] B1A-R7 zero-initialized qt_view.config roots fail closed\n";
+    }
+
+    // 8c. [B1A-R7] Missing schema_subtree_root, non-array implements, and non-bool live_reconfiguration MUST fail closed!
+    {
+        auto rewriteAndVerify = [&](const char* tag, auto mutateMod) {
+            auto fx = buildPmFixtureFromStage(stageDir, tag);
+            auto mDec = logos::sdk::cbor::decode(readBytes(fx.recordDir / "manifest.cbor"));
+            assert(mDec && mDec->is(Kind::Map));
+            std::vector<Entry> topEntries;
+            for (const auto& e : mDec->entries()) {
+                if (e.key.is(Kind::Text) && e.key.text_view() == "modules") {
+                    std::vector<Value> newMods;
+                    for (const auto& m : e.value.items()) {
+                        newMods.push_back(mutateMod(m));
+                    }
+                    topEntries.push_back(Entry{e.key, Value::array(std::move(newMods))});
+                } else {
+                    topEntries.push_back(e);
+                }
+            }
+            const auto newManifest = logos::sdk::cbor::encode(Value::map(std::move(topEntries)));
+            writeBytes(fx.recordDir / "manifest.cbor", newManifest);
+            const auto newRoot = logos::installer::hash::blake3_256(
+                std::span<const std::uint8_t>(newManifest.data(), newManifest.size()));
+            Value newRec = Value::map({
+                Entry{Value::text("artifacts"), *mDec->find("variants")->items()[0].find("artifacts")},
+                Entry{Value::text("identity"),
+                      Value::map({
+                          Entry{Value::text("package"), Value::text(fx.packageName)},
+                          Entry{Value::text("version"), Value::text(fx.packageVersion)},
+                      })},
+                Entry{Value::text("manifest_commitment"),
+                      Value::map({
+                          Entry{Value::text("commitment_model"), Value::text("logos.commitment-model.2026-10")},
+                          Entry{Value::text("hash_profile"), Value::text("logos.hash-profile.2026-08.choice-index")},
+                          Entry{Value::text("hash_suite"), Value::text("logos.hash-suite.blake3-256")},
+                          Entry{Value::text("value_root"),
+                                Value::bytes(std::vector<std::uint8_t>(newRoot.begin(), newRoot.end()))},
+                      })},
+            });
+            writeBytes(fx.recordDir / "record.cbor", logos::sdk::cbor::encode(newRec));
+            const auto res = logos::lcn::ViewPackageVerifier::verifyInstalledPackage(
+                fx.pmStateDir.string(), fx.packageName, fx.packageVersion, newRoot, opts);
+            fs::remove_all(fx.root);
+            return res;
+        };
+
+        // Wrong 5th key / bad schema_subtree_root when 5-key commitment is provided
+        {
+            const auto res = rewriteAndVerify("bad_subtree", [](const Value& m) {
+                std::vector<Entry> meOut;
+                for (const auto& me : m.entries()) {
+                    if (me.key.is(Kind::Text) && me.key.text_view() == "configuration") {
+                        std::vector<Entry> cfgOut;
+                        for (const auto& ce : me.value.entries()) {
+                            if (ce.key.is(Kind::Text) && ce.key.text_view() == "schema_commitment") {
+                                std::vector<Entry> scOut;
+                                for (const auto& se : ce.value.entries()) {
+                                    if (se.key.is(Kind::Text) && se.key.text_view() == "schema_subtree_root") continue;
+                                    scOut.push_back(se);
+                                }
+                                scOut.push_back(Entry{Value::text("schema_subtree_root"),
+                                                      Value::bytes(std::vector<std::uint8_t>(32u, 0xEEu))});
+                                cfgOut.push_back(Entry{ce.key, Value::map(std::move(scOut))});
+                            } else {
+                                cfgOut.push_back(ce);
+                            }
+                        }
+                        meOut.push_back(Entry{me.key, Value::map(std::move(cfgOut))});
+                    } else {
+                        meOut.push_back(me);
+                    }
+                }
+                return Value::map(std::move(meOut));
+            });
+            assert(!res.ok && res.error.find("schema_subtree_root") != std::string::npos);
+        }
+
+        // Unknown 5th key in schema_commitment
+        {
+            const auto res = rewriteAndVerify("unknown_sc_key", [](const Value& m) {
+                std::vector<Entry> meOut;
+                for (const auto& me : m.entries()) {
+                    if (me.key.is(Kind::Text) && me.key.text_view() == "configuration") {
+                        std::vector<Entry> cfgOut;
+                        for (const auto& ce : me.value.entries()) {
+                            if (ce.key.is(Kind::Text) && ce.key.text_view() == "schema_commitment") {
+                                std::vector<Entry> scOut;
+                                for (const auto& se : ce.value.entries()) {
+                                    if (se.key.is(Kind::Text) && se.key.text_view() == "schema_subtree_root") continue;
+                                    scOut.push_back(se);
+                                }
+                                scOut.push_back(Entry{Value::text("extra_evil_key"), Value::uint(1u)});
+                                cfgOut.push_back(Entry{ce.key, Value::map(std::move(scOut))});
+                            } else {
+                                cfgOut.push_back(ce);
+                            }
+                        }
+                        meOut.push_back(Entry{me.key, Value::map(std::move(cfgOut))});
+                    } else {
+                        meOut.push_back(me);
+                    }
+                }
+                return Value::map(std::move(meOut));
+            });
+            assert(!res.ok);
+        }
+        // Non-array implements (scalar text)
+        {
+            const auto res = rewriteAndVerify("scalar_impl", [](const Value& m) {
+                auto meOut = m.entries();
+                meOut.push_back(Entry{Value::text("implements"), Value::text("sneaky")});
+                return Value::map(std::move(meOut));
+            });
+            assert(!res.ok && res.error.find("implements") != std::string::npos);
+        }
+        // Non-bool live_reconfiguration (uint 1)
+        {
+            const auto res = rewriteAndVerify("nonbool_live", [](const Value& m) {
+                std::vector<Entry> meOut;
+                for (const auto& me : m.entries()) {
+                    if (me.key.is(Kind::Text) && me.key.text_view() == "configuration") {
+                        auto cfgOut = me.value.entries();
+                        cfgOut.push_back(Entry{Value::text("live_reconfiguration"), Value::uint(1u)});
+                        meOut.push_back(Entry{me.key, Value::map(std::move(cfgOut))});
+                    } else {
+                        meOut.push_back(me);
+                    }
+                }
+                return Value::map(std::move(meOut));
+            });
+            assert(!res.ok && res.error.find("live_reconfiguration") != std::string::npos);
+        }
+        std::cout << "[PASS] B1A-R7 strict schema_subtree_root, implements, live_reconfiguration checks\n";
+    }
+
     // 9. StoreOrder integration: failed pre-write verifier MUST perform ZERO protected writes!
     {
         logos::lcn::StoreOps ops;

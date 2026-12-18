@@ -89,8 +89,30 @@ start() {  # <name> <seconds> <env and command…>: 0 if still running at the en
   env -i HOME="$w/home" XDG_RUNTIME_DIR="$w/xdg" PATH=/usr/bin:/bin LANG=C.UTF-8 LOGOS_NO_SCHEME_REGISTER=1 "$@" \
     > "$w/$name.log" 2>&1 &
   local p=$!
-  for i in $(seq 1 "$secs"); do sleep 1; kill -0 "$p" 2>/dev/null || break; done
-  if ! kill -0 "$p" 2>/dev/null; then
+  local launched_ok=0
+  for i in $(seq 1 "$secs"); do
+    sleep 1
+    if kill -0 "$p" 2>/dev/null; then
+      continue
+    fi
+    if [ "$launched_ok" -eq 0 ]; then
+      wait "$p"
+      local rc=$?
+      if [ "$rc" -eq 0 ] && [ -n "$(main)" ]; then
+        launched_ok=1
+        continue
+      fi
+      echo "  $name: exited $rc before $secs s"
+      grep -E 'GLIBC|symbol lookup error|cannot open shared object|platform plugin|Segmentation|Aborted' "$w/$name.log" \
+        | head -5 | cut -c1-200 | sed 's/^/    /'
+      stop; return 1
+    fi
+    if [ -z "$(main)" ]; then
+      echo "  $name: shell host exited before $secs s"
+      stop; return 1
+    fi
+  done
+  if [ "$launched_ok" -eq 0 ] && ! kill -0 "$p" 2>/dev/null; then
     wait "$p"; echo "  $name: exited $? before $secs s"
     grep -E 'GLIBC|symbol lookup error|cannot open shared object|platform plugin|Segmentation|Aborted' "$w/$name.log" \
       | head -5 | cut -c1-200 | sed 's/^/    /'

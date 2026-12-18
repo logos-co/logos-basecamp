@@ -11,7 +11,11 @@
 #include <memory>
 
 class IntentRegistry;
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+namespace logos::shell::detail { class LineBudget; }
+#else
 namespace lcn::qt::sandbox { class RefusalBudget; }
+#endif
 class QTimer;
 
 
@@ -266,5 +270,9 @@ private:
     int m_activationTimeoutMs = 45000;
     int m_responseTimeoutMs = 20000;
     int m_errorFloorMs = 400;
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    QHash<QString, std::shared_ptr<logos::shell::detail::LineBudget>> m_lineBudgets;
+#else
     QHash<QString, std::shared_ptr<::lcn::qt::sandbox::RefusalBudget>> m_lineBudgets;  // app name -> logLineFor's budget
+#endif
 };

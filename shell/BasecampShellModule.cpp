@@ -1,32 +1,34 @@
 #include "BasecampShellModule.h"
 #include "ShellRuntimeAdapter.h"
 
+#include "../app/MainUIBackend.h"
+#include "../app/PluginLoader.h"
 #include "../app/dialogs/TrustedDialogUtil.h"
 #include "../app/lcn/ConsentPromptService.h"
+#include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/WorkerThreads.h"
 #include "../app/links/LinkUrl.h"
+#include "../app/links/LinkUrlInbox.h"
+#include "../app/utils/HostProfile.h"
+#include "../app/views/IViewSurfaceHost.h"
+#include "../app/window.h"
 #if defined(__linux__)
 #include "../app/views/FormAViewManager.h"
 #endif
 
-#include <lcn/qt/RefusedModulesInterceptor.h>
-
+#include <QAccessible>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDialog>
 #include <QFileOpenEvent>
-#include <QHBoxLayout>
-#include <QKeySequence>
-#include <QLabel>
-#include <QListWidget>
-#include <QMainWindow>
+#include <QGuiApplication>
+#include <QIcon>
 #include <QMetaObject>
 #include <QPointer>
-#include <QPushButton>
-#include <QShortcut>
-#include <QStackedWidget>
+#include <QSet>
+#include <QStyleHints>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <QWidget>
@@ -50,6 +52,18 @@ std::string nodeModeString(::basecamp_shell_config::Config_NodeMode m) {
             return "external";
     }
     return "managed";
+}
+
+std::string intentsAttentionString(::basecamp_shell_config::Config_IntentsAttention a) {
+    switch (a) {
+        case ::basecamp_shell_config::Config_IntentsAttention::Arm_0:
+            return "bundled";
+        case ::basecamp_shell_config::Config_IntentsAttention::Arm_1:
+            return "immediate";
+        case ::basecamp_shell_config::Config_IntentsAttention::Arm_2:
+            return "interactive";
+    }
+    return "interactive";
 }
 
 ::basecamp_shell::Shell_status_response_Mode statusMode(::basecamp_shell_config::Config_NodeMode m) {
@@ -84,9 +98,6 @@ std::string purposeToString(::consent_prompt::Purpose p) {
     return ::consent_prompt::Failure_Code::Unavailable;
 }
 
-// Derives a stable Basecamp app identifier from an authenticated module/package record so a
-// backend module (`<app>_backend`) and its view module (`<app>_view`) share one app slot
-// for `CONSENT-PROMPT.md` §2.4 foreground rule S2.
 QString appIdForModule(const QString& moduleName, const QString& packageName) {
     if (!packageName.isEmpty()) return packageName;
     if (moduleName.endsWith(QLatin1String("_backend"))) {
@@ -97,6 +108,186 @@ QString appIdForModule(const QString& moduleName, const QString& packageName) {
     }
     return moduleName;
 }
+
+#if defined(__linux__)
+// `IViewSurfaceHost` adapter mounting a sandboxed Q5 Form A view inside `MainShellView`
+// (`B1A-R1`, `G1265`) without linking Stage-2 `InProcessQmlSurface` or `WaylandProcessQmlSurface`.
+class FormASurfaceHost final : public logos::views::IViewSurfaceHost {
+    Q_OBJECT
+
+public:
+    FormASurfaceHost(logos::views::FormAViewManager* formA,
+                     ShellRuntimeAdapter* runtime,
+                     std::function<void(const QString&, const QString&)> onClaimed,
+                     QObject* parent = nullptr)
+        : logos::views::IViewSurfaceHost(parent),
+          m_formA(formA),
+          m_runtime(runtime),
+          m_onClaimed(std::move(onClaimed)) {}
+
+    ~FormASurfaceHost() override {
+        unload();
+    }
+
+    QWidget* widget() const override { return m_container; }
+    QQuickWidget* quickWidget() const override { return nullptr; }
+    LogosQmlBridge* bridge() const override { return nullptr; }
+    std::shared_ptr<logos::qt::IAppRouteSession> routeSession() const override { return {}; }
+    QString appName() const override { return m_appName; }
+    QString backendModule() const override { return m_backendModule; }
+    bool isLoaded() const override { return m_loaded; }
+
+    void load(const logos::views::ViewSurfaceSpec& spec) override {
+        m_appName = spec.appName;
+        m_backendModule = spec.backendModule;
+        if (!m_formA || !m_runtime) {
+            emit surfaceFailed(m_appName, QStringLiteral("Form A view host is unavailable"));
+            return;
+        }
+        m_container = new QWidget();
+        m_container->setObjectName(QStringLiteral("formASurfaceContainer_%1").arg(m_appName));
+        m_layout = new QVBoxLayout(m_container);
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(0);
+
+        connect(m_formA, &logos::views::FormAViewManager::viewSurfaceMounted,
+                this, &FormASurfaceHost::onMounted);
+        connect(m_formA, &logos::views::FormAViewManager::viewSurfaceUnmounted,
+                this, &FormASurfaceHost::onUnmounted);
+        connect(m_formA, &logos::views::FormAViewManager::viewUnresponsive,
+                this, [this](const QString& mod, const QString& inst) {
+                    if (mod == m_viewModule && inst == m_viewInstance) {
+                        emit surfaceHung(m_appName);
+                    }
+                });
+
+        QPointer<FormASurfaceHost> self(this);
+        m_runtime->refreshModulesAsync([self](bool) {
+            if (!self) return;
+            self->resolveAndStart();
+        });
+    }
+
+    bool reload() override {
+        if (!m_runtime || m_viewInstance.isEmpty()) return false;
+        m_runtime->stopModuleAsync(m_viewInstance);
+        m_runtime->startModuleAsync(m_viewInstance);
+        return true;
+    }
+
+    void unload() override {
+        stopView();
+        m_loaded = false;
+        if (m_container) {
+            delete m_container;
+            m_container = nullptr;
+            m_layout = nullptr;
+        }
+    }
+
+    void stopView() override {
+        if (m_formA && !m_viewModule.isEmpty() && !m_viewInstance.isEmpty()) {
+            m_formA->closeViewChannel(m_viewModule, m_viewInstance);
+        }
+        if (m_runtime && !m_viewInstance.isEmpty()) {
+            m_runtime->stopModuleAsync(m_viewInstance);
+        }
+    }
+
+private:
+    void resolveAndStart() {
+        if (!m_runtime || !m_formA) {
+            emit surfaceFailed(m_appName, QStringLiteral("Form A runtime stopped"));
+            return;
+        }
+        const auto mods = m_runtime->cachedModules();
+        QString viewMod;
+        QString viewInst;
+        QString backendInst;
+        for (const auto& r : mods) {
+            if (r.module == m_appName + QLatin1String("_view") ||
+                r.instance == m_appName + QLatin1String("_view") ||
+                (r.packageName == m_appName && r.module.endsWith(QLatin1String("_view")))) {
+                viewMod = r.module;
+                viewInst = r.instance;
+            }
+            if ((!m_backendModule.isEmpty() && (r.module == m_backendModule || r.instance == m_backendModule)) ||
+                r.module == m_appName + QLatin1String("_backend") ||
+                (r.packageName == m_appName && r.module.endsWith(QLatin1String("_backend")))) {
+                backendInst = r.instance;
+            }
+        }
+        if (viewInst.isEmpty()) {
+            emit surfaceFailed(
+                m_appName,
+                QStringLiteral("%1 has no installed Q5 Form A view module in this session").arg(m_appName));
+            return;
+        }
+        m_viewModule = viewMod;
+        m_viewInstance = viewInst;
+        if (m_onClaimed) m_onClaimed(viewMod, viewInst);
+
+        if (QWidget* existing = m_formA->surfaceWidget(viewMod, viewInst)) {
+            attachWidget(existing);
+            return;
+        }
+
+        if (!backendInst.isEmpty()) {
+            m_runtime->startModuleAsync(backendInst);
+        }
+        const auto rec = m_runtime->findByInstance(viewInst);
+        if (rec && rec->state == QLatin1String("error")) {
+            m_runtime->recoverModuleAsync(viewInst);
+        } else {
+            m_runtime->startModuleAsync(viewInst);
+        }
+
+        QPointer<FormASurfaceHost> self(this);
+        QTimer::singleShot(30000, this, [self]() {
+            if (self && !self->m_loaded) {
+                emit self->surfaceFailed(
+                    self->m_appName,
+                    QStringLiteral("Timed out waiting for %1 Form A view surface").arg(self->m_appName));
+            }
+        });
+    }
+
+    void onMounted(const QString& mod, const QString& inst, QWidget* w) {
+        if (mod != m_viewModule || inst != m_viewInstance || !w) return;
+        attachWidget(w);
+    }
+
+    void onUnmounted(const QString& mod, const QString& inst) {
+        if (mod != m_viewModule || inst != m_viewInstance) return;
+        if (m_loaded) {
+            emit surfaceCrashed(m_appName, 0);
+        }
+    }
+
+    void attachWidget(QWidget* w) {
+        if (!m_container || !m_layout || !w) return;
+        if (m_surfaceWidget == w && m_loaded) return;
+        m_surfaceWidget = w;
+        m_layout->addWidget(w);
+        w->show();
+        m_loaded = true;
+        if (m_formA) m_formA->setActiveView(m_viewModule, m_viewInstance);
+        emit surfaceReady(m_appName, m_container);
+    }
+
+    QPointer<logos::views::FormAViewManager> m_formA;
+    QPointer<ShellRuntimeAdapter> m_runtime;
+    std::function<void(const QString&, const QString&)> m_onClaimed;
+    QString m_appName;
+    QString m_backendModule;
+    QString m_viewModule;
+    QString m_viewInstance;
+    QPointer<QWidget> m_container;
+    QVBoxLayout* m_layout = nullptr;
+    QPointer<QWidget> m_surfaceWidget;
+    bool m_loaded = false;
+};
+#endif
 
 }  // namespace
 
@@ -114,115 +305,14 @@ public:
         m_runtime = std::make_unique<ShellRuntimeAdapter>(
             services, config.ctl_socket, m_nodeMode, this);
 
-        m_window = std::make_unique<QMainWindow>();
-        m_window->setObjectName(QStringLiteral("basecampShellWindow"));
-        m_window->setWindowTitle(QStringLiteral("Logos Basecamp"));
-        const int w = config.window_width.value_or(1280u);
-        const int h = config.window_height.value_or(800u);
-        m_window->resize(w > 0 ? w : 1280, h > 0 ? h : 800);
-
-        auto* central = new QWidget(m_window.get());
-        auto* rootLay = new QHBoxLayout(central);
-        rootLay->setContentsMargins(0, 0, 0, 0);
-        rootLay->setSpacing(0);
-
-        m_sidebar = new QListWidget(central);
-        m_sidebar->setObjectName(QStringLiteral("basecampShellSidebar"));
-        m_sidebar->setFixedWidth(220);
-        rootLay->addWidget(m_sidebar);
-
-        auto* rightPane = new QWidget(central);
-        auto* rightLay = new QVBoxLayout(rightPane);
-        rightLay->setContentsMargins(0, 0, 0, 0);
-        rightLay->setSpacing(0);
-
-        // Non-blocking unresponsive view banner (`PRESENTATION-PROFILE.md` §4: never kills view).
-        m_hungBanner = new QWidget(rightPane);
-        m_hungBanner->setObjectName(QStringLiteral("basecampViewUnresponsiveBanner"));
-        m_hungBanner->setVisible(false);
-        auto* bannerLay = new QHBoxLayout(m_hungBanner);
-        m_hungLabel = new QLabel(m_hungBanner);
-        m_hungLabel->setTextFormat(Qt::PlainText);
-        m_hungStopBtn = new QPushButton(tr("Stop App"), m_hungBanner);
-        connect(m_hungStopBtn, &QPushButton::clicked, this, [this]() {
-            if (!m_hungInstanceId.isEmpty() && m_runtime) {
-                m_runtime->stopModuleAsync(m_hungInstanceId);
-            }
-            m_hungBanner->setVisible(false);
-        });
-        bannerLay->addWidget(m_hungLabel, 1);
-        bannerLay->addWidget(m_hungStopBtn);
-        rightLay->addWidget(m_hungBanner);
-
-        m_stack = new QStackedWidget(rightPane);
-        m_stack->setObjectName(QStringLiteral("basecampShellWorkspace"));
-        auto* welcome = new QLabel(QStringLiteral("Logos Basecamp"), m_stack);
-        welcome->setObjectName(QStringLiteral("basecampShellWelcome"));
-        welcome->setAlignment(Qt::AlignCenter);
-        m_stack->addWidget(welcome);
-        rightLay->addWidget(m_stack, 1);
-
-        rootLay->addWidget(rightPane, 1);
-        m_window->setCentralWidget(central);
-
-        // Ctrl+Q routes to B1-C5 clean Quit (never QCoreApplication::quit()).
-        auto* quitShortcut = new QShortcut(QKeySequence::Quit, m_window.get());
-        connect(quitShortcut, &QShortcut::activated, this, [this]() { triggerQuit(); });
-
-        // ConsentPromptService (`CONSENT-PROMPT.md` §2).
-        m_consent = std::make_unique<logos::lcn::ConsentPromptService>(
-            m_window.get(), m_hostTable, this);
-        m_consent->setRemoteMode(m_nodeMode == "remote");
-        m_consent->setCallerAppResolver([this](const logos::lcn::ConsentCallerIdentity& caller)
-                                            -> std::optional<logos::lcn::ConsentCallerApp> {
-            return resolveCallerApp(caller);
-        });
-        connect(m_consent.get(), &logos::lcn::ConsentPromptService::waitingAppsChanged,
-                this, [this](const QSet<QString>& apps) {
-                    m_waitingConsentApps = apps;
-                    refreshSidebarLabels();
-                });
-
-        connect(m_runtime.get(), &ShellRuntimeAdapter::localRuntimeIdResolved,
-                this, [this](const QString& rtId) {
-                    if (m_consent) m_consent->setLocalRuntimeId(rtId.toStdString());
-                });
-
-        connect(m_sidebar, &QListWidget::currentItemChanged,
-                this, [this](QListWidgetItem* cur, QListWidgetItem*) {
-                    if (!cur) {
-                        clearActiveView();
-                        return;
-                    }
-                    const QString key = cur->data(Qt::UserRole).toString();
-                    activateViewKey(key);
-                });
-
-#if defined(__linux__)
-        const QString saveRecPath = QString::fromStdString(config.user_dir) +
-                                    QStringLiteral("/state/form-a-saves.cbor");
-        m_formA = std::make_unique<logos::views::FormAViewManager>(
-            m_hostTable, m_window.get(), saveRecPath, this);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceMounted,
-                this, &ShellWindowController::onViewSurfaceMounted);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceUnmounted,
-                this, &ShellWindowController::onViewSurfaceUnmounted);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewUnresponsive,
-                this, &ShellWindowController::onViewUnresponsive);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewResponsive,
-                this, [this](const QString&, const QString& inst) {
-                    if (inst == m_hungInstanceId) m_hungBanner->setVisible(false);
-                });
-#endif
-
         // Install event filter on QCoreApplication to intercept QEvent::Quit (B1-C5)
         // and QEvent::FileOpen (warm basecamp:// links).
         if (QCoreApplication* app = QCoreApplication::instance()) {
             app->installEventFilter(this);
-            m_window->installEventFilter(this);
         }
 
-        // Schedule startup AFTER `_MODULE_init` returns (`H-25`: never call sync RC in init!).
+        // Schedule full UI & runtime startup AFTER `_MODULE_init` returns (`H-25`: never call
+        // sync RC or blocking daemon IPC inside `_MODULE_init`!).
         QTimer::singleShot(0, this, [this]() { completeStartupOnGui(); });
     }
 
@@ -247,46 +337,61 @@ public:
     }
 
     void triggerQuit() {
-        QStringList openInstances;
+        QSet<QString> openSet;
         for (const auto& kv : m_mountedViews) {
             if (!kv.second.instanceId.isEmpty()) {
-                openInstances.append(kv.second.instanceId);
+                openSet.insert(kv.second.instanceId);
             }
         }
+        if (m_runtime) {
+            for (const auto& rec : m_runtime->cachedModules()) {
+                if (rec.running && rec.module != QLatin1String("basecamp_shell") &&
+                    rec.module.endsWith(QLatin1String("_view"))) {
+                    openSet.insert(rec.instance);
+                }
+            }
+        }
+        QStringList openInstances(openSet.cbegin(), openSet.cend());
         if (m_runtime) {
             m_runtime->requestQuit(openInstances);
         }
     }
 
-    // Handles a `basecamp://` link on the Qt GUI thread (`presentation-profile.md` §6).
-    // Returns `{accepted, reason}`.
+    // Handles a `basecamp://` link on the Qt GUI thread strictly via `LinkUrlInbox` ->
+    // `LinkRequestCoordinator` (`B1A-R4`, `docs/presentation-profile.md` §6):
+    //   - Invalid URLs emit `linkFailed` (no untrusted URL echoed) and return `{false, reason}`.
+    //   - `basecamp://app/<name>` goes through `MainUIBackend::beginAppLaunch` (admitted app
+    //     registry check + startup park deadline, NEVER arbitrary Runtime module starts).
+    //   - `basecamp://intent/<name>?p=...` routes as untrusted requester `"logos_link"` enforcing
+    //     `"web": true` opt-in, emitting `linkFailed` on refusal and returning `{false, reason}`!
     std::pair<bool, std::string> handleLinkUrlOnGui(const std::string& rawUrl) {
         const QString qurl = QString::fromUtf8(rawUrl.data(), static_cast<qsizetype>(rawUrl.size()));
         const auto parsed = LinkUrl::parse(qurl);
         if (parsed.kind == LinkUrl::Request::Invalid) {
+            // Post so `LinkRequestCoordinator` emits `linkFailed` -> `linkFailedToast`!
+            LinkUrlInbox::instance().post(qurl);
             return {false, parsed.error.isEmpty() ? "invalid basecamp:// URL" : parsed.error.toStdString()};
         }
-        if (m_window) {
-            m_window->show();
-            m_window->raise();
-            m_window->activateWindow();
-        }
-        if (parsed.kind == LinkUrl::Request::RaiseOnly) {
+
+        if (!m_window || !m_window->backend()) {
+            LinkUrlInbox::instance().post(qurl);
             return {true, {}};
         }
-        if (parsed.kind == LinkUrl::Request::Intent && !parsed.intent.isEmpty()) {
-            if (parsed.intent == QLatin1String("basecamp.apps.launch")) {
-                const QString appName = parsed.params.value(QStringLiteral("app")).toString();
-                if (!appName.isEmpty()) {
-                    openAppByName(appName);
-                    return {true, {}};
-                }
-            }
-            // Intent links are tagged as untrusted external links (`presentation-profile.md` §6).
-            qInfo().noquote() << "basecamp_shell: received external intent link:" << parsed.intent;
-            return {true, {}};
+
+        QString syncFailure;
+        const QMetaObject::Connection failConn = QObject::connect(
+            m_window->backend(), &MainUIBackend::linkFailed, this,
+            [&syncFailure](const QString& reason) {
+                if (syncFailure.isEmpty()) syncFailure = reason;
+            });
+
+        LinkUrlInbox::instance().post(qurl);
+        QObject::disconnect(failConn);
+
+        if (!syncFailure.isEmpty()) {
+            return {false, syncFailure.toStdString()};
         }
-        return {false, "unsupported link target"};
+        return {true, {}};
     }
 
     logos::lcn::ConsentPromptService* consentService() const noexcept { return m_consent.get(); }
@@ -319,13 +424,15 @@ public:
             m_consent->shutdownDrain();
         }
 
-        // 3. Stop Form A compositor & channel host (unregisters C2 channel handler first!).
+        // 3. Disconnect Form A surface factory & stop compositor/channel host (unregisters C2 channel first!).
+        PluginLoader::setFormASurfaceFactory({});
 #if defined(__linux__)
         if (m_formA) {
             m_formA->shutdown();
         }
 #endif
         m_mountedViews.clear();
+        m_claimedViews.clear();
 
         // 4. Close S1 RouteSet and wait boundedly for off-thread daemon ctl workers.
         if (m_runtime) {
@@ -333,13 +440,24 @@ public:
         }
         (void)logos::lcn::workers::waitAll(5000);
 
-        // 5. Destroy window and services on GUI thread before `_MODULE_destroy` returns.
+        // 5. Destroy Window (and MainShellView / MainUIBackend / TrustedDialogsController) cleanly
+        //    on the Qt GUI thread BEFORE destroying LcnCoreRuntime and returning from `_MODULE_destroy`.
         m_consent.reset();
+        if (m_window) {
+            m_window->hide();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QCoreApplication::processEvents();
+            auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent*) {});
+            m_window.reset();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QCoreApplication::processEvents();
+            QAccessible::installUpdateHandler(previousHandler);
+        }
 #if defined(__linux__)
         m_formA.reset();
 #endif
+        m_core.reset();
         m_runtime.reset();
-        m_window.reset();
         logos::dialogs::setDefaultTrustDialogHook({});
     }
 
@@ -380,33 +498,146 @@ private:
         QString instanceId;
         QString appId;
         QPointer<QWidget> widget;
-        QListWidgetItem* sidebarItem = nullptr;
     };
 
     void completeStartupOnGui() {
         if (m_stopping.load(std::memory_order_acquire)) return;
 
-#if defined(__linux__)
-        if (m_formA) {
-            QString err;
-            if (!m_formA->start(&err)) {
-                qCritical().noquote() << "basecamp_shell: FormAViewManager failed to start:" << err;
+        // 1. Configure Qt application metadata & LOGOS_USER_DIR before constructing MainUIBackend.
+        qputenv("LOGOS_USER_DIR", QByteArray::fromStdString(m_config.user_dir));
+        if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
+            app->setOrganizationName(QStringLiteral("Logos"));
+            app->setApplicationName(QStringLiteral("LogosBasecamp"));
+            app->setWindowIcon(QIcon(QStringLiteral(":/icons/logos.png")));
+            app->setQuitOnLastWindowClosed(false);
+            if (auto* hints = app->styleHints()) {
+                hints->setTabFocusBehavior(Qt::TabFocusAllControls);
             }
+#ifdef Q_OS_LINUX
+            app->setDesktopFileName(QStringLiteral("logos-basecamp"));
+#endif
         }
+
+        // 2. Attach real LcnCoreRuntime (ExternalLocal) to this logosd session so PackageCoordinator,
+        //    CoreModuleManager, StoreOrder (`ViewPackageVerifier` + D1), and UninstallOrder work live!
+        logos::lcn::NodeConnectionConfig nodeCfg;
+        nodeCfg.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
+        nodeCfg.sessionDir = QString::fromStdString(m_config.session_dir);
+        nodeCfg.pmStateDir = QString::fromStdString(m_config.pm_state_dir);
+        m_core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(nodeCfg));
+        m_core->start();
+
+        // 3. Start Linux Form A compositor & C2 `"surface"` channel host BEFORE showing window.
+#if defined(__linux__)
+        const QString saveRecPath = QString::fromStdString(m_config.user_dir) +
+                                    QStringLiteral("/state/form-a-saves.cbor");
+        m_formA = std::make_unique<logos::views::FormAViewManager>(
+            m_hostTable, nullptr, saveRecPath, this);
+        connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceMounted,
+                this, &ShellWindowController::onViewSurfaceMounted);
+        connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceUnmounted,
+                this, &ShellWindowController::onViewSurfaceUnmounted);
+        connect(m_formA.get(), &logos::views::FormAViewManager::viewUnresponsive,
+                this, &ShellWindowController::onViewUnresponsive);
+        QString formAErr;
+        if (!m_formA->start(&formAErr)) {
+            qCritical().noquote() << "basecamp_shell: FormAViewManager failed to start:" << formAErr;
+        }
+        PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
+            return new FormASurfaceHost(
+                m_formA.get(),
+                m_runtime.get(),
+                [this](const QString& mod, const QString& inst) {
+                    m_claimedViews.insert(mod + QLatin1Char('/') + inst);
+                },
+                parent);
+        });
 #endif
 
+        // 4. Construct REAL Basecamp `Window` -> `plugins/main_ui/main_ui.so` (`mainUIPluginShell` ->
+        //    `MainShellView` + `MainUIBackend` + `TrustedDialogsController` + `LinkRequestCoordinator`).
+        LogosBasecamp::HostProfile hostProfile;
+        if (m_config.intents_attention.has_value()) {
+            QString warn;
+            hostProfile.intentsAttention = LogosBasecamp::intentsAttentionFor(
+                QString::fromStdString(intentsAttentionString(*m_config.intents_attention)), false, &warn);
+            if (!warn.isEmpty()) qWarning().noquote() << warn;
+        }
+        hostProfile.intentsModule = false;
+
+        m_window = std::make_unique<Window>(
+            m_core.get(),
+            hostProfile,
+            /*intentsHost=*/nullptr,
+            /*parent=*/nullptr,
+            m_hostTable,
+            [this]() { triggerQuit(); });
+        m_window->installEventFilter(this);
+
+        const int launchW = static_cast<int>(m_config.window_width.value_or(0u));
+        const int launchH = static_cast<int>(m_config.window_height.value_or(0u));
+        if (launchW > 0 || launchH > 0) {
+            m_window->setLaunchSize(launchW, launchH);
+        }
+
+        m_window->setLinkRaiseHandler([this]() {
+            if (m_window) m_window->restoreWindow();
+        });
+
+        // 5. Wire `ConsentPromptService` (`CONSENT-PROMPT.md` §2) parented to the real Window,
+        //    and immediately populate authenticated local Runtime ID from `m_core`.
+        m_consent = std::make_unique<logos::lcn::ConsentPromptService>(
+            m_window.get(), m_hostTable, this);
+        m_consent->setRemoteMode(m_nodeMode == "remote");
+        if (m_core && !m_core->runtimeInstanceId().isEmpty()) {
+            m_consent->setLocalRuntimeId(m_core->runtimeInstanceId().toStdString());
+        }
+        m_consent->setCallerAppResolver([this](const logos::lcn::ConsentCallerIdentity& caller)
+                                            -> std::optional<logos::lcn::ConsentCallerApp> {
+            return resolveCallerApp(caller);
+        });
+        connect(m_runtime.get(), &ShellRuntimeAdapter::localRuntimeIdResolved,
+                this, [this](const QString& rtId) {
+                    if (m_consent && !rtId.isEmpty()) {
+                        m_consent->setLocalRuntimeId(rtId.toStdString());
+                    }
+                });
+
+        if (m_window->backend()) {
+            connect(m_window->backend(), &MainUIBackend::currentVisibleAppChanged,
+                    this, [this]() {
+                        if (!m_window || !m_window->backend()) return;
+                        const QString vis = m_window->backend()->currentVisibleApp();
+                        m_activeAppId = vis;
+#if defined(__linux__)
+                        if (m_formA) {
+                            bool matched = false;
+                            for (const auto& kv : m_mountedViews) {
+                                if (kv.second.appId == vis) {
+                                    m_formA->setActiveView(kv.second.moduleName, kv.second.instanceId);
+                                    matched = true;
+                                    break;
+                                }
+                            }
+                            if (!matched) m_formA->clearActiveView();
+                        }
+#endif
+                        updateConsentForeground();
+                    });
+        }
+
+        // 6. Start async S1 Runtime Control event subscriptions (`logos.runtime_control.*`).
         if (m_runtime) {
             m_runtime->startAsyncDiscovery();
         }
 
-        if (m_window) {
-            (void)m_window->winId();
-            if (m_hostTable && m_hostTable->allow_view_window && m_window->windowHandle()) {
-                m_hostTable->allow_view_window(m_hostTable->host_ctx, m_window->windowHandle());
-            }
-            m_window->show();
-            m_window->activateWindow();
+        // 7. Register window with lcn-qt-host window guard and show!
+        (void)m_window->winId();
+        if (m_hostTable && m_hostTable->allow_view_window && m_window->windowHandle()) {
+            m_hostTable->allow_view_window(m_hostTable->host_ctx, m_window->windowHandle());
         }
+        m_window->show();
+        m_window->activateWindow();
 
         m_windowReady.store(true, std::memory_order_release);
         updateConsentForeground();
@@ -419,43 +650,6 @@ private:
         for (auto& w : waiters) {
             if (w) w->complete(true);
         }
-    }
-
-    void openAppByName(const QString& appName) {
-        if (!m_runtime) return;
-        // Look up the view instance for `appName` (`<appName>_view` or exact instance/module match).
-        auto tryOpen = [this, appName]() {
-            const auto mods = m_runtime->cachedModules();
-            QString targetInstance;
-            QString backendInstance;
-            for (const auto& r : mods) {
-                if (r.module == appName + QLatin1String("_view") ||
-                    r.instance == appName + QLatin1String("_view") ||
-                    r.module == appName ||
-                    r.instance == appName ||
-                    (r.packageName == appName && r.module.endsWith(QLatin1String("_view")))) {
-                    targetInstance = r.instance;
-                }
-                if (r.module == appName + QLatin1String("_backend") ||
-                    r.instance == appName + QLatin1String("_backend") ||
-                    (r.packageName == appName && r.module.endsWith(QLatin1String("_backend")))) {
-                    backendInstance = r.instance;
-                }
-            }
-            if (!backendInstance.isEmpty()) {
-                m_runtime->startModuleAsync(backendInstance);
-            }
-            if (!targetInstance.isEmpty()) {
-                const auto rec = m_runtime->findByInstance(targetInstance);
-                if (rec && rec->state == QLatin1String("error")) {
-                    m_runtime->recoverModuleAsync(targetInstance);
-                } else {
-                    m_runtime->startModuleAsync(targetInstance);
-                }
-            }
-        };
-
-        m_runtime->refreshModulesAsync([tryOpen](bool) { tryOpen(); });
     }
 
     std::optional<logos::lcn::ConsentCallerApp> resolveCallerApp(
@@ -474,7 +668,7 @@ private:
     }
 
     void onViewSurfaceMounted(const QString& moduleName, const QString& instanceId, QWidget* widget) {
-        if (!widget || !m_stack || !m_sidebar) return;
+        if (!widget) return;
         const QString key = moduleName + QLatin1Char('/') + instanceId;
         if (m_mountedViews.count(key) > 0u) return;
 
@@ -491,15 +685,19 @@ private:
         mv.instanceId = instanceId;
         mv.appId = appIdForModule(moduleName, pkgName);
         mv.widget = widget;
-
-        m_stack->addWidget(widget);
-        mv.sidebarItem = new QListWidgetItem(mv.appId, m_sidebar);
-        mv.sidebarItem->setData(Qt::UserRole, key);
         m_mountedViews.emplace(key, mv);
 
-        m_sidebar->setCurrentItem(mv.sidebarItem);
-        activateViewKey(key);
-        refreshSidebarLabels();
+        m_activeAppId = mv.appId;
+#if defined(__linux__)
+        if (m_formA) {
+            m_formA->setActiveView(moduleName, instanceId);
+        }
+#endif
+        // If externally started (not claimed by a FormASurfaceHost), dock into MainShellView directly.
+        if (!m_claimedViews.contains(key) && m_window && m_window->backend()) {
+            emit m_window->backend()->pluginWindowRequested(widget, mv.appId);
+        }
+        updateConsentForeground();
     }
 
     void onViewSurfaceUnmounted(const QString& moduleName, const QString& instanceId) {
@@ -507,14 +705,11 @@ private:
         auto it = m_mountedViews.find(key);
         if (it == m_mountedViews.end()) return;
 
-        if (it->second.widget && m_stack) {
-            m_stack->removeWidget(it->second.widget);
+        if (!m_claimedViews.contains(key) && it->second.widget && m_window && m_window->backend()) {
+            emit m_window->backend()->pluginWindowRemoveRequested(it->second.widget);
         }
-        if (it->second.sidebarItem && m_sidebar) {
-            delete m_sidebar->takeItem(m_sidebar->row(it->second.sidebarItem));
-        }
-        if (m_activeKey == key) {
-            m_activeKey.clear();
+        m_claimedViews.remove(key);
+        if (m_activeAppId == it->second.appId) {
             m_activeAppId.clear();
         }
         m_mountedViews.erase(it);
@@ -522,61 +717,22 @@ private:
     }
 
     void onViewUnresponsive(const QString& moduleName, const QString& instanceId) {
-        m_hungInstanceId = instanceId;
-        if (m_hungLabel && m_hungBanner) {
-            m_hungLabel->setText(
-                QStringLiteral("App \"%1\" (%2) is not responding.").arg(moduleName, instanceId));
-            m_hungBanner->setVisible(true);
+        qWarning().noquote() << "basecamp_shell: view unresponsive:" << moduleName << instanceId;
+        if (m_window && m_window->backend()) {
+            emit m_window->backend()->startupNoticeRequested(
+                QStringLiteral("App Not Responding"),
+                moduleName,
+                QStringLiteral("App \"%1\" (%2) is not responding. You can stop it from Settings.")
+                    .arg(moduleName, instanceId));
         }
-    }
-
-    void activateViewKey(const QString& key) {
-        auto it = m_mountedViews.find(key);
-        if (it == m_mountedViews.end()) {
-            clearActiveView();
-            return;
-        }
-        m_activeKey = key;
-        m_activeAppId = it->second.appId;
-        if (it->second.widget && m_stack) {
-            m_stack->setCurrentWidget(it->second.widget);
-        }
-#if defined(__linux__)
-        if (m_formA) {
-            m_formA->setActiveView(it->second.moduleName, it->second.instanceId);
-        }
-#endif
-        updateConsentForeground();
-    }
-
-    void clearActiveView() {
-        m_activeKey.clear();
-        m_activeAppId.clear();
-#if defined(__linux__)
-        if (m_formA) m_formA->clearActiveView();
-#endif
-        updateConsentForeground();
     }
 
     void updateConsentForeground() {
         if (!m_consent) return;
-        // On offscreen platform tests, QWindow::isActiveWindow() can stay false even after show();
-        // treat visible window on offscreen as active while requiring real active window elsewhere.
         const bool isOffscreen = (QGuiApplication::platformName() == QLatin1String("offscreen"));
         const bool winActive = m_window && m_window->isVisible() &&
                                (m_window->isActiveWindow() || isOffscreen);
         m_consent->setForegroundState(m_activeAppId, winActive);
-    }
-
-    void refreshSidebarLabels() {
-        for (auto& kv : m_mountedViews) {
-            if (!kv.second.sidebarItem) continue;
-            QString text = kv.second.appId;
-            if (m_waitingConsentApps.contains(kv.second.appId)) {
-                text += QStringLiteral(" [Prompt]");
-            }
-            kv.second.sidebarItem->setText(text);
-        }
     }
 
     ::basecamp_shell_config::Config m_config;
@@ -589,23 +745,16 @@ private:
     std::vector<std::shared_ptr<logos::sdk::CompletionCell<bool>>> m_windowWaiters;
 
     std::unique_ptr<ShellRuntimeAdapter> m_runtime;
-    std::unique_ptr<QMainWindow> m_window;
+    std::unique_ptr<logos::lcn::LcnCoreRuntime> m_core;
+    std::unique_ptr<Window> m_window;
     std::unique_ptr<logos::lcn::ConsentPromptService> m_consent;
 #if defined(__linux__)
     std::unique_ptr<logos::views::FormAViewManager> m_formA;
 #endif
 
-    QListWidget* m_sidebar = nullptr;
-    QStackedWidget* m_stack = nullptr;
-    QWidget* m_hungBanner = nullptr;
-    QLabel* m_hungLabel = nullptr;
-    QPushButton* m_hungStopBtn = nullptr;
-    QString m_hungInstanceId;
-
     std::map<QString, MountedView> m_mountedViews;
-    QString m_activeKey;
+    QSet<QString> m_claimedViews;
     QString m_activeAppId;
-    QSet<QString> m_waitingConsentApps;
 };
 
 BasecampShellModule::BasecampShellModule(const logos::sdk::ModuleInit& init,
@@ -826,7 +975,6 @@ BasecampShellModule::prompt_secret(logos::sdk::Invocation inv,
                 cell->complete(std::move(out));
                 return;
             }
-            // Refresh moduleName from cached Runtime Control records if known.
             if (ctrl->runtimeAdapter() && !caller.instanceId.empty()) {
                 if (auto rec = ctrl->runtimeAdapter()->findByInstance(
                         QString::fromStdString(caller.instanceId))) {

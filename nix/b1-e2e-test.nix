@@ -1,39 +1,141 @@
-# Live Linux Form A E2E test for Phase 5 Stage `B1-A` (`G1260`–`G1271`, `B1-C1`–`B1-C6`).
+# Live Linux Form A E2E test for Phase 5 Stage `B1-A` (`G1260`–`G1271`, `B1-C1`–`B1-C6`, `B1A-R1`–`B1A-R8`).
 #
-# Runs REAL `logosd` (D1) + `logosctl` + `LogosBasecamp` lightweight launcher + `lcn-qt-host` +
-# `libbasecamp_shell.so` + `lcn-qt-view-host` + Q5-packaged view & backend fixture (`b1_probe_app`)
-# under `QT_QPA_PLATFORM=offscreen`:
-#   1. Launcher builds `daemon-config.cbor` (omitting `dc.ui_views`, assigning `basecamp_shell`
-#      instance `"shell"` to `qt-host`), starts `logosd --wait-ready`, waits `wait_window`,
-#      delivers cold-start `basecamp://app/b1_probe` via `logosctl call ... open_link url=@-`,
-#      and exits 0 cleanly!
-#   2. `logosctl` verifies `"shell"` is `ready` and `wait_window` + `open_link url=@-` succeed.
-#   3. Live `NC-B1-4` CA isolation check: `logosctl call basecamp_shell --instance shell
-#      --contract <consent_prompt.root> prompt_secret ...` is DENIED (`NOT_AUTHORISED`)!
-#   4. Live `D1` `configure-module-install` / `install-config` / `clear-install` roundtrip using
-#      `B1-C1` omitted `target_instance` (`surface:basecamp_shell+display`) + `qt-view-host` +
-#      `logos-core-nim.display` on the verified Q5-packaged view (`b1_probe_view`)!
-#   5. Managed-mode clean shutdown: `daemon stop` cleanly stops `lcn-qt-host` and `logosd` with
-#      ZERO orphan processes!
+# Runs DIRECTLY against the REAL cut-over `app` package layout (NO synthetic `$BUNDLE/bin/logos-module-host`!),
+# exercising:
+#   1. Cold-start via `bin/LogosBasecamp` with §7.1 CLI flags (`--development-trust`, `--intents-attention`,
+#      `--width`, `--height`, `--uri`) and ZERO `QT_PLUGIN_PATH`/`LCN_QT_*` env vars (`B1A-R2`, `B1A-R5`, `B1A-R8`).
+#   2. Real `lcn-qt-host` hosting `libbasecamp_shell.so` (`instance "shell"`) with REAL `plugins/main_ui/main_ui.so`
+#      live-mapped in `/proc/$QT_HOST_PID/maps` (`B1A-R1`) and ZERO `subscribe_rc ... failed` warnings (`B1A-R3`).
+#   3. Live `basecamp://` link admission (`B1A-R4`): rejects invalid URLs & non-`"web"` external intents;
+#      accepts raise-only & admitted links via `LinkUrlInbox` -> `LinkRequestCoordinator`.
+#   4. Live `NC-B1-4` CA isolation: `lcn_call` calling `consent_prompt.prompt_secret` is DENIED (`NOT_AUTHORISED`).
+#   5. Live production `LcnCoreRuntime::runApprovedInstall` (`b1_store_driver`):
+#      - Rejects a tampered Q5 package (`b1_evil_app@1.0.0`, stub bytes tampered) BEFORE any protected write
+#        via `ViewPackageVerifier` and removes the package cleanly!
+#      - Installs valid `b1_probe_app@1.0.0` via `ViewPackageVerifier` -> `setPackagePin(placement="sandbox")`
+#        -> `create_module(placement="sandbox")` -> `D1` `configureModuleInstall(qt-view-host, resource_folder,
+#        surface -> basecamp_shell [omitted target_instance], logos-core-nim.display)`!
+#      - Starts `b1_probe_view` in sandboxed `lcn-qt-view-host` (`NoNewPrivs: 1`, `Seccomp: 2`, ZERO `libQt6Widgets`).
+#      - Uninstalls `b1_probe_app@1.0.0` via live production `LcnCoreRuntime::uninstallPackage` (LIFO: stop ->
+#        D1 `clearModuleInstall` -> `revokeAutoGrants` -> `clearPin` -> `retire` -> `removePackage`)!
+#   6. Managed-mode clean shutdown (`B1-C5`, `B1A-R8`) leaving ZERO orphan `lcn-qt-host`, `lcn-qt-view-host`,
+#      or `logosd` processes, and ZERO `subscribe_rc ... failed` log warnings!
 { pkgs
 , common
 , src
 , logosSdkCpp
+, logosViewModule
+, logosViewModuleRuntime
+, basecampInstallerCommon
+, lcnQtGuard
+, lcnQtHost
+, lcnViewKit
 , lcnCommon
 , logosCppGen
 , lcnPkg
 , logosdPkg
 , logosctlPkg
-, shellModule
-, launcherPkg
-, qtHostPkg
-, lcnViewKit
+, appPkg
 }:
 
 let
   stdenv = common.stdenv;
 
-  # Build `libb1_probe_backend.so` + its `.lcnbd` / `.root` / `.schema.cbor` + Q5 `b1_probe_view` package!
+  # Compile `b1_store_driver` linking the REAL production `LcnCoreRuntime` + `StoreOrder` +
+  # `ViewPackageVerifier` + `UninstallOrder` + `DaemonCtlClient` + `LcnCallClient`.
+  storeDriver = stdenv.mkDerivation {
+    pname = "b1-store-driver";
+    version = "1.0.0";
+    inherit src;
+    dontStrip = true;
+    dontWrapQtApps = true;
+    dontUseCmakeConfigure = true;
+    nativeBuildInputs = common.nativeBuildInputs;
+    buildInputs = [
+      pkgs.qt6.qtbase
+      pkgs.qt6.qtdeclarative
+      logosSdkCpp
+      logosViewModule
+      logosViewModuleRuntime
+      basecampInstallerCommon
+      lcnQtGuard
+      lcnQtHost
+      lcnViewKit
+    ];
+    buildPhase = ''
+      set -euo pipefail
+      mkdir -p driver-src
+      cat > driver-src/CMakeLists.txt <<'EOF'
+cmake_minimum_required(VERSION 3.24)
+project(b1_store_driver LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt6 REQUIRED COMPONENTS Core Network)
+find_package(LogosSdk CONFIG REQUIRED)
+find_package(LogosViewModule CONFIG REQUIRED)
+find_package(LogosViewModuleRuntime CONFIG REQUIRED)
+find_package(BasecampInstallerCommon CONFIG REQUIRED)
+find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "''${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "''${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "''${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "''${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+add_executable(b1_store_driver
+    ''${CMAKE_SOURCE_DIR}/../tests/b1/e2e_fixture/b1_store_driver.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/ShortSocketDir.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/DaemonCtlClient.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/LcnCallClient.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/ShellClient.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/ViewConnection.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/ViewPairs.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/BuiltInPairs.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/StoreOrder.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/ModuleList.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/UninstallOrder.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/WorkerThreads.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/GrantBuilder.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/ViewPackageVerifier.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/LcnCoreRuntime.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/utils/BasecampAppMeta.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/views/ViewHostConfinement.cpp
+)
+target_compile_definitions(b1_store_driver PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+target_include_directories(b1_store_driver PRIVATE
+    ''${CMAKE_SOURCE_DIR}/../app
+    ''${CMAKE_SOURCE_DIR}/../app/interfaces
+    ''${CMAKE_SOURCE_DIR}/../app/utils
+    "''${LCN_STUBCHECK_DIR}/include"
+    "''${LCN_VIEW_KIT_DIR}/include"
+)
+target_link_libraries(b1_store_driver PRIVATE
+    Qt6::Core Qt6::Network
+    LogosViewModuleRuntime::runtime
+    LogosSdkQt::qt
+    BasecampInstaller::qt
+    BasecampInstaller::core
+    "''${LCN_VIEW_KIT_CORE_LIB}"
+    "''${LCN_STUBCHECK_LIB}"
+    "''${LCN_VIEWSTUB_LIB}"
+    "''${LCN_BLAKE3_LIB}"
+    LogosViewModule::view_cbor
+    LogosSdk::sdk
+)
+EOF
+      cmake -S driver-src -B build-driver -GNinja -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon}" \
+        -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
+        -DLCN_VIEW_KIT_DIR="${lcnViewKit}"
+      cmake --build build-driver
+    '';
+    installPhase = ''
+      mkdir -p "$out/bin"
+      cp build-driver/b1_store_driver "$out/bin/b1_store_driver"
+    '';
+  };
+
+  # Build BOTH valid `b1_probe_app@1.0.0` AND negative-control `b1_evil_app@1.0.0` (signed with the
+  # same trusted key, but carrying a non-stub `module-binary` so `logos_package_manager` installs it
+  # cleanly and `ViewPackageVerifier` MUST catch & reject it BEFORE any protected write!).
   probeFixture = stdenv.mkDerivation {
     pname = "b1-probe-q5-fixture";
     version = "1.0.0";
@@ -50,7 +152,7 @@ let
     buildInputs = [ logosSdkCpp ];
     buildPhase = ''
       set -euo pipefail
-      mkdir -p work/gen work/qml work/view_stage
+      mkdir -p work/gen work/qml work/view_stage work/evil_stage work/repo work/objects
       cp ${src}/tests/b1/e2e_fixture/b1_probe_backend.cddl work/
       cp ${src}/tests/b1/e2e_fixture/B1ProbeBackend.cpp work/
       cp ${src}/tests/b1/e2e_fixture/Main.qml work/qml/
@@ -58,7 +160,6 @@ let
       lcn-common describe --out:work/gen work/b1_probe_backend.cddl
       logos-cpp-gen render work/gen/b1_probe_backend.lcnbd --out:work/gen
 
-      # Extract primary contract root & schema_response CBOR for `Logos.View 1.0`.
       python3 - work/gen/b1_probe_backend.lcnbd work/gen <<'PY'
 import os, sys
 d = open(sys.argv[1], "rb").read()
@@ -114,18 +215,11 @@ commitment = {
 open(os.path.join(out_dir, "b1_probe_backend.commitment.hex"), "w").write(enc(commitment).hex() + "\n")
 PY
 
-      # Compile `libb1_probe_backend.so`
-      c++ -std=c++20 -O2 -fPIC -shared -fvisibility=hidden -fvisibility-inlines-hidden \
-        -Iwork/gen -I${logosSdkCpp}/include \
-        work/B1ProbeBackend.cpp work/gen/b1_probe_backend_module.cpp \
-        -Wl,--version-script=work/gen/b1_probe_backend.map \
-        -o work/libb1_probe_backend.so
-
-      # Stage paired view resources (`backend.lcnbd` + `backend.schema.cbor` + `Main.qml`)
       cp work/gen/b1_probe_backend.lcnbd work/qml/backend.lcnbd
       cp work/gen/b1_probe_backend.schema.cbor work/qml/backend.schema.cbor
       COMMIT_HEX=$(tr -d '\r\n' < work/gen/b1_probe_backend.commitment.hex)
 
+      # 1. Valid Q5 package `b1_probe_app@1.0.0`
       lcn-view-kit stage \
         --package b1_probe_app \
         --version 1.0.0 \
@@ -137,25 +231,45 @@ PY
         --schema-cddl "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
         --requires "$COMMIT_HEX=single" \
         --out work/view_stage
-
       lcn-pkg manifest build work/view_stage/manifest.edn \
         --variants:work/view_stage/variants \
         --out:work/view_stage/manifest.cbor
 
-      # Generate ephemeral SLH-DSA-SHA2-192s signing key, sign manifest, pack .lgx, and repo-sync!
+      # 2. Negative-control Q5 package `b1_evil_app@1.0.0` (valid signature, but stub replaced with
+      #    an unauthorized native payload so `ViewPackageVerifier` MUST reject via `liblcn_stubcheck`!)
+      lcn-view-kit stage \
+        --package b1_evil_app \
+        --version 1.0.0 \
+        --module b1_evil_view \
+        --qml-dir work/qml \
+        --entry Main.qml \
+        --title "B1 Evil View" \
+        --stub-format 1 \
+        --schema-cddl "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
+        --requires "$COMMIT_HEX=single" \
+        --out work/evil_stage
+      # Tamper the stub binary in every variant BEFORE `lcn-pkg manifest build` so PM's signature
+      # check passes, leaving `ViewPackageVerifier`'s `liblcn_stubcheck` gate as the exact defense!
+      for stub in work/evil_stage/variants/*/lib/libb1_evil_view.view.*; do
+        printf 'EVIL-NATIVE-PAYLOAD' >> "$stub"
+      done
+      lcn-pkg manifest build work/evil_stage/manifest.edn \
+        --variants:work/evil_stage/variants \
+        --out:work/evil_stage/manifest.cbor
+
+      # Sign both with one ephemeral SLH-DSA-SHA2-192s key and sync into one local-store catalog.
       lcn-pkg keygen --out:work/test.key > work/keygen.out
       grep -oE '[0-9a-fA-F]{96}' work/keygen.out | head -n 1 | tr 'A-F' 'a-f' > work/pubkey.hex
-      test -s work/pubkey.hex || { echo "FAIL: could not extract 96-hex pubkey from keygen"; cat work/keygen.out; exit 1; }
-      lcn-pkg sign work/view_stage/manifest.cbor \
-        --kid:b1-probe-key \
-        --key:work/test.key \
-        --out:work/view_stage/manifest.cose
-      mkdir -p work/repo work/objects
-      lcn-pkg lgx pack \
-        --manifest:work/view_stage/manifest.cbor \
-        --cose:work/view_stage/manifest.cose \
-        --variants:work/view_stage/variants \
-        --out:work/repo/b1_probe_app.lgx
+      test -s work/pubkey.hex || { echo "FAIL: could not extract 96-hex pubkey"; cat work/keygen.out; exit 1; }
+
+      lcn-pkg sign work/view_stage/manifest.cbor --kid:b1-probe-key --key:work/test.key --out:work/view_stage/manifest.cose
+      lcn-pkg lgx pack --manifest:work/view_stage/manifest.cbor --cose:work/view_stage/manifest.cose \
+        --variants:work/view_stage/variants --out:work/repo/b1_probe_app.lgx
+
+      lcn-pkg sign work/evil_stage/manifest.cbor --kid:b1-probe-key --key:work/test.key --out:work/evil_stage/manifest.cose
+      lcn-pkg lgx pack --manifest:work/evil_stage/manifest.cbor --cose:work/evil_stage/manifest.cose \
+        --variants:work/evil_stage/variants --out:work/repo/b1_evil_app.lgx
+
       lcn-pkg repo-sync \
         --dir:work/repo \
         --storage:local \
@@ -165,10 +279,7 @@ PY
       b3sum --no-names work/catalog.cbor > work/catalog.hex
     '';
     installPhase = ''
-      mkdir -p "$out/lib" "$out/gen" "$out/view_stage" "$out/objects"
-      cp work/libb1_probe_backend.so "$out/lib/"
-      cp work/gen/b1_probe_backend.{lcnbd,root,schema.cbor,commitment.hex} "$out/gen/"
-      cp -R work/view_stage/. "$out/view_stage/"
+      mkdir -p "$out/objects"
       cp -R work/objects/. "$out/objects/"
       cp work/catalog.cbor work/catalog.hex work/pubkey.hex "$out/"
     '';
@@ -187,82 +298,78 @@ pkgs.runCommand "logos-basecamp-b1-e2e-test" {
   set -euo pipefail
 
   WORK="$TMPDIR/b1-e2e"
-  BUNDLE="$WORK/bundle"
+  BUNDLE="$WORK/app"
   SESS="$WORK/sess"
   USER_DIR="$WORK/user"
-  mkdir -p "$BUNDLE/bin" "$BUNDLE/libexec/lcn-qt-host" "$BUNDLE/lib/logos-core" \
-           "$BUNDLE/share/logos-basecamp/contracts" "$USER_DIR"
+  mkdir -p "$USER_DIR"
 
-  # 1. Stage a realistic B1-A Linux bundle directory
-  cp -L "${launcherPkg}/bin/LogosBasecamp" "$BUNDLE/bin/LogosBasecamp"
-  cp -L "${logosdPkg}/bin/logosd" "$BUNDLE/bin/logosd"
-  cp -L "${logosctlPkg}/bin/logosctl" "$BUNDLE/bin/logosctl"
-  cp -L "${logosdPkg}/libexec/logos-core/logos-module-host" "$BUNDLE/bin/logos-module-host"
-  cp -L "${qtHostPkg}/bin/lcn-qt-host" "$BUNDLE/bin/lcn-qt-host"
-  cp -L "${qtHostPkg}/bin/lcn-qt-view-host" "$BUNDLE/bin/lcn-qt-view-host"
-  chmod 0755 "$BUNDLE/bin/"*
+  # [B1A-R2] Copy the REAL cut-over `app` package layout verbatim (no synthetic `$BUNDLE/bin/logos-module-host`!),
+  # so files are owned by the Nix builder UID inside the Linux user-namespace sandbox.
+  cp -a "${appPkg}" "$BUNDLE"
+  chmod -R u+w "$BUNDLE"
 
-  cp -L "${qtHostPkg}/libexec/lcn-qt-host/liblcn_qml_adapter.so" "$BUNDLE/libexec/lcn-qt-host/"
-  cp -L "${shellModule}/lib/logos-core/libbasecamp_shell.so" "$BUNDLE/lib/logos-core/"
-  for lib in liblcn_call.so liblcn_local_store.so liblogos_package_manager.so; do
-    if [ -f "${logosdPkg}/lib/logos-core/$lib" ]; then
-      cp -L "${logosdPkg}/lib/logos-core/$lib" "$BUNDLE/lib/logos-core/"
-    fi
-  done
-  if [ -d "${logosdPkg}/share/logos-core/lcn_local_store" ]; then
-    mkdir -p "$BUNDLE/share/logos-core/lcn_local_store"
-    cp -L "${logosdPkg}/share/logos-core/lcn_local_store/"* "$BUNDLE/share/logos-core/lcn_local_store/"
-  fi
-  cp -L "${shellModule}/share/logos-basecamp/contracts/"* "$BUNDLE/share/logos-basecamp/contracts/"
+  # Assert the real layout has `libexec/logos-core/logos-module-host`, `plugins/main_ui/main_ui.so`,
+  # and `qt_view_config.configuration-declaration.cbor`, and does NOT have `bin/logos-module-host`.
+  test -x "$BUNDLE/libexec/logos-core/logos-module-host"
+  test ! -e "$BUNDLE/bin/logos-module-host"
+  test -f "$BUNDLE/plugins/main_ui/main_ui.so"
+  test -f "$BUNDLE/share/logos-basecamp/contracts/qt_view_config.configuration-declaration.cbor"
 
-  printf 'Logos Basecamp\n' > "$BUNDLE/bin/embedder-name.txt"
-  python3 "${src}/scripts/write-shell-digest.py" \
-    --shell-lib "$BUNDLE/lib/logos-core/libbasecamp_shell.so" \
-    --trusted-native-out "$BUNDLE/bin/trusted-native.list" \
-    --digest-json-out "$BUNDLE/share/logos-basecamp/shell-digest.json" \
-    --link-root "$BUNDLE/share/logos-basecamp/contracts/basecamp_shell_link.root" \
-    --consent-root "$BUNDLE/share/logos-basecamp/contracts/consent_prompt.root" \
-    --shell-root "$BUNDLE/share/logos-basecamp/contracts/basecamp_shell.root"
-
+  # [B1A-R5] Do NOT set QT_PLUGIN_PATH, QT_QPA_PLATFORMTHEME, LCN_QT_QML_DIR, or LCN_QT_PLUGINS_DIR!
+  unset QT_PLUGIN_PATH QT_QPA_PLATFORMTHEME LCN_QT_QML_DIR LCN_QT_PLUGINS_DIR || true
   export HOME="$WORK/home"
   mkdir -p "$HOME"
   export QT_QPA_PLATFORM=offscreen
-  export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}"
-  export LCN_QT_QML_DIR="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
-  export LCN_QT_PLUGINS_DIR="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}"
   export QML_IMPORT_PATH=""
   export QML2_IMPORT_PATH=""
+  export LOGOS_NO_SCHEME_REGISTER=1
 
   LINK_ROOT=$(tr -d '\r\n' < "$BUNDLE/share/logos-basecamp/contracts/basecamp_shell_link.root")
   CONSENT_ROOT=$(tr -d '\r\n' < "$BUNDLE/share/logos-basecamp/contracts/consent_prompt.root")
+  DECL_CBOR="$BUNDLE/share/logos-basecamp/contracts/qt_view_config.configuration-declaration.cbor"
 
   cleanup() {
     local rc=$?
     if [ "$rc" -ne 0 ]; then
       echo "--- DIAGNOSTIC: session logs ---"
       for f in "$SESS"/logs/*; do
-        [ -f "$f" ] && { echo "=== $f ==="; tail -n 80 "$f"; }
+        [ -f "$f" ] && { echo "=== $f ==="; tail -n 100 "$f"; }
       done
-      echo "--- DIAGNOSTIC: logosctl daemon config check ---"
-      "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon config check 2>&1 || true
     fi
     "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop >/dev/null 2>&1 || true
     sleep 1
-    pkill -f "$BUNDLE/bin/" >/dev/null 2>&1 || true
+    pkill -f "$BUNDLE/" >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
 
-  echo "== Stage 1: Lightweight launcher cold-start + wait_window + basecamp:// link via stdin =="
+  find_pid_by_exe() {
+    local want
+    want=$(readlink -f "$1")
+    for p in /proc/[0-9]*; do
+      exe=$(readlink -f "$p/exe" 2>/dev/null || true)
+      if [ "$exe" = "$want" ]; then
+        basename "$p"
+        return 0
+      fi
+    done
+    return 1
+  }
+
+  echo "== Stage 1: Real app cold-start with §7.1 CLI flags + zero plugin-hijack env vars =="
   "$BUNDLE/bin/LogosBasecamp" \
     --session-dir "$SESS" \
     --user-dir "$USER_DIR" \
-    --dev-trust \
+    --node-mode managed \
+    --development-trust \
+    --intents-attention immediate \
+    --width 1280 \
+    --height 800 \
     --timeout-ms 30000 \
-    "basecamp://app/b1_probe"
+    --uri "basecamp://"
 
   echo "Launcher exited 0!"
 
-  echo "== Stage 2: Verify logosd + lcn-qt-host + basecamp_shell (instance 'shell') are ready =="
+  echo "== Stage 2: Verify real main_ui.so loaded in lcn-qt-host + ZERO subscribe_rc errors (B1A-R1, B1A-R3) =="
   STATUS_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" module status basecamp_shell --instance shell)
   echo "shell status: $STATUS_OUT"
   grep -qi "ready" <<< "$STATUS_OUT"
@@ -271,27 +378,43 @@ pkgs.runCommand "logos-basecamp-b1-e2e-test" {
   echo "wait_window: $WW_OUT"
   grep -qi "true" <<< "$WW_OUT"
 
-  LINK_OUT=$(printf 'basecamp://app/b1_probe' | "$BUNDLE/bin/logosctl" --session-dir "$SESS" call basecamp_shell --instance shell --contract "$LINK_ROOT" open_link url=@-)
-  echo "open_link: $LINK_OUT"
-  grep -qi "true" <<< "$LINK_OUT"
-
-  # Verify lcn-qt-host process is actually running from our bundle (check /proc/<pid>/exe)!
-  QT_HOST_PID=""
-  for p in /proc/[0-9]*; do
-    exe=$(readlink -f "$p/exe" 2>/dev/null || true)
-    if [ "$exe" = "$(readlink -f "$BUNDLE/bin/lcn-qt-host")" ]; then
-      QT_HOST_PID=$(basename "$p")
-      break
-    fi
-  done
-  if [ -z "$QT_HOST_PID" ]; then
-    echo "FAIL: lcn-qt-host not running!"
-    ps -ef || true
-    exit 1
-  fi
+  QT_HOST_PID=$(find_pid_by_exe "$BUNDLE/bin/lcn-qt-host" || true)
+  test -n "$QT_HOST_PID" || { echo "FAIL: lcn-qt-host not running!"; ps -ef || true; exit 1; }
   echo "Verified live lcn-qt-host PID=$QT_HOST_PID"
 
-  echo "== Stage 3: Live NC-B1-4 — lcn_call calling consent_prompt.prompt_secret MUST be DENIED =="
+  # [B1A-R1] Prove REAL `plugins/main_ui/main_ui.so` is loaded in `lcn-qt-host`!
+  if ! grep -q "plugins/main_ui/main_ui.so" "/proc/$QT_HOST_PID/maps"; then
+    echo "FAIL (B1A-R1): plugins/main_ui/main_ui.so is NOT mapped in lcn-qt-host!"
+    grep "main_ui\|basecamp_shell" "/proc/$QT_HOST_PID/maps" || true
+    exit 1
+  fi
+  echo "Verified live plugins/main_ui/main_ui.so mapped in lcn-qt-host!"
+
+  # [B1A-R3] Assert ZERO `subscribe_rc ... failed` warnings in session logs!
+  if grep -riE "subscribe_rc.*failed" "$SESS/logs/" >/dev/null 2>&1; then
+    echo "FAIL (B1A-R3): subscribe_rc failure logged!"
+    grep -riE "subscribe_rc.*failed" "$SESS/logs/"
+    exit 1
+  fi
+  echo "Verified ZERO subscribe_rc failure warnings!"
+
+  echo "== Stage 3: Live basecamp:// link admission (B1A-R4) & NC-B1-4 CA isolation =="
+  # Invalid URL MUST be rejected (accepted: false)
+  BAD_LINK_OUT=$(printf 'basecamp://bad/../../evil' | "$BUNDLE/bin/logosctl" --session-dir "$SESS" call basecamp_shell --instance shell --contract "$LINK_ROOT" open_link url=@-)
+  echo "bad open_link: $BAD_LINK_OUT"
+  grep -qi "false" <<< "$BAD_LINK_OUT"
+
+  # Unregistered / non-"web" external intent MUST be rejected (accepted: false, NOT silently dropped as true!)
+  EVIL_INTENT_OUT=$(printf 'basecamp://intent/evil.unregistered?p=e30' | "$BUNDLE/bin/logosctl" --session-dir "$SESS" call basecamp_shell --instance shell --contract "$LINK_ROOT" open_link url=@-)
+  echo "non-web intent open_link: $EVIL_INTENT_OUT"
+  grep -qi "false" <<< "$EVIL_INTENT_OUT"
+
+  # Raise-only link MUST be accepted
+  RAISE_OUT=$(printf 'basecamp://' | "$BUNDLE/bin/logosctl" --session-dir "$SESS" call basecamp_shell --instance shell --contract "$LINK_ROOT" open_link url=@-)
+  echo "raise open_link: $RAISE_OUT"
+  grep -qi "true" <<< "$RAISE_OUT"
+
+  # Live NC-B1-4: lcn_call calling consent_prompt.prompt_secret MUST be DENIED!
   set +e
   DENY_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" call basecamp_shell --instance shell --contract "$CONSENT_ROOT" prompt_secret purpose=unlock message=hello 2>&1)
   DENY_RC=$?
@@ -303,61 +426,51 @@ pkgs.runCommand "logos-basecamp-b1-e2e-test" {
   fi
   grep -qiE "NOT_AUTHORISED|not authorised|unauthorized|refused" <<< "$DENY_OUT"
 
-  echo "== Stage 4: Live Q5 package install + D1 configure-install + sandboxed lcn-qt-view-host + clear-install =="
-  # Add the probe fixture's SLH-DSA-SHA2-192s signing anchor offline (and verify LogosBasecamp
-  # relaunch preserves the existing initialized session cleanly!).
+  echo "== Stage 4: Live Production LcnCoreRuntime::runApprovedInstall (ViewPackageVerifier + D1) & Uninstall (B1A-R1) =="
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop --wait
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  for _ in $(seq 1 20); do
     if ! pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1; then break; fi
     sleep 0.25
   done
   PUBKEY_HEX=$(tr -d '\r\n' < "${probeFixture}/pubkey.hex")
   CAT_HEX=$(tr -d '\r\n' < "${probeFixture}/catalog.hex")
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" trust anchor add \
-    --kid b1-probe-key --key "$PUBKEY_HEX" --development b1_probe_app
+    --kid b1-probe-key --key "$PUBKEY_HEX" --development b1_probe_app b1_evil_app
   cp -L "${probeFixture}/objects/"* "$SESS/state/local-store/"
   chmod 0600 "$SESS/state/local-store/"*
 
-  # Relaunch via LogosBasecamp (warm existing session — must NOT clobber daemon-config or trust!)
-  "$BUNDLE/bin/LogosBasecamp" --session-dir "$SESS" --user-dir "$USER_DIR" --dev-trust --timeout-ms 30000
-
-  # Refresh live lcn-qt-host PID after relaunch
-  QT_HOST_PID=""
-  for p in /proc/[0-9]*; do
-    exe=$(readlink -f "$p/exe" 2>/dev/null || true)
-    if [ "$exe" = "$(readlink -f "$BUNDLE/bin/lcn-qt-host")" ]; then
-      QT_HOST_PID=$(basename "$p")
-      break
-    fi
-  done
+  # Relaunch warm session via real `bin/LogosBasecamp`
+  "$BUNDLE/bin/LogosBasecamp" --session-dir "$SESS" --user-dir "$USER_DIR" --development-trust --timeout-ms 30000
+  QT_HOST_PID=$(find_pid_by_exe "$BUNDLE/bin/lcn-qt-host" || true)
   test -n "$QT_HOST_PID" || { echo "FAIL: lcn-qt-host not running after relaunch!"; exit 1; }
 
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" reload-package-catalog \
     --storage local --object "hex:$CAT_HEX" --digest "$CAT_HEX"
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" package install b1_probe_app 1.0.0
 
-  CREATE_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module create b1_probe_view \
-    --package b1_probe_app@1.0.0 --placement sandbox --request-key b1-e2e-view)
-  echo "module create: $CREATE_OUT"
-  VIEW_INST=$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["result"]["instance"])' "$CREATE_OUT")
+  # 4a. Negative pre-write verification: tampered `b1_evil_app@1.0.0` MUST be rejected BEFORE any
+  #     pin / create / D1 configure-install, and undone cleanly!
+  "${storeDriver}/bin/b1_store_driver" \
+    install-expect-reject "$SESS" "$DECL_CBOR" b1_evil_app 1.0.0 b1-evil-req
+  EVIL_CFG=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module install-config b1_evil_view)
+  python3 - "$EVIL_CFG" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["result"]["entries"] == [], f"evil view leaked install-config: {doc}"
+print("Verified ZERO D1 install-config written for rejected b1_evil_app!")
+PY
+
+  # 4b. Positive production install: valid `b1_probe_app@1.0.0` runs real `ViewPackageVerifier` ->
+  #     `setPackagePin(placement="sandbox")` -> `create_module(placement="sandbox")` -> D1 `configureModuleInstall`!
+  INST_OUT=$("${storeDriver}/bin/b1_store_driver" \
+    install-expect-ok "$SESS" "$DECL_CBOR" b1_probe_app 1.0.0 b1-probe-req)
+  echo "$INST_OUT"
+  VIEW_INST=$(sed -nE 's/.*instance=([^ ]+).*/\1/p' <<< "$INST_OUT")
   test -n "$VIEW_INST"
-  echo "Created sandboxed view instance: $VIEW_INST"
 
-  # Verify B1-C1: `surface:basecamp_shell+display` sets target_module="basecamp_shell", target_instance omitted!
-  CFG_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module configure-install b1_probe_view \
-    --instance "$VIEW_INST" \
-    --host-program qt-view-host \
-    --resource-subdir b1_probe_view \
-    --resource-config-field resource_folder \
-    --host-channel surface:basecamp_shell+display \
-    --permission logos-core-nim.display)
-  echo "configure-install: $CFG_OUT"
-  grep -q '"channels_set":1' <<< "$CFG_OUT" || grep -q '"channels_set": 1' <<< "$CFG_OUT"
-  grep -q '"permissions_applied":true' <<< "$CFG_OUT" || grep -q '"permissions_applied": true' <<< "$CFG_OUT"
-
+  # Verify D1 `install-config` invariants (`B1-C1`)
   INSPECT_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module install-config b1_probe_view)
   echo "install-config: $INSPECT_OUT"
-  python3 - "$INSPECT_OUT" << 'PY'
+  python3 - "$INSPECT_OUT" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1])
 entries = doc["result"]["entries"]
@@ -369,24 +482,16 @@ assert len(chans) == 1 and chans[0]["name"] == "surface", chans
 assert chans[0]["target_module"] == "basecamp_shell", chans
 assert "target_instance" not in chans[0] or chans[0]["target_instance"] is None, chans
 assert chans[0]["require_display"] is True, chans
-print("Verified B1-C1 install-config invariants (qt-view-host, surface -> basecamp_shell, omitted target_instance, require_display=true)!")
+print("Verified B1-C1 install-config invariants via live production LcnCoreRuntime!")
 PY
 
-  # Start sandboxed Q5 view in `lcn-qt-view-host` (connected over C2 `"surface"` channel to `basecamp_shell`!)
+  # 4c. Start sandboxed `b1_probe_view` in `lcn-qt-view-host` and verify confinement + zero QtWidgets!
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module start b1_probe_view --instance "$VIEW_INST"
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module wait b1_probe_view --instance "$VIEW_INST" --state ready
 
-  VIEW_HOST_PID=""
-  for p in /proc/[0-9]*; do
-    exe=$(readlink -f "$p/exe" 2>/dev/null || true)
-    if [ "$exe" = "$(readlink -f "$BUNDLE/bin/lcn-qt-view-host")" ]; then
-      VIEW_HOST_PID=$(basename "$p")
-      break
-    fi
-  done
+  VIEW_HOST_PID=$(find_pid_by_exe "$BUNDLE/bin/lcn-qt-view-host" || true)
   test -n "$VIEW_HOST_PID" || { echo "FAIL: lcn-qt-view-host not running!"; exit 1; }
   echo "Verified live sandboxed lcn-qt-view-host PID=$VIEW_HOST_PID"
-  grep -E '^(NoNewPrivs|Seccomp):' "/proc/$VIEW_HOST_PID/status"
   grep -Eq '^NoNewPrivs:[[:space:]]*1$' "/proc/$VIEW_HOST_PID/status"
   grep -Eq '^Seccomp:[[:space:]]*2$' "/proc/$VIEW_HOST_PID/status"
   if grep -q 'libQt6Widgets' "/proc/$VIEW_HOST_PID/maps"; then
@@ -395,24 +500,43 @@ PY
   fi
   echo "Verified sandbox confinement (NoNewPrivs=1, Seccomp=2) and ZERO libQt6Widgets in lcn-qt-view-host!"
 
-  # Stop view and verify D1 reverse clear-install!
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop b1_probe_view --instance "$VIEW_INST"
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" module wait b1_probe_view --instance "$VIEW_INST" --state unloaded
-  CLEAR_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module clear-install b1_probe_view --instance "$VIEW_INST")
-  echo "clear-install: $CLEAR_OUT"
-  grep -qiE '"status":"ok"|"status": "ok"|cleared' <<< "$CLEAR_OUT"
+  # 4d. Live production LIFO uninstall via `LcnCoreRuntime::uninstallPackage` (stops view -> D1 clear-install ->
+  #     revoke-auto-grants -> clear-pin -> retire -> remove-package)!
+  "${storeDriver}/bin/b1_store_driver" \
+    uninstall-expect-ok "$SESS" "$DECL_CBOR" b1_probe_app 1.0.0
+  AFTER_CFG=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module install-config b1_probe_view)
+  python3 - "$AFTER_CFG" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["result"]["entries"] == [], f"install-config left behind after uninstall: {doc}"
+print("Verified clean LIFO uninstall cleared D1 install-config & stopped view!")
+PY
+  if kill -0 "$VIEW_HOST_PID" 2>/dev/null; then
+    echo "FAIL: lcn-qt-view-host PID=$VIEW_HOST_PID still alive after uninstall!"
+    exit 1
+  fi
 
-  echo "== Stage 5: Managed-mode clean shutdown (B1-C5) — zero orphan processes =="
+  # Re-verify ZERO subscribe_rc warnings after live module inventory/state events!
+  if grep -riE "subscribe_rc.*failed" "$SESS/logs/" >/dev/null 2>&1; then
+    echo "FAIL (B1A-R3): subscribe_rc failure logged!"
+    grep -riE "subscribe_rc.*failed" "$SESS/logs/"
+    exit 1
+  fi
+
+  echo "== Stage 5: Managed-mode clean shutdown (B1-C5, B1A-R8) — zero orphan processes =="
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for _ in $(seq 1 20); do
     if ! kill -0 "$QT_HOST_PID" 2>/dev/null && \
-       ! pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1; then
+       ! pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1 && \
+       ! pgrep -f "$BUNDLE/bin/lcn-qt-view-host" >/dev/null 2>&1; then
       break
     fi
     sleep 0.5
   done
-  if kill -0 "$QT_HOST_PID" 2>/dev/null || pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1; then
-    echo "FAIL: orphan daemon/host processes left after shutdown!"
+  if kill -0 "$QT_HOST_PID" 2>/dev/null || \
+     pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1 || \
+     pgrep -f "$BUNDLE/bin/lcn-qt-view-host" >/dev/null 2>&1; then
+    echo "FAIL: orphan daemon/host/view processes left after shutdown!"
     ps -ef || true
     exit 1
   fi

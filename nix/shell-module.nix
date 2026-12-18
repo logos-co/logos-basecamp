@@ -1,23 +1,28 @@
-# Builds `libbasecamp_shell.{so,dylib}` (`G1260`, `G1261`, `B2-C2`):
+# Builds `libbasecamp_shell.{so,dylib}` (`G1260`, `G1261`, `B2-C2`, `B1A-R1`):
+#   - Compiles the real Basecamp UI (`Window` + `MainUIBackend` + `ShellHostAdapter` +
+#     `TrustedDialogsController` + `LcnCoreRuntime` + `LinkRequestCoordinator` + `FormAViewManager` +
+#     `ViewPackageVerifier` + `ConsentPromptService`), loading `plugins/main_ui/main_ui.{so,dylib}`!
 #   - Links ONLY `LcnQt::guard_headers` (ZERO `LcnQt::guard`, ZERO `LcnQt::guard_widgets`!)
 #   - Links ZERO `Logos::DesignSystem` (`lcn-qt-host` embeds the process's ONE image `[B2-C2]`)
-#   - Links Linux `LcnQt::embed`, `lcn_view_kit_core`, `liblcn_stubcheck`, `liblcn_viewstub`,
-#     `liblcn_blake3`, `LogosSdk::sdk`, `BasecampInstaller::core`.
+#   - Stages `qt_view_config.configuration-declaration.cbor` generated from `lcn-view-kit`'s schema.
 { pkgs
 , common
 , src
+, buildInfo
 , logosSdkCpp
 , logosViewModule
 , logosViewModuleRuntime
 , basecampInstallerCommon
 , lcnQtGuard
 , lcnQtHost       # packages.<sys>.default (`liblcn_stubcheck.a`, `liblcn_viewstub.a`, `liblcn_blake3.a`)
-, lcnViewKit      # packages.<sys>.lcn-view-kit (`liblcn_view_kit_core.a`, `QmlChecker.hpp`)
+, lcnViewKit      # packages.<sys>.lcn-view-kit (`liblcn_view_kit_core.a`, `QmlChecker.hpp`, `lcn-view-kit`)
 , lcnQtEmbed ? null  # packages.<sys>.lcn-qt-embed (Linux only)
 , qtHostPkg       # packages.<sys>.qt-host (`include/lcn/trusted_qt_host.h`)
+, portable ? false
 }:
 
 let
+  buildInfoHeader = import ./build-info.nix { inherit pkgs buildInfo; };
   stdenv = common.stdenv;
   isLinux = stdenv.hostPlatform.isLinux;
 in
@@ -28,11 +33,12 @@ stdenv.mkDerivation {
   inherit src;
   inherit (common) meta;
 
-  nativeBuildInputs = common.nativeBuildInputs;
+  nativeBuildInputs = common.nativeBuildInputs ++ [ lcnViewKit ];
 
   buildInputs = [
     pkgs.qt6.qtbase
     pkgs.qt6.qtdeclarative
+    pkgs.icu
     logosSdkCpp
     logosViewModule
     logosViewModuleRuntime
@@ -50,6 +56,14 @@ stdenv.mkDerivation {
   dontStrip = true;
   dontWrapQtApps = true;
 
+  preConfigure = ''
+    runHook prePreConfigure
+    mkdir -p ./app/generated
+    cp ${buildInfoHeader} ./app/generated/logos_build_info.h
+    chmod +w ./app/generated/logos_build_info.h
+    runHook postPreConfigure
+  '';
+
   configurePhase = ''
     runHook preConfigure
     export MACOSX_DEPLOYMENT_TARGET=14.4
@@ -60,6 +74,7 @@ stdenv.mkDerivation {
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DQT_QML_NO_QML_PREVIEW=ON \
+      -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg}${pkgs.lib.optionalString (isLinux && lcnQtEmbed != null) ";${lcnQtEmbed}"}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}"
@@ -76,6 +91,9 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     cmake --install build --prefix "$out"
+    lcn-view-kit config-decl \
+      --schema "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
+      --out "$out/share/logos-basecamp/contracts/qt_view_config.configuration-declaration.cbor"
     runHook postInstall
   '';
 }

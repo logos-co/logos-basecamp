@@ -2,7 +2,32 @@
 
 #include "IntentRegistry.h"
 #include "LogosIntent.h"
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+#include <QLoggingCategory>
+namespace logos::shell::detail {
+class LineBudget {
+public:
+    explicit LineBudget(QString what) : m_what(std::move(what)) {}
+    bool take() {
+        if (m_used < 200) {
+            ++m_used;
+            return true;
+        }
+        if (!m_capped) {
+            m_capped = true;
+            qWarning().noquote() << "IntentBroker: further" << m_what << "are suppressed";
+        }
+        return false;
+    }
+private:
+    QString m_what;
+    int m_used = 0;
+    bool m_capped = false;
+};
+}  // namespace logos::shell::detail
+#else
 #include <lcn/qt/SandboxLogging.h>
+#endif
 
 #include <QDebug>
 #include <QTimer>
@@ -126,11 +151,40 @@ QString IntentBroker::nameForEndpoint(IntentEndpoint* endpoint) const
 
 bool IntentBroker::logLineFor(const QString& appName)
 {
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    auto quotedLocal = [](const QString& s) {
+        QString out;
+        out.reserve(s.size() + 2);
+        out.append(QLatin1Char('"'));
+        for (const QChar c : s) {
+            if (c == QLatin1Char('\\') || c == QLatin1Char('"')) {
+                out.append(QLatin1Char('\\'));
+                out.append(c);
+            } else if (c == QLatin1Char('\n')) {
+                out.append(QStringLiteral("\\n"));
+            } else if (c == QLatin1Char('\r')) {
+                out.append(QStringLiteral("\\r"));
+            } else if (c.unicode() < 0x20u) {
+                out.append(QStringLiteral("\\x%1").arg(static_cast<unsigned int>(c.unicode()), 2, 16, QLatin1Char('0')));
+            } else {
+                out.append(c);
+            }
+        }
+        out.append(QLatin1Char('"'));
+        return out;
+    };
+    auto& budget = m_lineBudgets[appName];
+    if (!budget)
+        budget = std::make_shared<logos::shell::detail::LineBudget>(
+            QStringLiteral("IntentBroker lines about app=%1").arg(quotedLocal(appName)));
+    return budget->take();
+#else
     std::shared_ptr<::lcn::qt::sandbox::RefusalBudget>& budget = m_lineBudgets[appName];
     if (!budget)
         budget = std::make_shared<::lcn::qt::sandbox::RefusalBudget>(
             QString(), QStringLiteral("IntentBroker lines about app=%1").arg(::lcn::qt::sandbox::quoted(appName)));
     return budget->take();
+#endif
 }
 
 // ── Submission ───────────────────────────────────────────────────────────────
@@ -144,9 +198,36 @@ constexpr qsizetype kIntentShown = 128;
 
 QString shownIntent(const QString& intent)
 {
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    auto quoteIt = [](const QString& s) {
+        QString out;
+        out.reserve(s.size() + 2);
+        out.append(QLatin1Char('"'));
+        for (const QChar c : s) {
+            if (c == QLatin1Char('\\') || c == QLatin1Char('"')) {
+                out.append(QLatin1Char('\\'));
+                out.append(c);
+            } else if (c == QLatin1Char('\n')) {
+                out.append(QStringLiteral("\\n"));
+            } else if (c == QLatin1Char('\r')) {
+                out.append(QStringLiteral("\\r"));
+            } else if (c.unicode() < 0x20u) {
+                out.append(QStringLiteral("\\x%1").arg(static_cast<unsigned int>(c.unicode()), 2, 16, QLatin1Char('0')));
+            } else {
+                out.append(c);
+            }
+        }
+        out.append(QLatin1Char('"'));
+        return out;
+    };
+    if (intent.size() <= kIntentShown) return quoteIt(intent);
+    return quoteIt(intent.left(kIntentShown))
+           + QStringLiteral(" (cut, %1 characters more)").arg(intent.size() - kIntentShown);
+#else
     if (intent.size() <= kIntentShown) return ::lcn::qt::sandbox::quoted(intent);
     return ::lcn::qt::sandbox::quoted(intent.left(kIntentShown))
            + QStringLiteral(" (cut, %1 characters more)").arg(intent.size() - kIntentShown);
+#endif
 }
 
 }  // namespace

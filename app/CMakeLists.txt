@@ -68,6 +68,20 @@ if(LCN_QT_HOST_INCLUDE_DIR)
     include_directories("${LCN_QT_HOST_INCLUDE_DIR}")
 endif()
 
+set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
+set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
+if(NOT EXISTS "${LCN_STUBCHECK_DIR}/include/lcn/stubcheck.h")
+    message(FATAL_ERROR "LCN_STUBCHECK_DIR must contain include/lcn/stubcheck.h")
+endif()
+if(NOT EXISTS "${LCN_VIEW_KIT_DIR}/include/lcn/view_kit/QmlChecker.hpp")
+    message(FATAL_ERROR "LCN_VIEW_KIT_DIR must contain include/lcn/view_kit/QmlChecker.hpp")
+endif()
+find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
+include_directories("${LCN_STUBCHECK_DIR}/include" "${LCN_VIEW_KIT_DIR}/include")
+
 include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/interfaces
@@ -118,6 +132,8 @@ set(LCN_RUNTIME_SOURCES
     lcn/SensitivePrompt.cpp
     lcn/ConsentPromptService.h
     lcn/ConsentPromptService.cpp
+    lcn/ViewPackageVerifier.h
+    lcn/ViewPackageVerifier.cpp
     lcn/LcnCoreRuntime.h
     lcn/LcnCoreRuntime.cpp
 )
@@ -302,6 +318,10 @@ target_link_libraries(LogosBasecamp PRIVATE
     LogosSdkQt::qt
     BasecampInstaller::qt
     BasecampInstaller::core
+    "${LCN_VIEW_KIT_CORE_LIB}"
+    "${LCN_STUBCHECK_LIB}"
+    "${LCN_VIEWSTUB_LIB}"
+    "${LCN_BLAKE3_LIB}"
     LogosViewModule::view_cbor
     LogosSdk::sdk
     $<$<BOOL:${ENABLE_QML_INSPECTOR}>:qml-inspector>

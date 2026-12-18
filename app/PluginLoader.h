@@ -77,6 +77,13 @@ public:
     // The view is gone (closed, unloaded or stopped for good): nothing to re-check.
     void viewClosed(const QString& name);
 
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    // [B1-A] Factory used by `basecamp_shell` to mount Q5 Form A view surfaces inside
+    // `MainShellView` without linking Stage-2 `InProcessQmlSurface` / `WaylandProcessQmlSurface`.
+    using FormASurfaceFactory = std::function<logos::views::IViewSurfaceHost*(QObject* parent)>;
+    static void setFormASurfaceFactory(FormASurfaceFactory factory);
+#endif
+
 signals:
     void surfaceLoaded(const QString& name, logos::views::IViewSurfaceHost* surface);
     void pluginLoadFailed(const QString& name, const QString& error);

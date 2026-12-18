@@ -165,9 +165,9 @@ void ShellRuntimeAdapter::submitRcCall(
 
 void ShellRuntimeAdapter::startSubscriptions() {
     const std::array<const char*, 3> events = {
-        "logos_runtime_control.module_state_changed_event",
-        "logos_runtime_control.inventory_changed_event",
-        "logos_runtime_control.execution_state_changed_event",
+        "logos.runtime_control.module_state_changed_event",
+        "logos.runtime_control.inventory_changed_event",
+        "logos.runtime_control.execution_state_changed_event",
     };
 
     QPointer<ShellRuntimeAdapter> self(this);

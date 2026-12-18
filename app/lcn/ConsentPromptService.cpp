@@ -286,9 +286,15 @@ std::uint64_t ConsentPromptService::submitPrompt(const ConsentCallerIdentity& ca
         return failImmediate("unavailable", "shell stopping");
     }
 
-    // 1. Locality & authentication gate (§2.1, §2.6).
-    if (m_remoteMode || caller.isSystemService || caller.instanceId.empty() ||
-        (!m_localRuntimeId.empty() && caller.runtimeId != m_localRuntimeId)) {
+    // 1. Locality & authentication gate (§2.1, §2.6, B1A-R4 fail-closed).
+    if (m_remoteMode) {
+        return failImmediate("not-local", "consent prompts are refused in remote mode");
+    }
+    if (m_localRuntimeId.empty()) {
+        return failImmediate("unavailable", "local Runtime identity not yet resolved");
+    }
+    if (caller.isSystemService || caller.instanceId.empty() ||
+        caller.runtimeId.empty() || caller.runtimeId != m_localRuntimeId) {
         return failImmediate("not-local", "caller is not local to this Runtime");
     }
 

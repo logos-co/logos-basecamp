@@ -25,6 +25,8 @@ class QResizeEvent;
 class QShowEvent;
 class QWidget;
 
+#include <lcn/trusted_qt_host.h>
+
 namespace logos::dialogs {
 class TrustedDialogsController;
 }
@@ -40,8 +42,13 @@ public:
     explicit Window(ICoreRuntime* core,
                     const LogosBasecamp::HostProfile& hostProfile,
                     IntentsModuleHost* intentsHost = nullptr,
-                    QWidget *parent = nullptr);
+                    QWidget *parent = nullptr,
+                    const lcn_trusted_qt_host_v1_t* hostTable = nullptr,
+                    std::function<void()> quitHandler = {});
     ~Window();
+
+    MainUIBackend* backend() const noexcept { return m_backend; }
+    ShellHostAdapter* hostAdapter() const noexcept { return m_hostAdapter; }
 
     // How a clicked `basecamp://` link brings this window forward. Set from
     // main(), which owns the window; forwarded to the backend's link
@@ -72,7 +79,9 @@ private slots:
     void quitApplication();
 
 private:
-    void setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModuleHost* intentsHost);
+    void setupUi(const LogosBasecamp::HostProfile& hostProfile,
+                 IntentsModuleHost* intentsHost,
+                 const lcn_trusted_qt_host_v1_t* hostTable);
     // Resize the window so its FRAME fits the available geometry of the screen
     // it is on -- shrinking when it does not fit, and growing back toward
     // m_desiredSize when room returns. Runs at first show (frame margins are
@@ -102,6 +111,7 @@ private:
 #endif
 
     ICoreRuntime* m_core; // not owned; owned by main()
+    std::function<void()> m_quitHandler;
 
     // Ownership of the UI backend lives HERE, not in the shell. The shell
     // borrows it through m_hostAdapter and can be torn down independently —

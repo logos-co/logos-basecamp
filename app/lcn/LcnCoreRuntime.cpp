@@ -2,6 +2,7 @@
 
 #include "ModuleList.h"
 #include "ShortSocketDir.h"
+#include "ViewPackageVerifier.h"
 #include "WorkerThreads.h"
 #include "../utils/LogosBasecampPaths.h"
 #include "../interfaces/DefaultApps.h"
@@ -22,6 +23,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QStandardPaths>
 #include <QPointer>
 #include <QThread>
@@ -702,8 +704,10 @@ void LcnCoreRuntime::bindDaemonSockets(const QString& sessionDir) {
         qWarning().noquote() << "LcnCoreRuntime: cannot read the session's ui_views settings:" << uvErr;
     }
     if (!m_uiViews.present) {
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
         qWarning().noquote() << "LcnCoreRuntime: the node at" << sessionDir
                              << "has no ui_views section; apps' views and basecamp_shell are unavailable";
+#endif
     }
     // lcn_call's socket moves only with `cli.socket_dir`, which Basecamp never writes; an operator
     // node that sets it is not supported here ([IMPL]).
@@ -1430,15 +1434,63 @@ QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstanc
 }
 
 QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
-    const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
-        QLatin1String(kShellTargetPackageManager), QStringLiteral("list_installed_packages"), {}, errorOut);
-    return res.value(QStringLiteral("packages")).toList();
+    if (m_uiViews.present) {
+        const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
+            QLatin1String(kShellTargetPackageManager), QStringLiteral("list_installed_packages"), {}, errorOut);
+        return res.value(QStringLiteral("packages")).toList();
+    }
+    if (!m_cli) {
+        if (errorOut) *errorOut = QStringLiteral("lcn_call is not available");
+        return {};
+    }
+    const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("list")), 30000);
+    if (!r.ok()) {
+        if (errorOut) *errorOut = r.failureText();
+        return {};
+    }
+    return r.result().toObject().value(QStringLiteral("packages")).toArray().toVariantList();
 }
 
 QVariantList LcnCoreRuntime::listAvailablePackages(QString* errorOut) const {
-    const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
-        QLatin1String(kShellTargetPackageManager), QStringLiteral("list_packages"), {}, errorOut);
-    return res.value(QStringLiteral("packages")).toList();
+    if (m_uiViews.present) {
+        const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
+            QLatin1String(kShellTargetPackageManager), QStringLiteral("list_packages"), {}, errorOut);
+        return res.value(QStringLiteral("packages")).toList();
+    }
+    if (!m_cli) {
+        if (errorOut) *errorOut = QStringLiteral("lcn_call is not available");
+        return {};
+    }
+    const LcnCallResult r = m_cli->run(
+        cliCallCommand(QStringLiteral("logos_package_manager"), QStringLiteral("package_manager"),
+                       QStringLiteral("list_packages"), QJsonObject{}),
+        30000);
+    if (!r.ok()) {
+        if (errorOut) *errorOut = r.failureText();
+        return {};
+    }
+    return r.result().toObject().value(QStringLiteral("packages")).toArray().toVariantList();
+}
+
+QString LcnCoreRuntime::pmStateDir() const {
+    if (!m_config.pmStateDir.isEmpty()) return m_config.pmStateDir;
+    if (!m_activeSessionDir.isEmpty()) {
+        return QDir(m_activeSessionDir).filePath(QStringLiteral("state/modules/pm"));
+    }
+    return {};
+}
+
+QString LcnCoreRuntime::qtViewConfigDeclPath() const {
+    if (!m_config.qtViewConfigDeclPath.isEmpty()) return m_config.qtViewConfigDeclPath;
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QStringList candidates = {
+        QDir::cleanPath(appDir + QStringLiteral("/../share/logos-basecamp/contracts/qt_view_config.configuration-declaration.cbor")),
+        QDir::cleanPath(appDir + QStringLiteral("/../share/lcn-view-kit/qt_view_config.configuration-declaration.cbor")),
+    };
+    for (const QString& c : candidates) {
+        if (QFileInfo::exists(c)) return c;
+    }
+    return {};
 }
 
 // ── basecamp_shell and the per-app views ([G967 on]) ─────────────────────────
@@ -1678,11 +1730,34 @@ std::optional<std::vector<logos::lcn::UninstallInstance>> LcnCoreRuntime::packag
                                                                                          QString* errorOut) const {
     // Read whole now (A2 on 8d64782), not the cache: an instance made since the cache was filled
     // would not be stopped, and the package would go under it.
+    QSet<QString> declaredModules;
+    if (m_cli && !package.isEmpty()) {
+        const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("list"), package), 30000);
+        if (r.ok()) {
+            for (const QJsonValue& pv : r.result().toObject().value(QStringLiteral("packages")).toArray()) {
+                const QJsonObject rec = pv.toObject();
+                const QJsonObject id = rec.value(QStringLiteral("identity")).toObject();
+                if (id.value(QStringLiteral("package")).toString() != package) continue;
+                if (!version.isEmpty() && id.value(QStringLiteral("version")).toString() != version) continue;
+                for (const QJsonValue& mv : rec.value(QStringLiteral("modules")).toArray()) {
+                    const QString mn = mv.toObject().value(QStringLiteral("module")).toString();
+                    if (!mn.isEmpty()) declaredModules.insert(mn);
+                }
+            }
+        }
+    }
     std::optional<std::vector<logos::lcn::InstanceRow>> rows;
     if (std::optional<std::vector<ModuleRecordInfo>> records = readModuleRows()) {
         rows.emplace();
-        for (const ModuleRecordInfo& r : *records)
-            rows->push_back({r.instance, r.module, r.packageName, r.packageVersion});
+        for (const ModuleRecordInfo& r : *records) {
+            QString pkgName = r.packageName;
+            QString pkgVer = r.packageVersion;
+            if (pkgName.isEmpty() && !r.module.isEmpty() && declaredModules.contains(r.module)) {
+                pkgName = package;
+                pkgVer = version;
+            }
+            rows->push_back({r.instance, r.module, pkgName, pkgVer});
+        }
         if (logos::lcn::workers::onGuiThread()) m_cachedModules = std::move(*records);
     }
     const auto pair = viewPairFor(package);
@@ -1806,6 +1881,21 @@ bool LcnCoreRuntime::runUninstallJob(const UninstallJob& job, QString* errorOut)
             return QString::fromUtf8(state->text_view().data(), static_cast<int>(state->text_view().size()));
         }
         return QString();  // gone
+    };
+    ops.clearModuleInstall = [this](const QString& module, const QString& instance, QString* err) {
+        if (!m_ctl) return true;
+        std::string e;
+        const std::string mod = module.toStdString();
+        const std::string inst = instance.toStdString();
+        const auto res = m_ctl->clearModuleInstall(
+            mod,
+            inst.empty() ? std::nullopt : std::optional<std::string_view>(inst),
+            &e);
+        if (res.has_value()) return true;
+        // Stage-2 daemons built before D1 do not implement clear-module-install; B1-A fails closed!
+        if (m_uiViews.present && e.find("unknown") != std::string::npos) return true;
+        if (err) *err = QString::fromStdString(e);
+        return false;
     };
     ops.revokeAutoGrants = [this](const QString& instance, const QString& package, QString* err) {
         if (!m_ctl) return true;
@@ -2001,8 +2091,48 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return true;
     };
-    ops.module = [](const QJsonObject& record, QString* err) {
-        return moduleToCreate(
+    // [G1267, B1-C6, B1A-R1] Pre-write trust verification of Q5 view modules BEFORE any protected
+    // write (`set-package-pin`, `create_module`, `configure-module-install`).
+    auto verifiedViews = std::make_shared<std::vector<VerifiedViewModule>>();
+    const bool enforceB1Verifier = !m_uiViews.present || !qtViewConfigDeclPath().isEmpty();
+    if (enforceB1Verifier) {
+        ops.verifyViewPackage = [this, verifiedViews](const QString& package, const QString& version,
+                                                      const QByteArray& expectedRoot, QString* err) -> bool {
+            verifiedViews->clear();
+            const QString pmDir = pmStateDir();
+            const QString declPath = qtViewConfigDeclPath();
+            if (pmDir.isEmpty()) {
+                setErr(err, QStringLiteral("Package Manager state directory is not configured"));
+                return false;
+            }
+            if (declPath.isEmpty() || !QFileInfo::exists(declPath)) {
+                setErr(err, QStringLiteral("qt_view.config declaration is missing from installation"));
+                return false;
+            }
+            ViewPackageVerifyOptions vopts;
+            std::string rootErr;
+            if (!ViewPackageVerifier::loadQtViewConfigRootsFromDeclCbor(
+                    declPath.toStdString(), vopts.qtViewConfigSchemaRoot, vopts.qtViewConfigSubtreeRoot, &rootErr)) {
+                setErr(err, QStringLiteral("failed to load qt_view.config roots: %1")
+                                .arg(QString::fromStdString(rootErr)));
+                return false;
+            }
+            const std::span<const std::uint8_t> rootSpan(
+                reinterpret_cast<const std::uint8_t*>(expectedRoot.constData()),
+                static_cast<std::size_t>(expectedRoot.size()));
+            const ViewPackageVerificationResult res = ViewPackageVerifier::verifyInstalledPackage(
+                pmDir.toStdString(), package.toStdString(), version.toStdString(), rootSpan, vopts);
+            if (!res.ok) {
+                setErr(err, QString::fromStdString(res.error));
+                return false;
+            }
+            *verifiedViews = res.viewModules;
+            return true;
+        };
+    }
+
+    ops.module = [verifiedViews](const QJsonObject& record, QString* err) -> std::optional<QString> {
+        auto mod = moduleToCreate(
             record,
             [](const QString& path, QString* e) -> std::optional<QString> {
                 const auto meta = BasecampAppMeta::parseFile(path, e);
@@ -2010,17 +2140,34 @@ StoreOps LcnCoreRuntime::storeOps() const {
                 return meta->backendModule;
             },
             err);
+        if (mod) return mod;
+        if (!verifiedViews->empty()) {
+            return QString::fromStdString(verifiedViews->front().moduleName);
+        }
+        return std::nullopt;
     };
-    ops.setPin = [ctl](const QString& module, const QString& package, const QString& version,
-                       const QByteArray& root, QString* err) {
+    ops.setPin = [ctl, verifiedViews, b1Mode = !m_uiViews.present](
+                     const QString& module, const QString& package, const QString& version,
+                     const QByteArray& root, QString* err) {
         if (!ctl) {
             setErr(err, QStringLiteral("logosctl.sock is not available"));
             return false;
         }
         const std::span<const std::uint8_t> rootSpan(reinterpret_cast<const std::uint8_t*>(root.constData()),
                                                      static_cast<std::size_t>(root.size()));
+        std::optional<std::string_view> placement;
+        if (b1Mode || !verifiedViews->empty()) {
+#ifdef Q_OS_MAC
+            const bool isViewMod = std::any_of(
+                verifiedViews->begin(), verifiedViews->end(),
+                [&module](const VerifiedViewModule& vm) { return vm.moduleName == module.toStdString(); });
+            placement = isViewMod ? std::string_view("process") : std::string_view("sandbox");
+#else
+            placement = std::string_view("sandbox");
+#endif
+        }
         const CtlReply rep = ctl->setPackagePin(module.toStdString(), package.toStdString(),
-                                                version.toStdString(), rootSpan);
+                                                version.toStdString(), rootSpan, placement);
         if (!rep.ok) {
             setErr(err, ctlReason(rep));
             return false;
@@ -2063,8 +2210,9 @@ StoreOps LcnCoreRuntime::storeOps() const {
             setErr(err, QStringLiteral("logosctl.sock is not available"));
             return std::nullopt;
         }
-        // The logosctl instance checks the pin's approved root against the verified handoff and,
-        // for a UI app, pairs its view (G975); a create replayed with its key returns its instance.
+        // The logosctl instance checks the pin's approved root (and explicit `placement` set on
+        // `set-package-pin`, `[D1-C1(b)]`) against the verified handoff; a create replayed with its
+        // key returns its instance.
         const CtlReply rep = ctl->rcCallValue(
             "create_module",
             Value::map({
@@ -2083,6 +2231,39 @@ StoreOps LcnCoreRuntime::storeOps() const {
             return std::nullopt;
         }
         return QString::fromStdString(std::string(inst->text_view()));
+    };
+    // [G1268, B1-C1, B1-C6, B1A-R1] Ordered D1 `configure-module-install` for verified Q5 view modules:
+    //   host_program = "qt-view-host" -> resource_folder -> surface -> basecamp_shell (omitted
+    //   target_instance!) + require_display=true -> logos-core-nim.display permission.
+    ops.configureInstall = [ctl, verifiedViews](const QString& module, const QString& instance, QString* err) {
+        if (!ctl) {
+            setErr(err, QStringLiteral("logosctl.sock is not available"));
+            return false;
+        }
+        const std::string modStr = module.toStdString();
+        const auto it = std::find_if(verifiedViews->begin(), verifiedViews->end(),
+                                     [&modStr](const VerifiedViewModule& vm) { return vm.moduleName == modStr; });
+        if (it == verifiedViews->end()) {
+            return true;  // Pure backend module: no qt-view-host configuration needed.
+        }
+        ConfigureModuleInstallRequest req;
+        req.module = it->moduleName;
+        if (!instance.isEmpty()) req.instance = instance.toStdString();
+        req.host_program = "qt-view-host";
+        req.resource = CtlResourceBinding{it->resourceSubdir, "resource_folder"};
+        CtlHostChannelSpec ch;
+        ch.name = "surface";
+        ch.target_module = "basecamp_shell";
+        // [B1-C1] target_instance intentionally omitted so Runtime routes by module "basecamp_shell"!
+        ch.require_display = true;
+        req.host_channels.push_back(std::move(ch));
+        req.permissions.push_back(CtlPermissionSetting{"logos-core-nim.display", {0xA0u}});
+        std::string cfgErr;
+        if (!ctl->configureModuleInstall(req, &cfgErr)) {
+            setErr(err, QString::fromStdString(cfgErr));
+            return false;
+        }
+        return true;
     };
     return ops;
 }

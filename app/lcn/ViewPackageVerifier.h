@@ -78,14 +78,16 @@ public:
         std::span<const std::uint8_t> expectedManifestRoot,
         const ViewPackageVerifyOptions& opts);
 
-    // Direct verification of a package record directory (`recordDir` containing `record.cbor`,
-    // `manifest.cbor`, and `a/`), used both internally and by unit tests.
+    // Direct verification of a package record directory (`recordDir` containing `m/record.<gen>` &
+    // `m/manifest.cbor` under the real PM layout, or `record.cbor` & `manifest.cbor` in fixtures,
+    // plus `a/`). When `generation > 0`, reads strictly `m/record.<generation>` & `m/manifest.cbor`.
     static ViewPackageVerificationResult verifyRecordDir(
         const std::string& recordDir,
         const std::string& packageName,
         const std::string& packageVersion,
         std::span<const std::uint8_t> expectedManifestRoot,
-        const ViewPackageVerifyOptions& opts);
+        const ViewPackageVerifyOptions& opts,
+        std::uint64_t generation = 0u);
 
     // Loads `qt_view.config` schema_root & schema_subtree_root from a `lcn-view-kit config-decl`
     // CBOR file (zero hand-typed constants!).

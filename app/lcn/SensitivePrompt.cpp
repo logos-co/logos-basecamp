@@ -4,7 +4,11 @@
 #include <logos/sdk/cbor.hpp>
 #include <logos/sdk/wipe.hpp>
 
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+#include "../dialogs/TrustedDialogUtil.h"
+#else
 #include <lcn/qt/TrustedDialog.h>
+#endif
 
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -106,7 +110,14 @@ void SensitivePrompt::promptAndSubmit(QWidget* parent,
                                       const Request& req,
                                       std::function<void(bool ok, const QString& error)> done) {
     QDialog dialog(parent);
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    if (!logos::dialogs::configureTrustedDialog(&dialog)) {
+        if (done) done(false, QStringLiteral("trusted dialog helper unavailable"));
+        return;
+    }
+#else
     ::lcn::qt::trustDialog(&dialog);  // no shortcut, a view's included, takes its keys (lcn/qt/TrustedDialog.h)
+#endif
     dialog.setWindowTitle(req.title.isEmpty() ? QStringLiteral("Authentication Required") : req.title);
     dialog.setModal(true);
 

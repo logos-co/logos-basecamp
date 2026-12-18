@@ -195,9 +195,11 @@ bool checkQtViewConfigDecl(const Value& modMap,
         err = "view module " + modName + " declares a primary_contract (must be consumer-only)";
         return false;
     }
-    if (const Value* imp = modMap.find("implements"); imp && imp->is(Kind::Array) && !imp->items().empty()) {
-        err = "view module " + modName + " declares implements (must be consumer-only)";
-        return false;
+    if (const Value* imp = modMap.find("implements"); imp != nullptr) {
+        if (!imp->is(Kind::Array) || !imp->items().empty()) {
+            err = "view module " + modName + " declares implements (must be consumer-only)";
+            return false;
+        }
     }
     if (modMap.find("extends") != nullptr) {
         err = "view module " + modName + " declares extends (must be consumer-only)";
@@ -216,14 +218,27 @@ bool checkQtViewConfigDecl(const Value& modMap,
         err = "view module " + modName + " declares a default_artifact for qt_view.config (refused by policy)";
         return false;
     }
-    if (const Value* live = cfg->find("live_reconfiguration"); live && live->is(Kind::Bool) && live->as_bool()) {
-        err = "view module " + modName + " enables live_reconfiguration on qt_view.config (refused by policy)";
+    if (const Value* live = cfg->find("live_reconfiguration"); live != nullptr) {
+        if (!live->is(Kind::Bool) || live->as_bool()) {
+            err = "view module " + modName + " enables or misdeclares live_reconfiguration on qt_view.config (refused by policy)";
+            return false;
+        }
+    }
+
+    if (const Value* rootRule = cfg->find("root");
+        !rootRule || !rootRule->is(Kind::Text) || rootRule->text_view() != "qt_view.config") {
+        err = "view module " + modName + " configuration root must be qt_view.config";
         return false;
     }
 
     const Value* sc = cfg->find("schema_commitment");
     if (!sc || !sc->is(Kind::Map)) {
         err = "view module " + modName + " configuration is missing schema_commitment";
+        return false;
+    }
+    const std::size_t scKeys = sc->entries().size();
+    if (scKeys != 4u && scKeys != 5u) {
+        err = "view module " + modName + " configuration schema_commitment has unexpected key count";
         return false;
     }
     const Value* cm = sc->find("commitment_model");
@@ -237,17 +252,19 @@ bool checkQtViewConfigDecl(const Value& modMap,
         err = "view module " + modName + " configuration has invalid schema_commitment metadata";
         return false;
     }
-    if (isNonZero32(opts.qtViewConfigSchemaRoot) &&
-        !bytesEqual(sr->data(), opts.qtViewConfigSchemaRoot)) {
+    if (!bytesEqual(sr->data(), opts.qtViewConfigSchemaRoot)) {
         err = "view module " + modName + " configuration schema_root does not match qt_view.config";
         return false;
     }
-    if (isNonZero32(opts.qtViewConfigSubtreeRoot)) {
-        if (const Value* st = sc->find("schema_subtree_root"); st && st->is(Kind::Bytes)) {
-            if (!bytesEqual(st->data(), opts.qtViewConfigSubtreeRoot)) {
-                err = "view module " + modName + " configuration schema_subtree_root does not match qt_view.config";
-                return false;
-            }
+    // [SPEC PM §4, Q5-C1] Manifest `configuration.schema_commitment` is a 4-key
+    // `logos.schema_commitment`; when a 5th key is present it MUST be a valid 32-byte
+    // `schema_subtree_root` matching `opts.qtViewConfigSubtreeRoot` (no unknown keys).
+    if (scKeys == 5u) {
+        const Value* st = sc->find("schema_subtree_root");
+        if (!st || !st->is(Kind::Bytes) || st->data().size() != 32u ||
+            !bytesEqual(st->data(), opts.qtViewConfigSubtreeRoot)) {
+            err = "view module " + modName + " configuration schema_subtree_root is invalid or does not match qt_view.config";
+            return false;
         }
     }
     return true;
@@ -329,33 +346,53 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyInstalledPackage(
     }
 
     const std::string installDir = pmStateDir + "/install";
-    const std::string indexPath = installDir + "/index.cbor";
+    // Real PM layout (`logos_core/pm/store.nim` / `installed.cddl`): `<pm_state_dir>/install/index`
+    // (fallback to `index.cbor` only if `index` does not exist, for legacy unit-test fixtures).
+    std::string indexPath = installDir + "/index";
     std::vector<std::uint8_t> indexBytes;
-    if (!readFileNoFollow(indexPath, kMaxCborFileBytes, indexBytes, out.error)) {
-        return out;
+    std::string firstErr;
+    if (!readFileNoFollow(indexPath, kMaxCborFileBytes, indexBytes, firstErr)) {
+        const std::string altIndexPath = installDir + "/index.cbor";
+        std::string altErr;
+        if (!readFileNoFollow(altIndexPath, kMaxCborFileBytes, indexBytes, altErr)) {
+            out.error = firstErr;
+            return out;
+        }
+        indexPath = altIndexPath;
     }
     auto indexVal = logos::sdk::cbor::decode(indexBytes);
     if (!indexVal || !indexVal->is(Kind::Map)) {
-        out.error = "installed index.cbor is not a valid CBOR map";
+        out.error = "installed index is not a valid CBOR map";
         return out;
     }
     const Value* records = indexVal->find("records");
     if (!records || !records->is(Kind::Array)) {
-        out.error = "installed index.cbor missing records array";
+        out.error = "installed index missing records array";
         return out;
     }
 
     std::string rid;
+    std::uint64_t generation = 0u;
     for (const Value& item : records->items()) {
         if (!item.is(Kind::Map)) continue;
-        const Value* id = item.find("identity");
         const Value* r = item.find("rid");
-        if (!id || !id->is(Kind::Map) || !r || !r->is(Kind::Text)) continue;
-        const Value* p = id->find("package");
-        const Value* v = id->find("version");
+        if (!r || !r->is(Kind::Text)) continue;
+        // Real PM `lcn.pm_index_entry`: `{ rid, generation, package, version }`.
+        // Also support nested `{ identity: { package, version }, rid }` for unit-test fixtures.
+        const Value* p = item.find("package");
+        const Value* v = item.find("version");
+        if ((!p || !v)) {
+            if (const Value* id = item.find("identity"); id && id->is(Kind::Map)) {
+                p = id->find("package");
+                v = id->find("version");
+            }
+        }
         if (p && p->is(Kind::Text) && v && v->is(Kind::Text) &&
             p->text_view() == packageName && v->text_view() == packageVersion) {
             rid = std::string(r->text_view());
+            if (const Value* g = item.find("generation"); g && g->is(Kind::Uint) && g->arg() > 0u) {
+                generation = g->arg();
+            }
             break;
         }
     }
@@ -364,12 +401,12 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyInstalledPackage(
         return out;
     }
     if (!isValidRecordId(rid)) {
-        out.error = "invalid installed record id in index.cbor";
+        out.error = "invalid installed record id in index";
         return out;
     }
 
     const std::string recordDir = installDir + "/r/" + rid;
-    out = verifyRecordDir(recordDir, packageName, packageVersion, expectedManifestRoot, opts);
+    out = verifyRecordDir(recordDir, packageName, packageVersion, expectedManifestRoot, opts, generation);
     out.recordId = rid;
     return out;
 }
@@ -379,27 +416,60 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
     const std::string& packageName,
     const std::string& packageVersion,
     std::span<const std::uint8_t> expectedManifestRoot,
-    const ViewPackageVerifyOptions& opts) {
+    const ViewPackageVerifyOptions& opts,
+    std::uint64_t generation) {
     ViewPackageVerificationResult out;
 
     if (expectedManifestRoot.size() != 32u) {
         out.error = "expectedManifestRoot must be 32 bytes";
         return out;
     }
+    if (!isNonZero32(opts.qtViewConfigSchemaRoot) || !isNonZero32(opts.qtViewConfigSubtreeRoot)) {
+        out.error = "qt_view.config pinned schema_root and schema_subtree_root must be non-zero 32-byte roots";
+        return out;
+    }
 
-    // 1. Read & verify `record.cbor` BEFORE touching anything inside `a/` (`B1-C6`).
+    // 1. Read & verify installed record BEFORE touching anything inside `a/` (`B1-C6`).
+    //    Real PM layout (`installed.cddl`): `m/record.<generation>` and `m/manifest.cbor`.
+    std::string recordFilePath;
+    std::string manifestFilePath;
+    if (generation > 0u) {
+        recordFilePath = recordDir + "/m/record." + std::to_string(generation);
+        manifestFilePath = recordDir + "/m/manifest.cbor";
+    } else {
+        recordFilePath = recordDir + "/record.cbor";
+        manifestFilePath = recordDir + "/manifest.cbor";
+    }
+
     std::vector<std::uint8_t> recBytes;
-    if (!readFileNoFollow(recordDir + "/record.cbor", kMaxCborFileBytes, recBytes, out.error)) {
+    if (!readFileNoFollow(recordFilePath, kMaxCborFileBytes, recBytes, out.error)) {
         return out;
     }
     auto recVal = logos::sdk::cbor::decode(recBytes);
     if (!recVal || !recVal->is(Kind::Map)) {
-        out.error = "record.cbor is not a valid CBOR map";
+        out.error = "installed record file is not a valid CBOR map";
         return out;
     }
-    // Installed record file may wrap `{ record: {...} }` or be the record map directly.
-    const Value* rec = recVal->find("record");
-    if (!rec || !rec->is(Kind::Map)) {
+    // Real PM `lcn.pm_installed_record` wraps `{ format: 1, record: bstr, generation, archive_digest }`.
+    // Fixtures may wrap `{ record: map }` or be the `installed_package_record` map directly.
+    std::optional<Value> decodedInnerRecord;
+    const Value* rec = nullptr;
+    if (const Value* recField = recVal->find("record"); recField != nullptr) {
+        if (recField->is(Kind::Bytes)) {
+            auto inner = logos::sdk::cbor::decode(recField->data());
+            if (!inner || !inner->is(Kind::Map)) {
+                out.error = "installed record inner CBOR bytes are not a valid map";
+                return out;
+            }
+            decodedInnerRecord = std::move(*inner);
+            rec = &(*decodedInnerRecord);
+        } else if (recField->is(Kind::Map)) {
+            rec = recField;
+        } else {
+            out.error = "installed record field has invalid CBOR type";
+            return out;
+        }
+    } else {
         rec = &(*recVal);
     }
 
@@ -436,7 +506,7 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
     // 2. Read `manifest.cbor` to inspect module declarations (`configuration`, `default_artifact`,
     //    `live_reconfiguration`, `requires`) and variant artifacts.
     std::vector<std::uint8_t> manBytes;
-    if (!readFileNoFollow(recordDir + "/manifest.cbor", kMaxCborFileBytes, manBytes, out.error)) {
+    if (!readFileNoFollow(manifestFilePath, kMaxCborFileBytes, manBytes, out.error)) {
         return out;
     }
     auto manVal = logos::sdk::cbor::decode(manBytes);
@@ -445,7 +515,8 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
         return out;
     }
 
-    // Collect installed artifacts from `record.cbor`.
+    // Collect installed artifacts from `installed_package_record`.
+    // Real PM uses `local_path` (relative to `a/`); fixtures may use `path`.
     struct ArtInfo {
         std::string id;
         std::string kind;
@@ -457,7 +528,7 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
     std::set<std::string> artifactPaths;
     const Value* recArts = rec->find("artifacts");
     if (!recArts || !recArts->is(Kind::Array)) {
-        out.error = "record.cbor missing artifacts array";
+        out.error = "installed record missing artifacts array";
         return out;
     }
     for (const Value& a : recArts->items()) {
@@ -465,7 +536,11 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
         ArtInfo ai;
         if (const Value* v = a.find("id"); v && v->is(Kind::Text)) ai.id = std::string(v->text_view());
         if (const Value* v = a.find("kind"); v && v->is(Kind::Text)) ai.kind = std::string(v->text_view());
-        if (const Value* v = a.find("path"); v && v->is(Kind::Text)) ai.path = std::string(v->text_view());
+        if (const Value* v = a.find("local_path"); v && v->is(Kind::Text)) {
+            ai.path = std::string(v->text_view());
+        } else if (const Value* v = a.find("path"); v && v->is(Kind::Text)) {
+            ai.path = std::string(v->text_view());
+        }
         if (const Value* h = a.find("hash"); h && h->is(Kind::Bytes) && h->data().size() == 32u) {
             std::memcpy(ai.hash.data(), h->data().data(), 32u);
             ai.hasHash = true;
