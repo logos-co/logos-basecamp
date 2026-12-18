@@ -225,6 +225,76 @@ export function makeTruncatedLgx(sourceLgx, outDir, opts = {}) {
   return outFile;
 }
 
+// Fixture A's package, sound but for its manifest: `edit` changes the seed
+// manifest before it is packed (empty_version.lgx: `"version": ""`;
+// no_name.lgx: no `name` key). Built as makeLgx builds, never verified. Where
+// the lgx CLI won't add a variant to such a manifest, or hands back one that
+// no longer has the fault, the file is packed by hand instead: a valid build
+// of the same package, its manifest (content hashes kept) edited the same way
+// and the archive tarred again, payload under variants/<variant>/. Returns
+// the file and which way it was built, `built`: "lgx add" or "by hand".
+export function makeBadManifestLgx(outDir, opts = {}) {
+  const {
+    fileName,
+    edit,
+    spec = FIXTURE_A,
+    lgx = LGX_CLI,
+    variant = process.env.LGX_VARIANT || platformVariant(),
+  } = opts;
+  if (!fileName || typeof edit !== "function") {
+    throw new Error("makeBadManifestLgx: fileName and edit are required");
+  }
+  if (!existsSync(lgx)) throw new Error(`makeBadManifestLgx: lgx CLI not found at ${lgx} — set LGX_CLI`);
+  const full = { optionalDependencies: [],
+                 description: `basecamp test fixture package (${spec.name})`, ...spec };
+  const outFile = join(outDir, fileName);
+  const work = join(tmpdir(), `lgx-build-${process.pid}-${fileName}`);
+  const seed = join(work, "seed");
+  const payload = join(work, "payload");
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(join(seed, "variants"), { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+  const edited = (manifest) => { edit(manifest); return manifest; };
+  const wanted = JSON.stringify(edited({ name: spec.name, version: spec.version }));
+  const faultOf = (file) => {
+    const { name, version } = readLgxManifest(file);
+    return JSON.stringify({ name, version });
+  };
+  const tarArgs = (dir) => ["--format", "ustar", "-C", dir, "-czf", outFile, "manifest.json", "variants"];
+
+  let built = "lgx add";
+  let why = "";
+  try {
+    writeFileSync(join(seed, "manifest.json"),
+      JSON.stringify(edited(manifestFor(full)), null, 2) + "\n");
+    writePayload(payload, full);
+    execFileSync("tar", tarArgs(seed));
+    execFileSync(lgx, ["add", outFile, "--variant", variant, "--files", payload, "-y"],
+                 { stdio: ["ignore", "ignore", "pipe"] });
+    if (faultOf(outFile) !== wanted) {
+      throw new Error(`lgx add left the manifest with ${faultOf(outFile)}, not ${wanted}`);
+    }
+  } catch (e) {
+    built = "by hand";
+    why = String((e.stderr && e.stderr.toString().trim()) || e.message).split("\n")[0];
+    const valid = join(work, "valid.lgx");
+    const unpacked = join(work, "unpacked");
+    makeLgx({ ...full, outFile: valid, variant, lgx });
+    mkdirSync(unpacked, { recursive: true });
+    execFileSync("tar", ["-xzf", valid, "-C", unpacked]);
+    const manifestPath = join(unpacked, "manifest.json");
+    writeFileSync(manifestPath,
+      JSON.stringify(edited(JSON.parse(readFileSync(manifestPath, "utf-8"))), null, 2) + "\n");
+    rmSync(outFile, { force: true });
+    execFileSync("tar", tarArgs(unpacked));
+    if (faultOf(outFile) !== wanted) {
+      throw new Error(`makeBadManifestLgx: ${fileName} has ${faultOf(outFile)}, not ${wanted}`);
+    }
+  }
+  rmSync(work, { recursive: true, force: true });
+  return { file: outFile, built, why };
+}
+
 export function readLgxManifest(lgxPath) {
   const out = execFileSync("tar", ["-xzOf", lgxPath, "manifest.json"],
     { encoding: "utf-8" });
