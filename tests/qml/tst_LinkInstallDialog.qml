@@ -980,7 +980,7 @@ TestCase {
         var dlg = openWith({
             phase: "results",
             repository: testCase.repo,
-            apps: [testCase.appA],
+            apps: [testCase.appA, testCase.appB],
             progress: {
                 step: "",
                 added: true,
@@ -991,6 +991,12 @@ TestCase {
                         version: "1.0.0",
                         state: "installed",
                         iconSource: "file:///installed/a.png"
+                    },
+                    {
+                        name: "b_ui",
+                        displayName: "B",
+                        version: "0.1.0",
+                        state: "installed"
                     }
                 ]
             }
@@ -1016,6 +1022,82 @@ TestCase {
             return !dlg.visible;
         }, 2000, "closed after Open");
         compare(dismissedSpy.count, 0);
+        dlg.destroy();
+    }
+
+    function resultsWith(items) {
+        return {
+            phase: "results",
+            repository: testCase.repo,
+            apps: [testCase.appA, testCase.appB],
+            progress: {
+                step: "",
+                added: true,
+                items: items
+            }
+        };
+    }
+
+    // One app asked for and installed: the main button opens it, the way the
+    // person is going. Done stays as the second button. A failed or refused
+    // install, or several apps, keep Done as the main one: Open only on an
+    // app the results show as installed (G2).
+    function test_one_app_installed_opens_from_the_main_button() {
+        var a = {
+            name: "a_ui",
+            displayName: "A",
+            version: "1.0.0",
+            state: "installed"
+        };
+        var dlg = openWith(resultsWith([a]));
+        waitFor(dlg, "linkInstallItem_a_ui");
+        compare(shownButtons(dlg), ["Done", "Open A"]);
+        var open = button(dlg, "linkInstallResultOpen");
+        compare(open.variant, LogosButton.Variant.Primary);
+        compare(button(dlg, "linkInstallDone").variant, LogosButton.Variant.Secondary);
+        verify(!find(dlg, "linkInstallItemOpen_a_ui").visible, "one Open, not two");
+        open.clicked();
+        compare(openSpy.count, 1);
+        compare(openSpy.signalArguments[0][0], "a_ui");
+        compare(dismissedSpy.count, 0);
+        dlg.destroy();
+
+        var failed = {
+            name: "a_ui",
+            displayName: "A",
+            version: "1.0.0",
+            state: "failed",
+            error: "HTTP status 404"
+        };
+        dlg = openWith(resultsWith([failed]));
+        waitFor(dlg, "linkInstallItem_a_ui");
+        compare(shownButtons(dlg), ["Done"]);
+        compare(button(dlg, "linkInstallDone").variant, LogosButton.Variant.Primary);
+        dlg.destroy();
+
+        var skipped = {
+            name: "a_ui",
+            displayName: "A",
+            state: "skipped",
+            reason: "not_found"
+        };
+        dlg = openWith(resultsWith([skipped]));
+        waitFor(dlg, "linkInstallItem_a_ui");
+        compare(shownButtons(dlg), ["Done"]);
+        dlg.destroy();
+
+        var b = {
+            name: "b_ui",
+            displayName: "B",
+            version: "0.1.0",
+            state: "installed"
+        };
+        dlg = openWith(resultsWith([a, b]));
+        waitFor(dlg, "linkInstallItem_b_ui");
+        compare(shownButtons(dlg), ["Done"]);
+        compare(button(dlg, "linkInstallDone").variant, LogosButton.Variant.Primary);
+        verify(find(dlg, "linkInstallItemOpen_a_ui").visible);
+        verify(find(dlg, "linkInstallItemOpen_b_ui").visible);
         dlg.destroy();
     }
 

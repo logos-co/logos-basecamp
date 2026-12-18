@@ -217,6 +217,10 @@ IntentDialog {
         // The install dialog's button says "anyway" over its warning.
         readonly property string anyway: d.notice.needsPrompt === true ? qsTr(" anyway") : ""
         readonly property bool allInstalled: d.apps.length > 0 && d.installedApps.length === d.apps.length
+        // One app asked for, and the results show it installed: the main
+        // button opens it. Anything else (failed, refused, several apps)
+        // keeps Done as the main one (G2).
+        readonly property bool openOnResults: root.phase === "results" && !d.progress.repositoryOnly && d.items.length === 1 && d.items[0].state === "installed"
 
         // What the ticked apps download: each app, and each package that
         // installs with one, once.
@@ -589,9 +593,16 @@ IntentDialog {
         LogosButton {
             objectName: "linkInstallDone"
             text: qsTr("Done")
-            variant: LogosButton.Variant.Primary
+            variant: d.openOnResults ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary
             visible: root.phase === "results" || (root.phase === "ready" && d.allInstalled)
             onClicked: d.finish()
+        },
+        LogosButton {
+            objectName: "linkInstallResultOpen"
+            text: qsTr("Open %1").arg(d.openOnResults ? (d.items[0].displayName || d.items[0].name) : "")
+            variant: LogosButton.Variant.Primary
+            visible: d.openOnResults
+            onClicked: root.openRequested(d.items[0].name)
         },
         LogosButton {
             objectName: "linkInstallConfirm"
@@ -1226,7 +1237,8 @@ IntentDialog {
                                     objectName: "linkInstallItemOpen_" + item.itemName
                                     Layout.alignment: Qt.AlignVCenter
                                     compact: true
-                                    visible: item.modelData.state === "installed"
+                                    // One app: the footer's main button opens it.
+                                    visible: item.modelData.state === "installed" && !d.openOnResults
                                     text: qsTr("Open")
                                     onClicked: root.openRequested(item.itemName)
                                 }
