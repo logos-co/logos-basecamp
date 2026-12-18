@@ -17,14 +17,8 @@ To check a download, compare its SHA-256 with the one GitHub shows beside the fi
 
 ### Using Nix (Recommended)
 
-Basecamp's process is built with logos-qt-host's nixpkgs and Qt (6.12.1), and its QML sandbox and window guard are
-that repository's guard library (`LcnQt::guard`; the shell adds `LcnQt::guard_widgets` for its prompts). Until
-logos-qt-host has a public home, the flake's `logos-qt-host` input is provisional and `flake.lock` holds no node for
-it: every `nix` command on this flake passes a local checkout at a commit,
-
-```bash
-nix build '.#app' --override-input logos-qt-host 'git+file:///path/to/logos-qt-host?rev=<commit>' --no-write-lock-file
-```
+Basecamp's process is built with `logos-qt-host`'s nixpkgs and Qt (6.12.1), and its QML sandbox and window guard are
+that repository's guard library (`LcnQt::guard`; the shell adds `LcnQt::guard_widgets` for its prompts).
 
 #### Local Build
 

@@ -6,15 +6,9 @@
 
     # [G1142, G1159; q1 item 5 plan §3] logos-qt-host: the guard library (LcnQt::guard) and hostPkgs,
     # the one nixpkgs for everything in Basecamp's process (release-26.11, Qt 6.12.1). Root nixpkgs
-    # follows it, never the reverse. PROVISIONAL URL until logos-qt-host has a public home (Q-D):
-    # until then every build passes
-    #   --override-input logos-qt-host git+file:<logos-qt-host checkout>?rev=<sha> --no-write-lock-file
-    # and the committed flake.lock has no logos-qt-host node (README, "Building").
+    # follows it, never the reverse.
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host";
-      # [P1] The guard reads the one list of QML modules a view may load from the same runtime
-      # revision logos-qml-check reads.
-      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      url = "github:logos-co/logos-qt-host/e5db3ccfa7250887821d8a74a754c912b486cf39";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
 
