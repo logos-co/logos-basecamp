@@ -747,4 +747,50 @@ CtlReply DaemonCtlClient::shutdownRuntime(int timeoutMs) const {
     return rcCall("shutdown_runtime", encodeEmptyMap(), std::nullopt, timeoutMs);
 }
 
+std::optional<GrantProviderAccessResult> DaemonCtlClient::grantProviderAccess(
+    const GrantProviderAccessRequest& req,
+    std::string* errorOut,
+    int timeoutMs) const {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("op"), Value::text("grant-provider-access")});
+    entries.push_back(Entry{Value::text("consumer"), Value::text(req.consumer)});
+    entries.push_back(Entry{Value::text("provider"), Value::text(req.provider)});
+    if (!req.actions.empty()) {
+        std::vector<Value> acts;
+        acts.reserve(req.actions.size());
+        for (const std::string& a : req.actions) {
+            acts.push_back(Value::text(a));
+        }
+        entries.push_back(Entry{Value::text("actions"), Value::array(std::move(acts))});
+    }
+    if (req.describe_provider.has_value()) {
+        entries.push_back(Entry{Value::text("describe_provider"), Value::boolean(*req.describe_provider)});
+    }
+    if (!req.contracts.empty()) {
+        std::vector<Value> cs;
+        cs.reserve(req.contracts.size());
+        for (const auto& c : req.contracts) {
+            cs.push_back(Value::bytes(std::span<const std::uint8_t>(c.data(), c.size())));
+        }
+        entries.push_back(Entry{Value::text("contracts"), Value::array(std::move(cs))});
+    }
+    const CtlReply rep = roundTrip(Value::map(std::move(entries)), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = rep.error_message;
+        return std::nullopt;
+    }
+    GrantProviderAccessResult res;
+    if (!rep.result_cbor.empty()) {
+        auto dec = logos::sdk::cbor::decode(rep.result_cbor);
+        if (dec && dec->is(Kind::Map)) {
+            if (const Value* arr = dec->find("grants"); arr && arr->is(Kind::Array)) {
+                for (const Value& g : arr->items()) {
+                    if (g.is(Kind::Text)) res.grants.emplace_back(g.text_view());
+                }
+            }
+        }
+    }
+    return res;
+}
+
 }  // namespace logos::lcn

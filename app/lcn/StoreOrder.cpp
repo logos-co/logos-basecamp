@@ -317,18 +317,31 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         }
     }
 
-    const auto module = ops.module(*record, &err);
-    if (!module) {
-        undo();
-        return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, err));
+    QStringList targetModules;
+    if (ops.modules) {
+        const auto mods = ops.modules(*record, &err);
+        if (!mods || mods->isEmpty()) {
+            undo();
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, err));
+        }
+        targetModules = *mods;
+    } else {
+        const auto module = ops.module(*record, &err);
+        if (!module) {
+            undo();
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, err));
+        }
+        targetModules << *module;
     }
-    out.module = *module;
+    out.module = targetModules.first();
 
-    // A running instance of the module keeps its pin: moving it under the app is an upgrade, which
-    // closes the app's screen and stops it first (Fable's order) and is not built.
-    {
+    // A running instance of ANY target module keeps its pin: moving it under the app is an
+    // upgrade, which closes the app's screen and stops it first (Fable's order) and is not built.
+    for (const QString& mod : targetModules) {
         QString runErr;
-        const auto running = ops.hasInstance(*module, &runErr);
+        const auto running = ops.hasInstance(mod, &runErr);
         if (!running || *running) {
             out.alreadyRunning = running.has_value();
             undo();
@@ -339,57 +352,97 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         }
     }
 
-    // 3. The pin carries the approved root: logosd retires an instance whose verified handoff
-    //    carries another.
+    // 3. Pin EVERY target module with the approved manifest root before creating any instance.
     step(InstallStep::Pinning);
-    if (!ops.setPin(*module, plan.package, plan.version, plan.approved.valueRoot, &err)) {
-        undo();
-        return fail(QStringLiteral("failed"), QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, err));
-    }
-
-    // 4. The instance (for a UI app, logosd pairs its view and issues the automatic grants).
-    step(InstallStep::Creating);
-    auto instance = ops.create(*module, plan.requestKey, &err);
-    if (!instance || instance->isEmpty()) {
-        const QString why = err;
-        QString e2;
-        const auto others = ops.hasInstance(*module, &e2);
-        if (others && !*others) {
-            // Nothing runs that module: the pin this step set goes, whether or not the version was
-            // here before (Fable's smaller point; logosd has no read of a pin, and this step's
-            // set-package-pin replaced whatever was there), then the package, if this added it.
-            QString pinErr;
-            const bool unpinned = ops.clearPin(*module, &pinErr);
+    QStringList pinnedModules;
+    for (const QString& mod : targetModules) {
+        if (!ops.setPin(mod, plan.package, plan.version, plan.approved.valueRoot, &err)) {
+            for (int i = pinnedModules.size() - 1; i >= 0; --i) {
+                QString pinErr;
+                (void)ops.clearPin(pinnedModules.at(i), &pinErr);
+            }
             undo();
             return fail(QStringLiteral("failed"),
-                        unpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
-                                 : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
-                                       .arg(plan.package, plan.version, why, pinErr));
+                        QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, err));
         }
-        // An instance is there, or the list cannot be read: the create may have landed with its
-        // answer lost (a timeout, an answer that did not decode), and an instance would then run from
-        // this package under this pin (Fable's F3). Remove nothing; the same request key returns the
-        // same instance, so the create goes once more.
-        QString e3;
-        instance = ops.create(*module, plan.requestKey, &e3);
+        pinnedModules << mod;
+    }
+
+    // 4. Create EVERY target module instance (backend(s) first, then view(s)).
+    step(InstallStep::Creating);
+    QMap<QString, QString> createdInstances;
+    for (const QString& mod : targetModules) {
+        const QString reqKey = (targetModules.size() == 1)
+            ? plan.requestKey
+            : QStringLiteral("%1:%2").arg(plan.requestKey, mod);
+        auto instance = ops.create(mod, reqKey, &err);
         if (!instance || instance->isEmpty()) {
-            out.startUnconfirmed = true;
-            return fail(QStringLiteral("failed"),
-                        QStringLiteral("%1 %2 is installed, but whether it started could not be confirmed: %3. "
-                                       "Nothing was removed.")
-                            .arg(plan.package, plan.version, e3.isEmpty() ? why : e3));
+            const QString why = err;
+            QString e2;
+            const auto others = ops.hasInstance(mod, &e2);
+            if (others && !*others) {
+                // Nothing runs `mod`: clear pins for `mod` and any un-created modules.
+                bool allUnpinned = true;
+                QString lastPinErr;
+                for (int i = pinnedModules.size() - 1; i >= 0; --i) {
+                    const QString& pm = pinnedModules.at(i);
+                    if (createdInstances.contains(pm)) continue;
+                    QString pinErr;
+                    if (!ops.clearPin(pm, &pinErr)) {
+                        allUnpinned = false;
+                        lastPinErr = pinErr;
+                    }
+                }
+                if (createdInstances.isEmpty()) {
+                    undo();
+                }
+                return fail(QStringLiteral("failed"),
+                            allUnpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
+                                        : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
+                                              .arg(plan.package, plan.version, why, lastPinErr));
+            }
+            // An instance may have landed with its answer lost (Fable's F3): replay once with
+            // the same request key.
+            QString e3;
+            instance = ops.create(mod, reqKey, &e3);
+            if (!instance || instance->isEmpty()) {
+                out.startUnconfirmed = true;
+                return fail(QStringLiteral("failed"),
+                            QStringLiteral("%1 %2 is installed, but whether it started could not be confirmed: %3. "
+                                           "Nothing was removed.")
+                                .arg(plan.package, plan.version, e3.isEmpty() ? why : e3));
+            }
         }
+        createdInstances.insert(mod, *instance);
     }
+
+    // 5. Run D1 `configure-module-install` on every created module (no-op for non-view modules).
     if (ops.configureInstall) {
-        QString cfgErr;
-        if (!ops.configureInstall(*module, *instance, &cfgErr)) {
-            return fail(QStringLiteral("failed"),
-                        QStringLiteral("%1 %2 created instance %3, but host/view configuration failed: %4")
-                            .arg(plan.package, plan.version, *instance, cfgErr));
+        for (const QString& mod : targetModules) {
+            const QString inst = createdInstances.value(mod);
+            QString cfgErr;
+            if (!ops.configureInstall(mod, inst, &cfgErr)) {
+                return fail(QStringLiteral("failed"),
+                            QStringLiteral("%1 %2 created instance %3, but host/view configuration failed: %4")
+                                .arg(plan.package, plan.version, inst, cfgErr));
+            }
         }
     }
+
+    // 6. [B1A-R9] Issue per-install CA grants (`Option A2` `grant-provider-access` for
+    //    `<app>_view -> <app>_backend` + `lcn_call grant issue` for companion contracts).
+    if (ops.issueGrants) {
+        QString grantErr;
+        if (!ops.issueGrants(*record, createdInstances, &grantErr)) {
+            return fail(QStringLiteral("failed"),
+                        QStringLiteral("%1 %2 created instances, but capability grants failed: %3")
+                            .arg(plan.package, plan.version, grantErr));
+        }
+    }
+
     out.ok = true;
-    out.instance = *instance;
+    out.instance = createdInstances.value(targetModules.first());
+    out.instances = std::move(createdInstances);
     return out;
 }
 

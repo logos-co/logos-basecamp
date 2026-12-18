@@ -42,6 +42,15 @@ struct VerifiedViewModule {
 struct VerifiedBackendModule {
     std::string moduleName;
     bool requiresConsentPrompt = false;
+    bool requiresIntentsModule = false;
+};
+
+struct ValidatedQ5ViewMeta {
+    std::string viewModule;
+    std::string resourceDir;
+    std::string entry;
+    std::string title;   // untrusted app-supplied text ([presentation-profile.md §4])
+    std::string icon;    // optional relative PNG path inside resourceDir
 };
 
 struct ViewPackageVerifyOptions {
@@ -49,8 +58,10 @@ struct ViewPackageVerifyOptions {
     // `lcn-view-kit/share/lcn-view-kit/qt_view_config.cddl` (never hand-typed!).
     std::array<std::uint8_t, 32> qtViewConfigSchemaRoot{};
     std::array<std::uint8_t, 32> qtViewConfigSubtreeRoot{};
-    // Optional `consent_prompt` contract root (32 bytes) to detect `requires: consent_prompt`.
+    // Optional `consent_prompt` / `intents_module` contract roots (32 bytes each) to detect
+    // declared `requires` for per-install CA grants (`B1A-R9`, `GPA-C2`).
     std::optional<std::array<std::uint8_t, 32>> consentPromptRoot;
+    std::optional<std::array<std::uint8_t, 32>> intentsModuleRoot;
     // If true, checks `lcn_sc_check` for the host platform stub digest (default true).
     bool checkStubDigest = true;
     // If true, runs `lcn::view_kit::checkPaths` (`ViewResources::checkFolder` + `QmlChecker`, default true).
@@ -95,6 +106,14 @@ public:
         const std::string& declCborPath,
         std::array<std::uint8_t, 32>& outSchemaRoot,
         std::array<std::uint8_t, 32>& outSubtreeRoot,
+        std::string* errorOut = nullptr);
+
+    // [B1A-R10] Validates an installed Q5 view resource folder (`O_NOFOLLOW` `view.cbor` +
+    // `lcn_view_kit_core` `checkPaths` / `validateViewResourceFolder`) and returns its parsed
+    // metadata (with `title` tagged as untrusted app-supplied text per presentation-profile §4).
+    static std::optional<ValidatedQ5ViewMeta> inspectVerifiedViewFolder(
+        const std::string& viewModule,
+        const std::string& resourceDir,
         std::string* errorOut = nullptr);
 };
 

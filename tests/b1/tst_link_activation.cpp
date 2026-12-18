@@ -67,6 +67,7 @@ void testDaemonConfigPolicy() {
     logos::launcher::PackageManagerSpec pm;
     pm.catalogDigest = fakeRoot(0x70);
     pm.extraReaders = {"package_manager_ui_backend", "app_manager_ui_backend"};
+    pm.extraStorageBindings = {{"https", "https_fetch"}};
     spec.packageManager = pm;
 
     logos::launcher::IntentsPolicySpec ip;
@@ -154,6 +155,18 @@ void testDaemonConfigPolicy() {
     assert(arrayHasText(*readers, "shell"));
     assert(arrayHasText(*readers, "package_manager_ui_backend"));
     assert(arrayHasText(*readers, "app_manager_ui_backend"));
+    // [B1A-R11] Extra storage binding (`https -> https_fetch`) present alongside `local`.
+    const Value* storage = pmVal->find("storage");
+    assert(storage && storage->is(Kind::Array));
+    bool sawLocalStorage = false;
+    bool sawHttpsStorage = false;
+    for (const auto& s : storage->items()) {
+        if (s.find("binding")->text_view() == "local" && s.find("instance")->text_view() == "local_store")
+            sawLocalStorage = true;
+        if (s.find("binding")->text_view() == "https" && s.find("instance")->text_view() == "https_fetch")
+            sawHttpsStorage = true;
+    }
+    assert(sawLocalStorage && sawHttpsStorage);
 
     // 6. `NC-B1-4` + `B1-C3`: inspect CA rules!
     const Value* policy = dec->find("policy");
@@ -163,6 +176,11 @@ void testDaemonConfigPolicy() {
 
     bool cliHasLinkCall = false;
     bool cliHasConsentCallOrRoute = false;
+    bool cliHasConsentDeny = false;
+    bool cliHasIssueConsentPinnedToShell = false;
+    bool localRouteLifecycleAllow = false;
+    bool shellHasRcMethodsUnconstrainedEvents = false;
+    bool shellHasRcEvents = false;
     bool shellHasRcAndExec = false;
     bool pmBackendHasInvokeIntent = false;
     bool anyConsentRetainCommitment = false;
@@ -171,11 +189,60 @@ void testDaemonConfigPolicy() {
         assert(r.is(Kind::Map));
         const Value* kind = r.find("kind");
         const Value* subj = r.find("subject");
-        if (!kind || !subj || kind->text_view() != "allow") continue;
+        if (!kind || !subj) continue;
         const Value* insts = subj->find("instances");
         const Value* scopes = r.find("scopes");
         const Value* commitment = r.find("commitment");
-        if (!insts || !scopes) continue;
+        if (!scopes) continue;
+
+        if (kind->text_view() == "deny" && insts && arrayHasText(*insts, "lcn_call")) {
+            for (const auto& sc : scopes->items()) {
+                if (sc.find("kind")->text_view() == "provider-access") {
+                    const Value* contract = sc.find("contract");
+                    if (contract && contract->is(Kind::Map) &&
+                        bytesEq(*contract->find("schema_root"), spec.shell.consentRoot)) {
+                        cliHasConsentDeny = true;
+                    }
+                }
+            }
+            continue;
+        }
+        if (kind->text_view() == "issue" && insts && arrayHasText(*insts, "lcn_call")) {
+            for (const auto& sc : scopes->items()) {
+                if (sc.find("kind")->text_view() == "provider-access") {
+                    const Value* contract = sc.find("contract");
+                    const Value* provs = sc.find("providers");
+                    const Value* actions = sc.find("actions");
+                    if (contract && contract->is(Kind::Map) &&
+                        bytesEq(*contract->find("schema_root"), spec.shell.consentRoot) &&
+                        actions && arrayHasText(*actions, "call")) {
+                        assert(provs && provs->is(Kind::Map));
+                        const Value* pInsts = provs->find("instances");
+                        assert(pInsts && pInsts->items().size() == 1 && arrayHasText(*pInsts, "shell"));
+                        assert(commitment == nullptr);
+                        cliHasIssueConsentPinnedToShell = true;
+                    }
+                }
+            }
+            continue;
+        }
+        if (kind->text_view() != "allow") continue;
+        if (!insts) {
+            // [B1A-R9] Local route-lifecycle allow rule (`subject: {}`): ONLY close/establish/renew_route.
+            for (const auto& sc : scopes->items()) {
+                if (sc.find("kind")->text_view() == "runtime-control") {
+                    const Value* ms = sc.find("methods");
+                    assert(ms && ms->is(Kind::Array));
+                    assert(arrayHasText(*ms, "establish_route"));
+                    assert(arrayHasText(*ms, "renew_route"));
+                    assert(arrayHasText(*ms, "close_route"));
+                    assert(!arrayHasText(*ms, "describe_provider"));
+                    assert(!arrayHasText(*ms, "list_modules"));
+                    localRouteLifecycleAllow = true;
+                }
+            }
+            continue;
+        }
 
         const bool isCli = arrayHasText(*insts, "lcn_call");
         const bool isShell = arrayHasText(*insts, "shell");
@@ -215,11 +282,20 @@ void testDaemonConfigPolicy() {
                 }
             } else if (isShell && sk == "runtime-control") {
                 const Value* evs = sc.find("events");
-                assert(evs && evs->is(Kind::Array));
-                // [B1A-R3] Canonical bare RcEvent names including inventory_changed.
-                assert(arrayHasText(*evs, "inventory_changed"));
-                assert(arrayHasText(*evs, "module_state_changed"));
-                assert(arrayHasText(*evs, "execution_state_changed"));
+                const Value* meths = sc.find("methods");
+                if (evs && evs->is(Kind::Array)) {
+                    // [B1A-R3] Canonical bare RcEvent names including inventory_changed.
+                    assert(arrayHasText(*evs, "inventory_changed"));
+                    assert(arrayHasText(*evs, "module_state_changed"));
+                    assert(arrayHasText(*evs, "execution_state_changed"));
+                    shellHasRcEvents = true;
+                } else if (meths && meths->is(Kind::Array)) {
+                    // Method scope must omit `events` so `listCovers(none, none)` admits `list_modules`.
+                    assert(arrayHasText(*meths, "list_modules"));
+                    assert(arrayHasText(*meths, "start_module"));
+                    assert(arrayHasText(*meths, "stop_module"));
+                    shellHasRcMethodsUnconstrainedEvents = true;
+                }
             } else if (isShell && sk == "module-execution") {
                 shellHasRcAndExec = true;
             }
@@ -228,6 +304,11 @@ void testDaemonConfigPolicy() {
 
     assert(cliHasLinkCall);
     assert(!cliHasConsentCallOrRoute);
+    assert(cliHasConsentDeny);
+    assert(cliHasIssueConsentPinnedToShell);
+    assert(localRouteLifecycleAllow);
+    assert(shellHasRcMethodsUnconstrainedEvents);
+    assert(shellHasRcEvents);
     assert(shellHasRcAndExec);
     assert(pmBackendHasInvokeIntent);
     assert(!anyConsentRetainCommitment);

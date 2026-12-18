@@ -289,6 +289,39 @@ Value cliGrantRevokeCommand(const QString& grantId) {
     });
 }
 
+Value cliGrantIssueCommand(
+    const QString& targetInstance,
+    const std::array<std::uint8_t, 32>& contractRoot,
+    const QStringList& actions,
+    const QStringList& providers,
+    const std::vector<std::array<std::uint8_t, 32>>& methodRoots) {
+    std::vector<Entry> e;
+    e.push_back(Entry{Value::text("action"), Value::text("issue")});
+    std::vector<Value> actVals;
+    actVals.reserve(static_cast<std::size_t>(actions.size()));
+    for (const QString& a : actions) actVals.push_back(text(a));
+    e.push_back(Entry{Value::text("actions"), Value::array(std::move(actVals))});
+    e.push_back(Entry{Value::text("contract"),
+                      Value::bytes(std::span<const std::uint8_t>(contractRoot.data(), contractRoot.size()))});
+    if (!methodRoots.empty()) {
+        std::vector<Value> mVals;
+        mVals.reserve(methodRoots.size());
+        for (const auto& r : methodRoots) {
+            mVals.push_back(Value::bytes(std::span<const std::uint8_t>(r.data(), r.size())));
+        }
+        e.push_back(Entry{Value::text("methods"), Value::array(std::move(mVals))});
+    }
+    e.push_back(Entry{Value::text("op"), Value::text("grant")});
+    if (!providers.empty()) {
+        std::vector<Value> pVals;
+        pVals.reserve(static_cast<std::size_t>(providers.size()));
+        for (const QString& p : providers) pVals.push_back(text(p));
+        e.push_back(Entry{Value::text("providers"), Value::array(std::move(pVals))});
+    }
+    e.push_back(Entry{Value::text("target_instance"), text(targetInstance)});
+    return Value::map(std::move(e));
+}
+
 Value cliPackageCommand(const QString& action, const QString& package, const QString& version) {
     std::vector<Entry> e;
     e.push_back(Entry{Value::text("action"), text(action)});

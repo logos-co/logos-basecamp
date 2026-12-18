@@ -3,7 +3,11 @@
 
 #include "../app/MainUIBackend.h"
 #include "../app/PluginLoader.h"
+#include "../app/ShellHostAdapter.h"
+#include "../app/ShellIntents.h"
 #include "../app/dialogs/TrustedDialogUtil.h"
+#include "../app/intents/IntentsModuleHost.h"
+#include "../app/intents/PresenterAnswer.h"
 #include "../app/lcn/ConsentPromptService.h"
 #include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/WorkerThreads.h"
@@ -16,15 +20,22 @@
 #include "../app/views/FormAViewManager.h"
 #endif
 
+#include <logos/qt/cbor_variant.hpp>
+
 #include <QAccessible>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QDebug>
 #include <QDialog>
+#include <QDir>
+#include <QFileInfo>
 #include <QFileOpenEvent>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
 #include <QSet>
@@ -34,6 +45,7 @@
 #include <QWidget>
 
 #include <atomic>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -140,6 +152,7 @@ public:
     void load(const logos::views::ViewSurfaceSpec& spec) override {
         m_appName = spec.appName;
         m_backendModule = spec.backendModule;
+        m_viewModuleHint = spec.viewModule;
         if (!m_formA || !m_runtime) {
             emit surfaceFailed(m_appName, QStringLiteral("Form A view host is unavailable"));
             return;
@@ -205,7 +218,8 @@ private:
         QString viewInst;
         QString backendInst;
         for (const auto& r : mods) {
-            if (r.module == m_appName + QLatin1String("_view") ||
+            if ((!m_viewModuleHint.isEmpty() && (r.module == m_viewModuleHint || r.instance == m_viewModuleHint)) ||
+                r.module == m_appName + QLatin1String("_view") ||
                 r.instance == m_appName + QLatin1String("_view") ||
                 (r.packageName == m_appName && r.module.endsWith(QLatin1String("_view")))) {
                 viewMod = r.module;
@@ -218,6 +232,9 @@ private:
             }
         }
         if (viewInst.isEmpty()) {
+            std::fprintf(stderr, "basecamp_shell: FormASurfaceHost no view module for %s (hint=%s, mods=%zu)\n",
+                         m_appName.toUtf8().constData(), m_viewModuleHint.toUtf8().constData(), mods.size());
+            std::fflush(stderr);
             emit surfaceFailed(
                 m_appName,
                 QStringLiteral("%1 has no installed Q5 Form A view module in this session").arg(m_appName));
@@ -280,6 +297,7 @@ private:
     std::function<void(const QString&, const QString&)> m_onClaimed;
     QString m_appName;
     QString m_backendModule;
+    QString m_viewModuleHint;
     QString m_viewModule;
     QString m_viewInstance;
     QPointer<QWidget> m_container;
@@ -322,18 +340,20 @@ public:
 
     bool isWindowReady() const noexcept { return m_windowReady.load(std::memory_order_acquire); }
 
-    void registerWindowWaiter(std::shared_ptr<logos::sdk::CompletionCell<bool>> cell) {
-        if (!cell) return;
-        std::lock_guard<std::mutex> lock(m_waitMu);
-        if (m_windowReady.load(std::memory_order_acquire)) {
-            cell->complete(true);
-            return;
+    void registerWindowWaiter(std::function<void(bool)> finish) {
+        if (!finish) return;
+        {
+            std::lock_guard<std::mutex> lock(m_waitMu);
+            if (m_windowReady.load(std::memory_order_acquire)) {
+                finish(true);
+                return;
+            }
+            if (m_stopping.load(std::memory_order_acquire)) {
+                finish(false);
+                return;
+            }
+            m_windowWaiters.push_back(std::move(finish));
         }
-        if (m_stopping.load(std::memory_order_acquire)) {
-            cell->complete(false);
-            return;
-        }
-        m_windowWaiters.push_back(std::move(cell));
     }
 
     void triggerQuit() {
@@ -378,6 +398,13 @@ public:
             return {true, {}};
         }
 
+        // [B1A-R10] Refresh installed Q5 package inventory before handling `basecamp://app/<name>`
+        // so apps installed while the shell is running are immediately discoverable.
+        if (parsed.kind == LinkUrl::Request::Intent &&
+            parsed.intent == ShellIntents::kAppLaunchIntent) {
+            m_window->backend()->refreshUiModules();
+        }
+
         QString syncFailure;
         const QMetaObject::Connection failConn = QObject::connect(
             m_window->backend(), &MainUIBackend::linkFailed, this,
@@ -402,13 +429,13 @@ public:
 
         // 1. Fail any pending wait_window calls immediately.
         {
-            std::vector<std::shared_ptr<logos::sdk::CompletionCell<bool>>> waiters;
+            std::vector<std::function<void(bool)>> waiters;
             {
                 std::lock_guard<std::mutex> lock(m_waitMu);
                 waiters.swap(m_windowWaiters);
             }
             for (auto& w : waiters) {
-                if (w) w->complete(false);
+                if (w) w(false);
             }
         }
 
@@ -424,8 +451,12 @@ public:
             m_consent->shutdownDrain();
         }
 
-        // 3. Disconnect Form A surface factory & stop compositor/channel host (unregisters C2 channel first!).
+        // 3. Disconnect Form A surface factory & density handler, stop compositor/channel host.
         PluginLoader::setFormASurfaceFactory({});
+        ShellHostAdapter::setFormADensityHandler({});
+        if (m_intentsHost) {
+            m_intentsHost->shutdown();
+        }
 #if defined(__linux__)
         if (m_formA) {
             m_formA->shutdown();
@@ -434,14 +465,12 @@ public:
         m_mountedViews.clear();
         m_claimedViews.clear();
 
-        // 4. Close S1 RouteSet and wait boundedly for off-thread daemon ctl workers.
+        // 4. Close S1 RouteSet and destroy Window (stopping CoreModuleManager timers /
+        //    PackageCoordinator refreshes) BEFORE waiting boundedly on off-thread ctl workers
+        //    so `_MODULE_destroy` completes promptly within logosd's shutdown window.
         if (m_runtime) {
             m_runtime->shutdown();
         }
-        (void)logos::lcn::workers::waitAll(5000);
-
-        // 5. Destroy Window (and MainShellView / MainUIBackend / TrustedDialogsController) cleanly
-        //    on the Qt GUI thread BEFORE destroying LcnCoreRuntime and returning from `_MODULE_destroy`.
         m_consent.reset();
         if (m_window) {
             m_window->hide();
@@ -453,6 +482,8 @@ public:
             QCoreApplication::processEvents();
             QAccessible::installUpdateHandler(previousHandler);
         }
+        (void)logos::lcn::workers::waitAll(1500);
+        m_intentsHost.reset();
 #if defined(__linux__)
         m_formA.reset();
 #endif
@@ -552,7 +583,194 @@ private:
                 },
                 parent);
         });
+        ShellHostAdapter::setFormADensityHandler([this](const QString& density) {
+            if (m_formA) m_formA->setDensity(density);
+        });
 #endif
+
+        // 3b. [B1A-R11] Wire staged `intents_module` (`instance: "intents"`) via `"shell"`'s
+        //     own S1 `RouteSet` (`ShellRuntimeAdapter`) when staged beside `libbasecamp_shell`.
+        const QDir libCoreDir(QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../lib/logos-core")));
+        const QString intentsDescPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.lcnbd"));
+        const QString intentsRootPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.root"));
+        if (QFileInfo::exists(intentsDescPath) && QFileInfo::exists(intentsRootPath) && m_runtime) {
+            QPointer<ShellRuntimeAdapter> rt(m_runtime.get());
+            m_intentsHost = std::make_unique<IntentsModuleHost>(
+                [rt](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
+                    auto finishJson = [&reply](const QVariantMap& map) {
+                        reply(QString::fromUtf8(
+                            QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
+                    };
+                    if (!rt || !rt->hasIntentsRoute()) {
+                        finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("failed")}});
+                        return;
+                    }
+                    QString rpcMethod = method;
+                    QVariantMap params;
+                    if (method == QLatin1String("claim")) {
+                        rpcMethod = QStringLiteral("register_presenter");
+                        params.insert(QStringLiteral("display_name"), QStringLiteral("Logos Basecamp"));
+                        params.insert(QStringLiteral("reserved_prefix"), QStringLiteral("basecamp."));
+                    } else if (method == QLatin1String("declare_shell")) {
+                        rpcMethod = QStringLiteral("register_presenter");
+                        params.insert(QStringLiteral("display_name"), QStringLiteral("Logos Basecamp"));
+                        params.insert(QStringLiteral("reserved_prefix"), QStringLiteral("basecamp."));
+                        if (!args.isEmpty()) params.insert(QStringLiteral("secret"), args.at(0).toString());
+                        if (args.size() > 1) {
+                            const QJsonObject shell = QJsonDocument::fromJson(args.at(1).toString().toUtf8()).object();
+                            QVariantList provides;
+                            for (const QJsonValue& v : shell.value(QStringLiteral("provides")).toArray()) {
+                                const QString n = v.isObject() ? v.toObject().value(QStringLiteral("intent")).toString()
+                                                               : v.toString();
+                                if (!n.isEmpty()) provides.append(n);
+                            }
+                            if (!provides.isEmpty()) params.insert(QStringLiteral("provides"), provides);
+                            QVariantList uses;
+                            for (const QJsonValue& v : shell.value(QStringLiteral("uses")).toArray()) {
+                                const QString n = v.toString();
+                                if (!n.isEmpty()) uses.append(n);
+                            }
+                            if (!uses.isEmpty()) params.insert(QStringLiteral("uses"), uses);
+                        }
+                    } else if (method == QLatin1String("set_installed")) {
+                        finishJson({{QStringLiteral("ok"), true}});
+                        return;
+                    } else if (method == QLatin1String("next_work")) {
+                        rpcMethod = QStringLiteral("list_pending_intents");
+                        if (!args.isEmpty()) params.insert(QStringLiteral("secret"), args.at(0).toString());
+                    } else if (method == QLatin1String("answer")) {
+                        rpcMethod = QStringLiteral("respond_intent");
+                        const QJsonObject ans = args.size() > 2
+                            ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object()
+                            : QJsonObject{};
+                        params = logos::intents::respondIntentParams(
+                            args.size() > 1 ? args.at(1).toString() : QString(), ans);
+                        if (!args.isEmpty()) params.insert(QStringLiteral("secret"), args.at(0).toString());
+                    } else if (method == QLatin1String("shell_request")) {
+                        rpcMethod = QStringLiteral("invoke_intent");
+                        const QVariantMap asked = args.size() > 2
+                            ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object().toVariantMap()
+                            : QVariantMap{};
+                        const auto p = logos::intents::invokeIntentParams(
+                            args.size() > 1 ? args.at(1).toString() : QString(), asked);
+                        if (!p) {
+                            finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("bad_request")}});
+                            return;
+                        }
+                        params = *p;
+                    } else if (method == QLatin1String("link_request")) {
+                        rpcMethod = QStringLiteral("invoke_intent");
+                        const QVariantMap asked = args.size() > 2
+                            ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object().toVariantMap()
+                            : QVariantMap{};
+                        const auto p = logos::intents::invokeLinkParams(
+                            args.size() > 1 ? args.at(1).toString() : QString(), asked);
+                        if (!p) {
+                            finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("bad_request")}});
+                            return;
+                        }
+                        params = *p;
+                    } else if (method == QLatin1String("request_result")) {
+                        rpcMethod = QStringLiteral("get_intent_result");
+                        params.insert(QStringLiteral("handle"), args.value(0).toString());
+                        params.insert(QStringLiteral("receipt"), args.value(1).toString());
+                    } else if (method == QLatin1String("cancel_request")) {
+                        rpcMethod = QStringLiteral("cancel_intent");
+                        params.insert(QStringLiteral("handle"), args.value(0).toString());
+                        params.insert(QStringLiteral("receipt"), args.value(1).toString());
+                    }
+                    auto enc = logos::qt::CborVariantCodec::encodeFromVariant(params);
+                    if (!enc) {
+                        finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("failed")}});
+                        return;
+                    }
+                    const bool asking = method == QLatin1String("shell_request")
+                        || method == QLatin1String("link_request")
+                        || method == QLatin1String("request_result");
+                    rt->callIntentsAsync(
+                        rpcMethod.toStdString(), std::move(*enc),
+                        [method, rpcMethod, asking, reply = std::move(reply)](
+                            bool ok, std::vector<std::uint8_t> respCbor, std::string err) {
+                            auto finish = [&reply](const QVariantMap& map) {
+                                reply(QString::fromUtf8(
+                                    QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
+                            };
+                            QVariantMap res;
+                            if (ok) {
+                                if (auto dec = logos::qt::CborVariantCodec::decodeToVariant(respCbor)) {
+                                    res = dec->toMap();
+                                } else {
+                                    ok = false;
+                                    err = dec.error();
+                                }
+                            }
+                            if (asking && (!ok || res.contains(QStringLiteral("failure")))) {
+                                const QString code =
+                                    res.value(QStringLiteral("failure")).toMap().value(QStringLiteral("code")).toString();
+                                if (!ok) {
+                                    qWarning().noquote() << "intents_module:" << rpcMethod << "refused:"
+                                                         << QString::fromStdString(err);
+                                }
+                                finish({{QStringLiteral("ok"), false},
+                                        {QStringLiteral("error"),
+                                         logos::intents::shellErrorOf(code.isEmpty() ? QStringLiteral("failed") : code)},
+                                        {QStringLiteral("gone"), code == QLatin1String("unknown-handle")}});
+                                return;
+                            }
+                            if (!ok || res.contains(QStringLiteral("failure"))) {
+                                reply(QString());
+                                return;
+                            }
+                            if (method == QLatin1String("next_work")) {
+                                QJsonObject out{{QStringLiteral("ok"), true},
+                                                {QStringLiteral("items"),
+                                                 logos::intents::pendingItemsJson(res.value(QStringLiteral("items")).toList())}};
+                                reply(QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
+                                return;
+                            }
+                            if (method == QLatin1String("request_result")) {
+                                QJsonObject out = logos::intents::requestResultJson(res);
+                                out.insert(QStringLiteral("ok"), true);
+                                reply(QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
+                                return;
+                            }
+                            if ((method == QLatin1String("claim") || method == QLatin1String("declare_shell"))
+                                && res.contains(QStringLiteral("secret"))) {
+                                res.insert(QStringLiteral("ok"), true);
+                            } else if (method == QLatin1String("answer")) {
+                                res.insert(QStringLiteral("ok"), res.value(QStringLiteral("accepted"), true).toBool());
+                            } else if ((method == QLatin1String("shell_request") || method == QLatin1String("link_request"))
+                                       && res.contains(QStringLiteral("handle"))) {
+                                res.insert(QStringLiteral("ok"), true);
+                            }
+                            finish(res);
+                        });
+                });
+            connect(m_runtime.get(), &ShellRuntimeAdapter::intentsEventReceived,
+                    this, [this](const QString& evName) {
+                        if (!m_intentsHost) return;
+                        if (evName == QLatin1String("intent_requested_event")) {
+                            m_intentsHost->pullWork();
+                        } else if (evName == QLatin1String("intent_resolved_event")) {
+                            m_intentsHost->checkShellRequests();
+                        }
+                    });
+            QPointer<ShellWindowController> self(this);
+            m_runtime->openIntentsRouteAsync(
+                intentsDescPath, intentsRootPath,
+                [self](bool ok, const QString& err) {
+                    if (!self || !self->m_intentsHost) return;
+                    if (!ok) {
+                        qWarning().noquote() << "basecamp_shell: intents_module S1 route unavailable:" << err;
+                        return;
+                    }
+                    self->m_intentsHost->claim([](bool claimed) {
+                        if (!claimed) {
+                            qWarning() << "basecamp_shell: intents_module presenter claim refused";
+                        }
+                    });
+                });
+        }
 
         // 4. Construct REAL Basecamp `Window` -> `plugins/main_ui/main_ui.so` (`mainUIPluginShell` ->
         //    `MainShellView` + `MainUIBackend` + `TrustedDialogsController` + `LinkRequestCoordinator`).
@@ -563,12 +781,12 @@ private:
                 QString::fromStdString(intentsAttentionString(*m_config.intents_attention)), false, &warn);
             if (!warn.isEmpty()) qWarning().noquote() << warn;
         }
-        hostProfile.intentsModule = false;
+        hostProfile.intentsModule = (m_intentsHost != nullptr);
 
         m_window = std::make_unique<Window>(
             m_core.get(),
             hostProfile,
-            /*intentsHost=*/nullptr,
+            m_intentsHost.get(),
             /*parent=*/nullptr,
             m_hostTable,
             [this]() { triggerQuit(); });
@@ -626,8 +844,22 @@ private:
                     });
         }
 
-        // 6. Start async S1 Runtime Control event subscriptions (`logos.runtime_control.*`).
+        // 6. Start async S1 Runtime Control event subscriptions (`logos.runtime_control.*`)
+        //    and keep `PackageCoordinator` Q5 app inventory synced with live Runtime changes.
         if (m_runtime) {
+            connect(m_runtime.get(), &ShellRuntimeAdapter::modulesUpdated,
+                    this, [this]() {
+                        if (!m_window || !m_window->backend() || m_stopping.load(std::memory_order_acquire)) return;
+                        const auto mods = m_runtime->cachedModules();
+                        QStringList names;
+                        names.reserve(static_cast<int>(mods.size()));
+                        for (const auto& m : mods) names << m.instance;
+                        names.sort();
+                        if (names != m_lastKnownInstances) {
+                            m_lastKnownInstances = names;
+                            m_window->backend()->refreshUiModules();
+                        }
+                    });
             m_runtime->startAsyncDiscovery();
         }
 
@@ -642,13 +874,13 @@ private:
         m_windowReady.store(true, std::memory_order_release);
         updateConsentForeground();
 
-        std::vector<std::shared_ptr<logos::sdk::CompletionCell<bool>>> waiters;
+        std::vector<std::function<void(bool)>> waiters;
         {
             std::lock_guard<std::mutex> lock(m_waitMu);
             waiters.swap(m_windowWaiters);
         }
         for (auto& w : waiters) {
-            if (w) w->complete(true);
+            if (w) w(true);
         }
     }
 
@@ -742,10 +974,11 @@ private:
     std::atomic<bool> m_windowReady{false};
     std::atomic<bool> m_stopping{false};
     std::mutex m_waitMu;
-    std::vector<std::shared_ptr<logos::sdk::CompletionCell<bool>>> m_windowWaiters;
+    std::vector<std::function<void(bool)>> m_windowWaiters;
 
     std::unique_ptr<ShellRuntimeAdapter> m_runtime;
     std::unique_ptr<logos::lcn::LcnCoreRuntime> m_core;
+    std::unique_ptr<IntentsModuleHost> m_intentsHost;
     std::unique_ptr<Window> m_window;
     std::unique_ptr<logos::lcn::ConsentPromptService> m_consent;
 #if defined(__linux__)
@@ -754,6 +987,7 @@ private:
 
     std::map<QString, MountedView> m_mountedViews;
     QSet<QString> m_claimedViews;
+    QStringList m_lastKnownInstances;
     QString m_activeAppId;
 };
 
@@ -851,12 +1085,12 @@ BasecampShellModule::wait_window(logos::sdk::Invocation inv,
     QPointer<ShellWindowController> ctrl(m_controller.get());
     QMetaObject::invokeMethod(
         m_controller.get(),
-        [ctrl, cell, finish, timeoutMs]() {
+        [ctrl, finish, timeoutMs]() {
             if (!ctrl) {
                 finish(false);
                 return;
             }
-            ctrl->registerWindowWaiter(cell);
+            ctrl->registerWindowWaiter(finish);
             QTimer::singleShot(static_cast<int>(timeoutMs), ctrl.data(), [finish]() { finish(false); });
         },
         Qt::QueuedConnection);
@@ -884,16 +1118,22 @@ BasecampShellModule::open_link(logos::sdk::Invocation /*inv*/,
     }
 
     auto cell = std::make_shared<logos::sdk::CompletionCell<std::pair<bool, std::string>>>(*ex);
+    auto settled = std::make_shared<std::atomic<bool>>(false);
+    auto finish = [cell, settled](std::pair<bool, std::string> res) {
+        if (!settled->exchange(true, std::memory_order_acq_rel)) {
+            cell->complete(std::move(res));
+        }
+    };
     QPointer<ShellWindowController> ctrl(m_controller.get());
     std::string url = std::move(req.url);
     QMetaObject::invokeMethod(
         m_controller.get(),
-        [ctrl, cell, url = std::move(url)]() mutable {
+        [ctrl, finish, url = std::move(url)]() mutable {
             if (!ctrl) {
-                cell->complete({false, "shell stopped"});
+                finish({false, "shell stopped"});
                 return;
             }
-            cell->complete(ctrl->handleLinkUrlOnGui(url));
+            finish(ctrl->handleLinkUrlOnGui(url));
         },
         Qt::QueuedConnection);
 
@@ -946,6 +1186,12 @@ BasecampShellModule::prompt_secret(logos::sdk::Invocation inv,
     }
 
     auto cell = std::make_shared<logos::sdk::CompletionCell<std::shared_ptr<logos::lcn::ConsentPromptOutcome>>>(*ex);
+    auto settled = std::make_shared<std::atomic<bool>>(false);
+    auto finish = [cell, settled](std::shared_ptr<logos::lcn::ConsentPromptOutcome> res) {
+        if (!settled->exchange(true, std::memory_order_acq_rel)) {
+            cell->complete(std::move(res));
+        }
+    };
     auto promptId = std::make_shared<std::atomic<std::uint64_t>>(0u);
     auto cancelledEarly = std::make_shared<std::atomic<bool>>(false);
     QPointer<ShellWindowController> ctrl(m_controller.get());
@@ -967,12 +1213,12 @@ BasecampShellModule::prompt_secret(logos::sdk::Invocation inv,
 
     QMetaObject::invokeMethod(
         m_controller.get(),
-        [ctrl, caller, promptReq = std::move(promptReq), cell, promptId, cancelledEarly]() mutable {
+        [ctrl, caller, promptReq = std::move(promptReq), finish, promptId, cancelledEarly]() mutable {
             if (!ctrl || !ctrl->consentService() || cancelledEarly->load(std::memory_order_acquire)) {
                 auto out = std::make_shared<logos::lcn::ConsentPromptOutcome>();
                 out->failureCode = "unavailable";
                 out->failureDetail = "prompt cancelled";
-                cell->complete(std::move(out));
+                finish(std::move(out));
                 return;
             }
             if (ctrl->runtimeAdapter() && !caller.instanceId.empty()) {
@@ -983,9 +1229,9 @@ BasecampShellModule::prompt_secret(logos::sdk::Invocation inv,
             }
             const std::uint64_t id = ctrl->consentService()->submitPrompt(
                 caller, promptReq,
-                [cell](logos::lcn::ConsentPromptOutcome&& outcome) {
+                [finish](logos::lcn::ConsentPromptOutcome&& outcome) {
                     auto box = std::make_shared<logos::lcn::ConsentPromptOutcome>(std::move(outcome));
-                    cell->complete(std::move(box));
+                    finish(std::move(box));
                 });
             promptId->store(id, std::memory_order_release);
             if (id != 0u && cancelledEarly->load(std::memory_order_acquire)) {

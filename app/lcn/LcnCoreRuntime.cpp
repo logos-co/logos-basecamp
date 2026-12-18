@@ -1762,6 +1762,16 @@ std::optional<std::vector<logos::lcn::UninstallInstance>> LcnCoreRuntime::packag
     }
     const auto pair = viewPairFor(package);
     auto instances = logos::lcn::instancesToStop(rows, pair ? pair->backend : QString(), package, version);
+    if (instances) {
+        // [B1A-R9] Strict LIFO teardown: stop/clear/retire view modules (`*_view`) BEFORE their
+        // paired backend modules so no live view ever outlives its backend during uninstall.
+        std::stable_sort(instances->begin(), instances->end(),
+                         [](const logos::lcn::UninstallInstance& a, const logos::lcn::UninstallInstance& b) {
+                             const bool aView = a.module.endsWith(QLatin1String("_view"));
+                             const bool bView = b.module.endsWith(QLatin1String("_view"));
+                             return aView && !bView;
+                         });
+    }
     if (!instances && errorOut)
         *errorOut = QStringLiteral("The node's module list could not be read, so it is not known which instances of "
                                    "%1 run. Nothing was uninstalled.")
@@ -2091,14 +2101,36 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return true;
     };
-    // [G1267, B1-C6, B1A-R1] Pre-write trust verification of Q5 view modules BEFORE any protected
-    // write (`set-package-pin`, `create_module`, `configure-module-install`).
+    // [G1267, B1-C6, B1A-R1, B1A-R9] Pre-write trust verification of Q5 view & backend modules
+    // BEFORE any protected write (`set-package-pin`, `create_module`, `configure-module-install`).
     auto verifiedViews = std::make_shared<std::vector<VerifiedViewModule>>();
+    auto verifiedBackends = std::make_shared<std::vector<VerifiedBackendModule>>();
+    auto resolvedConsentRoot = std::make_shared<std::optional<std::array<std::uint8_t, 32>>>();
+    auto resolvedIntentsRoot = std::make_shared<std::optional<std::array<std::uint8_t, 32>>>();
+    auto resolvedIntentsMethods = std::make_shared<std::vector<std::array<std::uint8_t, 32>>>();
+
+    auto readHexRoot32 = [](const QString& path) -> std::optional<std::array<std::uint8_t, 32>> {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) return std::nullopt;
+        const QByteArray raw = QByteArray::fromHex(f.readAll().trimmed());
+        if (raw.size() != 32) return std::nullopt;
+        std::array<std::uint8_t, 32> out{};
+        std::memcpy(out.data(), raw.constData(), 32);
+        return out;
+    };
+
     const bool enforceB1Verifier = !m_uiViews.present || !qtViewConfigDeclPath().isEmpty();
     if (enforceB1Verifier) {
-        ops.verifyViewPackage = [this, verifiedViews](const QString& package, const QString& version,
-                                                      const QByteArray& expectedRoot, QString* err) -> bool {
+        ops.verifyViewPackage = [this, verifiedViews, verifiedBackends, resolvedConsentRoot,
+                                 resolvedIntentsRoot, resolvedIntentsMethods, readHexRoot32](
+                                    const QString& package, const QString& version,
+                                    const QByteArray& expectedRoot, QString* err) -> bool {
             verifiedViews->clear();
+            verifiedBackends->clear();
+            resolvedConsentRoot->reset();
+            resolvedIntentsRoot->reset();
+            resolvedIntentsMethods->clear();
+
             const QString pmDir = pmStateDir();
             const QString declPath = qtViewConfigDeclPath();
             if (pmDir.isEmpty()) {
@@ -2117,6 +2149,39 @@ StoreOps LcnCoreRuntime::storeOps() const {
                                 .arg(QString::fromStdString(rootErr)));
                 return false;
             }
+            // Locate optional staged `consent_prompt.root` and `logos_intents_module.{lcnbd,root}`
+            // beside the installed bundle prefix (never hand-typed!).
+            const QDir contractsDir = QFileInfo(declPath).dir();
+            if (auto cr = readHexRoot32(contractsDir.filePath(QStringLiteral("consent_prompt.root")))) {
+                *resolvedConsentRoot = *cr;
+                vopts.consentPromptRoot = *cr;
+            }
+            const QDir prefixDir(contractsDir.filePath(QStringLiteral("../../..")));
+            const QDir libCoreDir(prefixDir.filePath(QStringLiteral("lib/logos-core")));
+            const QString imDescPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.lcnbd"));
+            const QString imRootPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.root"));
+            if (QFileInfo::exists(imDescPath) && QFileInfo::exists(imRootPath)) {
+                QFile df(imDescPath);
+                QFile rf(imRootPath);
+                if (df.open(QIODevice::ReadOnly) && rf.open(QIODevice::ReadOnly)) {
+                    const QByteArray dBytes = df.readAll();
+                    QString imErr;
+                    if (auto desc = readIntentsDescription(
+                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(dBytes.constData()),
+                                                          static_cast<std::size_t>(dBytes.size())),
+                            QString::fromLatin1(rf.readAll()), &imErr)) {
+                        *resolvedIntentsRoot = desc->contractRoot;
+                        vopts.intentsModuleRoot = desc->contractRoot;
+                        for (const char* m : kShellRequesterMethods) {
+                            if (auto it = desc->methods.find(m); it != desc->methods.end()) {
+                                resolvedIntentsMethods->push_back(it->second);
+                            }
+                        }
+                        std::sort(resolvedIntentsMethods->begin(), resolvedIntentsMethods->end());
+                    }
+                }
+            }
+
             const std::span<const std::uint8_t> rootSpan(
                 reinterpret_cast<const std::uint8_t*>(expectedRoot.constData()),
                 static_cast<std::size_t>(expectedRoot.size()));
@@ -2127,6 +2192,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
                 return false;
             }
             *verifiedViews = res.viewModules;
+            *verifiedBackends = res.backendModules;
             return true;
         };
     }
@@ -2146,6 +2212,34 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return std::nullopt;
     };
+    if (!m_uiViews.present) {
+        // [B1A-R9] Under B1-A (`dc.ui_views` omitted), pin & create ALL modules declared by the
+        // package: backend module(s) FIRST, then verified Q5 view module(s).
+        ops.modules = [verifiedBackends, verifiedViews](const QJsonObject& record,
+                                                        QString* err) -> std::optional<QStringList> {
+            QStringList out;
+            auto appendUnique = [&out](const QString& m) {
+                if (!m.isEmpty() && !out.contains(m)) out << m;
+            };
+            for (const auto& bm : *verifiedBackends) {
+                appendUnique(QString::fromStdString(bm.moduleName));
+            }
+            for (const auto& vm : *verifiedViews) {
+                appendUnique(QString::fromStdString(vm.moduleName));
+            }
+            if (out.isEmpty()) {
+                for (const QJsonValue& mv : record.value(QStringLiteral("modules")).toArray()) {
+                    const QString mn = mv.toObject().value(QStringLiteral("module")).toString();
+                    appendUnique(mn);
+                }
+            }
+            if (out.isEmpty()) {
+                setErr(err, QStringLiteral("the package declares no module"));
+                return std::nullopt;
+            }
+            return out;
+        };
+    }
     ops.setPin = [ctl, verifiedViews, b1Mode = !m_uiViews.present](
                      const QString& module, const QString& package, const QString& version,
                      const QByteArray& root, QString* err) {
@@ -2265,6 +2359,92 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return true;
     };
+    if (!m_uiViews.present) {
+        // [B1A-R9, Option A2, GPA-C1..C4] Issue per-install CA grants:
+        //   1. `<app>_view -> <app>_backend` via `logosctl.sock` `grant-provider-access`
+        //      (`discover`, `establish-route`, `renew-route`, `call`, `subscribe-event`,
+        //      `describe_provider: true`; recorded in `package-auto-grants.cbor` for clean uninstall).
+        //   2. `<app>_backend -> consent_prompt` (`providers: ["shell"]`, NO commitment retention)
+        //      and `<app>_backend -> intents_module` (`invoke_intent`, `get_intent_result`,
+        //      `cancel_intent`) via `lcn_call` `grant issue` (revoked by `UninstallOrder`'s
+        //      `grantsIssuedByCli`).
+        ops.issueGrants = [ctl, cli, verifiedViews, verifiedBackends, resolvedConsentRoot,
+                           resolvedIntentsRoot, resolvedIntentsMethods](
+                              const QJsonObject&, const QMap<QString, QString>& createdInstances,
+                              QString* err) -> bool {
+            if (!ctl) {
+                setErr(err, QStringLiteral("logosctl.sock is not available"));
+                return false;
+            }
+            for (const VerifiedViewModule& vm : *verifiedViews) {
+                const QString viewMod = QString::fromStdString(vm.moduleName);
+                const QString viewInst = createdInstances.value(viewMod);
+                if (viewInst.isEmpty()) continue;
+                for (const VerifiedBackendModule& bm : *verifiedBackends) {
+                    const QString backMod = QString::fromStdString(bm.moduleName);
+                    const QString backInst = createdInstances.value(backMod);
+                    if (backInst.isEmpty()) continue;
+
+                    GrantProviderAccessRequest greq;
+                    greq.consumer = viewInst.toStdString();
+                    greq.provider = backInst.toStdString();
+                    greq.actions = {"discover", "establish-route", "renew-route", "call", "subscribe-event"};
+                    greq.describe_provider = true;
+                    std::string gErr;
+                    if (!ctl->grantProviderAccess(greq, &gErr)) {
+                        setErr(err, QStringLiteral("grant-provider-access (%1 -> %2) failed: %3")
+                                        .arg(viewInst, backInst, QString::fromStdString(gErr)));
+                        return false;
+                    }
+                }
+            }
+            for (const VerifiedBackendModule& bm : *verifiedBackends) {
+                const QString backMod = QString::fromStdString(bm.moduleName);
+                const QString backInst = createdInstances.value(backMod);
+                if (backInst.isEmpty()) continue;
+                if (bm.requiresConsentPrompt) {
+                    if (!cli || !resolvedConsentRoot->has_value()) {
+                        setErr(err, QStringLiteral("cannot grant consent_prompt to %1: consent_prompt root unavailable")
+                                        .arg(backInst));
+                        return false;
+                    }
+                    const LcnCallResult r = cli->run(
+                        cliGrantIssueCommand(
+                            backInst, **resolvedConsentRoot,
+                            {QStringLiteral("discover"), QStringLiteral("establish-route"),
+                             QStringLiteral("renew-route"), QStringLiteral("call")},
+                            {QStringLiteral("shell")}),
+                        20000);
+                    if (!r.ok()) {
+                        setErr(err, QStringLiteral("consent_prompt grant for %1 failed: %2")
+                                        .arg(backInst, r.failureText()));
+                        return false;
+                    }
+                }
+                if (bm.requiresIntentsModule) {
+                    if (!cli || !resolvedIntentsRoot->has_value() || resolvedIntentsMethods->empty()) {
+                        setErr(err, QStringLiteral("cannot grant intents_module to %1: intents_module roots unavailable")
+                                        .arg(backInst));
+                        return false;
+                    }
+                    const LcnCallResult r = cli->run(
+                        cliGrantIssueCommand(
+                            backInst, **resolvedIntentsRoot,
+                            {QStringLiteral("discover"), QStringLiteral("establish-route"),
+                             QStringLiteral("renew-route"), QStringLiteral("call")},
+                            {QStringLiteral("intents")},
+                            *resolvedIntentsMethods),
+                        20000);
+                    if (!r.ok()) {
+                        setErr(err, QStringLiteral("intents_module grant for %1 failed: %2")
+                                        .arg(backInst, r.failureText()));
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+    }
     return ops;
 }
 

@@ -8,6 +8,22 @@
 
 #include <QWidget>
 
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+#include <utility>
+
+namespace {
+std::function<void(const QString&)>& formADensityHandlerSlot() {
+    static std::function<void(const QString&)> s_handler;
+    return s_handler;
+}
+}  // namespace
+
+void ShellHostAdapter::setFormADensityHandler(std::function<void(const QString&)> handler)
+{
+    formADensityHandlerSlot() = std::move(handler);
+}
+#endif
+
 ShellHostAdapter::ShellHostAdapter(MainUIBackend* backend, QObject* parent)
     : QObject(parent)
     , m_backend(backend)
@@ -104,7 +120,11 @@ QString ShellHostAdapter::themesDirectory() const
 void ShellHostAdapter::setViewDensity(const QString& density)
 {
     // A view in the shell's process reads the shell's own store; only a view host needs telling.
-#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR) && !defined(LOGOS_BASECAMP_SHELL_MODULE)
+#if defined(LOGOS_BASECAMP_SHELL_MODULE)
+    if (auto& handler = formADensityHandlerSlot()) {
+        handler(density);
+    }
+#elif defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
     logos::views::WaylandProcessQmlSurface::setPersonsDensity(density);
 #else
     Q_UNUSED(density);

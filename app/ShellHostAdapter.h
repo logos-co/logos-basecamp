@@ -6,6 +6,8 @@
 #include <QPointer>
 #include <QString>
 
+#include <functional>
+
 class MainUIBackend;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -39,6 +41,12 @@ public:
     QString  themesDirectory() const override;
     void     setViewDensity(const QString& density) override;
     void     setObserver(IShellObserver* observer) override;
+
+#ifdef LOGOS_BASECAMP_SHELL_MODULE
+    // [B1A-R11] Registers the Form A density forwarder (`FormAViewManager::setDensity`)
+    // used by `basecamp_shell` on Linux without coupling ShellHostAdapter to FormA headers.
+    static void setFormADensityHandler(std::function<void(const QString&)> handler);
+#endif
 
 private:
     // QPointer: Window deletes the backend during teardown, and a queued

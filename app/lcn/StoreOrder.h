@@ -29,6 +29,7 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QMap>
 #include <QString>
 #include <QStringList>
 
@@ -133,8 +134,11 @@ struct StoreOps {
     // Null when unused (Stage-2 unit tests). Returns false with `err` to fail closed and undo.
     std::function<bool(const QString& package, const QString& version,
                        const QByteArray& expectedManifestRoot, QString* err)> verifyViewPackage;
-    // The module to create for the installed record (moduleToCreate with the metadata reader).
+    // The module to create for the installed record (Stage-2 single-module path).
     std::function<std::optional<QString>(const QJsonObject& installedRecord, QString* err)> module;
+    // [B1A-R9] Optional multi-module selector returning ALL modules declared by the package
+    // in creation order (backend(s) first, then view(s)). When null, falls back to `module`.
+    std::function<std::optional<QStringList>(const QJsonObject& installedRecord, QString* err)> modules;
     // logosctl.sock `set-package-pin` with `expected_manifest_root`.
     std::function<bool(const QString& module, const QString& package, const QString& version,
                        const QByteArray& expectedRoot, QString* err)> setPin;
@@ -147,6 +151,11 @@ struct StoreOps {
     // [G1268, B1-C1, B1-C6] Optional post-create D1 `configure-module-install` step for view modules
     // (sets host_program FIRST, server-derived resource_folder & surface channel SECOND, permissions LAST).
     std::function<bool(const QString& module, const QString& instance, QString* err)> configureInstall;
+    // [B1A-R9] Optional post-create/configure grant issuance across all created module instances
+    // (Option A2 `grant-provider-access` for `<app>_view -> <app>_backend` + `lcn_call grant issue`
+    // for statically known companion contracts like `consent_prompt` and `intents_module`).
+    std::function<bool(const QJsonObject& installedRecord, const QMap<QString, QString>& createdInstances,
+                       QString* err)> issueGrants;
 };
 
 struct InstallPlan {
@@ -184,6 +193,7 @@ struct InstallOutcome {
     bool installedDiffers = false;
     QString module;
     QString instance;
+    QMap<QString, QString> instances;  // [B1A-R9] module -> created instance id for all modules
 };
 
 // Text for a requester, with every local file path taken out (Fable's smaller point on 70b4d0a): the

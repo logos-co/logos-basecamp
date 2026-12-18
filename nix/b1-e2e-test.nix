@@ -152,7 +152,7 @@ EOF
     buildInputs = [ logosSdkCpp ];
     buildPhase = ''
       set -euo pipefail
-      mkdir -p work/gen work/qml work/view_stage work/evil_stage work/repo work/objects
+      mkdir -p work/gen work/qml work/backend_stage/variants/linux-x86_64/lib work/view_stage work/merged_stage work/evil_stage work/repo work/objects
       cp ${src}/tests/b1/e2e_fixture/b1_probe_backend.cddl work/
       cp ${src}/tests/b1/e2e_fixture/B1ProbeBackend.cpp work/
       cp ${src}/tests/b1/e2e_fixture/Main.qml work/qml/
@@ -160,10 +160,20 @@ EOF
       lcn-common describe --out:work/gen work/b1_probe_backend.cddl
       logos-cpp-gen render work/gen/b1_probe_backend.lcnbd --out:work/gen
 
-      python3 - work/gen/b1_probe_backend.lcnbd work/gen <<'PY'
+      # [B1A-R9] Actually compile `B1ProbeBackend.cpp` + generated module entry into `libb1_probe_backend.so`!
+      $CXX -std=c++20 -O2 -shared -fPIC -fvisibility=hidden -fvisibility-inlines-hidden \
+        -Iwork/gen -I"${logosSdkCpp}/include" \
+        work/gen/b1_probe_backend_module.cpp \
+        work/B1ProbeBackend.cpp \
+        -Wl,--version-script=work/gen/b1_probe_backend.map \
+        -lpthread \
+        -o work/backend_stage/variants/linux-x86_64/lib/libb1_probe_backend.so
+
+      python3 - work/gen/b1_probe_backend.lcnbd work/gen work/backend_stage/manifest.edn <<'PY'
 import os, sys
 d = open(sys.argv[1], "rb").read()
 out_dir = sys.argv[2]
+backend_edn = sys.argv[3]
 def dec(p=0):
     b = d[p]; p += 1; m, a = b >> 5, b & 31
     def ru(a, p):
@@ -203,7 +213,8 @@ def enc(v):
 
 desc, _ = dec()
 primary = next(doc for doc in desc["documents"] if doc.get("place") == "primary")
-open(os.path.join(out_dir, "b1_probe_backend.root"), "w").write(primary["root"].hex() + "\n")
+root_hex = primary["root"].hex()
+open(os.path.join(out_dir, "b1_probe_backend.root"), "w").write(root_hex + "\n")
 schema_resp = {"schema": primary["source"], "interface_schemas": [], "supporting_schemas": []}
 open(os.path.join(out_dir, "b1_probe_backend.schema.cbor"), "wb").write(enc(schema_resp))
 commitment = {
@@ -213,13 +224,52 @@ commitment = {
     "schema_root": primary["root"],
 }
 open(os.path.join(out_dir, "b1_probe_backend.commitment.hex"), "w").write(enc(commitment).hex() + "\n")
+
+edn = f"""{{
+  "package": "b1_probe_app",
+  "version": "1.0.0",
+  "modules": [
+    {{
+      "module": "b1_probe_backend",
+      "artifact": "b1_probe_backend",
+      "primary_contract": {{
+        "commitment_model": "logos.commitment-model.2026-10",
+        "hash_profile": "logos.hash-profile.2026-08.choice-index",
+        "hash_suite": "logos.hash-suite.blake3-256",
+        "schema_root": h'{root_hex}'
+      }}
+    }}
+  ],
+  "variants": [
+    {{
+      "id": "linux-x86_64",
+      "platform": {{
+        "os": "linux",
+        "architecture": "x86_64"
+      }},
+      "artifacts": [
+        {{
+          "id": "b1_probe_backend",
+          "kind": "module-binary",
+          "path": "lib/libb1_probe_backend.so"
+        }}
+      ]
+    }}
+  ]
+}}
+"""
+open(backend_edn, "w").write(edn)
 PY
 
       cp work/gen/b1_probe_backend.lcnbd work/qml/backend.lcnbd
       cp work/gen/b1_probe_backend.schema.cbor work/qml/backend.schema.cbor
       COMMIT_HEX=$(tr -d '\r\n' < work/gen/b1_probe_backend.commitment.hex)
 
-      # 1. Valid Q5 package `b1_probe_app@1.0.0`
+      # 1. Valid 2-module Q5 package `b1_probe_app@1.0.0` (`b1_probe_backend` + `b1_probe_view`
+      #    merged via `lcn-view-kit merge-manifest`, `B1A-R9`)!
+      lcn-pkg manifest build work/backend_stage/manifest.edn \
+        --variants:work/backend_stage/variants \
+        --out:work/backend_stage/manifest.cbor
       lcn-view-kit stage \
         --package b1_probe_app \
         --version 1.0.0 \
@@ -228,12 +278,17 @@ PY
         --entry Main.qml \
         --title "B1 Probe View" \
         --stub-format 1 \
+        --platform linux-x86_64 \
         --schema-cddl "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
         --requires "$COMMIT_HEX=single" \
         --out work/view_stage
-      lcn-pkg manifest build work/view_stage/manifest.edn \
-        --variants:work/view_stage/variants \
-        --out:work/view_stage/manifest.cbor
+      lcn-view-kit merge-manifest \
+        --backend-stage work/backend_stage \
+        --view-stage work/view_stage \
+        --out work/merged_stage
+      lcn-pkg manifest build work/merged_stage/manifest.edn \
+        --variants:work/merged_stage/variants \
+        --out:work/merged_stage/manifest.cbor
 
       # 2. Negative-control Q5 package `b1_evil_app@1.0.0` (valid signature, but stub replaced with
       #    an unauthorized native payload so `ViewPackageVerifier` MUST reject via `liblcn_stubcheck`!)
@@ -262,9 +317,9 @@ PY
       grep -oE '[0-9a-fA-F]{96}' work/keygen.out | head -n 1 | tr 'A-F' 'a-f' > work/pubkey.hex
       test -s work/pubkey.hex || { echo "FAIL: could not extract 96-hex pubkey"; cat work/keygen.out; exit 1; }
 
-      lcn-pkg sign work/view_stage/manifest.cbor --kid:b1-probe-key --key:work/test.key --out:work/view_stage/manifest.cose
-      lcn-pkg lgx pack --manifest:work/view_stage/manifest.cbor --cose:work/view_stage/manifest.cose \
-        --variants:work/view_stage/variants --out:work/repo/b1_probe_app.lgx
+      lcn-pkg sign work/merged_stage/manifest.cbor --kid:b1-probe-key --key:work/test.key --out:work/merged_stage/manifest.cose
+      lcn-pkg lgx pack --manifest:work/merged_stage/manifest.cbor --cose:work/merged_stage/manifest.cose \
+        --variants:work/merged_stage/variants --out:work/repo/b1_probe_app.lgx
 
       lcn-pkg sign work/evil_stage/manifest.cbor --kid:b1-probe-key --key:work/test.key --out:work/evil_stage/manifest.cose
       lcn-pkg lgx pack --manifest:work/evil_stage/manifest.cbor --cose:work/evil_stage/manifest.cose \
@@ -333,7 +388,7 @@ pkgs.runCommand "logos-basecamp-b1-e2e-test" {
     if [ "$rc" -ne 0 ]; then
       echo "--- DIAGNOSTIC: session logs ---"
       for f in "$SESS"/logs/*; do
-        [ -f "$f" ] && { echo "=== $f ==="; tail -n 100 "$f"; }
+        [ -f "$f" ] && { echo "=== $f ==="; grep -Ev 'get_readiness|host-stats|list_modules' "$f" | tail -n 120 || true; }
       done
     fi
     "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop >/dev/null 2>&1 || true
@@ -459,13 +514,18 @@ assert doc["result"]["entries"] == [], f"evil view leaked install-config: {doc}"
 print("Verified ZERO D1 install-config written for rejected b1_evil_app!")
 PY
 
-  # 4b. Positive production install: valid `b1_probe_app@1.0.0` runs real `ViewPackageVerifier` ->
-  #     `setPackagePin(placement="sandbox")` -> `create_module(placement="sandbox")` -> D1 `configureModuleInstall`!
+  # 4b. Positive production install: valid 2-module `b1_probe_app@1.0.0` (`b1_probe_backend` +
+  #     `b1_probe_view`) runs real `ViewPackageVerifier` -> `setPackagePin(placement="sandbox")` ->
+  #     `create_module` on BOTH modules -> D1 `configureModuleInstall` on `b1_probe_view` ->
+  #     Option A2 `grant-provider-access` (`b1_probe_view -> b1_probe_backend`)!
   INST_OUT=$("${storeDriver}/bin/b1_store_driver" \
     install-expect-ok "$SESS" "$DECL_CBOR" b1_probe_app 1.0.0 b1-probe-req)
   echo "$INST_OUT"
-  VIEW_INST=$(sed -nE 's/.*instance=([^ ]+).*/\1/p' <<< "$INST_OUT")
-  test -n "$VIEW_INST"
+  BACK_INST=$(sed -nE 's/.*b1_probe_backend=([^ ]+).*/\1/p' <<< "$INST_OUT")
+  VIEW_INST=$(sed -nE 's/.*b1_probe_view=([^ ]+).*/\1/p' <<< "$INST_OUT")
+  test -n "$BACK_INST" || { echo "FAIL (B1A-R9): b1_probe_backend was not created!"; exit 1; }
+  test -n "$VIEW_INST" || { echo "FAIL (B1A-R9): b1_probe_view was not created!"; exit 1; }
+  echo "Verified 2-module StoreOrder created BOTH b1_probe_backend=$BACK_INST and b1_probe_view=$VIEW_INST!"
 
   # Verify D1 `install-config` invariants (`B1-C1`)
   INSPECT_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module install-config b1_probe_view)
@@ -485,9 +545,35 @@ assert chans[0]["require_display"] is True, chans
 print("Verified B1-C1 install-config invariants via live production LcnCoreRuntime!")
 PY
 
-  # 4c. Start sandboxed `b1_probe_view` in `lcn-qt-view-host` and verify confinement + zero QtWidgets!
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" module start b1_probe_view --instance "$VIEW_INST"
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" module wait b1_probe_view --instance "$VIEW_INST" --state ready
+  # Verify B1A-R11 companion modules (`intents`, `https_fetch`) are wired in the live session!
+  LIVE_MODS=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module list)
+  python3 - "$LIVE_MODS" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+by_inst = {m["instance"]: m for m in doc["result"]["modules"]}
+assert "intents" in by_inst and by_inst["intents"]["state"] == "ready", by_inst.get("intents")
+assert "https_fetch" in by_inst, list(by_inst.keys())
+print("Verified B1A-R11 companions: intents (ready) and https_fetch present in live session!")
+PY
+
+  # 4c. [B1A-R10, B1A-R9] Open `b1_probe_app` THROUGH THE SHELL via `basecamp://app/b1_probe_app`
+  #     (proving PackageCoordinator Q5 discovery -> LinkRequestCoordinator -> MainUIBackend ->
+  #     PluginLoader -> FormASurfaceHost starts BOTH `b1_probe_backend` and `b1_probe_view`!),
+  #     verify sandbox confinement + zero QtWidgets, AND prove `Main.qml`'s
+  #     `Backend.call("ping", { echo: "form-a" })` succeeded end-to-end over S1!
+  OPEN_APP_OUT=$(printf 'basecamp://app/b1_probe_app' | \
+    "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
+      --instance shell --contract "$LINK_ROOT" url=@-)
+  echo "open_link basecamp://app/b1_probe_app -> $OPEN_APP_OUT"
+  python3 - "$OPEN_APP_OUT" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["status"] == "ok" and doc["result"]["accepted"] is True, doc
+print("Verified shell accepted basecamp://app/b1_probe_app via PackageCoordinator Q5 discovery!")
+PY
+
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait b1_probe_backend --instance "$BACK_INST" --state ready
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait b1_probe_view --instance "$VIEW_INST" --state ready
 
   VIEW_HOST_PID=$(find_pid_by_exe "$BUNDLE/bin/lcn-qt-view-host" || true)
   test -n "$VIEW_HOST_PID" || { echo "FAIL: lcn-qt-view-host not running!"; exit 1; }
@@ -500,16 +586,48 @@ PY
   fi
   echo "Verified sandbox confinement (NoNewPrivs=1, Seccomp=2) and ZERO libQt6Widgets in lcn-qt-view-host!"
 
-  # 4d. Live production LIFO uninstall via `LcnCoreRuntime::uninstallPackage` (stops view -> D1 clear-install ->
-  #     revoke-auto-grants -> clear-pin -> retire -> remove-package)!
+  # Wait up to 15s for `Main.qml` (`Backend.call("ping", { echo: "form-a" })`) to complete over S1
+  # and verify live `b1_probe_backend.stats` reports `pings >= 1` and `last_echo == "form-a"`!
+  PING_OK=0
+  STATS_OUT=""
+  for _ in $(seq 1 30); do
+    STATS_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call b1_probe_backend stats --instance "$BACK_INST" 2>/dev/null || true)
+    if python3 - "$STATS_OUT" <<'PY' 2>/dev/null
+import json, sys
+doc = json.loads(sys.argv[1])
+r = doc.get("result", {})
+assert doc.get("status") == "ok" and int(r.get("pings", 0)) >= 1 and r.get("last_echo") == "form-a", doc
+PY
+    then
+      echo "Verified live S1 QML->Backend round-trip! b1_probe_backend.stats = $STATS_OUT"
+      PING_OK=1
+      break
+    fi
+    sleep 0.5
+  done
+  if [ "$PING_OK" -ne 1 ]; then
+    echo "FAIL (B1A-R9): Main.qml Backend.call('ping', {echo:'form-a'}) did not reach b1_probe_backend!"
+    echo "Last stats output: $STATS_OUT"
+    tail -n 60 "$SESS/logs/logosd.log" || true
+    exit 1
+  fi
+
+  # 4d. Live production LIFO uninstall via `LcnCoreRuntime::uninstallPackage` (stops view & backend ->
+  #     D1 clear-install -> revoke-auto-grants -> clear-pin -> retire BOTH -> remove-package)!
   "${storeDriver}/bin/b1_store_driver" \
     uninstall-expect-ok "$SESS" "$DECL_CBOR" b1_probe_app 1.0.0
   AFTER_CFG=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module install-config b1_probe_view)
-  python3 - "$AFTER_CFG" <<'PY'
+  AFTER_MODS=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module list)
+  python3 - "$AFTER_CFG" "$AFTER_MODS" "$BACK_INST" "$VIEW_INST" <<'PY'
 import json, sys
-doc = json.loads(sys.argv[1])
-assert doc["result"]["entries"] == [], f"install-config left behind after uninstall: {doc}"
-print("Verified clean LIFO uninstall cleared D1 install-config & stopped view!")
+cfg = json.loads(sys.argv[1])
+mods = json.loads(sys.argv[2])
+back_inst, view_inst = sys.argv[3], sys.argv[4]
+assert cfg["result"]["entries"] == [], f"install-config left behind after uninstall: {cfg}"
+live_insts = {m["instance"] for m in mods["result"]["modules"]}
+assert view_inst not in live_insts, f"view instance {view_inst} still present after uninstall!"
+assert back_inst not in live_insts, f"backend instance {back_inst} still present after uninstall!"
+print("Verified clean LIFO uninstall cleared D1 install-config and retired BOTH view & backend!")
 PY
   if kill -0 "$VIEW_HOST_PID" 2>/dev/null; then
     echo "FAIL: lcn-qt-view-host PID=$VIEW_HOST_PID still alive after uninstall!"
@@ -525,7 +643,7 @@ PY
 
   echo "== Stage 5: Managed-mode clean shutdown (B1-C5, B1A-R8) — zero orphan processes =="
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 40); do
     if ! kill -0 "$QT_HOST_PID" 2>/dev/null && \
        ! pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1 && \
        ! pgrep -f "$BUNDLE/bin/lcn-qt-view-host" >/dev/null 2>&1; then

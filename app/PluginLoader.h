@@ -36,6 +36,7 @@ struct PluginLoadRequest {
     QString qmlViewPath;     // Resolved QML view entry point
     QString mainFilePath;    // Backend shared library path (empty if QML-only / asset pack)
     QString backendModule;   // The backend's module, as the app's metadata names it
+    QString viewModule;      // [B1A-R10] Q5 view module name (e.g. "b1_probe_view")
     QString backendInstance; // [G967 on] The backend instance logosd paired with the app's view
     QString viewKey;         // [G967 on] The pair id (its socket is `v<pair>`)
     bool configuredPair = false; // [G984] a built-in app's pair, stated by protected input

@@ -12,9 +12,10 @@ Rectangle {
 
     function runPing() {
         if (!Backend.ready) return;
-        Backend.call("ping", { echo: "from-sandboxed-q5-view" }).then(function(res) {
+        Backend.ping({ echo: "form-a" }).then(function(res) {
             if (res && res.reply) {
                 root.replyText = res.reply;
+                console.log("B1_PROBE_PONG:" + res.reply);
             }
         });
     }

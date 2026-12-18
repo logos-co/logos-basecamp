@@ -44,6 +44,8 @@ struct ShellModuleRecord {
     QString placement;
     QString packageName;
     QString packageVersion;
+    QString providerId;
+    std::uint64_t executionRevision = 0;
     bool running = false;
 };
 
@@ -92,6 +94,16 @@ public:
     // Off-GUI-thread `DaemonCtlClient` access (`D1` install wiring, `shutdown_runtime`).
     const logos::lcn::DaemonCtlClient& ctlClient() const noexcept { return m_ctl; }
 
+    // [B1A-R11] S1 route to `intents_module` (`instance: "intents"`) for `IntentsModuleHost`.
+    void openIntentsRouteAsync(const QString& lcnbdPath,
+                               const QString& rootPath,
+                               std::function<void(bool ok, const QString& error)> onGui);
+    bool hasIntentsRoute() const;
+    void callIntentsAsync(
+        const std::string& method,
+        std::vector<std::uint8_t> reqCbor,
+        std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
+
     // [B1-C5] Clean Quit flow:
     //   1. Stops all `openViewInstances` asynchronously via `stop_module`.
     //   2. Managed mode -> sends `shutdown_runtime` on `logosctl.sock` (`cancelAtClose = false`).
@@ -102,6 +114,7 @@ signals:
     void localRuntimeIdResolved(const QString& runtimeId);
     void modulesUpdated();
     void moduleStateEvent(const QString& instanceId, const QString& state);
+    void intentsEventReceived(const QString& eventName);
 
 private:
     void submitRcCall(const std::string& method,
@@ -122,6 +135,8 @@ private:
     std::vector<ShellModuleRecord> m_modules;
 
     std::vector<logos::sdk::Subscription> m_subscriptions;
+    std::shared_ptr<logos::sdk::Route> m_intentsRoute;
+    std::vector<logos::sdk::Subscription> m_intentsSubs;
     std::mutex m_callsMu;
     std::vector<std::shared_ptr<logos::sdk::PreparedCall>> m_inFlightCalls;
 };

@@ -233,17 +233,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797600364,
-        "narHash": "sha256-jznULf+emjuoJfzdOEejYdOV6bV7rVHE6+6GNTceEzg=",
+        "lastModified": 1797635697,
+        "narHash": "sha256-CUGVscTe5JPC/r2IvlGGBQqqDGeFXSnChUWnaUj89LE=",
         "owner": "logos-co",
         "repo": "logos-core-nim",
-        "rev": "c4b0387aaba5d9c023cbbb75f933e333b1e9c2a6",
+        "rev": "ffd193b7728296090f32649984602cc514da9b87",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
         "repo": "logos-core-nim",
-        "rev": "c4b0387aaba5d9c023cbbb75f933e333b1e9c2a6",
+        "rev": "ffd193b7728296090f32649984602cc514da9b87",
         "type": "github"
       }
     },
@@ -2103,11 +2103,11 @@
         "nixpkgs-nph": "nixpkgs-nph_7"
       },
       "locked": {
-        "lastModified": 1796429571,
-        "narHash": "sha256-nv2/TonxwpSFl+4bMnHQbkpgDwLsYs1zNzG3EGGxc1c=",
+        "lastModified": 1797481370,
+        "narHash": "sha256-R3SBf6DoXcv9g0ZFotucIOyczdRmOqPoyrVx9tG1XKM=",
         "owner": "logos-co",
         "repo": "logos-sdk-common",
-        "rev": "e701e580de3b497ed4d1d22a11bc7292c000124c",
+        "rev": "fab4259a29eb64770e0b562e265af905c6b4cf82",
         "type": "github"
       },
       "original": {
@@ -2219,11 +2219,11 @@
         "nixpkgs-nph": "nixpkgs-nph_8"
       },
       "locked": {
-        "lastModified": 1796429734,
-        "narHash": "sha256-aZ+k2PyctJJeqpaSi3soNrQvL24a3zeMEMpkF7cj+cs=",
+        "lastModified": 1797486197,
+        "narHash": "sha256-NIcThG+GO6ZyCKw3nqESlpOlZA7S9R4EveYGBM/OR7Q=",
         "owner": "logos-co",
         "repo": "logos-sdk-nim",
-        "rev": "ca32af69b9e5ca02d594635117820c82f8b9da66",
+        "rev": "ed7eebee040e789d685520daa300d93defe060bc",
         "type": "github"
       },
       "original": {
@@ -2470,17 +2470,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1797311058,
-        "narHash": "sha256-zUITn5f3ObTG+3k//2ahjFAJxJ88d6SyIynx8Fefjqc=",
+        "lastModified": 1797635841,
+        "narHash": "sha256-YXF4jePtLIvAsybt8ifTHcERKAuniHSK7MMq6bFFx5M=",
         "owner": "logos-co",
         "repo": "logosd-nim",
-        "rev": "eeaeadcadc7fb639e054c3bddb7dad1327516357",
+        "rev": "7a7cb1b039454b37b7626e5e9bdcfb4d990632fe",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
-        "ref": "v0.6.1",
         "repo": "logosd-nim",
+        "rev": "7a7cb1b039454b37b7626e5e9bdcfb4d990632fe",
         "type": "github"
       }
     },

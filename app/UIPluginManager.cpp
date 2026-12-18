@@ -297,6 +297,7 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
     if (hasBackendPlugin(moduleName))
         request.mainFilePath = meta.value(QStringLiteral("mainFilePath")).toString();
     request.backendModule = backendModuleOf(meta);
+    request.viewModule = meta.value(QStringLiteral("viewModule")).toString();
     request.schemaPath = meta.value(QStringLiteral("schemaPath")).toString();
     request.expectedContractRootHex = meta.value(QStringLiteral("contractRoot")).toString();
     request.prefetchModels = meta.value(QStringLiteral("prefetchModels")).toStringList();

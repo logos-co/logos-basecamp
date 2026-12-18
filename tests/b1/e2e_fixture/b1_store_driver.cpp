@@ -75,7 +75,11 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             std::cout << "INSTALLED_OK module=" << out.module.toStdString()
-                      << " instance=" << out.instance.toStdString() << "\n";
+                      << " instance=" << out.instance.toStdString();
+            for (auto it = out.instances.cbegin(); it != out.instances.cend(); ++it) {
+                std::cout << " " << it.key().toStdString() << "=" << it.value().toStdString();
+            }
+            std::cout << "\n";
             return 0;
         }
     }

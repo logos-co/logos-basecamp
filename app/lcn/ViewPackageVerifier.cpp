@@ -580,11 +580,14 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
         const std::string modName(nameVal->text_view());
         const bool reqConsent = opts.consentPromptRoot.has_value() &&
                                 moduleRequiresRoot(mod, *opts.consentPromptRoot);
+        const bool reqIntents = opts.intentsModuleRoot.has_value() &&
+                                moduleRequiresRoot(mod, *opts.intentsModuleRoot);
 
         if (!moduleLooksLikeView(mod, modName, artifactPaths, opts)) {
             VerifiedBackendModule bm;
             bm.moduleName = modName;
             bm.requiresConsentPrompt = reqConsent;
+            bm.requiresIntentsModule = reqIntents;
             out.backendModules.push_back(std::move(bm));
             continue;
         }
@@ -713,6 +716,60 @@ ViewPackageVerificationResult ViewPackageVerifier::verifyRecordDir(
     }
 
     out.ok = true;
+    return out;
+}
+
+std::optional<ValidatedQ5ViewMeta> ViewPackageVerifier::inspectVerifiedViewFolder(
+    const std::string& viewModule,
+    const std::string& resourceDir,
+    std::string* errorOut) {
+    auto fail = [&](const std::string& why) -> std::optional<ValidatedQ5ViewMeta> {
+        if (errorOut) *errorOut = why;
+        return std::nullopt;
+    };
+    if (viewModule.empty() || resourceDir.empty()) {
+        return fail("viewModule and resourceDir must be non-empty");
+    }
+
+    // 1. Validate folder, view.cbor, entry, PNG icon, and QML rules via `lcn_view_kit_core`
+    //    (`ViewResources::checkFolder` + `validateViewResourceFolder` `O_NOFOLLOW` + `QmlChecker`).
+    ::lcn::view_kit::QmlCheckOptions qOpts;
+    qOpts.isViewDir = true;
+    const auto report = ::lcn::view_kit::checkPaths({resourceDir}, qOpts);
+    if (!report.ok()) {
+        if (!report.ioError.empty()) {
+            return fail("view resource check I/O error: " + report.ioError);
+        }
+        const auto& f = report.findings.front();
+        return fail("view resource refused [" + f.rule + "] at " + f.path + ":" +
+                    std::to_string(f.line) + ": " + f.what);
+    }
+
+    // 2. Read `<resourceDir>/view.cbor` with `O_NOFOLLOW` to extract verified entry/title/icon.
+    std::vector<std::uint8_t> raw;
+    std::string ioErr;
+    if (!readFileNoFollow(resourceDir + "/view.cbor", kMaxViewCborBytes, raw, ioErr)) {
+        return fail(ioErr);
+    }
+    const auto meta = logos::sdk::cbor::decode(raw);
+    if (!meta || !meta->is(Kind::Map)) {
+        return fail("view.cbor is not a valid CBOR map");
+    }
+    const Value* entryV = meta->find("entry");
+    const Value* titleV = meta->find("title");
+    if (!entryV || !entryV->is(Kind::Text) || entryV->text_view().empty() ||
+        !titleV || !titleV->is(Kind::Text) || titleV->text_view().empty()) {
+        return fail("view.cbor missing required entry or title");
+    }
+
+    ValidatedQ5ViewMeta out;
+    out.viewModule = viewModule;
+    out.resourceDir = resourceDir;
+    out.entry = std::string(entryV->text_view());
+    out.title = std::string(titleV->text_view());
+    if (const Value* iconV = meta->find("icon"); iconV && iconV->is(Kind::Text)) {
+        out.icon = std::string(iconV->text_view());
+    }
     return out;
 }
 

@@ -291,9 +291,11 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         Entry{Value::text("subject"), instanceSubject("logosctl")},
     }));
 
-    // 4b. `lcn_call`: inspect + revoke(issued) + ONLY `basecamp_shell_link` (`open_link`, `wait_window`).
+    // 4b. `lcn_call`: inspect + revoke(issued) + narrow offline `issue` (`B1A-R9`, `GPA-C2`) +
+    //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`).
     //     NEVER `call`/`establish-route`/`renew-route` on `consent_prompt` (`B1-C3`, `G1263`)!
     const Value cliSubj = instanceSubject(kCliInstance);
+    const Value shellSubj = instanceSubject(kShellInstance);
     rules.push_back(Value::map({
         Entry{Value::text("grants"), Value::map({})},
         Entry{Value::text("kind"), Value::text("inspect")},
@@ -303,6 +305,92 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         Entry{Value::text("kind"), Value::text("revoke")},
         Entry{Value::text("subject"), cliSubj},
         Entry{Value::text("targets"), Value::text("issued")},
+    }));
+    // Explicit deny-wins guard (`GPA-C2`): system instances, `lcn_call`, and `"shell"` itself
+    // can NEVER hold `call`/`establish-route`/`renew-route` on `consent_prompt`, even if a grant
+    // were mistakenly targeted at them.
+    {
+        std::vector<Value> deniedInstances;
+        for (const char* inst : {"authority", "lcn_call", "logosctl", "orchestrator", "package_manager", "shell"}) {
+            deniedInstances.push_back(Value::text(inst));
+        }
+        rules.push_back(Value::map({
+            Entry{Value::text("code"), Value::text("consumer-denied")},
+            Entry{Value::text("kind"), Value::text("deny")},
+            Entry{Value::text("scopes"),
+                  Value::array(sortCanonicalSet({Value::map({
+                      Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
+                      Entry{Value::text("contract"), makeSchemaCommitment(spec.shell.consentRoot)},
+                      Entry{Value::text("kind"), Value::text("provider-access")},
+                  })}))},
+            Entry{Value::text("subject"),
+                  Value::map({Entry{Value::text("instances"),
+                                    Value::array(sortCanonicalSet(std::move(deniedInstances)))}})},
+        }));
+    }
+    // Narrow offline `kind: "issue"` rule for `lcn_call` (`S15`, `B1A-R9`, `GPA-C2`):
+    // authorizes `StoreOrder` to issue only:
+    //   1. Runtime Control route-consumer methods (`establish_route`, `renew_route`, `close_route`,
+    //      `describe_provider` — never `list_modules`, `start_module`, `stop_module`, `retire_module`),
+    //   2. `consent_prompt` pinned strictly to `providers: { instances: ["shell"] }` (NO commitment
+    //      retention), and
+    //   3. `intents_module` non-confirmation requester methods (`invoke_intent`, `get_intent_result`,
+    //      `cancel_intent`) pinned strictly to `providers: { instances: [intents] }` when configured.
+    // Arbitrary installed package-to-package backend grants go through `D1`'s owner-only
+    // `grant-provider-access` op on `logosctl.sock` (`Option A2`).
+    {
+        std::vector<Value> issueScopes;
+        issueScopes.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("runtime-control")},
+            Entry{Value::text("methods"),
+                  textSet({"close_route", "describe_provider", "establish_route", "renew_route"})},
+        }));
+        issueScopes.push_back(makeProviderDiscoverScope(spec.shell.consentRoot));
+        issueScopes.push_back(Value::map({
+            Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
+            Entry{Value::text("contract"), makeSchemaCommitment(spec.shell.consentRoot)},
+            Entry{Value::text("kind"), Value::text("provider-access")},
+            Entry{Value::text("providers"), shellSubj},
+        }));
+        if (spec.intentsPolicy.has_value()) {
+            const auto& ip = *spec.intentsPolicy;
+            std::vector<std::array<std::uint8_t, 32>> appIntentMethods = ip.shellRequesterMethods;
+            if (ip.invokeIntentMethodRoot.has_value()) {
+                appIntentMethods.push_back(*ip.invokeIntentMethodRoot);
+            }
+            if (!appIntentMethods.empty()) {
+                issueScopes.push_back(makeProviderDiscoverScope(ip.contractRoot));
+                issueScopes.push_back(Value::map({
+                    Entry{Value::text("access"),
+                          Value::map({Entry{Value::text("methods"), rootSet(appIntentMethods)}})},
+                    Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
+                    Entry{Value::text("contract"), makeSchemaCommitment(ip.contractRoot)},
+                    Entry{Value::text("kind"), Value::text("provider-access")},
+                    Entry{Value::text("providers"), instanceSubject(ip.instance)},
+                }));
+            }
+        }
+        rules.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("issue")},
+            Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(issueScopes)))},
+            Entry{Value::text("subject"), cliSubj},
+            Entry{Value::text("targets"), Value::map({})},
+        }));
+    }
+    // Route-lifecycle Runtime Control methods for local modules (`B1A-R9`, matching `logosd` S16):
+    // `establish_route` / `renew_route` / `close_route` open NOTHING by themselves — every target
+    // still requires an explicit `provider-access` grant (`Option A2` `grant-provider-access` or
+    // offline rule). `describe_provider` stays strictly per-provider (never granted globally here),
+    // and system modules remain constrained by `logosd` deny-wins rules (`S7`, `S9`, etc.).
+    rules.push_back(Value::map({
+        Entry{Value::text("kind"), Value::text("allow")},
+        Entry{Value::text("scopes"),
+              Value::array(sortCanonicalSet({Value::map({
+                  Entry{Value::text("kind"), Value::text("runtime-control")},
+                  Entry{Value::text("methods"),
+                        textSet({"close_route", "establish_route", "renew_route"})},
+              })}))},
+        Entry{Value::text("subject"), Value::map({})},
     }));
     {
         // Note: `discover` on `basecamp_shell`'s served contracts allows `lcn_call`'s
@@ -330,17 +418,13 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         }));
     }
 
-    // 4c. `"shell"` explicit CA rules (`B1-C1`, `B1-C3`).
-    const Value shellSubj = instanceSubject(kShellInstance);
+    // 4c. `"shell"` explicit CA rules (`B1-C1`, `B1-C3`, matching `logosd` `compose.nim` S3/S6):
+    //     - Method scope MUST omit `events` so `listCovers(broad.events=none, narrow.events=none)`
+    //       admits every `list_modules` / `start_module` / `stop_module` `methodScope` (`scopes.nim:621`).
+    //     - Separate `module-execution` + `permission` allow rule (`[G207]`).
     {
         std::vector<Value> shellRcScopes;
         shellRcScopes.push_back(Value::map({
-            Entry{Value::text("events"),
-                  textSet({"execution_state_changed",
-                           "inventory_changed",
-                           "module_state_changed",
-                           "permission_settings_changed",
-                           "route_state_changed"})},
             Entry{Value::text("kind"), Value::text("runtime-control")},
             Entry{Value::text("methods"),
                   textSet({"close_route",
@@ -356,25 +440,41 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
                            "start_module",
                            "stop_module"})},
         }));
-        // Combined module-execution + permission scopes in ONE rule (`[G207]`).
         shellRcScopes.push_back(Value::map({
+            Entry{Value::text("events"),
+                  textSet({"execution_state_changed",
+                           "inventory_changed",
+                           "module_state_changed",
+                           "permission_settings_changed",
+                           "route_state_changed"})},
+            Entry{Value::text("kind"), Value::text("runtime-control")},
+            Entry{Value::text("methods"), Value::array({})},
+        }));
+        rules.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("allow")},
+            Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(shellRcScopes)))},
+            Entry{Value::text("subject"), shellSubj},
+        }));
+        // Combined module-execution + permission scopes in ONE rule (`[G207]`).
+        // Omit `modes`/`placements` (as in `logosd` S3) so `"shell"` can start/stop both
+        // `local-transport` (`sandbox`/`process`) and `direct` package modules.
+        std::vector<Value> shellExecScopes;
+        shellExecScopes.push_back(Value::map({
             Entry{Value::text("actions"), textSet({"start", "stop"})},
             Entry{Value::text("kind"), Value::text("module-execution")},
-            Entry{Value::text("modes"), textSet({"local-transport"})},
-            Entry{Value::text("placements"), textSet({"process", "sandbox"})},
             Entry{Value::text("targets"), Value::map({})},
         }));
-        shellRcScopes.push_back(Value::map({
+        shellExecScopes.push_back(Value::map({
             Entry{Value::text("kind"), Value::text("permission")},
             Entry{Value::text("permission"), Value::text("logos-core-nim.host-ambient")},
         }));
-        shellRcScopes.push_back(Value::map({
+        shellExecScopes.push_back(Value::map({
             Entry{Value::text("kind"), Value::text("permission")},
             Entry{Value::text("permission"), Value::text("logos-core-nim.display")},
         }));
         rules.push_back(Value::map({
             Entry{Value::text("kind"), Value::text("allow")},
-            Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(shellRcScopes)))},
+            Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(shellExecScopes)))},
             Entry{Value::text("subject"), shellSubj},
         }));
         rules.push_back(Value::map({
@@ -550,13 +650,21 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         // Explicit `package_manager.readers` (`B1-C3`: `"lcn_call"`, `"shell"`, built-in backends).
         pmEntries.push_back(Entry{Value::text("readers"), Value::array(std::move(readerVals))});
         pmEntries.push_back(Entry{Value::text("state"), Value::text(pm.state)});
-        pmEntries.push_back(Entry{
-            Value::text("storage"),
-            Value::array({Value::map({
-                Entry{Value::text("binding"), Value::text(pm.storageName)},
-                Entry{Value::text("instance"), Value::text(pm.storageInstance)},
-            })}),
-        });
+        std::vector<Value> storageEntries;
+        std::set<std::string> seenBindings;
+        auto addStorage = [&](const std::string& binding, const std::string& instance) {
+            if (binding.empty() || instance.empty()) return;
+            if (!seenBindings.insert(binding).second) return;
+            storageEntries.push_back(Value::map({
+                Entry{Value::text("binding"), Value::text(binding)},
+                Entry{Value::text("instance"), Value::text(instance)},
+            }));
+        };
+        addStorage(pm.storageName, pm.storageInstance);
+        for (const auto& [binding, instance] : pm.extraStorageBindings) {
+            addStorage(binding, instance);
+        }
+        pmEntries.push_back(Entry{Value::text("storage"), Value::array(std::move(storageEntries))});
         top.push_back(Entry{Value::text("package_manager"), Value::map(std::move(pmEntries))});
     }
 

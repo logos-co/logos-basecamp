@@ -3,10 +3,16 @@
 #include "../app/lcn/WorkerThreads.h"
 
 #include <QDebug>
+#include <QFile>
 #include <QMetaObject>
 #include <QPointer>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <map>
 
 namespace logos::shell {
 
@@ -71,6 +77,15 @@ void ShellRuntimeAdapter::startAsyncDiscovery() {
 
 void ShellRuntimeAdapter::shutdown() {
     if (m_shuttingDown.exchange(true, std::memory_order_acq_rel)) return;
+
+    for (auto& sub : m_intentsSubs) {
+        (void)sub.unsubscribe();
+    }
+    m_intentsSubs.clear();
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_intentsRoute.reset();
+    }
 
     for (auto& sub : m_subscriptions) {
         (void)sub.unsubscribe();
@@ -141,7 +156,10 @@ void ShellRuntimeAdapter::submitRcCall(
 
     auto prepared = m_routes.prepare_rc_raw(method, reqBytes, std::uint64_t{30000}, std::move(cb), false);
     if (!prepared) {
-        if (onGui) onGui(false, {}, prepared.error().message.value_or("prepare_rc_raw failed"));
+        const std::string err = prepared.error().message.value_or("prepare_rc_raw failed");
+        std::fprintf(stderr, "basecamp_shell: prepare_rc_raw(%s) failed: %s\n", method.c_str(), err.c_str());
+        std::fflush(stderr);
+        if (onGui) onGui(false, {}, err);
         return;
     }
 
@@ -159,7 +177,10 @@ void ShellRuntimeAdapter::submitRcCall(
             v.erase(std::remove(v.begin(), v.end(), sp), v.end());
         }
         sp->release();
-        if (onGui) onGui(false, {}, subRes.error().message.value_or("submit failed"));
+        const std::string err = subRes.error().message.value_or("submit failed");
+        std::fprintf(stderr, "basecamp_shell: submit(%s) failed: %s\n", method.c_str(), err.c_str());
+        std::fflush(stderr);
+        if (onGui) onGui(false, {}, err);
     }
 }
 
@@ -218,9 +239,17 @@ void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborByt
         r.module = QString::fromStdString(textField(item, "module"));
         r.state = QString::fromStdString(textField(item, "state"));
         r.placement = QString::fromStdString(textField(item, "placement"));
+        if (const Value* prov = item.find("provider"); prov && prov->is(Kind::Map)) {
+            r.providerId = QString::fromStdString(textField(*prov, "provider"));
+        }
         if (const Value* pkg = item.find("package"); pkg && pkg->is(Kind::Map)) {
             r.packageName = QString::fromStdString(textField(*pkg, "package"));
             r.packageVersion = QString::fromStdString(textField(*pkg, "version"));
+        }
+        if (const Value* exec = item.find("execution"); exec && exec->is(Kind::Map)) {
+            if (const Value* rev = exec->find("revision"); rev && rev->is(Kind::Uint)) {
+                r.executionRevision = rev->arg();
+            }
         }
         r.running = (r.state == QLatin1String("ready") || r.state == QLatin1String("loaded"));
         next.push_back(std::move(r));
@@ -235,41 +264,95 @@ void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborByt
 
 void ShellRuntimeAdapter::refreshModulesAsync(std::function<void(bool ok)> onDone) {
     submitRcCall("list_modules", Value::map({}),
-                 [this, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> bytes, std::string) {
-                     if (ok) parseModulesList(bytes);
+                 [this, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> bytes, std::string err) {
+                     if (!ok) {
+                         std::fprintf(stderr, "basecamp_shell: list_modules failed: %s\n", err.c_str());
+                         std::fflush(stderr);
+                     } else {
+                         parseModulesList(bytes);
+                     }
                      if (onDone) onDone(ok);
                  });
 }
 
 void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
                                            std::function<void(bool ok, const QString& error)> onDone) {
+    QString modName = instanceId;
+    QString instId = instanceId;
+    if (auto rec = findByInstance(instanceId)) {
+        if (!rec->module.isEmpty()) modName = rec->module;
+        if (!rec->instance.isEmpty()) instId = rec->instance;
+    } else if (auto byMod = findByModule(instanceId)) {
+        if (!byMod->module.isEmpty()) modName = byMod->module;
+        if (!byMod->instance.isEmpty()) instId = byMod->instance;
+    }
     Value params = Value::map({
-        Entry{Value::text("instance"), Value::text(instanceId.toStdString())},
+        Entry{Value::text("instance"), Value::text(instId.toStdString())},
+        Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("start_module", params,
-                 [onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                     if (!ok) {
+                         std::fprintf(stderr, "basecamp_shell: start_module failed for %s (%s): %s\n",
+                                      modName.toUtf8().constData(), instId.toUtf8().constData(), err.c_str());
+                         std::fflush(stderr);
+                     }
                      if (onDone) onDone(ok, QString::fromStdString(err));
                  });
 }
 
 void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
                                           std::function<void(bool ok, const QString& error)> onDone) {
+    QString modName = instanceId;
+    QString instId = instanceId;
+    if (auto rec = findByInstance(instanceId)) {
+        if (!rec->module.isEmpty()) modName = rec->module;
+        if (!rec->instance.isEmpty()) instId = rec->instance;
+    } else if (auto byMod = findByModule(instanceId)) {
+        if (!byMod->module.isEmpty()) modName = byMod->module;
+        if (!byMod->instance.isEmpty()) instId = byMod->instance;
+    }
     Value params = Value::map({
-        Entry{Value::text("instance"), Value::text(instanceId.toStdString())},
+        Entry{Value::text("instance"), Value::text(instId.toStdString())},
+        Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("stop_module", params,
-                 [onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                     if (!ok) {
+                         qWarning().noquote() << "basecamp_shell: stop_module failed for"
+                                              << modName << "(" << instId << "):"
+                                              << QString::fromStdString(err);
+                     }
                      if (onDone) onDone(ok, QString::fromStdString(err));
                  });
 }
 
 void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
                                              std::function<void(bool ok, const QString& error)> onDone) {
+    QString modName = instanceId;
+    QString instId = instanceId;
+    std::uint64_t execRev = 0;
+    if (auto rec = findByInstance(instanceId)) {
+        if (!rec->module.isEmpty()) modName = rec->module;
+        if (!rec->instance.isEmpty()) instId = rec->instance;
+        execRev = rec->executionRevision;
+    } else if (auto byMod = findByModule(instanceId)) {
+        if (!byMod->module.isEmpty()) modName = byMod->module;
+        if (!byMod->instance.isEmpty()) instId = byMod->instance;
+        execRev = byMod->executionRevision;
+    }
     Value params = Value::map({
-        Entry{Value::text("instance"), Value::text(instanceId.toStdString())},
+        Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},
+        Entry{Value::text("instance"), Value::text(instId.toStdString())},
+        Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("recover_module", params,
-                 [onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                     if (!ok) {
+                         qWarning().noquote() << "basecamp_shell: recover_module failed for"
+                                              << modName << "(" << instId << "):"
+                                              << QString::fromStdString(err);
+                     }
                      if (onDone) onDone(ok, QString::fromStdString(err));
                  });
 }
@@ -331,10 +414,269 @@ void ShellRuntimeAdapter::finishQuitOffThread() {
             // non-reserved `"shell"` instance.
             const Value params = Value::map({
                 Entry{Value::text("instance"), Value::text(kShellInstanceId)},
+                Entry{Value::text("module"), Value::text("basecamp_shell")},
             });
             (void)ctl.rcCallValue("stop_module", params, std::nullopt, 15000);
         }
     });
+}
+
+bool ShellRuntimeAdapter::hasIntentsRoute() const {
+    std::lock_guard<std::mutex> lock(m_mu);
+    return m_intentsRoute != nullptr;
+}
+
+void ShellRuntimeAdapter::openIntentsRouteAsync(
+    const QString& lcnbdPath,
+    const QString& rootPath,
+    std::function<void(bool ok, const QString& error)> onGui) {
+    if (m_shuttingDown.load(std::memory_order_acquire)) {
+        if (onGui) onGui(false, QStringLiteral("shell adapter shutting down"));
+        return;
+    }
+
+    QFile descFile(lcnbdPath);
+    QFile rootFile(rootPath);
+    if (!descFile.open(QIODevice::ReadOnly) || !rootFile.open(QIODevice::ReadOnly)) {
+        if (onGui) onGui(false, QStringLiteral("intents_module description or root file missing"));
+        return;
+    }
+    const QByteArray descRaw = descFile.readAll();
+    const QByteArray expectedRootBytes = QByteArray::fromHex(rootFile.readAll().trimmed());
+    if (expectedRootBytes.size() != 32) {
+        if (onGui) onGui(false, QStringLiteral("intents_module root file is not 32 bytes"));
+        return;
+    }
+
+    const auto decoded = logos::sdk::cbor::decode(std::span<const std::uint8_t>(
+        reinterpret_cast<const std::uint8_t*>(descRaw.constData()),
+        static_cast<std::size_t>(descRaw.size())));
+    if (!decoded || !decoded->is(Kind::Map)) {
+        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd is not valid CBOR"));
+        return;
+    }
+    const Value* primary = nullptr;
+    if (const Value* docs = decoded->find("documents"); docs && docs->is(Kind::Array)) {
+        for (const Value& d : docs->items()) {
+            if (d.is(Kind::Map) && textField(d, "place") == "primary") {
+                primary = &d;
+                break;
+            }
+        }
+    }
+    if (!primary) {
+        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd has no primary document"));
+        return;
+    }
+    const Value* rootV = primary->find("root");
+    const Value* sourceV = primary->find("source");
+    const Value* nsV = primary->find("namespace");
+    const Value* declsV = primary->find("declarations");
+    if (!rootV || !rootV->is(Kind::Bytes) || rootV->data().size() != 32 ||
+        !sourceV || !sourceV->is(Kind::Text) ||
+        !nsV || !nsV->is(Kind::Text) ||
+        !declsV || !declsV->is(Kind::Array)) {
+        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd primary document incomplete"));
+        return;
+    }
+    if (std::memcmp(rootV->data().data(), expectedRootBytes.constData(), 32) != 0) {
+        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd root mismatch"));
+        return;
+    }
+
+    std::array<std::uint8_t, 32> contractRoot{};
+    std::memcpy(contractRoot.data(), rootV->data().data(), 32);
+    const std::string nsPrefix = std::string(nsV->text_view()) + ".";
+    std::map<std::string, std::array<std::uint8_t, 32>> methods;
+    std::map<std::string, std::array<std::uint8_t, 32>> events;
+    for (const Value& d : declsV->items()) {
+        if (!d.is(Kind::Map)) continue;
+        const std::string k = textField(d, "kind");
+        const std::string nm = textField(d, "name");
+        const Value* subV = d.find("subtree");
+        if (!subV || !subV->is(Kind::Bytes) || subV->data().size() != 32) continue;
+        if (nm.rfind(nsPrefix, 0) != 0) continue;
+        std::array<std::uint8_t, 32> sr{};
+        std::memcpy(sr.data(), subV->data().data(), 32);
+        if (k == "method") methods[nm.substr(nsPrefix.size())] = sr;
+        else if (k == "event") events[nm.substr(nsPrefix.size())] = sr;
+    }
+
+    std::vector<std::array<std::uint8_t, 32>> wantMethods;
+    for (const char* m : {"register_presenter", "list_pending_intents", "respond_intent",
+                          "invoke_intent", "get_intent_result", "cancel_intent"}) {
+        auto it = methods.find(m);
+        if (it == methods.end()) {
+            if (onGui) onGui(false, QStringLiteral("intents_module missing method %1").arg(QLatin1String(m)));
+            return;
+        }
+        wantMethods.push_back(it->second);
+    }
+    std::sort(wantMethods.begin(), wantMethods.end());
+
+    std::vector<std::array<std::uint8_t, 32>> wantEvents;
+    for (const char* e : {"intent_requested_event", "intent_resolved_event"}) {
+        auto it = events.find(e);
+        if (it == events.end()) {
+            if (onGui) onGui(false, QStringLiteral("intents_module missing event %1").arg(QLatin1String(e)));
+            return;
+        }
+        wantEvents.push_back(it->second);
+    }
+    std::sort(wantEvents.begin(), wantEvents.end());
+
+    const std::vector<std::uint8_t> schemaCbor = logos::sdk::cbor::encode(Value::map({
+        Entry{Value::text("interface_schemas"), Value::array({})},
+        Entry{Value::text("schema"), Value::text(std::string(sourceV->text_view()))},
+        Entry{Value::text("supporting_schemas"), Value::array({})},
+    }));
+
+    logos::sdk::RouteRequest req;
+    req.cardinality = logos::sdk::RouteCardinality::Single;
+    req.contract_root = contractRoot;
+    req.schema_cbor = schemaCbor;
+    req.access.methods = std::move(wantMethods);
+    req.access.subscribe_events = std::move(wantEvents);
+
+    // Optional provider pin from cached `intents` record if already known.
+    if (auto rec = findByInstance(QStringLiteral("intents")); rec && !rec->providerId.isEmpty()) {
+        logos::sdk::RouteProviderAddress prov;
+        prov.provider = rec->providerId.toStdString();
+        const std::string rtId = localRuntimeId();
+        if (!rtId.empty()) prov.runtime_instance_id = rtId;
+        req.provider = std::move(prov);
+    }
+
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, req = std::move(req), onGui = std::move(onGui)]() mutable {
+        if (!self || self->m_shuttingDown.load(std::memory_order_acquire)) return;
+        auto opened = self->m_routes.open_route(req);
+        if (!opened || opened->routes.empty()) {
+            const QString err = opened
+                ? QStringLiteral("establish_route returned no routes for intents_module")
+                : QString::fromStdString(opened.error().message.value_or("open_route failed"));
+            QMetaObject::invokeMethod(
+                self.data(),
+                [onGui = std::move(onGui), err]() {
+                    if (onGui) onGui(false, err);
+                },
+                Qt::QueuedConnection);
+            return;
+        }
+        if (!opened->routes.front().route) {
+            const QString err = QString::fromStdString(
+                opened->routes.front().route.error().message.value_or("materialize route failed"));
+            QMetaObject::invokeMethod(
+                self.data(),
+                [onGui = std::move(onGui), err]() {
+                    if (onGui) onGui(false, err);
+                },
+                Qt::QueuedConnection);
+            return;
+        }
+        auto route = std::make_shared<logos::sdk::Route>(std::move(*opened->routes.front().route));
+        std::vector<logos::sdk::Subscription> subs;
+        for (const char* evName : {"intent_requested_event", "intent_resolved_event"}) {
+            const QString qEv = QString::fromLatin1(evName);
+            auto sub = route->subscribe_raw(
+                evName,
+                logos::sdk::EventCallback([self, qEv](std::vector<std::uint8_t>) {
+                    if (!self) return;
+                    QMetaObject::invokeMethod(
+                        self.data(),
+                        [self, qEv]() {
+                            if (self && !self->m_shuttingDown.load(std::memory_order_acquire)) {
+                                emit self->intentsEventReceived(qEv);
+                            }
+                        },
+                        Qt::QueuedConnection);
+                }));
+            if (sub) {
+                subs.push_back(std::move(*sub));
+            }
+        }
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, route = std::move(route), subs = std::move(subs), onGui = std::move(onGui)]() mutable {
+                if (!self || self->m_shuttingDown.load(std::memory_order_acquire)) {
+                    for (auto& s : subs) (void)s.unsubscribe();
+                    return;
+                }
+                {
+                    std::lock_guard<std::mutex> lock(self->m_mu);
+                    self->m_intentsRoute = std::move(route);
+                }
+                for (auto& s : self->m_intentsSubs) (void)s.unsubscribe();
+                self->m_intentsSubs = std::move(subs);
+                if (onGui) onGui(true, {});
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void ShellRuntimeAdapter::callIntentsAsync(
+    const std::string& method,
+    std::vector<std::uint8_t> reqCbor,
+    std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui) {
+    if (m_shuttingDown.load(std::memory_order_acquire)) {
+        if (onGui) onGui(false, {}, "shell adapter shutting down");
+        return;
+    }
+    std::shared_ptr<logos::sdk::Route> route;
+    {
+        std::lock_guard<std::mutex> lock(m_mu);
+        route = m_intentsRoute;
+    }
+    if (!route) {
+        if (onGui) onGui(false, {}, "intents_module route is not open");
+        return;
+    }
+    QPointer<ShellRuntimeAdapter> self(this);
+    auto callHolder = std::make_shared<std::shared_ptr<logos::sdk::PreparedCall>>();
+    auto cb = logos::sdk::CompletionCallback(
+        [self, onGui = std::move(onGui), callHolder](logos::sdk::Result<std::vector<std::uint8_t>> res) mutable {
+            const bool ok = res.has_value();
+            std::vector<std::uint8_t> bytes;
+            std::string err;
+            if (ok) bytes = std::move(*res);
+            else err = res.error().message.value_or("intents_module call failed");
+            if (!self) return;
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, onGui = std::move(onGui), callHolder, ok,
+                 bytes = std::move(bytes), err = std::move(err)]() mutable {
+                    if (self && callHolder && *callHolder) {
+                        std::lock_guard<std::mutex> lock(self->m_callsMu);
+                        auto& v = self->m_inFlightCalls;
+                        v.erase(std::remove(v.begin(), v.end(), *callHolder), v.end());
+                        (*callHolder)->release();
+                    }
+                    if (self && onGui && !self->m_shuttingDown.load(std::memory_order_acquire)) {
+                        onGui(ok, std::move(bytes), std::move(err));
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+    auto prepared = route->prepare_raw(method, reqCbor, std::uint64_t{30000}, std::move(cb), false);
+    if (!prepared) {
+        if (onGui) onGui(false, {}, prepared.error().message.value_or("prepare_raw failed"));
+        return;
+    }
+    auto sp = std::make_shared<logos::sdk::PreparedCall>(std::move(*prepared));
+    *callHolder = sp;
+    {
+        std::lock_guard<std::mutex> lock(m_callsMu);
+        m_inFlightCalls.push_back(sp);
+    }
+    if (auto subRes = sp->submit(); !subRes) {
+        {
+            std::lock_guard<std::mutex> lock(m_callsMu);
+            auto& v = m_inFlightCalls;
+            v.erase(std::remove(v.begin(), v.end(), sp), v.end());
+        }
+        sp->release();
+        if (onGui) onGui(false, {}, subRes.error().message.value_or("submit failed"));
+    }
 }
 
 }  // namespace logos::shell

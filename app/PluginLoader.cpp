@@ -334,6 +334,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.qmlViewPath = request.qmlViewPath;
     spec.iconPath = request.iconPath;
     spec.backendModule = request.backendModule;
+    spec.viewModule = request.viewModule;
     spec.readyTimeoutMs = kBackendReadyTimeoutMs;
 
     logos::views::IViewSurfaceHost* surface = factory(this);
@@ -378,6 +379,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     spec.iconPath = request.iconPath;
     spec.hotReloadDir = request.hotReloadDir;
     spec.backendModule = request.backendModule;
+    spec.viewModule = request.viewModule;
     spec.schemaPath = findLcnbdSchema(request);
     spec.prefetchModels = request.prefetchModels;
     spec.readyTimeoutMs = kBackendReadyTimeoutMs;

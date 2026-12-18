@@ -93,6 +93,7 @@ struct PackageManagerSpec {
     std::optional<std::array<std::uint8_t, 32>> libHash;
     std::string storageName = "local";
     std::string storageInstance = "local_store";
+    std::vector<std::pair<std::string, std::string>> extraStorageBindings;  // e.g. {"https", "https_fetch"}
     std::array<std::uint8_t, 32> catalogDigest{};
     bool allowRuntimePins = true;
     std::vector<std::string> extraReaders;         // built-in reader backends (merged with lcn_call + shell)

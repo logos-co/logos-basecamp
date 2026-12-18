@@ -7,6 +7,7 @@
 #include "UIPluginManager.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/StoreOrder.h"
+#include "lcn/ViewPackageVerifier.h"
 #include "utils/BasecampAppMeta.h"
 #include "utils/InstallTrust.h"
 #include "utils/LogosBasecampPaths.h"
@@ -579,12 +580,105 @@ void PackageCoordinator::loadFromLiveDaemon()
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
         QString err;
         installed = lcn->listInstalledPackages(&err);
+
+        // [B1A-R10, b1-shell-module-plan.md §5.1] Join Package Manager `list_installed_packages`
+        // with Runtime Control `list_modules` so Q5/B2 packages declaring a verified
+        // `<view_module>/view.cbor` resource folder appear as UI apps in `uiPlugins` (visible in
+        // Basecamp's sidebar and reachable via `basecamp://app/<pkg>`).
+        QSet<QString> rcModules;
+        for (const auto& rec : lcn->listModuleRecords()) {
+            if (!rec.module.isEmpty()) rcModules.insert(rec.module);
+        }
+
+        QSet<QString> seenUi;
         for (const QVariant& v : installed) {
             const QVariantMap pkg = v.toMap();
             if (pkg.value(QStringLiteral("type")).toString() == QLatin1String("ui_qml")
                 || !pkg.value(QStringLiteral("view")).toString().isEmpty()) {
+                const QString n = pkg.value(QStringLiteral("name")).toString();
+                if (!n.isEmpty()) seenUi.insert(n);
                 uiPlugins.append(pkg);
+                continue;
             }
+
+            // Extract package identity & declared modules from PM `installed_package_record`.
+            const QVariantMap identity = pkg.value(QStringLiteral("identity")).toMap();
+            const QString pkgName = identity.value(QStringLiteral("package")).toString();
+            const QString pkgVersion = identity.value(QStringLiteral("version")).toString();
+            if (pkgName.isEmpty() || seenUi.contains(pkgName)) continue;
+
+            QStringList pkgModules;
+            for (const QVariant& mv : pkg.value(QStringLiteral("modules")).toList()) {
+                const QString mn = mv.typeId() == QMetaType::QString
+                    ? mv.toString()
+                    : mv.toMap().value(QStringLiteral("module")).toString();
+                if (!mn.isEmpty()) pkgModules << mn;
+            }
+            if (pkgModules.isEmpty()) continue;
+
+            // Locate `<view_module>/view.cbor` among installed artifacts and validate via
+            // `lcn_view_kit_core` (`O_NOFOLLOW` + `validateViewResourceFolder` + `QmlChecker`).
+            std::optional<logos::lcn::ValidatedQ5ViewMeta> verifiedView;
+            for (const QVariant& av : pkg.value(QStringLiteral("artifacts")).toList()) {
+                const QVariantMap art = av.toMap();
+                const QString localPath = art.value(QStringLiteral("local_path")).toString();
+                if (localPath.isEmpty()) continue;
+                const QFileInfo fi(localPath);
+                if (fi.fileName() != QLatin1String("view.cbor")) continue;
+                const QDir viewDir = fi.dir();
+                const QString viewMod = viewDir.dirName();
+                if (!pkgModules.contains(viewMod)) continue;
+                // Join with Runtime Control `list_modules` when live records are available:
+                // only expose a Q5 view whose module has an instance in the Runtime.
+                if (!rcModules.isEmpty() && !rcModules.contains(viewMod)) continue;
+
+                std::string viewErr;
+                auto meta = logos::lcn::ViewPackageVerifier::inspectVerifiedViewFolder(
+                    viewMod.toStdString(), viewDir.absolutePath().toStdString(), &viewErr);
+                if (!meta) {
+                    qWarning().noquote() << "PackageCoordinator: skipping unverified Q5 view"
+                                         << pkgName << viewMod << ":" << QString::fromStdString(viewErr);
+                    continue;
+                }
+                verifiedView = std::move(*meta);
+                break;
+            }
+            if (!verifiedView) continue;
+
+            // Pair with the package's backend module if declared (preferring `*_backend`).
+            const QString viewModName = QString::fromStdString(verifiedView->viewModule);
+            QString backendModName;
+            for (const QString& m : pkgModules) {
+                if (m == viewModName) continue;
+                if (backendModName.isEmpty() || m.endsWith(QLatin1String("_backend"))) {
+                    backendModName = m;
+                }
+            }
+
+            QVariantMap info;
+            info.insert(QStringLiteral("name"), pkgName);
+            // `view.cbor` `title` is publisher/app-supplied text (`presentation-profile.md §4`),
+            // tagged separately from the authenticated package identity (`name`).
+            const QString appTitle = QString::fromStdString(verifiedView->title);
+            info.insert(QStringLiteral("displayName"), appTitle.isEmpty() ? pkgName : appTitle);
+            info.insert(QStringLiteral("displayNameUntrusted"), true);
+            info.insert(QStringLiteral("version"), pkgVersion);
+            info.insert(QStringLiteral("type"), QStringLiteral("ui_qml"));
+            info.insert(QStringLiteral("view"), QString::fromStdString(verifiedView->entry));
+            info.insert(QStringLiteral("viewModule"), viewModName);
+            if (!backendModName.isEmpty()) {
+                info.insert(QStringLiteral("backend"), backendModName);
+            }
+            info.insert(QStringLiteral("installDir"), QString::fromStdString(verifiedView->resourceDir));
+            if (!verifiedView->icon.empty()) {
+                info.insert(QStringLiteral("icon"), QString::fromStdString(verifiedView->icon));
+            }
+            info.insert(QStringLiteral("installType"), QStringLiteral("user"));
+            info.insert(QStringLiteral("isInstalled"), true);
+            info.insert(QStringLiteral("isQ5View"), true);
+
+            seenUi.insert(pkgName);
+            uiPlugins.append(info);
         }
     }
 

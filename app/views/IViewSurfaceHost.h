@@ -35,6 +35,8 @@ struct ViewSurfaceSpec {
 
     // The app's backend, as its view names it. Empty for `modules: []` passive asset packs.
     QString backendModule;
+    // [B1A-R10] Q5 view module name (e.g. "b1_probe_view") for Form A/B lookup.
+    QString viewModule;
     // [G967 on] The app's view instance: a view host process inherits a fresh view connection
     // from it at each start (never a socket path), and the shell passes picked files on it.
     std::shared_ptr<logos::lcn::ViewConnection> viewConnection;

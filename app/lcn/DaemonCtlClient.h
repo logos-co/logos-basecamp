@@ -100,6 +100,19 @@ struct ModuleInstallConfigResult {
     std::vector<ModuleInstallConfigEntry> entries;
 };
 
+// [D1 Option A2, GPA-C1..C4] Request/result for `grant-provider-access` on `logosctl.sock`.
+struct GrantProviderAccessRequest {
+    std::string consumer;  // instance id (package-backed)
+    std::string provider;  // instance id (package-backed)
+    std::vector<std::string> actions;  // optional subset of discover/establish-route/renew-route/call/subscribe-event
+    std::optional<bool> describe_provider;
+    std::vector<std::array<std::uint8_t, 32>> contracts;  // optional 32-byte contract root filter
+};
+
+struct GrantProviderAccessResult {
+    std::vector<std::string> grants;
+};
+
 struct CtlReply {
     bool ok = false;
     bool is_rc_error = false;
@@ -178,9 +191,13 @@ public:
     CtlReply clearPackagePin(std::string_view module, int timeoutMs = 10000) const;
 
     // [D1, G1268] Ordered `configure-module-install`, reverse `clear-module-install`,
-    // and `module-install-config` inspection.
+    // `module-install-config` inspection, and Option A2 `grant-provider-access`.
     std::optional<ConfigureModuleInstallResult> configureModuleInstall(
         const ConfigureModuleInstallRequest& req,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 15000) const;
+    std::optional<GrantProviderAccessResult> grantProviderAccess(
+        const GrantProviderAccessRequest& req,
         std::string* errorOut = nullptr,
         int timeoutMs = 15000) const;
 

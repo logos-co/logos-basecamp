@@ -568,6 +568,161 @@ int main(int argc, char** argv) {
         }
     }
 
+    // [B1A-R11] Optional companion `https_fetch_module` (`instance: "https_fetch"`):
+    // staged in `lib/logos-core/` by `nix/app-b1.nix` and wired into `package_manager.storage`
+    // as binding `"https"` so online HTTPS package installs work in cut-over B1-A sessions.
+    {
+        const fs::path hfLib =
+            prefix / "lib" / "logos-core" / (std::string("liblogos_https_fetch_module") + kLibExt);
+        if (fs::exists(hfLib)) {
+            if (auto hfHash = blake3File(hfLib)) {
+                logos::launcher::CompanionModuleSpec hf;
+                hf.instance = "https_fetch";
+                hf.module = "https_fetch_module";
+                hf.libPath = hfLib.string();
+                hf.blake3Hash = *hfHash;
+                hf.placement = "process";
+                hf.autoStart = false;
+                hf.stateAssignment = "https_fetch";
+                spec.extraModules.push_back(std::move(hf));
+                if (spec.packageManager.has_value()) {
+                    spec.packageManager->extraStorageBindings.emplace_back("https", "https_fetch");
+                }
+            }
+        }
+    }
+
+    // [B1A-R11] Optional companion `intents_module` (`instance: "intents"`):
+    // decode staged `logos_intents_module.{configuration-declaration.cbor,lcnbd,root}`
+    // (failing closed if primary root != root file) and populate `spec.intentsPolicy` +
+    // provisioned config (`presenter: "shell"`).
+    {
+        const fs::path imLib =
+            prefix / "lib" / "logos-core" / (std::string("liblogos_intents_module") + kLibExt);
+        const fs::path imDeclPath =
+            prefix / "lib" / "logos-core" / "logos_intents_module.configuration-declaration.cbor";
+        const fs::path imDescPath =
+            prefix / "lib" / "logos-core" / "logos_intents_module.lcnbd";
+        const fs::path imRootPath =
+            prefix / "lib" / "logos-core" / "logos_intents_module.root";
+        if (fs::exists(imLib) && fs::exists(imDeclPath) && fs::exists(imDescPath) && fs::exists(imRootPath)) {
+            auto imHash = blake3File(imLib);
+            auto imDecl = readFileBytes(imDeclPath);
+            auto imDescBytes = readFileBytes(imDescPath);
+            auto imRootTxt = readFileText(imRootPath);
+            auto imExpectedRoot = imRootTxt ? parseHex32(*imRootTxt) : std::nullopt;
+            if (imHash && imDecl && imDescBytes && imExpectedRoot) {
+                if (auto descVal = logos::sdk::cbor::decode(*imDescBytes);
+                    descVal && descVal->is(logos::sdk::cbor::Kind::Map)) {
+                    const logos::sdk::cbor::Value* primaryDoc = nullptr;
+                    if (const auto* docs = descVal->find("documents");
+                        docs && docs->is(logos::sdk::cbor::Kind::Array)) {
+                        for (const auto& doc : docs->items()) {
+                            if (!doc.is(logos::sdk::cbor::Kind::Map)) continue;
+                            const auto* place = doc.find("place");
+                            if (place && place->is(logos::sdk::cbor::Kind::Text) &&
+                                place->text_view() == "primary") {
+                                primaryDoc = &doc;
+                                break;
+                            }
+                        }
+                    }
+                    std::optional<std::array<std::uint8_t, 32>> imRoot;
+                    std::map<std::string, std::array<std::uint8_t, 32>> imMethods;
+                    std::map<std::string, std::array<std::uint8_t, 32>> imEvents;
+                    if (primaryDoc) {
+                        const auto* rootV = primaryDoc->find("root");
+                        const auto* nsV = primaryDoc->find("namespace");
+                        const auto* declsV = primaryDoc->find("declarations");
+                        if (rootV && rootV->is(logos::sdk::cbor::Kind::Bytes) &&
+                            rootV->data().size() == 32 &&
+                            nsV && nsV->is(logos::sdk::cbor::Kind::Text) &&
+                            declsV && declsV->is(logos::sdk::cbor::Kind::Array)) {
+                            std::array<std::uint8_t, 32> r{};
+                            std::memcpy(r.data(), rootV->data().data(), 32);
+                            if (r == *imExpectedRoot) {
+                                imRoot = r;
+                                const std::string nsPrefix = std::string(nsV->text_view()) + ".";
+                                for (const auto& d : declsV->items()) {
+                                    if (!d.is(logos::sdk::cbor::Kind::Map)) continue;
+                                    const auto* kindV = d.find("kind");
+                                    const auto* nameV = d.find("name");
+                                    const auto* subV = d.find("subtree");
+                                    if (!kindV || !kindV->is(logos::sdk::cbor::Kind::Text) ||
+                                        !nameV || !nameV->is(logos::sdk::cbor::Kind::Text) ||
+                                        !subV || !subV->is(logos::sdk::cbor::Kind::Bytes) ||
+                                        subV->data().size() != 32) {
+                                        continue;
+                                    }
+                                    const std::string full(nameV->text_view());
+                                    if (full.rfind(nsPrefix, 0) != 0) continue;
+                                    const std::string bare = full.substr(nsPrefix.size());
+                                    std::array<std::uint8_t, 32> sr{};
+                                    std::memcpy(sr.data(), subV->data().data(), 32);
+                                    if (kindV->text_view() == "method") {
+                                        imMethods[bare] = sr;
+                                    } else if (kindV->text_view() == "event") {
+                                        imEvents[bare] = sr;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    auto collectRoots = [](const std::map<std::string, std::array<std::uint8_t, 32>>& tbl,
+                                           std::initializer_list<const char*> names)
+                        -> std::optional<std::vector<std::array<std::uint8_t, 32>>> {
+                        std::vector<std::array<std::uint8_t, 32>> out;
+                        for (const char* n : names) {
+                            const auto it = tbl.find(n);
+                            if (it == tbl.end()) return std::nullopt;
+                            out.push_back(it->second);
+                        }
+                        return out;
+                    };
+                    if (imRoot) {
+                        auto presM = collectRoots(imMethods, {"register_presenter", "list_pending_intents", "respond_intent"});
+                        auto presE = collectRoots(imEvents, {"intent_requested_event", "intent_resolved_event"});
+                        auto shellReqM = collectRoots(imMethods, {"invoke_intent", "get_intent_result", "cancel_intent"});
+                        auto backReqM = collectRoots(imMethods, {"confirm_install", "confirm_upgrade", "confirm_uninstall",
+                                                                 "get_intent_result", "cancel_intent"});
+                        if (presM && presE && shellReqM && backReqM) {
+                            logos::launcher::CompanionModuleSpec im;
+                            im.instance = "intents";
+                            im.module = "intents_module";
+                            im.libPath = imLib.string();
+                            im.blake3Hash = *imHash;
+                            im.placement = "process";
+                            im.autoStart = true;
+                            im.stateAssignment = "intents";
+                            im.primaryContract = *imRoot;
+                            im.configDeclaration = std::move(*imDecl);
+                            im.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map({
+                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("confirm_requesters"),
+                                                        logos::sdk::cbor::Value::array({})},
+                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("presenter"),
+                                                        logos::sdk::cbor::Value::text(
+                                                            logos::launcher::DaemonConfigBuilder::kShellInstance)},
+                            }));
+                            spec.extraModules.push_back(std::move(im));
+
+                            logos::launcher::IntentsPolicySpec ip;
+                            ip.instance = "intents";
+                            ip.contractRoot = *imRoot;
+                            ip.presenterMethods = std::move(*presM);
+                            ip.presenterEvents = std::move(*presE);
+                            ip.shellRequesterMethods = std::move(*shellReqM);
+                            ip.backendRequesterMethods = std::move(*backReqM);
+                            if (auto it = imMethods.find("invoke_intent"); it != imMethods.end()) {
+                                ip.invokeIntentMethodRoot = it->second;
+                            }
+                            spec.intentsPolicy = std::move(ip);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     spec.shell.libPath = shellLibPath.string();
     spec.shell.blake3Hash = *actualHash;
     spec.shell.primaryRoot = *primaryRoot;

@@ -27,11 +27,11 @@
     # Logos Core (C1 host kit + C2 host channels/permissions, pre-amendment).
     # Bumping it: compare nix/view-host-sandbox.nix's recipe with core's at the new tag (Fable).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/c4b0387aaba5d9c023cbbb75f933e333b1e9c2a6";
+      url = "github:logos-co/logos-core-nim/ffd193b7728296090f32649984602cc514da9b87";
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/v0.6.1";
+      url = "github:logos-co/logosd-nim/7a7cb1b039454b37b7626e5e9bdcfb4d990632fe";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 

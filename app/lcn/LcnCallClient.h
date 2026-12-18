@@ -14,8 +14,10 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -72,6 +74,12 @@ logos::sdk::cbor::Value cliDescribeCommand(const QString& module, const QString&
 logos::sdk::cbor::Value cliCallCommand(const QString& module, const QString& instance, const QString& method,
                                        const QJsonObject& request);
 logos::sdk::cbor::Value cliGrantRevokeCommand(const QString& grantId);
+logos::sdk::cbor::Value cliGrantIssueCommand(
+    const QString& targetInstance,
+    const std::array<std::uint8_t, 32>& contractRoot,
+    const QStringList& actions,
+    const QStringList& providers = {},
+    const std::vector<std::array<std::uint8_t, 32>>& methodRoots = {});
 logos::sdk::cbor::Value cliPackageCommand(const QString& action, const QString& package = {},
                                           const QString& version = {});
 
