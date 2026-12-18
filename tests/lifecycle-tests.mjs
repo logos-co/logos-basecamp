@@ -1811,12 +1811,22 @@ results.push(await runTest("trust: with Logos's catalogue off, the names held st
 // A click on an app that isn't installed shows its details beside the list;
 // their Install asks Basecamp. The panel's button is there, hidden, before the
 // details come: wait until it offers Install.
-async function clickDetailsInstall(app) {
+//
+// With `name`, the app whose tile was clicked, it also waits until the details
+// are that app's: they list its own package row. After another app's install
+// the details can still be that app's, their action not yet past "Install",
+// and a click then asks for that app again.
+async function clickDetailsInstall(app, name) {
   const install = await app.requireObject("appManager.details.action", 30000);
   await app.waitFor(async () => {
+    if (name) {
+      const row = await app.findByObjectName(`appManager.details.package.${name}`);
+      assertEq(row ? await app.evalOn(row, "visible") : false, true, `the details' row for ${name}`);
+    }
     assertEq(await app.evalOn(install, "visible && enabled ? text : ''"), "Install",
              "the details' Install");
-  }, { timeout: 30000, interval: 300, description: "the app's details to offer Install" });
+  }, { timeout: 30000, interval: 300,
+       description: name ? `${name}'s details to offer Install` : "the app's details to offer Install" });
   await app.send("callMethod", { objectId: install.id, method: "clicked" });
 }
 
@@ -2389,7 +2399,7 @@ results.push(await runTest("fresh plan: a removal let through after an install i
     const askToInstall = async (name) => {
       const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
       await app.send("callMethod", { objectId: tile.id, method: "clicked" });
-      await clickDetailsInstall(app);
+      await clickDetailsInstall(app, name);
       const gate = await app.requireObject(INSTALL_GATE);
       await app.waitFor(async () => {
         assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
@@ -2498,7 +2508,7 @@ results.push(await runTest("swap: an install that replaces an open package unloa
     await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
     const newTile = await app.requireObject("appManager.app.needs_new", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: newTile.id, method: "clicked" });
-    await clickDetailsInstall(app);
+    await clickDetailsInstall(app, "needs_new");
     await app.waitFor(async () => {
       assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), "needs_new", "the install gate");
     }, { timeout: 30000, interval: 300, description: "the install gate for needs_new" });
@@ -2601,7 +2611,7 @@ async function endedChangeLetsTheNextThrough(app, userDir, { repo, keep, then, a
   const install = async (name) => {
     const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
-    await clickDetailsInstall(app);
+    await clickDetailsInstall(app, name);
     await app.waitFor(async () => {
       assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
     }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
@@ -2752,7 +2762,7 @@ async function firstOnItsWay(app, repo, { held, first = "first_app" }) {
   const openGate = async (name) => {
     const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
-    await clickDetailsInstall(app);
+    await clickDetailsInstall(app, name);
     await app.waitFor(async () => {
       assertEq(await app.evalOn(gate, "visible ? moduleName : ''"), name, "the install gate");
     }, { timeout: 30000, interval: 300, description: `the install gate for ${name}` });
