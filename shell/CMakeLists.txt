@@ -115,8 +115,6 @@ add_library(basecamp_shell SHARED
     ../app/lcn/StoreOrderRunner.cpp
     ../app/lcn/GrantBuilder.h
     ../app/lcn/GrantBuilder.cpp
-    ../app/lcn/SensitivePrompt.h
-    ../app/lcn/SensitivePrompt.cpp
     ../app/lcn/ConsentPromptService.h
     ../app/lcn/ConsentPromptService.cpp
     ../app/lcn/ViewPackageVerifier.h

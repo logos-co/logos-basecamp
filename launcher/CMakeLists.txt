@@ -7,8 +7,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(LogosSdk CONFIG REQUIRED)
-set(LCN_BLAKE3_DIR "" CACHE PATH "Prefix holding lib/liblcn_blake3.a")
+set(LCN_BLAKE3_DIR "" CACHE PATH "Prefix holding lib/liblcn_blake3.a and lib/liblcn_stubcheck.a")
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 blake3 PATHS "${LCN_BLAKE3_DIR}/lib" REQUIRED)
+find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "${LCN_BLAKE3_DIR}/lib" REQUIRED)
+find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_BLAKE3_DIR}/lib" REQUIRED)
 
 add_library(basecamp_launcher_core STATIC
     DaemonConfigBuilder.h
@@ -22,8 +24,11 @@ target_link_libraries(basecamp_launcher_core PUBLIC LogosSdk::sdk)
 add_executable(LogosBasecamp
     main.cpp
 )
+target_include_directories(LogosBasecamp PRIVATE "${LCN_BLAKE3_DIR}/include")
 target_link_libraries(LogosBasecamp PRIVATE
     basecamp_launcher_core
+    "${LCN_STUBCHECK_LIB}"
+    "${LCN_VIEWSTUB_LIB}"
     "${LCN_BLAKE3_LIB}"
 )
 

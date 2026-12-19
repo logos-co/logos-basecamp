@@ -139,6 +139,19 @@
       inputs.logos-view-module.follows = "logos-view-module";
       inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
       inputs.logos-module-builder.follows = "logos-module-builder";
+      inputs.logos-ui-contracts.follows = "logos-ui-contracts";
+    };
+
+    logos-chat-ui = {
+      url = "github:dlipicar/logos-chat-ui/logos-core-nim";
+      inputs.nixpkgs.follows = "logos-sdk-common/nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-design-system.follows = "logos-design-system";
+      inputs.logos-module-builder.follows = "logos-module-builder";
     };
 
     logos-blockchain-ui = {
@@ -150,6 +163,7 @@
       inputs.logos-view-module.follows = "logos-view-module";
       inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
       inputs.logos-module-builder.follows = "logos-module-builder";
+      inputs.intents-module.follows = "logos-intents-module";
     };
 
     openmetrics-ui = {
@@ -222,6 +236,7 @@
     , logos-package-manager-ui
     , logos-app-manager-ui
     , logos-storage-ui
+    , logos-chat-ui
     , logos-delivery-demo
     , logos-blockchain-ui
     , openmetrics-ui
@@ -292,9 +307,19 @@
           appPackageManagerUi = logos-package-manager-ui.packages.${system}.default;
           appAppManagerUi = logos-app-manager-ui.packages.${system}.default;
           appStorageUi = logos-storage-ui.packages.${system}.default;
+          appChatUi = logos-chat-ui.packages.${system}.default;
           appDeliveryDemo = logos-delivery-demo.packages.${system}.default;
           appBlockchainUi = logos-blockchain-ui.packages.${system}.default;
           appOpenmetricsUi = openmetrics-ui.packages.${system}.default;
+          # [B2 Wave 3, G1280] Multi-module Q5 `qt-host.presentation.1` `.lgx` packages (`app-lgx`).
+          appPackageManagerUiQ5 = logos-package-manager-ui.packages.${system}.app-lgx;
+          appAppManagerUiQ5 = logos-app-manager-ui.packages.${system}.app-lgx;
+          appStorageUiQ5 = logos-storage-ui.packages.${system}.app-lgx;
+          appChatUiQ5 = logos-chat-ui.packages.${system}.app-lgx;
+          appDeliveryDemoQ5 = logos-delivery-demo.packages.${system}.app-lgx;
+          appBlockchainUiQ5 = logos-blockchain-ui.packages.${system}.app-lgx;
+          appOpenmetricsUiQ5 = openmetrics-ui.packages.${system}.app-lgx;
+          installerClientHeaders = basecamp-installer-common.packages.${system}.clientHeaders;
           logosDesignSystem = logos-design-system.packages.${system}.default;
           logosQtMcp = logos-qt-mcp.packages.${system}.default;
           # [G1202, B1A-R2] On Linux every bundle (bin-bundle-dir, the mock bundle, the AppImage) goes through
@@ -328,6 +353,23 @@
                 # `<prefix>/lib/qt-6/{plugins,qml}` (and adds them to Landlock RO rules).
                 if [ -d "$out/lib/qt" ] && [ ! -e "$out/lib/qt-6" ]; then
                   ln -s qt "$out/lib/qt-6"
+                fi
+                # [B2 Wave 3, STUB-FORMAT.md §6.1] Restore untouched format-1 view stubs from `${drv}`
+                # after `nix-bundle-dir` so `patchelf` never alters a built-in Q5 view stub's BLAKE3-256!
+                if [ -d "${drv}/share/logos-basecamp/builtins" ]; then
+                  while IFS= read -r -d "" stub; do
+                    rel="''${stub#${drv}/}"
+                    mkdir -p "$(dirname "$out/$rel")"
+                    cp -f "$stub" "$out/$rel"
+                    chmod 0644 "$out/$rel"
+                  done < <(find "${drv}/share/logos-basecamp/builtins" -type f -name 'lib*.view.*' -print0)
+                fi
+                # [B2 Wave 3, G1202] Expose `libexec/lcn-qt-host/liblcn_qml_adapter.so` in `lib/`
+                # via a bundle-internal relative symlink so `host-sonames-gate` verifies that every
+                # untouched format-1 `.view.so` stub's sole `DT_NEEDED` (`liblcn_qml_adapter.so`,
+                # loaded RTLD_GLOBAL by `lcn-qt-view-host` before `dlopen`) is carried in the bundle.
+                if [ -f "$out/libexec/lcn-qt-host/liblcn_qml_adapter.so" ] && [ ! -e "$out/lib/liblcn_qml_adapter.so" ]; then
+                  ln -s ../libexec/lcn-qt-host/liblcn_qml_adapter.so "$out/lib/liblcn_qml_adapter.so"
                 fi
                 python3 ${./scripts/write-shell-digest.py} \
                   --shell-lib "$out/lib/logos-core/libbasecamp_shell.so" \
@@ -367,9 +409,18 @@
         , appPackageManagerUi
         , appAppManagerUi
         , appStorageUi
+        , appChatUi
         , appDeliveryDemo
         , appBlockchainUi
         , appOpenmetricsUi
+        , appPackageManagerUiQ5
+        , appAppManagerUiQ5
+        , appStorageUiQ5
+        , appChatUiQ5
+        , appDeliveryDemoQ5
+        , appBlockchainUiQ5
+        , appOpenmetricsUiQ5
+        , installerClientHeaders
         , logosDesignSystem
         , logosQtMcp
         , dirBundler
@@ -493,6 +544,119 @@ PY
             (mkEmbeddedUiApp "app_manager_ui" "app_manager_ui_backend" appAppManagerUi)
           ];
 
+          # [B2 Wave 3, B2-C4] Stages a built-in Q5 multi-module app (`package_manager_ui`,
+          # `app_manager_ui`) directly from its `app-lgx` build: backend library + config decl in
+          # `lib/logos-core/`, untouched format-1 view stub + `<view>/` Q5 folder in
+          # `share/logos-basecamp/builtins/<appId>/`, verified by `lcn-viewstub digest` & `logos-qml-check`.
+          stubPlatform =
+            if system == "x86_64-linux" then "linux-x86_64"
+            else if system == "aarch64-linux" then "linux-aarch64"
+            else if system == "aarch64-darwin" then "darwin-arm64"
+            else throw "unsupported system for Q5 stub platform: ${system}";
+          mkQ5BuiltInApp = appId: pkgName: backendName: viewName: appQ5Pkg:
+            pkgs.runCommand "q5-builtin-${appId}" {
+              nativeBuildInputs = [ pkgs.b3sum pkgs.python3 lcnQtHost lcnViewKit ];
+            } ''
+              set -euo pipefail
+              python3 - "${appQ5Pkg}" "${appId}" "${pkgName}" "${backendName}" "${viewName}" "$out" <<'PY'
+import json, os, shutil, sys
+drv, app_id, pkg_name, backend, view, out = sys.argv[1:7]
+def dec(d, p=0):
+    b = d[p]; p += 1; m, a = b >> 5, b & 31
+    def ru(a, p):
+        if a < 24: return a, p
+        if a == 24: return d[p], p + 1
+        if a == 25: return int.from_bytes(d[p:p+2], 'big'), p + 2
+        if a == 26: return int.from_bytes(d[p:p+4], 'big'), p + 4
+        return int.from_bytes(d[p:p+8], 'big'), p + 8
+    if m == 0: return ru(a, p)
+    if m == 1: v, p = ru(a, p); return -1 - v, p
+    if m == 2: n, p = ru(a, p); return d[p:p+n], p + n
+    if m == 3: n, p = ru(a, p); return d[p:p+n].decode('utf-8'), p + n
+    if m == 4:
+        n, p = ru(a, p); arr = []
+        for _ in range(n): v, p = dec(d, p); arr.append(v)
+        return arr, p
+    if m == 5:
+        n, p = ru(a, p); mp = {}
+        for _ in range(n): k, p = dec(d, p); v, p = dec(d, p); mp[k] = v
+        return mp, p
+    return (False if a == 20 else True if a == 21 else None), p
+
+m, _ = dec(open(os.path.join(drv, "staged/manifest.cbor"), "rb").read())
+v0 = m["variants"][0]
+vdir = os.path.join(drv, "staged/variants", v0["id"])
+libdst = os.path.join(out, "lib/logos-core")
+bdir = os.path.join(out, "share/logos-basecamp/builtins", app_id)
+os.makedirs(libdst, exist_ok=True)
+os.makedirs(bdir, exist_ok=True)
+
+backend_lib = None
+stub_file = None
+stub_hash = None
+for art in v0["artifacts"]:
+    if art["kind"] != "module-binary":
+        continue
+    src_f = os.path.join(vdir, art["path"])
+    if art["id"] == backend:
+        backend_lib = os.path.basename(art["path"])
+        shutil.copy2(src_f, os.path.join(libdst, backend_lib))
+    elif art["id"] == view:
+        stub_file = os.path.basename(art["path"])
+        stub_hash = art["hash"].hex()
+        shutil.copy2(src_f, os.path.join(bdir, stub_file))
+
+if not backend_lib:
+    sys.exit(f"{app_id}: missing backend module-binary {backend}")
+if not stub_file:
+    sys.exit(f"{app_id}: missing view stub module-binary {view}")
+
+view_src = os.path.join(vdir, view)
+if not os.path.isdir(view_src):
+    sys.exit(f"{app_id}: missing Q5 view directory {view_src}")
+shutil.copytree(view_src, os.path.join(bdir, view), symlinks=True)
+
+with open(os.path.join(bdir, "builtin.json"), "w", encoding="utf-8") as f:
+    json.dump({
+        "app": app_id,
+        "package": pkg_name,
+        "backend": backend,
+        "view": view,
+        "stub": stub_file,
+        "stub_digest": stub_hash,
+    }, f, indent=2, sort_keys=True)
+    f.write("\n")
+PY
+              ${pkgs.lib.optionalString (appQ5Pkg ? configDeclaration && appQ5Pkg.configDeclaration != null) ''
+                cp -L "${appQ5Pkg.configDeclaration}/share/logos-core/configuration-declaration.cbor" \
+                  "$out/lib/logos-core/${backendName}.configuration-declaration.cbor"
+              ''}
+              # Verify untouched format-1 stub digest (`STUB-FORMAT.md` §6.1) + QML security check!
+              STUB_PATH=$(ls "$out/share/logos-basecamp/builtins/${appId}/lib${viewName}.view."*)
+              ACTUAL_DIGEST=$(b3sum --no-names "$STUB_PATH")
+              EXPECT_DIGEST=$(lcn-viewstub digest --format 1 --platform "${stubPlatform}" "${viewName}")
+              [ "$ACTUAL_DIGEST" = "$EXPECT_DIGEST" ] || {
+                echo "FATAL: ${viewName} stub digest mismatch: $ACTUAL_DIGEST != $EXPECT_DIGEST" >&2
+                exit 1
+              }
+              logos-qml-check --view-dir "$out/share/logos-basecamp/builtins/${appId}/${viewName}"
+            '';
+
+          builtInQ5Apps = [
+            (mkQ5BuiltInApp "package_manager_ui" "logos-package-manager-ui" "package_manager_ui_backend" "package_manager_ui_view" appPackageManagerUiQ5)
+            (mkQ5BuiltInApp "app_manager_ui" "logos-app-manager-ui" "app_manager_ui_backend" "app_manager_ui_view" appAppManagerUiQ5)
+          ];
+
+          preinstalledQ5Apps = [
+            appPackageManagerUiQ5
+            appAppManagerUiQ5
+            appStorageUiQ5
+            appChatUiQ5
+            appOpenmetricsUiQ5
+            appBlockchainUiQ5
+            appDeliveryDemoQ5
+          ];
+
           appStage2 = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
@@ -503,14 +667,14 @@ PY
             useMockBackend = false;
           };
 
-          # [B1A-R1] Cut over Linux `app` / `appDistributed` (`bin-bundle-dir`, `bin-appimage`) to the
-          # B1-A module-shell (`bin/LogosBasecamp` = launcher + `lcn-qt-host` + `libbasecamp_shell.so` +
-          # `mainUIPluginShell`), while keeping Stage-2 as `app-stage2` and macOS `app` on Stage-2 until B1-B.
+          # [B1A-R1, B2 Wave 3] Cut over Linux `app` / `appDistributed` (`bin-bundle-dir`, `bin-appimage`)
+          # to the B1-A module-shell with Q5 built-in & preinstalled multi-module `.lgx` apps, while
+          # keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) and macOS `app` on Stage-2 until B1-B.
           app = if pkgs.stdenv.isLinux then
             import ./nix/app-b1.nix {
               inherit pkgs common src qtHostPkg shellModule launcherPkg mainUIPluginShell
-                      logosdPkg logosctlPkg httpsFetchModule intentsModule;
-              preinstalledApps = embeddedBuiltInApps;
+                      logosdPkg logosctlPkg httpsFetchModule intentsModule
+                      installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
             }
           else
             appStage2;
@@ -536,9 +700,9 @@ PY
           appDistributed = if pkgs.stdenv.isLinux then
             import ./nix/app-b1.nix {
               inherit pkgs common src qtHostPkg launcherPkg mainUIPluginShell
-                      logosdPkg logosctlPkg httpsFetchModule intentsModule;
+                      logosdPkg logosctlPkg httpsFetchModule intentsModule
+                      installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
               shellModule = shellModulePortable;
-              preinstalledApps = embeddedBuiltInApps;
             }
           else
             import ./nix/app.nix {
@@ -574,17 +738,17 @@ PY
           };
 
           shellSingleImageGate = import ./nix/shell-single-image-gate.nix {
-            inherit pkgs shellModule qtHostPkg;
+            inherit pkgs shellModule qtHostPkg lcnQtHost lcnViewKit;
             bundlePkg = if pkgs.stdenv.isLinux then app else null;
           };
           shellSingleImageGateBundle = import ./nix/shell-single-image-gate.nix {
-            inherit pkgs qtHostPkg;
+            inherit pkgs qtHostPkg lcnQtHost lcnViewKit;
             shellModule = shellModulePortable;
             bundlePkg = if pkgs.stdenv.isLinux then binBundleDir else null;
             label = "bundle";
           };
           shellSingleImageGateNegative = import ./nix/shell-single-image-gate.nix {
-            inherit pkgs shellModule qtHostPkg;
+            inherit pkgs shellModule qtHostPkg lcnQtHost lcnViewKit;
             bundlePkg = if pkgs.stdenv.isLinux then app else null;
             negativeControl = true;
           };
@@ -630,6 +794,14 @@ PY
             appPkg = app;
             lcnCommon = logos-sdk-common.packages.${system}.lcn-common;
             logosCppGen = logos-sdk-cpp.packages.${system}.cppGen;
+          };
+
+          b2E2ETest = import ./nix/b2-e2e-test.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
+                    appPackageManagerUiQ5 appAppManagerUiQ5 appStorageUiQ5 appChatUiQ5
+                    appOpenmetricsUiQ5 appBlockchainUiQ5 appDeliveryDemoQ5;
+            appPkg = app;
           };
 
           qmlTests = import ./nix/qml-tests.nix {
@@ -824,6 +996,7 @@ PY
                     lcnQtGuard viewHostSandbox;
           };
           b1-e2e-test = b1E2ETest;
+          b2-e2e-test = b2E2ETest;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
             name = "logos-basecamp";
@@ -966,6 +1139,7 @@ PY
         host-sonames-gate-negative = self.packages.${system}.host-sonames-gate-negative;
         wayland-isolation-test = self.packages.${system}.wayland-isolation-test;
         b1-e2e-test = self.packages.${system}.b1-e2e-test;
+        b2-e2e-test = self.packages.${system}.b2-e2e-test;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [G1060] Core's link check on the archive built here on hostPkgs (nix/view-host-sandbox.nix).
         view-host-sandbox-link = (import ./nix/view-host-sandbox.nix {

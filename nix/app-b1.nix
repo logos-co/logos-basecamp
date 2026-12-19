@@ -16,7 +16,10 @@
 , logosctlPkg
 , httpsFetchModule ? null
 , intentsModule ? null
-, preinstalledApps ? []
+, installerClientHeaders ? null
+, lcnViewKit ? null
+, builtInQ5Apps ? []
+, preinstalledQ5Apps ? []
 }:
 
 let
@@ -64,11 +67,18 @@ stdenv.mkDerivation {
     cp -L "${qtHostPkg}/libexec/lcn-qt-host/liblcn_qml_adapter.${ext}" \
       "$out/libexec/lcn-qt-host/liblcn_qml_adapter.${ext}"
 
-    # 3. Real `libbasecamp_shell.so` + contracts (including `qt_view_config.configuration-declaration.cbor`).
+    # 3. Real `libbasecamp_shell.so` + contracts (including `qt_view_config.configuration-declaration.cbor`,
+    #    `logos_package_manager.lcnbd`, and `lcn_NS_storage_fetch.lcnbd`).
     cp -L "${shellModule}/lib/logos-core/libbasecamp_shell.${ext}" \
       "$out/lib/logos-core/libbasecamp_shell.${ext}"
     chmod u+w "$out/lib/logos-core/libbasecamp_shell.${ext}"
     cp -L "${shellModule}/share/logos-basecamp/contracts/"* "$out/share/logos-basecamp/contracts/"
+    ${pkgs.lib.optionalString (installerClientHeaders != null) ''
+      cp -L "${installerClientHeaders}/logos_package_manager.lcnbd" \
+        "$out/share/logos-basecamp/contracts/logos_package_manager.lcnbd"
+      cp -L "${installerClientHeaders}/lcn_NS_storage_fetch.lcnbd" \
+        "$out/share/logos-basecamp/contracts/lcn_NS_storage_fetch.lcnbd"
+    ''}
 
     # 4. Privilege-free `main_ui.so` built with `BASECAMP_LINK_DESIGN_SYSTEM=OFF` (`B2-C2`).
     cp -L "${mainUIPluginShell}/plugins/main_ui/main_ui.${ext}" "$out/plugins/main_ui/main_ui.${ext}"
@@ -111,18 +121,45 @@ stdenv.mkDerivation {
       fi
     ''}
 
+    # [B2 Wave 3, B2-C4] Stage built-in Q5 system apps (`package_manager_ui`, `app_manager_ui`)
+    # directly from `app-lgx` (untouched format-1 view stubs + `<view>/` Q5 folders + backends;
+    # ZERO legacy Stage 2 `mkEmbeddedUiApp` / `basecamp-app.cbor`).
+    ${pkgs.lib.optionalString (builtInQ5Apps != []) ''
+      mkdir -p "$out/share/logos-basecamp/builtins"
+    ''}
     ${pkgs.lib.concatMapStringsSep "\n" (appDir: ''
-      if [ -d "${appDir}/plugins" ]; then
-        cp -rL "${appDir}/plugins/." "$out/plugins/"
-      fi
-      if [ -d "${appDir}/modules" ]; then
-        cp -rL "${appDir}/modules/." "$out/modules/"
-      fi
       if [ -d "${appDir}/lib/logos-core" ]; then
         cp -L "${appDir}/lib/logos-core/"* "$out/lib/logos-core/"
         chmod u+w "$out/lib/logos-core/"*
       fi
-    '') preinstalledApps}
+      if [ -d "${appDir}/share/logos-basecamp/builtins" ]; then
+        cp -RP "${appDir}/share/logos-basecamp/builtins/." "$out/share/logos-basecamp/builtins/"
+        chmod -R u+w "$out/share/logos-basecamp/builtins"
+      fi
+    '') builtInQ5Apps}
+
+    # [B2 Wave 3] Stage all 7 real multi-module Q5 `.lgx` packages (from `app-lgx`) so the bundle
+    # carries every verified Q5 app archive without raw ELF exposure to `patchelf` / `glibc-gate`.
+    ${pkgs.lib.optionalString (preinstalledQ5Apps != []) ''
+      mkdir -p "$out/share/logos-basecamp/preinstalled"
+    ''}
+    ${pkgs.lib.concatMapStringsSep "\n" (pkgQ5: ''
+      lgxFound=0
+      for lgx in "${pkgQ5}"/*.lgx; do
+        [ -f "$lgx" ] || continue
+        cp -L "$lgx" "$out/share/logos-basecamp/preinstalled/$(basename "$lgx")"
+        chmod 0644 "$out/share/logos-basecamp/preinstalled/$(basename "$lgx")"
+        lgxFound=$((lgxFound + 1))
+      done
+      [ "$lgxFound" -eq 1 ] || { echo "FATAL: expected exactly 1 .lgx in ${pkgQ5}, got $lgxFound" >&2; exit 1; }
+    '') preinstalledQ5Apps}
+
+    # Enforce ZERO Stage 2 `basecamp-app.cbor` files in B1/B2 bundle!
+    if find "$out" -name 'basecamp-app.cbor' | grep -q .; then
+      echo "FATAL: Stage 2 basecamp-app.cbor leaked into B1/B2 bundle!" >&2
+      find "$out" -name 'basecamp-app.cbor' >&2
+      exit 1
+    fi
 
     # Stage spdlog/fmt/yaml-cpp in `lib/` (consistent with Stage-2 flat lib dir for link-gate).
     for libdir in "${pkgs.yaml-cpp}/lib" "${pkgs.spdlog}/lib" "${pkgs.fmt}/lib"; do

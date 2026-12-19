@@ -5,6 +5,7 @@
 #include "dialogs/SecretInputWidget.h"
 #include "dialogs/TrustedDialogUtil.h"
 #include "lcn/ConsentPromptService.h"
+#include "ShellIntents.h"
 
 #include <QApplication>
 #include <QKeyEvent>
@@ -329,10 +330,18 @@ void testForegroundRuleQueueCooldownAndZeroSensitiveLogs() {
     std::cout << "[PASS] testForegroundRuleQueueCooldownAndZeroSensitiveLogs\n";
 }
 
+void testNoSensitivePromptIntentInB1Shell() {
+    // [G1285, B2 Wave 3] B1 `basecamp_shell` MUST NOT expose `basecamp.sensitive.prompt`.
+    assert(!ShellIntents::kHostConsentIntents.contains(QStringLiteral("basecamp.sensitive.prompt")));
+    assert(ShellIntents::kHostConsentIntents.contains(QStringLiteral("basecamp.files.pick")));
+    std::cout << "[PASS] testNoSensitivePromptIntentInB1Shell\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    testNoSensitivePromptIntentInB1Shell();
     testSecretInputWidget();
     testMessageValidator();
     testLocalityAndRemoteRefusal();

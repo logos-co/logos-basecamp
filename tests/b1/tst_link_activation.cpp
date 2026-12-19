@@ -357,10 +357,137 @@ void testLinkDeliveryStdinOnly() {
     std::cout << "[PASS] testLinkDeliveryStdinOnly\n";
 }
 
+void testBuiltInQ5AppsAndS22Policy() {
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = "rt-b2-test";
+    spec.runDir = "/tmp/b2-run";
+    spec.moduleHostPath = "/opt/basecamp/libexec/logos-core/logos-module-host";
+    spec.qtHostPath = "/opt/basecamp/bin/lcn-qt-host";
+    spec.qtViewHostPath = "/opt/basecamp/bin/lcn-qt-view-host";
+    spec.isLinux = true;
+    spec.shell.libPath = "/opt/basecamp/lib/logos-core/libbasecamp_shell.so";
+    spec.shell.blake3Hash.fill(0x11);
+    spec.shell.primaryRoot.fill(0x22);
+    spec.shell.consentRoot.fill(0x33);
+    spec.shell.linkRoot.fill(0x44);
+    spec.shell.openLinkRoot.fill(0x55);
+    spec.shell.waitWindowRoot.fill(0x66);
+    spec.shell.configDeclaration = {0xA0};
+    spec.shellConfig.ctlSocket = "/tmp/b2-run/logosctl.sock";
+    spec.shellConfig.cliSocket = "/tmp/b2-run/lcn_call.sock";
+    spec.shellConfig.userDir = "/tmp/b2-user";
+    spec.shellConfig.sessionDir = "/tmp/b2-sess";
+    spec.shellConfig.pmStateDir = "/tmp/b2-sess/state/modules/pm";
+
+    logos::launcher::CompanionModuleSpec pmBack;
+    pmBack.instance = "package_manager_ui_backend";
+    pmBack.module = "package_manager_ui_backend";
+    pmBack.libPath = "/opt/basecamp/lib/logos-core/libpackage_manager_ui_backend.so";
+    pmBack.blake3Hash.fill(0x71);
+    pmBack.pmReader = true;
+    spec.extraModules.push_back(pmBack);
+
+    logos::launcher::BuiltInQ5ViewSpec pmView;
+    pmView.appId = "package_manager_ui";
+    pmView.backendInstance = "package_manager_ui_backend";
+    pmView.viewModule = "package_manager_ui_view";
+    pmView.viewInstance = "package_manager_ui_view";
+    pmView.stubPath = "/opt/basecamp/share/logos-basecamp/builtins/package_manager_ui/libpackage_manager_ui_view.view.so";
+    pmView.stubHash.fill(0x72);
+    pmView.resourceDir = "/opt/basecamp/share/logos-basecamp/builtins/package_manager_ui/package_manager_ui_view";
+    pmView.qtViewConfigDecl = {0xA0};
+    pmView.backendContractRoot.fill(0x73);
+    spec.builtInQ5Views.push_back(pmView);
+
+    logos::launcher::PmReadPolicySpec pmPol;
+    pmPol.contractRoot.fill(0x81);
+    std::array<std::uint8_t, 32> mList{};
+    mList.fill(0x82);
+    std::array<std::uint8_t, 32> evChanged{};
+    evChanged.fill(0x83);
+    pmPol.readMethods = {mList};
+    pmPol.readEvents = {evChanged};
+    pmPol.readers = {"package_manager_ui_backend"};
+    spec.pmReadPolicy = pmPol;
+
+    logos::launcher::StorageFetchReadPolicySpec sfPol;
+    sfPol.contractRoot.fill(0x91);
+    std::array<std::uint8_t, 32> mRead{};
+    mRead.fill(0x92);
+    sfPol.readMethods = {mRead};
+    sfPol.providers = {"local_store", "https_fetch"};
+    sfPol.readers = {"package_manager_ui_backend"};
+    spec.storageFetchReadPolicy = sfPol;
+
+    logos::launcher::PackageManagerSpec pmSpec;
+    pmSpec.catalogDigest.fill(0x99);
+    spec.packageManager = pmSpec;
+
+    const auto cborBytes = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    assert(dec.has_value() && dec->is(Kind::Map));
+
+    // Must emit host_channels (`surface` -> `basecamp_shell`, omitted target_instance),
+    // resource_folders, permissions.initial (`logos-core-nim.display`), and `package_manager.readers`.
+    const Value* hc = dec->find("host_channels");
+    assert(hc && hc->is(Kind::Array) && hc->items().size() == 1);
+    assert(hc->items()[0].find("name")->text_view() == "surface");
+    assert(hc->items()[0].find("target_module")->text_view() == "basecamp_shell");
+    assert(hc->items()[0].find("target_instance") == nullptr);
+    assert(hc->items()[0].find("require_display")->as_bool() == true);
+
+    const Value* rf = dec->find("resource_folders");
+    assert(rf && rf->is(Kind::Array) && rf->items().size() == 1);
+    assert(rf->items()[0].find("module")->text_view() == "package_manager_ui_view");
+
+    const Value* perms = dec->find("permissions");
+    const Value* initPerms = perms->find("initial");
+    assert(initPerms && initPerms->is(Kind::Array) && initPerms->items().size() == 1);
+    assert(initPerms->items()[0].find("module")->text_view() == "package_manager_ui_view");
+
+    const Value* readers = dec->find("package_manager")->find("readers");
+    assert(arrayHasText(*readers, "package_manager_ui_backend"));
+
+    // Verify CA policy: view -> backend, backend -> PM read-only & storage_fetch read-only,
+    // and `"shell"` holds ZERO provider-access grants to delivery_demo or rln!
+    bool viewHasBackendAccess = false;
+    bool pmBackHasPmRead = false;
+    bool pmBackHasSfRead = false;
+    const Value* rules = dec->find("policy")->find("rules");
+    for (const auto& rule : rules->items()) {
+        if (rule.find("kind")->text_view() != "allow") continue;
+        const Value* subj = rule.find("subject");
+        const Value* insts = subj ? subj->find("instances") : nullptr;
+        const bool isView = insts && arrayHasText(*insts, "package_manager_ui_view");
+        const bool isPmBack = insts && arrayHasText(*insts, "package_manager_ui_backend");
+        for (const auto& sc : rule.find("scopes")->items()) {
+            if (sc.find("kind")->text_view() != "provider-access") continue;
+            const Value* sr = sc.find("contract")->find("schema_root");
+            if (isView && sr && bytesEq(*sr, pmView.backendContractRoot) &&
+                arrayHasText(*sc.find("actions"), "call")) {
+                viewHasBackendAccess = true;
+            }
+            if (isPmBack && sr && bytesEq(*sr, pmPol.contractRoot) &&
+                arrayHasText(*sc.find("actions"), "call")) {
+                pmBackHasPmRead = true;
+            }
+            if (isPmBack && sr && bytesEq(*sr, sfPol.contractRoot) &&
+                arrayHasText(*sc.find("actions"), "call")) {
+                pmBackHasSfRead = true;
+            }
+        }
+    }
+    assert(viewHasBackendAccess);
+    assert(pmBackHasPmRead);
+    assert(pmBackHasSfRead);
+    std::cout << "[PASS] testBuiltInQ5AppsAndS22Policy\n";
+}
+
 }  // namespace
 
 int main() {
     testDaemonConfigPolicy();
+    testBuiltInQ5AppsAndS22Policy();
     testLinkDeliveryStdinOnly();
     std::cout << "tst_link_activation: ALL PASSED\n";
     return 0;

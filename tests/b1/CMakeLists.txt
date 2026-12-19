@@ -58,6 +58,7 @@ add_executable(tst_consent_prompt
     ../../app/lcn/ConsentPromptService.h
     ../../app/lcn/ConsentPromptService.cpp
 )
+target_compile_definitions(tst_consent_prompt PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
 target_include_directories(tst_consent_prompt PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
     "${LCN_QT_HOST_INCLUDE_DIR}"

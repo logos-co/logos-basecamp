@@ -1,6 +1,8 @@
 #include "MainUIBackend.h"
 #include "lcn/LcnCoreRuntime.h"
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
 #include "lcn/SensitivePrompt.h"
+#endif
 #include "lcn/StoreOrderRunner.h"
 #include "views/FilePick.h"
 #include "views/IViewSurfaceHost.h"
@@ -764,7 +766,10 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     if (intent == kAppLaunchIntent)
         return beginAppLaunch(dispatchId, params);
 
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
     // C++-owned sensitive passphrase entry ([BC-C10]): never pass secrets through QML!
+    // [G1285] Removed from B1 `basecamp_shell`; all backend secret prompts flow through
+    // `logos-ui-contracts`'s `consent_prompt` interface contract (`O4`).
     if (intent == QLatin1String("basecamp.sensitive.prompt")
         || intent == QLatin1String("promptSensitive")) {
         // [G327]: Mode T2-Remote unconditionally refuses `_sensitive` operations fail-closed.
@@ -809,6 +814,7 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
             });
         return 1;
     }
+#endif
 
     // Powerbox native file picker (`basecamp.files.pick` / `pickFile`) [G967 on]: the shell opens
     // the chosen file and passes its descriptor to the requesting app's own view instance, which

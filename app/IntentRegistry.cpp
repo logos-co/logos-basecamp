@@ -64,7 +64,9 @@ QVariantMap readBasecampAppCbor(const QString& installDir, QString* errorOut)
     // (native C++ passphrase entry and Powerbox file picker — both require explicit
     // user confirmation on every invocation).
     QVariantList uses;
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
     uses.append(QVariantMap{{QStringLiteral("intent"), QStringLiteral("basecamp.sensitive.prompt")}});
+#endif
     uses.append(QVariantMap{{QStringLiteral("intent"), QStringLiteral("basecamp.files.pick")}});
     const QCborValue extraUses = map.value(QStringLiteral("intent_uses"));
     if (extraUses.isArray()) {

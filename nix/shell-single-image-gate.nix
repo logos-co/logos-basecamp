@@ -16,6 +16,8 @@
 { pkgs
 , shellModule
 , qtHostPkg
+, lcnQtHost ? null
+, lcnViewKit ? null
 , bundlePkg ? null
 , negativeControl ? false
 , label ? ""
@@ -24,6 +26,10 @@
 let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
   ext = if isDarwin then "dylib" else "so";
+  stubPlatform =
+    if pkgs.stdenv.hostPlatform.system == "x86_64-linux" then "linux-x86_64"
+    else if pkgs.stdenv.hostPlatform.system == "aarch64-linux" then "linux-aarch64"
+    else "darwin-arm64";
   tp = pkgs.stdenv.cc.targetPrefix;
   allDefinedCmd = if isDarwin then "${tp}nm -U" else "${tp}nm --defined-only";
   undefCmd = if isDarwin then "${tp}nm -u" else "${tp}nm -D -u";
@@ -34,11 +40,13 @@ pkgs.runCommand "logos-basecamp-shell-single-image-gate${suffix}" {
   nativeBuildInputs = [
     pkgs.b3sum
     pkgs.coreutils
+    pkgs.findutils
     pkgs.gnugrep
     pkgs.gnused
     pkgs.python3
     pkgs.stdenv.cc.bintools
-  ];
+  ] ++ pkgs.lib.optional (lcnQtHost != null) lcnQtHost
+    ++ pkgs.lib.optional (lcnViewKit != null) lcnViewKit;
 } ''
   set -uo pipefail
   export LC_ALL=C
@@ -161,6 +169,40 @@ PY
     else
       note "live b3sum == trusted-native.list == shell-digest.json" "OK"
     fi
+
+    echo "== Check 6: ZERO SensitivePrompt in B1 shell & untouched Q5 built-in stubs (G1285, NC-B2-1) =="
+    sp_n=$(all_defined "$SHELL_LIB" | grep -Ec 'logos::lcn::SensitivePrompt::' || true)
+    if [ "$sp_n" -eq 0 ]; then
+      note "libbasecamp_shell zero SensitivePrompt" "0  OK"
+    else
+      bad "libbasecamp_shell zero SensitivePrompt" "$sp_n  SENSITIVE_PROMPT STILL LINKED"
+    fi
+    if find "${bundlePkg}" -name 'basecamp-app.cbor' | grep -q .; then
+      bad "B1/B2 bundle zero Stage-2 basecamp-app.cbor" "FOUND STAGE-2 METADATA"
+    else
+      note "B1/B2 bundle zero Stage-2 basecamp-app.cbor" "0  OK"
+    fi
+    ${pkgs.lib.optionalString (lcnViewKit != null) ''
+      if [ -d "${bundlePkg}/share/logos-basecamp/builtins" ]; then
+        stub_count=0
+        while IFS= read -r -d "" stub; do
+          stub_count=$((stub_count + 1))
+          base=$(basename "$stub")
+          vmod="''${base#lib}"
+          vmod="''${vmod%.view.*}"
+          live_d=$(b3sum --no-names "$stub")
+          exp_d=$(lcn-viewstub digest --format 1 --platform "${stubPlatform}" "$vmod")
+          if [ "$live_d" = "$exp_d" ]; then
+            note "built-in Q5 stub $vmod digest" "OK"
+          else
+            bad "built-in Q5 stub $vmod digest" "MISMATCH ($live_d != $exp_d)"
+          fi
+        done < <(find "${bundlePkg}/share/logos-basecamp/builtins" -type f -name 'lib*.view.*' -print0)
+        if [ "$stub_count" -lt 2 ]; then
+          bad "built-in Q5 stubs present" "ONLY $stub_count FOUND (expected >= 2)"
+        fi
+      fi
+    ''}
   ''}
 
   ${pkgs.lib.optionalString (bundlePkg != null && negativeControl) ''

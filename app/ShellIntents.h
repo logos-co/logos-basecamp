@@ -15,10 +15,13 @@ inline const QStringList kPackageConfirmIntents = {
 };
 
 // Host-mediated interactive consent capabilities (native OS/C++ dialogs — NEVER
-// web-reachable): passphrase entry for `_sensitive` backend calls ([BC-C10])
-// and Powerbox file picking for chunked streaming upload.
+// web-reachable): Powerbox file picking for chunked streaming upload, plus
+// legacy Stage-2 passphrase entry ([BC-C10], removed from B1 `basecamp_shell`
+// under [G1285] in favour of `consent_prompt`).
 inline const QStringList kHostConsentIntents = {
+#ifndef LOGOS_BASECAMP_SHELL_MODULE
     QStringLiteral("basecamp.sensitive.prompt"),
+#endif
     QStringLiteral("basecamp.files.pick"),
 };
 

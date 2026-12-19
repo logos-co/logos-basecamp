@@ -16,6 +16,7 @@
 
 #include <logos/installer/qt/IntentConsentPresenter.h>
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -679,6 +680,61 @@ void PackageCoordinator::loadFromLiveDaemon()
 
             seenUi.insert(pkgName);
             uiPlugins.append(info);
+        }
+
+        // [B2 Wave 3, B2-C4] Discover verified built-in Q5 views staged under
+        // `<prefix>/share/logos-basecamp/builtins/<appId>/<viewMod>/view.cbor`
+        // (e.g., `package_manager_ui`, `app_manager_ui`), joined with Runtime Control
+        // `list_modules`, replacing legacy Stage 2 `mkEmbeddedUiApp` staging in B1.
+        const QDir builtinsDir(
+            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../share/logos-basecamp/builtins")));
+        if (builtinsDir.exists()) {
+            for (const QFileInfo& appEntry : builtinsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                const QString appId = appEntry.fileName();
+                if (appId.isEmpty() || seenUi.contains(appId)) continue;
+                const QDir appDir(appEntry.absoluteFilePath());
+                const QFileInfo metaFi(appDir.filePath(QStringLiteral("builtin.json")));
+                if (!metaFi.isFile()) continue;
+                QFile mf(metaFi.absoluteFilePath());
+                if (!mf.open(QIODevice::ReadOnly)) continue;
+                const QJsonObject obj = QJsonDocument::fromJson(mf.readAll()).object();
+                const QString viewMod = obj.value(QStringLiteral("view")).toString();
+                const QString backendMod = obj.value(QStringLiteral("backend")).toString();
+                if (viewMod.isEmpty()) continue;
+                if (!rcModules.isEmpty() && !rcModules.contains(viewMod)) continue;
+
+                const QDir viewDir(appDir.filePath(viewMod));
+                std::string viewErr;
+                auto meta = logos::lcn::ViewPackageVerifier::inspectVerifiedViewFolder(
+                    viewMod.toStdString(), viewDir.absolutePath().toStdString(), &viewErr);
+                if (!meta) {
+                    qWarning().noquote() << "PackageCoordinator: skipping unverified built-in Q5 view"
+                                         << appId << viewMod << ":" << QString::fromStdString(viewErr);
+                    continue;
+                }
+
+                QVariantMap info;
+                info.insert(QStringLiteral("name"), appId);
+                const QString appTitle = QString::fromStdString(meta->title);
+                info.insert(QStringLiteral("displayName"), appTitle.isEmpty() ? appId : appTitle);
+                info.insert(QStringLiteral("displayNameUntrusted"), true);
+                info.insert(QStringLiteral("type"), QStringLiteral("ui_qml"));
+                info.insert(QStringLiteral("view"), QString::fromStdString(meta->entry));
+                info.insert(QStringLiteral("viewModule"), viewMod);
+                if (!backendMod.isEmpty()) {
+                    info.insert(QStringLiteral("backend"), backendMod);
+                }
+                info.insert(QStringLiteral("installDir"), QString::fromStdString(meta->resourceDir));
+                if (!meta->icon.empty()) {
+                    info.insert(QStringLiteral("icon"), QString::fromStdString(meta->icon));
+                }
+                info.insert(QStringLiteral("installType"), QStringLiteral("embedded"));
+                info.insert(QStringLiteral("isInstalled"), true);
+                info.insert(QStringLiteral("isQ5View"), true);
+
+                seenUi.insert(appId);
+                uiPlugins.append(info);
+            }
         }
     }
 

@@ -182,8 +182,13 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         rtEntries.push_back(Entry{Value::text("require_host_assignment"), Value::boolean(true)});
     }
 
-    // 2. host_program_assignments (`B1-C1`: module "basecamp_shell", instance "shell" -> "qt-host")
+    // 2. host_program_assignments, host_channels, resource_folders, and permissions.initial
+    //    (`B1-C1`: module "basecamp_shell", instance "shell" -> "qt-host";
+    //     `B2 Wave 3`: built-in Q5 views -> "qt-view-host" + `"surface"` channel + `display`).
     std::vector<Value> hostAssignments;
+    std::vector<Value> hostChannels;
+    std::vector<Value> resourceFolders;
+    std::vector<Value> initialPermissions;
     if (!spec.qtHostPath.empty()) {
         hostAssignments.push_back(Value::map({
             Entry{Value::text("instance"), Value::text(kShellInstance)},
@@ -272,6 +277,65 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         }
         if (cm.allowConsentPrompt) {
             consentCallers.push_back(cm.instance);
+        }
+    }
+
+    // 3c. [B2 Wave 3, B2-C4] Built-in Q5 view modules (`package_manager_ui_view`,
+    //     `app_manager_ui_view`): consumer-only, sandboxed `qt-view-host`, C2 `"surface"` channel
+    //     targeting module `"basecamp_shell"` (omitted `target_instance`), `resource_folders`,
+    //     `qt_view.config` provisioned `resource_folder`, and `logos-core-nim.display` permission.
+    for (const auto& bv : spec.builtInQ5Views) {
+        std::vector<Entry> vEntries;
+        if (!bv.qtViewConfigDecl.empty()) {
+            vEntries.push_back(Entry{Value::text("configuration"), Value::bytes(bv.qtViewConfigDecl)});
+        }
+        vEntries.push_back(Entry{
+            Value::text("implementation"),
+            Value::map({
+                Entry{Value::text("artifact"), makeArtifactMap(bv.viewModule, bv.stubPath, bv.stubHash)},
+                Entry{Value::text("placement"), Value::text(spec.isLinux ? "sandbox" : "process")},
+                Entry{Value::text("strategy"), Value::text("hosted_dynamic")},
+            }),
+        });
+        vEntries.push_back(Entry{Value::text("instance"), Value::text(bv.viewInstance)});
+        vEntries.push_back(Entry{Value::text("module"), Value::text(bv.viewModule)});
+        if (!bv.qtViewConfigDecl.empty()) {
+            const auto provCfg = logos::sdk::cbor::encode(Value::map({
+                Entry{Value::text("resource_folder"), Value::text(bv.resourceDir)},
+            }));
+            vEntries.push_back(Entry{Value::text("provisioned_configuration"), Value::bytes(provCfg)});
+        }
+        modules.push_back(Value::map(std::move(vEntries)));
+
+        if (!spec.qtViewHostPath.empty()) {
+            hostAssignments.push_back(Value::map({
+                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                Entry{Value::text("module"), Value::text(bv.viewModule)},
+                Entry{Value::text("program"), Value::text(kQtViewHostProgram)},
+            }));
+        }
+        if (spec.isLinux) {
+            hostChannels.push_back(Value::map({
+                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                Entry{Value::text("module"), Value::text(bv.viewModule)},
+                Entry{Value::text("name"), Value::text("surface")},
+                Entry{Value::text("require_display"), Value::boolean(true)},
+                Entry{Value::text("target_module"), Value::text(kShellModule)},
+            }));
+            resourceFolders.push_back(Value::map({
+                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                Entry{Value::text("module"), Value::text(bv.viewModule)},
+                Entry{Value::text("path"), Value::text(bv.resourceDir)},
+            }));
+            initialPermissions.push_back(Value::map({
+                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                Entry{Value::text("module"), Value::text(bv.viewModule)},
+                Entry{Value::text("permissions"),
+                      Value::array({Value::map({
+                          Entry{Value::text("constraints"), Value::bytes({0xA0u})},
+                          Entry{Value::text("permission"), Value::text("logos-core-nim.display")},
+                      })})},
+            }));
         }
     }
 
@@ -570,6 +634,94 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         }
     }
 
+    // 4f. [B2 Wave 3] Built-in Q5 view -> paired backend CA rules (`discover`, route/call/subscribe,
+    //     and `runtime-control` `describe_provider` scoped strictly to the paired backend).
+    for (const auto& bv : spec.builtInQ5Views) {
+        const Value backSubj = instanceSubject(bv.backendInstance);
+        std::vector<Value> vScopes;
+        vScopes.push_back(makeProviderDiscoverScope(bv.backendContractRoot));
+        vScopes.push_back(Value::map({
+            Entry{Value::text("actions"),
+                  textSet({"call", "establish-route", "renew-route", "subscribe-event"})},
+            Entry{Value::text("contract"), makeSchemaCommitment(bv.backendContractRoot)},
+            Entry{Value::text("kind"), Value::text("provider-access")},
+            Entry{Value::text("providers"), backSubj},
+        }));
+        vScopes.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("runtime-control")},
+            Entry{Value::text("methods"), textSet({"describe_provider"})},
+            Entry{Value::text("targets"), backSubj},
+        }));
+        rules.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("allow")},
+            Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(vScopes)))},
+            Entry{Value::text("subject"), instanceSubject(bv.viewInstance)},
+        }));
+    }
+
+    // 4g. [B2-C4] Read-only S22-equivalent `logos_package_manager` rules for built-in reader
+    //     backends (`package_manager_ui_backend`, `app_manager_ui_backend`) — NEVER write/install/remove!
+    if (spec.pmReadPolicy.has_value() && !spec.pmReadPolicy->readMethods.empty()) {
+        const auto& pmPol = *spec.pmReadPolicy;
+        const Value pmProv = instanceSubject(pmPol.instance);
+        for (const auto& reader : pmPol.readers) {
+            if (reader.empty()) continue;
+            std::vector<Value> pScopes;
+            pScopes.push_back(makeProviderDiscoverScope(pmPol.contractRoot));
+            pScopes.push_back(Value::map({
+                Entry{Value::text("access"),
+                      Value::map({Entry{Value::text("methods"), rootSet(pmPol.readMethods)}})},
+                Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
+                Entry{Value::text("contract"), makeSchemaCommitment(pmPol.contractRoot)},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+                Entry{Value::text("providers"), pmProv},
+            }));
+            if (!pmPol.readEvents.empty()) {
+                pScopes.push_back(Value::map({
+                    Entry{Value::text("access"),
+                          Value::map({Entry{Value::text("subscribe_events"), rootSet(pmPol.readEvents)}})},
+                    Entry{Value::text("actions"), textSet({"subscribe-event"})},
+                    Entry{Value::text("contract"), makeSchemaCommitment(pmPol.contractRoot)},
+                    Entry{Value::text("kind"), Value::text("provider-access")},
+                    Entry{Value::text("providers"), pmProv},
+                }));
+            }
+            rules.push_back(Value::map({
+                Entry{Value::text("kind"), Value::text("allow")},
+                Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(pScopes)))},
+                Entry{Value::text("subject"), instanceSubject(reader)},
+            }));
+        }
+    }
+
+    // 4h. [B2-C4] Read-only S22-equivalent `lcn.storage_fetch` (`stat_object`, `read_object`) rules
+    //     for built-in reader backends (`package_manager_ui_backend`, `app_manager_ui_backend`).
+    if (spec.storageFetchReadPolicy.has_value() && !spec.storageFetchReadPolicy->readMethods.empty() &&
+        !spec.storageFetchReadPolicy->providers.empty()) {
+        const auto& sfPol = *spec.storageFetchReadPolicy;
+        const Value sfProv = Value::map({
+            Entry{Value::text("instances"), textSet(sfPol.providers)},
+        });
+        for (const auto& reader : sfPol.readers) {
+            if (reader.empty()) continue;
+            std::vector<Value> sfScopes;
+            sfScopes.push_back(makeProviderDiscoverScope(sfPol.contractRoot));
+            sfScopes.push_back(Value::map({
+                Entry{Value::text("access"),
+                      Value::map({Entry{Value::text("methods"), rootSet(sfPol.readMethods)}})},
+                Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
+                Entry{Value::text("contract"), makeSchemaCommitment(sfPol.contractRoot)},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+                Entry{Value::text("providers"), sfProv},
+            }));
+            rules.push_back(Value::map({
+                Entry{Value::text("kind"), Value::text("allow")},
+                Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(sfScopes)))},
+                Entry{Value::text("subject"), instanceSubject(reader)},
+            }));
+        }
+    }
+
     Value policy = Value::map({
         Entry{Value::text("kind"), Value::text("capability-authority")},
         Entry{Value::text("rules"), Value::array(sortCanonicalSet(std::move(rules)))},
@@ -577,9 +729,12 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     });
 
     // 5. permissions section: `permission-profile.v3` (`logos-core-nim.display` support!).
-    Value permissions = Value::map({
-        Entry{Value::text("profile"), Value::text("logos-core-nim.permission-profile.v3")},
-    });
+    std::vector<Entry> permEntries;
+    if (!initialPermissions.empty()) {
+        permEntries.push_back(Entry{Value::text("initial"), Value::array(std::move(initialPermissions))});
+    }
+    permEntries.push_back(Entry{Value::text("profile"), Value::text("logos-core-nim.permission-profile.v3")});
+    Value permissions = Value::map(std::move(permEntries));
 
     // 6. ctl & optional cli sections
     Value ctl = Value::map({
@@ -607,6 +762,9 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     }
     top.push_back(Entry{Value::text("ctl"), std::move(ctl)});
     top.push_back(Entry{Value::text("format"), Value::text("logos-core-nim.daemon-config.v1")});
+    if (!hostChannels.empty()) {
+        top.push_back(Entry{Value::text("host_channels"), Value::array(std::move(hostChannels))});
+    }
     if (!hostAssignments.empty()) {
         top.push_back(Entry{Value::text("host_program_assignments"),
                             Value::array(std::move(hostAssignments))});
@@ -670,6 +828,9 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
 
     top.push_back(Entry{Value::text("permissions"), std::move(permissions)});
     top.push_back(Entry{Value::text("policy"), std::move(policy)});
+    if (!resourceFolders.empty()) {
+        top.push_back(Entry{Value::text("resource_folders"), Value::array(std::move(resourceFolders))});
+    }
     top.push_back(Entry{Value::text("runtime"), Value::map(std::move(rtEntries))});
 
     return Value::map(std::move(top));

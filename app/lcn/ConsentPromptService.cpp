@@ -5,6 +5,7 @@
 #include <QDebug>
 
 #include <algorithm>
+#include <cstdio>
 
 namespace logos::lcn {
 
@@ -214,12 +215,15 @@ void ConsentPromptService::emitAudit(const ConsentCallerIdentity& caller,
     rec.timestampMs = nowMs();
     rec.dialogShown = dialogShown;
 
-    qInfo().noquote() << QStringLiteral("consent_prompt: runtime=%1 module=%2 instance=%3 purpose=%4 dialog_shown=%5")
+    const QString line = QStringLiteral("consent_prompt: runtime=%1 module=%2 instance=%3 purpose=%4 dialog_shown=%5")
                              .arg(QString::fromStdString(rec.callerRuntimeId),
                                   QString::fromStdString(rec.callerModule),
                                   QString::fromStdString(rec.callerInstanceId),
                                   QString::fromStdString(rec.purpose),
                                   rec.dialogShown ? QStringLiteral("true") : QStringLiteral("false"));
+    qInfo().noquote() << line;
+    std::fprintf(stderr, "%s\n", line.toUtf8().constData());
+    std::fflush(stderr);
     if (m_auditSink) {
         m_auditSink(rec);
     }

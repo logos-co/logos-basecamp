@@ -14,6 +14,8 @@
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
 
+#include <lcn/stubcheck.h>
+
 extern "C" {
 struct alignas(64) lcn_blake3_hasher_storage {
     unsigned char opaque[2048];
@@ -23,6 +25,7 @@ void blake3_hasher_update(lcn_blake3_hasher_storage* self, const void* input, st
 void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t* out, std::size_t out_len);
 }
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -199,7 +202,7 @@ std::optional<std::array<std::uint8_t, 32>> blake3File(const fs::path& p) {
 }
 
 // Extracts `"key": "<64-hex>"` from a tiny generated JSON file (`shell-digest.json`,
-// `basecamp_shell_link_meta.json`) without pulling in external JSON libraries.
+// `basecamp_shell_link_meta.json`, `builtin.json`) without pulling in external JSON libraries.
 std::optional<std::string> extractJsonStringField(const std::string& json, const std::string& key) {
     const std::string needle = "\"" + key + "\"";
     std::size_t pos = json.find(needle);
@@ -211,6 +214,74 @@ std::optional<std::string> extractJsonStringField(const std::string& json, const
     const std::size_t end = json.find('"', pos + 1);
     if (end == std::string::npos) return std::nullopt;
     return json.substr(pos + 1, end - pos - 1);
+}
+
+struct ParsedLcnbdContract {
+    std::array<std::uint8_t, 32> root{};
+    std::map<std::string, std::array<std::uint8_t, 32>> methods;
+    std::map<std::string, std::array<std::uint8_t, 32>> events;
+};
+
+// Decodes a `.lcnbd` binding description and extracts the `"primary"` (or `"interface"` fallback)
+// document's 32-byte contract root plus bare method & event subtree roots (never hand-typed!).
+std::optional<ParsedLcnbdContract> parseLcnbdContract(const fs::path& lcnbdPath) {
+    auto bytes = readFileBytes(lcnbdPath);
+    if (!bytes) return std::nullopt;
+    auto descVal = logos::sdk::cbor::decode(*bytes);
+    if (!descVal || !descVal->is(logos::sdk::cbor::Kind::Map)) return std::nullopt;
+    const auto* docs = descVal->find("documents");
+    if (!docs || !docs->is(logos::sdk::cbor::Kind::Array)) return std::nullopt;
+
+    const logos::sdk::cbor::Value* targetDoc = nullptr;
+    for (const auto& doc : docs->items()) {
+        if (!doc.is(logos::sdk::cbor::Kind::Map)) continue;
+        const auto* place = doc.find("place");
+        if (!place || !place->is(logos::sdk::cbor::Kind::Text)) continue;
+        if (place->text_view() == "primary") {
+            targetDoc = &doc;
+            break;
+        }
+        if (!targetDoc && place->text_view() == "interface") {
+            targetDoc = &doc;
+        }
+    }
+    if (!targetDoc) return std::nullopt;
+
+    const auto* rootV = targetDoc->find("root");
+    const auto* nsV = targetDoc->find("namespace");
+    const auto* declsV = targetDoc->find("declarations");
+    if (!rootV || !rootV->is(logos::sdk::cbor::Kind::Bytes) || rootV->data().size() != 32 ||
+        !nsV || !nsV->is(logos::sdk::cbor::Kind::Text) ||
+        !declsV || !declsV->is(logos::sdk::cbor::Kind::Array)) {
+        return std::nullopt;
+    }
+
+    ParsedLcnbdContract out;
+    std::memcpy(out.root.data(), rootV->data().data(), 32);
+    const std::string nsPrefix = std::string(nsV->text_view()) + ".";
+    for (const auto& d : declsV->items()) {
+        if (!d.is(logos::sdk::cbor::Kind::Map)) continue;
+        const auto* kindV = d.find("kind");
+        const auto* nameV = d.find("name");
+        const auto* subV = d.find("subtree");
+        if (!kindV || !kindV->is(logos::sdk::cbor::Kind::Text) ||
+            !nameV || !nameV->is(logos::sdk::cbor::Kind::Text) ||
+            !subV || !subV->is(logos::sdk::cbor::Kind::Bytes) ||
+            subV->data().size() != 32) {
+            continue;
+        }
+        const std::string full(nameV->text_view());
+        if (full.rfind(nsPrefix, 0) != 0) continue;
+        const std::string bare = full.substr(nsPrefix.size());
+        std::array<std::uint8_t, 32> sr{};
+        std::memcpy(sr.data(), subV->data().data(), 32);
+        if (kindV->text_view() == "method") {
+            out.methods[bare] = sr;
+        } else if (kindV->text_view() == "event") {
+            out.events[bare] = sr;
+        }
+    }
+    return out;
 }
 
 std::string generateUuidV4() {
@@ -571,6 +642,7 @@ int main(int argc, char** argv) {
     // [B1A-R11] Optional companion `https_fetch_module` (`instance: "https_fetch"`):
     // staged in `lib/logos-core/` by `nix/app-b1.nix` and wired into `package_manager.storage`
     // as binding `"https"` so online HTTPS package installs work in cut-over B1-A sessions.
+    bool wiredHttpsFetch = false;
     {
         const fs::path hfLib =
             prefix / "lib" / "logos-core" / (std::string("liblogos_https_fetch_module") + kLibExt);
@@ -588,6 +660,155 @@ int main(int argc, char** argv) {
                 if (spec.packageManager.has_value()) {
                     spec.packageManager->extraStorageBindings.emplace_back("https", "https_fetch");
                 }
+                wiredHttpsFetch = true;
+            }
+        }
+    }
+
+    // [B2 Wave 3, B2-C4] Discover built-in Q5 system apps (`package_manager_ui`, `app_manager_ui`)
+    // staged under `share/logos-basecamp/builtins/<appId>/builtin.json`. Fail closed if any
+    // format-1 view stub fails `liblcn_stubcheck` (`NC-B2-1`)!
+    std::vector<std::string> builtInConfirmRequesters;
+    std::vector<std::string> builtInPmReaders;
+    bool hasBuiltInAppManager = false;
+    {
+        const fs::path builtinsDir = shareDir / "builtins";
+        const fs::path qtViewDeclPath = contractsDir / "qt_view_config.configuration-declaration.cbor";
+        const auto qtViewDeclBytes = fs::exists(qtViewDeclPath) ? readFileBytes(qtViewDeclPath) : std::nullopt;
+        if (fs::is_directory(builtinsDir) && qtViewDeclBytes && !qtViewDeclBytes->empty()) {
+            std::vector<fs::path> entries;
+            for (const auto& de : fs::directory_iterator(builtinsDir)) {
+                if (de.is_directory()) entries.push_back(de.path());
+            }
+            std::sort(entries.begin(), entries.end());
+            for (const auto& appDir : entries) {
+                const fs::path metaPath = appDir / "builtin.json";
+                if (!fs::exists(metaPath)) continue;
+                const auto metaTxt = readFileText(metaPath);
+                if (!metaTxt) {
+                    logFailure(sessionDir, "cannot read built-in Q5 app metadata: " + metaPath.string());
+                    return 1;
+                }
+                const auto appId = extractJsonStringField(*metaTxt, "app");
+                const auto backendMod = extractJsonStringField(*metaTxt, "backend");
+                const auto viewMod = extractJsonStringField(*metaTxt, "view");
+                const auto stubFile = extractJsonStringField(*metaTxt, "stub");
+                if (!appId || !backendMod || !viewMod || !stubFile ||
+                    appId->empty() || backendMod->empty() || viewMod->empty() || stubFile->empty()) {
+                    logFailure(sessionDir, "incomplete built-in Q5 app metadata: " + metaPath.string());
+                    return 1;
+                }
+                const fs::path backLib =
+                    prefix / "lib" / "logos-core" / (std::string("lib") + *backendMod + kLibExt);
+                const fs::path backDeclPath =
+                    prefix / "lib" / "logos-core" / (*backendMod + ".configuration-declaration.cbor");
+                const fs::path viewDir = appDir / *viewMod;
+                const fs::path stubPath = appDir / *stubFile;
+                const fs::path backLcnbdPath = viewDir / "backend.lcnbd";
+
+                auto backHash = blake3File(backLib);
+                auto stubHash = blake3File(stubPath);
+                auto backContract = parseLcnbdContract(backLcnbdPath);
+                if (!backHash || !stubHash || !backContract || !fs::is_directory(viewDir) ||
+                    !fs::exists(viewDir / "view.cbor")) {
+                    logFailure(sessionDir, "built-in Q5 app " + *appId + " is missing required artifacts");
+                    return 1;
+                }
+
+                // [NC-B2-1] Fail-closed format-1 stub check BEFORE writing daemon-config.cbor!
+                lcn_sc_kind scKind = LCN_SC_TRUSTED_NATIVE;
+                char scReason[256] = {};
+                const int scRc = lcn_sc_check(nullptr, viewMod->c_str(), LCN_SC_HASH_SUITE,
+                                              stubHash->data(), stubHash->size(),
+                                              &scKind, scReason, sizeof(scReason));
+                if (scRc != 0 || scKind != LCN_SC_STUB) {
+                    logFailure(sessionDir,
+                               "built-in Q5 view stub " + *viewMod + " rejected by liblcn_stubcheck: " +
+                                   std::string(scReason[0] ? scReason : "digest mismatch"));
+                    return 1;
+                }
+
+                logos::launcher::CompanionModuleSpec bm;
+                bm.instance = *backendMod;
+                bm.module = *backendMod;
+                bm.libPath = backLib.string();
+                bm.blake3Hash = *backHash;
+                bm.placement = "process";
+                bm.autoStart = false;
+                bm.primaryContract = backContract->root;
+                bm.pmReader = true;
+                if (fs::exists(backDeclPath)) {
+                    if (auto declBytes = readFileBytes(backDeclPath); declBytes && !declBytes->empty()) {
+                        bm.configDeclaration = std::move(*declBytes);
+                        bm.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map({
+                            logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("intents"),
+                                                    logos::sdk::cbor::Value::text("intents")},
+                        }));
+                    }
+                }
+                spec.extraModules.push_back(std::move(bm));
+
+                logos::launcher::BuiltInQ5ViewSpec bv;
+                bv.appId = *appId;
+                bv.backendInstance = *backendMod;
+                bv.viewModule = *viewMod;
+                bv.viewInstance = *viewMod;
+                bv.stubPath = fs::canonical(stubPath).string();
+                bv.stubHash = *stubHash;
+                bv.resourceDir = fs::canonical(viewDir).string();
+                bv.qtViewConfigDecl = *qtViewDeclBytes;
+                bv.backendContractRoot = backContract->root;
+                spec.builtInQ5Views.push_back(std::move(bv));
+
+                builtInConfirmRequesters.push_back(*backendMod);
+                builtInPmReaders.push_back(*backendMod);
+                if (*appId == "app_manager_ui") hasBuiltInAppManager = true;
+            }
+        }
+    }
+    std::sort(builtInConfirmRequesters.begin(), builtInConfirmRequesters.end());
+    std::sort(builtInPmReaders.begin(), builtInPmReaders.end());
+
+    // [B2-C4] Read-only S22-equivalent `logos_package_manager` & `lcn.storage_fetch` CA policies
+    // decoded strictly from mirrored `.lcnbd` descriptions (NEVER hand-typed, NEVER write/remove!).
+    auto collectRoots = [](const std::map<std::string, std::array<std::uint8_t, 32>>& tbl,
+                           std::initializer_list<const char*> names)
+        -> std::optional<std::vector<std::array<std::uint8_t, 32>>> {
+        std::vector<std::array<std::uint8_t, 32>> out;
+        for (const char* n : names) {
+            const auto it = tbl.find(n);
+            if (it == tbl.end()) return std::nullopt;
+            out.push_back(it->second);
+        }
+        return out;
+    };
+
+    if (!builtInPmReaders.empty() && spec.packageManager.has_value()) {
+        if (auto pmDesc = parseLcnbdContract(contractsDir / "logos_package_manager.lcnbd")) {
+            auto pmReadM = collectRoots(pmDesc->methods,
+                                        {"inspect_package", "list_installed_packages",
+                                         "list_packages", "watch_installed_packages"});
+            auto pmReadE = collectRoots(pmDesc->events, {"installed_packages_changed_event"});
+            if (pmReadM && pmReadE) {
+                logos::launcher::PmReadPolicySpec pmPol;
+                pmPol.instance = "package_manager";
+                pmPol.contractRoot = pmDesc->root;
+                pmPol.readMethods = std::move(*pmReadM);
+                pmPol.readEvents = std::move(*pmReadE);
+                pmPol.readers = builtInPmReaders;
+                spec.pmReadPolicy = std::move(pmPol);
+            }
+        }
+        if (auto sfDesc = parseLcnbdContract(contractsDir / "lcn_NS_storage_fetch.lcnbd")) {
+            auto sfReadM = collectRoots(sfDesc->methods, {"read_object", "stat_object"});
+            if (sfReadM) {
+                logos::launcher::StorageFetchReadPolicySpec sfPol;
+                sfPol.contractRoot = sfDesc->root;
+                sfPol.readMethods = std::move(*sfReadM);
+                sfPol.providers.push_back("local_store");
+                if (wiredHttpsFetch) sfPol.providers.push_back("https_fetch");
+                sfPol.readers = builtInPmReaders;
+                spec.storageFetchReadPolicy = std::move(sfPol);
             }
         }
     }
@@ -595,7 +816,7 @@ int main(int argc, char** argv) {
     // [B1A-R11] Optional companion `intents_module` (`instance: "intents"`):
     // decode staged `logos_intents_module.{configuration-declaration.cbor,lcnbd,root}`
     // (failing closed if primary root != root file) and populate `spec.intentsPolicy` +
-    // provisioned config (`presenter: "shell"`).
+    // provisioned config (`presenter: "shell"`, `confirm_requesters`, `restricted_intents`).
     {
         const fs::path imLib =
             prefix / "lib" / "logos-core" / (std::string("liblogos_intents_module") + kLibExt);
@@ -608,116 +829,68 @@ int main(int argc, char** argv) {
         if (fs::exists(imLib) && fs::exists(imDeclPath) && fs::exists(imDescPath) && fs::exists(imRootPath)) {
             auto imHash = blake3File(imLib);
             auto imDecl = readFileBytes(imDeclPath);
-            auto imDescBytes = readFileBytes(imDescPath);
             auto imRootTxt = readFileText(imRootPath);
             auto imExpectedRoot = imRootTxt ? parseHex32(*imRootTxt) : std::nullopt;
-            if (imHash && imDecl && imDescBytes && imExpectedRoot) {
-                if (auto descVal = logos::sdk::cbor::decode(*imDescBytes);
-                    descVal && descVal->is(logos::sdk::cbor::Kind::Map)) {
-                    const logos::sdk::cbor::Value* primaryDoc = nullptr;
-                    if (const auto* docs = descVal->find("documents");
-                        docs && docs->is(logos::sdk::cbor::Kind::Array)) {
-                        for (const auto& doc : docs->items()) {
-                            if (!doc.is(logos::sdk::cbor::Kind::Map)) continue;
-                            const auto* place = doc.find("place");
-                            if (place && place->is(logos::sdk::cbor::Kind::Text) &&
-                                place->text_view() == "primary") {
-                                primaryDoc = &doc;
-                                break;
-                            }
-                        }
-                    }
-                    std::optional<std::array<std::uint8_t, 32>> imRoot;
-                    std::map<std::string, std::array<std::uint8_t, 32>> imMethods;
-                    std::map<std::string, std::array<std::uint8_t, 32>> imEvents;
-                    if (primaryDoc) {
-                        const auto* rootV = primaryDoc->find("root");
-                        const auto* nsV = primaryDoc->find("namespace");
-                        const auto* declsV = primaryDoc->find("declarations");
-                        if (rootV && rootV->is(logos::sdk::cbor::Kind::Bytes) &&
-                            rootV->data().size() == 32 &&
-                            nsV && nsV->is(logos::sdk::cbor::Kind::Text) &&
-                            declsV && declsV->is(logos::sdk::cbor::Kind::Array)) {
-                            std::array<std::uint8_t, 32> r{};
-                            std::memcpy(r.data(), rootV->data().data(), 32);
-                            if (r == *imExpectedRoot) {
-                                imRoot = r;
-                                const std::string nsPrefix = std::string(nsV->text_view()) + ".";
-                                for (const auto& d : declsV->items()) {
-                                    if (!d.is(logos::sdk::cbor::Kind::Map)) continue;
-                                    const auto* kindV = d.find("kind");
-                                    const auto* nameV = d.find("name");
-                                    const auto* subV = d.find("subtree");
-                                    if (!kindV || !kindV->is(logos::sdk::cbor::Kind::Text) ||
-                                        !nameV || !nameV->is(logos::sdk::cbor::Kind::Text) ||
-                                        !subV || !subV->is(logos::sdk::cbor::Kind::Bytes) ||
-                                        subV->data().size() != 32) {
-                                        continue;
-                                    }
-                                    const std::string full(nameV->text_view());
-                                    if (full.rfind(nsPrefix, 0) != 0) continue;
-                                    const std::string bare = full.substr(nsPrefix.size());
-                                    std::array<std::uint8_t, 32> sr{};
-                                    std::memcpy(sr.data(), subV->data().data(), 32);
-                                    if (kindV->text_view() == "method") {
-                                        imMethods[bare] = sr;
-                                    } else if (kindV->text_view() == "event") {
-                                        imEvents[bare] = sr;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    auto collectRoots = [](const std::map<std::string, std::array<std::uint8_t, 32>>& tbl,
-                                           std::initializer_list<const char*> names)
-                        -> std::optional<std::vector<std::array<std::uint8_t, 32>>> {
-                        std::vector<std::array<std::uint8_t, 32>> out;
-                        for (const char* n : names) {
-                            const auto it = tbl.find(n);
-                            if (it == tbl.end()) return std::nullopt;
-                            out.push_back(it->second);
-                        }
-                        return out;
-                    };
-                    if (imRoot) {
-                        auto presM = collectRoots(imMethods, {"register_presenter", "list_pending_intents", "respond_intent"});
-                        auto presE = collectRoots(imEvents, {"intent_requested_event", "intent_resolved_event"});
-                        auto shellReqM = collectRoots(imMethods, {"invoke_intent", "get_intent_result", "cancel_intent"});
-                        auto backReqM = collectRoots(imMethods, {"confirm_install", "confirm_upgrade", "confirm_uninstall",
-                                                                 "get_intent_result", "cancel_intent"});
-                        if (presM && presE && shellReqM && backReqM) {
-                            logos::launcher::CompanionModuleSpec im;
-                            im.instance = "intents";
-                            im.module = "intents_module";
-                            im.libPath = imLib.string();
-                            im.blake3Hash = *imHash;
-                            im.placement = "process";
-                            im.autoStart = true;
-                            im.stateAssignment = "intents";
-                            im.primaryContract = *imRoot;
-                            im.configDeclaration = std::move(*imDecl);
-                            im.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map({
-                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("confirm_requesters"),
-                                                        logos::sdk::cbor::Value::array({})},
-                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("presenter"),
-                                                        logos::sdk::cbor::Value::text(
-                                                            logos::launcher::DaemonConfigBuilder::kShellInstance)},
-                            }));
-                            spec.extraModules.push_back(std::move(im));
+            auto imDesc = parseLcnbdContract(imDescPath);
+            if (imHash && imDecl && imExpectedRoot && imDesc && imDesc->root == *imExpectedRoot) {
+                auto presM = collectRoots(imDesc->methods, {"register_presenter", "list_pending_intents", "respond_intent"});
+                auto presE = collectRoots(imDesc->events, {"intent_requested_event", "intent_resolved_event"});
+                auto shellReqM = collectRoots(imDesc->methods, {"invoke_intent", "get_intent_result", "cancel_intent"});
+                auto backReqM = collectRoots(imDesc->methods, {"confirm_install", "confirm_upgrade", "confirm_uninstall",
+                                                               "get_intent_result", "cancel_intent"});
+                if (presM && presE && shellReqM && backReqM) {
+                    logos::launcher::CompanionModuleSpec im;
+                    im.instance = "intents";
+                    im.module = "intents_module";
+                    im.libPath = imLib.string();
+                    im.blake3Hash = *imHash;
+                    im.placement = "process";
+                    im.autoStart = true;
+                    im.stateAssignment = "intents";
+                    im.primaryContract = imDesc->root;
+                    im.configDeclaration = std::move(*imDecl);
 
-                            logos::launcher::IntentsPolicySpec ip;
-                            ip.instance = "intents";
-                            ip.contractRoot = *imRoot;
-                            ip.presenterMethods = std::move(*presM);
-                            ip.presenterEvents = std::move(*presE);
-                            ip.shellRequesterMethods = std::move(*shellReqM);
-                            ip.backendRequesterMethods = std::move(*backReqM);
-                            if (auto it = imMethods.find("invoke_intent"); it != imMethods.end()) {
-                                ip.invokeIntentMethodRoot = it->second;
-                            }
-                            spec.intentsPolicy = std::move(ip);
-                        }
+                    std::vector<logos::sdk::cbor::Value> reqArr;
+                    for (const auto& r : builtInConfirmRequesters) {
+                        reqArr.push_back(logos::sdk::cbor::Value::text(r));
                     }
+                    std::vector<logos::sdk::cbor::Entry> cfgEntries;
+                    cfgEntries.push_back(logos::sdk::cbor::Entry{
+                        logos::sdk::cbor::Value::text("confirm_requesters"),
+                        logos::sdk::cbor::Value::array(std::move(reqArr)),
+                    });
+                    cfgEntries.push_back(logos::sdk::cbor::Entry{
+                        logos::sdk::cbor::Value::text("presenter"),
+                        logos::sdk::cbor::Value::text(logos::launcher::DaemonConfigBuilder::kShellInstance),
+                    });
+                    if (hasBuiltInAppManager) {
+                        cfgEntries.push_back(logos::sdk::cbor::Entry{
+                            logos::sdk::cbor::Value::text("restricted_intents"),
+                            logos::sdk::cbor::Value::array({logos::sdk::cbor::Value::map({
+                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("intent"),
+                                                        logos::sdk::cbor::Value::text("basecamp.apps.launch")},
+                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("requesters"),
+                                                        logos::sdk::cbor::Value::array({
+                                                            logos::sdk::cbor::Value::text("app_manager_ui_backend"),
+                                                        })},
+                            })}),
+                        });
+                    }
+                    im.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map(std::move(cfgEntries)));
+                    spec.extraModules.push_back(std::move(im));
+
+                    logos::launcher::IntentsPolicySpec ip;
+                    ip.instance = "intents";
+                    ip.contractRoot = imDesc->root;
+                    ip.presenterMethods = std::move(*presM);
+                    ip.presenterEvents = std::move(*presE);
+                    ip.shellRequesterMethods = std::move(*shellReqM);
+                    ip.backendRequesterMethods = std::move(*backReqM);
+                    if (auto it = imDesc->methods.find("invoke_intent"); it != imDesc->methods.end()) {
+                        ip.invokeIntentMethodRoot = it->second;
+                    }
+                    ip.invokeIntentCallers = builtInConfirmRequesters;
+                    spec.intentsPolicy = std::move(ip);
                 }
             }
         }

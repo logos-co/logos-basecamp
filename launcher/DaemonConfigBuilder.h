@@ -99,6 +99,40 @@ struct PackageManagerSpec {
     std::vector<std::string> extraReaders;         // built-in reader backends (merged with lcn_call + shell)
 };
 
+// [B2 Wave 3, B2-C4] Configured built-in Q5 view module (e.g., `package_manager_ui_view`,
+// `app_manager_ui_view`): runs in sandboxed `qt-view-host` with its verified format-1 stub,
+// protected `resource_folder`, C2 `"surface"` channel targeting `"basecamp_shell"` (omitted
+// `target_instance`), `logos-core-nim.display` permission, and CA route to its paired backend.
+struct BuiltInQ5ViewSpec {
+    std::string appId;                             // e.g. "package_manager_ui"
+    std::string backendInstance;                   // e.g. "package_manager_ui_backend"
+    std::string viewModule;                        // e.g. "package_manager_ui_view"
+    std::string viewInstance;                      // e.g. "package_manager_ui_view"
+    std::string stubPath;                          // absolute path to untouched lib<view>.view.{so,dylib}
+    std::array<std::uint8_t, 32> stubHash{};       // verified format-1 stub BLAKE3-256
+    std::string resourceDir;                       // canonical absolute path to <view>/ Q5 folder
+    std::vector<std::uint8_t> qtViewConfigDecl;    // qt_view_config.configuration-declaration.cbor
+    std::array<std::uint8_t, 32> backendContractRoot{};
+};
+
+// [B2-C4] Read-only S22-equivalent `logos_package_manager` CA policy for built-in reader backends
+// (`package_manager_ui_backend`, `app_manager_ui_backend`) — NEVER write/install/remove methods!
+struct PmReadPolicySpec {
+    std::string instance = "package_manager";
+    std::array<std::uint8_t, 32> contractRoot{};
+    std::vector<std::array<std::uint8_t, 32>> readMethods;
+    std::vector<std::array<std::uint8_t, 32>> readEvents;
+    std::vector<std::string> readers;
+};
+
+// [B2-C4] Read-only S22-equivalent `lcn.storage_fetch` (`stat_object`, `read_object`) CA policy.
+struct StorageFetchReadPolicySpec {
+    std::array<std::uint8_t, 32> contractRoot{};
+    std::vector<std::array<std::uint8_t, 32>> readMethods;
+    std::vector<std::string> providers;
+    std::vector<std::string> readers;
+};
+
 struct DaemonConfigSpec {
     std::string runtimeInstanceId;
     std::string runDir;                            // ctl.socket_dir & cli.socket_dir
@@ -114,8 +148,11 @@ struct DaemonConfigSpec {
     ShellConfigSpec shellConfig;
 
     std::vector<CompanionModuleSpec> extraModules;
+    std::vector<BuiltInQ5ViewSpec> builtInQ5Views;
     std::optional<PackageManagerSpec> packageManager;
     std::optional<IntentsPolicySpec> intentsPolicy;
+    std::optional<PmReadPolicySpec> pmReadPolicy;
+    std::optional<StorageFetchReadPolicySpec> storageFetchReadPolicy;
 };
 
 class DaemonConfigBuilder {
