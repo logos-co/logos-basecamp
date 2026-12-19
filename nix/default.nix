@@ -3,7 +3,11 @@
 
 let
   isDarwin = pkgs.stdenv.hostPlatform.isDarwin;
-  stdenv = if isDarwin then pkgs.llvmPackages_21.stdenv else pkgs.gcc15Stdenv;
+  isWindows = pkgs.stdenv.hostPlatform.isWindows;
+  stdenv =
+    if isDarwin then pkgs.llvmPackages_21.stdenv
+    else if isWindows then pkgs.stdenv
+    else pkgs.gcc15Stdenv;
 in
 {
   inherit stdenv;

@@ -143,6 +143,8 @@ jobs:
   # path.
   build-windows:
     environment: ${{ github.ref == 'refs/heads/master' && 'public-cache' || '' }}
+    # Cold UCRT Qt 6.12.1 cross-builds can take > 90m on uncached runners.
+    timeout-minutes: 300
     # Self-hosted when the WINDOWS_RUNNER repo variable holds a JSON label array
     # (["self-hosted","linux","x64"]); clear it to fall back to GitHub-hosted.
     runs-on: ${{ fromJSON(vars.WINDOWS_RUNNER || '["ubuntu-latest"]') }}
@@ -164,8 +166,9 @@ jobs:
       # interposition, so a duplicate runtime that Linux and macOS silently
       # collapse to one is FATAL here -- and CI cross-builds this bundle and
       # never runs it, so a build-time assertion is the only signal there is.
-      - name: One-runtime symbol gate
+      - name: One-runtime symbol & UCRT PE gates
         run: |
+          nix build .#packages.x86_64-windows.ucrt-gate -L
           nix build .#packages.x86_64-windows.symbol-gate -L
           nix build .#packages.x86_64-windows.symbol-gate-negative -L
 

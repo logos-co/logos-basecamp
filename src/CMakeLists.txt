@@ -233,6 +233,8 @@ target_include_directories(main_ui PRIVATE
 if(APPLE AND NOT BASECAMP_LINK_DESIGN_SYSTEM)
     target_link_options(main_ui PRIVATE "-Wl,-undefined,dynamic_lookup")
 endif()
+set(BASECAMP_QT_HOST_IMPORT_LIB "" CACHE FILEPATH
+    "Windows PE import library (liblcn-qt-host.dll.a) for resolving single-image Logos::DesignSystem from lcn-qt-host.exe")
 
 # so dropping one lets the linker collect it — no build error, blank pane.
 target_link_libraries(main_ui
@@ -246,6 +248,7 @@ target_link_libraries(main_ui
         Qt6::QuickWidgets
         Qt6::QuickControls2
         $<$<BOOL:${BASECAMP_LINK_DESIGN_SYSTEM}>:Logos::DesignSystem>
+        $<$<AND:$<BOOL:${WIN32}>,$<NOT:$<BOOL:${BASECAMP_LINK_DESIGN_SYSTEM}>>,$<BOOL:${BASECAMP_QT_HOST_IMPORT_LIB}>>:${BASECAMP_QT_HOST_IMPORT_LIB}>
         basecamp_backend_qml
         basecamp_common_qml
         basecamp_sidebar_qml

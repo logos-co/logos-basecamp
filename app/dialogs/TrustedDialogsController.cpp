@@ -36,6 +36,11 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 spec.requesterBundled = requesterBundled;
                 spec.requestId = requestId;
                 spec.sourceLabel = source;
+#ifdef Q_OS_WIN
+                // [O11, G1318] Windows has no OS sandbox placement yet: display plain-words
+                // unsandboxed-backend & shared-window warning on every install prompt.
+                spec.unsandboxedBackendNotice = true;
+#endif
 
                 auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
                 if (!dlg->isTrusted()) {
@@ -69,6 +74,9 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 spec.requesterName = requesterName;
                 spec.requesterBundled = requesterBundled;
                 spec.requestId = requestId;
+#ifdef Q_OS_WIN
+                spec.unsandboxedBackendNotice = true;
+#endif
 
                 auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
                 if (!dlg->isTrusted()) {

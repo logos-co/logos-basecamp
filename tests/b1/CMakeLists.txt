@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 
+# Never strip `assert()` in Release builds — B1 unit tests rely on `<cassert>`.
+add_compile_options(-UNDEBUG)
+
 enable_testing()
 
 find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickControls2 Network REQUIRED)
@@ -48,6 +51,9 @@ target_include_directories(tst_link_activation PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
 )
 target_link_libraries(tst_link_activation PRIVATE LogosSdk::sdk)
+if(WIN32)
+    target_link_libraries(tst_link_activation PRIVATE ws2_32 advapi32 bcrypt)
+endif()
 add_test(NAME tst_link_activation COMMAND tst_link_activation)
 
 # 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
@@ -184,4 +190,7 @@ target_link_libraries(tst_form_b_trusted_dialog PRIVATE
     Qt6::Gui
     Qt6::Widgets
 )
+if(WIN32)
+    target_link_libraries(tst_form_b_trusted_dialog PRIVATE ws2_32 advapi32 bcrypt)
+endif()
 add_test(NAME tst_form_b_trusted_dialog COMMAND tst_form_b_trusted_dialog)

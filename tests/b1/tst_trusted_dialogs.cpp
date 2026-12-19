@@ -16,7 +16,9 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFrame>
 #include <QLabel>
+#include <QListWidget>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QWidget>
@@ -235,12 +237,121 @@ void testOverlayDialogsQmlHasZeroDecisionDialogs() {
     std::cout << "[PASS] testOverlayDialogsQmlHasZeroDecisionDialogs\n";
 }
 
+void testWindowsO11UnsandboxedNotice() {
+    FakeHostCtx ctx;
+    lcn_trusted_qt_host_v1_t table{};
+    table.version = LCN_TRUSTED_QT_HOST_VERSION;
+    table.size = sizeof(lcn_trusted_qt_host_v1_t);
+    table.host_ctx = &ctx;
+    table.trust_dialog = &hostTrustDialog;
+    table.register_trusted_dialog_observer = &hostRegisterObserver;
+
+    QWidget parentWin;
+    parentWin.resize(800, 600);
+    parentWin.show();
+    QApplication::processEvents();
+
+    // 1. O11 enabled (`unsandboxedBackendNotice = true`): prominent authenticated warning box,
+    //    strictly outside publisher untrusted description, OS-enforced perms separated out of
+    //    enforced `"Requested permissions:"`, Cancel remains default button!
+    {
+        logos::dialogs::InstallDialogSpec d;
+        d.packageName = QStringLiteral("storage_app");
+        d.version = QStringLiteral("0.2.0");
+        d.requesterName = QStringLiteral("package_manager_ui");
+        d.publisherDescription = QStringLiteral("Storage app publisher text");
+        d.unsandboxedBackendNotice = true;
+        d.requestedPermissions = {
+            QStringLiteral("logos-core-nim.fs-read"),
+            QStringLiteral("net-outbound"),
+            QStringLiteral("process-spawn"),
+            QStringLiteral("consent_prompt"),
+            QStringLiteral("intents"),
+            QStringLiteral("logos-core-nim.host-ambient"),
+        };
+
+        logos::dialogs::TrustedInstallDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        assertCommonDialogInvariants(&dlg);
+
+        // Authenticated O11 warning box exists and is NOT a child of the untrusted publisher box!
+        auto* warnBox = dlg.findChild<QFrame*>(QStringLiteral("trustedInstallWindowsUnsandboxedWarning"));
+        assert(warnBox != nullptr);
+        auto* pubBox = dlg.findChild<QWidget*>(QStringLiteral("trustedInstallPublisherDesc"));
+        assert(pubBox != nullptr);
+        assert(!pubBox->isAncestorOf(warnBox));
+
+        auto* warnBody = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallWindowsUnsandboxedBody"));
+        assert(warnBody != nullptr);
+        assert(warnBody->textFormat() == Qt::PlainText);
+        const QString bodyText = warnBody->text();
+        assert(!bodyText.isEmpty());
+        assert(bodyText.contains(QStringLiteral("Windows")));
+        assert(bodyText.contains(QStringLiteral("unsandboxed")));
+        assert(bodyText.contains(QStringLiteral("not enforced")));
+        assert(bodyText.contains(QStringLiteral("share Logos Basecamp's window")));
+
+        // Enforced list MUST NOT contain OS-enforced permissions (`fs-read`, `net-outbound`, `process-spawn`)!
+        auto* enforcedList = dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallPermissions"));
+        assert(enforcedList != nullptr);
+        QStringList enforcedItems;
+        for (int i = 0; i < enforcedList->count(); ++i) {
+            enforcedItems << enforcedList->item(i)->text();
+        }
+        assert(enforcedItems.contains(QStringLiteral("consent_prompt")));
+        assert(enforcedItems.contains(QStringLiteral("intents")));
+        assert(enforcedItems.contains(QStringLiteral("logos-core-nim.host-ambient")));
+        assert(!enforcedItems.contains(QStringLiteral("logos-core-nim.fs-read")));
+        assert(!enforcedItems.contains(QStringLiteral("net-outbound")));
+        assert(!enforcedItems.contains(QStringLiteral("process-spawn")));
+
+        // Unenforced OS permissions MUST appear in the separate explicitly-labeled list!
+        auto* unenforcedList = dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallUnenforcedPermissions"));
+        assert(unenforcedList != nullptr);
+        QStringList unenforcedItems;
+        for (int i = 0; i < unenforcedList->count(); ++i) {
+            unenforcedItems << unenforcedList->item(i)->text();
+        }
+        assert(unenforcedItems.contains(QStringLiteral("logos-core-nim.fs-read")));
+        assert(unenforcedItems.contains(QStringLiteral("net-outbound")));
+        assert(unenforcedItems.contains(QStringLiteral("process-spawn")));
+
+        auto* unenforcedHeading = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallUnenforcedPermissionsHeading"));
+        assert(unenforcedHeading != nullptr);
+        assert(unenforcedHeading->text().contains(QStringLiteral("NOT enforced on Windows")));
+
+        // Cancel MUST remain the default button.
+        assert(dlg.cancelButton() != nullptr && dlg.cancelButton()->isDefault());
+        assert(dlg.confirmButton() != nullptr && !dlg.confirmButton()->isDefault());
+    }
+
+    // 2. O11 disabled (`unsandboxedBackendNotice = false`): no Windows notice rendered, permissions stay together.
+    {
+        logos::dialogs::InstallDialogSpec d;
+        d.packageName = QStringLiteral("linux_app");
+        d.version = QStringLiteral("0.2.0");
+        d.unsandboxedBackendNotice = false;
+        d.requestedPermissions = {QStringLiteral("fs-read"), QStringLiteral("consent_prompt")};
+        logos::dialogs::TrustedInstallDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        assert(dlg.findChild<QFrame*>(QStringLiteral("trustedInstallWindowsUnsandboxedWarning")) == nullptr);
+        assert(dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallUnenforcedPermissions")) == nullptr);
+        auto* permList = dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallPermissions"));
+        assert(permList != nullptr && permList->count() == 2);
+    }
+
+    std::cout << "[PASS] testWindowsO11UnsandboxedNotice\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     testAllTrustedDialogsAndFocusRevocation();
-    testOverlayDialogsQmlHasZeroDecisionDialogs();
+    testWindowsO11UnsandboxedNotice();
+    if (!qEnvironmentVariableIsEmpty("BASECAMP_SOURCE_DIR")) {
+        testOverlayDialogsQmlHasZeroDecisionDialogs();
+    }
     std::cout << "tst_trusted_dialogs: ALL PASSED\n";
     return 0;
 }

@@ -1159,7 +1159,26 @@ PY
             '';
           });
         }
-      );
+      ) // {
+        # [Phase 6 WS6-4, G1315-G1319, P6-C2, P6-C3, P6-C6, P6-C8, O11]
+        # Windows x86_64 UCRT Form B (`"ui"` shared host group) cross-build from x86_64-linux.
+        x86_64-windows = import ./nix/app-windows.nix {
+          hostPkgs = logos-qt-host.lib.hostPkgsFor "x86_64-linux";
+          hostPkgsWin = logos-qt-host.lib.hostPkgsWindowsFor "x86_64-linux";
+          src = ./.;
+          inherit buildInfo
+                  logos-sdk-common
+                  logos-sdk-cpp
+                  logos-view-module
+                  logos-view-module-runtime
+                  basecamp-installer-common-qt
+                  logos-design-system
+                  logos-qt-host
+                  logos-core-nim
+                  logosd-nim;
+          installerClientHeaders = basecamp-installer-common.packages.x86_64-linux.clientHeaders;
+        };
+      };
 
       apps = forAllSystems ({ system, ... }: {
         default = {

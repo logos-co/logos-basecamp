@@ -1,11 +1,25 @@
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <afunix.h>
+#include <windows.h>
+#ifndef SIO_AF_UNIX_GETPEERPID
+#define SIO_AF_UNIX_GETPEERPID _WSAIOR(IOC_VENDOR, 256)
+#endif
+#endif
+
 #include "DaemonCtlClient.h"
 
 #include <logos/sdk/wipe.hpp>
 
 #include <chrono>
 #include <cstring>
+#include <mutex>
 
-#if defined(__unix__) || defined(__APPLE__)
+#if !defined(_WIN32) && (defined(__unix__) || defined(__APPLE__))
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
@@ -29,7 +43,282 @@ std::vector<std::uint8_t> encodeEmptyMap() {
     return logos::sdk::cbor::encode(Value::map({}));
 }
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+int remainingMs(std::chrono::steady_clock::time_point deadline) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= deadline) return 0;
+    return static_cast<int>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+}
+
+bool ensureWinsock(std::string* err) {
+    static std::once_flag once;
+    static int initRc = 0;
+    std::call_once(once, []() {
+        WSADATA wsa{};
+        initRc = ::WSAStartup(MAKEWORD(2, 2), &wsa);
+    });
+    if (initRc != 0) {
+        if (err) *err = "WSAStartup failed: " + std::to_string(initRc);
+        return false;
+    }
+    return true;
+}
+
+bool readTokenUserSid(HANDLE procHandle, std::vector<std::uint8_t>& buf, PSID* sidOut, std::string* err) {
+    HANDLE tok = nullptr;
+    if (!::OpenProcessToken(procHandle, TOKEN_QUERY, &tok)) {
+        if (err) *err = "OpenProcessToken failed: " + std::to_string(::GetLastError());
+        return false;
+    }
+    DWORD needed = 0;
+    ::GetTokenInformation(tok, TokenUser, nullptr, 0, &needed);
+    if (needed == 0 || ::GetLastError() != ERROR_INSUFFICIENT_BUFFER) {
+        const DWORD e = ::GetLastError();
+        ::CloseHandle(tok);
+        if (err) *err = "GetTokenInformation(TokenUser) size query failed: " + std::to_string(e);
+        return false;
+    }
+    buf.resize(needed);
+    if (!::GetTokenInformation(tok, TokenUser, buf.data(), needed, &needed)) {
+        const DWORD e = ::GetLastError();
+        ::CloseHandle(tok);
+        if (err) *err = "GetTokenInformation(TokenUser) failed: " + std::to_string(e);
+        return false;
+    }
+    ::CloseHandle(tok);
+    auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+    if (!tu || !tu->User.Sid || !::IsValidSid(tu->User.Sid)) {
+        if (err) *err = "invalid token user SID";
+        return false;
+    }
+    *sidOut = tu->User.Sid;
+    return true;
+}
+
+bool waitSocketWin(SOCKET s, short events, std::chrono::steady_clock::time_point deadline, std::string* err) {
+    while (true) {
+        WSAPOLLFD pfd{};
+        pfd.fd = s;
+        pfd.events = events;
+        const int rem = remainingMs(deadline);
+        const int r = ::WSAPoll(&pfd, 1, rem);
+        if (r > 0) return true;
+        if (r == 0) {
+            if (err) *err = "socket operation timed out";
+            return false;
+        }
+        const int werr = ::WSAGetLastError();
+        if (werr != WSAEINTR) {
+            if (err) *err = "WSAPoll failed: " + std::to_string(werr);
+            return false;
+        }
+    }
+}
+
+bool queryAfUnixPeerPid(SOCKET s, ULONG* pidOut, std::string* err) {
+    ULONG peerPid = 0;
+    DWORD bytesReturned = 0;
+    if (::WSAIoctl(s, SIO_AF_UNIX_GETPEERPID, nullptr, 0, &peerPid, sizeof(peerPid),
+                   &bytesReturned, nullptr, nullptr) != 0) {
+        if (err) *err = "SIO_AF_UNIX_GETPEERPID failed: " + std::to_string(::WSAGetLastError());
+        return false;
+    }
+    // Note: Windows `afunix.sys` populates `peerPid` and returns 0 while leaving `bytesReturned == 0`
+    // (matching `logos-core-nim/src/logos_core/transport/io/sock_win.c:lcn_win_peer_pid`).
+    if (peerPid == 0) {
+        if (err) {
+            *err = "SIO_AF_UNIX_GETPEERPID returned invalid peer PID (pid=0, bytes=" +
+                   std::to_string(bytesReturned) + ")";
+        }
+        return false;
+    }
+    *pidOut = peerPid;
+    return true;
+}
+
+bool verifyPeerOwnerSidWin(SOCKET s, std::string* err, const void* expectedSidOverride = nullptr,
+                           std::chrono::steady_clock::time_point* waitPeerDeadline = nullptr) {
+    // [P6-C6] Race-free Windows AF_UNIX peer authentication:
+    //   1. Query peer PID via SIO_AF_UNIX_GETPEERPID (if `waitPeerDeadline` is set, retry briefly
+    //      while `afunix.sys` reports peerPid == 0 because the server has not yet called accept()).
+    //   2. Open peer process with PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE.
+    //   3. Compare peer process TokenUser SID against current process TokenUser SID via EqualSid.
+    //   4. Re-check WaitForSingleObject(hPeer, 0) == WAIT_TIMEOUT and peer PID stability (TRN-0358).
+    ULONG peerPid = 0;
+    while (true) {
+        DWORD bytesReturned = 0;
+        peerPid = 0;
+        if (::WSAIoctl(s, SIO_AF_UNIX_GETPEERPID, nullptr, 0, &peerPid, sizeof(peerPid),
+                       &bytesReturned, nullptr, nullptr) != 0) {
+            if (err) *err = "SIO_AF_UNIX_GETPEERPID failed: " + std::to_string(::WSAGetLastError());
+            return false;
+        }
+        if (peerPid != 0) {
+            break;
+        }
+        if (!waitPeerDeadline || std::chrono::steady_clock::now() >= *waitPeerDeadline) {
+            if (err) {
+                *err = "SIO_AF_UNIX_GETPEERPID returned invalid peer PID (pid=0, bytes=" +
+                       std::to_string(bytesReturned) + ")";
+            }
+            return false;
+        }
+        ::Sleep(5);
+    }
+    HANDLE hPeer = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, peerPid);
+    if (!hPeer) {
+        if (err) *err = "OpenProcess(peerPid=" + std::to_string(peerPid) + ") failed: " +
+                        std::to_string(::GetLastError());
+        return false;
+    }
+    std::vector<std::uint8_t> peerBuf;
+    PSID peerSid = nullptr;
+    if (!readTokenUserSid(hPeer, peerBuf, &peerSid, err)) {
+        ::CloseHandle(hPeer);
+        return false;
+    }
+    std::vector<std::uint8_t> selfBuf;
+    PSID expectedSid = nullptr;
+    if (expectedSidOverride != nullptr) {
+        expectedSid = const_cast<void*>(expectedSidOverride);
+        if (!::IsValidSid(expectedSid)) {
+            ::CloseHandle(hPeer);
+            if (err) *err = "invalid expected SID";
+            return false;
+        }
+    } else {
+        if (!readTokenUserSid(::GetCurrentProcess(), selfBuf, &expectedSid, err)) {
+            ::CloseHandle(hPeer);
+            return false;
+        }
+    }
+    if (!::EqualSid(peerSid, expectedSid)) {
+        ::CloseHandle(hPeer);
+        if (err) *err = "peer SID does not match current user SID (peerPid=" + std::to_string(peerPid) + ")";
+        return false;
+    }
+    // [TRN-0358, P6-C6] Confirm the opened peer process is still live and still bound to the socket.
+    if (::WaitForSingleObject(hPeer, 0) != WAIT_TIMEOUT) {
+        ::CloseHandle(hPeer);
+        if (err) *err = "peer process exited during SID verification (PID-reuse guard)";
+        return false;
+    }
+    ULONG peerPidAfter = 0;
+    if (!queryAfUnixPeerPid(s, &peerPidAfter, err) || peerPidAfter != peerPid) {
+        ::CloseHandle(hPeer);
+        if (err) *err = "peer PID changed during SID verification";
+        return false;
+    }
+    ::CloseHandle(hPeer);
+    return true;
+}
+
+OwnerSocketHandle connectWinUnixSocketVerified(const std::string& path, int timeoutMs, std::string* err) {
+    if (!ensureWinsock(err)) return kInvalidOwnerSocket;
+    if (path.empty()) {
+        if (err) *err = "empty unix socket path";
+        return kInvalidOwnerSocket;
+    }
+    SOCKADDR_UN addr{};
+    if (path.size() >= sizeof(addr.sun_path)) {
+        if (err) *err = "socket path exceeds sun_path length: " + path;
+        return kInvalidOwnerSocket;
+    }
+    SOCKET s = ::WSASocketW(AF_UNIX, SOCK_STREAM, 0, nullptr, 0, WSA_FLAG_NO_HANDLE_INHERIT);
+    if (s == INVALID_SOCKET) {
+        s = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    }
+    if (s == INVALID_SOCKET) {
+        if (err) *err = "socket(AF_UNIX) failed: " + std::to_string(::WSAGetLastError());
+        return kInvalidOwnerSocket;
+    }
+    u_long nonBlocking = 1;
+    if (::ioctlsocket(s, FIONBIO, &nonBlocking) != 0) {
+        if (err) *err = "ioctlsocket(FIONBIO) failed: " + std::to_string(::WSAGetLastError());
+        ::closesocket(s);
+        return kInvalidOwnerSocket;
+    }
+
+    addr.sun_family = AF_UNIX;
+    std::memcpy(addr.sun_path, path.data(), path.size());
+    addr.sun_path[path.size()] = '\0';
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    if (::connect(s, reinterpret_cast<const struct sockaddr*>(&addr), static_cast<int>(sizeof(addr))) != 0) {
+        const int werr = ::WSAGetLastError();
+        if (werr != WSAEWOULDBLOCK && werr != WSAEINPROGRESS) {
+            if (err) *err = "connect(" + path + ") failed: WSA error " + std::to_string(werr);
+            ::closesocket(s);
+            return kInvalidOwnerSocket;
+        }
+        if (!waitSocketWin(s, POLLWRNORM, deadline, err)) {
+            ::closesocket(s);
+            return kInvalidOwnerSocket;
+        }
+        int soErr = 0;
+        int len = static_cast<int>(sizeof(soErr));
+        if (::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&soErr), &len) != 0 || soErr != 0) {
+            if (err) *err = "connect(" + path + ") failed: SO_ERROR " + std::to_string(soErr);
+            ::closesocket(s);
+            return kInvalidOwnerSocket;
+        }
+    }
+
+    auto peerDeadline = deadline;
+    if (!verifyPeerOwnerSidWin(s, err, nullptr, &peerDeadline)) {
+        ::closesocket(s);
+        return kInvalidOwnerSocket;
+    }
+    return static_cast<OwnerSocketHandle>(s);
+}
+
+bool writeAllWin(SOCKET s, std::span<const std::uint8_t> data,
+                 std::chrono::steady_clock::time_point deadline, std::string* err) {
+    std::size_t sent = 0;
+    while (sent < data.size()) {
+        const int chunk = static_cast<int>(std::min<std::size_t>(data.size() - sent, 1u << 20));
+        const int n = ::send(s, reinterpret_cast<const char*>(data.data() + sent), chunk, 0);
+        if (n > 0) {
+            sent += static_cast<std::size_t>(n);
+            continue;
+        }
+        const int werr = ::WSAGetLastError();
+        if (n == SOCKET_ERROR && (werr == WSAEWOULDBLOCK || werr == WSAEINTR)) {
+            if (!waitSocketWin(s, POLLWRNORM, deadline, err)) return false;
+            continue;
+        }
+        if (err) *err = "send failed: WSA error " + std::to_string(werr);
+        return false;
+    }
+    return true;
+}
+
+bool readExactWin(SOCKET s, std::span<std::uint8_t> buf,
+                  std::chrono::steady_clock::time_point deadline, std::string* err) {
+    std::size_t got = 0;
+    while (got < buf.size()) {
+        const int chunk = static_cast<int>(std::min<std::size_t>(buf.size() - got, 1u << 20));
+        const int n = ::recv(s, reinterpret_cast<char*>(buf.data() + got), chunk, 0);
+        if (n > 0) {
+            got += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n == 0) {
+            if (err) *err = "peer closed connection";
+            return false;
+        }
+        const int werr = ::WSAGetLastError();
+        if (werr == WSAEWOULDBLOCK || werr == WSAEINTR) {
+            if (!waitSocketWin(s, POLLRDNORM, deadline, err)) return false;
+            continue;
+        }
+        if (err) *err = "recv failed: WSA error " + std::to_string(werr);
+        return false;
+    }
+    return true;
+}
+#elif defined(__unix__) || defined(__APPLE__)
 int remainingMs(std::chrono::steady_clock::time_point deadline) {
     const auto now = std::chrono::steady_clock::now();
     if (now >= deadline) return 0;
@@ -199,13 +488,47 @@ bool readExact(int fd, std::span<std::uint8_t> buf,
 
 }  // namespace
 
+OwnerSocketHandle connectOwnerSocketHandle(const std::string& path, int timeoutMs, std::string* errorOut) {
+#if defined(_WIN32)
+    return connectWinUnixSocketVerified(path, timeoutMs, errorOut);
+#elif defined(__unix__) || defined(__APPLE__)
+    return static_cast<OwnerSocketHandle>(connectUnixSocketVerified(path, timeoutMs, errorOut));
+#else
+    (void)path;
+    (void)timeoutMs;
+    if (errorOut) *errorOut = "Unix sockets are not available on this platform";
+    return kInvalidOwnerSocket;
+#endif
+}
+
+void closeOwnerSocket(OwnerSocketHandle handle) noexcept {
+    if (handle == kInvalidOwnerSocket) return;
+#if defined(_WIN32)
+    ::closesocket(static_cast<SOCKET>(handle));
+#elif defined(__unix__) || defined(__APPLE__)
+    ::close(static_cast<int>(handle));
+#endif
+}
+
+#if defined(_WIN32)
+bool verifyWindowsPeerOwnerSid(OwnerSocketHandle sock,
+                               std::string* errorOut,
+                               const void* expectedSidOverride) {
+    if (sock == kInvalidOwnerSocket) {
+        if (errorOut) *errorOut = "invalid socket handle";
+        return false;
+    }
+    return verifyPeerOwnerSidWin(static_cast<SOCKET>(sock), errorOut, expectedSidOverride);
+}
+#endif
+
 int connectOwnerSocket(const std::string& path, int timeoutMs, std::string* errorOut) {
 #if defined(__unix__) || defined(__APPLE__)
     return connectUnixSocketVerified(path, timeoutMs, errorOut);
 #else
     (void)path;
     (void)timeoutMs;
-    if (errorOut) *errorOut = "Unix sockets are not available on this platform";
+    if (errorOut) *errorOut = "connectOwnerSocket(int) is POSIX-only; use connectOwnerSocketHandle";
     return -1;
 #endif
 }
@@ -319,7 +642,50 @@ bool DaemonCtlClient::ping(int timeoutMs) const {
 
 CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) const {
     CtlReply reply;
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+    std::string err;
+    const OwnerSocketHandle h = connectOwnerSocketHandle(socket_path_, timeoutMs, &err);
+    if (h == kInvalidOwnerSocket) {
+        reply.error_message = err;
+        return reply;
+    }
+    const SOCKET s = static_cast<SOCKET>(h);
+    const auto closeSock = [&]() { closeOwnerSocket(h); };
+
+    std::vector<std::uint8_t> body = encodeCtlCommand(commandMap);
+    if (body.size() > kMaxCtlFrameBytes) {
+        closeSock();
+        reply.error_message = "ctl request exceeds 32 MiB limit";
+        return reply;
+    }
+    std::vector<std::uint8_t> frame = encodeFramedMessage(body);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+
+    const bool wrote = writeAllWin(s, frame, deadline, &err);
+    std::array<std::uint8_t, 4> hdr{};
+    const auto readDeadline = wrote
+                                  ? deadline
+                                  : std::chrono::steady_clock::now() + std::chrono::milliseconds(1000);
+    if (!readExactWin(s, hdr, readDeadline, &err)) {
+        closeSock();
+        reply.error_message = err;
+        return reply;
+    }
+    const auto lenOpt = decodeFrameLength(hdr);
+    if (!lenOpt || *lenOpt > kMaxCtlFrameBytes) {
+        closeSock();
+        reply.error_message = "ctl reply frame length out of bounds";
+        return reply;
+    }
+    std::vector<std::uint8_t> resp(*lenOpt);
+    if (*lenOpt > 0 && !readExactWin(s, resp, readDeadline, &err)) {
+        closeSock();
+        reply.error_message = err;
+        return reply;
+    }
+    closeSock();
+    return decodeCtlReply(resp);
+#elif defined(__unix__) || defined(__APPLE__)
     std::string err;
     const int fd = connectUnixSocketVerified(socket_path_, timeoutMs, &err);
     if (fd < 0) {

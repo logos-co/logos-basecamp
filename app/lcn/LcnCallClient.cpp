@@ -10,7 +10,15 @@
 #include <chrono>
 #include <cstring>
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#define LCN_CALL_HAS_WIN32 1
+#elif defined(__unix__) || defined(__APPLE__)
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
@@ -79,6 +87,94 @@ QJsonValue variantToCliJson(const QVariant& v) {
     if (!v.isValid() || v.isNull()) return QJsonValue(QJsonValue::Null);
     return QJsonValue::fromVariant(v);
 }
+
+#ifdef LCN_CALL_HAS_WIN32
+
+constexpr std::uint8_t kWinTagStdout = 0x01u;
+constexpr std::uint8_t kWinTagStderr = 0x02u;
+constexpr std::uint8_t kWinTagReply = 0x03u;
+constexpr std::uint8_t kWinTagOutClosed = 0x08u;
+constexpr std::uint8_t kWinTagOutAck = 0x09u;
+
+int remainingMsWin(Clock::time_point deadline) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+    return left <= 0 ? 0 : static_cast<int>(std::min<long long>(left, 1 << 30));
+}
+
+bool waitSockWin(SOCKET s, short events, Clock::time_point deadline, QString* err) {
+    while (true) {
+        WSAPOLLFD pfd{};
+        pfd.fd = s;
+        pfd.events = events;
+        const int rem = remainingMsWin(deadline);
+        if (rem <= 0) {
+            if (err) *err = QStringLiteral("lcn_call socket timed out");
+            return false;
+        }
+        const int r = ::WSAPoll(&pfd, 1, rem);
+        if (r > 0) return true;
+        if (r == 0) {
+            if (err) *err = QStringLiteral("lcn_call socket timed out");
+            return false;
+        }
+        const int werr = ::WSAGetLastError();
+        if (werr != WSAEINTR) {
+            if (err) *err = QStringLiteral("WSAPoll failed: %1").arg(werr);
+            return false;
+        }
+    }
+}
+
+bool sendAllWin(SOCKET s, const std::uint8_t* data, std::size_t len, Clock::time_point deadline, QString* err) {
+    std::size_t sent = 0;
+    while (sent < len) {
+        const int chunk = static_cast<int>(std::min<std::size_t>(len - sent, 1u << 20));
+        const int n = ::send(s, reinterpret_cast<const char*>(data + sent), chunk, 0);
+        if (n > 0) {
+            sent += static_cast<std::size_t>(n);
+            continue;
+        }
+        const int werr = ::WSAGetLastError();
+        if (n == SOCKET_ERROR && (werr == WSAEWOULDBLOCK || werr == WSAEINTR)) {
+            if (!waitSockWin(s, POLLWRNORM, deadline, err)) return false;
+            continue;
+        }
+        if (err) *err = QStringLiteral("send to lcn_call failed: WSA %1").arg(werr);
+        return false;
+    }
+    return true;
+}
+
+bool recvExactWin(SOCKET s, std::uint8_t* dst, std::size_t len, Clock::time_point deadline, QString* err) {
+    std::size_t got = 0;
+    while (got < len) {
+        const int chunk = static_cast<int>(std::min<std::size_t>(len - got, 1u << 20));
+        const int n = ::recv(s, reinterpret_cast<char*>(dst + got), chunk, 0);
+        if (n > 0) {
+            got += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n == 0) {
+            if (err) *err = QStringLiteral("lcn_call closed the connection before it finished");
+            return false;
+        }
+        const int werr = ::WSAGetLastError();
+        if (werr == WSAEWOULDBLOCK || werr == WSAEINTR) {
+            if (!waitSockWin(s, POLLRDNORM, deadline, err)) return false;
+            continue;
+        }
+        if (err) *err = QStringLiteral("recv from lcn_call failed: WSA %1").arg(werr);
+        return false;
+    }
+    return true;
+}
+
+bool sendControlTagWin(SOCKET s, std::uint8_t tag, Clock::time_point deadline) {
+    const std::uint8_t hdr[5] = {tag, 0, 0, 0, 0};
+    return sendAllWin(s, hdr, sizeof(hdr), deadline, nullptr);
+}
+
+#endif  // LCN_CALL_HAS_WIN32
 
 #ifdef LCN_CALL_HAS_POSIX
 
@@ -370,7 +466,152 @@ LcnCallResult LcnCallClient::run(const Value& command, int timeoutMs) const {
 LcnCallResult LcnCallClient::runOnce(const Value& command, int timeoutMs, bool* connectFailed) const {
     LcnCallResult r;
     *connectFailed = false;
-#ifndef LCN_CALL_HAS_POSIX
+#if defined(LCN_CALL_HAS_WIN32)
+    const auto deadline = Clock::now() + std::chrono::milliseconds(std::max(timeoutMs, 1));
+    std::string cerr;
+    const OwnerSocketHandle h = connectOwnerSocketHandle(
+        m_socketPath.toStdString(), std::max(1, std::min(timeoutMs, 5000)), &cerr);
+    if (h == kInvalidOwnerSocket) {
+        *connectFailed = true;
+        r.error = QString::fromStdString(cerr);
+        return r;
+    }
+    const SOCKET s = static_cast<SOCKET>(h);
+    auto closeSock = [&]() { closeOwnerSocket(h); };
+
+    const std::vector<std::uint8_t> body =
+        encodeCliMessage(command, static_cast<std::uint32_t>(std::max(timeoutMs, 0)), 0);
+    std::vector<std::uint8_t> frame(4 + body.size());
+    const auto len = static_cast<std::uint32_t>(body.size());
+    frame[0] = static_cast<std::uint8_t>(len >> 24);
+    frame[1] = static_cast<std::uint8_t>(len >> 16);
+    frame[2] = static_cast<std::uint8_t>(len >> 8);
+    frame[3] = static_cast<std::uint8_t>(len);
+    std::copy(body.begin(), body.end(), frame.begin() + 4);
+
+    if (!sendAllWin(s, frame.data(), frame.size(), deadline, &r.error)) {
+        closeSock();
+        return r;
+    }
+
+    // Initial untagged 4-byte-length reply (`accepted` | `refused` | `done`).
+    std::uint8_t initHdr[4]{};
+    if (!recvExactWin(s, initHdr, sizeof(initHdr), deadline, &r.error)) {
+        closeSock();
+        return r;
+    }
+    const std::uint32_t initLen = (std::uint32_t(initHdr[0]) << 24) | (std::uint32_t(initHdr[1]) << 16) |
+                                  (std::uint32_t(initHdr[2]) << 8) | std::uint32_t(initHdr[3]);
+    if (initLen == 0 || initLen > kCliMaxFrameBytes) {
+        r.error = QStringLiteral("lcn_call sent an invalid initial frame of %1 bytes").arg(initLen);
+        closeSock();
+        return r;
+    }
+    std::vector<std::uint8_t> initBody(initLen);
+    if (!recvExactWin(s, initBody.data(), initBody.size(), deadline, &r.error)) {
+        closeSock();
+        return r;
+    }
+    QString derr;
+    const auto initReply = decodeCliReply(initBody, &derr);
+    if (!initReply) {
+        r.error = derr;
+        closeSock();
+        return r;
+    }
+    if (initReply->status == QLatin1String("refused")) {
+        r.refusedReason = initReply->reason;
+        r.error = QStringLiteral("lcn_call refused the command (%1)%2")
+                      .arg(initReply->reason,
+                           initReply->message.isEmpty() ? QString() : QStringLiteral(": ") + initReply->message);
+        closeSock();
+        return r;
+    }
+    if (initReply->status == QLatin1String("done")) {
+        r.transportOk = true;
+        r.exit = initReply->exit;
+        closeSock();
+        return r;
+    }
+
+    // Post-`accepted` Windows framed stream (`logos_daemon/cli/wire.nim`).
+    bool overflow = false;
+    while (true) {
+        if (remainingMsWin(deadline) <= 0) {
+            ::shutdown(s, SD_SEND);
+            r.error = QStringLiteral("lcn_call did not finish within %1 ms").arg(timeoutMs);
+            break;
+        }
+        std::uint8_t tagHdr[5]{};
+        if (!recvExactWin(s, tagHdr, sizeof(tagHdr), deadline, &r.error)) {
+            break;
+        }
+        const std::uint8_t tag = tagHdr[0];
+        const std::uint32_t flen = (std::uint32_t(tagHdr[1]) << 24) | (std::uint32_t(tagHdr[2]) << 16) |
+                                   (std::uint32_t(tagHdr[3]) << 8) | std::uint32_t(tagHdr[4]);
+        if (tag == kWinTagStdout || tag == kWinTagStderr) {
+            if (flen > 4u * 1024u * 1024u) {
+                r.error = QStringLiteral("oversized output frame from lcn_call");
+                break;
+            }
+            std::vector<std::uint8_t> payload(flen);
+            if (flen > 0 && !recvExactWin(s, payload.data(), payload.size(), deadline, &r.error)) {
+                break;
+            }
+            if (tag == kWinTagStdout) {
+                const qsizetype room = kCliMaxOutputBytes - r.stdoutBytes.size();
+                if (room > 0 && flen > 0) {
+                    r.stdoutBytes.append(reinterpret_cast<const char*>(payload.data()),
+                                         static_cast<qsizetype>(std::min<std::size_t>(static_cast<std::size_t>(room), flen)));
+                }
+                if (static_cast<qsizetype>(flen) > room) {
+                    overflow = true;
+                    (void)sendControlTagWin(s, kWinTagOutClosed, deadline);
+                } else {
+                    (void)sendControlTagWin(s, kWinTagOutAck, deadline);
+                }
+            } else {
+                const qsizetype room = (1024 * 1024) - r.stderrBytes.size();
+                if (room > 0 && flen > 0) {
+                    r.stderrBytes.append(reinterpret_cast<const char*>(payload.data()),
+                                         static_cast<qsizetype>(std::min<std::size_t>(static_cast<std::size_t>(room), flen)));
+                }
+            }
+        } else if (tag == kWinTagReply) {
+            if (flen == 0 || flen > kCliMaxFrameBytes) {
+                r.error = QStringLiteral("lcn_call sent a reply frame of %1 bytes").arg(flen);
+                break;
+            }
+            std::vector<std::uint8_t> payload(flen);
+            if (!recvExactWin(s, payload.data(), payload.size(), deadline, &r.error)) {
+                break;
+            }
+            const auto reply = decodeCliReply(payload, &derr);
+            if (!reply) {
+                r.error = derr;
+                break;
+            }
+            if (reply->status == QLatin1String("done")) {
+                r.transportOk = true;
+                r.exit = reply->exit;
+                r.error.clear();
+            } else if (reply->status == QLatin1String("refused")) {
+                r.refusedReason = reply->reason;
+                r.error = QStringLiteral("lcn_call refused the command (%1)%2")
+                              .arg(reply->reason,
+                                   reply->message.isEmpty() ? QString() : QStringLiteral(": ") + reply->message);
+            }
+            break;
+        } else {
+            r.error = QStringLiteral("unexpected frame tag %1 from lcn_call").arg(tag);
+            break;
+        }
+    }
+    closeSock();
+    if (overflow && r.error.isEmpty()) r.error = QStringLiteral("lcn_call's output passed 32 MiB");
+    if (auto env = parseCliEnvelope(r.stdoutBytes)) r.envelope = *env;
+    return r;
+#elif !defined(LCN_CALL_HAS_POSIX)
     (void)command;
     (void)timeoutMs;
     r.error = QStringLiteral("lcn_call's socket needs a POSIX system");

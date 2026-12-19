@@ -29,6 +29,9 @@ target_include_directories(basecamp_launcher_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/../app"
 )
 target_link_libraries(basecamp_launcher_core PUBLIC LogosSdk::sdk)
+if(WIN32)
+    target_link_libraries(basecamp_launcher_core PUBLIC ws2_32 advapi32 bcrypt)
+endif()
 
 set(LAUNCHER_SOURCES
     main.cpp
@@ -51,7 +54,11 @@ target_link_libraries(LogosBasecamp PRIVATE
     "${LCN_BLAKE3_LIB}"
 )
 
-if(APPLE)
+if(WIN32)
+    # Windows GUI subsystem (00000002): zero console window flash on launch (NC-P6-12).
+    set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE ON)
+    target_link_libraries(LogosBasecamp PRIVATE ws2_32 advapi32 bcrypt)
+elseif(APPLE)
     target_link_libraries(LogosBasecamp PRIVATE "-framework AppKit" "-framework Carbon")
 elseif(UNIX)
     set_target_properties(LogosBasecamp PROPERTIES

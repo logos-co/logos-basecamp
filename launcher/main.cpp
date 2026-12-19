@@ -34,7 +34,6 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -43,9 +42,20 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <thread>
 #include <sstream>
 #include <string>
+#include <vector>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#include <bcrypt.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#include <vector>
+#endif
 
 #if defined(__APPLE__)
 #include "macos_launcher.h"
@@ -62,6 +72,82 @@ void handleTermSignal(int) {
     gStopRequested = 1;
 }
 
+#if defined(_WIN32)
+std::wstring utf8ToWide(const std::string& s) {
+    if (s.empty()) return {};
+    const int need = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (need <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(need), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), need);
+    return out;
+}
+
+std::string wideToUtf8(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int need = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                                           nullptr, 0, nullptr, nullptr);
+    if (need <= 0) return {};
+    std::string out(static_cast<std::size_t>(need), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
+                          out.data(), need, nullptr, nullptr);
+    return out;
+}
+
+struct WinSelfOnlySec {
+    SECURITY_DESCRIPTOR sd{};
+    SECURITY_ATTRIBUTES sa{};
+    PACL acl = nullptr;
+    std::vector<std::uint8_t> tokBuf;
+    bool valid = false;
+
+    WinSelfOnlySec() {
+        HANDLE tok = nullptr;
+        if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &tok)) return;
+        DWORD needed = 0;
+        ::GetTokenInformation(tok, TokenUser, nullptr, 0, &needed);
+        if (needed == 0) {
+            ::CloseHandle(tok);
+            return;
+        }
+        tokBuf.resize(needed);
+        if (!::GetTokenInformation(tok, TokenUser, tokBuf.data(), needed, &needed)) {
+            ::CloseHandle(tok);
+            return;
+        }
+        ::CloseHandle(tok);
+        auto* tu = reinterpret_cast<TOKEN_USER*>(tokBuf.data());
+        if (!tu || !tu->User.Sid) return;
+        EXPLICIT_ACCESS_W ea{};
+        ea.grfAccessPermissions = GENERIC_ALL;
+        ea.grfAccessMode = SET_ACCESS;
+        ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
+        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+        ea.Trustee.ptstrName = reinterpret_cast<LPWSTR>(tu->User.Sid);
+        if (::SetEntriesInAclW(1, &ea, nullptr, &acl) != ERROR_SUCCESS) return;
+        if (!::InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION)) return;
+        if (!::SetSecurityDescriptorDacl(&sd, TRUE, acl, FALSE)) return;
+        if (!::SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return;
+        sa.nLength = sizeof(sa);
+        sa.lpSecurityDescriptor = &sd;
+        sa.bInheritHandle = FALSE;
+        valid = true;
+    }
+
+    ~WinSelfOnlySec() {
+        if (acl) ::LocalFree(acl);
+    }
+};
+
+unsigned long currentPid() {
+    return static_cast<unsigned long>(::GetCurrentProcessId());
+}
+#else
+unsigned long currentPid() {
+    return static_cast<unsigned long>(::getpid());
+}
+#endif
+
 std::optional<std::string> selfExecutablePath() {
 #if defined(__linux__)
     std::vector<char> buf(4096);
@@ -75,6 +161,18 @@ std::optional<std::string> selfExecutablePath() {
     std::vector<char> buf(sz + 1);
     if (_NSGetExecutablePath(buf.data(), &sz) != 0) return std::nullopt;
     return fs::canonical(buf.data()).string();
+#elif defined(_WIN32)
+    std::wstring buf(4096, L'\0');
+    for (;;) {
+        const DWORD n = ::GetModuleFileNameW(nullptr, buf.data(), static_cast<DWORD>(buf.size()));
+        if (n == 0) return std::nullopt;
+        if (n < buf.size() - 1) {
+            buf.resize(n);
+            return wideToUtf8(buf);
+        }
+        if (buf.size() >= 32768) return std::nullopt;
+        buf.resize(buf.size() * 2, L'\0');
+    }
 #else
     return std::nullopt;
 #endif
@@ -97,10 +195,48 @@ std::optional<std::string> readFileText(const fs::path& p) {
 
 std::string generateUuidV4();
 
-// [B1A-R6] Atomic owner-only file write using O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC + fsync + rename.
-bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, mode_t mode) {
-    const fs::path tmp = p.string() + ".tmp." + std::to_string(::getpid()) + "." + generateUuidV4().substr(0, 8);
-    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
+// [B1A-R6, WS6-4] Atomic owner-only file write:
+//   - POSIX: O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC + fsync + rename.
+//   - Windows: CreateFileW(CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT) + self-only DACL + FlushFileBuffers + MoveFileExW.
+bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, unsigned int mode) {
+    const fs::path tmp = p.string() + ".tmp." + std::to_string(currentPid()) + "." + generateUuidV4().substr(0, 8);
+#if defined(_WIN32)
+    (void)mode;
+    WinSelfOnlySec sec;
+    if (!sec.valid) return false;
+    const std::wstring tmpW = utf8ToWide(tmp.string());
+    const std::wstring dstW = utf8ToWide(p.string());
+    HANDLE h = ::CreateFileW(tmpW.c_str(), GENERIC_WRITE, 0, &sec.sa, CREATE_NEW,
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    std::size_t off = 0;
+    while (off < bytes.size()) {
+        const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - off, 1u << 20));
+        DWORD wrote = 0;
+        if (!::WriteFile(h, bytes.data() + off, chunk, &wrote, nullptr) || wrote == 0) {
+            ::CloseHandle(h);
+            ::DeleteFileW(tmpW.c_str());
+            return false;
+        }
+        off += static_cast<std::size_t>(wrote);
+    }
+    if (!::FlushFileBuffers(h)) {
+        ::CloseHandle(h);
+        ::DeleteFileW(tmpW.c_str());
+        return false;
+    }
+    if (!::CloseHandle(h)) {
+        ::DeleteFileW(tmpW.c_str());
+        return false;
+    }
+    if (!::MoveFileExW(tmpW.c_str(), dstW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        ::DeleteFileW(tmpW.c_str());
+        return false;
+    }
+    return true;
+#else
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                          static_cast<mode_t>(mode));
     if (fd < 0) return false;
     std::size_t off = 0;
     while (off < bytes.size()) {
@@ -129,6 +265,7 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
         return false;
     }
     return true;
+#endif
 }
 
 std::optional<std::array<std::uint8_t, 32>> parseHex32(std::string s) {
@@ -287,9 +424,16 @@ std::optional<ParsedLcnbdContract> parseLcnbdContract(const fs::path& lcnbdPath)
 }
 
 std::string generateUuidV4() {
-    std::random_device rd;
     std::array<std::uint8_t, 16> b{};
+#if defined(_WIN32)
+    if (::BCryptGenRandom(nullptr, b.data(), static_cast<ULONG>(b.size()), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+        std::random_device rd;
+        for (auto& x : b) x = static_cast<std::uint8_t>(rd() & 0xffu);
+    }
+#else
+    std::random_device rd;
     for (auto& x : b) x = static_cast<std::uint8_t>(rd() & 0xffu);
+#endif
     b[6] = static_cast<std::uint8_t>((b[6] & 0x0fu) | 0x40u);
     b[8] = static_cast<std::uint8_t>((b[8] & 0x3fu) | 0x80u);
     char buf[37];
@@ -304,8 +448,23 @@ bool ensureDir0700(const fs::path& dir) {
     std::error_code ec;
     fs::create_directories(dir, ec);
     if (ec) return false;
+#if defined(_WIN32)
+    WinSelfOnlySec sec;
+    if (!sec.valid) return false;
+    std::wstring wdir = utf8ToWide(dir.string());
+    const DWORD r = ::SetNamedSecurityInfoW(
+        wdir.data(),
+        SE_FILE_OBJECT,
+        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        nullptr,
+        nullptr,
+        sec.acl,
+        nullptr);
+    return r == ERROR_SUCCESS;
+#else
     ::chmod(dir.c_str(), 0700);
     return true;
+#endif
 }
 
 std::string envOr(const char* name, const std::string& fallback) {
@@ -356,13 +515,21 @@ void printUsage() {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(_WIN32)
+    const std::string localAppData = envOr("LOCALAPPDATA", envOr("USERPROFILE", envOr("TEMP", "C:\\Temp")));
+    const std::string stateBase = localAppData + "\\lcn-bc";
+    std::string sessionDir = stateBase + "\\s";
+    std::string userDir = localAppData + "\\LogosBasecamp";
+#else
     const std::string home = envOr("HOME", "/tmp");
     const std::string xdgState = envOr("XDG_STATE_HOME", home + "/.local/state");
     const std::string xdgData = envOr("XDG_DATA_HOME", home + "/.local/share");
 
-    std::string sessionDir = xdgState + "/logos-basecamp/session";
-    bool sessionDirExplicit = false;
+    const std::string stateBase = xdgState + "/logos-basecamp";
+    std::string sessionDir = stateBase + "/session";
     std::string userDir = xdgData + "/logos-basecamp";
+#endif
+    bool sessionDirExplicit = false;
     bool userDirExplicit = false;
     std::string nodeMode = "managed";
     std::optional<std::string> remoteEndpoint;
@@ -457,7 +624,7 @@ int main(int argc, char** argv) {
     if (!sessionDirExplicit && userDirExplicit) {
         sessionDir = (fs::path(userDir) / "session").string();
     } else if (!sessionDirExplicit && newInstance) {
-        sessionDir = (fs::path(xdgState) / "logos-basecamp" / ("session-" + std::to_string(::getpid()))).string();
+        sessionDir = (fs::path(stateBase) / ("session-" + std::to_string(currentPid()))).string();
     }
 
     if (nodeMode != "managed" && nodeMode != "external" && nodeMode != "remote") {
@@ -473,18 +640,28 @@ int main(int argc, char** argv) {
     const fs::path binDir = fs::path(*exeOpt).parent_path();
     const fs::path prefix = binDir.parent_path();
 
-    const fs::path logosdPath = binDir / "logosd";
-    const fs::path logosctlPath = binDir / "logosctl";
+#if defined(_WIN32)
+    constexpr const char* kExeExt = ".exe";
+#else
+    constexpr const char* kExeExt = "";
+#endif
+    const fs::path logosdPath = binDir / (std::string("logosd") + kExeExt);
+    const fs::path logosctlPath = binDir / (std::string("logosctl") + kExeExt);
     // [B1A-R2] Prefer canonical `libexec/logos-core/logos-module-host` matching `nix/app.nix`;
     // fall back to `bin/logos-module-host` only if absent.
-    fs::path moduleHostPath = prefix / "libexec" / "logos-core" / "logos-module-host";
-    if (!fs::exists(moduleHostPath) && fs::exists(binDir / "logos-module-host")) {
-        moduleHostPath = binDir / "logos-module-host";
+    fs::path moduleHostPath = prefix / "libexec" / "logos-core" / (std::string("logos-module-host") + kExeExt);
+    if (!fs::exists(moduleHostPath) && fs::exists(binDir / (std::string("logos-module-host") + kExeExt))) {
+        moduleHostPath = binDir / (std::string("logos-module-host") + kExeExt);
     }
-    const fs::path qtHostPath = binDir / "lcn-qt-host";
-    const fs::path qtViewHostPath = binDir / "lcn-qt-view-host";
+    const fs::path qtHostPath = binDir / (std::string("lcn-qt-host") + kExeExt);
+    const fs::path qtViewHostPath = binDir / (std::string("lcn-qt-view-host") + kExeExt);
 
-#if defined(__APPLE__)
+#if defined(_WIN32)
+    fs::path shellLibPath = prefix / "lib" / "logos-core" / "libbasecamp_shell.dll";
+    if (!fs::exists(shellLibPath) && fs::exists(prefix / "lib" / "logos-core" / "basecamp_shell.dll")) {
+        shellLibPath = prefix / "lib" / "logos-core" / "basecamp_shell.dll";
+    }
+#elif defined(__APPLE__)
     const fs::path shellLibPath = prefix / "lib" / "logos-core" / "libbasecamp_shell.dylib";
 #else
     const fs::path shellLibPath = prefix / "lib" / "logos-core" / "libbasecamp_shell.so";
@@ -633,11 +810,19 @@ int main(int argc, char** argv) {
 #if defined(__linux__)
     spec.qtViewHostPath = qtViewHostPath.string();
     spec.isLinux = true;
+    spec.isWindows = false;
     spec.useFormBGroup = false;
     spec.disclaimResponsibility = false;
     spec.forwardLdLibraryPathToQtHost = true;
+#elif defined(_WIN32)
+    spec.isLinux = false;
+    spec.isWindows = true;
+    spec.useFormBGroup = true;
+    spec.disclaimResponsibility = false;
+    spec.forwardLdLibraryPathToQtHost = false;
 #else
     spec.isLinux = false;
+    spec.isWindows = false;
     spec.useFormBGroup = true;
 #if defined(__APPLE__)
     spec.disclaimResponsibility = true;
@@ -647,13 +832,27 @@ int main(int argc, char** argv) {
     spec.forwardLdLibraryPathToQtHost = false;
 #endif
 
-    // Optional bundled `liblcn_call.so` override if present next to `libbasecamp_shell.so`.
-#if defined(__APPLE__)
+    // Resolve companion module shared library (`lib<stem>.{so,dylib}` on POSIX; `<stem>.dll` or
+    // `lib<stem>.dll` on Windows, since `logosd-nim` ships `lcn_call.dll` without a `lib` prefix).
+#if defined(_WIN32)
+    const char* kLibExt = ".dll";
+    auto resolveCompanionLib = [&](const std::string& stem) -> fs::path {
+        const fs::path bare = prefix / "lib" / "logos-core" / (stem + kLibExt);
+        if (fs::exists(bare)) return bare;
+        return prefix / "lib" / "logos-core" / ("lib" + stem + kLibExt);
+    };
+#elif defined(__APPLE__)
     const char* kLibExt = ".dylib";
+    auto resolveCompanionLib = [&](const std::string& stem) -> fs::path {
+        return prefix / "lib" / "logos-core" / ("lib" + stem + kLibExt);
+    };
 #else
     const char* kLibExt = ".so";
+    auto resolveCompanionLib = [&](const std::string& stem) -> fs::path {
+        return prefix / "lib" / "logos-core" / ("lib" + stem + kLibExt);
+    };
 #endif
-    const fs::path cliLibPath = prefix / "lib" / "logos-core" / (std::string("liblcn_call") + kLibExt);
+    const fs::path cliLibPath = resolveCompanionLib("lcn_call");
     if (fs::exists(cliLibPath)) {
         if (auto h = blake3File(cliLibPath)) {
             spec.cliLibPath = cliLibPath.string();
@@ -669,8 +868,8 @@ int main(int argc, char** argv) {
     const std::array<std::uint8_t, 32> emptyCatalogHash = blake3Bytes(emptyCatalogCbor);
     bool wiredLocalStore = false;
     {
-        const fs::path lsLib = prefix / "lib" / "logos-core" / (std::string("liblcn_local_store") + kLibExt);
-        const fs::path pmLib = prefix / "lib" / "logos-core" / (std::string("liblogos_package_manager") + kLibExt);
+        const fs::path lsLib = resolveCompanionLib("lcn_local_store");
+        const fs::path pmLib = resolveCompanionLib("logos_package_manager");
         const fs::path lsShare = shareRoot / "logos-core" / "lcn_local_store";
         const fs::path lsDeclPath = lsShare / "configuration-declaration.cbor";
         const fs::path lsDescPath = lsShare / "lcn_local_store.lcnbd";
@@ -746,8 +945,7 @@ int main(int argc, char** argv) {
     // as binding `"https"` so online HTTPS package installs work in cut-over B1-A sessions.
     bool wiredHttpsFetch = false;
     {
-        const fs::path hfLib =
-            prefix / "lib" / "logos-core" / (std::string("liblogos_https_fetch_module") + kLibExt);
+        const fs::path hfLib = resolveCompanionLib("logos_https_fetch_module");
         if (fs::exists(hfLib)) {
             if (auto hfHash = blake3File(hfLib)) {
                 logos::launcher::CompanionModuleSpec hf;
@@ -800,8 +998,7 @@ int main(int argc, char** argv) {
                     logFailure(sessionDir, "incomplete built-in Q5 app metadata: " + metaPath.string());
                     return 1;
                 }
-                const fs::path backLib =
-                    prefix / "lib" / "logos-core" / (std::string("lib") + *backendMod + kLibExt);
+                const fs::path backLib = resolveCompanionLib(*backendMod);
                 const fs::path backDeclPath =
                     prefix / "lib" / "logos-core" / (*backendMod + ".configuration-declaration.cbor");
                 const fs::path viewDir = appDir / *viewMod;
@@ -953,8 +1150,7 @@ int main(int argc, char** argv) {
     // (failing closed if primary root != root file) and populate `spec.intentsPolicy` +
     // provisioned config (`presenter: "shell"`, `confirm_requesters`, `restricted_intents`).
     {
-        const fs::path imLib =
-            prefix / "lib" / "logos-core" / (std::string("liblogos_intents_module") + kLibExt);
+        const fs::path imLib = resolveCompanionLib("logos_intents_module");
         const fs::path imDeclPath =
             prefix / "lib" / "logos-core" / "logos_intents_module.configuration-declaration.cbor";
         const fs::path imDescPath =
@@ -1094,7 +1290,10 @@ int main(int argc, char** argv) {
                              "refusing to delete it.\n";
                 return 1;
             }
-            ::chmod(sessPath.c_str(), 0700);
+            if (!ensureDir0700(sessPath)) {
+                logFailure(sessionDir, "failed to protect session directory " + sessPath.string());
+                return 1;
+            }
         }
         // [B1A-R6] Write temporary init config strictly inside the 0700 `userDir` (never `/tmp`).
         const fs::path tmpCfg =
@@ -1166,6 +1365,24 @@ int main(int argc, char** argv) {
         // (`qt-view-host` has no `env` key -> zero forwarded vars, never `LD_LIBRARY_PATH`).
         // [B1A-R5] Never forward plugin-hijack / view-widening vars (`QT_QPA_PLATFORMTHEME`,
         // `QT_PLUGIN_PATH`, `LCN_QT_QML_DIR`, `LCN_QT_PLUGINS_DIR`).
+#if defined(_WIN32)
+        std::vector<std::string> daemonEnvAllow = {
+            "SYSTEMROOT",
+            "WINDIR",
+            "TEMP",
+            "TMP",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "USERPROFILE",
+            "QT_QPA_PLATFORM",
+            "QT_SCALE_FACTOR",
+            "QT_AUTO_SCREEN_SCALE_FACTOR",
+            "QT_SCREEN_SCALE_FACTORS",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "HOME",
+        };
+#else
         std::vector<std::string> daemonEnvAllow = {
             "HOME",
             "DISPLAY",
@@ -1183,6 +1400,7 @@ int main(int argc, char** argv) {
         };
 #if defined(__linux__)
         daemonEnvAllow.push_back("LD_LIBRARY_PATH");
+#endif
 #endif
         std::string spawnErr;
         if (!logos::launcher::spawnDetachedDaemon(

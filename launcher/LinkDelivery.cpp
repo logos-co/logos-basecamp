@@ -1,17 +1,27 @@
 #include "LinkDelivery.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <aclapi.h>
+#else
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
-#include <thread>
 #include <unistd.h>
+#endif
 
 namespace logos::launcher {
 
@@ -33,6 +43,98 @@ bool hasControlBytes(const std::string& s) {
     return false;
 }
 
+#if defined(_WIN32)
+std::wstring utf8ToWideWin(const std::string& utf8) {
+    if (utf8.empty()) return {};
+    const int need = ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+    if (need <= 0) return {};
+    std::wstring out(static_cast<std::size_t>(need), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), out.data(), need);
+    return out;
+}
+
+std::wstring quoteWinArg(const std::wstring& arg) {
+    const bool needQuotes = arg.empty() || arg.find_first_of(L" \t\n\v\"") != std::wstring::npos;
+    if (!needQuotes) return arg;
+    std::wstring out;
+    out.push_back(L'"');
+    for (std::size_t i = 0; i < arg.size(); ++i) {
+        std::size_t backslashes = 0;
+        while (i < arg.size() && arg[i] == L'\\') {
+            ++backslashes;
+            ++i;
+        }
+        if (i == arg.size()) {
+            out.append(backslashes * 2, L'\\');
+            break;
+        } else if (arg[i] == L'"') {
+            out.append(backslashes * 2 + 1, L'\\');
+            out.push_back(L'"');
+        } else {
+            out.append(backslashes, L'\\');
+            out.push_back(arg[i]);
+        }
+    }
+    out.push_back(L'"');
+    return out;
+}
+
+std::wstring buildWinCommandLine(const std::string& program, const std::vector<std::string>& args) {
+    std::wstring cmd = quoteWinArg(utf8ToWideWin(program));
+    for (const auto& a : args) {
+        cmd.push_back(L' ');
+        cmd += quoteWinArg(utf8ToWideWin(a));
+    }
+    return cmd;
+}
+
+struct WinSelfOnlyDacl {
+    SECURITY_DESCRIPTOR sd{};
+    SECURITY_ATTRIBUTES sa{};
+    PACL acl = nullptr;
+    std::vector<std::uint8_t> tokBuf;
+    bool valid = false;
+
+    explicit WinSelfOnlyDacl(BOOL inherit) {
+        HANDLE tok = nullptr;
+        if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &tok)) return;
+        DWORD needed = 0;
+        ::GetTokenInformation(tok, TokenUser, nullptr, 0, &needed);
+        if (needed == 0) {
+            ::CloseHandle(tok);
+            return;
+        }
+        tokBuf.resize(needed);
+        if (!::GetTokenInformation(tok, TokenUser, tokBuf.data(), needed, &needed)) {
+            ::CloseHandle(tok);
+            return;
+        }
+        ::CloseHandle(tok);
+        auto* tu = reinterpret_cast<TOKEN_USER*>(tokBuf.data());
+        if (!tu || !tu->User.Sid) return;
+
+        EXPLICIT_ACCESS_W ea{};
+        ea.grfAccessPermissions = GENERIC_ALL;
+        ea.grfAccessMode = SET_ACCESS;
+        ea.grfInheritance = NO_INHERITANCE;
+        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
+        ea.Trustee.ptstrName = reinterpret_cast<LPWSTR>(tu->User.Sid);
+        if (::SetEntriesInAclW(1, &ea, nullptr, &acl) != ERROR_SUCCESS) return;
+        if (!::InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION)) return;
+        if (!::SetSecurityDescriptorDacl(&sd, TRUE, acl, FALSE)) return;
+        if (!::SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return;
+        sa.nLength = sizeof(sa);
+        sa.lpSecurityDescriptor = &sd;
+        sa.bInheritHandle = inherit;
+        valid = true;
+    }
+
+    ~WinSelfOnlyDacl() {
+        if (acl) ::LocalFree(acl);
+    }
+};
+#else
 void setCloseOnExec(int fd) {
     int flags = ::fcntl(fd, F_GETFD, 0);
     if (flags >= 0) ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
@@ -42,6 +144,7 @@ void setNonBlocking(int fd) {
     int flags = ::fcntl(fd, F_GETFL, 0);
     if (flags >= 0) ::fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 }
+#endif
 
 }  // namespace
 
@@ -90,6 +193,136 @@ ProcessCommand buildWaitWindowCommand(const std::string& logosctlPath,
 
 ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     ProcessResult res;
+#if defined(_WIN32)
+    // [P6-C6] Windows CreateProcessW + CreatePipe (non-inheritable parent ends, explicit
+    // PROC_THREAD_ATTRIBUTE_HANDLE_LIST, CREATE_NO_WINDOW): `cmd.stdinBytes` is piped strictly
+    // over stdin (NEVER in `lpCommandLine`).
+    SECURITY_ATTRIBUTES inheritable{};
+    inheritable.nLength = sizeof(inheritable);
+    inheritable.bInheritHandle = TRUE;
+
+    HANDLE inRead = nullptr, inWrite = nullptr;
+    HANDLE outRead = nullptr, outWrite = nullptr;
+    HANDLE errRead = nullptr, errWrite = nullptr;
+
+    auto closeAll = [&]() {
+        for (HANDLE* hp : {&inRead, &inWrite, &outRead, &outWrite, &errRead, &errWrite}) {
+            if (*hp) {
+                ::CloseHandle(*hp);
+                *hp = nullptr;
+            }
+        }
+    };
+
+    if (!::CreatePipe(&inRead, &inWrite, &inheritable, 0) ||
+        !::CreatePipe(&outRead, &outWrite, &inheritable, 0) ||
+        !::CreatePipe(&errRead, &errWrite, &inheritable, 0)) {
+        res.stdErr = "CreatePipe failed: Win32 error " + std::to_string(::GetLastError());
+        closeAll();
+        return res;
+    }
+
+    if (!::SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0) ||
+        !::SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0) ||
+        !::SetHandleInformation(errRead, HANDLE_FLAG_INHERIT, 0)) {
+        res.stdErr = "SetHandleInformation failed: Win32 error " + std::to_string(::GetLastError());
+        closeAll();
+        return res;
+    }
+
+    SIZE_T attrSize = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<std::uint8_t> attrBuf(attrSize);
+    auto* attrList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+    HANDLE inheritList[3] = {inRead, outWrite, errWrite};
+    if (!::InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize) ||
+        !::UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                     inheritList, sizeof(inheritList), nullptr, nullptr)) {
+        res.stdErr = "InitializeProcThreadAttributeList failed: Win32 error " + std::to_string(::GetLastError());
+        closeAll();
+        return res;
+    }
+
+    STARTUPINFOEXW siEx{};
+    siEx.StartupInfo.cb = sizeof(siEx);
+    siEx.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    siEx.StartupInfo.hStdInput = inRead;
+    siEx.StartupInfo.hStdOutput = outWrite;
+    siEx.StartupInfo.hStdError = errWrite;
+    siEx.lpAttributeList = attrList;
+
+    const std::wstring programW = utf8ToWideWin(cmd.program);
+    std::wstring cmdLineW = buildWinCommandLine(cmd.program, cmd.args);
+    std::vector<wchar_t> cmdMutable(cmdLineW.begin(), cmdLineW.end());
+    cmdMutable.push_back(L'\0');
+
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = ::CreateProcessW(
+        programW.c_str(),
+        cmdMutable.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+        nullptr,
+        nullptr,
+        &siEx.StartupInfo,
+        &pi);
+    const DWORD createErr = ok ? 0 : ::GetLastError();
+    ::DeleteProcThreadAttributeList(attrList);
+
+    ::CloseHandle(inRead);
+    inRead = nullptr;
+    ::CloseHandle(outWrite);
+    outWrite = nullptr;
+    ::CloseHandle(errWrite);
+    errWrite = nullptr;
+
+    if (!ok) {
+        res.stdErr = "CreateProcessW(" + cmd.program + ") failed: Win32 error " + std::to_string(createErr);
+        closeAll();
+        return res;
+    }
+
+    auto drainPipe = [](HANDLE h, std::string& dst) {
+        char buf[4096];
+        DWORD got = 0;
+        while (::ReadFile(h, buf, sizeof(buf), &got, nullptr) && got > 0) {
+            dst.append(buf, static_cast<std::size_t>(got));
+        }
+    };
+
+    std::thread outThread([&]() { drainPipe(outRead, res.stdOut); });
+    std::thread errThread([&]() { drainPipe(errRead, res.stdErr); });
+
+    std::size_t off = 0;
+    while (off < cmd.stdinBytes.size()) {
+        const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(cmd.stdinBytes.size() - off, 65536u));
+        DWORD wrote = 0;
+        if (!::WriteFile(inWrite, cmd.stdinBytes.data() + off, chunk, &wrote, nullptr) || wrote == 0) {
+            break;
+        }
+        off += static_cast<std::size_t>(wrote);
+    }
+    ::CloseHandle(inWrite);
+    inWrite = nullptr;
+
+    outThread.join();
+    errThread.join();
+    ::CloseHandle(outRead);
+    outRead = nullptr;
+    ::CloseHandle(errRead);
+    errRead = nullptr;
+
+    ::WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD exitCode = static_cast<DWORD>(-1);
+    if (::GetExitCodeProcess(pi.hProcess, &exitCode)) {
+        res.exitCode = static_cast<int>(exitCode);
+    }
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return res;
+#else
     int inPipe[2] = {-1, -1};
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
@@ -230,6 +463,7 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
         res.exitCode = -1;
     }
     return res;
+#endif
 }
 
 bool spawnDetachedDaemon(const std::string& program,
@@ -238,6 +472,124 @@ bool spawnDetachedDaemon(const std::string& program,
                          const std::string& logPath,
                          const std::vector<std::string>& envAllowlist,
                          std::string* errorOut) {
+#if defined(_WIN32)
+    // Build allowlisted Unicode environment block (sorted case-insensitively per Win32 spec).
+    std::vector<std::pair<std::wstring, std::wstring>> envPairs;
+    envPairs.reserve(envAllowlist.size());
+    for (const auto& key : envAllowlist) {
+        if (key.empty() || key.find('=') != std::string::npos) continue;
+        const std::wstring wkey = utf8ToWideWin(key);
+        const DWORD need = ::GetEnvironmentVariableW(wkey.c_str(), nullptr, 0);
+        if (need == 0) continue;
+        std::wstring wval(need, L'\0');
+        const DWORD got = ::GetEnvironmentVariableW(wkey.c_str(), wval.data(), need);
+        if (got == 0 && ::GetLastError() != ERROR_SUCCESS) continue;
+        wval.resize(got);
+        envPairs.emplace_back(wkey, std::move(wval));
+    }
+    std::sort(envPairs.begin(), envPairs.end(), [](const auto& a, const auto& b) {
+        return ::_wcsicmp(a.first.c_str(), b.first.c_str()) < 0;
+    });
+    std::vector<wchar_t> envBlock;
+    for (const auto& [k, v] : envPairs) {
+        envBlock.insert(envBlock.end(), k.begin(), k.end());
+        envBlock.push_back(L'=');
+        envBlock.insert(envBlock.end(), v.begin(), v.end());
+        envBlock.push_back(L'\0');
+    }
+    if (envBlock.empty()) envBlock.push_back(L'\0');
+    envBlock.push_back(L'\0');
+
+    SECURITY_ATTRIBUTES inheritable{};
+    inheritable.nLength = sizeof(inheritable);
+    inheritable.bInheritHandle = TRUE;
+
+    HANDLE hNull = ::CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 &inheritable, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hNull == INVALID_HANDLE_VALUE) {
+        if (errorOut) *errorOut = "CreateFileW(NUL) failed: Win32 error " + std::to_string(::GetLastError());
+        return false;
+    }
+
+    WinSelfOnlyDacl logDacl(TRUE);
+    if (!logDacl.valid) {
+        ::CloseHandle(hNull);
+        if (errorOut) *errorOut = "failed to build self-only DACL for daemon log";
+        return false;
+    }
+    const std::wstring logPathW = utf8ToWideWin(logPath);
+    HANDLE hLog = ::CreateFileW(logPathW.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                &logDacl.sa, CREATE_ALWAYS,
+                                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (hLog == INVALID_HANDLE_VALUE) {
+        const DWORD e = ::GetLastError();
+        ::CloseHandle(hNull);
+        if (errorOut) *errorOut = "CreateFileW(" + logPath + ") failed: Win32 error " + std::to_string(e);
+        return false;
+    }
+    FILE_BASIC_INFO binfo{};
+    if (!::GetFileInformationByHandleEx(hLog, FileBasicInfo, &binfo, sizeof(binfo)) ||
+        (binfo.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) {
+        ::CloseHandle(hLog);
+        ::CloseHandle(hNull);
+        if (errorOut) *errorOut = "refused non-regular or reparse-point daemon log path: " + logPath;
+        return false;
+    }
+
+    SIZE_T attrSize = 0;
+    ::InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+    std::vector<std::uint8_t> attrBuf(attrSize);
+    auto* attrList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrBuf.data());
+    HANDLE inheritList[2] = {hNull, hLog};
+    if (!::InitializeProcThreadAttributeList(attrList, 1, 0, &attrSize) ||
+        !::UpdateProcThreadAttribute(attrList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                     inheritList, sizeof(inheritList), nullptr, nullptr)) {
+        ::CloseHandle(hLog);
+        ::CloseHandle(hNull);
+        if (errorOut) *errorOut = "InitializeProcThreadAttributeList failed";
+        return false;
+    }
+
+    STARTUPINFOEXW siEx{};
+    siEx.StartupInfo.cb = sizeof(siEx);
+    siEx.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    siEx.StartupInfo.hStdInput = hNull;
+    siEx.StartupInfo.hStdOutput = hLog;
+    siEx.StartupInfo.hStdError = hLog;
+    siEx.lpAttributeList = attrList;
+
+    const std::wstring programW = utf8ToWideWin(program);
+    std::wstring cmdLineW = buildWinCommandLine(program, args);
+    std::vector<wchar_t> cmdMutable(cmdLineW.begin(), cmdLineW.end());
+    cmdMutable.push_back(L'\0');
+    const std::wstring workDirW = utf8ToWideWin(workDir);
+
+    PROCESS_INFORMATION pi{};
+    const DWORD flags = CREATE_NO_WINDOW | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP |
+                        CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    const BOOL ok = ::CreateProcessW(
+        programW.c_str(),
+        cmdMutable.data(),
+        nullptr,
+        nullptr,
+        TRUE,
+        flags,
+        envBlock.data(),
+        workDirW.empty() ? nullptr : workDirW.c_str(),
+        &siEx.StartupInfo,
+        &pi);
+    const DWORD createErr = ok ? 0 : ::GetLastError();
+    ::DeleteProcThreadAttributeList(attrList);
+    ::CloseHandle(hLog);
+    ::CloseHandle(hNull);
+    if (!ok) {
+        if (errorOut) *errorOut = "CreateProcessW(" + program + ") failed: Win32 error " + std::to_string(createErr);
+        return false;
+    }
+    ::CloseHandle(pi.hThread);
+    ::CloseHandle(pi.hProcess);
+    return true;
+#else
     // Build filtered environment before fork (strictly allowlisted vars, no ambient leakage).
     std::vector<std::string> envStrings;
     envStrings.reserve(envAllowlist.size());
@@ -326,6 +678,7 @@ bool spawnDetachedDaemon(const std::string& program,
         return false;
     }
     return true;
+#endif
 }
 
 bool deliverOpenLink(const std::string& logosctlPath,

@@ -416,24 +416,37 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         createdInstances.insert(mod, *instance);
     }
 
-    // 5. Run D1 `configure-module-install` on every created module (no-op for non-view modules).
+    // 5. Run D1 `configure-module-install` on every created module (Windows: both backend `"plain"`
+    //    and view `"qt-host"`; POSIX: view modules). Roll back configured entries on partial failure (`P6-C8`).
+    QStringList configuredModules;
+    auto rollbackConfigured = [&]() {
+        if (!ops.clearInstall) return;
+        for (int i = configuredModules.size() - 1; i >= 0; --i) {
+            const QString& cm = configuredModules.at(i);
+            QString clrErr;
+            (void)ops.clearInstall(cm, createdInstances.value(cm), &clrErr);
+        }
+    };
     if (ops.configureInstall) {
         for (const QString& mod : targetModules) {
             const QString inst = createdInstances.value(mod);
             QString cfgErr;
             if (!ops.configureInstall(mod, inst, &cfgErr)) {
+                rollbackConfigured();
                 return fail(QStringLiteral("failed"),
                             QStringLiteral("%1 %2 created instance %3, but host/view configuration failed: %4")
                                 .arg(plan.package, plan.version, inst, cfgErr));
             }
+            configuredModules << mod;
         }
     }
 
-    // 6. [B1A-R9] Issue per-install CA grants (`Option A2` `grant-provider-access` for
+    // 6. [B1A-R9, P6-C8] Issue per-install CA grants (`Option A2` `grant-provider-access` for
     //    `<app>_view -> <app>_backend` + `lcn_call grant issue` for companion contracts).
     if (ops.issueGrants) {
         QString grantErr;
         if (!ops.issueGrants(*record, createdInstances, &grantErr)) {
+            rollbackConfigured();
             return fail(QStringLiteral("failed"),
                         QStringLiteral("%1 %2 created instances, but capability grants failed: %3")
                             .arg(plan.package, plan.version, grantErr));

@@ -125,9 +125,10 @@ std::vector<std::uint8_t> DaemonConfigBuilder::encodeShellConfig(const ShellConf
 }
 
 Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
-    // [B1-B, G1266] Form B shared host group `"ui"` is active on macOS/non-Linux platforms
+    // [B1-B, WS6-4, G1266] Form B shared host group `"ui"` is active on macOS and Windows
     // (or whenever explicitly requested via `useFormBGroup` in tests).
-    const bool formB = spec.useFormBGroup || !spec.isLinux;
+    const bool isLinuxEffective = spec.isLinux && !spec.isWindows;
+    const bool formB = spec.useFormBGroup || !isLinuxEffective;
 
     // 1. runtime section
     std::vector<Entry> rtEntries;
@@ -135,46 +136,97 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     if (!spec.moduleHostPath.empty()) {
         rtEntries.push_back(Entry{Value::text("module_host"), Value::text(spec.moduleHostPath)});
     }
-    rtEntries.push_back(Entry{
-        Value::text("module_host_env"),
-        Value::array({Value::text("SSL_CERT_FILE"), Value::text("SSL_CERT_DIR")}),
-    });
+    if (spec.isWindows) {
+        rtEntries.push_back(Entry{
+            Value::text("module_host_env"),
+            Value::array({
+                Value::text("SYSTEMROOT"),
+                Value::text("WINDIR"),
+                Value::text("TEMP"),
+                Value::text("TMP"),
+                Value::text("SSL_CERT_FILE"),
+                Value::text("SSL_CERT_DIR"),
+            }),
+        });
+    } else {
+        rtEntries.push_back(Entry{
+            Value::text("module_host_env"),
+            Value::array({Value::text("SSL_CERT_FILE"), Value::text("SSL_CERT_DIR")}),
+        });
+    }
 
-    // Named host programs (`G1121`, `G1260`, `G1266`, `B1` §13.2 #2):
-    //   - `qt-host`: runs `basecamp_shell` (and Form B `"ui"` group on macOS with
-    //     `disclaim_responsibility: true` `[G1101]`); forwards GUI/Qt env (+ `LD_LIBRARY_PATH` on Linux).
+    // Named host programs (`G1121`, `G1127`, `G1260`, `G1266`, `O11`, `B1` §13.2 #2):
+    //   - `qt-host`: runs `basecamp_shell` (and Form B `"ui"` group on macOS/Windows;
+    //     `disclaim_responsibility: true` is macOS-only `[G1101]`); forwards GUI/Qt env.
     //   - `qt-view-host`: Linux Form A only; runs sandboxed Q5 views with empty `env`!
+    //   - `plain`: Windows explicit plain-host program (`logos-module-host.exe`, `[G1127, O11]`)
+    //     for unsandboxed `placement: "process"` backends.
     std::vector<Value> hostPrograms;
     if (!spec.qtHostPath.empty()) {
-        std::vector<std::string> qtHostEnv = {
-            "DISPLAY",
-            "WAYLAND_DISPLAY",
-            "XDG_RUNTIME_DIR",
-            "XDG_SESSION_TYPE",
-            "QT_QPA_PLATFORM",
-            "QT_SCALE_FACTOR",
-            "QT_AUTO_SCREEN_SCALE_FACTOR",
-            "QT_SCREEN_SCALE_FACTORS",
-            "XAUTHORITY",
-            "DBUS_SESSION_BUS_ADDRESS",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-            "HOME",
-        };
-        if (spec.isLinux && spec.forwardLdLibraryPathToQtHost) {
-            qtHostEnv.push_back("LD_LIBRARY_PATH");
+        std::vector<std::string> qtHostEnv;
+        if (spec.isWindows) {
+            qtHostEnv = {
+                "SYSTEMROOT",
+                "WINDIR",
+                "TEMP",
+                "TMP",
+                "LOCALAPPDATA",
+                "APPDATA",
+                "USERPROFILE",
+                "QT_QPA_PLATFORM",
+                "QT_SCALE_FACTOR",
+                "QT_AUTO_SCREEN_SCALE_FACTOR",
+                "QT_SCREEN_SCALE_FACTORS",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+                "HOME",
+            };
+        } else {
+            qtHostEnv = {
+                "DISPLAY",
+                "WAYLAND_DISPLAY",
+                "XDG_RUNTIME_DIR",
+                "XDG_SESSION_TYPE",
+                "QT_QPA_PLATFORM",
+                "QT_SCALE_FACTOR",
+                "QT_AUTO_SCREEN_SCALE_FACTOR",
+                "QT_SCREEN_SCALE_FACTORS",
+                "XAUTHORITY",
+                "DBUS_SESSION_BUS_ADDRESS",
+                "SSL_CERT_FILE",
+                "SSL_CERT_DIR",
+                "HOME",
+            };
+            if (isLinuxEffective && spec.forwardLdLibraryPathToQtHost) {
+                qtHostEnv.push_back("LD_LIBRARY_PATH");
+            }
         }
         std::vector<Value> envVals;
         envVals.reserve(qtHostEnv.size());
         for (const auto& k : qtHostEnv) envVals.push_back(Value::text(k));
         std::vector<Entry> qtHostEntries;
-        if (spec.disclaimResponsibility && !spec.isLinux) {
+        if (spec.disclaimResponsibility && !isLinuxEffective && !spec.isWindows) {
             qtHostEntries.push_back(Entry{Value::text("disclaim_responsibility"), Value::boolean(true)});
         }
         qtHostEntries.push_back(Entry{Value::text("env"), Value::array(std::move(envVals))});
         qtHostEntries.push_back(Entry{Value::text("name"), Value::text(kQtHostProgram)});
         qtHostEntries.push_back(Entry{Value::text("path"), Value::text(spec.qtHostPath)});
         hostPrograms.push_back(Value::map(std::move(qtHostEntries)));
+    }
+    if (spec.isWindows && !spec.moduleHostPath.empty()) {
+        hostPrograms.push_back(Value::map({
+            Entry{Value::text("env"),
+                  Value::array({
+                      Value::text("SYSTEMROOT"),
+                      Value::text("WINDIR"),
+                      Value::text("TEMP"),
+                      Value::text("TMP"),
+                      Value::text("SSL_CERT_FILE"),
+                      Value::text("SSL_CERT_DIR"),
+                  })},
+            Entry{Value::text("name"), Value::text(kPlainHostProgram)},
+            Entry{Value::text("path"), Value::text(spec.moduleHostPath)},
+        }));
     }
     if (!formB && !spec.qtViewHostPath.empty()) {
         // CRITICAL (`B1` §13.2 #2): `qt-view-host` MUST NOT forward any env vars (NEVER
@@ -288,6 +340,13 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             modEntries.push_back(Entry{Value::text("state_assignment"), Value::text(*cm.stateAssignment)});
         }
         modules.push_back(Value::map(std::move(modEntries)));
+        if (spec.isWindows && !spec.moduleHostPath.empty() && cm.placement == "process") {
+            hostAssignments.push_back(Value::map({
+                Entry{Value::text("instance"), Value::text(cm.instance)},
+                Entry{Value::text("module"), Value::text(cm.module)},
+                Entry{Value::text("program"), Value::text(kPlainHostProgram)},
+            }));
+        }
         if (cm.autoStart) {
             startInstances.push_back(Value::text(cm.instance));
         }
@@ -622,7 +681,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Entry{Value::text("kind"), Value::text("permission")},
             Entry{Value::text("permission"), Value::text("logos-core-nim.host-ambient")},
         }));
-        if (spec.isLinux) {
+        if (isLinuxEffective) {
             shellExecScopes.push_back(Value::map({
                 Entry{Value::text("kind"), Value::text("permission")},
                 Entry{Value::text("permission"), Value::text("logos-core-nim.display")},
@@ -828,8 +887,8 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     }
     permEntries.push_back(Entry{
         Value::text("profile"),
-        Value::text(spec.isLinux ? "logos-core-nim.permission-profile.v3"
-                                 : "logos-core-nim.permission-profile.v2"),
+        Value::text(isLinuxEffective ? "logos-core-nim.permission-profile.v3"
+                                     : "logos-core-nim.permission-profile.v2"),
     });
     Value permissions = Value::map(std::move(permEntries));
 

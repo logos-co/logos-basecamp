@@ -148,9 +148,12 @@ struct StoreOps {
     std::function<std::optional<bool>(const QString& module, QString* err)> hasInstance;
     // logosctl.sock `rc create_module` `{request_key, module}`: the new instance's id.
     std::function<std::optional<QString>(const QString& module, const QString& requestKey, QString* err)> create;
-    // [G1268, B1-C1, B1-C6] Optional post-create D1 `configure-module-install` step for view modules
-    // (sets host_program FIRST, server-derived resource_folder & surface channel SECOND, permissions LAST).
+    // [G1268, B1-C1, B1-C6, P6-C8] Optional post-create D1 `configure-module-install` step
+    // (Linux/macOS view modules + Windows both backend `"plain"` and view `"qt-host"` modules).
     std::function<bool(const QString& module, const QString& instance, QString* err)> configureInstall;
+    // [P6-C8] Optional rollback hook (`clear-module-install`) called in reverse order if a later
+    // module's `configureInstall` or `issueGrants` fails during a multi-module install.
+    std::function<bool(const QString& module, const QString& instance, QString* err)> clearInstall;
     // [B1A-R9] Optional post-create/configure grant issuance across all created module instances
     // (Option A2 `grant-provider-access` for `<app>_view -> <app>_backend` + `lcn_call grant issue`
     // for statically known companion contracts like `consent_prompt` and `intents_module`).

@@ -2287,7 +2287,11 @@ StoreOps LcnCoreRuntime::storeOps() const {
                                                      static_cast<std::size_t>(root.size()));
         std::optional<std::string_view> placement;
         if (b1Mode || !verifiedViews->empty()) {
-#ifdef Q_OS_MAC
+#if defined(Q_OS_WIN)
+            // [G998, G1127, O11, P6-C8] Windows has no OS sandbox placement yet: both backends
+            // (`"plain"` host) and Form B views (`"qt-host"` in group `"ui"`) pin `"process"`.
+            placement = std::string_view("process");
+#elif defined(Q_OS_MAC)
             const bool isViewMod = std::any_of(
                 verifiedViews->begin(), verifiedViews->end(),
                 [&module](const VerifiedViewModule& vm) { return vm.moduleName == module.toStdString(); });
@@ -2362,9 +2366,12 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return QString::fromStdString(std::string(inst->text_view()));
     };
-    // [G1268, B1-C1, B1-C6, B1A-R1] Ordered D1 `configure-module-install` for verified Q5 view modules:
-    //   host_program = "qt-view-host" -> resource_folder -> surface -> basecamp_shell (omitted
-    //   target_instance!) + require_display=true -> logos-core-nim.display permission.
+    // [G1268, B1-C1, B1-C6, B1A-R1, P6-C8] Ordered D1 `configure-module-install`:
+    //   - Linux Form A: view modules -> `qt-view-host`, `resource_folder`, `surface` -> `basecamp_shell`, `display`.
+    //   - macOS Form B: view modules -> `qt-host`, `resource_folder`, `host-ambient` (NO `host_channels`).
+    //   - Windows Form B (`G1127, G998, O11, P6-C8`):
+    //       * view modules -> `qt-host`, `resource_folder`, `host-ambient` (NO `host_channels`, NO `display`);
+    //       * backend modules -> explicit `"plain"` host program (`logos-module-host.exe`) + `host-ambient`!
     ops.configureInstall = [ctl, verifiedViews](const QString& module, const QString& instance, QString* err) {
         if (!ctl) {
             setErr(err, QStringLiteral("logosctl.sock is not available"));
@@ -2374,13 +2381,26 @@ StoreOps LcnCoreRuntime::storeOps() const {
         const auto it = std::find_if(verifiedViews->begin(), verifiedViews->end(),
                                      [&modStr](const VerifiedViewModule& vm) { return vm.moduleName == modStr; });
         if (it == verifiedViews->end()) {
-            return true;  // Pure backend module: no qt-view-host configuration needed.
+#ifdef Q_OS_WIN
+            // [G1127, O11, P6-C8] Windows unsandboxed backend: explicit `"plain"` host assignment + `host-ambient`.
+            ConfigureModuleInstallRequest breq;
+            breq.module = modStr;
+            if (!instance.isEmpty()) breq.instance = instance.toStdString();
+            breq.host_program = "plain";
+            breq.permissions.push_back(CtlPermissionSetting{"logos-core-nim.host-ambient", {0xA0u}});
+            std::string bErr;
+            if (!ctl->configureModuleInstall(breq, &bErr)) {
+                setErr(err, QString::fromStdString(bErr));
+                return false;
+            }
+#endif
+            return true;
         }
         ConfigureModuleInstallRequest req;
         req.module = it->moduleName;
         if (!instance.isEmpty()) req.instance = instance.toStdString();
-#ifdef Q_OS_MAC
-        // [B1-B, G1266, G1268] macOS Form B shared host group `"ui"`:
+#if defined(Q_OS_MAC) || defined(Q_OS_WIN)
+        // [B1-B, WS6-4, G1266, G1268] Form B shared host group `"ui"` (macOS & Windows):
         //   host_program = "qt-host" -> resource_folder -> logos-core-nim.host-ambient (NO host_channels).
         //   The view is NOT auto-admitted to group `"ui"` here; the user explicitly approves
         //   TrustedWindowShareDialog -> D2 `admit-group-member` before opening it.
@@ -2401,6 +2421,21 @@ StoreOps LcnCoreRuntime::storeOps() const {
         std::string cfgErr;
         if (!ctl->configureModuleInstall(req, &cfgErr)) {
             setErr(err, QString::fromStdString(cfgErr));
+            return false;
+        }
+        return true;
+    };
+    ops.clearInstall = [ctl](const QString& module, const QString& instance, QString* err) {
+        if (!ctl) return true;
+        std::string clrErr;
+        const std::string modStr = module.toStdString();
+        const std::string instStr = instance.toStdString();
+        const auto res = ctl->clearModuleInstall(
+            modStr,
+            instStr.empty() ? std::nullopt : std::optional<std::string_view>(instStr),
+            &clrErr);
+        if (!res.has_value()) {
+            setErr(err, QString::fromStdString(clrErr));
             return false;
         }
         return true;

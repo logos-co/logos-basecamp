@@ -22,7 +22,14 @@
 #include "../app/views/FormAViewManager.h"
 #endif
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 
 #include <logos/qt/cbor_variant.hpp>
 
@@ -315,7 +322,11 @@ private:
 
 const lcn_form_b_host_v1_t* resolveFormBHostTable() {
     using Fn = const lcn_form_b_host_v1_t* (*)();
+#if defined(_WIN32)
+    FARPROC sym = ::GetProcAddress(::GetModuleHandleW(nullptr), "lcn_form_b_host_v1");
+#else
     void* sym = ::dlsym(RTLD_DEFAULT, "lcn_form_b_host_v1");
+#endif
     if (!sym) return nullptr;
     const auto* tbl = reinterpret_cast<Fn>(sym)();
     if (!tbl || tbl->version != LCN_FORM_B_HOST_VERSION || tbl->size < sizeof(lcn_form_b_host_v1_t)) {
@@ -612,7 +623,11 @@ private:
                                 // restarts `"shell"`, waits for the window, and opens the newly admitted app!
                                 const QString launcherPath =
                                     QDir(QCoreApplication::applicationDirPath())
+#if defined(Q_OS_WIN)
+                                        .filePath(QStringLiteral("LogosBasecamp.exe"));
+#else
                                         .filePath(QStringLiteral("LogosBasecamp"));
+#endif
                                 QStringList relaunchArgs{
                                     QStringLiteral("--relaunch-ui-group"),
                                     QStringLiteral("--session-dir"),
@@ -1774,8 +1789,15 @@ namespace module LOGOS_SDK_HIDDEN {
 
 logos::sdk::Result<std::unique_ptr<BasecampShellBase>> create_basecamp_shell(
     const logos::sdk::ModuleInit& init, const ::basecamp_shell_config::Config& config) {
-    // [Q2-C1, G1261] Fail closed unless hosted inside `lcn-qt-host` with valid single-image table!
+    // [Q2-C1, G1261, P6-C3] Fail closed unless hosted inside `lcn-qt-host` with valid single-image table!
+#if defined(_WIN32)
+    using TrustedHostFn = const lcn_trusted_qt_host_v1_t* (*)();
+    FARPROC trustedSym = ::GetProcAddress(::GetModuleHandleW(nullptr), "lcn_trusted_qt_host_v1");
+    const lcn_trusted_qt_host_v1_t* hostTable =
+        trustedSym ? reinterpret_cast<TrustedHostFn>(trustedSym)() : nullptr;
+#else
     const lcn_trusted_qt_host_v1_t* hostTable = lcn_trusted_qt_host_v1();
+#endif
     if (hostTable == nullptr ||
         hostTable->version != LCN_TRUSTED_QT_HOST_VERSION ||
         hostTable->size < sizeof(lcn_trusted_qt_host_v1_t) ||

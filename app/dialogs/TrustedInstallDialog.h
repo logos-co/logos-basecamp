@@ -35,6 +35,11 @@ struct InstallDialogSpec {
     QVariantList depChanges;
     QStringList loadedDependents;
     QString publisherDescription;  // Untrusted app-supplied text (framed separately)
+    // [O11, G1318] When true (auto-enabled on Windows, injectable in tests), displays a
+    // prominent authenticated plain-words warning that native backends run unsandboxed as the
+    // current user (`placement: "process"`, `"plain"` host) and UI views admitted to group `"ui"`
+    // share Basecamp's window/process, and separates OS-enforced permissions out of enforced lists.
+    bool unsandboxedBackendNotice = false;
 };
 
 class TrustedInstallDialog final : public QDialog {
@@ -55,6 +60,11 @@ public:
 
     QPushButton* cancelButton() const noexcept { return m_cancelBtn; }
     QPushButton* confirmButton() const noexcept { return m_confirmBtn; }
+
+    // [O11, G1318] Returns true for OS-enforced permission identifiers (`fs-read`, `fs-write`,
+    // `net-outbound`, `net-listen`, `process-spawn`, `resource-limits`, `display`) that are NOT
+    // enforced on Windows because Windows has no OS sandbox placement yet (`G998`).
+    static bool isOsEnforcedPermission(const QString& perm);
 
 signals:
     void confirmed(const QString& packageName, bool trustPublisher);

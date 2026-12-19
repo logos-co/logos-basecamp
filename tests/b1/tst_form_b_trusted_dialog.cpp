@@ -13,6 +13,16 @@
 //      synchronous `G1109` `on_surface_withdraw` releasing surface holds BEFORE returning,
 //      `on_quit_requested` -> `quitRequested()`, and `teardownWindow` -> `teardown_embedder`.
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <afunix.h>
+#include <windows.h>
+#endif
+
 #include "dialogs/TrustedDialogUtil.h"
 #include "dialogs/TrustedWindowShareDialog.h"
 #include "views/FormBViewManager.h"
@@ -39,11 +49,13 @@
 #include <iostream>
 #include <map>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
-#include <thread>
 #include <unistd.h>
+#endif
+#include <thread>
 #include <vector>
 
 namespace {
@@ -341,8 +353,10 @@ void testFormBManagedVsExternalQuitWire() {
 
     QTemporaryDir tmp;
     assert(tmp.isValid());
+#if !defined(_WIN32)
     ::chmod(tmp.path().toUtf8().constData(), 0700);
-    const std::string sockPath = (tmp.path() + QStringLiteral("/ctl.sock")).toStdString();
+#endif
+    const std::string sockPath = QDir::toNativeSeparators(tmp.path() + QStringLiteral("/ctl.sock")).toStdString();
 
     struct RecordedCmd {
         std::string op;
@@ -354,6 +368,20 @@ void testFormBManagedVsExternalQuitWire() {
     std::atomic<bool> failFirstStopGroup{false};
     std::atomic<int> expectedConns{4};
 
+#if defined(_WIN32)
+    WSADATA wsa{};
+    assert(::WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    const SOCKET listenFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(listenFd != INVALID_SOCKET);
+    SOCKADDR_UN addr{};
+    addr.sun_family = AF_UNIX;
+    assert(sockPath.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, sockPath.c_str(), sockPath.size() + 1);
+    assert(::bind(listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    assert(::listen(listenFd, 8) == 0);
+    auto closeSock = [](SOCKET s) { ::closesocket(s); };
+    auto isBadSock = [](SOCKET s) { return s == INVALID_SOCKET; };
+#else
     const int listenFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
     assert(listenFd >= 0);
     sockaddr_un addr{};
@@ -363,17 +391,20 @@ void testFormBManagedVsExternalQuitWire() {
     assert(::bind(listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
     assert(::chmod(sockPath.c_str(), 0600) == 0);
     assert(::listen(listenFd, 8) == 0);
+    auto closeSock = [](int s) { ::close(s); };
+    auto isBadSock = [](int s) { return s < 0; };
+#endif
 
     std::thread server([&]() {
         int handled = 0;
         while (handled < expectedConns.load()) {
-            const int cfd = ::accept(listenFd, nullptr, nullptr);
-            if (cfd < 0) break;
+            const auto cfd = ::accept(listenFd, nullptr, nullptr);
+            if (isBadSock(cfd)) break;
             ++handled;
             std::uint8_t hdr[4]{};
-            ssize_t got = 0;
+            int got = 0;
             while (got < 4) {
-                const ssize_t n = ::recv(cfd, hdr + got, 4 - got, 0);
+                const int n = static_cast<int>(::recv(cfd, reinterpret_cast<char*>(hdr + got), 4 - got, 0));
                 if (n <= 0) break;
                 got += n;
             }
@@ -382,7 +413,8 @@ void testFormBManagedVsExternalQuitWire() {
             std::vector<std::uint8_t> body(*lenOpt);
             std::size_t off = 0;
             while (off < body.size()) {
-                const ssize_t n = ::recv(cfd, body.data() + off, body.size() - off, 0);
+                const int n = static_cast<int>(
+                    ::recv(cfd, reinterpret_cast<char*>(body.data() + off), static_cast<int>(body.size() - off), 0));
                 if (n <= 0) break;
                 off += static_cast<std::size_t>(n);
             }
@@ -431,13 +463,14 @@ void testFormBManagedVsExternalQuitWire() {
             const auto frame = logos::lcn::encodeFramedMessage(replyBody);
             std::size_t sent = 0;
             while (sent < frame.size()) {
-                const ssize_t n = ::send(cfd, frame.data() + sent, frame.size() - sent, 0);
+                const int n = static_cast<int>(::send(
+                    cfd, reinterpret_cast<const char*>(frame.data() + sent), static_cast<int>(frame.size() - sent), 0));
                 if (n <= 0) break;
                 sent += static_cast<std::size_t>(n);
             }
-            ::close(cfd);
+            closeSock(cfd);
         }
-        ::close(listenFd);
+        closeSock(listenFd);
     });
 
     logos::lcn::DaemonCtlClient ctl(sockPath);

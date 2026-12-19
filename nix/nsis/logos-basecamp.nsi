@@ -85,23 +85,32 @@ FunctionEnd
 ; what it can and still reports success, so uninstalling over a running app
 ; leaves a half-removed tree behind an exit code of 0. Measured -- 1825 files
 ; survived, status 0. Installing over one produces a mixed tree the same way.
+; [WS64-R1] Because the B1 Form B launcher (`LogosBasecamp.exe`) exits 0 once
+; the shell window is ready, check all four long-lived executables that stay
+; running for an active session.
+!macro RefuseIfExeInUse RELPATH
+    ${If} ${FileExists} "$INSTDIR\${RELPATH}"
+        ClearErrors
+        FileOpen $0 "$INSTDIR\${RELPATH}" a
+        ${If} ${Errors}
+            ${IfNot} ${Silent}
+                MessageBox MB_ICONSTOP \
+                    "${APPNAME} is still running. Close it and run this again."
+            ${EndIf}
+            DetailPrint "${APPNAME} (${RELPATH}) is running; nothing was changed."
+            SetErrorLevel 1
+            Abort
+        ${EndIf}
+        FileClose $0
+    ${EndIf}
+!macroend
+
 !macro RefuseIfRunning UN
 Function ${UN}RefuseIfRunning
-    ${IfNot} ${FileExists} "$INSTDIR\bin\${APPEXE}"
-        Return
-    ${EndIf}
-    ClearErrors
-    FileOpen $0 "$INSTDIR\bin\${APPEXE}" a
-    ${If} ${Errors}
-        ${IfNot} ${Silent}
-            MessageBox MB_ICONSTOP \
-                "${APPNAME} is still running. Close it and run this again."
-        ${EndIf}
-        DetailPrint "${APPNAME} is running; nothing was changed."
-        SetErrorLevel 1
-        Abort
-    ${EndIf}
-    FileClose $0
+    !insertmacro RefuseIfExeInUse "bin\${APPEXE}"
+    !insertmacro RefuseIfExeInUse "bin\lcn-qt-host.exe"
+    !insertmacro RefuseIfExeInUse "bin\logosd.exe"
+    !insertmacro RefuseIfExeInUse "libexec\logos-core\logos-module-host.exe"
 FunctionEnd
 !macroend
 !insertmacro RefuseIfRunning ""

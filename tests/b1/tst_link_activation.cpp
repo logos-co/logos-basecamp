@@ -1,6 +1,16 @@
 // tst_link_activation.cpp: Verifies DaemonConfigBuilder (`B1-C1`, `B1-C3`, §13.2 #2, `NC-B1-4`)
 // and LinkDelivery (`G1269`, `NC-B1-5`: `url=@-` strictly on stdin, NEVER in `argv`).
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <afunix.h>
+#include <windows.h>
+#endif
+
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
 #include "../app/lcn/DaemonCtlClient.h"
@@ -14,6 +24,11 @@
 #include <iostream>
 #include <string>
 #include <vector>
+
+#if defined(_WIN32)
+#include <filesystem>
+#include <thread>
+#endif
 
 namespace {
 
@@ -785,15 +800,245 @@ void testRelaunchUiGroupFlow() {
     std::cout << "[PASS] testRelaunchUiGroupFlow\n";
 }
 
+void testWindowsFormBDaemonConfig() {
+    // [WS6-4, G1127, G1129, G1135, G998, O11] Windows Form B `"ui"` group + explicit `"plain"` host!
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = "22222222-3333-4444-8555-666666666666";
+    spec.runDir = "C:\\Users\\alice\\AppData\\Local\\lcn-bc\\s\\run";
+    spec.moduleHostPath = "C:\\Program Files\\Logos Basecamp\\libexec\\logos-core\\logos-module-host.exe";
+    spec.qtHostPath = "C:\\Program Files\\Logos Basecamp\\bin\\lcn-qt-host.exe";
+    spec.isLinux = false;
+    spec.isWindows = true;
+    spec.useFormBGroup = true;
+    spec.disclaimResponsibility = true;  // MUST be suppressed on Windows (`config.nim:560` macOS-only!)
+    spec.forwardLdLibraryPathToQtHost = true;  // MUST be ignored on Windows!
+
+    spec.shell.libPath = "C:\\Program Files\\Logos Basecamp\\lib\\logos-core\\libbasecamp_shell.dll";
+    spec.shell.blake3Hash = fakeRoot(0x21);
+    spec.shell.primaryRoot = fakeRoot(0x22);
+    spec.shell.consentRoot = fakeRoot(0x23);
+    spec.shell.linkRoot = fakeRoot(0x24);
+    spec.shell.openLinkRoot = fakeRoot(0x25);
+    spec.shell.waitWindowRoot = fakeRoot(0x26);
+    spec.shell.configDeclaration = {0xa0};
+
+    spec.shellConfig.ctlSocket = spec.runDir + "\\logosctl.sock";
+    spec.shellConfig.cliSocket = spec.runDir + "\\lcn_call.sock";
+    spec.shellConfig.userDir = "C:\\Users\\alice\\AppData\\Local\\LogosBasecamp";
+    spec.shellConfig.sessionDir = "C:\\Users\\alice\\AppData\\Local\\lcn-bc\\s";
+    spec.shellConfig.pmStateDir = spec.shellConfig.sessionDir + "\\state\\modules\\pm";
+
+    logos::launcher::CompanionModuleSpec ls;
+    ls.instance = "local_store";
+    ls.module = "lcn_local_store";
+    ls.libPath = "C:\\Program Files\\Logos Basecamp\\lib\\logos-core\\lcn_local_store.dll";
+    ls.blake3Hash = fakeRoot(0x27);
+    ls.placement = "process";
+    ls.autoStart = true;
+    spec.extraModules.push_back(ls);
+
+    logos::launcher::PackageManagerSpec pm;
+    pm.catalogDigest = fakeRoot(0x28);
+    pm.allowRuntimePins = true;
+    spec.packageManager = pm;
+
+    const auto cborBytes = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    assert(dec && dec->is(Kind::Map));
+
+    // 1. NO `ui_views`, NO `host_channels` (`G1129`), `permission-profile.v2` (`G1135`).
+    assert(dec->find("ui_views") == nullptr);
+    assert(dec->find("host_channels") == nullptr);
+    const Value* perms = dec->find("permissions");
+    assert(perms && perms->find("profile")->text_view() == "logos-core-nim.permission-profile.v2");
+
+    // 2. `runtime.host_programs` defines `"qt-host"` (NO `disclaim_responsibility`, Windows env, NO `LD_LIBRARY_PATH`)
+    //    AND `"plain"` (`logos-module-host.exe`), and NO `"qt-view-host"`.
+    const Value* rt = dec->find("runtime");
+    assert(rt && rt->find("require_host_assignment")->as_bool() == true);
+    const Value* hps = rt->find("host_programs");
+    assert(hps && hps->is(Kind::Array) && hps->items().size() == 2);
+    bool sawQt = false, sawPlain = false;
+    for (const auto& hp : hps->items()) {
+        const auto nm = hp.find("name")->text_view();
+        assert(hp.find("disclaim_responsibility") == nullptr);
+        if (nm == "qt-host") {
+            sawQt = true;
+            const Value* env = hp.find("env");
+            assert(env && arrayHasText(*env, "SYSTEMROOT") && arrayHasText(*env, "LOCALAPPDATA"));
+            assert(!arrayHasText(*env, "LD_LIBRARY_PATH"));
+            assert(!arrayHasText(*env, "DISPLAY"));
+        } else if (nm == "plain") {
+            sawPlain = true;
+            assert(hp.find("path")->text_view() == spec.moduleHostPath);
+        }
+    }
+    assert(sawQt && sawPlain);
+
+    // 3. `host_groups`: `"ui"` group with `program: "qt-host"`, `placement: "process"`, `allow_solo_fallback: false`,
+    //    `bootstrap_member: "shell"`, `bootstrap_digest == shell.blake3Hash`.
+    const Value* hgs = dec->find("host_groups");
+    assert(hgs && hgs->is(Kind::Array) && hgs->items().size() == 1);
+    const Value& ui = hgs->items()[0];
+    assert(ui.find("name")->text_view() == "ui");
+    assert(ui.find("program")->text_view() == "qt-host");
+    assert(ui.find("placement")->text_view() == "process");
+    assert(ui.find("bootstrap_member")->text_view() == "shell");
+    assert(ui.find("allow_solo_fallback")->as_bool() == false);
+    assert(ui.find("allow_runtime_admission")->as_bool() == true);
+    const Value* members = ui.find("members");
+    assert(members && members->items().size() == 1);
+    assert(members->items()[0].find("module")->text_view() == "basecamp_shell");
+    assert(bytesEq(*members->items()[0].find("bootstrap_digest"), spec.shell.blake3Hash));
+
+    // 4. `host_program_assignments`: `"shell"` -> `"qt-host"` AND `"local_store"` -> `"plain"` (`G1127`).
+    const Value* hpa = dec->find("host_program_assignments");
+    assert(hpa && hpa->is(Kind::Array) && hpa->items().size() == 2);
+    bool assignedShell = false, assignedStore = false;
+    for (const auto& a : hpa->items()) {
+        if (a.find("instance")->text_view() == "shell" && a.find("program")->text_view() == "qt-host")
+            assignedShell = true;
+        if (a.find("instance")->text_view() == "local_store" && a.find("program")->text_view() == "plain")
+            assignedStore = true;
+    }
+    assert(assignedShell && assignedStore);
+
+    // 5. `"shell"` CA `module-execution` scope includes `host_groups: ["ui"]` and omits `logos-core-nim.display`.
+    const Value* rules = dec->find("policy")->find("rules");
+    bool shellHasUiGroup = false;
+    bool shellHasDisplay = false;
+    for (const auto& r : rules->items()) {
+        const Value* subj = r.find("subject");
+        if (!subj) continue;
+        const Value* insts = subj->find("instances");
+        if (!insts || !arrayHasText(*insts, "shell")) continue;
+        const Value* scopes = r.find("scopes");
+        if (!scopes) continue;
+        for (const auto& sc : scopes->items()) {
+            const auto k = sc.find("kind")->text_view();
+            if (k == "module-execution") {
+                const Value* hg = sc.find("host_groups");
+                if (hg && arrayHasText(*hg, "ui")) shellHasUiGroup = true;
+            } else if (k == "permission" && sc.find("permission")->text_view() == "logos-core-nim.display") {
+                shellHasDisplay = true;
+            }
+        }
+    }
+    assert(shellHasUiGroup);
+    assert(!shellHasDisplay);
+
+    std::cout << "[PASS] testWindowsFormBDaemonConfig\n";
+}
+
+#if defined(_WIN32)
+void testWindowsPeerSidAuthAndStdinPipe(const char* selfExe) {
+    // [P6-C6] 1. Real Windows AF_UNIX socket + SIO_AF_UNIX_GETPEERPID + EqualSid verification:
+    //            same-user peer MUST pass; mismatched SID (Everyone S-1-1-0) MUST be refused!
+    WSADATA wsa{};
+    assert(::WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+
+    wchar_t tmpBuf[MAX_PATH]{};
+    const DWORD tmpLen = ::GetTempPathW(MAX_PATH, tmpBuf);
+    assert(tmpLen > 0 && tmpLen < MAX_PATH);
+    std::filesystem::path sockPath = std::filesystem::path(tmpBuf) /
+        ("lcn-p6c6-" + std::to_string(::GetCurrentProcessId()) + ".sock");
+    std::error_code ec;
+    std::filesystem::remove(sockPath, ec);
+
+    SOCKET srv = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(srv != INVALID_SOCKET);
+    SOCKADDR_UN addr{};
+    addr.sun_family = AF_UNIX;
+    const std::string sockUtf8 = sockPath.string();
+    assert(sockUtf8.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, sockUtf8.data(), sockUtf8.size() + 1);
+    assert(::bind(srv, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0);
+    assert(::listen(srv, 4) == 0);
+
+    std::thread acceptThread([srv]() {
+        SOCKET peer = ::accept(srv, nullptr, nullptr);
+        if (peer != INVALID_SOCKET) {
+            // Keep accepted socket open until client closes it so liveness & SID check run cleanly.
+            char b = 0;
+            (void)::recv(peer, &b, 1, 0);
+            ::closesocket(peer);
+        }
+    });
+
+    std::string connErr;
+    const logos::lcn::OwnerSocketHandle cli = logos::lcn::connectOwnerSocketHandle(sockUtf8, 5000, &connErr);
+    if (cli == logos::lcn::kInvalidOwnerSocket) {
+        std::cerr << "connectOwnerSocketHandle failed: " << connErr << "\n";
+    }
+    assert(cli != logos::lcn::kInvalidOwnerSocket);
+
+    // Same-user SID verification must pass.
+    std::string sidOkErr;
+    assert(logos::lcn::verifyWindowsPeerOwnerSid(cli, &sidOkErr));
+
+    // Mismatched SID (`S-1-1-0` Everyone / World SID != current user SID) MUST be strictly refused!
+    SID_IDENTIFIER_AUTHORITY worldAuth = SECURITY_WORLD_SID_AUTHORITY;
+    PSID worldSid = nullptr;
+    assert(::AllocateAndInitializeSid(&worldAuth, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &worldSid));
+    std::string mismatchErr;
+    const bool mismatchedAccepted = logos::lcn::verifyWindowsPeerOwnerSid(cli, &mismatchErr, worldSid);
+    ::FreeSid(worldSid);
+    assert(!mismatchedAccepted);
+    assert(mismatchErr.find("peer SID does not match") != std::string::npos);
+
+    logos::lcn::closeOwnerSocket(cli);
+    acceptThread.join();
+    ::closesocket(srv);
+    std::filesystem::remove(sockPath, ec);
+
+    // [P6-C6] 2. Real Windows CreateProcessW + CreatePipe stdin delivery (`url=@-`, NEVER argv!):
+    //            Invoke ourselves with `--check-stdin-no-argv` and verify stdin arrives verbatim
+    //            while our real Win32 command line contains ZERO secret token!
+    const std::string secretUrl = "basecamp://app/wallet?token=win-p6c6-secret-9876";
+    logos::launcher::ProcessCommand cmd;
+    cmd.program = selfExe;
+    cmd.args = {"--check-stdin-no-argv", "url=@-"};
+    cmd.stdinBytes = secretUrl;
+    const logos::launcher::ProcessResult pr = logos::launcher::runPosixProcess(cmd);
+    if (pr.exitCode != 0) {
+        std::cerr << "runPosixProcess(--check-stdin-no-argv) failed: exit=" << pr.exitCode
+                  << " err=" << pr.stdErr << "\n";
+    }
+    assert(pr.exitCode == 0);
+    assert(pr.stdOut == secretUrl);
+
+    std::cout << "[PASS] testWindowsPeerSidAuthAndStdinPipe\n";
+}
+#endif
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+#if defined(_WIN32)
+    if (argc >= 2 && std::string(argv[1]) == "--check-stdin-no-argv") {
+        // Verify Win32 command line does NOT carry the secret URL!
+        const wchar_t* rawCmd = ::GetCommandLineW();
+        if (rawCmd && std::wstring(rawCmd).find(L"win-p6c6-secret") != std::wstring::npos) {
+            std::cerr << "SECRET LEAKED IN WIN32 COMMAND LINE\n";
+            return 99;
+        }
+        std::string in((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
+        std::cout << in;
+        return 0;
+    }
+#endif
+    (void)argc;
+    (void)argv;
     testDaemonConfigPolicy();
     testBuiltInQ5AppsAndS22Policy();
     testFormBMacOSDaemonConfigAndD2HostGroup();
+    testWindowsFormBDaemonConfig();
     testD2CtlWireRoundTrips();
     testRelaunchUiGroupFlow();
     testLinkDeliveryStdinOnly();
+#if defined(_WIN32)
+    testWindowsPeerSidAuthAndStdinPipe(argv[0]);
+#endif
     std::cout << "tst_link_activation: ALL PASSED\n";
     return 0;
 }

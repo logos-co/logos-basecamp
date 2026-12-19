@@ -7,11 +7,18 @@
 
 #include <cerrno>
 #include <cstring>
-#include <fcntl.h>
 #include <set>
 #include <sstream>
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 namespace logos::lcn {
 
@@ -26,6 +33,171 @@ constexpr const char* kCommitmentModel = "logos.commitment-model.2026-10";
 constexpr const char* kHashProfile = "logos.hash-profile.2026-08.choice-index";
 constexpr const char* kHashSuite = "logos.hash-suite.blake3-256";
 
+#if defined(_WIN32)
+bool utf8ToWide(const std::string& utf8, std::wstring& out) {
+    if (utf8.empty()) {
+        out.clear();
+        return true;
+    }
+    const int need = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                           utf8.data(), static_cast<int>(utf8.size()),
+                                           nullptr, 0);
+    if (need <= 0) return false;
+    out.resize(static_cast<std::size_t>(need));
+    const int wrote = ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                            utf8.data(), static_cast<int>(utf8.size()),
+                                            out.data(), need);
+    return wrote == need;
+}
+
+bool checkDirNoReparseWin(const std::wstring& dirPath, std::string& err) {
+    HANDLE h = ::CreateFileW(dirPath.c_str(), FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        err = "cannot open directory (no-follow): Win32 error " + std::to_string(::GetLastError());
+        return false;
+    }
+    FILE_BASIC_INFO binfo{};
+    const BOOL ok = ::GetFileInformationByHandleEx(h, FileBasicInfo, &binfo, sizeof(binfo));
+    ::CloseHandle(h);
+    if (!ok) {
+        err = "GetFileInformationByHandleEx failed on directory";
+        return false;
+    }
+    if ((binfo.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        err = "refused NTFS reparse point in directory path";
+        return false;
+    }
+    if ((binfo.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        err = "path component is not a directory";
+        return false;
+    }
+    return true;
+}
+
+bool readFileNoFollowWin(const std::wstring& wpath,
+                         const std::string& displayPath,
+                         std::size_t maxBytes,
+                         std::vector<std::uint8_t>& out,
+                         std::string& err) {
+    HANDLE h = ::CreateFileW(wpath.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        err = "cannot open " + displayPath + " (no-follow): Win32 error " + std::to_string(::GetLastError());
+        return false;
+    }
+    if (::GetFileType(h) != FILE_TYPE_DISK) {
+        ::CloseHandle(h);
+        err = displayPath + " is not a regular disk file";
+        return false;
+    }
+    FILE_BASIC_INFO binfo{};
+    if (!::GetFileInformationByHandleEx(h, FileBasicInfo, &binfo, sizeof(binfo)) ||
+        (binfo.FileAttributes &
+         (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) != 0) {
+        ::CloseHandle(h);
+        err = displayPath + " is a reparse point or non-regular file";
+        return false;
+    }
+    LARGE_INTEGER fsize{};
+    if (!::GetFileSizeEx(h, &fsize) || fsize.QuadPart < 0 ||
+        static_cast<std::uint64_t>(fsize.QuadPart) > static_cast<std::uint64_t>(maxBytes)) {
+        ::CloseHandle(h);
+        err = displayPath + " exceeds maximum allowed size";
+        return false;
+    }
+    out.resize(static_cast<std::size_t>(fsize.QuadPart));
+    std::size_t off = 0;
+    while (off < out.size()) {
+        const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(out.size() - off, 1u << 20));
+        DWORD got = 0;
+        if (!::ReadFile(h, out.data() + off, chunk, &got, nullptr)) {
+            const DWORD e = ::GetLastError();
+            ::CloseHandle(h);
+            err = "ReadFile failed on " + displayPath + ": Win32 error " + std::to_string(e);
+            return false;
+        }
+        if (got == 0) break;
+        off += static_cast<std::size_t>(got);
+    }
+    ::CloseHandle(h);
+    if (off != out.size()) {
+        err = "short read on " + displayPath;
+        return false;
+    }
+    return true;
+}
+
+bool readFileNoFollow(const std::string& path,
+                      std::size_t maxBytes,
+                      std::vector<std::uint8_t>& out,
+                      std::string& err) {
+    std::wstring wp;
+    if (!utf8ToWide(path, wp)) {
+        err = "invalid UTF-8 path: " + path;
+        return false;
+    }
+    return readFileNoFollowWin(wp, path, maxBytes, out, err);
+}
+
+bool readRelativeNoFollow(const std::string& rootDir,
+                          const std::string& relPath,
+                          std::size_t maxBytes,
+                          std::vector<std::uint8_t>& out,
+                          std::string& err) {
+    if (relPath.empty() || relPath[0] == '/' || relPath.find('\\') != std::string::npos ||
+        relPath.find(':') != std::string::npos) {
+        err = "invalid relative path: " + relPath;
+        return false;
+    }
+    std::wstring cur;
+    if (!utf8ToWide(rootDir, cur) || cur.empty()) {
+        err = "invalid root directory: " + rootDir;
+        return false;
+    }
+    if (!checkDirNoReparseWin(cur, err)) {
+        return false;
+    }
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (start <= relPath.size()) {
+        const std::size_t slash = relPath.find('/', start);
+        const std::string seg = (slash == std::string::npos)
+            ? relPath.substr(start)
+            : relPath.substr(start, slash - start);
+        if (seg.empty() || seg == "." || seg == "..") {
+            err = "unsafe path segment in " + relPath;
+            return false;
+        }
+        parts.push_back(seg);
+        if (slash == std::string::npos) break;
+        start = slash + 1;
+    }
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        std::wstring wseg;
+        if (!utf8ToWide(parts[i], wseg)) {
+            err = "invalid UTF-8 segment in " + relPath;
+            return false;
+        }
+        if (!cur.empty() && cur.back() != L'\\' && cur.back() != L'/') cur.push_back(L'\\');
+        cur += wseg;
+        if (!checkDirNoReparseWin(cur, err)) {
+            err = "path component " + parts[i] + " in " + relPath + ": " + err;
+            return false;
+        }
+    }
+    std::wstring wleaf;
+    if (!utf8ToWide(parts.back(), wleaf)) {
+        err = "invalid UTF-8 leaf in " + relPath;
+        return false;
+    }
+    if (!cur.empty() && cur.back() != L'\\' && cur.back() != L'/') cur.push_back(L'\\');
+    cur += wleaf;
+    return readFileNoFollowWin(cur, relPath, maxBytes, out, err);
+}
+#else
 bool readFileNoFollow(const std::string& path,
                       std::size_t maxBytes,
                       std::vector<std::uint8_t>& out,
@@ -146,6 +318,7 @@ bool readRelativeNoFollow(const std::string& rootDir,
     ::close(fd);
     return off == out.size();
 }
+#endif
 
 bool bytesEqual(std::span<const std::uint8_t> a, std::span<const std::uint8_t> b) noexcept {
     return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size()) == 0);

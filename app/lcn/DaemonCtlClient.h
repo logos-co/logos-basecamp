@@ -227,9 +227,29 @@ struct CtlReply {
     std::vector<std::uint8_t> result_cbor;
 };
 
+// Platform-neutral socket handle returned by `connectOwnerSocketHandle` (POSIX fd or Win32 SOCKET).
+using OwnerSocketHandle = std::intptr_t;
+inline constexpr OwnerSocketHandle kInvalidOwnerSocket = -1;
+
 // Connects to the Unix stream socket at `path` and checks that its listener runs as this user
-// (SO_PEERCRED / getpeereid) before a byte is sent ([BC-C1]). The descriptor is non-blocking and
-// close-on-exec; -1 with `errorOut` set on failure, and on platforms without Unix sockets.
+// (`SO_PEERCRED` / `getpeereid` on POSIX; `SIO_AF_UNIX_GETPEERPID` + `OpenProcess` +
+// `GetTokenInformation(TokenUser)` + `EqualSid` + `TRN-0358` liveness re-check on Windows [`P6-C6`])
+// before a byte is sent ([BC-C1]). The descriptor is non-blocking and non-inheritable;
+// returns `kInvalidOwnerSocket` with `errorOut` set on failure.
+OwnerSocketHandle connectOwnerSocketHandle(const std::string& path,
+                                           int timeoutMs,
+                                           std::string* errorOut = nullptr);
+void closeOwnerSocket(OwnerSocketHandle handle) noexcept;
+
+#if defined(_WIN32)
+// [P6-C6] Verifies a connected Windows AF_UNIX socket's peer PID & token user SID against
+// the current process's user SID (or an explicit expected SID when supplied for tests).
+bool verifyWindowsPeerOwnerSid(OwnerSocketHandle sock,
+                               std::string* errorOut = nullptr,
+                               const void* expectedSidOverride = nullptr);
+#endif
+
+// Legacy POSIX-typed wrapper around `connectOwnerSocketHandle`.
 int connectOwnerSocket(const std::string& path, int timeoutMs, std::string* errorOut = nullptr);
 
 // Pure wire framing & codec helpers (unit-tested without sockets).

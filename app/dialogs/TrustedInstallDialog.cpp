@@ -1,6 +1,7 @@
 #include "TrustedInstallDialog.h"
 #include "TrustedDialogUtil.h"
 
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -8,6 +9,25 @@
 #include <QVBoxLayout>
 
 namespace logos::dialogs {
+
+bool TrustedInstallDialog::isOsEnforcedPermission(const QString& perm) {
+    QString p = perm.trimmed().toLower();
+    if (p.startsWith(QLatin1String("logos-core-nim."))) {
+        p = p.mid(15);
+    }
+    // Strip optional detail suffix (e.g. "fs-read (/path)" or "net-outbound:443").
+    const int sep = p.indexOf(QLatin1Char(' '));
+    if (sep > 0) p = p.left(sep);
+    const int colon = p.indexOf(QLatin1Char(':'));
+    if (colon > 0) p = p.left(colon);
+    return p == QLatin1String("fs-read") ||
+           p == QLatin1String("fs-write") ||
+           p == QLatin1String("net-outbound") ||
+           p == QLatin1String("net-listen") ||
+           p == QLatin1String("process-spawn") ||
+           p == QLatin1String("resource-limits") ||
+           p == QLatin1String("display");
+}
 
 TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
                                            QWidget* parent,
@@ -68,16 +88,73 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
     m_trustLabel->setVisible(false);
     root->addWidget(m_trustLabel);
 
+    // [O11, G1318] Prominent authenticated Windows unsandboxed-backend & shared-window warning,
+    // rendered strictly OUTSIDE the untrusted publisher description box (`Qt::PlainText`).
+    if (spec.unsandboxedBackendNotice) {
+        auto* warnBox = new QFrame(this);
+        warnBox->setObjectName(QStringLiteral("trustedInstallWindowsUnsandboxedWarning"));
+        warnBox->setFrameShape(QFrame::StyledPanel);
+        warnBox->setFrameShadow(QFrame::Sunken);
+        auto* warnLayout = new QVBoxLayout(warnBox);
+        warnLayout->setContentsMargins(10, 8, 10, 8);
+        warnLayout->setSpacing(6);
+
+        auto* warnTitle = makePlainLabel(
+            QStringLiteral("Windows security notice — unsandboxed execution"),
+            warnBox, "trustedInstallWindowsUnsandboxedTitle");
+        QFont wf = warnTitle->font();
+        wf.setBold(true);
+        warnTitle->setFont(wf);
+        warnLayout->addWidget(warnTitle);
+
+        warnLayout->addWidget(makePlainLabel(
+            QStringLiteral(
+                "On Windows, Logos Core does not yet isolate app backends in an OS sandbox. "
+                "Installing this package allows its native code to run with your full Windows "
+                "user account permissions (unsandboxed process placement on the plain host), "
+                "including access to your files, network, other processes, logosd's files, and "
+                "Logos Basecamp's process (including approvals and passwords). UI views admitted "
+                "to the \"ui\" group also share Logos Basecamp's window and process. Individual "
+                "file, network, and process permission requests are not enforced on Windows."),
+            warnBox, "trustedInstallWindowsUnsandboxedBody"));
+        root->addWidget(warnBox);
+    }
+
     if (!spec.requestedPermissions.isEmpty()) {
-        root->addWidget(makePlainLabel(QStringLiteral("Requested permissions:"), this));
-        auto* permList = new QListWidget(this);
-        permList->setObjectName(QStringLiteral("trustedInstallPermissions"));
-        permList->setMaximumHeight(90);
-        permList->setSelectionMode(QAbstractItemView::NoSelection);
+        QStringList enforcedPerms;
+        QStringList unenforcedOsPerms;
         for (const QString& p : spec.requestedPermissions) {
-            permList->addItem(p);
+            if (spec.unsandboxedBackendNotice && isOsEnforcedPermission(p)) {
+                unenforcedOsPerms.append(p);
+            } else {
+                enforcedPerms.append(p);
+            }
         }
-        root->addWidget(permList);
+        if (!enforcedPerms.isEmpty()) {
+            root->addWidget(makePlainLabel(QStringLiteral("Requested permissions:"), this,
+                                           "trustedInstallPermissionsHeading"));
+            auto* permList = new QListWidget(this);
+            permList->setObjectName(QStringLiteral("trustedInstallPermissions"));
+            permList->setMaximumHeight(90);
+            permList->setSelectionMode(QAbstractItemView::NoSelection);
+            for (const QString& p : enforcedPerms) {
+                permList->addItem(p);
+            }
+            root->addWidget(permList);
+        }
+        if (!unenforcedOsPerms.isEmpty()) {
+            root->addWidget(makePlainLabel(
+                QStringLiteral("Manifest-declared permissions (NOT enforced on Windows — runs unsandboxed):"),
+                this, "trustedInstallUnenforcedPermissionsHeading"));
+            auto* osPermList = new QListWidget(this);
+            osPermList->setObjectName(QStringLiteral("trustedInstallUnenforcedPermissions"));
+            osPermList->setMaximumHeight(90);
+            osPermList->setSelectionMode(QAbstractItemView::NoSelection);
+            for (const QString& p : unenforcedOsPerms) {
+                osPermList->addItem(p);
+            }
+            root->addWidget(osPermList);
+        }
     }
 
     if (!spec.loadedDependents.isEmpty()) {

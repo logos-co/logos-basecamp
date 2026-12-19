@@ -25,7 +25,7 @@ let
 in
 pkgs.runCommand "${slug}-installer-${version}"
   {
-    nativeBuildInputs = [ pkgs.nsis pkgs.imagemagick pkgs.binutils ];
+    nativeBuildInputs = [ pkgs.nsis pkgs.imagemagick pkgs.binutils pkgs.b3sum ];
     meta.description = "Windows installer for ${name} ${version}";
   }
   ''
@@ -61,18 +61,41 @@ pkgs.runCommand "${slug}-installer-${version}"
     }
 
     # The installer's whole user-visible promise is a GUI that opens with no
-    # console behind it, and a CUI image breaks that silently. Assert it where
-    # the artifact is made rather than trusting that a CMake property survived.
+    # console behind it, and a CUI image breaks that silently. Assert it on BOTH
+    # LogosBasecamp.exe and lcn-qt-host.exe (Form B host group "ui", NC-P6-12)
+    # where the artifact is made rather than trusting a CMake property survived.
     # Fails closed: a reader that cannot parse the PE yields an empty string,
     # which is not 00000002 either.
-    subsystem=$(objdump -p "$stage/bin/${exeName}" 2>/dev/null \
-                  | sed -n 's/^Subsystem[[:space:]]*\([0-9]*\).*/\1/p' | head -1)
-    if [ "$subsystem" != "00000002" ]; then
-      echo "${exeName} reports PE subsystem '$subsystem', expected 00000002 (Windows GUI)."
-      echo "A console-subsystem image is handed a console window by the OS before"
-      echo "main() runs. Set WIN32_EXECUTABLE on the target."
+    for gui_exe in "${exeName}" "lcn-qt-host.exe"; do
+      [ -f "$stage/bin/$gui_exe" ] || {
+        echo "missing required GUI executable bin/$gui_exe in staged bundle"
+        exit 1
+      }
+      subsystem=$(objdump -p "$stage/bin/$gui_exe" 2>/dev/null \
+                    | sed -n 's/^Subsystem[[:space:]]*\([0-9]*\).*/\1/p' | head -1)
+      if [ "$subsystem" != "00000002" ]; then
+        echo "$gui_exe reports PE subsystem '$subsystem', expected 00000002 (Windows GUI)."
+        echo "A console-subsystem image is handed a console window by the OS before"
+        echo "main() runs. Set WIN32_EXECUTABLE on the target."
+        exit 1
+      fi
+    done
+
+    # [P6-C2] Assert trusted-native.list + embedder-module beside bin/lcn-qt-host.exe match
+    # the live BLAKE3-256 digest of the shipped libbasecamp_shell.dll!
+    [ -f "$stage/bin/trusted-native.list" ] || { echo "missing bin/trusted-native.list"; exit 1; }
+    [ -f "$stage/bin/embedder-module" ] || { echo "missing bin/embedder-module"; exit 1; }
+    [ "$(tr -d ' \t\r\n' < "$stage/bin/embedder-module")" = "basecamp_shell" ] || {
+      echo "bin/embedder-module does not name basecamp_shell"
       exit 1
-    fi
+    }
+    shell_dll="$stage/lib/logos-core/libbasecamp_shell.dll"
+    [ -f "$shell_dll" ] || { echo "missing lib/logos-core/libbasecamp_shell.dll"; exit 1; }
+    actual_b3=$(b3sum --no-names "$shell_dll")
+    grep -qx "basecamp_shell $actual_b3" "$stage/bin/trusted-native.list" || {
+      echo "bin/trusted-native.list digest mismatch against $shell_dll ($actual_b3)"
+      exit 1
+    }
 
     magick ${icon} -define icon:auto-resize=256,128,64,48,32,16 "$PWD/app.ico"
 

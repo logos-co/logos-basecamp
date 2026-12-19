@@ -301,6 +301,20 @@ elseif(APPLE)
         "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated/basecamp_shell.exp"
         "-Wl,-undefined,dynamic_lookup"
     )
+elseif(WIN32)
+    # Generate PE export `.def` directly from the single-source `basecamp_shell.map` (`G341`, `P6-C3`).
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated/basecamp_shell.map" _map_lines)
+    set(_def_content "EXPORTS\n")
+    foreach(_line IN LISTS _map_lines)
+        string(STRIP "${_line}" _trimmed)
+        if(_trimmed MATCHES "^(logos_basecamp_shell_[A-Za-z0-9_]+);$")
+            string(APPEND _def_content "    ${CMAKE_MATCH_1}\n")
+        endif()
+    endforeach()
+    set(_shell_def "${CMAKE_CURRENT_BINARY_DIR}/basecamp_shell.def")
+    file(WRITE "${_shell_def}" "${_def_content}")
+    target_sources(basecamp_shell PRIVATE "${_shell_def}")
+    target_link_libraries(basecamp_shell PRIVATE ws2_32 advapi32 bcrypt)
 endif()
 
 if(BASECAMP_SHELL_BUILD_STATIC)
@@ -352,7 +366,10 @@ if(BASECAMP_SHELL_BUILD_STATIC)
 endif()
 
 include(GNUInstallDirs)
-install(TARGETS basecamp_shell LIBRARY DESTINATION lib/logos-core)
+install(TARGETS basecamp_shell
+    RUNTIME DESTINATION lib/logos-core
+    LIBRARY DESTINATION lib/logos-core
+)
 install(FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated/basecamp_shell.configuration-declaration.cbor"
     "${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated/basecamp_shell.lcnbd"
