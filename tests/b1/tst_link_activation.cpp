@@ -435,6 +435,19 @@ void testBuiltInQ5AppsAndS22Policy() {
     sfPol.readers = {"package_manager_ui_backend"};
     spec.storageFetchReadPolicy = sfPol;
 
+    logos::launcher::IntentsPolicySpec ip;
+    ip.instance = "intents";
+    ip.contractRoot.fill(0xA1);
+    std::array<std::uint8_t, 32> mPresent{};
+    mPresent.fill(0xA2);
+    std::array<std::uint8_t, 32> evReq{};
+    evReq.fill(0xA3);
+    std::array<std::uint8_t, 32> evRes{};
+    evRes.fill(0xA4);
+    ip.presenterMethods = {mPresent};
+    ip.presenterEvents = {evReq, evRes};
+    spec.intentsPolicy = ip;
+
     logos::launcher::PackageManagerSpec pmSpec;
     pmSpec.catalogDigest.fill(0x99);
     spec.packageManager = pmSpec;
@@ -465,10 +478,14 @@ void testBuiltInQ5AppsAndS22Policy() {
     assert(arrayHasText(*readers, "package_manager_ui_backend"));
 
     // Verify CA policy: view -> backend, backend -> PM read-only & storage_fetch read-only,
+    // backend -> own `publish-event` (`VR-C1`, omitting `providers`/`routes`),
+    // intents -> scoped `publish-event` on `ip.presenterEvents` (`VR-C1`, omitting `providers`/`routes`),
     // and `"shell"` holds ZERO provider-access grants to delivery_demo or rln!
     bool viewHasBackendAccess = false;
     bool pmBackHasPmRead = false;
     bool pmBackHasSfRead = false;
+    bool pmBackHasPublishEvent = false;
+    bool intentsHasScopedPublishEvent = false;
     const Value* rules = dec->find("policy")->find("rules");
     for (const auto& rule : rules->items()) {
         if (rule.find("kind")->text_view() != "allow") continue;
@@ -476,6 +493,7 @@ void testBuiltInQ5AppsAndS22Policy() {
         const Value* insts = subj ? subj->find("instances") : nullptr;
         const bool isView = insts && arrayHasText(*insts, "package_manager_ui_view");
         const bool isPmBack = insts && arrayHasText(*insts, "package_manager_ui_backend");
+        const bool isIntents = insts && arrayHasText(*insts, "intents");
         for (const auto& sc : rule.find("scopes")->items()) {
             if (sc.find("kind")->text_view() != "provider-access") continue;
             const Value* sr = sc.find("contract")->find("schema_root");
@@ -491,11 +509,28 @@ void testBuiltInQ5AppsAndS22Policy() {
                 arrayHasText(*sc.find("actions"), "call")) {
                 pmBackHasSfRead = true;
             }
+            if (isPmBack && sr && bytesEq(*sr, pmView.backendContractRoot) &&
+                arrayHasText(*sc.find("actions"), "publish-event")) {
+                assert(sc.find("providers") == nullptr);
+                assert(sc.find("routes") == nullptr);
+                pmBackHasPublishEvent = true;
+            }
+            if (isIntents && sr && bytesEq(*sr, ip.contractRoot) &&
+                arrayHasText(*sc.find("actions"), "publish-event")) {
+                assert(sc.find("providers") == nullptr);
+                assert(sc.find("routes") == nullptr);
+                const Value* acc = sc.find("access");
+                const Value* pubEvs = acc ? acc->find("publish_events") : nullptr;
+                assert(pubEvs && pubEvs->is(Kind::Array) && pubEvs->items().size() == 2);
+                intentsHasScopedPublishEvent = true;
+            }
         }
     }
     assert(viewHasBackendAccess);
     assert(pmBackHasPmRead);
     assert(pmBackHasSfRead);
+    assert(pmBackHasPublishEvent);
+    assert(intentsHasScopedPublishEvent);
     std::cout << "[PASS] testBuiltInQ5AppsAndS22Policy\n";
 }
 

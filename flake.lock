@@ -22,11 +22,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797279025,
-        "narHash": "sha256-BCBHCP7hIwBtt6cEE+5GszcK5wr1nMKnBcGjzbaBpKw=",
+        "lastModified": 1797712658,
+        "narHash": "sha256-qXVliwXq6YoCDL5h7+fPJL1Wmy2uckNtjZew5yFhsfc=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "c631a2ed3f07bcdbb5f45e068afaed052f8ac4e2",
+        "rev": "7edf737281944b52dc2e6544147a83eaea1cb525",
         "type": "github"
       },
       "original": {
@@ -62,11 +62,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797279025,
-        "narHash": "sha256-BCBHCP7hIwBtt6cEE+5GszcK5wr1nMKnBcGjzbaBpKw=",
+        "lastModified": 1797712658,
+        "narHash": "sha256-qXVliwXq6YoCDL5h7+fPJL1Wmy2uckNtjZew5yFhsfc=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "c631a2ed3f07bcdbb5f45e068afaed052f8ac4e2",
+        "rev": "7edf737281944b52dc2e6544147a83eaea1cb525",
         "type": "github"
       },
       "original": {
@@ -130,6 +130,7 @@
         "logos-core-nim": [
           "logos-core-nim"
         ],
+        "logos-design-system": "logos-design-system",
         "logos-module-builder": [
           "logos-module-builder"
         ],
@@ -151,11 +152,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797612213,
-        "narHash": "sha256-dOGOtsYCTIvXA3za+cNpXkZ4cIT0U5CsRcf6C8OrAKY=",
+        "lastModified": 1797712688,
+        "narHash": "sha256-uYz4C2lql9wPZ4/EZGwa5cqWyzIoyRkLdsHuo+YrUFA=",
         "owner": "dlipicar",
         "repo": "logos-app-manager-ui",
-        "rev": "f75f7fc5906db72dca5b1b8274182785b1c54169",
+        "rev": "06d74c12249da73badc92acdc0635cecc1c893e3",
         "type": "github"
       },
       "original": {
@@ -404,6 +405,23 @@
       }
     },
     "logos-design-system": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797610913,
+        "narHash": "sha256-sEc/x8XcBcNhE1ueHmqjcuj9pyQbueFU2FuAGX7v4AU=",
+        "owner": "logos-co",
+        "repo": "logos-design-system",
+        "rev": "3154821d5eba598004b3e89208688183474e9c37",
+        "type": "github"
+      },
+      "original": {
+        "owner": "logos-co",
+        "repo": "logos-design-system",
+        "rev": "3154821d5eba598004b3e89208688183474e9c37",
+        "type": "github"
+      }
+    },
+    "logos-design-system_2": {
       "inputs": {
         "logos-nix": [
           "logos-nix"
@@ -430,7 +448,7 @@
         "type": "github"
       }
     },
-    "logos-design-system_2": {
+    "logos-design-system_3": {
       "flake": false,
       "locked": {
         "lastModified": 1797610913,
@@ -1573,11 +1591,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797612209,
-        "narHash": "sha256-AE3v9kfVEk2cNMXgWKrID4m7wpXUnyoBWHMiqDurpDU=",
+        "lastModified": 1797712692,
+        "narHash": "sha256-CtIzFAPbjYp/okETSmM7QBY2SrOmT27HxNYhGDn69FM=",
         "owner": "dlipicar",
         "repo": "logos-package-manager-ui",
-        "rev": "98630bf171e0fde6308ddc8a7f4561934285f93b",
+        "rev": "925be71955d1603a51683df9c07e2eb27e3c1dc4",
         "type": "github"
       },
       "original": {
@@ -1859,7 +1877,7 @@
         "logos-core-nim": [
           "logos-core-nim"
         ],
-        "logos-design-system": "logos-design-system_2",
+        "logos-design-system": "logos-design-system_3",
         "logos-nix": "logos-nix_21",
         "logos-sdk-common": "logos-sdk-common_2",
         "logos-sdk-cpp": "logos-sdk-cpp",
@@ -3679,7 +3697,7 @@
         "logos-chat-ui": "logos-chat-ui",
         "logos-core-nim": "logos-core-nim_2",
         "logos-delivery-demo": "logos-delivery-demo",
-        "logos-design-system": "logos-design-system",
+        "logos-design-system": "logos-design-system_2",
         "logos-intents-module": "logos-intents-module",
         "logos-module-builder": "logos-module-builder",
         "logos-nix": "logos-nix_20",

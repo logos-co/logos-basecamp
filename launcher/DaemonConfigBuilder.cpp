@@ -761,6 +761,25 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             }));
         }
 
+        // [SPEC CA l.244-247, VR-C1] `intents_module` itself MUST hold `publish-event` on its own
+        // contract for `ip.presenterEvents` (`intent_requested_event`, `intent_resolved_event`),
+        // matching `logosd` S11 least-privilege scoping (omitting `providers` and `routes`).
+        if (!ip.presenterEvents.empty()) {
+            std::vector<Value> pubScopes;
+            pubScopes.push_back(Value::map({
+                Entry{Value::text("access"),
+                      Value::map({Entry{Value::text("publish_events"), rootSet(ip.presenterEvents)}})},
+                Entry{Value::text("actions"), textSet({"publish-event"})},
+                Entry{Value::text("contract"), makeSchemaCommitment(ip.contractRoot)},
+                Entry{Value::text("kind"), Value::text("provider-access")},
+            }));
+            rules.push_back(Value::map({
+                Entry{Value::text("kind"), Value::text("allow")},
+                Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(pubScopes)))},
+                Entry{Value::text("subject"), intentsProv},
+            }));
+        }
+
         // Backends allowed to invoke intents (`package_manager_ui_backend`, user app backends, etc.).
         for (const auto& caller : ip.invokeIntentCallers) {
             std::vector<std::array<std::uint8_t, 32>> methods = ip.backendRequesterMethods;
@@ -807,6 +826,21 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Entry{Value::text("kind"), Value::text("allow")},
             Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(vScopes)))},
             Entry{Value::text("subject"), instanceSubject(bv.viewInstance)},
+        }));
+        // [SPEC CA l.244-247, VR-C1] Static built-in Q5 backend MUST hold `publish-event` on its
+        // own primary contract (matching `logosd` `packagepins.nim:524-532` and S13; strictly
+        // omitting `providers` and `routes`) so reactive `view_state_changed_event` / list-model
+        // delta events are delivered to its paired view instead of being refused `NOT_AUTHORISED`.
+        std::vector<Value> pubScopes;
+        pubScopes.push_back(Value::map({
+            Entry{Value::text("actions"), textSet({"publish-event"})},
+            Entry{Value::text("contract"), makeSchemaCommitment(bv.backendContractRoot)},
+            Entry{Value::text("kind"), Value::text("provider-access")},
+        }));
+        rules.push_back(Value::map({
+            Entry{Value::text("kind"), Value::text("allow")},
+            Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(pubScopes)))},
+            Entry{Value::text("subject"), backSubj},
         }));
     }
 

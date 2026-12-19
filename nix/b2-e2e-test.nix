@@ -383,8 +383,9 @@ pm_routes = [
     r for r in routes
     if inst_of(r.get("consumer")) == back_mod and r.get("module") == "logos_package_manager" and r.get("state") == "ready"
 ]
-need_pm_route = (back_mod == "package_manager_ui_backend")
-if not (has_view_back and has_shell_intents and (not need_pm_route or pm_routes)):
+# [VR-C1/VR-C2] BOTH built-in Q5 apps (`package_manager_ui` AND `app_manager_ui`) must refresh
+# automatically on startup and open their read-only `logos_package_manager` route!
+if not (has_view_back and has_shell_intents and pm_routes):
     sys.exit(1)
 # B2-C4 read-only S22 check: live route to `logos_package_manager` exposes ONLY the 4 read methods + 1 event!
 for r in pm_routes:
@@ -404,11 +405,9 @@ PY
       "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json route ls || true
       exit 1
     fi
-    if [ "$backMod" = "package_manager_ui_backend" ]; then
-      if ! grep -q "watch_installed_packages admitted for module instance $backMod" "$SESS/logs/"*; then
-        echo "FAIL (B2-C4): $backMod did not open read-only watch_installed_packages on package_manager!"
-        exit 1
-      fi
+    if ! grep -q "watch_installed_packages admitted for module instance $backMod" "$SESS/logs/"*; then
+      echo "FAIL (B2-C4/VR-C2): $backMod did not open read-only watch_installed_packages on package_manager!"
+      exit 1
     fi
     echo "  [OK] Built-in Q5 app $appId running in sandboxed lcn-qt-view-host + live S1 view->backend & B2-C4 PM routes!"
     "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop "$viewMod" --instance "$viewMod" >/dev/null
