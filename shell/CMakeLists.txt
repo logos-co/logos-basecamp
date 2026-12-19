@@ -48,15 +48,19 @@ find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 
-set(SHELL_EXTRA_SOURCES "")
-set(SHELL_EXTRA_LIBS "")
+find_package(LcnQtEmbed CONFIG REQUIRED)
+set(SHELL_EXTRA_SOURCES
+    ../app/dialogs/TrustedWindowShareDialog.h
+    ../app/dialogs/TrustedWindowShareDialog.cpp
+    ../app/views/FormBViewManager.h
+    ../app/views/FormBViewManager.cpp
+)
+set(SHELL_EXTRA_LIBS LcnQt::embed)
 if(UNIX AND NOT APPLE)
-    find_package(LcnQtEmbed CONFIG REQUIRED)
     list(APPEND SHELL_EXTRA_SOURCES
         ../app/views/FormAViewManager.h
         ../app/views/FormAViewManager.cpp
     )
-    list(APPEND SHELL_EXTRA_LIBS LcnQt::embed)
 elseif(APPLE)
     list(APPEND SHELL_EXTRA_SOURCES
         ../app/macos/trafficLightsTitleBar.h
@@ -68,6 +72,7 @@ elseif(APPLE)
 endif()
 
 option(LOGOS_PORTABLE_BUILD "Build as a portable/distributed shell" OFF)
+option(BASECAMP_SHELL_BUILD_STATIC "Also build a static archive for WS6-5 direct_static co-link verification" OFF)
 
 add_library(basecamp_shell SHARED
     ../contracts/generated/basecamp_shell_module.cpp
@@ -296,6 +301,54 @@ elseif(APPLE)
         "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated/basecamp_shell.exp"
         "-Wl,-undefined,dynamic_lookup"
     )
+endif()
+
+if(BASECAMP_SHELL_BUILD_STATIC)
+    # [WS6-5, P6-C8] Static archive of `basecamp_shell` for `direct_static` multi-module co-link
+    # verification (`tests/direct_static/tst_direct_static_modules.cpp`). Keeps shared
+    # `libbasecamp_shell.{so,dylib}` untouched.
+    get_target_property(BASECAMP_SHELL_SOURCES basecamp_shell SOURCES)
+    add_library(basecamp_shell_static STATIC ${BASECAMP_SHELL_SOURCES})
+    target_compile_definitions(basecamp_shell_static PRIVATE LOGOS_DIRECT_STATIC=1)
+    if(LOGOS_PORTABLE_BUILD)
+        target_compile_definitions(basecamp_shell_static PRIVATE LOGOS_PORTABLE_BUILD LOGOS_DISTRIBUTED_BUILD)
+    endif()
+    target_include_directories(basecamp_shell_static PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../contracts/generated"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../app"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../app/interfaces"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../app/utils"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../app/macos"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../app/generated"
+        "${LCN_STUBCHECK_DIR}/include"
+        "${LCN_VIEW_KIT_DIR}/include"
+    )
+    target_link_libraries(basecamp_shell_static PUBLIC
+        LcnQt::guard_headers
+        LogosSdk::sdk
+        LogosSdkQt::qt
+        LogosViewModule::view_cbor
+        LogosViewModuleRuntime::runtime
+        BasecampInstaller::qt
+        BasecampInstaller::core
+        "${LCN_VIEW_KIT_CORE_LIB}"
+        "${LCN_STUBCHECK_LIB}"
+        "${LCN_VIEWSTUB_LIB}"
+        "${LCN_BLAKE3_LIB}"
+        ICU::i18n
+        ICU::uc
+        ${SHELL_EXTRA_LIBS}
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Quick
+        Qt6::Qml
+        Qt6::QuickWidgets
+        Qt6::QuickControls2
+        Qt6::Network
+    )
+    install(TARGETS basecamp_shell_static ARCHIVE DESTINATION lib)
 endif()
 
 include(GNUInstallDirs)

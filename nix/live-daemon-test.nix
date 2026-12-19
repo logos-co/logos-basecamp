@@ -25,7 +25,6 @@
 , appOpenmetricsUi
 , appDeliveryDemo
 , builtInApps ? [ ]
-, viewHostSandbox ? null
 }:
 
 let
@@ -57,7 +56,7 @@ common.stdenv.mkDerivation {
     lcnQtGuard
     lcnQtHost
     lcnViewKit
-   ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
+  ];
 
   dontUseCmakeConfigure = true;
 

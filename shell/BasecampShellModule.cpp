@@ -6,6 +6,7 @@
 #include "../app/ShellHostAdapter.h"
 #include "../app/ShellIntents.h"
 #include "../app/dialogs/TrustedDialogUtil.h"
+#include "../app/dialogs/TrustedWindowShareDialog.h"
 #include "../app/intents/IntentsModuleHost.h"
 #include "../app/intents/PresenterAnswer.h"
 #include "../app/lcn/ConsentPromptService.h"
@@ -14,11 +15,14 @@
 #include "../app/links/LinkUrl.h"
 #include "../app/links/LinkUrlInbox.h"
 #include "../app/utils/HostProfile.h"
+#include "../app/views/FormBViewManager.h"
 #include "../app/views/IViewSurfaceHost.h"
 #include "../app/window.h"
 #if defined(__linux__)
 #include "../app/views/FormAViewManager.h"
 #endif
+
+#include <dlfcn.h>
 
 #include <logos/qt/cbor_variant.hpp>
 
@@ -38,6 +42,7 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
+#include <QProcess>
 #include <QSet>
 #include <QStyleHints>
 #include <QTimer>
@@ -46,6 +51,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -307,6 +313,419 @@ private:
 };
 #endif
 
+const lcn_form_b_host_v1_t* resolveFormBHostTable() {
+    using Fn = const lcn_form_b_host_v1_t* (*)();
+    void* sym = ::dlsym(RTLD_DEFAULT, "lcn_form_b_host_v1");
+    if (!sym) return nullptr;
+    const auto* tbl = reinterpret_cast<Fn>(sym)();
+    if (!tbl || tbl->version != LCN_FORM_B_HOST_VERSION || tbl->size < sizeof(lcn_form_b_host_v1_t)) {
+        return nullptr;
+    }
+    return tbl;
+}
+
+bool shouldUseFormBGroup(const lcn_form_b_host_v1_t* formBHost) {
+#if !defined(__linux__)
+    return formBHost != nullptr;
+#else
+    if (!formBHost || !formBHost->get_current_member) return false;
+    lcn_member_identity_t id{};
+    id.size = sizeof(id);
+    if (formBHost->get_current_member(formBHost->host_ctx, &id) != 0) return false;
+    // In `lcn-qt-host --group`, `member_seq >= 1` (0 in solo Form A mode).
+    return id.member_seq >= 1u;
+#endif
+}
+
+// [B1-B, G1266, Q4, G1109] `IViewSurfaceHost` adapter mounting a Form B shared host group `"ui"`
+// `QQuickWidget` surface inside `MainShellView`. Refuses unadmitted third-party views until the
+// user explicitly approves `TrustedWindowShareDialog` -> D2 `admit-group-member`.
+class FormBSurfaceHost final : public logos::views::IViewSurfaceHost {
+    Q_OBJECT
+
+public:
+    FormBSurfaceHost(logos::views::FormBViewManager* formB,
+                     ShellRuntimeAdapter* runtime,
+                     logos::lcn::LcnCoreRuntime* core,
+                     QWidget* parentWindow,
+                     const lcn_trusted_qt_host_v1_t* hostTable,
+                     QString sessionDir,
+                     QString userDir,
+                     std::function<void(const QString&, const QString&)> onClaimed,
+                     QObject* parent = nullptr)
+        : logos::views::IViewSurfaceHost(parent),
+          m_formB(formB),
+          m_runtime(runtime),
+          m_core(core),
+          m_parentWindow(parentWindow),
+          m_hostTable(hostTable),
+          m_sessionDir(std::move(sessionDir)),
+          m_userDir(std::move(userDir)),
+          m_onClaimed(std::move(onClaimed)) {}
+
+    ~FormBSurfaceHost() override {
+        unload();
+    }
+
+    QWidget* widget() const override { return m_container; }
+    QQuickWidget* quickWidget() const override { return nullptr; }
+    LogosQmlBridge* bridge() const override { return nullptr; }
+    std::shared_ptr<logos::qt::IAppRouteSession> routeSession() const override { return {}; }
+    QString appName() const override { return m_appName; }
+    QString backendModule() const override { return m_backendModule; }
+    bool isLoaded() const override { return m_loaded; }
+
+    void load(const logos::views::ViewSurfaceSpec& spec) override {
+        m_appName = spec.appName;
+        m_backendModule = spec.backendModule;
+        m_viewModuleHint = spec.viewModule;
+        if (!m_formB || !m_runtime) {
+            emit surfaceFailed(m_appName, QStringLiteral("Form B view host is unavailable"));
+            return;
+        }
+        m_container = new QWidget();
+        m_container->setObjectName(QStringLiteral("formBSurfaceContainer_%1").arg(m_appName));
+        m_layout = new QVBoxLayout(m_container);
+        m_layout->setContentsMargins(0, 0, 0, 0);
+        m_layout->setSpacing(0);
+
+        connect(m_formB, &logos::views::FormBViewManager::viewSurfaceMounted,
+                this, &FormBSurfaceHost::onMounted);
+        // [G1109] Synchronous direct connection so we detach BEFORE FormBSurfaceHandle::release().
+        connect(m_formB, &logos::views::FormBViewManager::viewSurfaceUnmounted,
+                this, &FormBSurfaceHost::onUnmounted, Qt::DirectConnection);
+
+        QPointer<FormBSurfaceHost> self(this);
+        m_runtime->refreshModulesAsync([self](bool) {
+            if (!self) return;
+            self->resolveAndCheckAdmission();
+        });
+    }
+
+    bool reload() override {
+        if (!m_runtime || m_viewInstance.isEmpty()) return false;
+        m_runtime->stopModuleAsync(m_viewInstance);
+        m_runtime->startModuleAsync(m_viewInstance);
+        return true;
+    }
+
+    void unload() override {
+        if (m_shareDialog) {
+            m_shareDialog->reject();
+            delete m_shareDialog;
+            m_shareDialog = nullptr;
+        }
+        stopView();
+        detachSurfaceSynchronously();
+        m_loaded = false;
+        if (m_container) {
+            delete m_container;
+            m_container = nullptr;
+            m_layout = nullptr;
+        }
+    }
+
+    void stopView() override {
+        if (m_runtime && !m_viewInstance.isEmpty()) {
+            m_runtime->stopModuleAsync(m_viewInstance);
+        }
+    }
+
+private:
+    void resolveAndCheckAdmission() {
+        if (!m_runtime || !m_formB) {
+            emit surfaceFailed(m_appName, QStringLiteral("Form B runtime stopped"));
+            return;
+        }
+        const auto mods = m_runtime->cachedModules();
+        QString viewMod;
+        QString viewInst;
+        QString backendInst;
+        QString pkgName;
+        QString pkgVersion;
+        for (const auto& r : mods) {
+            if ((!m_viewModuleHint.isEmpty() && (r.module == m_viewModuleHint || r.instance == m_viewModuleHint)) ||
+                r.module == m_appName + QLatin1String("_view") ||
+                r.instance == m_appName + QLatin1String("_view") ||
+                (r.packageName == m_appName && r.module.endsWith(QLatin1String("_view")))) {
+                viewMod = r.module;
+                viewInst = r.instance;
+                pkgName = r.packageName;
+                pkgVersion = r.packageVersion;
+            }
+            if ((!m_backendModule.isEmpty() && (r.module == m_backendModule || r.instance == m_backendModule)) ||
+                r.module == m_appName + QLatin1String("_backend") ||
+                (r.packageName == m_appName && r.module.endsWith(QLatin1String("_backend")))) {
+                backendInst = r.instance;
+            }
+        }
+        if (viewInst.isEmpty()) {
+            emit surfaceFailed(
+                m_appName,
+                QStringLiteral("%1 has no installed Q5 Form B view module in this session").arg(m_appName));
+            return;
+        }
+        m_viewModule = viewMod;
+        m_viewInstance = viewInst;
+        m_backendInstance = backendInst;
+        m_packageName = pkgName;
+        m_packageVersion = pkgVersion;
+
+        // Configured built-in Q5 views (empty `packageName`) are admitted offline in `host_groups.ui.members`.
+        if (pkgName.isEmpty()) {
+            startAdmittedView();
+            return;
+        }
+
+        // Package-backed third-party view: verify D2 group `"ui"` admission before starting!
+        QPointer<FormBSurfaceHost> self(this);
+        m_runtime->queryUiGroupAsync(
+            [self, viewMod](bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err) {
+                if (!self) return;
+                if (!ok || !info) {
+                    emit self->surfaceFailed(
+                        self->m_appName,
+                        QStringLiteral("Unable to inspect host group \"ui\": %1")
+                            .arg(err.isEmpty() ? QStringLiteral("unavailable") : err));
+                    return;
+                }
+                const std::string wantMod = viewMod.toStdString();
+                const bool admitted = std::any_of(
+                    info->runtime_admissions.begin(), info->runtime_admissions.end(),
+                    [&wantMod](const logos::lcn::HostGroupAdmissionInfo& a) { return a.module == wantMod; });
+                if (admitted) {
+                    self->startAdmittedView();
+                    return;
+                }
+                self->promptWindowShareTrust(*info);
+            });
+    }
+
+    void promptWindowShareTrust(const logos::lcn::HostGroupInfo& groupInfo) {
+        // Resolve authenticated 48-byte signer pubkey + 32-byte manifest root from PM record.
+        std::array<std::uint8_t, 48> signer48{};
+        bool hasSigner = false;
+        std::optional<std::array<std::uint8_t, 32>> manifestRoot;
+        QString signerFingerprint;
+        if (m_core) {
+            for (const QVariant& item : m_core->listInstalledPackages()) {
+                const QVariantMap pm = item.toMap();
+                const QVariantMap id = pm.value(QStringLiteral("identity")).toMap();
+                if (id.value(QStringLiteral("package")).toString() != m_packageName) continue;
+                if (!m_packageVersion.isEmpty() &&
+                    id.value(QStringLiteral("version")).toString() != m_packageVersion) {
+                    continue;
+                }
+                const QVariantMap sig = pm.value(QStringLiteral("signer")).toMap();
+                QByteArray pk = sig.value(QStringLiteral("public_key")).toByteArray();
+                if (pk.size() != 48) {
+                    const QString pkHex = sig.value(QStringLiteral("public_key_hex")).toString();
+                    if (!pkHex.isEmpty()) pk = QByteArray::fromHex(pkHex.toLatin1());
+                }
+                if (pk.size() == 48) {
+                    std::memcpy(signer48.data(), pk.constData(), 48);
+                    hasSigner = true;
+                    signerFingerprint = QString::fromLatin1(pk.toHex().left(32)) + QStringLiteral("...");
+                }
+                const QVariantMap mc = pm.value(QStringLiteral("manifest_commitment")).toMap();
+                QByteArray vr = mc.value(QStringLiteral("value_root")).toByteArray();
+                if (vr.size() != 32) {
+                    const QString vrHex = mc.value(QStringLiteral("value_root_hex")).toString();
+                    if (!vrHex.isEmpty()) vr = QByteArray::fromHex(vrHex.toLatin1());
+                }
+                if (vr.size() == 32) {
+                    std::array<std::uint8_t, 32> mr{};
+                    std::memcpy(mr.data(), vr.constData(), 32);
+                    manifestRoot = mr;
+                }
+                break;
+            }
+        }
+        if (!hasSigner) {
+            emit surfaceFailed(
+                m_appName,
+                QStringLiteral("%1 cannot be admitted to shared window group \"ui\": verified signer key is unavailable")
+                    .arg(m_appName));
+            return;
+        }
+
+        logos::dialogs::WindowShareDialogSpec dspec;
+        dspec.groupName = QString::fromStdString(groupInfo.name.empty() ? std::string("ui") : groupInfo.name);
+        dspec.moduleName = m_viewModule;
+        dspec.packageName = m_packageName;
+        dspec.packageVersion = m_packageVersion;
+        dspec.verifiedSignerFingerprint = signerFingerprint;
+        dspec.restartRequired = groupInfo.host_alive;
+
+        auto* dlg = new logos::dialogs::TrustedWindowShareDialog(dspec, m_parentWindow, m_hostTable);
+        if (!dlg->isTrusted()) {
+            delete dlg;
+            emit surfaceFailed(
+                m_appName,
+                QStringLiteral("Refused to open untrusted window-share dialog for %1").arg(m_appName));
+            return;
+        }
+        m_shareDialog = dlg;
+
+        QPointer<FormBSurfaceHost> self(this);
+        connect(dlg, &logos::dialogs::TrustedWindowShareDialog::cancelled, this, [self](const QString&) {
+            if (!self) return;
+            if (self->m_shareDialog) {
+                self->m_shareDialog->deleteLater();
+                self->m_shareDialog = nullptr;
+            }
+            emit self->surfaceFailed(
+                self->m_appName,
+                QStringLiteral("%1 was not trusted to share Logos Basecamp's window").arg(self->m_appName));
+        });
+        connect(dlg, &logos::dialogs::TrustedWindowShareDialog::approved, this,
+                [self, signer48, manifestRoot](const QString&) {
+                    if (!self || !self->m_runtime) return;
+                    if (self->m_shareDialog) {
+                        self->m_shareDialog->deleteLater();
+                        self->m_shareDialog = nullptr;
+                    }
+                    logos::lcn::AdmitGroupMemberRequest req;
+                    req.group = ShellRuntimeAdapter::kUiHostGroup;
+                    req.module = self->m_viewModule.toStdString();
+                    req.signer = signer48;
+                    if (!self->m_viewInstance.isEmpty()) {
+                        req.instance = self->m_viewInstance.toStdString();
+                    }
+                    req.expected_manifest_root = manifestRoot;
+
+                    self->m_runtime->admitUiGroupMemberAsync(
+                        req,
+                        [self](bool ok, std::optional<logos::lcn::AdmitGroupMemberResult> res, const QString& err) {
+                            if (!self) return;
+                            if (!ok || !res) {
+                                emit self->surfaceFailed(
+                                    self->m_appName,
+                                    QStringLiteral("Failed to admit %1 to group \"ui\": %2")
+                                        .arg(self->m_appName, err));
+                                return;
+                            }
+                            if (res->restart_required && self->m_runtime) {
+                                // [B1B-R4] `stop-group("ui")` is an operator stop, so `logosd` will NOT
+                                // auto-restart `"shell"`. Spawn detached `LogosBasecamp --relaunch-ui-group`
+                                // BEFORE calling `stop-group("ui")` so the launcher polls until `!host_alive`,
+                                // restarts `"shell"`, waits for the window, and opens the newly admitted app!
+                                const QString launcherPath =
+                                    QDir(QCoreApplication::applicationDirPath())
+                                        .filePath(QStringLiteral("LogosBasecamp"));
+                                QStringList relaunchArgs{
+                                    QStringLiteral("--relaunch-ui-group"),
+                                    QStringLiteral("--session-dir"),
+                                    self->m_sessionDir,
+                                };
+                                if (!self->m_userDir.isEmpty()) {
+                                    relaunchArgs << QStringLiteral("--user-dir") << self->m_userDir;
+                                }
+                                if (!self->m_appName.isEmpty()) {
+                                    relaunchArgs << QStringLiteral("basecamp://app/%1").arg(self->m_appName);
+                                }
+                                if (!QProcess::startDetached(launcherPath, relaunchArgs)) {
+                                    emit self->surfaceFailed(
+                                        self->m_appName,
+                                        QStringLiteral("Admitted %1, but failed to launch restart helper %2; please restart Logos Basecamp manually")
+                                            .arg(self->m_appName, launcherPath));
+                                    return;
+                                }
+                                self->m_runtime->stopUiGroupAsync(/*forceFallback=*/true);
+                                return;
+                            }
+                            self->startAdmittedView();
+                        });
+                });
+        dlg->open();
+    }
+
+    void startAdmittedView() {
+        if (!m_runtime || !m_formB) return;
+        if (m_onClaimed) m_onClaimed(m_viewModule, m_viewInstance);
+
+        if (QWidget* existing = m_formB->surfaceWidget(m_viewModule, m_viewInstance)) {
+            attachWidget(existing);
+            return;
+        }
+
+        if (!m_backendInstance.isEmpty()) {
+            m_runtime->startModuleAsync(m_backendInstance);
+        }
+        const auto rec = m_runtime->findByInstance(m_viewInstance);
+        if (rec && rec->state == QLatin1String("error")) {
+            m_runtime->recoverModuleAsync(m_viewInstance);
+        } else {
+            m_runtime->startModuleAsync(m_viewInstance);
+        }
+
+        QPointer<FormBSurfaceHost> self(this);
+        QTimer::singleShot(30000, this, [self]() {
+            if (self && !self->m_loaded) {
+                emit self->surfaceFailed(
+                    self->m_appName,
+                    QStringLiteral("Timed out waiting for %1 Form B view surface").arg(self->m_appName));
+            }
+        });
+    }
+
+    void onMounted(const QString& mod, const QString& inst, QWidget* w) {
+        if (mod != m_viewModule || inst != m_viewInstance || !w) return;
+        attachWidget(w);
+    }
+
+    void detachSurfaceSynchronously() {
+        if (m_surfaceWidget) {
+            if (m_layout) m_layout->removeWidget(m_surfaceWidget);
+            m_surfaceWidget->hide();
+            m_surfaceWidget->setParent(nullptr);
+            m_surfaceWidget.clear();
+        }
+    }
+
+    void onUnmounted(const QString& mod, const QString& inst) {
+        if (mod != m_viewModule || inst != m_viewInstance) return;
+        detachSurfaceSynchronously();
+        if (m_loaded) {
+            m_loaded = false;
+            emit surfaceCrashed(m_appName, 0);
+        }
+    }
+
+    void attachWidget(QWidget* w) {
+        if (!m_container || !m_layout || !w) return;
+        if (m_surfaceWidget == w && m_loaded) return;
+        m_surfaceWidget = w;
+        m_layout->addWidget(w);
+        w->show();
+        m_loaded = true;
+        if (m_formB) m_formB->setActiveView(m_viewModule, m_viewInstance);
+        emit surfaceReady(m_appName, m_container);
+    }
+
+    QPointer<logos::views::FormBViewManager> m_formB;
+    QPointer<ShellRuntimeAdapter> m_runtime;
+    logos::lcn::LcnCoreRuntime* m_core = nullptr;
+    QPointer<QWidget> m_parentWindow;
+    const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
+    QString m_sessionDir;
+    QString m_userDir;
+    std::function<void(const QString&, const QString&)> m_onClaimed;
+    QString m_appName;
+    QString m_backendModule;
+    QString m_viewModuleHint;
+    QString m_viewModule;
+    QString m_viewInstance;
+    QString m_backendInstance;
+    QString m_packageName;
+    QString m_packageVersion;
+    QPointer<QWidget> m_container;
+    QVBoxLayout* m_layout = nullptr;
+    QPointer<QWidget> m_surfaceWidget;
+    QPointer<logos::dialogs::TrustedWindowShareDialog> m_shareDialog;
+    bool m_loaded = false;
+};
+
 }  // namespace
 
 class ShellWindowController final : public QObject {
@@ -319,9 +738,32 @@ public:
         : QObject(nullptr),
           m_config(config),
           m_hostTable(hostTable),
+          m_formBHost(resolveFormBHostTable()),
+          m_useFormB(shouldUseFormBGroup(m_formBHost)),
           m_nodeMode(nodeModeString(config.node_mode)) {
         m_runtime = std::make_unique<ShellRuntimeAdapter>(
-            services, config.ctl_socket, m_nodeMode, this);
+            services, config.ctl_socket, m_nodeMode, this, m_useFormB);
+
+        // [Q4-C1, G1266] Under Form B shared host group `"ui"`, `FormBEmbedder::start()` MUST
+        // register synchronously inside `_basecamp_shell_init` (on the Qt GUI thread) so
+        // `lcn_current_member_host_data()` authenticates `basecamp_shell`!
+        if (m_useFormB && m_formBHost != nullptr) {
+            const QString saveRecPath = QString::fromStdString(m_config.user_dir) +
+                                        QStringLiteral("/state/form-b-saves.cbor");
+            m_formB = std::make_unique<logos::views::FormBViewManager>(
+                m_formBHost, m_hostTable, nullptr, saveRecPath, /*interceptQuit=*/true, this);
+            connect(m_formB.get(), &logos::views::FormBViewManager::viewSurfaceMounted,
+                    this, &ShellWindowController::onViewSurfaceMounted);
+            connect(m_formB.get(), &logos::views::FormBViewManager::viewSurfaceUnmounted,
+                    this, &ShellWindowController::onViewSurfaceUnmounted, Qt::DirectConnection);
+            connect(m_formB.get(), &logos::views::FormBViewManager::quitRequested,
+                    this, &ShellWindowController::triggerQuit);
+            QString formBErr;
+            if (!m_formB->start(&formBErr)) {
+                qCritical().noquote() << "basecamp_shell: FormBViewManager failed to start:" << formBErr;
+                m_formB.reset();
+            }
+        }
 
         // Install event filter on QCoreApplication to intercept QEvent::Quit (B1-C5)
         // and QEvent::FileOpen (warm basecamp:// links).
@@ -331,7 +773,11 @@ public:
 
         // Schedule full UI & runtime startup AFTER `_MODULE_init` returns (`H-25`: never call
         // sync RC or blocking daemon IPC inside `_MODULE_init`!).
+#ifdef LOGOS_DIRECT_STATIC
+        QTimer::singleShot(0, this, [this]() { completeDirectStaticStartupOnGui(); });
+#else
         QTimer::singleShot(0, this, [this]() { completeStartupOnGui(); });
+#endif
     }
 
     ~ShellWindowController() override {
@@ -451,11 +897,14 @@ public:
             m_consent->shutdownDrain();
         }
 
-        // 3. Disconnect Form A surface factory & density handler, stop compositor/channel host.
+        // 3. Disconnect Form A/B surface factory & density handler, stop compositor/embedder.
         PluginLoader::setFormASurfaceFactory({});
         ShellHostAdapter::setFormADensityHandler({});
         if (m_intentsHost) {
             m_intentsHost->shutdown();
+        }
+        if (m_formB) {
+            m_formB->teardownWindow(m_window.get(), nullptr);
         }
 #if defined(__linux__)
         if (m_formA) {
@@ -484,6 +933,7 @@ public:
         }
         (void)logos::lcn::workers::waitAll(1500);
         m_intentsHost.reset();
+        m_formB.reset();
 #if defined(__linux__)
         m_formA.reset();
 #endif
@@ -531,6 +981,27 @@ private:
         QPointer<QWidget> widget;
     };
 
+#ifdef LOGOS_DIRECT_STATIC
+    // [WS6-5, P6-C8] Direct-static startup path used by `tst_direct_static_modules` (no dlopen of
+    // `main_ui.so`, no `logosd` Unix sockets; exercises `basecamp_shell`'s real S1 `RouteSet` and
+    // `shell_status` / `wait_window` RPCs inside a `-d:lcnDirectStaticOnly` Runtime).
+    void completeDirectStaticStartupOnGui() {
+        if (m_stopping.load(std::memory_order_acquire)) return;
+        if (m_runtime) {
+            m_runtime->startAsyncDiscovery();
+        }
+        m_windowReady.store(true, std::memory_order_release);
+        std::vector<std::function<void(bool)>> waiters;
+        {
+            std::lock_guard<std::mutex> lock(m_waitMu);
+            waiters.swap(m_windowWaiters);
+        }
+        for (auto& w : waiters) {
+            if (w) w(true);
+        }
+    }
+#endif
+
     void completeStartupOnGui() {
         if (m_stopping.load(std::memory_order_acquire)) return;
 
@@ -558,34 +1029,56 @@ private:
         m_core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(nodeCfg));
         m_core->start();
 
-        // 3. Start Linux Form A compositor & C2 `"surface"` channel host BEFORE showing window.
-#if defined(__linux__)
-        const QString saveRecPath = QString::fromStdString(m_config.user_dir) +
-                                    QStringLiteral("/state/form-a-saves.cbor");
-        m_formA = std::make_unique<logos::views::FormAViewManager>(
-            m_hostTable, nullptr, saveRecPath, this);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceMounted,
-                this, &ShellWindowController::onViewSurfaceMounted);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceUnmounted,
-                this, &ShellWindowController::onViewSurfaceUnmounted);
-        connect(m_formA.get(), &logos::views::FormAViewManager::viewUnresponsive,
-                this, &ShellWindowController::onViewUnresponsive);
-        QString formAErr;
-        if (!m_formA->start(&formAErr)) {
-            qCritical().noquote() << "basecamp_shell: FormAViewManager failed to start:" << formAErr;
+        // 3. Wire Form B (`m_formB`, registered synchronously in ctor per `Q4-C1`) or Linux Form A
+        //    compositor & C2 `"surface"` channel host BEFORE showing window.
+        if (m_useFormB && m_formB) {
+            PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
+                return new FormBSurfaceHost(
+                    m_formB.get(),
+                    m_runtime.get(),
+                    m_core.get(),
+                    m_window.get(),
+                    m_hostTable,
+                    QString::fromStdString(m_config.session_dir),
+                    QString::fromStdString(m_config.user_dir),
+                    [this](const QString& mod, const QString& inst) {
+                        m_claimedViews.insert(mod + QLatin1Char('/') + inst);
+                    },
+                    parent);
+            });
+            ShellHostAdapter::setFormADensityHandler([this](const QString& density) {
+                if (m_formB) m_formB->setDensity(density);
+            });
         }
-        PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
-            return new FormASurfaceHost(
-                m_formA.get(),
-                m_runtime.get(),
-                [this](const QString& mod, const QString& inst) {
-                    m_claimedViews.insert(mod + QLatin1Char('/') + inst);
-                },
-                parent);
-        });
-        ShellHostAdapter::setFormADensityHandler([this](const QString& density) {
-            if (m_formA) m_formA->setDensity(density);
-        });
+#if defined(__linux__)
+        if (!m_useFormB) {
+            const QString saveRecPath = QString::fromStdString(m_config.user_dir) +
+                                        QStringLiteral("/state/form-a-saves.cbor");
+            m_formA = std::make_unique<logos::views::FormAViewManager>(
+                m_hostTable, nullptr, saveRecPath, this);
+            connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceMounted,
+                    this, &ShellWindowController::onViewSurfaceMounted);
+            connect(m_formA.get(), &logos::views::FormAViewManager::viewSurfaceUnmounted,
+                    this, &ShellWindowController::onViewSurfaceUnmounted);
+            connect(m_formA.get(), &logos::views::FormAViewManager::viewUnresponsive,
+                    this, &ShellWindowController::onViewUnresponsive);
+            QString formAErr;
+            if (!m_formA->start(&formAErr)) {
+                qCritical().noquote() << "basecamp_shell: FormAViewManager failed to start:" << formAErr;
+            }
+            PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
+                return new FormASurfaceHost(
+                    m_formA.get(),
+                    m_runtime.get(),
+                    [this](const QString& mod, const QString& inst) {
+                        m_claimedViews.insert(mod + QLatin1Char('/') + inst);
+                    },
+                    parent);
+            });
+            ShellHostAdapter::setFormADensityHandler([this](const QString& density) {
+                if (m_formA) m_formA->setDensity(density);
+            });
+        }
 #endif
 
         // 3b. [B1A-R11] Wire staged `intents_module` (`instance: "intents"`) via `"shell"`'s
@@ -827,6 +1320,17 @@ private:
                         if (!m_window || !m_window->backend()) return;
                         const QString vis = m_window->backend()->currentVisibleApp();
                         m_activeAppId = vis;
+                        if (m_formB) {
+                            bool matched = false;
+                            for (const auto& kv : m_mountedViews) {
+                                if (kv.second.appId == vis) {
+                                    m_formB->setActiveView(kv.second.moduleName, kv.second.instanceId);
+                                    matched = true;
+                                    break;
+                                }
+                            }
+                            if (!matched) m_formB->clearActiveView();
+                        }
 #if defined(__linux__)
                         if (m_formA) {
                             bool matched = false;
@@ -920,6 +1424,9 @@ private:
         m_mountedViews.emplace(key, mv);
 
         m_activeAppId = mv.appId;
+        if (m_formB) {
+            m_formB->setActiveView(moduleName, instanceId);
+        }
 #if defined(__linux__)
         if (m_formA) {
             m_formA->setActiveView(moduleName, instanceId);
@@ -969,6 +1476,8 @@ private:
 
     ::basecamp_shell_config::Config m_config;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
+    const lcn_form_b_host_v1_t* m_formBHost = nullptr;
+    bool m_useFormB = false;
     std::string m_nodeMode;
 
     std::atomic<bool> m_windowReady{false};
@@ -981,6 +1490,7 @@ private:
     std::unique_ptr<IntentsModuleHost> m_intentsHost;
     std::unique_ptr<Window> m_window;
     std::unique_ptr<logos::lcn::ConsentPromptService> m_consent;
+    std::unique_ptr<logos::views::FormBViewManager> m_formB;
 #if defined(__linux__)
     std::unique_ptr<logos::views::FormAViewManager> m_formA;
 #endif

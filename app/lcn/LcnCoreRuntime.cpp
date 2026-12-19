@@ -1484,6 +1484,8 @@ QString LcnCoreRuntime::qtViewConfigDeclPath() const {
     if (!m_config.qtViewConfigDeclPath.isEmpty()) return m_config.qtViewConfigDeclPath;
     const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList candidates = {
+        QDir::cleanPath(appDir + QStringLiteral("/../Resources/share/logos-basecamp/contracts/qt_view_config.configuration-declaration.cbor")),
+        QDir::cleanPath(appDir + QStringLiteral("/../Resources/share/lcn-view-kit/qt_view_config.configuration-declaration.cbor")),
         QDir::cleanPath(appDir + QStringLiteral("/../share/logos-basecamp/contracts/qt_view_config.configuration-declaration.cbor")),
         QDir::cleanPath(appDir + QStringLiteral("/../share/lcn-view-kit/qt_view_config.configuration-declaration.cbor")),
     };
@@ -1891,6 +1893,40 @@ bool LcnCoreRuntime::runUninstallJob(const UninstallJob& job, QString* errorOut)
             return QString::fromUtf8(state->text_view().data(), static_cast<int>(state->text_view().size()));
         }
         return QString();  // gone
+    };
+    // [B1-B, D2, G1266] Strict LIFO: remove D2 `"ui"` group runtime admission BEFORE
+    // `clear-module-install`, so a group-admitted view is unadmitted cleanly before its
+    // `qt-host` install binding is cleared (no-op when `"ui"` is not configured or does not
+    // admit `module`).
+    ops.removeGroupMember = [this](const QString& module, QString* err) {
+        if (!m_ctl || m_uiViews.present) return true;
+        std::string gErr;
+        const auto groups = m_ctl->hostGroups(std::nullopt, &gErr, 10000);
+        if (!groups) {
+            // Older/pre-D2 daemon without `host-groups`: treat unknown command as no-op.
+            if (gErr.find("unknown") != std::string::npos || gErr.find("unsupported") != std::string::npos) {
+                return true;
+            }
+            if (err) *err = QString::fromStdString(gErr);
+            return false;
+        }
+        const std::string mod = module.toStdString();
+        for (const HostGroupInfo& g : groups->groups) {
+            const bool admitted = std::any_of(
+                g.runtime_admissions.begin(), g.runtime_admissions.end(),
+                [&mod](const HostGroupAdmissionInfo& a) { return a.module == mod; });
+            if (!admitted) continue;
+            RemoveGroupMemberRequest req;
+            req.group = g.name;
+            req.module = mod;
+            req.stop_removed = true;
+            std::string rErr;
+            if (!m_ctl->removeGroupMember(req, &rErr, 15000)) {
+                if (err) *err = QString::fromStdString(rErr);
+                return false;
+            }
+        }
+        return true;
     };
     ops.clearModuleInstall = [this](const QString& module, const QString& instance, QString* err) {
         if (!m_ctl) return true;
@@ -2343,6 +2379,15 @@ StoreOps LcnCoreRuntime::storeOps() const {
         ConfigureModuleInstallRequest req;
         req.module = it->moduleName;
         if (!instance.isEmpty()) req.instance = instance.toStdString();
+#ifdef Q_OS_MAC
+        // [B1-B, G1266, G1268] macOS Form B shared host group `"ui"`:
+        //   host_program = "qt-host" -> resource_folder -> logos-core-nim.host-ambient (NO host_channels).
+        //   The view is NOT auto-admitted to group `"ui"` here; the user explicitly approves
+        //   TrustedWindowShareDialog -> D2 `admit-group-member` before opening it.
+        req.host_program = "qt-host";
+        req.resource = CtlResourceBinding{it->resourceSubdir, "resource_folder"};
+        req.permissions.push_back(CtlPermissionSetting{"logos-core-nim.host-ambient", {0xA0u}});
+#else
         req.host_program = "qt-view-host";
         req.resource = CtlResourceBinding{it->resourceSubdir, "resource_folder"};
         CtlHostChannelSpec ch;
@@ -2352,6 +2397,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         ch.require_display = true;
         req.host_channels.push_back(std::move(ch));
         req.permissions.push_back(CtlPermissionSetting{"logos-core-nim.display", {0xA0u}});
+#endif
         std::string cfgErr;
         if (!ctl->configureModuleInstall(req, &cfgErr)) {
             setErr(err, QString::fromStdString(cfgErr));

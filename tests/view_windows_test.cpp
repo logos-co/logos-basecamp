@@ -499,7 +499,6 @@ private slots:
             const char* made;
         } mains[] = {
             {"../app/main.cpp", "QApplication app("},
-            {"../app/qml_host/main.cpp", "QGuiApplication app("},
         };
         for (const auto& m : mains) {
             QFile f(QFINDTESTDATA(m.file));

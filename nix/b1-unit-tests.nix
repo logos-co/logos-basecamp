@@ -10,7 +10,7 @@
 , lcnQtHost
 , lcnViewKit
 , lcnPkg
-, lcnQtEmbed ? null
+, lcnQtEmbed
 , qtHostPkg
 }:
 
@@ -81,11 +81,11 @@ stdenv.mkDerivation {
     lcnQtGuard
     lcnQtHost
     lcnViewKit
+    lcnQtEmbed
     qtHostPkg
   ] ++ pkgs.lib.optionals isLinux [
     pkgs.qt6.qtwayland
     pkgs.wayland
-    lcnQtEmbed
   ];
 
   dontUseCmakeConfigure = true;
@@ -96,7 +96,7 @@ stdenv.mkDerivation {
     export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests/b1 -B build-b1-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg}${pkgs.lib.optionalString (isLinux && lcnQtEmbed != null) ";${lcnQtEmbed}"}" \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}" \
       -DLCN_QT_HOST_INCLUDE_DIR="${qtHostPkg}/include"

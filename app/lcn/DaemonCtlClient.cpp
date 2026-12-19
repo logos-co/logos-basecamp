@@ -793,4 +793,325 @@ std::optional<GrantProviderAccessResult> DaemonCtlClient::grantProviderAccess(
     return res;
 }
 
+logos::sdk::cbor::Value DaemonCtlClient::buildAdmitGroupMemberCommand(const AdmitGroupMemberRequest& req) {
+    std::vector<Entry> entries;
+    if (req.expected_manifest_root.has_value()) {
+        const auto& r = *req.expected_manifest_root;
+        entries.push_back(Entry{Value::text("expected_manifest_root"),
+                                Value::bytes(std::span<const std::uint8_t>(r.data(), r.size()))});
+    }
+    entries.push_back(Entry{Value::text("group"), Value::text(req.group)});
+    if (req.instance && !req.instance->empty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(*req.instance)});
+    }
+    entries.push_back(Entry{Value::text("module"), Value::text(req.module)});
+    entries.push_back(Entry{Value::text("op"), Value::text("admit-group-member")});
+    entries.push_back(Entry{Value::text("signer"),
+                            Value::bytes(std::span<const std::uint8_t>(req.signer.data(), req.signer.size()))});
+    return Value::map(std::move(entries));
+}
+
+logos::sdk::cbor::Value DaemonCtlClient::buildRemoveGroupMemberCommand(const RemoveGroupMemberRequest& req) {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("group"), Value::text(req.group)});
+    entries.push_back(Entry{Value::text("module"), Value::text(req.module)});
+    entries.push_back(Entry{Value::text("op"), Value::text("remove-group-member")});
+    if (req.signer.has_value()) {
+        const auto& s = *req.signer;
+        entries.push_back(Entry{Value::text("signer"),
+                                Value::bytes(std::span<const std::uint8_t>(s.data(), s.size()))});
+    }
+    if (req.stop_removed.has_value()) {
+        entries.push_back(Entry{Value::text("stop_removed"), Value::boolean(*req.stop_removed)});
+    }
+    return Value::map(std::move(entries));
+}
+
+logos::sdk::cbor::Value DaemonCtlClient::buildStopGroupCommand(const StopGroupRequest& req) {
+    std::vector<Entry> entries;
+    if (req.deadline_ms.has_value()) {
+        entries.push_back(Entry{Value::text("deadline_ms"), Value::uint(*req.deadline_ms)});
+    }
+    if (req.force.has_value()) {
+        entries.push_back(Entry{Value::text("force"), Value::boolean(*req.force)});
+    }
+    entries.push_back(Entry{Value::text("group"), Value::text(req.group)});
+    entries.push_back(Entry{Value::text("op"), Value::text("stop-group")});
+    return Value::map(std::move(entries));
+}
+
+logos::sdk::cbor::Value DaemonCtlClient::buildHostGroupsCommand(std::optional<std::string_view> group) {
+    std::vector<Entry> entries;
+    if (group && !group->empty()) {
+        entries.push_back(Entry{Value::text("group"), Value::text(*group)});
+    }
+    entries.push_back(Entry{Value::text("op"), Value::text("host-groups")});
+    return Value::map(std::move(entries));
+}
+
+logos::sdk::cbor::Value DaemonCtlClient::buildClearGroupQuarantineCommand(
+    std::string_view group, std::optional<std::string_view> instance) {
+    std::vector<Entry> entries;
+    entries.push_back(Entry{Value::text("group"), Value::text(group)});
+    if (instance && !instance->empty()) {
+        entries.push_back(Entry{Value::text("instance"), Value::text(*instance)});
+    }
+    entries.push_back(Entry{Value::text("op"), Value::text("clear-group-quarantine")});
+    return Value::map(std::move(entries));
+}
+
+std::optional<AdmitGroupMemberResult> DaemonCtlClient::decodeAdmitGroupMemberResult(
+    std::span<const std::uint8_t> cborBytes) {
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
+    AdmitGroupMemberResult out;
+    if (const Value* v = dec->find("group"); v && v->is(Kind::Text))
+        out.group = std::string(v->text_view());
+    if (const Value* v = dec->find("module"); v && v->is(Kind::Text))
+        out.module = std::string(v->text_view());
+    if (const Value* v = dec->find("signer"); v && v->is(Kind::Bytes) && v->data().size() == 48)
+        std::memcpy(out.signer.data(), v->data().data(), 48);
+    if (const Value* v = dec->find("already_admitted"); v && v->is(Kind::Bool))
+        out.already_admitted = v->as_bool();
+    if (const Value* v = dec->find("store_revision"); v && v->is(Kind::Uint))
+        out.store_revision = v->arg();
+    if (const Value* v = dec->find("runtime_group_revision"); v && v->is(Kind::Uint))
+        out.runtime_group_revision = v->arg();
+    if (const Value* v = dec->find("restart_required"); v && v->is(Kind::Bool))
+        out.restart_required = v->as_bool();
+    return out;
+}
+
+std::optional<RemoveGroupMemberResult> DaemonCtlClient::decodeRemoveGroupMemberResult(
+    std::span<const std::uint8_t> cborBytes) {
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
+    RemoveGroupMemberResult out;
+    if (const Value* v = dec->find("group"); v && v->is(Kind::Text))
+        out.group = std::string(v->text_view());
+    if (const Value* v = dec->find("module"); v && v->is(Kind::Text))
+        out.module = std::string(v->text_view());
+    if (const Value* v = dec->find("removed"); v && v->is(Kind::Bool))
+        out.removed = v->as_bool();
+    if (const Value* v = dec->find("store_revision"); v && v->is(Kind::Uint))
+        out.store_revision = v->arg();
+    if (const Value* v = dec->find("runtime_group_revision"); v && v->is(Kind::Uint))
+        out.runtime_group_revision = v->arg();
+    if (const Value* arr = dec->find("stopped_instances"); arr && arr->is(Kind::Array)) {
+        for (const Value& item : arr->items()) {
+            if (item.is(Kind::Text)) out.stopped_instances.emplace_back(item.text_view());
+        }
+    }
+    return out;
+}
+
+std::optional<StopGroupResult> DaemonCtlClient::decodeStopGroupResult(
+    std::span<const std::uint8_t> cborBytes) {
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
+    StopGroupResult out;
+    if (const Value* v = dec->find("group"); v && v->is(Kind::Text))
+        out.group = std::string(v->text_view());
+    if (const Value* arr = dec->find("stopped"); arr && arr->is(Kind::Array)) {
+        for (const Value& item : arr->items()) {
+            if (item.is(Kind::Text)) out.stopped.emplace_back(item.text_view());
+        }
+    }
+    if (const Value* v = dec->find("forced"); v && v->is(Kind::Bool))
+        out.forced = v->as_bool();
+    if (const Value* v = dec->find("host_ended"); v && v->is(Kind::Bool))
+        out.host_ended = v->as_bool();
+    return out;
+}
+
+std::optional<HostGroupsResult> DaemonCtlClient::decodeHostGroupsResult(
+    std::span<const std::uint8_t> cborBytes) {
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
+    HostGroupsResult out;
+    if (const Value* v = dec->find("store_revision"); v && v->is(Kind::Uint))
+        out.store_revision = v->arg();
+    if (const Value* arr = dec->find("groups"); arr && arr->is(Kind::Array)) {
+        for (const Value& g : arr->items()) {
+            if (!g.is(Kind::Map)) continue;
+            HostGroupInfo info;
+            if (const Value* v = g.find("name"); v && v->is(Kind::Text))
+                info.name = std::string(v->text_view());
+            if (const Value* v = g.find("program"); v && v->is(Kind::Text))
+                info.program = std::string(v->text_view());
+            if (const Value* v = g.find("bootstrap_member"); v && v->is(Kind::Text))
+                info.bootstrap_member = std::string(v->text_view());
+            if (const Value* v = g.find("allow_solo_fallback"); v && v->is(Kind::Bool))
+                info.allow_solo_fallback = v->as_bool();
+            if (const Value* v = g.find("allow_runtime_admission"); v && v->is(Kind::Bool))
+                info.allow_runtime_admission = v->as_bool();
+            if (const Value* v = g.find("recovery_mode"); v && v->is(Kind::Text))
+                info.recovery_mode = std::string(v->text_view());
+            if (const Value* v = g.find("definition_revision"); v && v->is(Kind::Uint))
+                info.definition_revision = v->arg();
+            if (const Value* v = g.find("host_alive"); v && v->is(Kind::Bool))
+                info.host_alive = v->as_bool();
+            if (const Value* v = g.find("host_generation"); v && v->is(Kind::Uint))
+                info.host_generation = v->arg();
+            if (const Value* v = g.find("host_pid"); v && v->is(Kind::Uint))
+                info.host_pid = static_cast<std::uint32_t>(v->arg());
+            if (const Value* v = g.find("exhausted"); v && v->is(Kind::Bool))
+                info.exhausted = v->as_bool();
+            if (const Value* v = g.find("offline_members"); v && v->is(Kind::Uint))
+                info.offline_members = static_cast<std::uint32_t>(v->arg());
+            if (const Value* rArr = g.find("runtime_admissions"); rArr && rArr->is(Kind::Array)) {
+                for (const Value& a : rArr->items()) {
+                    if (!a.is(Kind::Map)) continue;
+                    HostGroupAdmissionInfo ai;
+                    if (const Value* v = a.find("module"); v && v->is(Kind::Text))
+                        ai.module = std::string(v->text_view());
+                    if (const Value* v = a.find("signer"); v && v->is(Kind::Bytes) && v->data().size() == 48)
+                        std::memcpy(ai.signer.data(), v->data().data(), 48);
+                    if (const Value* v = a.find("package"); v && v->is(Kind::Text))
+                        ai.package = std::string(v->text_view());
+                    if (const Value* v = a.find("version"); v && v->is(Kind::Text))
+                        ai.version = std::string(v->text_view());
+                    info.runtime_admissions.push_back(std::move(ai));
+                }
+            }
+            if (const Value* lArr = g.find("live_members"); lArr && lArr->is(Kind::Array)) {
+                for (const Value& lm : lArr->items()) {
+                    if (!lm.is(Kind::Map)) continue;
+                    HostGroupLiveMember m;
+                    if (const Value* v = lm.find("instance"); v && v->is(Kind::Text))
+                        m.instance = std::string(v->text_view());
+                    if (const Value* v = lm.find("module"); v && v->is(Kind::Text))
+                        m.module = std::string(v->text_view());
+                    if (const Value* v = lm.find("state"); v && v->is(Kind::Text))
+                        m.state = std::string(v->text_view());
+                    if (const Value* v = lm.find("realization_live"); v && v->is(Kind::Bool))
+                        m.realization_live = v->as_bool();
+                    if (const Value* v = lm.find("pending_force"); v && v->is(Kind::Bool))
+                        m.pending_force = v->as_bool();
+                    info.live_members.push_back(std::move(m));
+                }
+            }
+            if (const Value* qArr = g.find("quarantined"); qArr && qArr->is(Kind::Array)) {
+                for (const Value& qi : qArr->items()) {
+                    if (!qi.is(Kind::Map)) continue;
+                    HostGroupQuarantineInfo q;
+                    if (const Value* v = qi.find("instance"); v && v->is(Kind::Text))
+                        q.instance = std::string(v->text_view());
+                    if (const Value* v = qi.find("module"); v && v->is(Kind::Text))
+                        q.module = std::string(v->text_view());
+                    if (const Value* v = qi.find("crashes_attributed"); v && v->is(Kind::Uint))
+                        q.crashes_attributed = static_cast<std::uint32_t>(v->arg());
+                    if (const Value* v = qi.find("quarantined_at_ms"); v && v->is(Kind::Uint))
+                        q.quarantined_at_ms = v->arg();
+                    if (const Value* v = qi.find("reason"); v && v->is(Kind::Text))
+                        q.reason = std::string(v->text_view());
+                    info.quarantined.push_back(std::move(q));
+                }
+            }
+            out.groups.push_back(std::move(info));
+        }
+    }
+    return out;
+}
+
+std::optional<ClearGroupQuarantineResult> DaemonCtlClient::decodeClearGroupQuarantineResult(
+    std::span<const std::uint8_t> cborBytes) {
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    if (!dec || !dec->is(Kind::Map)) return std::nullopt;
+    ClearGroupQuarantineResult out;
+    if (const Value* v = dec->find("group"); v && v->is(Kind::Text))
+        out.group = std::string(v->text_view());
+    if (const Value* v = dec->find("cleared"); v && v->is(Kind::Uint))
+        out.cleared = static_cast<std::uint32_t>(v->arg());
+    if (const Value* v = dec->find("exhausted_reset"); v && v->is(Kind::Bool))
+        out.exhausted_reset = v->as_bool();
+    return out;
+}
+
+std::optional<AdmitGroupMemberResult> DaemonCtlClient::admitGroupMember(
+    const AdmitGroupMemberRequest& req,
+    std::string* errorOut,
+    int timeoutMs) const {
+    const CtlReply rep = roundTrip(buildAdmitGroupMemberCommand(req), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    auto res = decodeAdmitGroupMemberResult(rep.result_cbor);
+    if (!res) {
+        if (errorOut) *errorOut = "invalid admit-group-member payload";
+        return std::nullopt;
+    }
+    return res;
+}
+
+std::optional<RemoveGroupMemberResult> DaemonCtlClient::removeGroupMember(
+    const RemoveGroupMemberRequest& req,
+    std::string* errorOut,
+    int timeoutMs) const {
+    const CtlReply rep = roundTrip(buildRemoveGroupMemberCommand(req), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    auto res = decodeRemoveGroupMemberResult(rep.result_cbor);
+    if (!res) {
+        if (errorOut) *errorOut = "invalid remove-group-member payload";
+        return std::nullopt;
+    }
+    return res;
+}
+
+std::optional<StopGroupResult> DaemonCtlClient::stopGroup(
+    const StopGroupRequest& req,
+    std::string* errorOut,
+    int timeoutMs) const {
+    const CtlReply rep = roundTrip(buildStopGroupCommand(req), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    auto res = decodeStopGroupResult(rep.result_cbor);
+    if (!res) {
+        if (errorOut) *errorOut = "invalid stop-group payload";
+        return std::nullopt;
+    }
+    return res;
+}
+
+std::optional<HostGroupsResult> DaemonCtlClient::hostGroups(
+    std::optional<std::string_view> group,
+    std::string* errorOut,
+    int timeoutMs) const {
+    const CtlReply rep = roundTrip(buildHostGroupsCommand(group), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    auto res = decodeHostGroupsResult(rep.result_cbor);
+    if (!res) {
+        if (errorOut) *errorOut = "invalid host-groups payload";
+        return std::nullopt;
+    }
+    return res;
+}
+
+std::optional<ClearGroupQuarantineResult> DaemonCtlClient::clearGroupQuarantine(
+    std::string_view group,
+    std::optional<std::string_view> instance,
+    std::string* errorOut,
+    int timeoutMs) const {
+    const CtlReply rep = roundTrip(buildClearGroupQuarantineCommand(group, instance), timeoutMs);
+    if (!rep.ok) {
+        if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
+        return std::nullopt;
+    }
+    auto res = decodeClearGroupQuarantineResult(rep.result_cbor);
+    if (!res) {
+        if (errorOut) *errorOut = "invalid clear-group-quarantine payload";
+        return std::nullopt;
+    }
+    return res;
+}
+
 }  // namespace logos::lcn

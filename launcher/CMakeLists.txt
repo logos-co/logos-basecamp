@@ -1,7 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 project(basecamp_launcher LANGUAGES C CXX)
 
-# Lightweight, zero-Qt `LogosBasecamp` launcher (`G1260`, `G1263`, `B1-C1`, `B1-C3`).
+if(APPLE)
+    enable_language(OBJCXX)
+endif()
+
+# Lightweight, zero-Qt `LogosBasecamp` launcher (`G1260`, `G1263`, `G1269`, `B1-C1`, `B1-C3`, `B1-B`).
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -17,12 +21,27 @@ add_library(basecamp_launcher_core STATIC
     DaemonConfigBuilder.cpp
     LinkDelivery.h
     LinkDelivery.cpp
+    ../app/lcn/DaemonCtlClient.h
+    ../app/lcn/DaemonCtlClient.cpp
 )
-target_include_directories(basecamp_launcher_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(basecamp_launcher_core PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../app"
+)
 target_link_libraries(basecamp_launcher_core PUBLIC LogosSdk::sdk)
 
-add_executable(LogosBasecamp
+set(LAUNCHER_SOURCES
     main.cpp
+)
+if(APPLE)
+    list(APPEND LAUNCHER_SOURCES
+        macos_launcher.h
+        macos_launcher.mm
+    )
+endif()
+
+add_executable(LogosBasecamp
+    ${LAUNCHER_SOURCES}
 )
 target_include_directories(LogosBasecamp PRIVATE "${LCN_BLAKE3_DIR}/include")
 target_link_libraries(LogosBasecamp PRIVATE
@@ -32,7 +51,9 @@ target_link_libraries(LogosBasecamp PRIVATE
     "${LCN_BLAKE3_LIB}"
 )
 
-if(UNIX AND NOT APPLE)
+if(APPLE)
+    target_link_libraries(LogosBasecamp PRIVATE "-framework AppKit" "-framework Carbon")
+elseif(UNIX)
     set_target_properties(LogosBasecamp PROPERTIES
         INSTALL_RPATH "\$ORIGIN/../lib"
     )

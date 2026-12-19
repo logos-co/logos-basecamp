@@ -70,4 +70,30 @@ bool waitShellWindow(const std::string& logosctlPath,
                      std::string* errorOut = nullptr,
                      const CommandRunner& runner = {});
 
+// [B1B-R4] Callback checking whether host group `"ui"` still has a live host process.
+// Returns `true` if the host is still alive (keep polling), `false` once `!host_alive`
+// (or error/gone), setting `*queryOk = false` if the daemon control socket was unreachable.
+using UiGroupHostAliveProbe = std::function<bool(bool* queryOk, std::string* errOut)>;
+
+struct RelaunchUiGroupSpec {
+    std::string logosctlPath;
+    std::string sessionDir;
+    std::string linkContractRootHex;
+    std::string linkUrl;  // optional `basecamp://app/<pkg>` delivered after relaunch
+    std::uint32_t stopWaitMs = 15000u;
+    std::uint32_t pollIntervalMs = 50u;
+    std::uint32_t waitWindowTimeoutMs = 30000u;
+};
+
+// [B1B-R4] Relaunches Form B host group `"ui"` after `TrustedWindowShareDialog` admits a
+// third-party app and calls `stop-group("ui")`:
+//   1. Polls `isHostAlive` until `!host_alive` (bounded by `stopWaitMs`).
+//   2. Starts `"shell"` via `logosctl --session-dir <dir> module start shell`.
+//   3. Calls `waitShellWindow(...)`.
+//   4. If `linkUrl` is non-empty, delivers it strictly over stdin (`url=@-`) via `deliverOpenLink`.
+bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
+                     const UiGroupHostAliveProbe& isHostAlive,
+                     std::string* errorOut = nullptr,
+                     const CommandRunner& runner = {});
+
 }  // namespace logos::launcher

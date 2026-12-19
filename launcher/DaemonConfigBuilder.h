@@ -140,6 +140,8 @@ struct DaemonConfigSpec {
     std::string qtHostPath;
     std::string qtViewHostPath;
     bool isLinux = true;
+    bool useFormBGroup = false;                    // [B1-B, G1266] Shared host group "ui" (always on when !isLinux)
+    bool disclaimResponsibility = false;           // [G1101] macOS-only `qt-host` privacy identity
     bool forwardLdLibraryPathToQtHost = true;      // B1 §13.2 #2: qt-host ONLY, NEVER qt-view-host!
     std::optional<std::string> cliLibPath;
     std::optional<std::array<std::uint8_t, 32>> cliLibHash;
@@ -161,6 +163,7 @@ public:
     static constexpr const char* kShellInstance = "shell";
     static constexpr const char* kQtHostProgram = "qt-host";
     static constexpr const char* kQtViewHostProgram = "qt-view-host";
+    static constexpr const char* kUiHostGroup = "ui";
     static constexpr const char* kCliInstance = "lcn_call";
 
     // Encodes `basecamp_shell_config.config` into deterministic CBOR.

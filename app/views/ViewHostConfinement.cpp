@@ -1,29 +1,17 @@
 #include "views/ViewHostConfinement.h"
 
-#include <QtGlobal>
-
-#ifdef BASECAMP_HAS_VIEW_HOST_SANDBOX
-#include <lcn/view_host_sandbox.h>
-static_assert(LCN_VIEW_HOST_SANDBOX_VERSION == 1, "core's view-host entry changed: read its header again");
-#endif
-
 namespace logos::views {
 
+// [G1321, WS6-6 Stage R-A] Legacy `view-host-sandbox` (`lcn_view_host_probe`) was retired from
+// `logos-core-nim` in Stage R-A (replaced by `lcn-qt-view-host` on Linux Form A and Form B
+// shared host group `"ui"` on macOS). Stage-2 `app-stage2` keeps this symbol until Stage R-B
+// and runs its built-in views in-process.
 int viewHostProbe() {
-#ifdef BASECAMP_HAS_VIEW_HOST_SANDBOX
-    static const int abi = lcn_view_host_probe();
-    return abi;
-#else
     return 0;
-#endif
 }
 
 bool viewHostCanRun() {
-#if defined(Q_OS_LINUX) && defined(LOGOS_HAS_WAYLAND_COMPOSITOR)
-    return viewHostProbe() >= kViewHostAbiFloor;
-#else
     return false;
-#endif
 }
 
 }  // namespace logos::views

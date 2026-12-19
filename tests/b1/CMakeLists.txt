@@ -23,11 +23,10 @@ find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 
-set(B1_EMBED_LIBS "")
+find_package(LcnQtEmbed CONFIG REQUIRED)
+set(B1_EMBED_LIBS LcnQt::embed)
 set(B1_EMBED_SOURCES "")
 if(UNIX AND NOT APPLE)
-    find_package(LcnQtEmbed CONFIG REQUIRED)
-    list(APPEND B1_EMBED_LIBS LcnQt::embed)
     list(APPEND B1_EMBED_SOURCES
         ../../app/views/FormAViewManager.h
         ../../app/views/FormAViewManager.cpp
@@ -41,8 +40,13 @@ add_executable(tst_link_activation
     ../../launcher/DaemonConfigBuilder.cpp
     ../../launcher/LinkDelivery.h
     ../../launcher/LinkDelivery.cpp
+    ../../app/lcn/DaemonCtlClient.h
+    ../../app/lcn/DaemonCtlClient.cpp
 )
-target_include_directories(tst_link_activation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher")
+target_include_directories(tst_link_activation PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+)
 target_link_libraries(tst_link_activation PRIVATE LogosSdk::sdk)
 add_test(NAME tst_link_activation COMMAND tst_link_activation)
 
@@ -148,3 +152,36 @@ target_link_libraries(tst_shell_qml_compliance PRIVATE
     Qt6::QuickControls2
 )
 add_test(NAME tst_shell_qml_compliance COMMAND tst_shell_qml_compliance)
+
+# 6. [B1-B, Q4, O15, NC-B1-9, B1B-R1] tst_form_b_trusted_dialog (TrustedWindowShareDialog + Form B
+#    shortcut isolation with real LcnQt::guard_widgets + FormBViewManager G1109 withdraw +
+#    ShellRuntimeAdapter Managed vs External Form B Quit wire verification)
+add_executable(tst_form_b_trusted_dialog
+    tst_form_b_trusted_dialog.cpp
+    ../../app/dialogs/TrustedDialogUtil.h
+    ../../app/dialogs/TrustedDialogUtil.cpp
+    ../../app/dialogs/TrustedWindowShareDialog.h
+    ../../app/dialogs/TrustedWindowShareDialog.cpp
+    ../../app/views/FormBViewManager.h
+    ../../app/views/FormBViewManager.cpp
+    ../../app/lcn/DaemonCtlClient.h
+    ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/WorkerThreads.h
+    ../../app/lcn/WorkerThreads.cpp
+    ../../shell/ShellRuntimeAdapter.h
+    ../../shell/ShellRuntimeAdapter.cpp
+)
+target_include_directories(tst_form_b_trusted_dialog PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../shell"
+    "${LCN_QT_HOST_INCLUDE_DIR}"
+)
+target_link_libraries(tst_form_b_trusted_dialog PRIVATE
+    LcnQt::guard_widgets
+    LcnQt::embed
+    LogosSdk::sdk
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+)
+add_test(NAME tst_form_b_trusted_dialog COMMAND tst_form_b_trusted_dialog)

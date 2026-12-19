@@ -16,9 +16,10 @@
 , lcnQtGuard
 , lcnQtHost       # packages.<sys>.default (`liblcn_stubcheck.a`, `liblcn_viewstub.a`, `liblcn_blake3.a`)
 , lcnViewKit      # packages.<sys>.lcn-view-kit (`liblcn_view_kit_core.a`, `QmlChecker.hpp`, `lcn-view-kit`)
-, lcnQtEmbed ? null  # packages.<sys>.lcn-qt-embed (Linux only)
-, qtHostPkg       # packages.<sys>.qt-host (`include/lcn/trusted_qt_host.h`)
+, lcnQtEmbed      # packages.<sys>.lcn-qt-embed (`FormBEmbedder` on all OSes + Form A on Linux)
+, qtHostPkg       # packages.<sys>.qt-host (`include/lcn/trusted_qt_host.h`, `include/lcn/form_b_host.h`)
 , portable ? false
+, buildStatic ? false
 }:
 
 let
@@ -46,11 +47,11 @@ stdenv.mkDerivation {
     lcnQtGuard
     lcnQtHost
     lcnViewKit
+    lcnQtEmbed
     qtHostPkg
   ] ++ pkgs.lib.optionals isLinux [
     pkgs.qt6.qtwayland
     pkgs.wayland
-    lcnQtEmbed
   ];
 
   dontStrip = true;
@@ -75,7 +76,8 @@ stdenv.mkDerivation {
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DQT_QML_NO_QML_PREVIEW=ON \
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg}${pkgs.lib.optionalString (isLinux && lcnQtEmbed != null) ";${lcnQtEmbed}"}" \
+      -DBASECAMP_SHELL_BUILD_STATIC=${if buildStatic then "ON" else "OFF"} \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}"
 

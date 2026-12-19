@@ -34,11 +34,13 @@ std::string textField(const Value& m, std::string_view key) {
 ShellRuntimeAdapter::ShellRuntimeAdapter(const logos::sdk::Services& services,
                                          std::string ctlSocketPath,
                                          std::string nodeMode,
-                                         QObject* parent)
+                                         QObject* parent,
+                                         bool useFormBGroup)
     : QObject(parent),
       m_routes(logos::sdk::RouteSet::create(services)),
       m_ctl(std::move(ctlSocketPath)),
-      m_nodeMode(std::move(nodeMode)) {}
+      m_nodeMode(std::move(nodeMode)),
+      m_useFormBGroup(useFormBGroup) {}
 
 ShellRuntimeAdapter::~ShellRuntimeAdapter() {
     shutdown();
@@ -378,11 +380,51 @@ std::optional<ShellModuleRecord> ShellRuntimeAdapter::findByModule(const QString
     return std::nullopt;
 }
 
+bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl) {
+    switch (action) {
+        case QuitAction::ShutdownRuntime:
+            // [B1-C5, B1B-R1] Managed mode (both Form A and Form B): call `shutdown_runtime`
+            // directly (`cancelAtClose = false` on `logosctl.sock`) without calling `stop-group("ui")`
+            // first — `stop-group("ui")` kills `lcn-qt-host` before returning, which would abort
+            // `shutdown_runtime` and strand an orphan `logosd`!
+            return ctl.shutdownRuntime(15000).ok;
+        case QuitAction::StopUiGroup: {
+            // [B1-B, B1B-R1, D2] External/Remote Form B: leave external `logosd` running and
+            // stop group `"ui"` (non-bootstrap views first, `"shell"` last, reaping `lcn-qt-host`),
+            // escalating to `force: true` if any member/host hangs.
+            logos::lcn::StopGroupRequest stopReq;
+            stopReq.group = ShellRuntimeAdapter::kUiHostGroup;
+            stopReq.force = false;
+            stopReq.deadline_ms = 10000u;
+            std::string err;
+            auto res = ctl.stopGroup(stopReq, &err, 15000);
+            if (res && res->host_ended) return true;
+            logos::lcn::StopGroupRequest forceReq;
+            forceReq.group = ShellRuntimeAdapter::kUiHostGroup;
+            forceReq.force = true;
+            forceReq.deadline_ms = 5000u;
+            std::string forceErr;
+            auto forceRes = ctl.stopGroup(forceReq, &forceErr, 10000);
+            return forceRes.has_value() && forceRes->host_ended;
+        }
+        case QuitAction::StopShellModule: {
+            // [B1-C5, B1-C1] External/Remote Form A: leave `logosd` running and stop only our
+            // non-reserved `"shell"` instance.
+            const Value params = Value::map({
+                Entry{Value::text("instance"), Value::text(ShellRuntimeAdapter::kShellInstanceId)},
+                Entry{Value::text("module"), Value::text("basecamp_shell")},
+            });
+            return ctl.rcCallValue("stop_module", params, std::nullopt, 15000).ok;
+        }
+    }
+    return false;
+}
+
 void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
     if (m_quitInProgress.exchange(true, std::memory_order_acq_rel)) return;
 
-    // [B1-C5] Stop all open views asynchronously first, then trigger Managed shutdown_runtime
-    // or External/Remote stop_module("shell") on a worker thread (never exiting host directly!).
+    // [B1-C5, B1B-R1] Stop all open non-bootstrap views asynchronously first (both Form A and Form B),
+    // then run the selected quit wire action on a worker thread (never exiting host directly!).
     if (openViewInstances.isEmpty()) {
         finishQuitOffThread();
         return;
@@ -401,23 +443,94 @@ void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
 
 void ShellRuntimeAdapter::finishQuitOffThread() {
     const std::string sock = m_ctl.socketPath();
-    const bool managed = isManagedMode();
-    logos::lcn::workers::start([sock, managed]() {
+    const QuitAction action = selectQuitAction(isManagedMode(), m_useFormBGroup);
+    logos::lcn::workers::start([sock, action]() {
         logos::lcn::DaemonCtlClient ctl(sock);
-        if (managed) {
-            // [B1-C5] Managed mode: `shutdown_runtime` executes with `cancelAtClose = false`
-            // on `logosctl.sock`, stopping `basecamp_shell` via the Loader, reaping `lcn-qt-host`,
-            // and exiting `logosd` cleanly with zero orphan processes!
-            (void)ctl.shutdownRuntime(15000);
-        } else {
-            // [B1-C5, B1-C1] External/Remote mode: leave `logosd` running and stop only our
-            // non-reserved `"shell"` instance.
-            const Value params = Value::map({
-                Entry{Value::text("instance"), Value::text(kShellInstanceId)},
-                Entry{Value::text("module"), Value::text("basecamp_shell")},
-            });
-            (void)ctl.rcCallValue("stop_module", params, std::nullopt, 15000);
+        (void)executeQuitAction(action, ctl);
+    });
+}
+
+void ShellRuntimeAdapter::queryUiGroupAsync(
+    std::function<void(bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err)> onGui) {
+    const std::string sock = m_ctl.socketPath();
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, sock, onGui = std::move(onGui)]() mutable {
+        logos::lcn::DaemonCtlClient ctl(sock);
+        std::string err;
+        auto res = ctl.hostGroups(kUiHostGroup, &err, 10000);
+        std::optional<logos::lcn::HostGroupInfo> info;
+        if (res && !res->groups.empty()) {
+            info = res->groups.front();
         }
+        const bool ok = info.has_value();
+        const QString qErr = QString::fromStdString(err);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, onGui = std::move(onGui), ok, info = std::move(info), qErr]() mutable {
+                if (self && onGui && !self->m_shuttingDown.load(std::memory_order_acquire)) {
+                    onGui(ok, std::move(info), qErr);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void ShellRuntimeAdapter::admitUiGroupMemberAsync(
+    const logos::lcn::AdmitGroupMemberRequest& req,
+    std::function<void(bool ok, std::optional<logos::lcn::AdmitGroupMemberResult> res, const QString& err)> onGui) {
+    const std::string sock = m_ctl.socketPath();
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, sock, req, onGui = std::move(onGui)]() mutable {
+        logos::lcn::DaemonCtlClient ctl(sock);
+        std::string err;
+        auto res = ctl.admitGroupMember(req, &err, 15000);
+        const bool ok = res.has_value();
+        const QString qErr = QString::fromStdString(err);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, onGui = std::move(onGui), ok, res = std::move(res), qErr]() mutable {
+                if (self && onGui && !self->m_shuttingDown.load(std::memory_order_acquire)) {
+                    onGui(ok, std::move(res), qErr);
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
+
+void ShellRuntimeAdapter::stopUiGroupAsync(
+    bool forceFallback,
+    std::function<void(bool ok, std::optional<logos::lcn::StopGroupResult> res, const QString& err)> onGui) {
+    const std::string sock = m_ctl.socketPath();
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, sock, forceFallback, onGui = std::move(onGui)]() mutable {
+        logos::lcn::DaemonCtlClient ctl(sock);
+        logos::lcn::StopGroupRequest stopReq;
+        stopReq.group = kUiHostGroup;
+        stopReq.force = false;
+        stopReq.deadline_ms = 10000u;
+        std::string err;
+        auto res = ctl.stopGroup(stopReq, &err, 15000);
+        if (forceFallback && (!res || !res->host_ended)) {
+            logos::lcn::StopGroupRequest forceReq;
+            forceReq.group = kUiHostGroup;
+            forceReq.force = true;
+            forceReq.deadline_ms = 5000u;
+            err.clear();
+            res = ctl.stopGroup(forceReq, &err, 10000);
+        }
+        const bool ok = res.has_value();
+        const QString qErr = QString::fromStdString(err);
+        if (!self) return;
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, onGui = std::move(onGui), ok, res = std::move(res), qErr]() mutable {
+                if (self && onGui && !self->m_shuttingDown.load(std::memory_order_acquire)) {
+                    onGui(ok, std::move(res), qErr);
+                }
+            },
+            Qt::QueuedConnection);
     });
 }
 

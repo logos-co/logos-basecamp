@@ -18,7 +18,6 @@ find_package(LcnQtGuard CONFIG REQUIRED)
 enable_testing()
 
 set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
-include(${BASECAMP_APP}/ViewHostSandbox.cmake)
 
 set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
 set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
@@ -140,6 +139,5 @@ target_link_libraries(phase5_e2e_test PRIVATE
 
 # Q9 at the loader's level: PluginLoader's clock for its failed view-pairs reads, set by the test.
 target_compile_definitions(phase5_e2e_test PRIVATE BASECAMP_PLUGIN_LOADER_TESTING=1)
-basecamp_use_view_host_sandbox(phase5_e2e_test)
 
 add_test(NAME phase5_e2e_test COMMAND phase5_e2e_test)

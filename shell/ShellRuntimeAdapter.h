@@ -11,10 +11,14 @@
 //     without ever blocking inside a Runtime completion callback (`SPEC INTERFACE l.2041`).
 //   - Executes `logosd` admin operations (`DaemonCtlClient`: `configure-module-install`,
 //     `clear-module-install`, `set-package-pin`, `shutdown_runtime`) on `WorkerThreads`.
-//   - Implements `B1-C5` Quit flow:
-//       - Managed mode: stop open views asynchronously, then send `shutdown_runtime` over
-//         `logosctl.sock` (`cancelAtClose = false`).
-//       - External/Remote mode: stop open views asynchronously, then send `stop_module("shell")`
+//   - Implements `B1-C5` & `B1B-R1` Quit flow:
+//       - Stops open non-bootstrap views asynchronously first (both Form A and Form B).
+//       - Managed mode (both Form A and Form B): sends `shutdown_runtime` directly over
+//         `logosctl.sock` (`cancelAtClose = false`) — NEVER `stop-group("ui")` first, which
+//         would kill `lcn-qt-host` before `shutdown_runtime` runs and orphan `logosd` (`B1B-R1`).
+//       - External/Remote mode Form B: leaves `logosd` running and sends `stop-group("ui")`
+//         (graceful + `--force` escalation fallback) to stop non-bootstrap views and `"shell"`.
+//       - External/Remote mode Form A: leaves `logosd` running and sends `stop_module("shell")`
 //         over `logosctl.sock` (`B1-C1` non-reserved instance ID `"shell"`).
 
 #include "../app/lcn/DaemonCtlClient.h"
@@ -37,6 +41,21 @@
 
 namespace logos::shell {
 
+enum class QuitAction {
+    ShutdownRuntime,  // Managed mode (both Form A & Form B): `shutdown_runtime` directly (`B1B-R1`)
+    StopUiGroup,      // External/Remote Form B: `stop-group("ui")` (graceful -> force fallback)
+    StopShellModule,  // External/Remote Form A: `stop_module("shell")`
+};
+
+// Pure Quit dispatch rule (`B1-C5`, `B1B-R1`), unit-tested directly in `tst_form_b_trusted_dialog`.
+[[nodiscard]] constexpr QuitAction selectQuitAction(bool managed, bool formB) noexcept {
+    if (managed) return QuitAction::ShutdownRuntime;
+    return formB ? QuitAction::StopUiGroup : QuitAction::StopShellModule;
+}
+
+// Executes the selected Quit wire action on `ctl` (`B1-C5`, `B1B-R1`).
+bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl);
+
 struct ShellModuleRecord {
     QString instance;
     QString module;
@@ -55,12 +74,23 @@ class ShellRuntimeAdapter final : public QObject {
 public:
     // Non-reserved shell instance ID in `daemon-config.cbor` (`B1-C1`).
     static constexpr const char* kShellInstanceId = "shell";
+    static constexpr const char* kUiHostGroup = "ui";
 
     ShellRuntimeAdapter(const logos::sdk::Services& services,
                         std::string ctlSocketPath,
                         std::string nodeMode,
-                        QObject* parent = nullptr);
+                        QObject* parent = nullptr,
+                        bool useFormBGroup =
+#if defined(__linux__)
+                            false
+#else
+                            true
+#endif
+    );
     ~ShellRuntimeAdapter() override;
+
+    void setUseFormBGroup(bool enabled) noexcept { m_useFormBGroup = enabled; }
+    bool useFormBGroup() const noexcept { return m_useFormBGroup; }
 
     ShellRuntimeAdapter(const ShellRuntimeAdapter&) = delete;
     ShellRuntimeAdapter& operator=(const ShellRuntimeAdapter&) = delete;
@@ -91,8 +121,18 @@ public:
     std::optional<ShellModuleRecord> findByInstance(const QString& instanceId) const;
     std::optional<ShellModuleRecord> findByModule(const QString& moduleName) const;
 
-    // Off-GUI-thread `DaemonCtlClient` access (`D1` install wiring, `shutdown_runtime`).
+    // Off-GUI-thread `DaemonCtlClient` access (`D1` install wiring, `D2` host groups, `shutdown_runtime`).
     const logos::lcn::DaemonCtlClient& ctlClient() const noexcept { return m_ctl; }
+
+    // [B1-B, D2, G1266] Async off-GUI-thread host-group queries & runtime admission for group `"ui"`.
+    void queryUiGroupAsync(
+        std::function<void(bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err)> onGui);
+    void admitUiGroupMemberAsync(
+        const logos::lcn::AdmitGroupMemberRequest& req,
+        std::function<void(bool ok, std::optional<logos::lcn::AdmitGroupMemberResult> res, const QString& err)> onGui);
+    void stopUiGroupAsync(
+        bool forceFallback = true,
+        std::function<void(bool ok, std::optional<logos::lcn::StopGroupResult> res, const QString& err)> onGui = {});
 
     // [B1A-R11] S1 route to `intents_module` (`instance: "intents"`) for `IntentsModuleHost`.
     void openIntentsRouteAsync(const QString& lcnbdPath,
@@ -104,10 +144,11 @@ public:
         std::vector<std::uint8_t> reqCbor,
         std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
 
-    // [B1-C5] Clean Quit flow:
-    //   1. Stops all `openViewInstances` asynchronously via `stop_module`.
-    //   2. Managed mode -> sends `shutdown_runtime` on `logosctl.sock` (`cancelAtClose = false`).
-    //   3. External/Remote mode -> leaves `logosd` running and sends `stop_module("shell")`.
+    // [B1-C5, B1B-R1] Clean Quit flow:
+    //   1. Stops all `openViewInstances` asynchronously via `stop_module` (both Form A & Form B).
+    //   2. Managed mode (Form A & Form B) -> sends `shutdown_runtime` directly on `logosctl.sock`.
+    //   3. External/Remote Form B -> leaves `logosd` running and sends `stop-group("ui")`.
+    //   4. External/Remote Form A -> leaves `logosd` running and sends `stop_module("shell")`.
     void requestQuit(const QStringList& openViewInstances);
 
 signals:
@@ -127,6 +168,7 @@ private:
     logos::sdk::RouteSet m_routes;
     logos::lcn::DaemonCtlClient m_ctl;
     std::string m_nodeMode;
+    bool m_useFormBGroup = false;
     std::atomic<bool> m_shuttingDown{false};
     std::atomic<bool> m_quitInProgress{false};
 

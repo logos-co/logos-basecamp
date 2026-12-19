@@ -2,6 +2,7 @@
 
 #include <logos/sdk/cbor.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -113,6 +114,107 @@ struct GrantProviderAccessResult {
     std::vector<std::string> grants;
 };
 
+// [D2, G1243, G1244, G1246, G1266] Generic host-group runtime admission, teardown,
+// status, and quarantine commands (`logosd-nim/logos_daemon/ctl.cddl`).
+struct AdmitGroupMemberRequest {
+    std::string group;                                     // e.g. "ui"
+    std::string module;                                    // e.g. "<app>_view"
+    std::array<std::uint8_t, 48> signer{};                 // verified SLH-DSA-SHA2-192s 48-byte pubkey
+    std::optional<std::string> instance;
+    std::optional<std::array<std::uint8_t, 32>> expected_manifest_root;
+};
+
+struct AdmitGroupMemberResult {
+    std::string group;
+    std::string module;
+    std::array<std::uint8_t, 48> signer{};
+    bool already_admitted = false;
+    std::uint64_t store_revision = 0;
+    std::uint64_t runtime_group_revision = 0;
+    bool restart_required = false;
+};
+
+struct RemoveGroupMemberRequest {
+    std::string group;
+    std::string module;
+    std::optional<std::array<std::uint8_t, 48>> signer;
+    std::optional<bool> stop_removed;
+};
+
+struct RemoveGroupMemberResult {
+    std::string group;
+    std::string module;
+    bool removed = false;
+    std::uint64_t store_revision = 0;
+    std::uint64_t runtime_group_revision = 0;
+    std::vector<std::string> stopped_instances;
+};
+
+struct StopGroupRequest {
+    std::string group;
+    std::optional<bool> force;
+    std::optional<std::uint32_t> deadline_ms;
+};
+
+struct StopGroupResult {
+    std::string group;
+    std::vector<std::string> stopped;
+    bool forced = false;
+    bool host_ended = false;
+};
+
+struct HostGroupAdmissionInfo {
+    std::string module;
+    std::array<std::uint8_t, 48> signer{};
+    std::string package;
+    std::string version;
+};
+
+struct HostGroupLiveMember {
+    std::string instance;
+    std::string module;
+    std::string state;
+    bool realization_live = false;
+    bool pending_force = false;
+};
+
+struct HostGroupQuarantineInfo {
+    std::string instance;
+    std::string module;
+    std::uint32_t crashes_attributed = 0;
+    std::uint64_t quarantined_at_ms = 0;
+    std::string reason;
+};
+
+struct HostGroupInfo {
+    std::string name;
+    std::string program;
+    std::string bootstrap_member;
+    bool allow_solo_fallback = false;
+    bool allow_runtime_admission = false;
+    std::string recovery_mode;
+    std::uint64_t definition_revision = 0;
+    bool host_alive = false;
+    std::uint64_t host_generation = 0;
+    std::optional<std::uint32_t> host_pid;
+    bool exhausted = false;
+    std::uint32_t offline_members = 0;
+    std::vector<HostGroupAdmissionInfo> runtime_admissions;
+    std::vector<HostGroupLiveMember> live_members;
+    std::vector<HostGroupQuarantineInfo> quarantined;
+};
+
+struct HostGroupsResult {
+    std::uint64_t store_revision = 0;
+    std::vector<HostGroupInfo> groups;
+};
+
+struct ClearGroupQuarantineResult {
+    std::string group;
+    std::uint32_t cleared = 0;
+    bool exhausted_reset = false;
+};
+
 struct CtlReply {
     bool ok = false;
     bool is_rc_error = false;
@@ -211,6 +313,51 @@ public:
         std::optional<std::string_view> module = std::nullopt,
         std::string* errorOut = nullptr,
         int timeoutMs = 10000) const;
+
+    // [D2, G1243, G1244, G1246, G1266] Host-group commands on `logosctl.sock`.
+    std::optional<AdmitGroupMemberResult> admitGroupMember(
+        const AdmitGroupMemberRequest& req,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 15000) const;
+
+    std::optional<RemoveGroupMemberResult> removeGroupMember(
+        const RemoveGroupMemberRequest& req,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 15000) const;
+
+    std::optional<StopGroupResult> stopGroup(
+        const StopGroupRequest& req,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 20000) const;
+
+    std::optional<HostGroupsResult> hostGroups(
+        std::optional<std::string_view> group = std::nullopt,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 10000) const;
+
+    std::optional<ClearGroupQuarantineResult> clearGroupQuarantine(
+        std::string_view group,
+        std::optional<std::string_view> instance = std::nullopt,
+        std::string* errorOut = nullptr,
+        int timeoutMs = 10000) const;
+
+    // Pure CBOR command builders & result decoders for D2 host-group commands (unit-tested).
+    static logos::sdk::cbor::Value buildAdmitGroupMemberCommand(const AdmitGroupMemberRequest& req);
+    static logos::sdk::cbor::Value buildRemoveGroupMemberCommand(const RemoveGroupMemberRequest& req);
+    static logos::sdk::cbor::Value buildStopGroupCommand(const StopGroupRequest& req);
+    static logos::sdk::cbor::Value buildHostGroupsCommand(std::optional<std::string_view> group);
+    static logos::sdk::cbor::Value buildClearGroupQuarantineCommand(
+        std::string_view group, std::optional<std::string_view> instance);
+    static std::optional<AdmitGroupMemberResult> decodeAdmitGroupMemberResult(
+        std::span<const std::uint8_t> cborBytes);
+    static std::optional<RemoveGroupMemberResult> decodeRemoveGroupMemberResult(
+        std::span<const std::uint8_t> cborBytes);
+    static std::optional<StopGroupResult> decodeStopGroupResult(
+        std::span<const std::uint8_t> cborBytes);
+    static std::optional<HostGroupsResult> decodeHostGroupsResult(
+        std::span<const std::uint8_t> cborBytes);
+    static std::optional<ClearGroupQuarantineResult> decodeClearGroupQuarantineResult(
+        std::span<const std::uint8_t> cborBytes);
 
     // `revoke-auto-grants` ([BC-C5])
     std::optional<RevokeAutoGrantsResult> revokeAutoGrants(

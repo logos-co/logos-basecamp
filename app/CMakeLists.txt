@@ -43,7 +43,6 @@ find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 find_package(BasecampInstallerCommon CONFIG REQUIRED)
 find_package(LogosDesignSystem CONFIG REQUIRED)
-include(${CMAKE_CURRENT_SOURCE_DIR}/ViewHostSandbox.cmake)
 
 if(NOT DEFINED ENABLE_QML_INSPECTOR)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
@@ -331,7 +330,6 @@ target_link_libraries(LogosBasecamp PRIVATE
 if(LOGOS_USE_MOCK_BACKEND)
     target_compile_definitions(LogosBasecamp PRIVATE LOGOS_MOCK_BACKEND=1)
 endif()
-basecamp_use_view_host_sandbox(LogosBasecamp)
 
 if(APPLE)
     target_link_libraries(LogosBasecamp PRIVATE "-framework Cocoa" "-framework QuartzCore")
@@ -345,5 +343,4 @@ if(UNIX AND NOT APPLE)
             PkgConfig::WAYLAND_SERVER
         )
     endif()
-    add_subdirectory(qml_host)
 endif()

@@ -33,7 +33,6 @@
 , portable ? false
 , enableInspector ? false
 , useMockBackend ? false
-, viewHostSandbox ? null  # [G1060] core's view-host confinement entry, Linux only (required there)
 }:
 
 let
@@ -67,7 +66,7 @@ stdenv.mkDerivation rec {
   ] ++ pkgs.lib.optionals stdenv.isLinux [
     pkgs.qt6.qtwayland
     pkgs.wayland
-  ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
+  ];
 
   qtLibPath = pkgs.lib.makeLibraryPath (
     [
@@ -207,35 +206,14 @@ WRAPPER_EOF
       chmod +x $out/bin/LogosBasecamp
     ''}
 
-    # Stage Linux out-of-process QML view host (`basecamp-qml-host`, §1B.2)
+    # [G1321, WS6-6 Stage R-A] Legacy `basecamp-qml-host` retired in Stage R-A (replaced by
+    # `logos-qt-host`'s `lcn-qt-view-host` in `nix/app-b1.nix`). Stage-2 `LogosBasecamp` stays
+    # intact as `app-stage2` until Stage R-B (`P6-C7` / `D32` `98328ef0`).
     ${pkgs.lib.optionalString stdenv.isLinux ''
-      test -f build/qml_host/basecamp-qml-host || { echo "Error: basecamp-qml-host binary missing" >&2; exit 1; }
-      cp build/qml_host/basecamp-qml-host $out/libexec/basecamp-qml-host
-      chmod 0755 $out/libexec/basecamp-qml-host
-      ln -s ../libexec/basecamp-qml-host $out/bin/basecamp-qml-host
-      # [§5.2] The gate's unconfined control host and the shell's acceptance of it are test builds
-      # only (wayland-isolation-test): no shipped binary carries their marker.
-      if grep -l "UNCONFINED-CONTROL" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
+      if grep -l "UNCONFINED-CONTROL" build/LogosBasecamp; then
         echo "Error: a shipped binary carries the unconfined control's marker" >&2; exit 1
       fi
-      # [G1159] The view host links logos-qt-host's LcnQt::guard without its trusted-dialog helper: no
-      # Qt Widgets in its process, so none of Qt Widgets' resources is a qrc: address a view can load.
-      # The controls: the shell links it, and the view host's own list is read (it links Qt Quick), so
-      # a readelf that fails on it cannot pass the gate.
       ''${READELF:-readelf} -d build/LogosBasecamp | grep NEEDED | grep -E 'libQt6Widgets' > /dev/null
-      ''${READELF:-readelf} -d $out/libexec/basecamp-qml-host | grep NEEDED > view-host-needed.txt
-      grep -E 'libQt6Quick\.so' view-host-needed.txt > /dev/null
-      if grep -E 'libQt6(Quick)?Widgets' view-host-needed.txt; then
-        echo "Error: the view host links Qt Widgets" >&2; exit 1
-      fi
-      # The same for the test build that keeps Qt's own opener (wayland-isolation-test, subtest H).
-      if grep -l "QT-OPENER-KEPT" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
-        echo "Error: a shipped binary keeps Qt's own opener" >&2; exit 1
-      fi
-      # And for the test build without the window guard (wayland-isolation-test, the compositor's rule).
-      if grep -l "NO-WINDOW-GUARD" build/LogosBasecamp $out/libexec/basecamp-qml-host; then
-        echo "Error: a shipped binary lets a view show its own windows" >&2; exit 1
-      fi
     ''}
 
     # Stage privilege-free main_ui shell plugin (zero Logos symbols)

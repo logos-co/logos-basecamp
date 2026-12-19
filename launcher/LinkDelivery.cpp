@@ -1,6 +1,7 @@
 #include "LinkDelivery.h"
 
 #include <cerrno>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -9,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 
 namespace logos::launcher {
@@ -374,6 +376,72 @@ bool waitShellWindow(const std::string& logosctlPath,
                 : res.stdErr;
         }
         return false;
+    }
+    return true;
+}
+
+bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
+                     const UiGroupHostAliveProbe& isHostAlive,
+                     std::string* errorOut,
+                     const CommandRunner& runner) {
+    if (!isHostAlive) {
+        if (errorOut) *errorOut = "missing ui group status probe";
+        return false;
+    }
+    if (!isHex64(spec.linkContractRootHex)) {
+        if (errorOut) *errorOut = "invalid basecamp_shell_link contract root";
+        return false;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(spec.stopWaitMs);
+    const std::uint32_t interval = spec.pollIntervalMs == 0u ? 10u : spec.pollIntervalMs;
+    bool stopped = false;
+    std::string lastProbeErr;
+    for (;;) {
+        bool queryOk = false;
+        std::string probeErr;
+        const bool alive = isHostAlive(&queryOk, &probeErr);
+        if (queryOk && !alive) {
+            stopped = true;
+            break;
+        }
+        if (!probeErr.empty()) lastProbeErr = probeErr;
+        if (std::chrono::steady_clock::now() >= deadline) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(interval));
+    }
+    if (!stopped) {
+        if (errorOut) {
+            *errorOut = "timed out waiting for host group \"ui\" to stop" +
+                        (lastProbeErr.empty() ? std::string() : (": " + lastProbeErr));
+        }
+        return false;
+    }
+
+    const CommandRunner fn = runner ? runner : CommandRunner(&runPosixProcess);
+
+    ProcessCommand startCmd;
+    startCmd.program = spec.logosctlPath;
+    startCmd.args = {"--session-dir", spec.sessionDir, "module", "start", "shell"};
+    const ProcessResult startRes = fn(startCmd);
+    if (startRes.exitCode != 0) {
+        if (errorOut) {
+            *errorOut = startRes.stdErr.empty()
+                ? ("logosctl module start shell failed with exit " + std::to_string(startRes.exitCode))
+                : startRes.stdErr;
+        }
+        return false;
+    }
+
+    if (!waitShellWindow(spec.logosctlPath, spec.sessionDir, spec.linkContractRootHex,
+                         spec.waitWindowTimeoutMs, errorOut, fn)) {
+        return false;
+    }
+
+    if (!spec.linkUrl.empty()) {
+        if (!deliverOpenLink(spec.logosctlPath, spec.sessionDir, spec.linkContractRootHex,
+                             spec.linkUrl, errorOut, fn)) {
+            return false;
+        }
     }
     return true;
 }

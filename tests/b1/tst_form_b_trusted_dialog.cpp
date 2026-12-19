@@ -1,0 +1,478 @@
+// tst_form_b_trusted_dialog.cpp: Stage `B1-B` unit & security tests (`G1263`, `G1266`, `Q4`,
+// `O15`, `NC-B1-9`, `G1109`):
+//   1. `TrustedWindowShareDialog`: window-modal, Cancel default, authenticated identity labels,
+//      plain-words shared-process warning, restart notice, untrusted title boxed as `Qt::PlainText`
+//      + `Qt::NoTextInteraction`, fail-closed when `trust_dialog` returns nullptr.
+//   2. Form B trusted-dialog keyboard/shortcut isolation (`O15`, Fable §7, `NC-B1-9`):
+//      with real `LcnQt::guard_widgets` (`lcn::qt::trustDialog`), opening `TrustedWindowShareDialog`
+//      sets `anyTrustedDialogOpen() == true` and blocks view `QShortcut`s; closing restores state;
+//      planted control proves an untrusted dialog leaves `anyTrustedDialogOpen() == false` and lets
+//      the view shortcut fire.
+//   3. `FormBViewManager` over mock `lcn_form_b_host_v1_t`: synchronous `register_embedder`,
+//      already-live view replay + `acquire_surface`, `setActiveView`/`clearActiveView`/`setDensity`,
+//      synchronous `G1109` `on_surface_withdraw` releasing surface holds BEFORE returning,
+//      `on_quit_requested` -> `quitRequested()`, and `teardownWindow` -> `teardown_embedder`.
+
+#include "dialogs/TrustedDialogUtil.h"
+#include "dialogs/TrustedWindowShareDialog.h"
+#include "views/FormBViewManager.h"
+#include "ShellRuntimeAdapter.h"
+
+#include <lcn/form_b_host.h>
+#include <lcn/qt/TrustedDialog.h>
+#include <lcn/trusted_qt_host.h>
+#include <logos/sdk/cbor.hpp>
+
+#include <QApplication>
+#include <QDir>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QPushButton>
+#include <QShortcut>
+#include <QTemporaryDir>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include <atomic>
+#include <cassert>
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <string>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <thread>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+
+void* realTrustDialogAdapter(void*, void* rawDlg) {
+    return lcn::qt::trustDialog(static_cast<QDialog*>(rawDlg));
+}
+
+void testTrustedWindowShareDialogInvariants() {
+    QWidget parentWin;
+    parentWin.resize(640, 480);
+
+    lcn_trusted_qt_host_v1_t host{};
+    host.size = sizeof(host);
+    host.version = LCN_TRUSTED_QT_HOST_VERSION;
+    host.trust_dialog = &realTrustDialogAdapter;
+
+    logos::dialogs::WindowShareDialogSpec spec;
+    spec.groupName = QStringLiteral("ui");
+    spec.moduleName = QStringLiteral("storage_ui_view");
+    spec.packageName = QStringLiteral("logos-storage-ui");
+    spec.packageVersion = QStringLiteral("1.2.3");
+    spec.verifiedSignerFingerprint = QStringLiteral("aabbccddeeff0011...");
+    spec.untrustedAppTitle = QStringLiteral("<b>Spoofed Rich Text</b>");
+    spec.restartRequired = true;
+
+    logos::dialogs::TrustedWindowShareDialog dlg(spec, &parentWin, &host);
+    assert(dlg.isTrusted());
+    assert(dlg.windowModality() == Qt::WindowModal);
+    assert(!dlg.testAttribute(Qt::WA_DeleteOnClose));
+    assert(dlg.cancelButton() != nullptr);
+    assert(dlg.approveButton() != nullptr);
+    assert(dlg.cancelButton()->isDefault());
+    assert(!dlg.approveButton()->isDefault());
+
+    // Plain-words warning & restart notice MUST be present outside untrusted box.
+    auto* warnBody = dlg.findChild<QLabel*>(QStringLiteral("trustedWindowShareWarningBody"));
+    assert(warnBody != nullptr);
+    assert(warnBody->text().contains(QStringLiteral("reading passwords"), Qt::CaseInsensitive));
+    assert(warnBody->textFormat() == Qt::PlainText);
+
+    auto* restartLbl = dlg.findChild<QLabel*>(QStringLiteral("trustedWindowShareRestartNotice"));
+    assert(restartLbl != nullptr);
+
+    // Untrusted app-supplied title MUST be Qt::PlainText + Qt::NoTextInteraction.
+    auto* untrustedLbl = dlg.findChild<QLabel*>(QStringLiteral("trustedWindowShareUntrustedTitle"));
+    assert(untrustedLbl != nullptr);
+    assert(untrustedLbl->textFormat() == Qt::PlainText);
+    assert(untrustedLbl->textInteractionFlags() == Qt::NoTextInteraction);
+    assert(untrustedLbl->text() == spec.untrustedAppTitle);
+
+    // Fail-closed when trust_dialog hook is missing/returns null.
+    logos::dialogs::setDefaultTrustDialogHook({});
+    lcn_trusted_qt_host_v1_t badHost{};
+    badHost.size = sizeof(badHost);
+    badHost.version = LCN_TRUSTED_QT_HOST_VERSION;
+    badHost.trust_dialog = nullptr;
+    logos::dialogs::TrustedWindowShareDialog untrustedDlg(spec, &parentWin, &badHost);
+    assert(!untrustedDlg.isTrusted());
+
+    std::cout << "[PASS] testTrustedWindowShareDialogInvariants\n";
+}
+
+void testFormBTrustedDialogKeyboardIsolation() {
+    QWidget mainWin;
+    mainWin.resize(640, 480);
+    auto* layout = new QVBoxLayout(&mainWin);
+    auto* fakeView = new QWidget(&mainWin);
+    fakeView->setObjectName(QStringLiteral("simulatedFormBView"));
+    layout->addWidget(fakeView);
+
+    // Simulated hostile Form B view shortcut in the shared host window.
+    int viewShortcutFired = 0;
+    auto* viewShortcut = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_K), fakeView);
+    viewShortcut->setContext(Qt::ApplicationShortcut);
+    QObject::connect(viewShortcut, &QShortcut::activated, [&]() { ++viewShortcutFired; });
+
+    mainWin.show();
+    QCoreApplication::processEvents();
+
+    lcn_trusted_qt_host_v1_t host{};
+    host.size = sizeof(host);
+    host.version = LCN_TRUSTED_QT_HOST_VERSION;
+    host.trust_dialog = &realTrustDialogAdapter;
+
+    logos::dialogs::WindowShareDialogSpec spec;
+    spec.moduleName = QStringLiteral("evil_view");
+    spec.packageName = QStringLiteral("evil-app");
+    spec.verifiedSignerFingerprint = QStringLiteral("deadbeef...");
+
+    assert(!lcn::qt::anyTrustedDialogOpen());
+    logos::dialogs::TrustedWindowShareDialog dlg(spec, &mainWin, &host);
+    assert(dlg.isTrusted());
+    dlg.open();
+    QCoreApplication::processEvents();
+
+    // While trusted dialog is open, single-image `LcnQt::guard_widgets` MUST report open
+    // and intercept application-wide shortcuts aimed at the shared view!
+    assert(lcn::qt::anyTrustedDialogOpen());
+    {
+        QKeyEvent press(QEvent::ShortcutOverride, Qt::Key_K, Qt::ControlModifier);
+        QCoreApplication::sendEvent(&dlg, &press);
+        QKeyEvent key(QEvent::KeyPress, Qt::Key_K, Qt::ControlModifier);
+        QCoreApplication::sendEvent(&dlg, &key);
+        QCoreApplication::processEvents();
+    }
+    assert(viewShortcutFired == 0);
+
+    bool sawCancelled = false;
+    QObject::connect(&dlg, &logos::dialogs::TrustedWindowShareDialog::cancelled,
+                     [&](const QString& m) { sawCancelled = (m == QLatin1String("evil_view")); });
+    dlg.reject();
+    QCoreApplication::processEvents();
+    assert(sawCancelled);
+    assert(!lcn::qt::anyTrustedDialogOpen());
+
+    // Planted control (NC-B1-9): a raw dialog WITHOUT `lcn::qt::trustDialog` leaves
+    // `anyTrustedDialogOpen() == false` (proving `trustDialog` is what enforces isolation).
+    QDialog rawDlg(&mainWin);
+    rawDlg.setWindowModality(Qt::WindowModal);
+    rawDlg.open();
+    QCoreApplication::processEvents();
+    assert(!lcn::qt::anyTrustedDialogOpen());
+    rawDlg.reject();
+    QCoreApplication::processEvents();
+
+    std::cout << "[PASS] testFormBTrustedDialogKeyboardIsolation\n";
+}
+
+struct MockFormBHostState {
+    lcn_form_b_embedder_callbacks_t cbs{};
+    void* user = nullptr;
+    bool registered = false;
+    std::map<std::uint64_t, QWidget*> widgets;
+    std::map<std::uint64_t, int> holds;
+    std::uint64_t activeSurface = 0;
+    std::string lastDensity;
+    bool teardownCalled = false;
+    void* teardownWin = nullptr;
+};
+
+void testFormBViewManagerLifecycleAndG1109() {
+    MockFormBHostState state;
+    QWidget viewWidget1;
+    viewWidget1.setObjectName(QStringLiteral("mockFormBQuickWidget1"));
+    state.widgets[101] = &viewWidget1;
+
+    lcn_form_b_host_v1_t host{};
+    host.size = sizeof(host);
+    host.version = LCN_FORM_B_HOST_VERSION;
+    host.host_ctx = &state;
+    host.register_embedder = [](void* ctx, const lcn_form_b_embedder_callbacks_t* cbs, void* user) -> int {
+        auto* s = static_cast<MockFormBHostState*>(ctx);
+        if (cbs == nullptr) {
+            s->registered = false;
+            s->cbs = {};
+            s->user = nullptr;
+            return 0;
+        }
+        s->registered = true;
+        s->cbs = *cbs;
+        s->user = user;
+        // Replay already-live view surface synchronously during register_embedder (`form_b_host.h:68`).
+        lcn_form_b_surface_info_t info{};
+        info.size = sizeof(info);
+        info.surface_id = 101;
+        info.member_seq = 2;
+        info.module_name = "storage_ui_view";
+        info.instance_id = "storage_ui_view";
+        info.title = "Storage";
+        if (s->cbs.on_surface_registered) {
+            s->cbs.on_surface_registered(s->user, &info);
+        }
+        return 0;
+    };
+    host.acquire_surface = [](void* ctx, uint64_t sid) -> void* {
+        auto* s = static_cast<MockFormBHostState*>(ctx);
+        auto it = s->widgets.find(sid);
+        if (it == s->widgets.end()) return nullptr;
+        s->holds[sid] += 1;
+        return it->second;
+    };
+    host.release_surface = [](void* ctx, uint64_t sid) -> int {
+        auto* s = static_cast<MockFormBHostState*>(ctx);
+        if (s->holds[sid] <= 0) return -1;
+        s->holds[sid] -= 1;
+        return 0;
+    };
+    host.set_surface_active = [](void* ctx, uint64_t sid, int active) -> int {
+        auto* s = static_cast<MockFormBHostState*>(ctx);
+        s->activeSurface = active ? sid : 0;
+        return 0;
+    };
+    host.set_density = [](void* ctx, const char* density) -> int {
+        auto* s = static_cast<MockFormBHostState*>(ctx);
+        s->lastDensity = density ? density : "";
+        return 0;
+    };
+    host.teardown_embedder = [](void* ctx, void* win, void*) {
+        auto* s = static_cast<MockFormBHostState*>(ctx);
+        s->teardownCalled = true;
+        s->teardownWin = win;
+        s->registered = false;
+    };
+
+    lcn_trusted_qt_host_v1_t trustedHost{};
+    trustedHost.size = sizeof(trustedHost);
+    trustedHost.version = LCN_TRUSTED_QT_HOST_VERSION;
+    trustedHost.trust_dialog = &realTrustDialogAdapter;
+
+    QTemporaryDir tmp;
+    assert(tmp.isValid());
+    QWidget mainWin;
+
+    logos::views::FormBViewManager mgr(
+        &host, &trustedHost, &mainWin, tmp.path() + QStringLiteral("/form-b-saves.cbor"), true);
+
+    QString mountedMod;
+    QWidget* mountedW = nullptr;
+    QObject::connect(&mgr, &logos::views::FormBViewManager::viewSurfaceMounted,
+                     [&](const QString& mod, const QString&, QWidget* w) {
+                         mountedMod = mod;
+                         mountedW = w;
+                     });
+
+    bool unmountedSync = false;
+    int holdCountDuringUnmountSignal = -1;
+    QObject::connect(&mgr, &logos::views::FormBViewManager::viewSurfaceUnmounted,
+                     [&](const QString& mod, const QString&) {
+                         unmountedSync = (mod == QLatin1String("storage_ui_view"));
+                         holdCountDuringUnmountSignal = state.holds[101];
+                     });
+
+    bool quitSignalled = false;
+    QObject::connect(&mgr, &logos::views::FormBViewManager::quitRequested,
+                     [&]() { quitSignalled = true; });
+
+    QString err;
+    assert(mgr.start(&err));
+    assert(mgr.isRunning());
+    assert(state.registered);
+    assert(mountedMod == QLatin1String("storage_ui_view"));
+    assert(mountedW == &viewWidget1);
+    assert(state.holds[101] == 1);
+    assert(mgr.openViewCount() == 1);
+    assert(mgr.surfaceWidget(QStringLiteral("storage_ui_view"), QStringLiteral("storage_ui_view")) == &viewWidget1);
+
+    assert(mgr.setActiveView(QStringLiteral("storage_ui_view"), QStringLiteral("storage_ui_view")));
+    assert(state.activeSurface == 101);
+    mgr.clearActiveView();
+    assert(state.activeSurface == 0);
+    assert(mgr.setDensity(QStringLiteral("compact")));
+    assert(state.lastDensity == "compact");
+
+    // Simulate macOS Cmd-Q / Dock Quit callback from `lcn-qt-host`!
+    assert(state.cbs.on_quit_requested != nullptr);
+    state.cbs.on_quit_requested(state.user);
+    assert(quitSignalled);
+
+    // Simulate G1109 synchronous withdraw: MUST emit `viewSurfaceUnmounted` AND release hold
+    // BEFORE `on_surface_withdraw` returns (zero dangling holds!).
+    lcn_form_b_surface_info_t wInfo{};
+    wInfo.size = sizeof(wInfo);
+    wInfo.surface_id = 101;
+    wInfo.module_name = "storage_ui_view";
+    wInfo.instance_id = "storage_ui_view";
+    state.cbs.on_surface_withdraw(state.user, &wInfo);
+    assert(unmountedSync);
+    assert(holdCountDuringUnmountSignal == 1);
+    assert(state.holds[101] == 0);
+    assert(mgr.openViewCount() == 0);
+
+    mgr.teardownWindow(&mainWin, nullptr);
+    assert(state.teardownCalled);
+    assert(state.teardownWin == &mainWin);
+    assert(!mgr.isRunning());
+
+    std::cout << "[PASS] testFormBViewManagerLifecycleAndG1109\n";
+}
+
+// [B1B-R1] Verify Managed Form B Quit sends `shutdown_runtime` directly (NEVER `stop-group("ui")`
+// first, which would kill `lcn-qt-host` before `shutdown_runtime` executes and orphan `logosd`),
+// while External Form B Quit sends `stop-group("ui")` (with `force: true` escalation fallback) and
+// NEVER `shutdown_runtime`, and External Form A Quit sends `stop_module("shell")`.
+void testFormBManagedVsExternalQuitWire() {
+    using logos::sdk::cbor::Entry;
+    using logos::sdk::cbor::Kind;
+    using logos::sdk::cbor::Value;
+    using logos::shell::QuitAction;
+
+    assert(logos::shell::selectQuitAction(/*managed=*/true, /*formB=*/true) == QuitAction::ShutdownRuntime);
+    assert(logos::shell::selectQuitAction(/*managed=*/true, /*formB=*/false) == QuitAction::ShutdownRuntime);
+    assert(logos::shell::selectQuitAction(/*managed=*/false, /*formB=*/true) == QuitAction::StopUiGroup);
+    assert(logos::shell::selectQuitAction(/*managed=*/false, /*formB=*/false) == QuitAction::StopShellModule);
+
+    QTemporaryDir tmp;
+    assert(tmp.isValid());
+    ::chmod(tmp.path().toUtf8().constData(), 0700);
+    const std::string sockPath = (tmp.path() + QStringLiteral("/ctl.sock")).toStdString();
+
+    struct RecordedCmd {
+        std::string op;
+        std::string rcMethod;
+        std::string group;
+        bool force = false;
+    };
+    std::vector<RecordedCmd> recorded;
+    std::atomic<bool> failFirstStopGroup{false};
+    std::atomic<int> expectedConns{4};
+
+    const int listenFd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(listenFd >= 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    assert(sockPath.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, sockPath.c_str(), sockPath.size() + 1);
+    assert(::bind(listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    assert(::chmod(sockPath.c_str(), 0600) == 0);
+    assert(::listen(listenFd, 8) == 0);
+
+    std::thread server([&]() {
+        int handled = 0;
+        while (handled < expectedConns.load()) {
+            const int cfd = ::accept(listenFd, nullptr, nullptr);
+            if (cfd < 0) break;
+            ++handled;
+            std::uint8_t hdr[4]{};
+            ssize_t got = 0;
+            while (got < 4) {
+                const ssize_t n = ::recv(cfd, hdr + got, 4 - got, 0);
+                if (n <= 0) break;
+                got += n;
+            }
+            const auto lenOpt = logos::lcn::decodeFrameLength(hdr);
+            assert(lenOpt.has_value());
+            std::vector<std::uint8_t> body(*lenOpt);
+            std::size_t off = 0;
+            while (off < body.size()) {
+                const ssize_t n = ::recv(cfd, body.data() + off, body.size() - off, 0);
+                if (n <= 0) break;
+                off += static_cast<std::size_t>(n);
+            }
+            const auto env = logos::sdk::cbor::decode(body);
+            assert(env && env->is(Kind::Map));
+            const Value* cmd = env->find("command");
+            assert(cmd && cmd->is(Kind::Map));
+
+            RecordedCmd rc;
+            if (const Value* op = cmd->find("op"); op && op->is(Kind::Text)) {
+                rc.op = std::string(op->text_view());
+            }
+            if (const Value* m = cmd->find("method"); m && m->is(Kind::Text)) {
+                rc.rcMethod = std::string(m->text_view());
+            }
+            if (const Value* g = cmd->find("group"); g && g->is(Kind::Text)) {
+                rc.group = std::string(g->text_view());
+            }
+            if (const Value* f = cmd->find("force"); f && f->is(Kind::Bool)) {
+                rc.force = f->as_bool();
+            }
+            recorded.push_back(rc);
+
+            std::vector<std::uint8_t> resultCbor;
+            if (rc.op == "stop-group") {
+                const bool ended = !(failFirstStopGroup.exchange(false) && !rc.force);
+                resultCbor = logos::sdk::cbor::encode(Value::map({
+                    Entry{Value::text("forced"), Value::boolean(rc.force)},
+                    Entry{Value::text("group"), Value::text(rc.group)},
+                    Entry{Value::text("host_ended"), Value::boolean(ended)},
+                    Entry{Value::text("stopped"), Value::array({Value::text("shell")})},
+                }));
+            } else {
+                resultCbor = logos::sdk::cbor::encode(Value::map({}));
+            }
+
+            const auto replyBody = logos::sdk::cbor::encode(Value::map({
+                Entry{Value::text("deployment"), Value::text("production")},
+                Entry{Value::text("outcome"),
+                      Value::map({
+                          Entry{Value::text("result"), Value::bytes(resultCbor)},
+                          Entry{Value::text("status"), Value::text("ok")},
+                      })},
+                Entry{Value::text("protocol"), Value::text(logos::lcn::kCtlProtocol)},
+            }));
+            const auto frame = logos::lcn::encodeFramedMessage(replyBody);
+            std::size_t sent = 0;
+            while (sent < frame.size()) {
+                const ssize_t n = ::send(cfd, frame.data() + sent, frame.size() - sent, 0);
+                if (n <= 0) break;
+                sent += static_cast<std::size_t>(n);
+            }
+            ::close(cfd);
+        }
+        ::close(listenFd);
+    });
+
+    logos::lcn::DaemonCtlClient ctl(sockPath);
+
+    // 1. Managed Form B quit: MUST send `shutdown_runtime` directly (1 call, ZERO `stop-group`!)
+    assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(true, true), ctl));
+
+    // 2. External Form B quit with graceful `host_ended=false` -> escalates to `force=true` (2 calls, ZERO `shutdown_runtime`!)
+    failFirstStopGroup.store(true);
+    assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(false, true), ctl));
+
+    // 3. External Form A quit: MUST send `stop_module` (1 call, ZERO `stop-group` / `shutdown_runtime`)
+    assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(false, false), ctl));
+
+    server.join();
+    assert(recorded.size() == 4);
+    assert(recorded[0].op == "rc" && recorded[0].rcMethod == "shutdown_runtime");
+    assert(recorded[1].op == "stop-group" && recorded[1].group == "ui" && !recorded[1].force);
+    assert(recorded[2].op == "stop-group" && recorded[2].group == "ui" && recorded[2].force);
+    assert(recorded[3].op == "rc" && recorded[3].rcMethod == "stop_module");
+
+    std::cout << "[PASS] testFormBManagedVsExternalQuitWire\n";
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+
+    testTrustedWindowShareDialogInvariants();
+    testFormBTrustedDialogKeyboardIsolation();
+    testFormBViewManagerLifecycleAndG1109();
+    testFormBManagedVsExternalQuitWire();
+
+    std::cout << "tst_form_b_trusted_dialog: ALL PASSED\n";
+    return 0;
+}

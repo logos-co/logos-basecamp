@@ -3,6 +3,7 @@
 
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
+#include "../app/lcn/DaemonCtlClient.h"
 
 #include <logos/sdk/cbor.hpp>
 
@@ -483,11 +484,315 @@ void testBuiltInQ5AppsAndS22Policy() {
     std::cout << "[PASS] testBuiltInQ5AppsAndS22Policy\n";
 }
 
+void testFormBMacOSDaemonConfigAndD2HostGroup() {
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = "rt-b1b-macos-test";
+    spec.runDir = "/tmp/b1b-run";
+    spec.moduleHostPath = "/Applications/LogosBasecamp.app/Contents/libexec/logos-core/logos-module-host";
+    spec.qtHostPath = "/Applications/LogosBasecamp.app/Contents/MacOS/lcn-qt-host";
+    spec.qtViewHostPath = "";  // No qt-view-host on macOS Form B!
+    spec.isLinux = false;
+    spec.useFormBGroup = true;
+    spec.disclaimResponsibility = true;
+    spec.forwardLdLibraryPathToQtHost = false;
+    spec.shell.libPath = "/Applications/LogosBasecamp.app/Contents/lib/logos-core/libbasecamp_shell.dylib";
+    spec.shell.blake3Hash.fill(0x11);
+    spec.shell.primaryRoot.fill(0x22);
+    spec.shell.consentRoot.fill(0x33);
+    spec.shell.linkRoot.fill(0x44);
+    spec.shell.openLinkRoot.fill(0x55);
+    spec.shell.waitWindowRoot.fill(0x66);
+    spec.shell.configDeclaration = {0xA0};
+    spec.shellConfig.ctlSocket = "/tmp/b1b-run/logosctl.sock";
+    spec.shellConfig.cliSocket = "/tmp/b1b-run/lcn_call.sock";
+    spec.shellConfig.userDir = "/tmp/b1b-user";
+    spec.shellConfig.sessionDir = "/tmp/b1b-sess";
+    spec.shellConfig.pmStateDir = "/tmp/b1b-sess/state/modules/pm";
+
+    logos::launcher::BuiltInQ5ViewSpec pmView;
+    pmView.appId = "package_manager_ui";
+    pmView.backendInstance = "package_manager_ui_backend";
+    pmView.viewModule = "package_manager_ui_view";
+    pmView.viewInstance = "package_manager_ui_view";
+    pmView.stubPath = "/Applications/LogosBasecamp.app/Contents/share/logos-basecamp/builtins/package_manager_ui/libpackage_manager_ui_view.view.dylib";
+    pmView.stubHash.fill(0x5A);
+    pmView.resourceDir = "/Applications/LogosBasecamp.app/Contents/share/logos-basecamp/builtins/package_manager_ui/package_manager_ui_view";
+    pmView.qtViewConfigDecl = {0xA0};
+    pmView.backendContractRoot.fill(0x6B);
+    spec.builtInQ5Views.push_back(pmView);
+
+    logos::launcher::PackageManagerSpec pmSpec;
+    pmSpec.catalogDigest.fill(0x99);
+    pmSpec.allowRuntimePins = true;
+    spec.packageManager = pmSpec;
+
+    const auto cborBytes = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    assert(dec.has_value() && dec->is(Kind::Map));
+
+    // 1. ZERO `host_channels` and ZERO `qt-view-host` on macOS Form B!
+    assert(dec->find("host_channels") == nullptr);
+    const Value* hp = dec->find("runtime")->find("host_programs");
+    assert(hp && hp->is(Kind::Array) && hp->items().size() == 1);
+    assert(hp->items()[0].find("name")->text_view() == "qt-host");
+    assert(hp->items()[0].find("disclaim_responsibility")->as_bool() == true);
+    assert(!arrayHasText(*hp->items()[0].find("env"), "LD_LIBRARY_PATH"));
+
+    // 2. `host_groups` emits group `"ui"` with `bootstrap_member: "shell"`, `allow_solo_fallback: false`,
+    //    `allow_runtime_admission: true`, `controls: [host-ambient]`, `recovery.mode: "bootstrap-only"`,
+    //    and `members` containing BOTH `basecamp_shell` AND built-in Q5 views!
+    const Value* hgs = dec->find("host_groups");
+    assert(hgs && hgs->is(Kind::Array) && hgs->items().size() == 1);
+    const Value& uiGrp = hgs->items()[0];
+    assert(uiGrp.find("name")->text_view() == "ui");
+    assert(uiGrp.find("placement")->text_view() == "process");
+    assert(uiGrp.find("program")->text_view() == "qt-host");
+    assert(uiGrp.find("bootstrap_member")->text_view() == "shell");
+    assert(uiGrp.find("allow_solo_fallback")->as_bool() == false);
+    assert(uiGrp.find("allow_runtime_admission")->as_bool() == true);
+    assert(uiGrp.find("recovery")->find("mode")->text_view() == "bootstrap-only");
+    const Value* ctrls = uiGrp.find("controls");
+    assert(ctrls && ctrls->is(Kind::Array) && ctrls->items().size() == 1);
+    assert(ctrls->items()[0].find("permission")->text_view() == "logos-core-nim.host-ambient");
+    const Value* members = uiGrp.find("members");
+    assert(members && members->is(Kind::Array) && members->items().size() == 2);
+    assert(members->items()[0].find("module")->text_view() == "basecamp_shell");
+    assert(bytesEq(*members->items()[0].find("bootstrap_digest"), spec.shell.blake3Hash));
+    assert(members->items()[1].find("module")->text_view() == "package_manager_ui_view");
+    assert(bytesEq(*members->items()[1].find("bootstrap_digest"), pmView.stubHash));
+
+    // 3. Built-in Q5 views on Form B emit `resource_folders`, `host_program_assignments` -> `qt-host`,
+    //    and `permissions.initial` -> `logos-core-nim.host-ambient` under `permission-profile.v2`.
+    const Value* rf = dec->find("resource_folders");
+    assert(rf && rf->is(Kind::Array) && rf->items().size() == 1);
+    assert(rf->items()[0].find("module")->text_view() == "package_manager_ui_view");
+
+    const Value* perms = dec->find("permissions");
+    assert(perms->find("profile")->text_view() == "logos-core-nim.permission-profile.v2");
+    const Value* initPerms = perms->find("initial");
+    assert(initPerms && initPerms->is(Kind::Array) && initPerms->items().size() == 1);
+    assert(initPerms->items()[0].find("permissions")->items()[0].find("permission")->text_view() ==
+           "logos-core-nim.host-ambient");
+
+    // 4. `"shell"` CA `module-execution` rule includes `host_groups: ["ui"]` (`D2-C1`) and
+    //    omits Linux-only `logos-core-nim.display` under `v2`.
+    bool shellHasUiGroupScope = false;
+    bool shellHasDisplayPerm = false;
+    for (const auto& rule : dec->find("policy")->find("rules")->items()) {
+        if (rule.find("kind")->text_view() != "allow") continue;
+        const Value* subj = rule.find("subject");
+        const Value* insts = subj ? subj->find("instances") : nullptr;
+        if (!insts || !arrayHasText(*insts, "shell")) continue;
+        for (const auto& sc : rule.find("scopes")->items()) {
+            if (sc.find("kind")->text_view() == "module-execution") {
+                if (const Value* hg = sc.find("host_groups"); hg && arrayHasText(*hg, "ui")) {
+                    shellHasUiGroupScope = true;
+                }
+            }
+            if (sc.find("kind")->text_view() == "permission" &&
+                sc.find("permission")->text_view() == "logos-core-nim.display") {
+                shellHasDisplayPerm = true;
+            }
+        }
+    }
+    assert(shellHasUiGroupScope);
+    assert(!shellHasDisplayPerm);
+
+    std::cout << "[PASS] testFormBMacOSDaemonConfigAndD2HostGroup\n";
+}
+
+void testD2CtlWireRoundTrips() {
+    using logos::lcn::DaemonCtlClient;
+
+    // 1. admit-group-member command & result
+    logos::lcn::AdmitGroupMemberRequest admitReq;
+    admitReq.group = "ui";
+    admitReq.module = "storage_ui_view";
+    admitReq.signer.fill(0xAB);
+    admitReq.instance = "storage_ui_view_1";
+    admitReq.expected_manifest_root = std::array<std::uint8_t, 32>{};
+    admitReq.expected_manifest_root->fill(0xCD);
+    const Value admitCmd = DaemonCtlClient::buildAdmitGroupMemberCommand(admitReq);
+    assert(admitCmd.find("op")->text_view() == "admit-group-member");
+    assert(admitCmd.find("group")->text_view() == "ui");
+    assert(admitCmd.find("module")->text_view() == "storage_ui_view");
+    assert(admitCmd.find("signer")->data().size() == 48);
+    assert(admitCmd.find("expected_manifest_root")->data().size() == 32);
+
+    const auto admitResBytes = logos::sdk::cbor::encode(Value::map({
+        logos::sdk::cbor::Entry{Value::text("already_admitted"), Value::boolean(false)},
+        logos::sdk::cbor::Entry{Value::text("group"), Value::text("ui")},
+        logos::sdk::cbor::Entry{Value::text("module"), Value::text("storage_ui_view")},
+        logos::sdk::cbor::Entry{Value::text("restart_required"), Value::boolean(true)},
+        logos::sdk::cbor::Entry{Value::text("runtime_group_revision"), Value::uint(3u)},
+        logos::sdk::cbor::Entry{Value::text("signer"), Value::bytes(std::vector<std::uint8_t>(48, 0xAB))},
+        logos::sdk::cbor::Entry{Value::text("store_revision"), Value::uint(2u)},
+    }));
+    const auto admitRes = DaemonCtlClient::decodeAdmitGroupMemberResult(admitResBytes);
+    assert(admitRes && admitRes->group == "ui" && admitRes->module == "storage_ui_view");
+    assert(!admitRes->already_admitted && admitRes->restart_required);
+    assert(admitRes->store_revision == 2u && admitRes->runtime_group_revision == 3u);
+    assert(admitRes->signer[0] == 0xAB && admitRes->signer[47] == 0xAB);
+
+    // 2. remove-group-member command & result
+    logos::lcn::RemoveGroupMemberRequest remReq;
+    remReq.group = "ui";
+    remReq.module = "storage_ui_view";
+    remReq.stop_removed = true;
+    const Value remCmd = DaemonCtlClient::buildRemoveGroupMemberCommand(remReq);
+    assert(remCmd.find("op")->text_view() == "remove-group-member");
+    assert(remCmd.find("stop_removed")->as_bool() == true);
+
+    const auto remResBytes = logos::sdk::cbor::encode(Value::map({
+        logos::sdk::cbor::Entry{Value::text("group"), Value::text("ui")},
+        logos::sdk::cbor::Entry{Value::text("module"), Value::text("storage_ui_view")},
+        logos::sdk::cbor::Entry{Value::text("removed"), Value::boolean(true)},
+        logos::sdk::cbor::Entry{Value::text("runtime_group_revision"), Value::uint(4u)},
+        logos::sdk::cbor::Entry{Value::text("stopped_instances"), Value::array({Value::text("storage_ui_view_1")})},
+        logos::sdk::cbor::Entry{Value::text("store_revision"), Value::uint(3u)},
+    }));
+    const auto remRes = DaemonCtlClient::decodeRemoveGroupMemberResult(remResBytes);
+    assert(remRes && remRes->removed && remRes->stopped_instances.size() == 1);
+    assert(remRes->stopped_instances[0] == "storage_ui_view_1");
+
+    // 3. stop-group command & result
+    logos::lcn::StopGroupRequest stopReq;
+    stopReq.group = "ui";
+    stopReq.force = false;
+    stopReq.deadline_ms = 10000u;
+    const Value stopCmd = DaemonCtlClient::buildStopGroupCommand(stopReq);
+    assert(stopCmd.find("op")->text_view() == "stop-group");
+    assert(stopCmd.find("group")->text_view() == "ui");
+    assert(stopCmd.find("deadline_ms")->arg() == 10000u);
+
+    const auto stopResBytes = logos::sdk::cbor::encode(Value::map({
+        logos::sdk::cbor::Entry{Value::text("forced"), Value::boolean(false)},
+        logos::sdk::cbor::Entry{Value::text("group"), Value::text("ui")},
+        logos::sdk::cbor::Entry{Value::text("host_ended"), Value::boolean(true)},
+        logos::sdk::cbor::Entry{Value::text("stopped"), Value::array({Value::text("storage_ui_view_1"), Value::text("shell")})},
+    }));
+    const auto stopRes = DaemonCtlClient::decodeStopGroupResult(stopResBytes);
+    assert(stopRes && stopRes->host_ended && !stopRes->forced && stopRes->stopped.size() == 2);
+    assert(stopRes->stopped[1] == "shell");
+
+    // 4. host-groups command & result + clear-group-quarantine
+    const Value hgCmd = DaemonCtlClient::buildHostGroupsCommand("ui");
+    assert(hgCmd.find("op")->text_view() == "host-groups");
+    assert(hgCmd.find("group")->text_view() == "ui");
+
+    const auto hgResBytes = logos::sdk::cbor::encode(Value::map({
+        logos::sdk::cbor::Entry{Value::text("groups"), Value::array({Value::map({
+            logos::sdk::cbor::Entry{Value::text("allow_runtime_admission"), Value::boolean(true)},
+            logos::sdk::cbor::Entry{Value::text("allow_solo_fallback"), Value::boolean(false)},
+            logos::sdk::cbor::Entry{Value::text("bootstrap_member"), Value::text("shell")},
+            logos::sdk::cbor::Entry{Value::text("definition_revision"), Value::uint(1u)},
+            logos::sdk::cbor::Entry{Value::text("exhausted"), Value::boolean(false)},
+            logos::sdk::cbor::Entry{Value::text("host_alive"), Value::boolean(true)},
+            logos::sdk::cbor::Entry{Value::text("host_generation"), Value::uint(1u)},
+            logos::sdk::cbor::Entry{Value::text("host_pid"), Value::uint(4242u)},
+            logos::sdk::cbor::Entry{Value::text("live_members"), Value::array({})},
+            logos::sdk::cbor::Entry{Value::text("name"), Value::text("ui")},
+            logos::sdk::cbor::Entry{Value::text("offline_members"), Value::uint(3u)},
+            logos::sdk::cbor::Entry{Value::text("program"), Value::text("qt-host")},
+            logos::sdk::cbor::Entry{Value::text("quarantined"), Value::array({})},
+            logos::sdk::cbor::Entry{Value::text("recovery_mode"), Value::text("bootstrap-only")},
+            logos::sdk::cbor::Entry{Value::text("runtime_admissions"), Value::array({Value::map({
+                logos::sdk::cbor::Entry{Value::text("module"), Value::text("storage_ui_view")},
+                logos::sdk::cbor::Entry{Value::text("package"), Value::text("logos-storage-ui")},
+                logos::sdk::cbor::Entry{Value::text("signer"), Value::bytes(std::vector<std::uint8_t>(48, 0xAB))},
+                logos::sdk::cbor::Entry{Value::text("version"), Value::text("1.0.0")},
+            })})},
+        })})},
+        logos::sdk::cbor::Entry{Value::text("store_revision"), Value::uint(5u)},
+    }));
+    const auto hgRes = DaemonCtlClient::decodeHostGroupsResult(hgResBytes);
+    assert(hgRes && hgRes->store_revision == 5u && hgRes->groups.size() == 1);
+    assert(hgRes->groups[0].name == "ui" && hgRes->groups[0].host_alive);
+    assert(hgRes->groups[0].host_pid.value_or(0u) == 4242u);
+    assert(hgRes->groups[0].runtime_admissions.size() == 1);
+    assert(hgRes->groups[0].runtime_admissions[0].module == "storage_ui_view");
+
+    const Value cqCmd = DaemonCtlClient::buildClearGroupQuarantineCommand("ui", "bad_view");
+    assert(cqCmd.find("op")->text_view() == "clear-group-quarantine");
+    assert(cqCmd.find("instance")->text_view() == "bad_view");
+
+    std::cout << "[PASS] testD2CtlWireRoundTrips\n";
+}
+
+void testRelaunchUiGroupFlow() {
+    // [B1B-R4] Verify `--relaunch-ui-group` polls `host-groups("ui")` until `!host_alive`,
+    // then starts `"shell"`, calls `wait_window`, and delivers `basecamp://app/<pkg>` strictly on stdin!
+    const std::string linkRoot(64, 'a');
+    logos::launcher::RelaunchUiGroupSpec spec;
+    spec.logosctlPath = "/opt/basecamp/bin/logosctl";
+    spec.sessionDir = "/tmp/b1b-relaunch-sess";
+    spec.linkContractRootHex = linkRoot;
+    spec.linkUrl = "basecamp://app/logos-storage-ui";
+    spec.stopWaitMs = 2000u;
+    spec.pollIntervalMs = 5u;
+    spec.waitWindowTimeoutMs = 5000u;
+
+    int polls = 0;
+    auto probe = [&](bool* queryOk, std::string*) -> bool {
+        if (queryOk) *queryOk = true;
+        ++polls;
+        return polls < 3;  // host_alive = true, true, false
+    };
+
+    std::vector<logos::launcher::ProcessCommand> recorded;
+    auto runner = [&](const logos::launcher::ProcessCommand& cmd) -> logos::launcher::ProcessResult {
+        recorded.push_back(cmd);
+        logos::launcher::ProcessResult r;
+        r.exitCode = 0;
+        r.stdOut = "{\"status\":\"ok\"}";
+        return r;
+    };
+
+    std::string err;
+    assert(logos::launcher::relaunchUiGroup(spec, probe, &err, runner));
+    assert(polls == 3);
+    assert(recorded.size() == 3);
+    // 1. `logosctl --session-dir ... module start shell`
+    assert(recorded[0].program == "/opt/basecamp/bin/logosctl");
+    assert(recorded[0].args == (std::vector<std::string>{"--session-dir", "/tmp/b1b-relaunch-sess", "module", "start", "shell"}));
+    // 2. `wait_window`
+    assert(std::find(recorded[1].args.begin(), recorded[1].args.end(), "wait_window") != recorded[1].args.end());
+    // 3. `open_link url=@-` with URL strictly in stdin (NEVER in argv!)
+    assert(std::find(recorded[2].args.begin(), recorded[2].args.end(), "open_link") != recorded[2].args.end());
+    assert(std::find(recorded[2].args.begin(), recorded[2].args.end(), "url=@-") != recorded[2].args.end());
+    for (const auto& a : recorded[2].args) {
+        assert(a.find("logos-storage-ui") == std::string::npos);
+    }
+    assert(recorded[2].stdinBytes == "basecamp://app/logos-storage-ui");
+
+    // Negative control: if `host_alive` never drops before `stopWaitMs`, relaunch MUST fail closed
+    // without starting `"shell"`!
+    recorded.clear();
+    spec.stopWaitMs = 30u;
+    spec.pollIntervalMs = 5u;
+    std::string timeoutErr;
+    const bool okStuck = logos::launcher::relaunchUiGroup(
+        spec,
+        [](bool* queryOk, std::string*) -> bool {
+            if (queryOk) *queryOk = true;
+            return true;
+        },
+        &timeoutErr, runner);
+    assert(!okStuck);
+    assert(recorded.empty());
+    assert(timeoutErr.find("timed out") != std::string::npos);
+
+    std::cout << "[PASS] testRelaunchUiGroupFlow\n";
+}
+
 }  // namespace
 
 int main() {
     testDaemonConfigPolicy();
     testBuiltInQ5AppsAndS22Policy();
+    testFormBMacOSDaemonConfigAndD2HostGroup();
+    testD2CtlWireRoundTrips();
+    testRelaunchUiGroupFlow();
     testLinkDeliveryStdinOnly();
     std::cout << "tst_link_activation: ALL PASSED\n";
     return 0;

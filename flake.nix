@@ -4,12 +4,14 @@
   inputs = {
     logos-sdk-common.url = "github:logos-co/logos-sdk-common/fab4259a29eb64770e0b562e265af905c6b4cf82";
 
-    # [G1142, G1159; G1210-G1219] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
-    # Linux Form A embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
+    # [G1142, G1159; G1210-G1219; Q4] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
+    # Form A & Form B embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
     # (`lcn-qt-host`, `lcn-qt-view-host`), and `hostPkgs` (release-26.11, Qt 6.12.1).
-    # Root nixpkgs follows it, never the reverse.
+    # Root nixpkgs follows it, never the reverse; its `logos-core-nim` follows ours so `logosd` and
+    # `lcn-qt-host` share the exact post-C3 `carrier.cddl` digest (`b1a-shell-module-code-review.md`).
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/b7066d886a8e2fe41d03b4339d8ded03cc4a1167";
+      url = "github:logos-co/logos-qt-host/a5efc8391be2a6633f24083ef9deb96c9b32dc6a";
+      inputs.logos-core-nim.follows = "logos-core-nim";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
 
@@ -24,14 +26,13 @@
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
-    # Logos Core (C1 host kit + C2 host channels/permissions, pre-amendment).
-    # Bumping it: compare nix/view-host-sandbox.nix's recipe with core's at the new tag (Fable).
+    # Logos Core (C1 + C2 + C3 + G1248 + WS6-1 direct_static + Stage R-A view-host-sandbox removal).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/ffd193b7728296090f32649984602cc514da9b87";
+      url = "github:logos-co/logos-core-nim/76962c383d7555be708ea2fc34e9b285145c024d";
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/7a7cb1b039454b37b7626e5e9bdcfb4d990632fe";
+      url = "github:logos-co/logosd-nim/f926a1a6c50918a42d60f7c9e3d3b105ee5df502";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
@@ -275,12 +276,6 @@
         let
           # [G1142] hostPkgs: root nixpkgs follows logos-qt-host's, and this asserts its Qt.
           pkgs = logos-qt-host.lib.hostPkgsFor system;
-          # [G1060] Core's view-host confinement entry, built here on hostPkgs from core's pinned files:
-          # Linux only (null elsewhere).
-          vhs = import ./nix/view-host-sandbox.nix {
-            inherit pkgs;
-            logosCoreNim = logos-core-nim;
-          };
         in
         f {
           inherit system pkgs;
@@ -293,15 +288,14 @@
           lcnQtHost = logos-qt-host.packages.${system}.default;
           lcnViewKit = logos-qt-host.packages.${system}.lcn-view-kit;
           qtHostPkg = logos-qt-host.packages.${system}.qt-host;
-          lcnQtEmbed = if pkgs.stdenv.isLinux then logos-qt-host.packages.${system}.lcn-qt-embed else null;
+          # [Q4, B1-B] `LcnQt::embed` is cross-platform (Form B on all OSes + Form A on Linux).
+          lcnQtEmbed = logos-qt-host.packages.${system}.lcn-qt-embed;
           lcnCommonPkg = logos-sdk-common.packages.${system}.lcn-common;
           logosCppGenPkg = logos-sdk-cpp.packages.${system}.cppGen;
           uiContractsPkg = logos-ui-contracts.packages.${system}.default;
           logosdPkg = logosd-nim.packages.${system}.logosd;
           logosctlPkg = logosd-nim.packages.${system}.logosctl;
           lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
-          viewHostSandbox = if vhs == null then null else vhs.archive;
-          viewHostSandboxLink = if vhs == null then null else vhs.link;
           httpsFetchModule = https-fetch-module.packages.${system}.default;
           intentsModule = logos-intents-module.packages.${system}.default;
           appPackageManagerUi = logos-package-manager-ui.packages.${system}.default;
@@ -374,6 +368,7 @@
                 python3 ${./scripts/write-shell-digest.py} \
                   --shell-lib "$out/lib/logos-core/libbasecamp_shell.so" \
                   --trusted-native-out "$out/bin/trusted-native.list" \
+                  --embedder-module-out "$out/bin/embedder-module" \
                   --digest-json-out "$out/share/logos-basecamp/shell-digest.json" \
                   --link-root "$out/share/logos-basecamp/contracts/basecamp_shell_link.root" \
                   --consent-root "$out/share/logos-basecamp/contracts/consent_prompt.root" \
@@ -402,8 +397,6 @@
         , logosdPkg
         , logosctlPkg
         , lcnPkg
-        , viewHostSandbox
-        , viewHostSandboxLink
         , httpsFetchModule
         , intentsModule
         , appPackageManagerUi
@@ -448,6 +441,14 @@
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = true;
+          };
+
+          # [WS6-5, P6-C8, G1320] Static archive (`libbasecamp_shell_static.a`) for direct_static co-link.
+          shellModuleStatic = import ./nix/shell-module.nix {
+            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
+            portable = false;
+            buildStatic = true;
           };
 
           launcherPkg = import ./nix/launcher.nix {
@@ -661,29 +662,26 @@ PY
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
                     logosDesignSystem logosdPkg logosctlPkg
-                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin viewHostSandbox;
+                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
             preinstalledApps = embeddedBuiltInApps;
             enableInspector = false;
             useMockBackend = false;
           };
 
-          # [B1A-R1, B2 Wave 3] Cut over Linux `app` / `appDistributed` (`bin-bundle-dir`, `bin-appimage`)
-          # to the B1-A module-shell with Q5 built-in & preinstalled multi-module `.lgx` apps, while
-          # keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) and macOS `app` on Stage-2 until B1-B.
-          app = if pkgs.stdenv.isLinux then
-            import ./nix/app-b1.nix {
-              inherit pkgs common src qtHostPkg shellModule launcherPkg mainUIPluginShell
-                      logosdPkg logosctlPkg httpsFetchModule intentsModule
-                      installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
-            }
-          else
-            appStage2;
+          # [B1A-R1, B1-B, B2 Wave 3] Cut over BOTH Linux (Form A) and macOS (Form B shared host group
+          # `"ui"`) `app` / `appDistributed` to the module-shell with Q5 built-in & preinstalled `.lgx`
+          # apps, while keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) until Stage R-B.
+          app = import ./nix/app-b1.nix {
+            inherit pkgs common src qtHostPkg shellModule launcherPkg mainUIPluginShell
+                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+          };
 
           appInspector = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
                     logosDesignSystem logosdPkg logosctlPkg
-                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin viewHostSandbox;
+                    httpsFetchModule intentsModule buildInfo logosQtMcp mainUIPlugin;
             preinstalledApps = embeddedBuiltInApps;
             enableInspector = true;
             useMockBackend = false;
@@ -692,34 +690,22 @@ PY
           appMock = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg
-                    logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
+                    logosDesignSystem buildInfo mainUIPlugin;
             enableInspector = false;
             useMockBackend = true;
           };
 
-          appDistributed = if pkgs.stdenv.isLinux then
-            import ./nix/app-b1.nix {
-              inherit pkgs common src qtHostPkg launcherPkg mainUIPluginShell
-                      logosdPkg logosctlPkg httpsFetchModule intentsModule
-                      installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
-              shellModule = shellModulePortable;
-            }
-          else
-            import ./nix/app.nix {
-              inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                      basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
-                      logosDesignSystem logosdPkg logosctlPkg
-                      httpsFetchModule intentsModule buildInfo mainUIPlugin viewHostSandbox;
-              preinstalledApps = embeddedBuiltInApps;
-              portable = true;
-              enableInspector = false;
-              useMockBackend = false;
-            };
+          appDistributed = import ./nix/app-b1.nix {
+            inherit pkgs common src qtHostPkg launcherPkg mainUIPluginShell
+                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+            shellModule = shellModulePortable;
+          };
 
           appMockPortable = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg
-                    logosDesignSystem buildInfo mainUIPlugin viewHostSandbox;
+                    logosDesignSystem buildInfo mainUIPlugin;
             portable = true;
             enableInspector = false;
             useMockBackend = true;
@@ -739,17 +725,17 @@ PY
 
           shellSingleImageGate = import ./nix/shell-single-image-gate.nix {
             inherit pkgs shellModule qtHostPkg lcnQtHost lcnViewKit;
-            bundlePkg = if pkgs.stdenv.isLinux then app else null;
+            bundlePkg = app;
           };
           shellSingleImageGateBundle = import ./nix/shell-single-image-gate.nix {
             inherit pkgs qtHostPkg lcnQtHost lcnViewKit;
             shellModule = shellModulePortable;
-            bundlePkg = if pkgs.stdenv.isLinux then binBundleDir else null;
+            bundlePkg = binBundleDir;
             label = "bundle";
           };
           shellSingleImageGateNegative = import ./nix/shell-single-image-gate.nix {
             inherit pkgs shellModule qtHostPkg lcnQtHost lcnViewKit;
-            bundlePkg = if pkgs.stdenv.isLinux then app else null;
+            bundlePkg = app;
             negativeControl = true;
           };
 
@@ -815,7 +801,7 @@ PY
           liveDaemonTest = import ./nix/live-daemon-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit logosdPkg logosctlPkg lcnPkg
-                    httpsFetchModule intentsModule appOpenmetricsUi appDeliveryDemo viewHostSandbox;
+                    httpsFetchModule intentsModule appOpenmetricsUi appDeliveryDemo;
             builtInApps = embeddedBuiltInApps;
           };
 
@@ -824,7 +810,16 @@ PY
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit logosdPkg logosctlPkg lcnPkg
                     httpsFetchModule intentsModule
                     appPackageManagerUi appAppManagerUi appStorageUi
-                    appDeliveryDemo appBlockchainUi appOpenmetricsUi viewHostSandbox;
+                    appDeliveryDemo appBlockchainUi appOpenmetricsUi;
+          };
+
+          # [WS6-5, P6-C8, G1320] Desktop `direct_static` multi-module C++20 co-link check.
+          directStaticModules = import ./nix/direct-static-check.nix {
+            inherit pkgs common src shellModuleStatic logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
+            logosCoreNim = logos-core-nim;
+            lcnCommon = lcnCommonPkg;
+            logosCppGen = logosCppGenPkg;
           };
         in
         {
@@ -991,12 +986,9 @@ PY
                 }
               ];
             };
-          wayland-isolation-test = import ./nix/wayland-isolation-test.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime logosDesignSystem
-                    lcnQtGuard viewHostSandbox;
-          };
           b1-e2e-test = b1E2ETest;
           b2-e2e-test = b2E2ETest;
+          direct-static-modules = directStaticModules;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
             name = "logos-basecamp";
@@ -1032,26 +1024,115 @@ PY
             # words one differently would otherwise lose the fix without a word.
             assert lib.all (line: lib.hasInfix line old.buildPhase) bundlerLines;
             {
-            # Newer nixpkgs splits `xmllint` into `libxml2.bin`.
-            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.libxml2.bin ];
+            # Newer nixpkgs splits `xmllint` into `libxml2.bin`. Add `b3sum`, `python3`, and `darwin.sigtool`
+            # (`codesign` for Mach-O ad-hoc signing inside the Darwin Nix sandbox, [B1B-R6]) for B1-B seal.
+            nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [
+              pkgs.libxml2.bin
+              pkgs.b3sum
+              pkgs.python3
+              pkgs.darwin.sigtool
+            ];
             buildPhase = builtins.replaceStrings bundlerLines fixedLines old.buildPhase;
             installPhase = ''
               appDir="$out/LogosBasecamp.app/Contents"
-              # Packaging conformance audit ([R2], strict Logos Basecamp naming):
+
+              # [B1B-R3a, B2 Wave 3, STUB-FORMAT.md §6.1] Stage full `share/` (contracts, built-in Q5
+              # apps with untouched format-1 `.view.dylib` stubs, preinstalled `.lgx`, `lcn_local_store`)
+              # under `Contents/Resources/share/` so Apple `codesign --strict` (TN2206) seals non-code
+              # assets cleanly and `patchelf`/bundler Mach-O rewrites never touch format-1 view stubs.
+              rm -rf "$appDir/share" "$appDir/Resources/share"
+              cp -RP "${appDistributed}/share" "$appDir/Resources/share"
+              chmod -R u+w "$appDir/Resources/share"
+
+              # [B1B-R3c] Expose bundled Qt plugins at `Contents/PlugIns` so `logos-qt-host`
+              # `HostPaths.cpp` resolves bundle-local `platforms/libqcocoa.dylib` instead of `/nix/store/...`.
+              ln -sfn Resources/qt/plugins "$appDir/PlugIns"
+              test -d "$appDir/PlugIns/platforms"
+
+              # [B1B-R3b] Rewrite `@loader_path/...` -> `@rpath/<dep>` on all staged `lib/logos-core/*.dylib`
+              # so `logos-core-nim`'s Loader copying modules into `<session>/work/lcn-artifacts-XXXXXX/`
+              # resolves bundled libraries via `lcn-qt-host` / `logos-module-host` `LC_RPATH` (`Contents/Frameworks`).
+              for dylib in "$appDir/lib/logos-core/"*.dylib; do
+                [ -f "$dylib" ] || continue
+                chmod u+w "$dylib"
+                install_name_tool -id "@rpath/$(basename "$dylib")" "$dylib"
+                while IFS= read -r dep; do
+                  [ -n "$dep" ] || continue
+                  base=$(basename "$dep")
+                  install_name_tool -change "$dep" "@rpath/$base" "$dylib"
+                done < <((otool -L "$dylib" 2>/dev/null || true) | awk 'NR>2 && $1 ~ /^@loader_path\// { print $1 }')
+              done
+              chmod u+w "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"
+              install_name_tool -id "@rpath/liblcn_qml_adapter.dylib" "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"
+
+              # [B1B-R3d, B1B-R6] Ad-hoc Sign-Hash-Write-Sign ordering with host entitlements:
+              #   1. Re-sign modified dylibs + `lcn-qt-host` (`disable-library-validation`) +
+              #      `logos-module-host` (`allow-jit`). Inside the Darwin Nix sandbox `/usr/bin/codesign`
+              #      is not exposed, so fall back to `pkgs.darwin.sigtool`'s `codesign` for Mach-O files.
+              #   2. Hash the ALREADY-SIGNED `libbasecamp_shell.dylib` and write `Contents/Resources/`
+              #      `{trusted-native.list,embedder-module,shell-digest.json}` (`beside.c`, `[G1270]`).
+              #   3. When Apple's `/usr/bin/codesign` is available (unsandboxed builds / release signing),
+              #      re-sign the outer `.app` bundle so `CodeResources` seals all Resources files,
+              #      then verify `codesign --verify --deep --strict`.
+              CODESIGN_MACHO=/usr/bin/codesign
+              [ -x "$CODESIGN_MACHO" ] || CODESIGN_MACHO=codesign
+              for dylib in "$appDir/lib/logos-core/"*.dylib "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"; do
+                [ -f "$dylib" ] || continue
+                "$CODESIGN_MACHO" --force --sign - "$dylib"
+              done
+              "$CODESIGN_MACHO" --force --sign - --entitlements ${./app/macos/LogosBasecamp.entitlements} "$appDir/MacOS/lcn-qt-host"
+              if [ -f "$appDir/MacOS/LogosBasecamp.bin" ]; then
+                "$CODESIGN_MACHO" --force --sign - --entitlements ${./app/macos/LogosBasecamp.entitlements} "$appDir/MacOS/LogosBasecamp.bin"
+              fi
+              "$CODESIGN_MACHO" --force --sign - --entitlements ${./app/macos/logos_host.entitlements} "$appDir/libexec/logos-core/logos-module-host"
+
+              contractsDir="$appDir/Resources/share/logos-basecamp/contracts"
+              python3 ${./scripts/write-shell-digest.py} \
+                --shell-lib "$appDir/lib/logos-core/libbasecamp_shell.dylib" \
+                --trusted-native-out "$appDir/Resources/trusted-native.list" \
+                --embedder-module-out "$appDir/Resources/embedder-module" \
+                --digest-json-out "$appDir/Resources/shell-digest.json" \
+                --link-root "$contractsDir/basecamp_shell_link.root" \
+                --consent-root "$contractsDir/consent_prompt.root" \
+                --shell-root "$contractsDir/basecamp_shell.root"
+              rm -f "$appDir/MacOS/trusted-native.list" "$appDir/MacOS/embedder-module"
+
+              if [ -x /usr/bin/codesign ]; then
+                /usr/bin/codesign --force --sign - --entitlements ${./app/macos/LogosBasecamp.entitlements} "$out/LogosBasecamp.app"
+                /usr/bin/codesign --verify --deep --strict "$out/LogosBasecamp.app"
+              fi
+
+              # Packaging conformance audit ([R2], [B1-B], [B1B-R2], [B1B-R3], strict Logos Basecamp naming):
               test -f "$appDir/Info.plist"
               grep -q "<string>Logos Basecamp</string>" "$appDir/Info.plist"
               grep -q "<string>co.logos.LogosBasecamp</string>" "$appDir/Info.plist"
               grep -q "<string>LogosBasecamp</string>" "$appDir/Info.plist"
               ! grep -q "com.apple.security.app-sandbox" ${./app/macos/LogosBasecamp.entitlements}
               test -x "$appDir/MacOS/LogosBasecamp"
+              test -x "$appDir/MacOS/lcn-qt-host"
+              ! test -e "$appDir/MacOS/lcn-qt-view-host"
               test -x "$appDir/MacOS/logosd"
               test -x "$appDir/MacOS/logosctl"
+              test -f "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"
               test -x "$appDir/libexec/logos-core/logos-module-host"
               test -x "$appDir/libexec/logos-core/logos_keyholder"
               test -x "$appDir/libexec/logos-core/logos_remote"
-              test -f "$appDir/lib/logos-core/libbasecamp_view.dylib"
+              test -f "$appDir/lib/logos-core/libbasecamp_shell.dylib"
               ! test -e "$appDir/lib/logos-core/libbasecamp_bridge.dylib"
               test -f "$appDir/plugins/main_ui/main_ui.dylib"
+              test -f "$appDir/Resources/trusted-native.list"
+              test -f "$appDir/Resources/embedder-module"
+              test -f "$appDir/Resources/shell-digest.json"
+              test -d "$appDir/Resources/share/logos-basecamp/contracts"
+              test -d "$appDir/Resources/share/logos-basecamp/builtins"
+              test -d "$appDir/Resources/share/logos-basecamp/preinstalled"
+              [ "$(tr -d ' \t\r\n' < "$appDir/Resources/embedder-module")" = "basecamp_shell" ]
+              actualShellB3=$(b3sum --no-names "$appDir/lib/logos-core/libbasecamp_shell.dylib")
+              grep -qx "basecamp_shell $actualShellB3" "$appDir/Resources/trusted-native.list"
+              grep -q "\"$actualShellB3\"" "$appDir/Resources/shell-digest.json"
+              ! otool -L "$appDir/lib/logos-core/"*.dylib | grep -q '@loader_path/'
+              [ "$(otool -D "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib" | tail -n 1)" = "@rpath/liblcn_qml_adapter.dylib" ]
+              ! otool -L "$appDir/libexec/logos-core/logos-module-host" | grep -q "liblcn_qml_adapter"
 
               # [q1 item 5 plan §9.2] The bundle claims no macOS its Mach-O files do not run on:
               # LSMinimumSystemVersion is at least the highest minos in the bundle (Qt 6.12.1's
@@ -1137,15 +1218,10 @@ PY
         glibc-repoint-test = self.packages.${system}.glibc-repoint-test;
         host-sonames-gate = self.packages.${system}.host-sonames-gate;
         host-sonames-gate-negative = self.packages.${system}.host-sonames-gate-negative;
-        wayland-isolation-test = self.packages.${system}.wayland-isolation-test;
         b1-e2e-test = self.packages.${system}.b1-e2e-test;
         b2-e2e-test = self.packages.${system}.b2-e2e-test;
+        direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
-        # [G1060] Core's link check on the archive built here on hostPkgs (nix/view-host-sandbox.nix).
-        view-host-sandbox-link = (import ./nix/view-host-sandbox.nix {
-          inherit pkgs;
-          logosCoreNim = logos-core-nim;
-        }).link;
       } // lib.optionalAttrs pkgs.stdenv.isDarwin {
         bin-macos-app = self.packages.${system}.bin-macos-app;
       });
@@ -1159,7 +1235,6 @@ PY
         , logosDesignSystem
         , logosdPkg
         , logosctlPkg
-        , viewHostSandbox
         , ...
         }:
         {
@@ -1176,7 +1251,7 @@ PY
               logosViewModuleRuntime
               basecampInstallerCommon
               logosDesignSystem
-            ] ++ pkgs.lib.optional (viewHostSandbox != null) viewHostSandbox;
+            ];
           };
         }
       );

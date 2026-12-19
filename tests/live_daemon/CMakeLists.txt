@@ -17,7 +17,6 @@ find_package(LcnQtGuard CONFIG REQUIRED)
 enable_testing()
 
 set(BASECAMP_APP "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
-include(${BASECAMP_APP}/ViewHostSandbox.cmake)
 
 set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
 set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
@@ -88,7 +87,5 @@ target_link_libraries(live_daemon_test PRIVATE
     "${LCN_BLAKE3_LIB}"
     LogosSdk::sdk
 )
-
-basecamp_use_view_host_sandbox(live_daemon_test)
 
 add_test(NAME live_daemon_test COMMAND live_daemon_test)

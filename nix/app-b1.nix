@@ -60,10 +60,13 @@ stdenv.mkDerivation {
     cp -L "${launcherPkg}/bin/LogosBasecamp" "$out/bin/LogosBasecamp"
     chmod 0755 "$out/bin/LogosBasecamp"
 
-    # 2. `lcn-qt-host`, `lcn-qt-view-host`, and `liblcn_qml_adapter`.
+    # 2. `lcn-qt-host`, Linux Form A `lcn-qt-view-host`, and `liblcn_qml_adapter`.
     cp -L "${qtHostPkg}/bin/lcn-qt-host" "$out/bin/lcn-qt-host"
-    cp -L "${qtHostPkg}/bin/lcn-qt-view-host" "$out/bin/lcn-qt-view-host"
-    chmod 0755 "$out/bin/lcn-qt-host" "$out/bin/lcn-qt-view-host"
+    chmod 0755 "$out/bin/lcn-qt-host"
+    ${pkgs.lib.optionalString stdenv.isLinux ''
+      cp -L "${qtHostPkg}/bin/lcn-qt-view-host" "$out/bin/lcn-qt-view-host"
+      chmod 0755 "$out/bin/lcn-qt-view-host"
+    ''}
     cp -L "${qtHostPkg}/libexec/lcn-qt-host/liblcn_qml_adapter.${ext}" \
       "$out/libexec/lcn-qt-host/liblcn_qml_adapter.${ext}"
 
@@ -168,15 +171,23 @@ stdenv.mkDerivation {
       done
     done
 
-    # 6. Embedder name, desktop metadata, and single-source BLAKE3-256 shell digest (`G1270`).
+    # 6. Embedder name, desktop metadata, and single-source BLAKE3-256 shell digest (`G1270`, `G1222`).
     printf 'Logos Basecamp\n' > "$out/bin/embedder-name.txt"
     python3 "${src}/scripts/write-shell-digest.py" \
       --shell-lib "$out/lib/logos-core/libbasecamp_shell.${ext}" \
       --trusted-native-out "$out/bin/trusted-native.list" \
+      --embedder-module-out "$out/bin/embedder-module" \
       --digest-json-out "$out/share/logos-basecamp/shell-digest.json" \
       --link-root "$out/share/logos-basecamp/contracts/basecamp_shell_link.root" \
       --consent-root "$out/share/logos-basecamp/contracts/consent_prompt.root" \
       --shell-root "$out/share/logos-basecamp/contracts/basecamp_shell.root"
+
+    ${pkgs.lib.optionalString stdenv.isDarwin ''
+      # [B1-B, G1266] Ensure plain backend host `logos-module-host` has ZERO reference to `liblcn_qml_adapter`.
+      if otool -L "$out/libexec/logos-core/logos-module-host" | grep -q "liblcn_qml_adapter"; then
+        echo "Error: logos-module-host references liblcn_qml_adapter" >&2; exit 1
+      fi
+    ''}
 
     ${pkgs.lib.optionalString stdenv.isLinux ''
       mkdir -p "$out/share/applications" "$out/share/icons/hicolor/256x256/apps"

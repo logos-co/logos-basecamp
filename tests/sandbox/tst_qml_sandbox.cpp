@@ -456,7 +456,7 @@ private slots:
     // provider takes nothing from the shell. Planted control: the scan finds a planted call.
     void theShellsOwnQmlNeverCallsQtOpenUrlExternally()
     {
-        for (const char* file : {"app/main.cpp", "app/qml_host/main.cpp"}) {
+        for (const char* file : {"app/main.cpp"}) {
             QFile f(QStringLiteral(BASECAMP_REPO_DIR "/") + QLatin1String(file));
             QVERIFY2(f.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(f.fileName()));
             const QString text = QString::fromUtf8(f.readAll());
@@ -509,7 +509,7 @@ private slots:
     // run, which sets it and reads (qtFileWritesAreAKnownLimitReadsAreRefused).
     void theShellAndTheViewHostClearTheXhrFileVariables()
     {
-        for (const char* file : {"app/main.cpp", "app/qml_host/main.cpp"}) {
+        for (const char* file : {"app/main.cpp"}) {
             QFile f(QStringLiteral(BASECAMP_REPO_DIR "/") + QLatin1String(file));
             QVERIFY2(f.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(f.fileName()));
             const QString text = QString::fromUtf8(f.readAll());

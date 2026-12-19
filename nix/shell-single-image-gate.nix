@@ -158,6 +158,9 @@ if live != expected:
 lines = [l.strip() for l in open(tnl, encoding="utf-8") if l.strip() and not l.strip().startswith("#")]
 if lines != [f"basecamp_shell {live}"]:
     sys.exit(f"trusted-native.list mismatch: {lines} vs basecamp_shell {live}")
+em = os.path.join(bdir, "bin", "embedder-module")
+if os.path.isfile(em) and open(em, encoding="utf-8").read().strip() != "basecamp_shell":
+    sys.exit(f"embedder-module mismatch in {em}")
 print(f"  live b3sum == shell-digest.json == trusted-native.list: {live}")
 PY
   }

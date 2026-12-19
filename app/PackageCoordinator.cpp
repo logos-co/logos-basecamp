@@ -682,12 +682,15 @@ void PackageCoordinator::loadFromLiveDaemon()
             uiPlugins.append(info);
         }
 
-        // [B2 Wave 3, B2-C4] Discover verified built-in Q5 views staged under
-        // `<prefix>/share/logos-basecamp/builtins/<appId>/<viewMod>/view.cbor`
-        // (e.g., `package_manager_ui`, `app_manager_ui`), joined with Runtime Control
+        // [B2 Wave 3, B2-C4, B1B-R3] Discover verified built-in Q5 views staged under
+        // `<prefix>/Resources/share/logos-basecamp/builtins` (macOS `.app`) or
+        // `<prefix>/share/logos-basecamp/builtins` (Linux / dev builds), joined with Runtime Control
         // `list_modules`, replacing legacy Stage 2 `mkEmbeddedUiApp` staging in B1.
-        const QDir builtinsDir(
-            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("../share/logos-basecamp/builtins")));
+        const QDir appBinDir(QCoreApplication::applicationDirPath());
+        QDir builtinsDir(appBinDir.filePath(QStringLiteral("../Resources/share/logos-basecamp/builtins")));
+        if (!builtinsDir.exists()) {
+            builtinsDir = QDir(appBinDir.filePath(QStringLiteral("../share/logos-basecamp/builtins")));
+        }
         if (builtinsDir.exists()) {
             for (const QFileInfo& appEntry : builtinsDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
                 const QString appId = appEntry.fileName();

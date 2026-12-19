@@ -201,7 +201,9 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
   security unlock-keychain -p "${MACOS_KEYCHAIN_PASS}" "${KEYCHAIN_DB_PATH}"
 
   ###############################################################################
-  # 5. Sign all dylibs (modules/, plugins/, Frameworks/, Resources/qt/)
+  # 5. Sign all dylibs (lib/logos-core/, libexec/lcn-qt-host/, modules/, plugins/,
+  #    Frameworks/, Resources/qt/). NEVER touch format-1 Q5 view stubs under
+  #    share/logos-basecamp/builtins/ (their BLAKE3-256 is deterministic!).
   ###############################################################################
   echo "Signing dylibs."
   while IFS= read -r dylib; do
@@ -210,6 +212,8 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
       codesign_with_retry "${CODESIGN_OPTS[@]}" "$dylib" \
           || { echo "ERROR: failed to sign ${dylib}"; exit 1; }
   done < <(find \
+      "${CONTENTS}/lib/logos-core" \
+      "${CONTENTS}/libexec/lcn-qt-host" \
       "${CONTENTS}/modules" \
       "${CONTENTS}/plugins" \
       "${CONTENTS}/Frameworks" \
@@ -236,18 +240,26 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
   done < <(find "${CONTENTS}/Frameworks" -name '*.framework' -type d -maxdepth 1 2>/dev/null | sort)
 
   ###############################################################################
-  # 7. Sign executables in Contents/MacOS/
+  # 7. Sign executables in Contents/MacOS/ and Contents/libexec/logos-core/
   ###############################################################################
   echo "Signing executables."
   for exe in \
+      "${CONTENTS}/MacOS/lcn-qt-host" \
+      "${CONTENTS}/MacOS/logosd" \
+      "${CONTENTS}/MacOS/logosctl" \
       "${CONTENTS}/MacOS/LogosBasecamp.bin" \
       "${CONTENTS}/MacOS/logos-basecamp" \
       "${CONTENTS}/MacOS/logos_host" \
       "${CONTENTS}/MacOS/ui-host" \
-      "${CONTENTS}/MacOS/logoscore"; do
+      "${CONTENTS}/MacOS/logoscore" \
+      "${CONTENTS}/libexec/logos-core/logos-module-host" \
+      "${CONTENTS}/libexec/logos-core/logos_keyholder" \
+      "${CONTENTS}/libexec/logos-core/logos_remote"; do
       if [[ -f "${exe}" ]]; then
           ents="${ENTITLEMENTS}"
-          [[ "${exe}" == */logos_host ]] && ents="${HOST_ENTITLEMENTS}"
+          if [[ "${exe}" == */logos_host || "${exe}" == */logos-module-host ]]; then
+              ents="${HOST_ENTITLEMENTS}"
+          fi
           echo "  Signing: ${exe}"
           codesign_with_retry "${CODESIGN_OPTS[@]}" --entitlements "${ents}" "${exe}" \
               || { echo "ERROR: failed to sign ${exe}"; exit 1; }
@@ -255,28 +267,78 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
   done
 
   if [[ -f "${CONTENTS}/MacOS/LogosBasecamp" ]]; then
-      echo "  Signing wrapper: ${CONTENTS}/MacOS/LogosBasecamp"
-      codesign_with_retry "${CODESIGN_OPTS[@]}" "${CONTENTS}/MacOS/LogosBasecamp" \
-          || { echo "ERROR: failed to sign wrapper"; exit 1; }
+      echo "  Signing launcher: ${CONTENTS}/MacOS/LogosBasecamp"
+      codesign_with_retry "${CODESIGN_OPTS[@]}" --entitlements "${ENTITLEMENTS}" "${CONTENTS}/MacOS/LogosBasecamp" \
+          || { echo "ERROR: failed to sign launcher"; exit 1; }
   fi
 
   ###############################################################################
-  # 8. Sign the top-level app bundle
+  # 7.5 [B1-B, G1270] Sign-Hash-Write-Sign Ordering:
+  #     Hash the ALREADY-SIGNED libbasecamp_shell.dylib and write
+  #     Contents/Resources/{trusted-native.list,embedder-module,shell-digest.json}
+  #     BEFORE sealing the outer LogosBasecamp.app bundle!
+  ###############################################################################
+  if [[ -f "${CONTENTS}/lib/logos-core/libbasecamp_shell.dylib" ]]; then
+      echo "Writing single-source shell digest from signed libbasecamp_shell.dylib."
+      SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+      CONTRACTS_DIR="${CONTENTS}/Resources/share/logos-basecamp/contracts"
+      if [[ ! -d "${CONTRACTS_DIR}" ]]; then
+          CONTRACTS_DIR="${CONTENTS}/share/logos-basecamp/contracts"
+      fi
+      python3 "${SCRIPT_DIR}/write-shell-digest.py" \
+          --shell-lib "${CONTENTS}/lib/logos-core/libbasecamp_shell.dylib" \
+          --trusted-native-out "${CONTENTS}/Resources/trusted-native.list" \
+          --embedder-module-out "${CONTENTS}/Resources/embedder-module" \
+          --digest-json-out "${CONTENTS}/Resources/shell-digest.json" \
+          --link-root "${CONTRACTS_DIR}/basecamp_shell_link.root" \
+          --consent-root "${CONTRACTS_DIR}/consent_prompt.root" \
+          --shell-root "${CONTRACTS_DIR}/basecamp_shell.root"
+      rm -f "${CONTENTS}/MacOS/trusted-native.list" "${CONTENTS}/MacOS/embedder-module"
+  fi
+
+  ###############################################################################
+  # 8. Sign the top-level app bundle (seals Contents/Resources/trusted-native.list
+  #    and shell-digest.json into Contents/_CodeSignature/CodeResources!)
   ###############################################################################
   echo "Signing app bundle."
   codesign_with_retry "${CODESIGN_OPTS[@]}" --entitlements "${ENTITLEMENTS}" "${APP_BUNDLE}" \
       || { echo "ERROR: failed to sign app bundle"; exit 1; }
 
   ###############################################################################
-  # 9. Verify
+  # 9. Verify code signature AND live sign-hash-write-sign digest seal
   ###############################################################################
   echo "Verifying signature."
   codesign --verify --deep --strict --verbose=2 "${APP_BUNDLE}" \
       || { echo "ERROR: Signature verification failed, aborting before notarization."; exit 1; }
-  if [[ -f "${CONTENTS}/MacOS/logos_host" ]]; then
-      host_ents=$(codesign -d --entitlements - "${CONTENTS}/MacOS/logos_host" 2>/dev/null || true)
+  if [[ -f "${CONTENTS}/lib/logos-core/libbasecamp_shell.dylib" ]]; then
+      python3 - "${CONTENTS}" <<'PY'
+import json, os, subprocess, sys
+c = sys.argv[1]
+lib = os.path.join(c, "lib/logos-core/libbasecamp_shell.dylib")
+tnl = os.path.join(c, "Resources/trusted-native.list")
+sdj = os.path.join(c, "Resources/shell-digest.json")
+em = os.path.join(c, "Resources/embedder-module")
+live = subprocess.check_output(["b3sum", "--no-names", lib], text=True).strip()
+meta = json.load(open(sdj, encoding="utf-8"))
+if meta.get("digest") != live:
+    sys.exit(f"ERROR: signed libbasecamp_shell.dylib digest {live} != shell-digest.json {meta.get('digest')}")
+lines = [l.strip() for l in open(tnl, encoding="utf-8") if l.strip() and not l.strip().startswith("#")]
+if lines != [f"basecamp_shell {live}"]:
+    sys.exit(f"ERROR: trusted-native.list mismatch: {lines} vs basecamp_shell {live}")
+if open(em, encoding="utf-8").read().strip() != "basecamp_shell":
+    sys.exit("ERROR: Resources/embedder-module must name basecamp_shell")
+print(f"  Verified signed shell digest seal: {live}")
+PY
+  fi
+  if [[ -f "${CONTENTS}/libexec/logos-core/logos-module-host" ]]; then
+      host_ents=$(codesign -d --entitlements - "${CONTENTS}/libexec/logos-core/logos-module-host" 2>/dev/null || true)
       grep -qF "com.apple.security.cs.allow-jit" <<<"${host_ents}" \
-          || { echo "ERROR: logos_host is missing the allow-jit entitlement."; exit 1; }
+          || { echo "ERROR: logos-module-host is missing the allow-jit entitlement."; exit 1; }
+  fi
+  if [[ -f "${CONTENTS}/MacOS/lcn-qt-host" ]]; then
+      qthost_ents=$(codesign -d --entitlements - "${CONTENTS}/MacOS/lcn-qt-host" 2>/dev/null || true)
+      grep -qF "com.apple.security.cs.disable-library-validation" <<<"${qthost_ents}" \
+          || { echo "ERROR: lcn-qt-host is missing disable-library-validation."; exit 1; }
   fi
 
   echo "Signing phase complete"

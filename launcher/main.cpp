@@ -13,6 +13,7 @@
 
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
+#include "lcn/DaemonCtlClient.h"
 
 #include <lcn/stubcheck.h>
 
@@ -47,6 +48,7 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <vector>
 
 #if defined(__APPLE__)
+#include "macos_launcher.h"
 #include <mach-o/dyld.h>
 #endif
 
@@ -311,7 +313,7 @@ std::string envOr(const char* name, const std::string& fallback) {
     return fallback;
 }
 
-void logFailure(const fs::path& sessionDir, const std::string& msg) {
+void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGuiAlert = true) {
     std::cerr << "LogosBasecamp: " << msg << "\n";
     if (!sessionDir.empty()) {
         std::error_code ec;
@@ -319,6 +321,13 @@ void logFailure(const fs::path& sessionDir, const std::string& msg) {
         std::ofstream out(sessionDir / "logs" / "launcher-error.log", std::ios::app);
         if (out) out << msg << "\n";
     }
+#if defined(__APPLE__)
+    if (allowGuiAlert) {
+        logos::launcher::showMacStartupErrorDialog(msg);
+    }
+#else
+    (void)allowGuiAlert;
+#endif
 }
 
 void printUsage() {
@@ -340,6 +349,7 @@ void printUsage() {
         << "  --timeout-ms <ms>           Startup / wait_window timeout (default 30000)\n"
         << "  --no-wait-window            Skip wait_window RPC after daemon ready\n"
         << "  --config-only               Write daemon-config.cbor & trust.cbor and exit 0\n"
+        << "  --relaunch-ui-group         Wait for group \"ui\" stop, start shell, wait_window, open link\n"
         << "  --help, -h                  Show this help\n";
 }
 
@@ -365,6 +375,7 @@ int main(int argc, char** argv) {
     bool newInstance = false;
     bool noWaitWindow = false;
     bool configOnly = false;
+    bool relaunchUiGroupMode = false;
     std::uint32_t timeoutMs = 30000u;
     std::string linkUrl;
 
@@ -415,8 +426,13 @@ int main(int argc, char** argv) {
             noWaitWindow = true;
         } else if (arg == "--config-only") {
             configOnly = true;
+        } else if (arg == "--relaunch-ui-group") {
+            relaunchUiGroupMode = true;
         } else if (arg == "--timeout-ms") {
             timeoutMs = static_cast<std::uint32_t>(std::strtoul(needNext("--timeout-ms").c_str(), nullptr, 10));
+        } else if (arg.rfind("-psn_", 0) == 0) {
+            // macOS LaunchServices passes `-psn_0_...` when launched from Finder/Dock.
+            continue;
         } else if (arg.rfind("basecamp://", 0) == 0) {
             linkUrl = arg;
         } else if (!arg.empty() && arg[0] != '-') {
@@ -426,6 +442,17 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+
+#if defined(__APPLE__)
+    // [B1-B, G1269] Capture cold-start `kAEGetURL` (`basecamp://`) delivered by LaunchServices
+    // when opened as a `.app` bundle, so it is delivered via stdin (`url=@-`) before exiting.
+    if (linkUrl.empty() && !configOnly && !relaunchUiGroupMode &&
+        std::getenv("LOGOS_LAUNCHER_NO_AE") == nullptr) {
+        if (auto aeUrl = logos::launcher::captureMacColdStartUrl(150)) {
+            linkUrl = std::move(*aeUrl);
+        }
+    }
+#endif
 
     if (!sessionDirExplicit && userDirExplicit) {
         sessionDir = (fs::path(userDir) / "session").string();
@@ -463,13 +490,78 @@ int main(int argc, char** argv) {
     const fs::path shellLibPath = prefix / "lib" / "logos-core" / "libbasecamp_shell.so";
 #endif
 
-    const fs::path shareDir = prefix / "share" / "logos-basecamp";
+    // [B1B-R3a] Inside macOS `.app`, non-code data lives under `Contents/Resources/share/` so
+    // `codesign --strict` (TN2206) seals it cleanly; Linux & dev builds use `<prefix>/share/`.
+    auto resolveShareRoot = [](const fs::path& basePrefix) -> fs::path {
+        std::error_code ec;
+        const fs::path resShare = basePrefix / "Resources" / "share";
+        if (fs::is_directory(resShare, ec)) return resShare;
+        return basePrefix / "share";
+    };
+    const fs::path shareRoot = resolveShareRoot(prefix);
+    const fs::path shareDir = shareRoot / "logos-basecamp";
     const fs::path contractsDir = shareDir / "contracts";
+
+    // [B1B-R4] Detached relaunch helper invoked by `FormBSurfaceHost` after `TrustedWindowShareDialog`
+    // admits a third-party app to group `"ui"` and calls `stop-group("ui")`: polls `host-groups("ui")`
+    // until `!host_alive`, starts `"shell"`, calls `wait_window`, and opens the newly trusted app.
+    if (relaunchUiGroupMode) {
+        if (!fs::exists(logosctlPath)) {
+            logFailure(sessionDir, "relaunch-ui-group: missing logosctl at " + logosctlPath.string(), true);
+            return 1;
+        }
+        const auto linkMetaTxt = readFileText(contractsDir / "basecamp_shell_link_meta.json");
+        const auto linkRootHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "contract_root") : std::nullopt;
+        if (!linkRootHex) {
+            logFailure(sessionDir, "relaunch-ui-group: missing basecamp_shell_link_meta.json", true);
+            return 1;
+        }
+        const std::string ctlSock = (fs::path(sessionDir) / "run" / "logosctl.sock").string();
+        logos::launcher::RelaunchUiGroupSpec rSpec;
+        rSpec.logosctlPath = logosctlPath.string();
+        rSpec.sessionDir = sessionDir;
+        rSpec.linkContractRootHex = *linkRootHex;
+        rSpec.linkUrl = linkUrl;
+        rSpec.stopWaitMs = 15000u;
+        rSpec.waitWindowTimeoutMs = timeoutMs;
+        std::string relaunchErr;
+        const bool ok = logos::launcher::relaunchUiGroup(
+            rSpec,
+            [ctlSock](bool* queryOk, std::string* errOut) -> bool {
+                logos::lcn::DaemonCtlClient ctl(ctlSock);
+                std::string err;
+                auto res = ctl.hostGroups("ui", &err, 5000);
+                if (!res) {
+                    if (queryOk) *queryOk = false;
+                    if (errOut) *errOut = err;
+                    return true;
+                }
+                if (queryOk) *queryOk = true;
+                return !res->groups.empty() && res->groups.front().host_alive;
+            },
+            &relaunchErr);
+        if (!ok) {
+            logFailure(sessionDir, "relaunch-ui-group failed: " + relaunchErr, true);
+            return 1;
+        }
+        return 0;
+    }
+#if defined(__APPLE__)
+    // Inside `LogosBasecamp.app/Contents/MacOS/LogosBasecamp`, `shell-digest.json` lives in
+    // `Contents/Resources/shell-digest.json` (sealed by sign-hash-write-sign `[G1270]`),
+    // falling back to `share/logos-basecamp/shell-digest.json` for non-bundle dev builds.
+    fs::path shellDigestPath = prefix / "Resources" / "shell-digest.json";
+    if (!fs::exists(shellDigestPath)) {
+        shellDigestPath = shareDir / "shell-digest.json";
+    }
+#else
+    const fs::path shellDigestPath = shareDir / "shell-digest.json";
+#endif
 
     // Fail-closed verification of companion metadata & shell binary hash.
     auto checkFile = [&](const fs::path& p, const char* label) -> bool {
         if (!fs::exists(p)) {
-            logFailure(sessionDir, std::string("missing companion ") + label + ": " + p.string());
+            logFailure(sessionDir, std::string("missing companion ") + label + ": " + p.string(), !configOnly);
             return false;
         }
         return true;
@@ -478,9 +570,11 @@ int main(int argc, char** argv) {
     if (!checkFile(logosctlPath, "logosctl") ||
         !checkFile(moduleHostPath, "logos-module-host") ||
         !checkFile(qtHostPath, "lcn-qt-host") ||
+#if defined(__linux__)
         !checkFile(qtViewHostPath, "lcn-qt-view-host") ||
+#endif
         !checkFile(shellLibPath, "libbasecamp_shell") ||
-        !checkFile(shareDir / "shell-digest.json", "shell-digest.json") ||
+        !checkFile(shellDigestPath, "shell-digest.json") ||
         !checkFile(contractsDir / "basecamp_shell.root", "basecamp_shell.root") ||
         !checkFile(contractsDir / "consent_prompt.root", "consent_prompt.root") ||
         !checkFile(contractsDir / "basecamp_shell.configuration-declaration.cbor", "shell config decl") ||
@@ -488,12 +582,12 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    const auto digestJson = readFileText(shareDir / "shell-digest.json");
+    const auto digestJson = readFileText(shellDigestPath);
     const auto expectedHex = digestJson ? extractJsonStringField(*digestJson, "digest") : std::nullopt;
     const auto expectedHash = expectedHex ? parseHex32(*expectedHex) : std::nullopt;
     const auto actualHash = blake3File(shellLibPath);
     if (!expectedHash || !actualHash || *expectedHash != *actualHash) {
-        logFailure(sessionDir, "shell binary BLAKE3-256 digest mismatch against shell-digest.json");
+        logFailure(sessionDir, "shell binary BLAKE3-256 digest mismatch against shell-digest.json", !configOnly);
         return 1;
     }
 
@@ -536,12 +630,20 @@ int main(int argc, char** argv) {
     spec.runDir = runDir.string();
     spec.moduleHostPath = moduleHostPath.string();
     spec.qtHostPath = qtHostPath.string();
-    spec.qtViewHostPath = qtViewHostPath.string();
 #if defined(__linux__)
+    spec.qtViewHostPath = qtViewHostPath.string();
     spec.isLinux = true;
+    spec.useFormBGroup = false;
+    spec.disclaimResponsibility = false;
     spec.forwardLdLibraryPathToQtHost = true;
 #else
     spec.isLinux = false;
+    spec.useFormBGroup = true;
+#if defined(__APPLE__)
+    spec.disclaimResponsibility = true;
+#else
+    spec.disclaimResponsibility = false;
+#endif
     spec.forwardLdLibraryPathToQtHost = false;
 #endif
 
@@ -569,7 +671,7 @@ int main(int argc, char** argv) {
     {
         const fs::path lsLib = prefix / "lib" / "logos-core" / (std::string("liblcn_local_store") + kLibExt);
         const fs::path pmLib = prefix / "lib" / "logos-core" / (std::string("liblogos_package_manager") + kLibExt);
-        const fs::path lsShare = prefix / "share" / "logos-core" / "lcn_local_store";
+        const fs::path lsShare = shareRoot / "logos-core" / "lcn_local_store";
         const fs::path lsDeclPath = lsShare / "configuration-declaration.cbor";
         const fs::path lsDescPath = lsShare / "lcn_local_store.lcnbd";
         if (fs::exists(lsLib) && fs::exists(lsDeclPath) && fs::exists(lsDescPath)) {
@@ -748,14 +850,26 @@ int main(int argc, char** argv) {
                 }
                 spec.extraModules.push_back(std::move(bm));
 
+                std::error_code stubEc;
+                const fs::path canonStub = fs::canonical(stubPath, stubEc);
+                std::error_code viewEc;
+                const fs::path canonViewDir = fs::canonical(viewDir, viewEc);
+                if (stubEc || viewEc) {
+                    logFailure(sessionDir,
+                               "built-in Q5 app " + *appId + " has invalid/unresolvable bundle path: " +
+                                   (stubEc ? stubEc.message() : viewEc.message()),
+                               !configOnly);
+                    return 1;
+                }
+
                 logos::launcher::BuiltInQ5ViewSpec bv;
                 bv.appId = *appId;
                 bv.backendInstance = *backendMod;
                 bv.viewModule = *viewMod;
                 bv.viewInstance = *viewMod;
-                bv.stubPath = fs::canonical(stubPath).string();
+                bv.stubPath = canonStub.string();
                 bv.stubHash = *stubHash;
-                bv.resourceDir = fs::canonical(viewDir).string();
+                bv.resourceDir = canonViewDir.string();
                 bv.qtViewConfigDecl = *qtViewDeclBytes;
                 bv.backendContractRoot = backContract->root;
                 spec.builtInQ5Views.push_back(std::move(bv));
@@ -784,33 +898,54 @@ int main(int argc, char** argv) {
     };
 
     if (!builtInPmReaders.empty() && spec.packageManager.has_value()) {
-        if (auto pmDesc = parseLcnbdContract(contractsDir / "logos_package_manager.lcnbd")) {
-            auto pmReadM = collectRoots(pmDesc->methods,
-                                        {"inspect_package", "list_installed_packages",
-                                         "list_packages", "watch_installed_packages"});
-            auto pmReadE = collectRoots(pmDesc->events, {"installed_packages_changed_event"});
-            if (pmReadM && pmReadE) {
-                logos::launcher::PmReadPolicySpec pmPol;
-                pmPol.instance = "package_manager";
-                pmPol.contractRoot = pmDesc->root;
-                pmPol.readMethods = std::move(*pmReadM);
-                pmPol.readEvents = std::move(*pmReadE);
-                pmPol.readers = builtInPmReaders;
-                spec.pmReadPolicy = std::move(pmPol);
-            }
+        const fs::path pmLcnbdPath = contractsDir / "logos_package_manager.lcnbd";
+        auto pmDesc = parseLcnbdContract(pmLcnbdPath);
+        if (!pmDesc) {
+            logFailure(sessionDir,
+                       "missing or unreadable required built-in contract description: " + pmLcnbdPath.string(),
+                       !configOnly);
+            return 1;
         }
-        if (auto sfDesc = parseLcnbdContract(contractsDir / "lcn_NS_storage_fetch.lcnbd")) {
-            auto sfReadM = collectRoots(sfDesc->methods, {"read_object", "stat_object"});
-            if (sfReadM) {
-                logos::launcher::StorageFetchReadPolicySpec sfPol;
-                sfPol.contractRoot = sfDesc->root;
-                sfPol.readMethods = std::move(*sfReadM);
-                sfPol.providers.push_back("local_store");
-                if (wiredHttpsFetch) sfPol.providers.push_back("https_fetch");
-                sfPol.readers = builtInPmReaders;
-                spec.storageFetchReadPolicy = std::move(sfPol);
-            }
+        auto pmReadM = collectRoots(pmDesc->methods,
+                                    {"inspect_package", "list_installed_packages",
+                                     "list_packages", "watch_installed_packages"});
+        auto pmReadE = collectRoots(pmDesc->events, {"installed_packages_changed_event"});
+        if (!pmReadM || !pmReadE) {
+            logFailure(sessionDir,
+                       "logos_package_manager.lcnbd missing required read-only methods/events",
+                       !configOnly);
+            return 1;
         }
+        logos::launcher::PmReadPolicySpec pmPol;
+        pmPol.instance = "package_manager";
+        pmPol.contractRoot = pmDesc->root;
+        pmPol.readMethods = std::move(*pmReadM);
+        pmPol.readEvents = std::move(*pmReadE);
+        pmPol.readers = builtInPmReaders;
+        spec.pmReadPolicy = std::move(pmPol);
+
+        const fs::path sfLcnbdPath = contractsDir / "lcn_NS_storage_fetch.lcnbd";
+        auto sfDesc = parseLcnbdContract(sfLcnbdPath);
+        if (!sfDesc) {
+            logFailure(sessionDir,
+                       "missing or unreadable required built-in contract description: " + sfLcnbdPath.string(),
+                       !configOnly);
+            return 1;
+        }
+        auto sfReadM = collectRoots(sfDesc->methods, {"read_object", "stat_object"});
+        if (!sfReadM) {
+            logFailure(sessionDir,
+                       "lcn_NS_storage_fetch.lcnbd missing required read_object/stat_object methods",
+                       !configOnly);
+            return 1;
+        }
+        logos::launcher::StorageFetchReadPolicySpec sfPol;
+        sfPol.contractRoot = sfDesc->root;
+        sfPol.readMethods = std::move(*sfReadM);
+        sfPol.providers.push_back("local_store");
+        if (wiredHttpsFetch) sfPol.providers.push_back("https_fetch");
+        sfPol.readers = builtInPmReaders;
+        spec.storageFetchReadPolicy = std::move(sfPol);
     }
 
     // [B1A-R11] Optional companion `intents_module` (`instance: "intents"`):

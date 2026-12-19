@@ -61,6 +61,7 @@ def main() -> int:
     ap.add_argument("--shell-lib", required=True, help="Path to libbasecamp_shell.{so,dylib}")
     ap.add_argument("--trusted-native-out", required=True, help="Output path for trusted-native.list")
     ap.add_argument("--digest-json-out", required=True, help="Output path for shell-digest.json")
+    ap.add_argument("--embedder-module-out", default="", help="Optional output path for embedder-module (G1222)")
     ap.add_argument("--link-root", required=True, help="Path to generated basecamp_shell_link.root")
     ap.add_argument("--consent-root", required=True, help="Path to generated consent_prompt.root")
     ap.add_argument("--shell-root", default="", help="Optional path to generated basecamp_shell.root")
@@ -79,6 +80,9 @@ def main() -> int:
         f"{args.module_name} {digest}\n"
     )
     atomic_write(args.trusted_native_out, tn_content)
+
+    if args.embedder_module_out:
+        atomic_write(args.embedder_module_out, f"{args.module_name}\n")
 
     doc = {
         "module": args.module_name,

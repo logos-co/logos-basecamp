@@ -125,6 +125,10 @@ std::vector<std::uint8_t> DaemonConfigBuilder::encodeShellConfig(const ShellConf
 }
 
 Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
+    // [B1-B, G1266] Form B shared host group `"ui"` is active on macOS/non-Linux platforms
+    // (or whenever explicitly requested via `useFormBGroup` in tests).
+    const bool formB = spec.useFormBGroup || !spec.isLinux;
+
     // 1. runtime section
     std::vector<Entry> rtEntries;
     rtEntries.push_back(Entry{Value::text("runtime_instance_id"), Value::text(spec.runtimeInstanceId)});
@@ -136,9 +140,10 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         Value::array({Value::text("SSL_CERT_FILE"), Value::text("SSL_CERT_DIR")}),
     });
 
-    // Named host programs (`G1121`, `G1260`, `B1` §13.2 #2):
-    //   - `qt-host`: runs `basecamp_shell`; forwards GUI/Qt env (+ `LD_LIBRARY_PATH` on Linux).
-    //   - `qt-view-host`: runs sandboxed Q5 views; `env: []` (NEVER forwards `LD_LIBRARY_PATH`!).
+    // Named host programs (`G1121`, `G1260`, `G1266`, `B1` §13.2 #2):
+    //   - `qt-host`: runs `basecamp_shell` (and Form B `"ui"` group on macOS with
+    //     `disclaim_responsibility: true` `[G1101]`); forwards GUI/Qt env (+ `LD_LIBRARY_PATH` on Linux).
+    //   - `qt-view-host`: Linux Form A only; runs sandboxed Q5 views with empty `env`!
     std::vector<Value> hostPrograms;
     if (!spec.qtHostPath.empty()) {
         std::vector<std::string> qtHostEnv = {
@@ -162,13 +167,16 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         std::vector<Value> envVals;
         envVals.reserve(qtHostEnv.size());
         for (const auto& k : qtHostEnv) envVals.push_back(Value::text(k));
-        hostPrograms.push_back(Value::map({
-            Entry{Value::text("env"), Value::array(std::move(envVals))},
-            Entry{Value::text("name"), Value::text(kQtHostProgram)},
-            Entry{Value::text("path"), Value::text(spec.qtHostPath)},
-        }));
+        std::vector<Entry> qtHostEntries;
+        if (spec.disclaimResponsibility && !spec.isLinux) {
+            qtHostEntries.push_back(Entry{Value::text("disclaim_responsibility"), Value::boolean(true)});
+        }
+        qtHostEntries.push_back(Entry{Value::text("env"), Value::array(std::move(envVals))});
+        qtHostEntries.push_back(Entry{Value::text("name"), Value::text(kQtHostProgram)});
+        qtHostEntries.push_back(Entry{Value::text("path"), Value::text(spec.qtHostPath)});
+        hostPrograms.push_back(Value::map(std::move(qtHostEntries)));
     }
-    if (!spec.qtViewHostPath.empty()) {
+    if (!formB && !spec.qtViewHostPath.empty()) {
         // CRITICAL (`B1` §13.2 #2): `qt-view-host` MUST NOT forward any env vars (NEVER
         // `LD_LIBRARY_PATH`!). `logosd` rejects an explicit empty `"env": []`, so omitting `"env"`
         // leaves the view host's forwarded env set empty.
@@ -182,18 +190,29 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         rtEntries.push_back(Entry{Value::text("require_host_assignment"), Value::boolean(true)});
     }
 
-    // 2. host_program_assignments, host_channels, resource_folders, and permissions.initial
+    // 2. host_program_assignments, host_channels, resource_folders, host_groups, and permissions.initial
     //    (`B1-C1`: module "basecamp_shell", instance "shell" -> "qt-host";
-    //     `B2 Wave 3`: built-in Q5 views -> "qt-view-host" + `"surface"` channel + `display`).
+    //     `B2 Wave 3`: Form A built-in Q5 views -> "qt-view-host" + `"surface"` channel + `display`;
+    //     `B1-B`: Form B built-in Q5 views -> "qt-host" + `"ui"` host group + `host-ambient`).
     std::vector<Value> hostAssignments;
     std::vector<Value> hostChannels;
     std::vector<Value> resourceFolders;
     std::vector<Value> initialPermissions;
+    std::vector<Value> hostGroups;
+    std::vector<Value> uiGroupMembers;
     if (!spec.qtHostPath.empty()) {
         hostAssignments.push_back(Value::map({
             Entry{Value::text("instance"), Value::text(kShellInstance)},
             Entry{Value::text("module"), Value::text(kShellModule)},
             Entry{Value::text("program"), Value::text(kQtHostProgram)},
+        }));
+    }
+    if (formB) {
+        uiGroupMembers.push_back(Value::map({
+            Entry{Value::text("bootstrap_digest"),
+                  Value::bytes(std::vector<std::uint8_t>(spec.shell.blake3Hash.begin(),
+                                                         spec.shell.blake3Hash.end()))},
+            Entry{Value::text("module"), Value::text(kShellModule)},
         }));
     }
 
@@ -280,10 +299,14 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         }
     }
 
-    // 3c. [B2 Wave 3, B2-C4] Built-in Q5 view modules (`package_manager_ui_view`,
-    //     `app_manager_ui_view`): consumer-only, sandboxed `qt-view-host`, C2 `"surface"` channel
-    //     targeting module `"basecamp_shell"` (omitted `target_instance`), `resource_folders`,
-    //     `qt_view.config` provisioned `resource_folder`, and `logos-core-nim.display` permission.
+    // 3c. [B2 Wave 3, B2-C4, B1-B] Built-in Q5 view modules (`package_manager_ui_view`,
+    //     `app_manager_ui_view`):
+    //     - Form A (Linux): sandboxed `qt-view-host`, C2 `"surface"` channel targeting module
+    //       `"basecamp_shell"` (omitted `target_instance`), `resource_folders`, `qt_view.config`
+    //       provisioned `resource_folder`, and `logos-core-nim.display` permission.
+    //     - Form B (macOS / shared group `"ui"`): `process` placement in `qt-host` inside group
+    //       `"ui"` (`bootstrap_digest: stubHash`), `resource_folders`, `qt_view.config` provisioned
+    //       `resource_folder`, and `logos-core-nim.host-ambient` permission (no `host_channels`).
     for (const auto& bv : spec.builtInQ5Views) {
         std::vector<Entry> vEntries;
         if (!bv.qtViewConfigDecl.empty()) {
@@ -293,7 +316,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Value::text("implementation"),
             Value::map({
                 Entry{Value::text("artifact"), makeArtifactMap(bv.viewModule, bv.stubPath, bv.stubHash)},
-                Entry{Value::text("placement"), Value::text(spec.isLinux ? "sandbox" : "process")},
+                Entry{Value::text("placement"), Value::text(formB ? "process" : "sandbox")},
                 Entry{Value::text("strategy"), Value::text("hosted_dynamic")},
             }),
         });
@@ -307,25 +330,26 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         }
         modules.push_back(Value::map(std::move(vEntries)));
 
-        if (!spec.qtViewHostPath.empty()) {
-            hostAssignments.push_back(Value::map({
-                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
-                Entry{Value::text("module"), Value::text(bv.viewModule)},
-                Entry{Value::text("program"), Value::text(kQtViewHostProgram)},
-            }));
-        }
-        if (spec.isLinux) {
+        resourceFolders.push_back(Value::map({
+            Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+            Entry{Value::text("module"), Value::text(bv.viewModule)},
+            Entry{Value::text("path"), Value::text(bv.resourceDir)},
+        }));
+
+        if (!formB) {
+            if (!spec.qtViewHostPath.empty()) {
+                hostAssignments.push_back(Value::map({
+                    Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                    Entry{Value::text("module"), Value::text(bv.viewModule)},
+                    Entry{Value::text("program"), Value::text(kQtViewHostProgram)},
+                }));
+            }
             hostChannels.push_back(Value::map({
                 Entry{Value::text("instance"), Value::text(bv.viewInstance)},
                 Entry{Value::text("module"), Value::text(bv.viewModule)},
                 Entry{Value::text("name"), Value::text("surface")},
                 Entry{Value::text("require_display"), Value::boolean(true)},
                 Entry{Value::text("target_module"), Value::text(kShellModule)},
-            }));
-            resourceFolders.push_back(Value::map({
-                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
-                Entry{Value::text("module"), Value::text(bv.viewModule)},
-                Entry{Value::text("path"), Value::text(bv.resourceDir)},
             }));
             initialPermissions.push_back(Value::map({
                 Entry{Value::text("instance"), Value::text(bv.viewInstance)},
@@ -336,7 +360,61 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
                           Entry{Value::text("permission"), Value::text("logos-core-nim.display")},
                       })})},
             }));
+        } else {
+            if (!spec.qtHostPath.empty()) {
+                hostAssignments.push_back(Value::map({
+                    Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                    Entry{Value::text("module"), Value::text(bv.viewModule)},
+                    Entry{Value::text("program"), Value::text(kQtHostProgram)},
+                }));
+            }
+            uiGroupMembers.push_back(Value::map({
+                Entry{Value::text("bootstrap_digest"),
+                      Value::bytes(std::vector<std::uint8_t>(bv.stubHash.begin(), bv.stubHash.end()))},
+                Entry{Value::text("module"), Value::text(bv.viewModule)},
+            }));
+            initialPermissions.push_back(Value::map({
+                Entry{Value::text("instance"), Value::text(bv.viewInstance)},
+                Entry{Value::text("module"), Value::text(bv.viewModule)},
+                Entry{Value::text("permissions"),
+                      Value::array({Value::map({
+                          Entry{Value::text("constraints"), Value::bytes({0xA0u})},
+                          Entry{Value::text("permission"), Value::text("logos-core-nim.host-ambient")},
+                      })})},
+            }));
         }
+    }
+
+    // [B1-B, D2, G1240, G1266] Emit Form B shared host group `"ui"` when active.
+    if (formB) {
+        const bool allowRuntimeAdmission =
+            spec.packageManager.has_value() && spec.packageManager->allowRuntimePins;
+        std::vector<Entry> grpEntries;
+        if (allowRuntimeAdmission) {
+            grpEntries.push_back(Entry{Value::text("allow_runtime_admission"), Value::boolean(true)});
+        }
+        grpEntries.push_back(Entry{Value::text("allow_solo_fallback"), Value::boolean(false)});
+        grpEntries.push_back(Entry{Value::text("bootstrap_member"), Value::text(kShellInstance)});
+        grpEntries.push_back(Entry{
+            Value::text("controls"),
+            Value::array({Value::map({
+                Entry{Value::text("constraints"), Value::bytes({0xA0u})},
+                Entry{Value::text("permission"), Value::text("logos-core-nim.host-ambient")},
+            })}),
+        });
+        grpEntries.push_back(Entry{Value::text("members"), Value::array(std::move(uiGroupMembers))});
+        grpEntries.push_back(Entry{Value::text("name"), Value::text(kUiHostGroup)});
+        grpEntries.push_back(Entry{Value::text("placement"), Value::text("process")});
+        if (!spec.qtHostPath.empty()) {
+            grpEntries.push_back(Entry{Value::text("program"), Value::text(kQtHostProgram)});
+        }
+        grpEntries.push_back(Entry{
+            Value::text("recovery"),
+            Value::map({
+                Entry{Value::text("mode"), Value::text("bootstrap-only")},
+            }),
+        });
+        hostGroups.push_back(Value::map(std::move(grpEntries)));
     }
 
     // 4. Capability Authority policy (`B1-C1`, `B1-C3`, `[G377]` canonical set ordering).
@@ -522,20 +600,34 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         // Combined module-execution + permission scopes in ONE rule (`[G207]`).
         // Omit `modes`/`placements` (as in `logosd` S3) so `"shell"` can start/stop both
         // `local-transport` (`sandbox`/`process`) and `direct` package modules.
+        // Under Form B (`[AMEND CA §3, §3.3; G1242; D2-C1]`), also include the grouped
+        // `host_groups: ["ui"]` execution scope so `"shell"` can start/stop views in group `"ui"`.
         std::vector<Value> shellExecScopes;
         shellExecScopes.push_back(Value::map({
             Entry{Value::text("actions"), textSet({"start", "stop"})},
             Entry{Value::text("kind"), Value::text("module-execution")},
             Entry{Value::text("targets"), Value::map({})},
         }));
+        if (formB) {
+            shellExecScopes.push_back(Value::map({
+                Entry{Value::text("actions"), textSet({"start", "stop"})},
+                Entry{Value::text("host_groups"), textSet({kUiHostGroup})},
+                Entry{Value::text("kind"), Value::text("module-execution")},
+                Entry{Value::text("modes"), textSet({"local-transport"})},
+                Entry{Value::text("placements"), textSet({"process"})},
+                Entry{Value::text("targets"), Value::map({})},
+            }));
+        }
         shellExecScopes.push_back(Value::map({
             Entry{Value::text("kind"), Value::text("permission")},
             Entry{Value::text("permission"), Value::text("logos-core-nim.host-ambient")},
         }));
-        shellExecScopes.push_back(Value::map({
-            Entry{Value::text("kind"), Value::text("permission")},
-            Entry{Value::text("permission"), Value::text("logos-core-nim.display")},
-        }));
+        if (spec.isLinux) {
+            shellExecScopes.push_back(Value::map({
+                Entry{Value::text("kind"), Value::text("permission")},
+                Entry{Value::text("permission"), Value::text("logos-core-nim.display")},
+            }));
+        }
         rules.push_back(Value::map({
             Entry{Value::text("kind"), Value::text("allow")},
             Entry{Value::text("scopes"), Value::array(sortCanonicalSet(std::move(shellExecScopes)))},
@@ -728,12 +820,17 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         Entry{Value::text("source"), Value::text("logos-basecamp")},
     });
 
-    // 5. permissions section: `permission-profile.v3` (`logos-core-nim.display` support!).
+    // 5. permissions section: `permission-profile.v3` on Linux (`logos-core-nim.display`),
+    //    `permission-profile.v2` on macOS Form B (`b1-shell-module-plan.md` §7.1).
     std::vector<Entry> permEntries;
     if (!initialPermissions.empty()) {
         permEntries.push_back(Entry{Value::text("initial"), Value::array(std::move(initialPermissions))});
     }
-    permEntries.push_back(Entry{Value::text("profile"), Value::text("logos-core-nim.permission-profile.v3")});
+    permEntries.push_back(Entry{
+        Value::text("profile"),
+        Value::text(spec.isLinux ? "logos-core-nim.permission-profile.v3"
+                                 : "logos-core-nim.permission-profile.v2"),
+    });
     Value permissions = Value::map(std::move(permEntries));
 
     // 6. ctl & optional cli sections
@@ -764,6 +861,9 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     top.push_back(Entry{Value::text("format"), Value::text("logos-core-nim.daemon-config.v1")});
     if (!hostChannels.empty()) {
         top.push_back(Entry{Value::text("host_channels"), Value::array(std::move(hostChannels))});
+    }
+    if (!hostGroups.empty()) {
+        top.push_back(Entry{Value::text("host_groups"), Value::array(std::move(hostGroups))});
     }
     if (!hostAssignments.empty()) {
         top.push_back(Entry{Value::text("host_program_assignments"),
