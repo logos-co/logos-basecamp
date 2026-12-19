@@ -441,42 +441,20 @@ Every UI app view loads through `lcn::qt::sandbox` (logos-qt-host's guard librar
 - **URL Interception (`RestrictedUrlInterceptor`)**: Rejects all network schemes (`http:`, `https:`, `ftp:`, `ws:`, `wss:`) and limits the `file:` URLs Qt loads to the app's verified root directory plus allowlisted read-only shared imports (`Logos.Theme`, `Logos.Controls`, `Logos.Layouts`). It sees only what Qt loads by URL, not the writes named above.
 - **Network Blocking (`DenyAllNetworkAccessManager`)**: Replaces `QQmlEngine`'s network access manager factory so `XMLHttpRequest`, remote `Image.source`, and remote QML module imports fail immediately.
 
-### 7.2 Linux Out-of-Process View Host (`WaylandProcessQmlSurface`), Confined by Core
+### 7.2 Form A (Linux Confined View Host) & Form B (macOS / Windows Shared `"ui"` Host Group)
 
-On Linux (`Mode V1`), the view host confines itself through core's entry (`lcn/view_host_sandbox.h`, Nix output `view-host-sandbox`; DECISIONS G1060-G1069) before `QGuiApplication` exists, and exits when it cannot. Two questions decide where a view opens (`decideViewOpening`, G1064):
+> **Stage R-A update (`G1321`, `P6-C7`):** The legacy Stage 2 `basecamp-qml-host` executable and `logos-core-nim`'s `lcn/view_host_sandbox.h` (`view-host-sandbox`) entry have been retired in Phase 6 Stage R-A. All view hosting now runs through `logos-qt-host` (`lcn-qt-host` / `lcn-qt-view-host`), while Stage R-B (`app-stage2`, `ViewPairs`, `ViewConnection`, `BuiltInPairs`) remains preserved until the provisional `D32` spec overlay (`98328ef0`) is accepted.
 
-- **Can the host run?** `lcn_view_host_probe()` reaches the sandbox's floor (Landlock ABI 3, seccomp). Where it does not (macOS, Windows, Linux below 6.2, Landlock off), there is no host: an app in `ui_views.in_process` and Basecamp's own two apps open in the shell's process, and other apps are refused, as on macOS.
-- **May an app nobody stated open in it?** Yes: `WaylandProcessQmlSurface::confinementAvailable()` is true, since the gate passed: `tests/sandbox/evil_app/FileReach.qml` in the confined host, every write and the reads refused, with an unconfined control that writes them all (`wayland_isolation_test` subtests D-F, run on Linux for every Qt or core pin change). So where the host can run, every app opens in it, confined, and the mark decides nothing there.
-
-```mermaid
-flowchart LR
-    subgraph Parent["LogosBasecamp (Parent GUI Process)"]
-        COMP["QWaylandQuickCompositor\n+ QWaylandXdgShell\n(WaylandQuickItem in tab)"]
-        WD["Watchdog Timer (2 s)\nPING:seq + xdg_wm_base.ping"]
-        REC["Recovery Banner\n(surfaceHung / surfaceCrashed\n-> killAndRecover)"]
-    end
-
-    subgraph Child["basecamp-qml-host (Child Process, 1 per UI app)"]
-        QPA["QT_QPA_PLATFORM=wayland\n(wl_shm software)"]
-        SBX["lcn_view_host_confine, then\nQmlSandbox + LogosQmlBridge v2"]
-        CTRL["--control-fd QSocketNotifier\n(replies PONG on GUI event loop)"]
-    end
-
-    COMP <-->|"socketpair(AF_UNIX) as WAYLAND_SOCKET=fd (zero filesystem socket)"| QPA
-    WD <-->|"--control-fd socketpair (PING/PONG, PICK/PICKED)"| CTRL
-    SBX <-->|"--view-fd (greeted by the shell, view role)"| VIEW["the app's view instance (logosd)"]
-    WD -->|"No PONG within ~2 s"| REC
-```
-
-Key properties of the Linux view host:
-- **Zero filesystem Wayland socket**: Uses an anonymous `socketpair(AF_UNIX, SOCK_STREAM)` inherited via `WAYLAND_SOCKET=<fd>`, so it works identically on Wayland desktops, X11 desktops, and headless `QT_QPA_PLATFORM=offscreen` CI.
-- **Hang & crash containment**: Because `PING:<seq>` responses are handled on the child's Qt GUI event loop, a hostile or buggy QML `while(true){}` freezes only `basecamp-qml-host`. Parent `LogosBasecamp` stays 100% responsive, detects the hang within ~2 s, displays a recovery banner, and can `SIGKILL` + respawn the view cleanly.
-- **Three sockets, no paths**: the view host inherits `WAYLAND_SOCKET`, `--control-fd` and `--view-fd` (already greeted and checked by the shell) and is given no socket path. Stdin is `/dev/null`; stdout and stderr are one connected socket the shell logs. It has no `XDG_RUNTIME_DIR` and no `HOME`; its QML and schema must be inside its app root, or the shell does not start it.
-- **Confinement** (core's, G1061-G1063): one thread, before Qt; read only to the app root, Basecamp's own files (the Nix store it runs from, or a portable bundle's `lib/`, G1069) and core's system list (fonts, fontconfig, time zones); no network, no `execve`, no writable folder; the other descriptors closed. The host sets `QML_DISABLE_DISK_CACHE=1` and software rendering itself, then reports `CONFINED <abi>`. The shell takes nothing from it before that line (10 s), and checks `/proc/<pid>/status` for `NoNewPrivs: 1` and `Seccomp: 2`. There is no switch that turns it off, and no GPU mode.
-- **The app's texts on the host's command line** (V1): a backend name must be a module name (`[a-z][a-z0-9_]*`, at most 64 bytes, spec-module-runtime §1.3) and a prefetch model a schema name (snake_case segments joined by dots), or no view opens; each goes as one `--name=value`, and the host takes `--install-dir` and `--control-fd` exactly once. The model's 128 bytes are the interface's limit for a schema namespace (spec-module-interface l.273 at `6cac8335`): a model's full name may be longer and is then refused, which is safe. The limit widens if a real app's model is refused.
-- **The compositor's globals** (G1068): a view host is offered `wl_compositor`, `wl_subcompositor`, `wl_shm`, `wl_seat`, `wl_output` and `xdg_wm_base` only. No clipboard or drop object, no other extension.
-- **Stated limits** (G1068): the three sockets are what is left to attack, the shell's Wayland server above all; a confined view is drawn without the GPU, and screen readers (AT-SPI over D-Bus) do not see it; code that runs before `main` (the loader, Qt's static constructors) is the host's own closure. A person's own Compose sequences (`~/.XCompose`, `XCOMPOSEFILE`) do not apply in a view: the confined host cannot read them, and reads only libX11's tables (in the portable bundle, `lib/X11/locale`, which its launcher names in `XLOCALEDIR`, G1054). No pointer shape a view sets reaches the screen yet: Basecamp's compositor does not draw a view host's cursor.
-- **What `CONFINED <abi>` says:** the Landlock level the kernel answered to core's probe, asked just before the apply. It is not a proof that the apply took: that proof is core's entry returning 0 (the host refuses to run otherwise) and the shell's own check of the host's `/proc/<pid>/status`.
+- **Linux (`Form A`, `lcn-qt-view-host` — `Q3`, `B1-A`, `G1185`–`G1189`):**
+  - Each UI app view runs as a real `logos-core-nim` module inside its own per-view **`lcn-qt-view-host`** process confined directly by `logos-core-nim`'s Landlock + seccomp sandbox (`Seccomp: 2`, `NoNewPrivs: 1`, read-only to the verified app root + Basecamp bundle + fonts/timezones, zero network, zero `execve`, zero writable folders).
+  - The view host connects to Basecamp's `basecamp_shell` (`lcn-qt-host`) over an anonymous `logos-core-nim` host channel (`WAYLAND_SOCKET` `wl_shm` software rendering + control/file-picker protocol; zero filesystem Wayland socket).
+  - A hung or crashed view freezes only its own `lcn-qt-view-host` process; `basecamp_shell` stays responsive, detects the crash or hang, and recovers cleanly.
+- **macOS & Windows (`Form B`, shared `"ui"` host group — `Q4`, `D2`, `B1-B`, `WS6-1`–`WS6-4`, `G1240`–`G1249`, `G1272`–`G1274`, `G1311`–`G1319`):**
+  - `basecamp_shell` and admitted UI view modules run inside a single shared **`lcn-qt-host --group`** process (`host_groups.ui`, authenticated by `trusted-native.list` BLAKE3 digest beside `lcn-qt-host` / `Contents/Resources/`).
+  - Third-party UI modules are NEVER admitted to `"ui"` silently: Basecamp shows an authenticated **`TrustedWindowShareDialog`** (and on Windows, the **`O11`** plain-words unsandboxed-backend notice in `TrustedInstallDialog` rendered strictly outside the untrusted publisher box) before admitting a module to `"ui"` and relaunching the group via `LogosBasecamp --relaunch-ui-group`.
+  - On Windows (`_WIN32`), `logos-core-nim` supervises `"ui"` via Windows Job Objects (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) and `WSADuplicateSocketW` carriers, backends run under explicit `"plain"` host assignment (`G1127`), `open_link` delivers URLs strictly over an anonymous Win32 stdin pipe (`url=@-`), and `AF_UNIX` peers are authenticated race-freely via `SIO_AF_UNIX_GETPEERPID` + `EqualSid` (`P6-C6`).
+- **Mobile / `direct_static` (`WS6-5`, `P6-C8`, `G1320`):**
+  - `liblogos_runtime` (`-d:lcnDirectStaticOnly`) co-links `libbasecamp_shell_static.a` + C++20 `logos-cpp-gen` backend & view modules in a single static process with zero `dlopen`/`dlsym`/`posix_spawn`/`fork`/`execve` imports (verified by `checks.x86_64-linux.direct-static-modules`).
 
 ---
 
