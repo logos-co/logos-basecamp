@@ -1338,10 +1338,10 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Check if logosd is already running for this session.
+    // Check if logosd is already running for this session (`logosctl status`, not `daemon status`).
     logos::launcher::ProcessCommand statusCmd;
     statusCmd.program = logosctlPath.string();
-    statusCmd.args = {"--session-dir", sessPath.string(), "daemon", "status"};
+    statusCmd.args = {"--session-dir", sessPath.string(), "status"};
     const auto statusRes = logos::launcher::runPosixProcess(statusCmd);
 
     bool startedDaemon = false;
@@ -1415,7 +1415,7 @@ int main(int argc, char** argv) {
         }
         startedDaemon = true;
 
-        // Wait until logosd answers `daemon status` and `"shell"` is ready (or fails).
+        // Wait until logosd answers `status` / `module list` and `"shell"` is ready (or fails).
         const auto deadline =
             std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         bool shellReady = false;
@@ -1504,7 +1504,7 @@ int main(int argc, char** argv) {
             if (gStopRequested) break;
             logos::launcher::ProcessCommand pingCmd;
             pingCmd.program = logosctlPath.string();
-            pingCmd.args = {"--session-dir", sessPath.string(), "daemon", "status"};
+            pingCmd.args = {"--session-dir", sessPath.string(), "status"};
             if (logos::launcher::runPosixProcess(pingCmd).exitCode != 0) break;
         }
         if (gStopRequested) {

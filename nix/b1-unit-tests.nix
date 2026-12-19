@@ -108,12 +108,10 @@ stdenv.mkDerivation {
   checkPhase = ''
     runHook preCheck
     export QT_QPA_PLATFORM=offscreen
-    ${pkgs.lib.optionalString isLinux ''
-      export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}"
-      export LCN_QT_QML_DIR="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
-      export QML_IMPORT_PATH=""
-      export QML2_IMPORT_PATH=""
-    ''}
+    export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}"
+    export LCN_QT_QML_DIR="${pkgs.qt6.qtdeclarative}/lib/qt-6/qml"
+    export QML_IMPORT_PATH=""
+    export QML2_IMPORT_PATH=""
     export BASECAMP_SOURCE_DIR="$(pwd)"
     export BASECAMP_TEST_Q5_STAGE_DIR="${q5Fixture}/stage"
     export BASECAMP_TEST_QT_VIEW_DECL_CBOR="${q5Fixture}/qt_view_config.decl.cbor"

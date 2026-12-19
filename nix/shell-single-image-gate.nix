@@ -66,22 +66,29 @@ extern "C" void logos_basecamp_shell_MODULE_init() {}
 extern "C" void lcn_trusted_qt_host_v1();
 void* _ref = reinterpret_cast<void*>(&lcn_trusted_qt_host_v1);
 EOF
-    ${pkgs.stdenv.cc}/bin/c++ -shared -fPIC "$TMPDIR/planted_bad_shell.cpp" -o "$TMPDIR/libbasecamp_shell.${ext}"
+    ${pkgs.stdenv.cc}/bin/c++ -shared -fPIC ${pkgs.lib.optionalString isDarwin "-Wl,-undefined,dynamic_lookup"} "$TMPDIR/planted_bad_shell.cpp" -o "$TMPDIR/libbasecamp_shell.${ext}"
     SHELL_LIB="$TMPDIR/libbasecamp_shell.${ext}"
     echo "NEGATIVE CONTROL (NC-B1-1): planted duplicate lcn::qt::trustDialog into libbasecamp_shell.${ext}; gate MUST reject."
   ''}
 
   all_defined() { ${allDefinedCmd} "$1" 2>/dev/null | ${tp}c++filt 2>/dev/null; }
   all_undef()   { ${undefCmd} "$1" 2>/dev/null | ${tp}c++filt 2>/dev/null; }
+  # External/exported defined symbols (excludes Clang local inline header stubs like `t Logos::ThemeStore::color`).
+  ext_defined() { ${if isDarwin then "${tp}nm -gU" else "${tp}nm -D --defined-only"} "$1" 2>/dev/null | ${tp}c++filt 2>/dev/null; }
+
+  # Materialize symbol tables to temp files before `grep -q` so early pipe exit never trips
+  # `set -o pipefail` (SIGPIPE 141) on large Mach-O / ELF symbol tables.
+  all_defined "$SHELL_LIB" > "$TMPDIR/shell.defined"
+  all_undef "$SHELL_LIB" > "$TMPDIR/shell.undef"
 
   echo "== Check 1: non-vacuous anchors on libbasecamp_shell.${ext} =="
-  if all_defined "$SHELL_LIB" | grep -q 'logos_basecamp_shell_MODULE_init'; then
+  if grep -q 'logos_basecamp_shell_MODULE_init' "$TMPDIR/shell.defined"; then
     note "logos_basecamp_shell_MODULE_init defined" "OK"
   else
     bad "logos_basecamp_shell_MODULE_init defined" "MISSING (vacuous)"
   fi
 
-  if all_undef "$SHELL_LIB" | grep -q 'lcn_trusted_qt_host_v1'; then
+  if grep -q 'lcn_trusted_qt_host_v1' "$TMPDIR/shell.undef"; then
     note "lcn_trusted_qt_host_v1 imported dynamically" "OK"
   else
     bad "lcn_trusted_qt_host_v1 imported dynamically" "MISSING"
@@ -89,32 +96,34 @@ EOF
 
   echo "== Check 2: ZERO LcnQt::guard / LcnQt::guard_widgets definitions (Q2-C1) =="
   GUARD_RE='lcn::qt::(sandbox::)?(configure|installViewLog|trustDialog|refuseViewWindows|refuseViewFolders)\('
-  g_n=$(all_defined "$SHELL_LIB" | grep -Ec "$GUARD_RE" || true)
+  g_n=$(grep -Ec "$GUARD_RE" "$TMPDIR/shell.defined" || true)
   if [ "$g_n" -eq 0 ]; then
     note "libbasecamp_shell guard single-image" "0  OK"
   else
     bad "libbasecamp_shell guard single-image" "$g_n  DUPLICATE GUARD DEFINITIONS"
-    all_defined "$SHELL_LIB" | grep -E "$GUARD_RE" | head -8 | sed 's/^/    /' || true
+    grep -E "$GUARD_RE" "$TMPDIR/shell.defined" | head -8 | sed 's/^/    /' || true
   fi
 
   echo "== Check 3: ZERO Logos::DesignSystem definitions (B2-C2) =="
   DS_RE='Logos::ThemeStore::|qml_register_types_Logos_(Theme|Icons|Controls|Layouts)'
-  ds_n=$(all_defined "$SHELL_LIB" | grep -Ec "$DS_RE" || true)
+  ds_n=$(grep -Ec "$DS_RE" "$TMPDIR/shell.defined" || true)
   if [ "$ds_n" -eq 0 ]; then
     note "libbasecamp_shell DesignSystem single-image" "0  OK"
   else
     bad "libbasecamp_shell DesignSystem single-image" "$ds_n  DUPLICATE DESIGN SYSTEM DEFINITIONS"
-    all_defined "$SHELL_LIB" | grep -E "$DS_RE" | head -8 | sed 's/^/    /' || true
+    grep -E "$DS_RE" "$TMPDIR/shell.defined" | head -8 | sed 's/^/    /' || true
   fi
 
   ${pkgs.lib.optionalString (bundlePkg != null && !negativeControl) ''
     MAIN_UI="${bundlePkg}/plugins/main_ui/main_ui.${ext}"
     if [ -f "$MAIN_UI" ]; then
-      mui_ds=$(all_defined "$MAIN_UI" | grep -Ec "$DS_RE" || true)
+      ext_defined "$MAIN_UI" > "$TMPDIR/main_ui.ext_defined"
+      mui_ds=$(grep -Ec "$DS_RE" "$TMPDIR/main_ui.ext_defined" || true)
       if [ "$mui_ds" -eq 0 ]; then
         note "main_ui.${ext} DesignSystem single-image" "0  OK"
       else
         bad "main_ui.${ext} DesignSystem single-image" "$mui_ds  DUPLICATE DESIGN SYSTEM DEFINITIONS"
+        grep -E "$DS_RE" "$TMPDIR/main_ui.ext_defined" | head -8 | sed 's/^/    /' || true
       fi
     fi
   ''}
@@ -174,7 +183,7 @@ PY
     fi
 
     echo "== Check 6: ZERO SensitivePrompt in B1 shell & untouched Q5 built-in stubs (G1285, NC-B2-1) =="
-    sp_n=$(all_defined "$SHELL_LIB" | grep -Ec 'logos::lcn::SensitivePrompt::' || true)
+    sp_n=$(grep -Ec 'logos::lcn::SensitivePrompt::' "$TMPDIR/shell.defined" || true)
     if [ "$sp_n" -eq 0 ]; then
       note "libbasecamp_shell zero SensitivePrompt" "0  OK"
     else

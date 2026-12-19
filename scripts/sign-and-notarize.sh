@@ -215,7 +215,7 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
       "${CONTENTS}/lib/logos-core" \
       "${CONTENTS}/libexec/lcn-qt-host" \
       "${CONTENTS}/modules" \
-      "${CONTENTS}/plugins" \
+      "${CONTENTS}/PlugIns" \
       "${CONTENTS}/Frameworks" \
       "${CONTENTS}/Resources/qt" \
       -name '*.dylib' -type f 2>/dev/null | sort)

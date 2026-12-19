@@ -385,7 +385,7 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
         }
     }
 
-    QWidget* widget = m_uiModuleWidgets.take(moduleName);
+    QPointer<QWidget> widget(m_uiModuleWidgets.take(moduleName));
     logos::views::IViewSurfaceHost* surface = m_surfaces.take(moduleName);
 
     if (widget) emit pluginWindowRemoveRequested(widget);
@@ -419,7 +419,7 @@ void UIPluginManager::teardownUiPluginWidget(const QString& moduleName)
     if (!m_surfaces.contains(moduleName) && !m_uiModuleWidgets.contains(moduleName))
         return;
 
-    QWidget* widget = m_uiModuleWidgets.take(moduleName);
+    QPointer<QWidget> widget(m_uiModuleWidgets.take(moduleName));
     logos::views::IViewSurfaceHost* surface = m_surfaces.take(moduleName);
 
     if (widget) emit pluginWindowRemoveRequested(widget);

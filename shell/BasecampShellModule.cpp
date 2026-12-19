@@ -912,14 +912,13 @@ public:
             m_consent->shutdownDrain();
         }
 
-        // 3. Disconnect Form A/B surface factory & density handler, stop compositor/embedder.
+        // 3. Disconnect Form A/B surface factory & density handler, close S1 RouteSet, and tear
+        //    down the window BEFORE waiting boundedly on off-thread ctl workers so `_MODULE_destroy`
+        //    completes promptly within logosd's shutdown window.
         PluginLoader::setFormASurfaceFactory({});
         ShellHostAdapter::setFormADensityHandler({});
         if (m_intentsHost) {
             m_intentsHost->shutdown();
-        }
-        if (m_formB) {
-            m_formB->teardownWindow(m_window.get(), nullptr);
         }
 #if defined(__linux__)
         if (m_formA) {
@@ -929,22 +928,37 @@ public:
         m_mountedViews.clear();
         m_claimedViews.clear();
 
-        // 4. Close S1 RouteSet and destroy Window (stopping CoreModuleManager timers /
-        //    PackageCoordinator refreshes) BEFORE waiting boundedly on off-thread ctl workers
-        //    so `_MODULE_destroy` completes promptly within logosd's shutdown window.
         if (m_runtime) {
             m_runtime->shutdown();
         }
         m_consent.reset();
+
+        // 4. Hide and destroy the shell Window. Under Form B (`[G1109]`),
+        //    `FormBSurfaceRegistry::teardown_embedder` takes ownership of `m_window` (deleting it
+        //    immediately or deferring until any nested QEventLoop unwinds), so release `m_window`
+        //    into `teardownWindow` rather than touching or resetting it afterwards (UAF / double-free).
         if (m_window) {
             m_window->hide();
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             QCoreApplication::processEvents();
+        }
+        if (m_formB && m_formB->isRunning()) {
             auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent*) {});
-            m_window.reset();
+            m_formB->teardownWindow(m_window.release(), nullptr);
             QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             QCoreApplication::processEvents();
             QAccessible::installUpdateHandler(previousHandler);
+        } else {
+            if (m_formB) {
+                m_formB->shutdown();
+            }
+            if (m_window) {
+                auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent*) {});
+                m_window.reset();
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                QCoreApplication::processEvents();
+                QAccessible::installUpdateHandler(previousHandler);
+            }
         }
         (void)logos::lcn::workers::waitAll(1500);
         m_intentsHost.reset();

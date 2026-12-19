@@ -10,7 +10,7 @@
     # Root nixpkgs follows it, never the reverse; its `logos-core-nim` follows ours so `logosd` and
     # `lcn-qt-host` share the exact post-C3 `carrier.cddl` digest (`b1a-shell-module-code-review.md`).
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/a5efc8391be2a6633f24083ef9deb96c9b32dc6a";
+      url = "github:logos-co/logos-qt-host/e1f2801f3c39104dc5d38614f5169a55e9e2e4bf";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
@@ -325,31 +325,41 @@
               repointed = if pkgs.stdenv.isLinux
                 then import ./nix/glibc-repoint.nix { inherit pkgs bundle; }
                 else bundle;
+              ext = if pkgs.stdenv.isDarwin then "dylib" else "so";
             in
-            if !pkgs.stdenv.isLinux then repointed
-            else pkgs.runCommand "${repointed.name}-sealed" {
+            pkgs.runCommand "${repointed.name}-sealed" {
               nativeBuildInputs = [ pkgs.b3sum pkgs.python3 ];
-              passthru = (repointed.passthru or {}) // { unrepointed = repointed.unrepointed; };
+              passthru = (repointed.passthru or {})
+                // pkgs.lib.optionalAttrs (repointed ? unrepointed) { unrepointed = repointed.unrepointed; };
             } ''
               set -euo pipefail
               cp -a ${repointed} "$out"
               chmod -R u+w "$out"
-              if [ -f "$out/lib/logos-core/libbasecamp_shell.so" ]; then
-                # Unwrap B1-A executables so `logosd` execs native ELFs directly (`lcn-qt-view-host`
-                # runs with empty `env`, zero `/bin/sh` wrapper, zero `QT_QPA_PLATFORMTHEME`).
-                for binName in LogosBasecamp lcn-qt-host lcn-qt-view-host logosd logosctl; do
-                  if [ -f "$out/bin/.$binName.elf" ]; then
-                    mv -f "$out/bin/.$binName.elf" "$out/bin/$binName"
-                    chmod 0755 "$out/bin/$binName"
+              if [ -f "$out/lib/logos-core/libbasecamp_shell.${ext}" ]; then
+                ${pkgs.lib.optionalString pkgs.stdenv.isLinux ''
+                  # Unwrap B1-A executables so `logosd` execs native ELFs directly (`lcn-qt-view-host`
+                  # runs with empty `env`, zero `/bin/sh` wrapper, zero `QT_QPA_PLATFORMTHEME`).
+                  for binName in LogosBasecamp lcn-qt-host lcn-qt-view-host logosd logosctl; do
+                    if [ -f "$out/bin/.$binName.elf" ]; then
+                      mv -f "$out/bin/.$binName.elf" "$out/bin/$binName"
+                      chmod 0755 "$out/bin/$binName"
+                    fi
+                  done
+                  # `HostPaths` in `lcn-qt-host` / `lcn-qt-view-host` resolves bundle-local Qt assets at
+                  # `<prefix>/lib/qt-6/{plugins,qml}` (and adds them to Landlock RO rules).
+                  if [ -d "$out/lib/qt" ] && [ ! -e "$out/lib/qt-6" ]; then
+                    ln -s qt "$out/lib/qt-6"
                   fi
-                done
-                # `HostPaths` in `lcn-qt-host` / `lcn-qt-view-host` resolves bundle-local Qt assets at
-                # `<prefix>/lib/qt-6/{plugins,qml}` (and adds them to Landlock RO rules).
-                if [ -d "$out/lib/qt" ] && [ ! -e "$out/lib/qt-6" ]; then
-                  ln -s qt "$out/lib/qt-6"
-                fi
+                  # [B2 Wave 3, G1202] Expose `libexec/lcn-qt-host/liblcn_qml_adapter.so` in `lib/`
+                  # via a bundle-internal relative symlink so `host-sonames-gate` verifies that every
+                  # untouched format-1 `.view.so` stub's sole `DT_NEEDED` (`liblcn_qml_adapter.so`,
+                  # loaded RTLD_GLOBAL by `lcn-qt-view-host` before `dlopen`) is carried in the bundle.
+                  if [ -f "$out/libexec/lcn-qt-host/liblcn_qml_adapter.so" ] && [ ! -e "$out/lib/liblcn_qml_adapter.so" ]; then
+                    ln -s ../libexec/lcn-qt-host/liblcn_qml_adapter.so "$out/lib/liblcn_qml_adapter.so"
+                  fi
+                ''}
                 # [B2 Wave 3, STUB-FORMAT.md §6.1] Restore untouched format-1 view stubs from `${drv}`
-                # after `nix-bundle-dir` so `patchelf` never alters a built-in Q5 view stub's BLAKE3-256!
+                # after `nix-bundle-dir` so `patchelf` / `install_name_tool` never alters a built-in Q5 stub's BLAKE3-256!
                 if [ -d "${drv}/share/logos-basecamp/builtins" ]; then
                   while IFS= read -r -d "" stub; do
                     rel="''${stub#${drv}/}"
@@ -358,15 +368,8 @@
                     chmod 0644 "$out/$rel"
                   done < <(find "${drv}/share/logos-basecamp/builtins" -type f -name 'lib*.view.*' -print0)
                 fi
-                # [B2 Wave 3, G1202] Expose `libexec/lcn-qt-host/liblcn_qml_adapter.so` in `lib/`
-                # via a bundle-internal relative symlink so `host-sonames-gate` verifies that every
-                # untouched format-1 `.view.so` stub's sole `DT_NEEDED` (`liblcn_qml_adapter.so`,
-                # loaded RTLD_GLOBAL by `lcn-qt-view-host` before `dlopen`) is carried in the bundle.
-                if [ -f "$out/libexec/lcn-qt-host/liblcn_qml_adapter.so" ] && [ ! -e "$out/lib/liblcn_qml_adapter.so" ]; then
-                  ln -s ../libexec/lcn-qt-host/liblcn_qml_adapter.so "$out/lib/liblcn_qml_adapter.so"
-                fi
                 python3 ${./scripts/write-shell-digest.py} \
-                  --shell-lib "$out/lib/logos-core/libbasecamp_shell.so" \
+                  --shell-lib "$out/lib/logos-core/libbasecamp_shell.${ext}" \
                   --trusted-native-out "$out/bin/trusted-native.list" \
                   --embedder-module-out "$out/bin/embedder-module" \
                   --digest-json-out "$out/share/logos-basecamp/shell-digest.json" \
@@ -1044,10 +1047,55 @@ PY
               cp -RP "${appDistributed}/share" "$appDir/Resources/share"
               chmod -R u+w "$appDir/Resources/share"
 
-              # [B1B-R3c] Expose bundled Qt plugins at `Contents/PlugIns` so `logos-qt-host`
-              # `HostPaths.cpp` resolves bundle-local `platforms/libqcocoa.dylib` instead of `/nix/store/...`.
-              ln -sfn Resources/qt/plugins "$appDir/PlugIns"
+              # [B1B-R3c] On macOS APFS (case-insensitive by default), `Contents/plugins` (which holds
+              # `main_ui/main_ui.dylib`) and `Contents/PlugIns` (Apple TN2206 Mach-O plugin directory
+              # resolved by `logos-qt-host` `HostPaths.cpp`) refer to the same directory. Canonicalize
+              # the directory name to `Contents/PlugIns`, move Qt plugins from `Resources/qt/plugins/*`
+              # into `Contents/PlugIns/` (rewriting non-framework `@loader_path` refs relative to
+              # `Frameworks/` so Seatbelt `--sandbox` only needs `Contents/PlugIns`), and point
+              # `Resources/qt/plugins` -> `../../PlugIns` for `qt.conf` and wrapper compatibility.
+              # On case-sensitive volumes, also expose `Contents/plugins` -> `PlugIns`.
+              if [ -d "$appDir/plugins" ]; then
+                mv "$appDir/plugins" "$appDir/.plugins-tmp"
+                mv "$appDir/.plugins-tmp" "$appDir/PlugIns"
+              else
+                mkdir -p "$appDir/PlugIns"
+              fi
+              if [ -d "$appDir/Resources/qt/plugins" ] && [ ! -L "$appDir/Resources/qt/plugins" ]; then
+                cp -a "$appDir/Resources/qt/plugins/." "$appDir/PlugIns/"
+                rm -rf "$appDir/Resources/qt/plugins"
+                ln -sfn "../../PlugIns" "$appDir/Resources/qt/plugins"
+              fi
+              if [ ! -e "$appDir/plugins" ]; then
+                ln -sfn "PlugIns" "$appDir/plugins"
+              fi
+              find "$appDir/PlugIns" -name "*.dylib" -type f | while read -r dylib; do
+                chmod u+w "$dylib"
+                (otool -L "$dylib" 2>/dev/null | grep '@loader_path' || true) | awk '{print $1}' | while read -r dep; do
+                  case "$dep" in *.framework/*) continue;; esac
+                  lib_name=$(basename "$dep")
+                  dylib_dir=$(dirname "$dylib")
+                  rel_path=$(python3 -c "import os; print(os.path.relpath('$appDir/Frameworks', '$dylib_dir'))")
+                  install_name_tool -change "$dep" "@loader_path/$rel_path/$lib_name" "$dylib" 2>/dev/null || true
+                done
+              done
               test -d "$appDir/PlugIns/platforms"
+              test -f "$appDir/plugins/main_ui/main_ui.dylib"
+
+              # [B1B-R3a] Apple TN2206 `codesign --strict` rejects non-Mach-O data files inside
+              # `Contents/Frameworks/`. Relocate `logos-core` metadata (`.cbor`, `.lcnbd`, `.root`)
+              # into `Contents/Resources/logos-core-meta/` and leave symlinks in `Frameworks/logos-core/`
+              # so `Contents/lib/logos-core/*` paths resolve identically while codesign seals cleanly.
+              mkdir -p "$appDir/Resources/logos-core-meta"
+              for meta in "$appDir/Frameworks/logos-core/"*; do
+                [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+                case "$meta" in
+                  *.dylib) continue;;
+                esac
+                base=$(basename "$meta")
+                mv "$meta" "$appDir/Resources/logos-core-meta/$base"
+                ln -sfn "../../Resources/logos-core-meta/$base" "$appDir/Frameworks/logos-core/$base"
+              done
 
               # [B1B-R3b] Rewrite `@loader_path/...` -> `@rpath/<dep>` on all staged `lib/logos-core/*.dylib`
               # so `logos-core-nim`'s Loader copying modules into `<session>/work/lcn-artifacts-XXXXXX/`
@@ -1067,8 +1115,9 @@ PY
 
               # [B1B-R3d, B1B-R6] Ad-hoc Sign-Hash-Write-Sign ordering with host entitlements:
               #   1. Re-sign modified dylibs + `lcn-qt-host` (`disable-library-validation`) +
-              #      `logos-module-host` (`allow-jit`). Inside the Darwin Nix sandbox `/usr/bin/codesign`
-              #      is not exposed, so fall back to `pkgs.darwin.sigtool`'s `codesign` for Mach-O files.
+              #      `logos-module-host` (`allow-jit`) + `libexec/logos-core` helpers. Inside the Darwin
+              #      Nix sandbox `/usr/bin/codesign` is not exposed, so fall back to `pkgs.darwin.sigtool`'s
+              #      `codesign` for Mach-O files.
               #   2. Hash the ALREADY-SIGNED `libbasecamp_shell.dylib` and write `Contents/Resources/`
               #      `{trusted-native.list,embedder-module,shell-digest.json}` (`beside.c`, `[G1270]`).
               #   3. When Apple's `/usr/bin/codesign` is available (unsandboxed builds / release signing),
@@ -1080,11 +1129,16 @@ PY
                 [ -f "$dylib" ] || continue
                 "$CODESIGN_MACHO" --force --sign - "$dylib"
               done
+              find "$appDir/PlugIns" -name "*.dylib" -type f | while read -r dylib; do
+                "$CODESIGN_MACHO" --force --sign - "$dylib"
+              done
               "$CODESIGN_MACHO" --force --sign - --entitlements ${./app/macos/LogosBasecamp.entitlements} "$appDir/MacOS/lcn-qt-host"
               if [ -f "$appDir/MacOS/LogosBasecamp.bin" ]; then
                 "$CODESIGN_MACHO" --force --sign - --entitlements ${./app/macos/LogosBasecamp.entitlements} "$appDir/MacOS/LogosBasecamp.bin"
               fi
               "$CODESIGN_MACHO" --force --sign - --entitlements ${./app/macos/logos_host.entitlements} "$appDir/libexec/logos-core/logos-module-host"
+              "$CODESIGN_MACHO" --force --sign - "$appDir/libexec/logos-core/logos_keyholder"
+              "$CODESIGN_MACHO" --force --sign - "$appDir/libexec/logos-core/logos_remote"
 
               contractsDir="$appDir/Resources/share/logos-basecamp/contracts"
               python3 ${./scripts/write-shell-digest.py} \
@@ -1095,7 +1149,10 @@ PY
                 --link-root "$contractsDir/basecamp_shell_link.root" \
                 --consent-root "$contractsDir/consent_prompt.root" \
                 --shell-root "$contractsDir/basecamp_shell.root"
-              rm -f "$appDir/MacOS/trusted-native.list" "$appDir/MacOS/embedder-module"
+              if [ -f "$appDir/MacOS/embedder-name.txt" ]; then
+                mv "$appDir/MacOS/embedder-name.txt" "$appDir/Resources/embedder-name.txt"
+              fi
+              rm -f "$appDir/MacOS/trusted-native.list" "$appDir/MacOS/embedder-module" "$appDir/MacOS/embedder-name.txt"
 
               if [ -x /usr/bin/codesign ]; then
                 /usr/bin/codesign --force --sign - --entitlements ${./app/macos/LogosBasecamp.entitlements} "$out/LogosBasecamp.app"
