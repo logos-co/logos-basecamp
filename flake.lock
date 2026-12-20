@@ -2238,11 +2238,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797611043,
-        "narHash": "sha256-8JUrlBV7UBLnVxUqnQJKnrNQmNgJ2w0xm3rFPDKx2GQ=",
+        "lastModified": 1797770697,
+        "narHash": "sha256-mYs9nGm9dZmfISceKjAlx1u497OoYI3hANtY/OB11tw=",
         "owner": "dlipicar",
         "repo": "logos-storage-ui",
-        "rev": "2d505893e6491fd86260eed3cae63669257757d7",
+        "rev": "d677e55a81671657b29aca16c402c6abcc8acdd9",
         "type": "github"
       },
       "original": {
