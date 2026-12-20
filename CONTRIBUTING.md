@@ -1,95 +1,111 @@
 # Contributing to Logos Basecamp
 
-Thanks for wanting to contribute. This guide covers the mechanics — branch naming,
-build/test flow, PR expectations — so your change lands cleanly.
+Thanks for contributing. This guide covers branch naming, build and test expectations, and PR workflow.
 
 ## Before you start
 
-- **Bug fixes**: open (or find) a GitHub issue first if the bug isn't obvious. Small typo/formatting PRs can skip this.
-- **New features**: open an issue with the feature template first. We'd rather discuss shape before you invest implementation time.
-- **Security issues**: do NOT open a public issue. Use [GitHub Private Vulnerability Reporting](https://github.com/logos-co/logos-basecamp/security/advisories/new).
+- **Bug fixes**: open (or find) a GitHub issue first if the bug is non-obvious. Small typo or formatting fixes can
+  skip this.
+- **New features**: open an issue with the feature template first so we can align on design before implementation.
+- **Security issues**: do **not** open a public issue. Use
+  [GitHub Private Vulnerability Reporting](https://github.com/logos-co/logos-basecamp/security/advisories/new).
 
 ## Branch naming
 
-Prefix branches so the intent is legible at a glance and CI/label automation can key off them:
+Use descriptive prefixes so intent is clear at a glance:
 
 - `fix/<short-slug>` — bug fix
 - `feat/<short-slug>` — new capability
 - `chore/<short-slug>` — dependency bumps, housekeeping
 - `docs/<short-slug>` — docs-only
 - `test/<short-slug>` — test-only
-- `ci/<short-slug>` — workflow / build-plumbing
-
-Match the prefixes used on `master` — see `git log --oneline` for examples.
+- `ci/<short-slug>` — workflow or build plumbing
 
 ## Commit messages
 
-- One purpose per commit. If your PR does two unrelated things, split it.
-- Subject line: `<type>: <imperative summary>` (mirroring branch prefixes: `fix:`, `feat:`, `chore:`, etc.).
-- Body: wrap at ~72 cols. Explain the *why*; the diff shows the *what*.
+- One purpose per commit. Split unrelated changes.
+- Subject line: `<type>: <imperative summary>` (`fix:`, `feat:`, `chore:`, `docs:`, `test:`, `ci:`).
+- Wrap the body at ~72 columns; explain *why* rather than restating the diff.
 - Reference issues in the body (`Refs #123`, `Closes #456`).
 
 ## Building and testing
 
-All builds go through Nix — do not run `cmake` directly.
+All builds go through Nix — do not invoke `cmake` directly for production or CI builds.
 
 ```bash
-nix build .#app                    # local (non-portable) dev build
+# Default local build (Linux: Form A; macOS: Form B)
+nix build .#app
 ./result/bin/LogosBasecamp
 
-nix build .#smoke-test -L          # validates the app starts without QML errors
-nix build .#integration-test -L    # end-to-end UI tests (hermetic, CI-safe)
-nix build .#host-services-test -L  # capability trust root actually works (see below)
-nix build .#doctests -L            # C++ doctests
+# Linux non-Wayland Form B build
+nix build .#app-form-b
+
+# Run the full verification suite for your host platform
+nix flake check
 ```
 
-`host-services-test` is the guard on the capability trust root: it asserts that a
-NON-`core` identity (ui-host, running `package_manager_ui`) actually *completes* a
-token-gated call chain, which is only possible when `capability_module` really
-received its `token_registry` / `token_delivery` host-services grant from the
-module loader this build pins. Run it after touching any of `logos-liblogos`,
-`logos-module-loader-qt`, `logos-protocol`, `logos-plugin-qt` or
-`logos-capability-module` pins — a loader that predates the grant makes
-capability_module fail closed, and every other check stays green.
+Targeted checks:
+
+```bash
+nix build .#b1-unit-tests -L          # Launcher, shell, Form A/B, StoreOrder, ConsentPrompt, ViewPackageVerifier
+nix build .#unit-tests -L             # MainUIBackend, IntentBroker, ConfirmationQueue, InstallTrust
+nix build .#qml-tests -L              # Shell QML tests
+nix build .#sandbox-test -L           # QML guard regression tests
+nix build .#evil-app-same -L          # Adversarial view sync with logos-qt-host
+nix build .#generated-current -L      # CDDL contract bindings up to date
+nix build .#symbol-gate -L            # Shell / main_ui symbol boundary check
+nix build .#shell-single-image-gate -L # Single static image of LcnQt::guard_widgets + Logos::DesignSystem
+nix build .#b2-e2e-test -L            # Linux Form A 8-app Q5 E2E
+nix build .#b2-form-b-e2e-test -L     # Linux Form B 8-app Q5 E2E (zero Wayland)
+```
 
 Portable release-shaped builds:
 
 ```bash
-nix build .#bin-bundle-dir         # directory bundle (Linux + macOS)
-nix build .#bin-appimage           # Linux AppImage
-nix build .#bin-macos-app          # macOS .app bundle
+nix build .#bin-bundle-dir            # Directory bundle (Linux Form A / macOS Form B)
+nix build .#bin-appimage              # Linux Form A AppImage
+nix build .#bin-bundle-dir-form-b     # Linux Form B directory bundle (zero Wayland)
+nix build .#bin-appimage-form-b       # Linux Form B AppImage (zero Wayland)
+nix build .#bin-macos-app             # macOS .app bundle
+nix build .#packages.x86_64-windows.bin-bundle-dir # Windows Form B UCRT directory bundle (from x86_64-linux)
+nix build .#packages.x86_64-windows.bin-installer  # Windows NSIS installer (from x86_64-linux)
 ```
 
-### Iterating on QML without rebuilding
+### Iterating on shell QML without rebuilding
 
-Point `DEV_QML_PATH` at the source tree — the three top-level view entries are read from disk. See [`CLAUDE.md`](./CLAUDE.md) for the covered entries and their limits.
+Set `DEV_QML_PATH=$PWD/src` to live-reload `main_ui` QML files from disk. See [CLAUDE.md](./CLAUDE.md) for details
+and limitations.
 
 ## Before you open a PR
 
-- [ ] Rebase (don't merge) `master` into your branch — keep history linear.
-- [ ] `nix build .#smoke-test -L` passes locally.
-- [ ] For UI changes, `nix build .#integration-test -L` passes and you've attached a screenshot/recording.
-- [ ] No unrelated files (`.DS_Store`, editor temp files, generated `result` symlinks, screenshots).
-- [ ] `README.md` / `CLAUDE.md` / `docs/` updated if behaviour or build steps changed.
+- [ ] Rebase onto the target branch to keep history clean.
+- [ ] `nix flake check` (or all relevant checks listed above) passes locally with zero failures.
+- [ ] For UI changes, attach screenshots or recordings.
+- [ ] No unrelated files (`.DS_Store`, editor temp files, `result` symlinks, leftover scratch files).
+- [ ] Update [ARCHITECTURE.md](./ARCHITECTURE.md), [README.md](./README.md), [CLAUDE.md](./CLAUDE.md), or
+      [docs/](./docs/index.md) if behavior, CLI flags, contracts, or build targets changed.
 
 ## PR review flow
 
-1. Open the PR against `master` using the template.
+1. Open a draft PR using the repository PR template.
 2. GitHub auto-assigns reviewers via [CODEOWNERS](./.github/CODEOWNERS).
-3. CI (`build.yml`, `doctests.yml`) must pass — smoke + integration tests on Linux (x86 + ARM) and macOS.
-4. At least one CODEOWNERS approval is required.
-5. Squash-merge is the default; use merge-commit only for multi-commit PRs where each commit is meaningful on its own.
-
-## Release cadence
-
-Releases are cut from `release/**` branches by the maintainers — see [`docs/RELEASE.md`](./docs/RELEASE.md). If your fix needs to ship in the current release, mention that in the PR description and tag @Khushboo-dev-cpp.
+3. All required CI checks across Linux, macOS, and Windows cross-build gates must be green.
+4. At least one CODEOWNERS approval is required before merging.
 
 ## Style and conventions
 
-- **C++**: C++17. No formatter enforced yet (`.clang-format` planned) — match the style of files you touch.
-- **QML**: Feature-axis `qt_add_qml_module` modules under `src/Basecamp/<Feature>/`. Follow the pattern: view files under a feature emit signals; backend calls belong in `Basecamp/Shell/ContentViews.qml`. See `CLAUDE.md` for the C++ backend split (`MainUIBackend` / `CoreModuleManager` / `UIPluginManager` / `PackageCoordinator`) — respect the dependency direction.
-- **Nix**: modular files under `nix/`. `flake.nix` inputs follow `logos-cpp-sdk`'s `nixpkgs` — never pin a separate one.
+- **C++**: C++20. Match the style of neighboring files in `launcher/`, `shell/`, `app/`, and `src/`. Respect the
+  single-image invariant (`lcn-qt-host` owns `LcnQt::guard_widgets` and `Logos::DesignSystem`; `basecamp_shell` and
+  `main_ui` link `LcnQt::guard_headers` only) and `MainUIBackend`'s child ownership direction (see
+  [CLAUDE.md](./CLAUDE.md)).
+- **QML**: Feature-axis `qt_add_qml_module` modules under `src/Basecamp/<Feature>/`. Use design tokens from `Theme`
+  (`theme-literals` gate) and keep installer assets synchronized with `basecamp-installer-common`
+  (`scripts/sync-installer-common.sh`, verified by the `installer-revisions` check).
+- **Contracts**: Edit `contracts/*.cddl` and regenerate `contracts/generated/` (verified by `generated-current`).
+- **Nix**: Modular derivations under `nix/`. Keep flake inputs aligned via `follows` so Qt and `nixpkgs` stay on one
+  pinned toolchain (`logos-qt-host.lib.hostPkgsFor`).
 
 ## Licensing
 
-By contributing, you agree that your contribution is dual-licensed under [Apache 2.0](./LICENSE-APACHE-v2) and [MIT](./LICENSE-MIT), matching the repo license.
+By contributing, you agree that your contribution is dual-licensed under [Apache 2.0](./LICENSE-APACHE-v2) and
+[MIT](./LICENSE-MIT), matching the repository license.

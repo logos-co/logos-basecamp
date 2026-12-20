@@ -1,367 +1,161 @@
-# Logos Basecamp
+# Logos Basecamp — Product Specification
 
 ## Overall Description
 
-Logos Basecamp is a desktop application shell for the Logos modular platform. It provides a unified graphical environment that manages two types of components: **Logos Modules** (Logos Modules managed by `liblogos_core`) and **UI Apps** (Qt plugins loaded directly by Basecamp that provide graphical interfaces). Together, these components deliver functionality like messaging, storage, wallets, and package management through a common navigation model.
+Logos Basecamp is the desktop application shell for the Logos modular platform, built on `logos-core-nim`, `logosd`,
+and `logos-qt-host` under the `qt-host.presentation.1` presentation profile.
 
-The application is designed to:
-- Serve as a frontend for the Logos runtime (`liblogos_core`), managing Logos Module lifecycle via its C API
-- Host UI Apps as tabbed workspaces in a sidebar-and-content layout, with each app able to call Logos Modules for backend services
-- Provide a built-in package manager for installing, browsing, and removing both Logos Modules and UI Apps
-- Restrict QML UI App content as a second line — its network access, the files it reads by URL, and its ability to load native code into the host process. This is not a boundary (see [QML App Sandboxing](#qml-app-sandboxing)): until a view host confined by the operating system runs an app's views, only apps the operator marks open one
-- Offer cross-platform distribution as a self-contained portable application
+Every runtime component in Basecamp — the shell itself (`basecamp_shell`), every app's UI (`<app>_view`), every app's
+backend (`<app>_backend`), and every protocol/system service — is a Logos module managed by `logosd` and executed in
+a runtime-controlled Module Host process.
+
+Basecamp is designed to:
+
+- Provide a unified desktop shell (`basecamp_shell`, presenting the `main_ui` Qt plugin) with sidebar navigation,
+  docked app workspace, Welcome screen, and Settings / Inspector views
+- Host modular apps packaged as multi-module Q5 `.lgx` bundles, where each app pairs a sandboxed Qt-free backend
+  module (`<app>_backend`) with a declarative QML view module (`<app>_view`) containing zero Qt6 libraries
+- Isolate view surfaces per platform: multi-process sandboxed views over an embedded Wayland compositor on Linux
+  Form A (default), or an explicitly operator-admitted shared `"ui"` host group on macOS, Windows, and opt-in Linux
+  Form B (`#app-form-b`)
+- Present trusted, window-modal Qt Widgets dialogs for package confirmations, publisher trust, window-share trust
+  (Form B), file pickers/save targets, intent choosers, and backend secret prompts (`consent_prompt`)
+- Restrict QML view engines with `LcnQt::guard` as a second line of defense alongside OS process confinement
+- Distribute self-contained portable bundles across Linux (AppImage / bundle dir), macOS (`.app` bundle), and Windows
+  (UCRT bundle dir / NSIS installer)
+
+For detailed architectural diagrams and exact C/CBOR/QML interfaces, see [ARCHITECTURE.md](../ARCHITECTURE.md).
 
 ## Definitions & Acronyms
 
 | Term | Definition |
-|------|------------|
-| **Logos Module** | An independently developed plugin that implements `PluginInterface` and is managed by the Logos runtime (`liblogos_core`). Each module runs in its own isolated `logos_host` subprocess, communicates via the Logos API, and is authenticated with tokens. Examples: `package_manager`, `capability_module`, `waku_module`. |
-| **UI App** | A Qt plugin (C++ shared library or QML package) loaded directly by Basecamp into its own process. UI Apps provide a graphical widget displayed as a tab in the MDI workspace. They are managed entirely by Basecamp, not by liblogos. UI Apps may depend on Logos Modules for backend services. Examples: `package_manager_ui`. |
-| **MDI** | Multi-Document Interface — the tabbed content area where UI App windows are displayed |
-| **Sidebar** | The left-hand navigation panel listing available UI Apps, system views, and loaded modules |
-| **Section** | A named navigation entry in the sidebar; sections are typed as either "workspace" (apps) or "view" (system screens) |
-| **LGX** | Logos Package Format — the archive format used to distribute both Logos Modules and UI Apps |
-| **Module Directory** | A filesystem path scanned by liblogos for Logos Module shared libraries at startup |
-| **Plugin Directory** | A filesystem path scanned by Basecamp for UI App shared libraries or QML packages |
-| **Embedded** | Logos Modules or UI Apps bundled into the application at build time (read-only) |
-| **User-installed** | Logos Modules or UI Apps installed at runtime to a user-writable directory |
-| **Portable Build** | A self-contained build with no external dependency references, suitable for distribution |
-| **Dev Build** | A development build that references the Nix store for dependencies |
+|---|---|
+| **Logos Module** | A contract-typed component packaged in an `.lgx` archive and managed by `logosd` / `logos-core-nim` (discovery, pinning, realization, capability grants, lifecycle). |
+| **Protocol / Core Module** | A headless Logos module providing shared platform services (e.g., `storage_module`, `delivery_module`, `blockchain_module`, `chat_module`, `lez_core`, `intents_module`, `https_fetch_module`). |
+| **App (Q5 Bundle)** | A multi-module `.lgx` package delivering a user-facing application: an optional Qt-free `<app>_backend` module plus a `<app>_view` module (`view.cbor`, `backend.lcnbd`, `backend.schema.cbor`, QML/SVG assets, and a format-1 native stub). |
+| **`basecamp_shell`** | The desktop embedder module hosted inside `lcn-qt-host`. Owns the main window, `main_ui` QML shell chrome, view surface composition (Form A or Form B), trusted dialogs, `consent_prompt`, `intents_module` presentation, and `StoreOrder` execution. |
+| **`LogosBasecamp`** | The lightweight launcher binary (`launcher/`). Bootstraps `logosd` (in Managed mode), ensures `basecamp_shell` is running, delivers `basecamp://` links over stdin, and exits once the shell window is up. |
+| **Form A** | Multi-process view presentation (Linux default): `basecamp_shell` runs in `lcn-qt-host` with an embedded Wayland compositor (`FormACompositor`), and every view runs in its own sandboxed `lcn-qt-view-host` process. |
+| **Form B** | Shared host-group view presentation (macOS, Windows, and opt-in Linux `#app-form-b`): `basecamp_shell` and operator-trusted views share the `"ui"` host group inside `lcn-qt-host --group ui`. |
+| **LGX** | Logos Package Format — a signed archive (`manifest.cbor` + COSE SLH-DSA-SHA2-192s signature + platform variants) carrying one or more Logos modules. |
+| **Sidebar** | The left-hand navigation panel showing pinned apps, open apps, and system screens (Welcome, Applications, Package Manager, Settings). |
+| **Workspace** | The docked multi-app content area where active app views are embedded and switched. |
+| **Portable Build** | A self-contained bundle with relocatable dependencies and audited host library closures (`bin-bundle-dir`, `bin-appimage`, `bin-macos-app`, Windows `bin-installer`). |
 
 ## Domain Model
 
-### Two Types of Components
+### Uniform Module Model
 
-Basecamp manages two fundamentally different types of components:
+Basecamp has a single runtime unit: the **Logos module**, supervised by `logosd`:
 
-**Logos Modules** are process-isolated modules managed by the Logos runtime (`liblogos_core`). Each Logos Module runs in its own `logos_host` subprocess, communicates with other modules via the Logos API through the remote object registry, and is authenticated with UUID tokens. Basecamp does not load or host these modules itself — it delegates to `liblogos_core` via its C API. Examples include `package_manager` (manages installed packages), `capability_module` (handles authorization tokens), and `waku_module` (peer-to-peer networking). These modules have no UI of their own and run headlessly in the background providing services.
-
-**UI Apps** are Qt plugins (either C++ shared libraries implementing `IComponent`, or QML packages) loaded directly by Basecamp into its own process using Qt's `QPluginLoader` or `QQuickWidget`. UI Apps are not managed by liblogos — Basecamp handles their full lifecycle: discovery, loading, widget creation, tab management, and unloading. UI Apps provide a graphical interface displayed as a tab in the MDI workspace. They typically depend on one or more Logos Modules for backend functionality — for example, `package_manager_ui` calls methods on the `package_manager` Logos Module via LogosAPI.
-
-```
-┌─────────────────────────────────────────────────────────────┐
-│  Basecamp Process                                           │
-│  ┌────────────────────────────────────┐                     │
-│  │ Application Shell + Main UI        │                     │
-│  │  ├─ Sidebar, MDI, system views     │                     │
-│  │  └─ UI App: package_manager_ui ◄───┼── QPluginLoader     │
-│  │                                    │   (in-process)       │
-│  └────────────────────────────────────┘                     │
-│  ┌────────────────────────────────────┐                     │
-│  │ liblogos_core (linked library)     │                     │
-│  │  ├─ Remote Object Registry         │                     │
-│  │  └─ Module lifecycle C API         │                     │
-│  └────────────┬───────────────────────┘                     │
-│               │ IPC (local sockets)                         │
-│         ┌─────┼─────────┬─────────┐                         │
-│         ▼     ▼         ▼         ▼                         │
-│  ┌──────────┐┌──────────┐┌──────────┐┌──────────┐          │
-│  │logos_host││logos_host││logos_host││logos_host│           │
-│  │pkg_mgr  ││capability││ waku    ││ storage │           │
-│  └──────────┘└──────────┘└──────────┘└──────────┘          │
-│  Logos Modules (separate processes, managed by liblogos)     │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Application Architecture
-
-At a high level, Basecamp consists of:
-
-**Application Shell** — The main window that initializes the Logos runtime (via `liblogos_core`), creates the navigation layout, and manages the application lifecycle (system tray, window state, platform-specific styling).
-
-**Main UI Plugin** — A dynamically loaded Qt plugin that provides the full user interface: sidebar navigation, content area, module management views, and the MDI workspace. Separating the UI into a plugin allows the shell to remain minimal.
-
-**Backend** — The logic layer (`MainUIBackend`) that coordinates both Logos Module and UI App state — it calls `liblogos_core` to manage Logos Modules, uses `QPluginLoader` to manage UI Apps, collects resource statistics, manages navigation sections, and communicates with the package manager for install/uninstall events.
-
-**MDI View** — A tabbed workspace where each loaded UI App gets its own tab. Tabs can be opened, closed, and switched via the sidebar or the tab bar.
-
-**QML Bridge** — A bridge that exposes Logos Module method calls to QML-based UI Apps, serializing results to JSON for consumption by the declarative UI layer. This is how UI Apps communicate with the backend Logos Modules they depend on.
+1. **Shell module (`basecamp_shell`)**: Loaded inside `lcn-qt-host` (`process` placement). Renders the desktop frame
+   via the Qt-only `main_ui` plugin, implements `basecamp_shell`, `basecamp_shell_link`, and `consent_prompt`, and
+   mediates all user decisions.
+2. **Backend modules (`<app>_backend` and protocol modules)**: Qt-free C++20 / Nim / Rust modules executed in
+   `logos-module-host` (`sandbox` placement on Linux and macOS; `process` placement on Windows). All inter-module RPC
+   and event streams use deterministic CBOR over Runtime-enforced capability grants (`Option A2`).
+3. **View modules (`<app>_view`)**: Thin format-1 native stubs plus declarative QML resources verified against
+   `qt-host.presentation.1`. At runtime, `lcn_qml_adapter` loads the QML into a guarded `QQmlEngine`, exposes the
+   contract-generated `Backend` and `Host` objects (`Logos.View 1.0`), and renders into the shell via Form A or Form B.
 
 ### Navigation Model
 
-The sidebar organizes content into typed sections:
+- **Top / Middle Sidebar (Workspace):** Launchable and open user apps (e.g., Storage, Delivery Demo, Chat, Blockchain,
+  OpenMetrics, LEZ Wallet). Clicking an icon launches (or focuses) the app's view and backend; closing removes its
+  dock and stops its view instance.
+- **Built-in App Sections:** Applications (`app_manager_ui`) and Package Manager (`package_manager_ui`) are Q5 apps
+  hoisted into dedicated shell sections.
+- **Bottom Sidebar (System Views):** Welcome, Applications, Package Manager, and Settings (Repositories, Apps
+  Inspector, Module Inspector, Appearance, Trusted Publishers).
 
-```
-┌──────────────────────────────────────────────────────┐
-│  Sidebar                    Content Area             │
-│  ┌────────┐                ┌───────────────────────┐ │
-│  │ Logo   │                │                       │ │
-│  ├────────┤                │  MDI Workspace        │ │
-│  │ App 1  │◄──workspace──► │  ┌─────┬─────┬─────┐ │ │
-│  │ App 2  │                │  │Tab 1│Tab 2│Tab 3│ │ │
-│  │ App 3  │                │  ├─────┴─────┴─────┤ │ │
-│  │        │                │  │                  │ │ │
-│  │        │                │  │  Active Plugin   │ │ │
-│  │        │                │  │  Widget          │ │ │
-│  ├────────┤                │  │                  │ │ │
-│  │  ⌂     │◄──view───────► │  └──────────────────┘ │ │
-│  │  ▣     │  Dashboard     │                       │ │
-│  │  ⚙     │  Modules       │  OR                   │ │
-│  └────────┘  Settings      │  Dashboard / Modules  │ │
-│                            │  / Settings View      │ │
-│                            └───────────────────────┘ │
-└──────────────────────────────────────────────────────┘
-```
+### App & Module Lifecycle
 
-- **Workspace sections** appear in the upper sidebar and correspond to launchable apps. Clicking one opens (or focuses) the module in the MDI area.
-- **View sections** appear at the bottom of the sidebar and switch the content area to system screens (Dashboard, Modules, Settings).
-
-### Discovery
-
-Basecamp discovers components from two separate sets of directories, reflecting the two component types:
-
-**Logos Module directories** (managed by liblogos):
-1. **Embedded modules directory** — Read-only, bundled at build time, relative to the application binary.
-2. **User modules directory** — Writable, for runtime-installed modules. Platform-specific path under the user's application data directory.
-
-At startup, `liblogos_core` scans these directories, extracts metadata from each plugin file, and populates the known-modules list. Logos Modules are not loaded until explicitly requested or declared as auto-load (e.g., `package_manager`).
-
-**UI App directories** (managed by Basecamp):
-1. **Embedded plugins directory** — Read-only, bundled at build time.
-2. **User plugins directory** — Writable, for runtime-installed UI Apps.
-
-Basecamp queries the `package_manager` Logos Module to discover installed UI Apps and their metadata (name, icon, QML or C++ type, dependencies).
-
-### Logos Module Lifecycle
-
-```
-Discovered ──► Loading ──► Running ──► Unloading ──► Discovered
-   │              │            │            │
-   │         Spawn         Active as     Terminate
-   │         logos_host    background    host process
-   │         process       service       + cleanup
-   │         + auth token  (Logos API)
-   │
-   └── Metadata extracted, shown in Core Modules tab
-```
-
-1. **Discovery**: liblogos scans module directories and extracts metadata. The module appears in the Core Modules tab as available but not loaded.
-2. **Loading**: liblogos spawns a dedicated `logos_host` process for the module, sends an authentication token via local socket, and waits for the module to register with the remote object registry.
-3. **Running**: The module provides services via the Logos API. Other modules and UI Apps can call its methods through LogosAPI. Resource usage (CPU, memory) is monitored by the runtime.
-4. **Unloading**: The host process is terminated, associated tokens are cleaned up, and the module returns to the discovered state.
-
-### UI App Lifecycle
-
-```
-Discovered ──► Loading ──► Running ──► Unloading ──► Discovered
-   │              │            │            │
-   │         Load plugin   Displayed    Destroy widget
-   │         in-process    as MDI tab   + unload plugin
-   │         + create      (user        + remove tab
-   │           widget      interacts)
-   │
-   └── Metadata from package_manager, shown in UI Modules tab
-```
-
-1. **Discovery**: Basecamp queries the package manager for installed UI Apps. They appear in the UI Modules tab.
-2. **Loading**: Basecamp loads the plugin directly into its own process. For C++ plugins, `QPluginLoader` loads the shared library and calls `createWidget(LogosAPI*)`. For QML plugins, a `QQuickWidget` is created with the QML sandbox applied to its engine (network-deny, reads limited by URL, and barred from loading native code from the app's own directory — a second line, not a boundary; see [QML App Sandboxing](#qml-app-sandboxing)). If the UI App declares Logos Module dependencies, those are loaded first via `logos_core_load_module()` in its required-plus-optional mode, so an optional collaborator that is installed comes up too and one that is absent is not an error. A new tab is added to the MDI workspace.
-3. **Running**: The UI App's widget is displayed in a tab. The user interacts with it. The app may call Logos Modules via the QML bridge or LogosAPI.
-4. **Unloading**: The tab is removed from the MDI area, the widget is destroyed, and the plugin is unloaded. Any Logos Module dependencies remain loaded (they may be shared with other apps).
-
-### Package Management Integration
-
-Basecamp integrates with the package management system for installing both Logos Modules and UI Apps. An LGX package may contain either type — the package manager determines the correct installation directory based on the package contents:
-
-1. User clicks "Install LGX Package" in the Modules view, or uses the Package Manager UI App to browse the online catalog
-2. The `package_manager` Logos Module extracts the appropriate platform variant from the LGX archive
-3. Logos Module files are placed in the user modules directory; UI App files are placed in the user plugins directory
-4. The package manager emits an event (`corePluginFileInstalled` or `uiPluginFileInstalled`)
-5. Basecamp listens for these events and automatically refreshes the appropriate list — calling `logos_core_refresh_modules()` for Logos Modules, or re-querying the package manager for UI App metadata
-6. The user can then load the newly installed component from the Modules view
+1. **Discovery & Verification:** Basecamp reads installed packages and running instances from `logosd` via
+   `logosctl` / `DaemonCtlClient`. Before any view `.lgx` is installed, `ViewPackageVerifier` validates its format-1
+   stub BLAKE3-256 digest, runs `QmlChecker` on every QML file, and refuses any package declaring a default for
+   `qt_view.config`.
+2. **Admission & Starting:**
+   - Opening an app starts its `<app>_backend` (if not already running) and its `<app>_view` instance via `logosd`.
+   - On **Linux Form A**, `logosd` spawns an isolated, Landlock/seccomp-confined `lcn-qt-view-host` and hands both
+     `basecamp_shell` and the view host a `"surface"` socketpair.
+   - On **Form B** (macOS, Windows, Linux Form B), `basecamp_shell` checks whether the view is admitted to the `"ui"`
+     host group. If not yet admitted, it opens `TrustedWindowShareDialog`; upon explicit approval, it calls
+     `admit-group-member` and relaunches only the `"ui"` host group while `logosd` and backends stay running.
+3. **Active Interaction:** QML interacts with `<app>_backend` strictly through `Logos.View 1.0` (`Backend` properties,
+   async `ViewCall` methods, `ViewListModel` snapshot+delta lists) and with shell-mediated host services (`Host`
+   file picker, save target, image provider). Secrets never enter QML — backends invoke `consent_prompt` directly on
+   `basecamp_shell`.
+4. **Stopping:** Closing an app tab stops the `<app>_view` instance (detaching its surface synchronously in Form B or
+   tearing down its `lcn-qt-view-host` in Form A). Shared protocol modules continue running independently in `logosd`.
 
 ## Features & Requirements
 
-### Component Management
+### Component & Package Management
 
-#### UI App Management
+- Browse, install, inspect, and uninstall apps and protocol modules via the built-in App Manager (`app_manager_ui`)
+  and Package Manager (`package_manager_ui`) apps
+- Confirm every package mutation through shell-owned trusted dialogs (`basecamp.confirm_install`,
+  `basecamp.confirm_uninstall`, `basecamp.confirm_upgrade`), restricted strictly to the installer slots
+- Execute confirmed package mutations in `basecamp_shell` (`StoreOrder`: inspect -> approve -> install -> verify
+  commitment -> `set-package-pin` -> `create_module` -> `configure-module-install` -> grant provider access)
+- Manage package repositories and trusted publisher keys (`PublisherKeyring`) from Settings
+- Inspect running modules, start/stop instances, and view live resource telemetry in the Module Inspector and Apps
+  Inspector
 
-- List all discovered UI Apps with name, icon, and load status
-- Load a UI App by name, automatically loading any Logos Module dependencies first, and creating a tab in the MDI workspace
-- Unload a UI App, closing its tab and destroying its widget (Logos Module dependencies remain loaded)
-- Display app status in the sidebar
+### QML View Guard (`LcnQt::guard`)
 
-#### Logos Module Management
+Every view engine is configured with `lcn::qt::sandbox::configure()` (`LcnQt::guard` from `logos-qt-host`) as a
+second line of defense alongside process confinement:
 
-- List all discovered Logos Modules with name, load status, and resource usage
-- Load a Logos Module by name (including its dependency tree), spawning an isolated `logos_host` process
-- Unload a Logos Module, terminating its host process
-- Display per-module CPU percentage and memory usage, updated every 2 seconds
+- **Network:** `DenyAllNAMFactory` denies all direct HTTP/HTTPS and external requests from QML. Apps perform all
+  networking through their sandboxed backend modules.
+- **Filesystem:** `RestrictedUrlInterceptor` allows only `qrc:` resources and files inside the view's verified
+  `resource_folder` and Qt's allowlisted module directories, failing closed on anomalous/unresolvable paths.
+- **Qt Modules:** Only `QtQuick`, `QtQml` (with submodules), `QML`, and `Qt.labs.qmlmodels` are allowed. File- and
+  OS-exposing modules (`QtCore`, `Qt.labs.folderlistmodel`, `QtQuick.Dialogs`, `QtQuick.LocalStorage`,
+  `Qt.labs.settings`, `Qt.labs.platform`) and network/web modules (`QtWebView`, `QtWebEngine`, `QtNetwork`) are
+  refused. `refusedModulesInProcess()` asserts before every view load that no refused module is loaded in the host.
+- **Native Code:** View directories are kept off the native-plugin search path (`pluginPathList` set to `.`), and
+  `QQmlDirParser` rejects any `qmldir` declaring an untrusted native `plugin` (including Unicode-spaced directives and
+  symlinked `qmldir` tricks). Before loading any view shared library, `liblcn_stubcheck` verifies the binary matches
+  the exact format-1 stub template.
+- **Opener, Windows, Drops, Console & Logs:** `Qt.openUrlExternally` always returns `false`; view-created top-level
+  windows and native menus are refused (`refuseViewWindows`, `refuseNativeMenus`); drops onto view windows are refused;
+  console calls run with safe JS frames (`ViewConsoleFrames`); view log output is tagged (`basecamp.view: "<label>"`)
+  and rate/size-bounded (`ViewLog`).
+- **Trusted Dialogs:** Window-modal Qt Widgets dialogs using `lcn/qt/TrustedDialog.h` clear half-typed shortcuts on
+  activation, claim key events before view shortcuts can match, and inhibit view-window activation (plus Wayland
+  keyboard focus revocation in Form A).
 
-#### Package Installation
+**Known boundary note:** QML sandboxing alone is a second line, not an OS boundary (`TextEdit`, `Canvas.save`, and
+`grabToImage` bypass URL interception). On Linux Form A, the Landlock/seccomp `lcn-qt-view-host` process is the OS
+boundary; on Form B platforms (macOS, Windows, Linux Form B), operator trust into `"ui"` is required before any
+third-party view opens (see [Presentation profile](presentation-profile.md) §5 and §8).
 
-- Install Logos Modules and UI Apps from local LGX package files via the Modules view
-- Browse and download packages from the online catalog via the Package Manager UI App
-- Auto-discover newly installed components without restarting the application
+### Backend Secret Prompts (`consent_prompt`)
 
-### Navigation
+- Backends request secrets from the user over the `consent_prompt` contract implemented by `basecamp_shell`.
+- `ConsentPromptService` enforces bounded queues (1 pending per caller, 16 globally), foreground-first presentation
+  (background callers surface a sidebar badge until focused), and per-caller refusal cooldowns (3 refusals in 60 s ->
+  30 s cooldown).
+- Secrets are captured in an undo-free `SecretInputWidget`, returned directly to the requesting backend in a marked
+  sensitive response, and erased with `logos::sdk::secure_zero`. Remote nodes cannot trigger local secret prompts.
 
-#### Sidebar
+### App-to-App Intents & Deep Links
 
-- Display application logo and workspace app icons in the upper section
-- Display loaded UI App icons in the middle section with visual indicators for active state
-- Display system view icons (Dashboard, Modules, Settings) in the lower section
-- Clicking a workspace icon opens or focuses the corresponding UI App tab
-- Clicking a loaded app icon activates its tab
-- Right-click or close gesture on a loaded app unloads it and removes it from the workspace
+- Backends and modules request capabilities via `intents_module`, with `basecamp_shell` acting as the presenter for
+  consent choosers, provider activation, shell-provided intents, and auto-return navigation.
+- External `basecamp://` links are delivered by `LogosBasecamp` to `basecamp_shell_link.open_link` via stdin (`url=@-`,
+  never argv) and routed to Basecamp's web-reachable intents (`ShellIntents::kWebReachableIntents`).
+- See [App-to-app intents](app-to-app-intents.md) for the complete protocol, error codes, and invariants.
 
-#### Content Area
+### Desktop Integration & Distribution
 
-- Stack-based layout switching between system views and the MDI workspace
-- MDI area with tab bar for managing multiple open UI App windows
-- Dashboard view for overview information
-- Modules view with tabs for UI Apps and Logos Modules
-- Settings view for application configuration
-
-### QML App Sandboxing
-
-QML-based UI Apps (`ui_qml` modules) load into a view host process confined by core on Linux where the probe reaches the floor (Landlock ABI 3 or higher), and into the Basecamp process elsewhere, with a sandbox applied to their QML engine (`lcn::qt::sandbox::configure`, logos-qt-host's guard library). **The sandbox is a second line, not a boundary.** Qt has file writes that take no URL the interceptor sees: `TextEdit`'s `textDocument` (`saveAs(url)`, and `save()` after setting its `source`), `Canvas.save(filename)` and `grabToImage`'s `saveToFile(fileName)`. `tst_qml_sandbox` plants them and pins the result as a known limit. So outside the confined view host a view runs with Basecamp's authority: there only apps the operator marks (`ui_views.in_process`) open one, and for a marked app, its screens are not confined: they can do what you can, such as read and write your files, start programs and reach the network. On Linux at the floor the confined view host is the boundary, and every app opens in it. The sandbox's four fronts:
-
-- **Network:** a deny-all network access manager blocks all outgoing HTTP/HTTPS requests from sandboxed content; URL interception prevents navigation to external resources. UI Apps that need network access do so indirectly through Logos Modules (which run in their own process and are not sandboxed by Basecamp).
-- **Filesystem:** a URL interceptor resolves only `qrc:` URLs and local files under an allow-list of roots — the app's own dir, the vetted shared Logos QML modules, and Qt's allowlisted module dirs. Loads of any other path by URL are blocked; the writes named above are not.
-- **Qt modules:** of Qt's own QML modules an app may import only `QtQuick` and `QtQml` (with their submodules), `QML` and `Qt.labs.qmlmodels` (`lcn/qt/AllowedQtModules.h`). Refused even inside those trees are the modules that hand a view a file path or write files where it says: `QtCore`, `Qt.labs.folderlistmodel`, `QtQuick.Dialogs`, `QtQuick.LocalStorage`, `Qt.labs.settings` and `Qt.labs.platform`. Every other module is blocked, from a file or from a string passed to `Qt.createQmlObject`. In particular `QtWebView`, `QtWebEngine` and `QtRemoteObjects` open connections of their own, which the deny-all network access manager never sees, and an app's view runs inside Basecamp's process. Basecamp does not ship `qtwebview` or `qtwebengine` either. The block holds only while Basecamp's own process loads none of those modules: Qt imports a module whose types are already registered in the process without reading its `qmldir`.
-- **Opener:** `Qt.openUrlExternally` answers false in every QML engine and thread of Basecamp and of the view host, a `WorkerScript`'s included, through a QtQml GUI provider of Basecamp's own; Basecamp's own QML never calls it. A worker's `Qt.include` and module `import` still read what a file outside gives a JavaScript parser.
-- **Console:** every console call of an app runs with a JavaScript frame under it, so a call Qt makes itself (`Qt.callLater(console.count, "x")`) does not end the process (Qt 6.10.2 and 6.12.1 read the missing frame); a call from the app's own code logs as before. A `Qt.binding()` assigned by a built-in Qt calls itself still reads the missing frame, and so does a console call Qt makes itself in an app's `WorkerScript`: either still ends the process.
-- **Log:** what an app logs, its `WorkerScript`s' included, is one line each, named by the app (`basecamp.view: "<app>": …`), cut at 1,500 bytes, and bounded at 1 MiB and 200 refusals per engine, and `Qt.openUrlExternally` refusals at 200 for the whole process; it never reads as the shell's own line, whatever category or text the app chooses. A line that is neither the shell's nor an app's is marked `other:`. The shell's own lines that an app's intent requests and answers cause are bounded at 200 per app.
-- **Native code:** the app's (untrusted) install dir is kept off the engine's native-plugin search path, and a `qmldir` under the app's own dir may not declare a native `plugin`. This closes a sandbox escape (F-008) in which a `ui_qml` app shipped a `qmldir` `plugin` directive plus a Qt plugin `.so` and had Qt `dlopen()` it into the host process — gaining native code execution that bypasses the network and filesystem restrictions. Qt loads native plugins without consulting the URL interceptor, so the interceptor instead rejects the *qmldir that declares the plugin*, reading it with Qt's own parser (`QQmlDirParser`) so that it sees every `plugin` line Qt would load, including one spaced with a Unicode space such as U+00A0. A `qmldir` in a vetted root (Qt's own modules, which legitimately ship native plugins) may name a plugin only if Qt would load it from a vetted root too: Qt looks for it beside the `qmldir` as it reached it, links unresolved, and at the plugin's own path, so a link from an app's dir to such a `qmldir` is refused. The engine looks for plugins nowhere else: its plugin path list is set to `.`, dropping any `$QML_PLUGIN_PATH` dirs. The vetted roots are assumed to hold only what Qt and Basecamp ship: an app's QML can't write there, and a library there that links elsewhere isn't checked. The `sandbox-test` Nix check guards this regression, and also covers the network, filesystem and Qt-module guarantees above (network deny for HTTP and `file://`, blocking of remote-scheme loads, out-of-root file reads and Qt modules off the allowlist, while files under the module's own dir, `qrc:` resources and the Qt imports apps use still resolve). It additionally loads an end-to-end adversarial fixture (`tests/sandbox/evil_app/`, the evil twin of `counter_qml`) that auto-fires its escape vectors on load and asserts none get through, and a probe of the writes named above that pins them as the known limit.
-
-### Desktop Integration
-
-- System tray icon with minimize-to-tray and restore functionality
-- Platform-specific window styling (macOS native titlebar integration)
-- Application icon and branding
-
-### Distribution
-
-- Portable self-contained builds with no external dependency references
-- Linux distribution via AppImage (single executable)
-- macOS distribution via DMG with signed .app bundle
-- Embedded modules bundled at build time for out-of-box functionality
-
-### QML Inspector
-
-- Development tool for inspecting the running QML object tree
-- TCP-based server for remote inspection
-- Enabled by default in debug builds, disabled in release builds
-- Provides tools for UI testing and automation
-
-### App-to-App Intents
-
-A UI App can request a *capability* without naming, linking against, or discovering the app that provides it. The shell resolves the request, asks the user, and routes the answer back to the requester alone.
-
-- Declare intents an app can service (`provides`) and may request (`uses`) in `metadata.json`; a request for an undeclared intent is refused
-- Resolve a requested capability against installed apps that declare it
-- Ask the user to choose when more than one app qualifies — **and when exactly one does**, since the single-provider case was otherwise the silent one
-- Expand a provider's details in place — package name, version, originating repository, install type, and whether it is signed — without leaving the prompt or ending the request
-- Suggest an installable package when nothing on disk can service a request, while telling the requester only that nothing was available
-- Refuse a payload the chosen provider declared unusable, before it reaches that provider
-- Bring the chosen app to the foreground and deliver the request to it; return exactly one result to the requester
-- Return the user to the requester once the provider answers, on either outcome — unless the provider declared the intent a hand-off, meaning the request existed to take the user somewhere and leave them there. Never move the user for an outcome they cannot see the cause of: a timeout, a teardown, a refusal
-
-Requirements that constrain the above, rather than describing it:
-
-- A requesting app must not be able to determine what is installed. "Nothing provides this" and "you were not permitted" are the same answer, delivered on the same timing floor
-- A providing app must not be able to forge, enumerate, or answer a request it was not given
-- Every string shown in a consent prompt is drawn by the shell; nothing renderable crosses from either app
-- Every request terminates exactly once, including on timeout and on app teardown
-
-**Not in scope:** Logos Modules as requester or provider (they call each other directly, with no user decision to mediate); more than one provider servicing a single request; any request without a user present.
-
-## User Journeys & Workflows
-
-### Application Startup
-
-When the user launches Basecamp, the following happens from their perspective:
-
-1. The application window appears with a sidebar on the left and a content area on the right
-2. Built-in modules (package manager, capability module) are automatically loaded in the background
-3. The sidebar populates with available app icons and system view buttons (Dashboard, Modules, Settings)
-4. The content area shows the default view (Dashboard or last-active view)
-5. The user can immediately begin loading modules, installing packages, or launching apps
-
-### Browsing and Loading Components
-
-1. User clicks the **Modules** icon in the sidebar bottom section
-2. The Modules view opens with two tabs: **UI Apps** and **Logos Modules**
-3. The **UI Apps** tab lists all discovered UI Apps with name, icon, and load status
-4. The **Logos Modules** tab lists all discovered Logos Modules with name, load status, and resource usage (CPU/memory updated every 2 seconds for loaded modules)
-5. User clicks **Load** next to a component name
-6. For UI Apps: any required Logos Module dependencies are loaded first, then the app's widget appears as a new tab in the MDI workspace
-7. For Logos Modules: a `logos_host` process is spawned and the module starts providing services in the background
-8. User clicks **Unload** to stop a component
-
-### Installing a Package
-
-1. User navigates to the Modules view
-2. User clicks **Install LGX Package**
-3. A file picker dialog opens; user selects a `.lgx` file from their filesystem
-4. The package manager extracts the appropriate platform variant and installs files to the correct directory (modules dir for Logos Modules, plugins dir for UI Apps)
-5. The component list automatically refreshes to show the newly installed component
-6. User can now load the component as described above
-
-### Installing from the Online Catalog
-
-1. User loads the **Package Manager UI** app (or it is already loaded)
-2. The Package Manager UI appears as a tab in the MDI workspace
-3. User browses or searches the online catalog of available packages
-4. User selects a package and clicks download/install
-5. The package downloader fetches the `.lgx` file; the package manager installs it
-6. The Modules view refreshes to include the new component
-
-### Using a UI App
-
-1. User clicks an app icon in the sidebar's workspace section (top area)
-2. If the app is not yet loaded, it is loaded automatically — any required Logos Module dependencies are loaded first via liblogos
-3. The app's UI appears as a new tab in the MDI workspace
-4. User interacts with the app through its own interface (e.g., chat, file storage, wallet)
-5. The app may call Logos Modules in the background via LogosAPI (e.g., a chat UI App calls the `waku_module` Logos Module for networking)
-6. User can switch between multiple loaded apps via the sidebar icons or the MDI tab bar
-7. Closing a tab (via the tab bar close button or sidebar close gesture) unloads the UI App but leaves its Logos Module dependencies running
-
-### Monitoring Logos Module Resources
-
-1. User navigates to the Modules view → Logos Modules tab
-2. For each loaded Logos Module, CPU percentage and memory usage are displayed
-3. Statistics are polled from `liblogos_core` every 2 seconds
-4. If a module is consuming excessive resources, the user can unload it
-
-### Minimizing to System Tray
-
-1. User minimizes or closes the application window
-2. The application continues running in the system tray
-3. All loaded Logos Modules remain active in their host processes in the background
-4. Clicking the tray icon restores the window with all UI App tabs and state intact
-
-## Inter-Component Communication
-
-UI Apps communicate with Logos Modules through the Logos API layer. Since UI Apps run in the Basecamp process and Logos Modules run in isolated `logos_host` processes, all communication crosses a process boundary via the Logos API:
-
-```
-UI App (QML)
-    │
-    ▼
-LogosQmlBridge.callModule(module, method, args)
-    │
-    ▼
-LogosAPI → Remote Object Registry → Logos Module host process
-    │
-    ▼
-JSON result returned to QML
-```
-
-- QML-based UI Apps use the QML bridge (`logos.callModule(...)`) to call any loaded Logos Module
-- C++ UI Apps use `LogosAPI` directly for inter-module calls
-- All Logos API calls are authenticated via the token-based system provided by `liblogos_core`
-- Results are serialized to JSON for QML consumption
-- Logos Modules can also call each other via the same Logos API mechanism, independent of Basecamp
-
-## Supported Platforms
-
-- Linux (x86_64, aarch64)
-- macOS (x86_64, aarch64)
-
-## Future Work
-
-- **Module updates** — Automatic detection and installation of module updates
-- **Workspace persistence** — Save and restore the set of loaded modules and tab layout across sessions
-- **Theme customization** — User-selectable color themes beyond the default design system
-- **iOS support** — Full iOS build and distribution pipeline (currently experimental)
+- Managed, External, and Remote node modes (`--node-mode managed|external|remote`)
+- Clean Quit routing (`stop-group("ui")` in Form B; graceful shutdown of `basecamp_shell` without triggering crash
+  restarts in `logosd`)
+- Portable builds across:
+  - **Linux (`x86_64`, `aarch64`)**: Form A default (`bin-bundle-dir`, `bin-appimage`) and Form B opt-in
+    (`bin-bundle-dir-form-b`, `bin-appimage-form-b`)
+  - **macOS (`aarch64-darwin`)**: Form B (`bin-bundle-dir`, `bin-macos-app`)
+  - **Windows (`x86_64-windows` cross-built from Linux)**: Form B UCRT (`bin-bundle-dir`, `bin-installer`)

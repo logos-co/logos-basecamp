@@ -1,14 +1,16 @@
 # Documentation
 
+- [Architecture Guide](../ARCHITECTURE.md)
+  - Authoritative architecture reference with diagrams covering process supervision (`LogosBasecamp` launcher, `logosd`, `lcn-qt-host`, `lcn-qt-view-host`, `logos-module-host`), Form A vs. Form B across all platforms (including Linux Form A and Linux Form B), how "UI as a module" is materialized (`qt-host.presentation.1`, Q5 `.lgx` bundles, format-1 stubs, `liblcn_stubcheck`, `ViewPackageVerifier`, single-image invariant), `Backend <-> View Module (QmlAdapter / Logos.View 1.0) <-> QML` interfaces, `consent_prompt`, `LcnQt::guard`, deep links, and verification gates.
 - [Running Logos Basecamp on `logos-core-nim`](running-logos-core-nim.md)
-  - How to build, launch, and test the `logos-core-nim` port of Logos Basecamp, including Managed mode, the full 8-module node (including `logos-chat-module`) + 7 ported UI apps stack (devnet and live Testnet v0.4), remote mode, repo/fork map, verification suites, and troubleshooting.
-- [Logos Basecamp Architecture (`logos-core-nim`)](architecture-logos-core-nim.md)
-  - Detailed architecture guide with diagrams covering process boundaries, runtime ownership and supervision, `logos-core-nim.ui-bridge.v1`, how sandboxed Qt-free C++20 module backends communicate with QML views (`DynamicReplica` + `CborListSource`/`CborListModel`), host-consent intents (`basecamp.sensitive.prompt`, Powerbox `basecamp.files.pick`), QML sandboxing, and Linux Wayland view isolation.
-- [Spec](spec.md)
-  - High level description that is not project or stack specific. Describes the business logic, domain model, workflows, features, use cases, and functional requirements of the system.
+  - How to build, launch, and test Logos Basecamp on macOS, Linux (Form A and Form B), and Windows, including Managed / External / Remote modes, running the full 10-module node + 8-app Q5 stack (devnet and live Testnet), CLI flags, `DEV_QML_PATH` hot reload, verification suites, and troubleshooting.
 - [Presentation profile](presentation-profile.md)
-  - The presentation profile Basecamp selects (`qt-host.presentation.1`, the target of the all-modules refactor) and its platform integration: the form per platform, the trusted dialogs, what a view may show, the documented departure from the amended BCP §5.4 on macOS and Windows, activation by `basecamp://` links, and the limits by platform.
-- [App-to-app intents](app-to-app-intents.md)
-  - How one app asks another to do something without knowing who will do it. Covers the scenarios this release handles, how a provider and a caller declare themselves, the six error codes, known limitations (chiefly: nothing is signed yet), and what should come next.
+  - The presentation profile Basecamp selects (`qt-host.presentation.1`) and its platform integration: Form A vs. Form B per platform, trusted Widgets dialogs, what a view may show, the documented departure from the amended BCP §5.4 on Form B platforms, `basecamp://` activation, shared-failure recovery, and platform limits.
+- [Specification](spec.md)
+  - High-level product specification: domain model, module and app lifecycles, QML guard policy, package management and trust model, app-to-app intents, user journeys, and supported platforms.
 - [Project Description](project.md)
-  - Project-specific documentation covering how the project is structured, its modules and components, APIs, technology stack, operational procedures for building and testing, examples, and known limitations.
+  - Repository layout, C++20 / Qt 6.12.1 / Nix stack, flake inputs, launcher and shell components (`LogosBasecamp`, `basecamp_shell`, `main_ui`, `FormAViewManager` / `FormBViewManager`, `StoreOrder`, `ConsentPromptService`, `IntentsModuleHost`), and automated test suites.
+- [App-to-app intents](app-to-app-intents.md)
+  - How apps and backends request capabilities without naming a provider, how `basecamp_shell` acts as the `intents_module` presenter, confirmation intents (`basecamp.confirm_*`) and `StoreOrder`, `basecamp://` deep links, error codes, and security invariants.
+- [Decisions ledger](decisions.md)
+  - Historical engineering decision ledger (`G*` rows).
