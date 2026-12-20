@@ -2291,7 +2291,10 @@ StoreOps LcnCoreRuntime::storeOps() const {
             // [G998, G1127, O11, P6-C8] Windows has no OS sandbox placement yet: both backends
             // (`"plain"` host) and Form B views (`"qt-host"` in group `"ui"`) pin `"process"`.
             placement = std::string_view("process");
-#elif defined(Q_OS_MAC)
+#elif defined(Q_OS_MAC) || defined(LOGOS_LINUX_FORM_B)
+            // [B1-B, LFB-C1] Form B shared host group `"ui"` (macOS & Linux Form B):
+            //   Q5 views run in `"process"` placement inside `lcn-qt-host --group ui`,
+            //   while backend modules stay in `"sandbox"` placement!
             const bool isViewMod = std::any_of(
                 verifiedViews->begin(), verifiedViews->end(),
                 [&module](const VerifiedViewModule& vm) { return vm.moduleName == module.toStdString(); });
@@ -2399,8 +2402,8 @@ StoreOps LcnCoreRuntime::storeOps() const {
         ConfigureModuleInstallRequest req;
         req.module = it->moduleName;
         if (!instance.isEmpty()) req.instance = instance.toStdString();
-#if defined(Q_OS_MAC) || defined(Q_OS_WIN)
-        // [B1-B, WS6-4, G1266, G1268] Form B shared host group `"ui"` (macOS & Windows):
+#if defined(Q_OS_MAC) || defined(Q_OS_WIN) || defined(LOGOS_LINUX_FORM_B)
+        // [B1-B, WS6-4, LFB-C1, G1266, G1268] Form B shared host group `"ui"` (macOS, Windows & Linux Form B):
         //   host_program = "qt-host" -> resource_folder -> logos-core-nim.host-ambient (NO host_channels).
         //   The view is NOT auto-admitted to group `"ui"` here; the user explicitly approves
         //   TrustedWindowShareDialog -> D2 `admit-group-member` before opening it.

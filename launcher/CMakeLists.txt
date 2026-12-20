@@ -43,9 +43,14 @@ if(APPLE)
     )
 endif()
 
+option(BASECAMP_LINUX_FORM_B "Build Linux Form B (non-Wayland shared host group 'ui') launcher" OFF)
+
 add_executable(LogosBasecamp
     ${LAUNCHER_SOURCES}
 )
+if(BASECAMP_LINUX_FORM_B)
+    target_compile_definitions(LogosBasecamp PRIVATE LOGOS_LINUX_FORM_B=1)
+endif()
 target_include_directories(LogosBasecamp PRIVATE "${LCN_BLAKE3_DIR}/include")
 target_link_libraries(LogosBasecamp PRIVATE
     basecamp_launcher_core

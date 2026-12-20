@@ -29,6 +29,15 @@ std::string textField(const Value& m, std::string_view key) {
     return {};
 }
 
+// [SPEC RUNTIME §9.3] `get_self_response = { consumer: { runtime_instance_id, module_instance_id } }`.
+std::string extractSelfRuntimeId(const Value& m) {
+    if (const Value* cons = m.find("consumer"); cons && cons->is(Kind::Map)) {
+        const std::string rt = textField(*cons, "runtime_instance_id");
+        if (!rt.empty()) return rt;
+    }
+    return textField(m, "runtime_instance_id");
+}
+
 }  // namespace
 
 ShellRuntimeAdapter::ShellRuntimeAdapter(const logos::sdk::Services& services,
@@ -59,7 +68,7 @@ void ShellRuntimeAdapter::startAsyncDiscovery() {
                      }
                      auto dec = logos::sdk::cbor::decode(bytes);
                      if (dec && dec->is(Kind::Map)) {
-                         const std::string rtId = textField(*dec, "runtime_instance_id");
+                         const std::string rtId = extractSelfRuntimeId(*dec);
                          if (!rtId.empty()) {
                              {
                                  std::lock_guard<std::mutex> lock(m_mu);
@@ -356,6 +365,72 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
                                               << QString::fromStdString(err);
                      }
                      if (onDone) onDone(ok, QString::fromStdString(err));
+                 });
+}
+
+void ShellRuntimeAdapter::getExecutionSummaryPackageAsync(
+    const QString& instanceId,
+    std::function<void(bool ok, const QString& pkgName, const QString& pkgVersion, const QString& error)> onDone) {
+    if (!onDone) return;
+    auto dispatchWithRuntimeId = [this, instanceId, onDone = std::move(onDone)](const std::string& rtId) mutable {
+        if (rtId.empty()) {
+            onDone(false, {}, {}, QStringLiteral("local runtime_instance_id unavailable"));
+            return;
+        }
+        Value target = Value::map({
+            Entry{Value::text("module_instance_id"), Value::text(instanceId.toStdString())},
+            Entry{Value::text("runtime_instance_id"), Value::text(rtId)},
+        });
+        Value params = Value::map({
+            Entry{Value::text("target"), std::move(target)},
+        });
+        submitRcCall(
+            "get_execution_summary", params,
+            [onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> bytes, std::string err) {
+                if (!ok) {
+                    onDone(false, {}, {}, QString::fromStdString(err));
+                    return;
+                }
+                auto dec = logos::sdk::cbor::decode(bytes);
+                if (!dec || !dec->is(Kind::Map)) {
+                    onDone(false, {}, {}, QStringLiteral("malformed get_execution_summary response"));
+                    return;
+                }
+                QString pkgName;
+                QString pkgVersion;
+                if (const Value* sel = dec->find("selection"); sel && sel->is(Kind::Map)) {
+                    if (const Value* pkg = sel->find("package"); pkg && pkg->is(Kind::Map)) {
+                        pkgName = QString::fromStdString(textField(*pkg, "package"));
+                        pkgVersion = QString::fromStdString(textField(*pkg, "version"));
+                    }
+                }
+                onDone(true, pkgName, pkgVersion, {});
+            });
+    };
+
+    const std::string rtId = localRuntimeId();
+    if (!rtId.empty()) {
+        dispatchWithRuntimeId(rtId);
+        return;
+    }
+    QPointer<ShellRuntimeAdapter> self(this);
+    submitRcCall("get_self", Value::map({}),
+                 [self, dispatchWithRuntimeId = std::move(dispatchWithRuntimeId)](
+                     bool ok, std::vector<std::uint8_t> bytes, std::string err) mutable {
+                     if (!self) return;
+                     std::string resolved;
+                     if (ok) {
+                         auto dec = logos::sdk::cbor::decode(bytes);
+                         if (dec && dec->is(Kind::Map)) {
+                             resolved = extractSelfRuntimeId(*dec);
+                             if (!resolved.empty()) {
+                                 std::lock_guard<std::mutex> lock(self->m_mu);
+                                 self->m_localRuntimeId = resolved;
+                             }
+                         }
+                     }
+                     (void)err;
+                     dispatchWithRuntimeId(resolved);
                  });
 }
 

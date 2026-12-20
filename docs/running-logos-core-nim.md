@@ -1,19 +1,22 @@
 # Running Logos Basecamp on `logos-core-nim`
 
-This guide explains how to build, run, and test the `logos-core-nim` port of **Logos Basecamp** together with `logosd` (`logosd-nim`), the companion modules, `logos-chat-module`, and all seven ported UI apps.
+This guide explains how to build, run, and test the `logos-core-nim` port of **Logos Basecamp** together with `logosd` (`logosd-nim`), the companion modules, protocol modules (`storage`, `lez_rln`, `rln`, `membership_alloc`, `membership_allocation`, `delivery`, `blockchain`, `openmetrics`, `chat`, `lez_core`, `lez_indexer`), and all eight ported Q5 UI apps.
 
 ---
 
 ## 1. Architecture Overview
 
-On the `logos-core-nim` branch, Logos Basecamp is a Qt6 desktop host shell with zero linkage to the legacy core, QtRO, or legacy SDKs (enforced by Nix `symbol-gate` and `link-gate` checks):
+On the `logos-core-nim` branch, Logos Basecamp is a modular Qt6 desktop shell (`basecamp_shell` running inside `lcn-qt-host`) with zero linkage to the legacy core, QtRO, or legacy SDKs (enforced by Nix `symbol-gate`, `link-gate`, and `shell-single-image-gate` checks):
 
-- **Host Shell (`LogosBasecamp`)**: Renders the shell chrome and loads UI apps' pure QML resources over `LogosQmlBridge` v2 (`logos-view-module-runtime`). On Linux, app views can run in a separate view host process (`basecamp-qml-host`), which is not yet confined by the operating system.
-- **Daemon & views (`logosd` + `basecamp_view`)**: Runs core modules and sandboxed UI backends in isolated `logos-module-host` processes. With daemon-config `ui_views`, each UI app gets a view instance of its own (reaching only that app's backend) and the shell gets `basecamp_shell`; administration is `logosctl.sock` and `lcn_call.sock`.
-- **Built-in vs. User-Installed Apps**:
-  - `package_manager_ui` and `app_manager_ui` are embedded directly inside the Logos Basecamp bundle (`plugins/`) with BLAKE3-256 integrity verification (`artifacts.cbor`).
-  - Feature apps (`storage_ui`, `delivery_demo`, `blockchain_ui`, `openmetrics_ui`, `chat_ui`) are packaged as signed **LGX v1** bundles containing a sandboxed Qt-free C++20 backend (`hosted_dynamic`, `placement: "sandbox"`), a CDDL contract descriptor (`<backend>.lcnbd`), `basecamp-app.cbor`, and QML/SVG resources.
-- **Host-Consent Intents**: `basecamp.sensitive.prompt` (e.g., RLN keystore unlock) and `basecamp.files.pick` (Powerbox file picker for sandboxed Storage uploads) are mediated directly by the host shell.
+- **Host Shell (`LogosBasecamp` launcher + `lcn-qt-host` + `basecamp_shell`)**: The lightweight zero-Qt `LogosBasecamp` launcher configures and starts `logosd` and delivers deep links; `basecamp_shell` renders the shell chrome inside `lcn-qt-host` (which holds the process's single `LcnQt::guard_widgets` and `Logos::DesignSystem` image) and mounts Q5 `qt-host.presentation.1` app views.
+  - **Linux Form A (Wayland multi-process, default):** Each app view runs in a separate Landlock + seccomp (`NoNewPrivs=1`, `Seccomp=2`, zero `Qt6::Widgets`) `lcn-qt-view-host` process rendering over a socketless `SCM_RIGHTS` Wayland fd into `basecamp_shell`'s embedded `FormACompositor`.
+  - **Linux Form B (non-Wayland, single-process `"ui"` host group, opt-in `#app-form-b` / `#bin-appimage-form-b`):** Works identically to macOS Form B — `basecamp_shell`, built-in Q5 views, and user-admitted third-party Q5 views share ONE `lcn-qt-host --group ui` process over X11/XCB (or XWayland) with zero `Qt6::WaylandCompositor`, zero `qtwayland`, and zero `lcn-qt-view-host`, while backends remain sandboxed (`NoNewPrivs=1`, `Seccomp=2`).
+  - **macOS / Windows Form B (shared `"ui"` host group):** `basecamp_shell`, built-in Q5 views, and user-admitted third-party Q5 views (approved via `TrustedWindowShareDialog` -> `D2` `admit-group-member`) share one `lcn-qt-host --group ui` process via `FormBSurfaceRegistry` + `QQuickWidget`.
+- **Daemon & Runtime (`logosd` + `logosctl`)**: Runs core protocol modules and sandboxed UI backends in isolated `logos-module-host` processes, enforces Capability Authority grants and S1 routes (`<view> -> <backend>`, `<backend> -> <protocol>`), and exposes administration on `logosctl.sock` and `lcn_call.sock`.
+- **Built-in vs. User-Installed Q5 Apps (`share/logos-basecamp/preinstalled/*.lgx`)**:
+  - `package_manager_ui` and `app_manager_ui` are staged as built-in Q5 apps (`share/logos-basecamp/builtins/`) with untouched format-1 view stubs verified via `liblcn_stubcheck` / `lcn-viewstub digest`, `logos-qml-check --view-dir`, and read-only `B2-C4` `logos_package_manager` access.
+  - Feature apps (`logos-storage-ui`, `logos-delivery-demo`, `logos-blockchain-ui`, `openmetrics-ui`, `logos-chat-ui`, and `logos-lez-wallet-ui` / `LEZ App`) are packaged as multi-module Q5 `.lgx` bundles (`app-lgx`) containing a Qt-free C++20 backend, an untouched format-1 view stub, and a pure `Logos.View 1.0` QML view folder (zero Qt6 paths in the `.lgx` closure). All 8 Q5 `.lgx` archives are staged in `share/logos-basecamp/preinstalled/`.
+- **Host-Mediated Secrets & File Powerbox**: Sensitive credential entry (RLN keystore unlock in `logos-delivery-demo`, LEZ wallet unlock/create/restore in `logos-lez-wallet-ui`) uses the `O4` `consent_prompt` interface on `basecamp_shell` (`basecamp.sensitive.prompt` has been removed `[G1285]`); sandboxed file picking uses the host Powerbox (`ViewHost` file picker).
 
 ---
 
@@ -42,13 +45,17 @@ The `logos-basecamp` flake on `logos-core-nim` locks all of the repositories bel
 |---|---|---|
 | [`dlipicar/logos-intents-module`](https://github.com/dlipicar/logos-intents-module) | `logos-core-nim` | `intents_module` (Qt-free C++20 intent router) |
 | [`dlipicar/logos-chat-module`](https://github.com/dlipicar/logos-chat-module) | `logos-core-nim` | `chat_module` (native `logos-sdk-rust` `cdylib` wrapping `libchat` over `delivery_module` v1) |
-| [`dlipicar/logos-package-manager-ui`](https://github.com/dlipicar/logos-package-manager-ui) | `logos-core-nim` | `package_manager_ui` / `package_manager_ui_backend` (embedded built-in) |
-| [`dlipicar/logos-app-manager-ui`](https://github.com/dlipicar/logos-app-manager-ui) | `logos-core-nim` | `app_manager_ui` / `app_manager_ui_backend` (embedded built-in) |
-| [`dlipicar/logos-storage-ui`](https://github.com/dlipicar/logos-storage-ui) | `logos-core-nim` | `storage_ui` / `storage_ui_backend` (Logos Storage Vault UI) |
-| [`dlipicar/logos-delivery-demo`](https://github.com/dlipicar/logos-delivery-demo) | `logos-core-nim` | `delivery_demo` / `delivery_demo_backend` (official Delivery Demo UI + RLN) |
-| [`dlipicar/logos-blockchain-ui`](https://github.com/dlipicar/logos-blockchain-ui) | `logos-core-nim` | `blockchain_ui` / `blockchain_ui_backend` (official 6-tab Blockchain Node UI) |
-| [`dlipicar/openmetrics-ui`](https://github.com/dlipicar/openmetrics-ui) | `logos-core-nim` | `openmetrics_ui` / `openmetrics_ui_backend` (live OpenMetrics sparkline dashboard) |
-| [`dlipicar/logos-chat-ui`](https://github.com/dlipicar/logos-chat-ui) | `logos-core-nim` | `chat_ui` / `chat_ui_backend` (official Logos Chat UI — DirectV1 + GroupV3 e2e messaging) |
+| [`dlipicar/logos-membership-allocation-module`](https://github.com/dlipicar/logos-membership-allocation-module) | `logos-core-module` | `membership_allocation_module` (RLN membership allocation server over `lez_rln_module`) |
+| [`dlipicar/logos-execution-zone-module`](https://github.com/dlipicar/logos-execution-zone-module) | `logos-core-module` | `lez_core` (LEZ core wallet/sequencer/bridge C++20 module) |
+| [`dlipicar/lez-indexer-module`](https://github.com/dlipicar/lez-indexer-module) | `logos-core-module` | `lez_indexer_module` (LEZ v0.3.1 indexer C++20 module) |
+| [`dlipicar/logos-package-manager-ui`](https://github.com/dlipicar/logos-package-manager-ui) | `logos-core-nim` | `package_manager_ui` / `package_manager_ui_{backend,view}` (built-in Q5 app) |
+| [`dlipicar/logos-app-manager-ui`](https://github.com/dlipicar/logos-app-manager-ui) | `logos-core-nim` | `app_manager_ui` / `app_manager_ui_{backend,view}` (built-in Q5 app) |
+| [`dlipicar/logos-storage-ui`](https://github.com/dlipicar/logos-storage-ui) | `logos-core-nim` | `logos-storage-ui` / `storage_ui_{backend,view}` (Logos Storage Vault UI) |
+| [`dlipicar/logos-delivery-demo`](https://github.com/dlipicar/logos-delivery-demo) | `logos-core-nim` | `logos-delivery-demo` / `delivery_demo_{backend,view}` (official Delivery Demo UI + RLN + `O4` `consent_prompt`) |
+| [`dlipicar/logos-blockchain-ui`](https://github.com/dlipicar/logos-blockchain-ui) | `logos-core-nim` | `logos-blockchain-ui` / `blockchain_ui_{backend,view}` (official 6-tab Blockchain Node UI) |
+| [`dlipicar/openmetrics-ui`](https://github.com/dlipicar/openmetrics-ui) | `logos-core-nim` | `openmetrics-ui` / `openmetrics_ui_{backend,view}` (live OpenMetrics sparkline dashboard) |
+| [`dlipicar/logos-chat-ui`](https://github.com/dlipicar/logos-chat-ui) | `logos-core-nim` | `logos-chat-ui` / `chat_ui_{backend,view}` (official Logos Chat UI — DirectV1 + GroupV3 e2e messaging) |
+| [`dlipicar/logos-execution-zone-wallet-ui`](https://github.com/dlipicar/logos-execution-zone-wallet-ui) | `logos-core-nim` | `logos-lez-wallet-ui` / `lez_wallet_ui_{backend,view}` (LEZ App — Wallet, Explorer, Sequencer + `O4` `consent_prompt`) |
 
 ---
 
@@ -79,12 +86,19 @@ open ./result/LogosBasecamp.app
 # Or launch with CLI flags from a terminal:
 ./result/LogosBasecamp.app/Contents/MacOS/LogosBasecamp --new-instance
 
-# Linux AppImage (x86_64-linux / aarch64-linux)
+# Linux Wayland multi-process Form A (default — maximum view isolation)
+nix run github:logos-co/logos-basecamp/logos-core-nim
 nix build github:logos-co/logos-basecamp/logos-core-nim#bin-appimage
 ./result/*.AppImage
 
-# Portable directory bundle (macOS or Linux)
+# Linux non-Wayland Form B (single-process UI matching macOS, zero Wayland/qtwayland)
+nix run github:logos-co/logos-basecamp/logos-core-nim#app-form-b
+nix build github:logos-co/logos-basecamp/logos-core-nim#bin-appimage-form-b
+./result/*.AppImage
+
+# Portable directory bundles (macOS or Linux Form A / Linux Form B)
 nix build github:logos-co/logos-basecamp/logos-core-nim#bin-bundle-dir
+nix build github:logos-co/logos-basecamp/logos-core-nim#bin-bundle-dir-form-b
 ./result/bin/LogosBasecamp
 
 # Mock-backend mode (UI preview without starting logosd)
@@ -112,14 +126,15 @@ nix build github:logos-co/logosd-nim/master#logosctl -o ./out-logosctl
 # 2. Logos Chat core module (native logos-sdk-rust cdylib wrapping libchat)
 nix build github:dlipicar/logos-chat-module/logos-core-nim -o ./out-chat-module
 
-# 3. The 7 ported LGX v1 UI app packages
-nix build github:dlipicar/logos-package-manager-ui/logos-core-nim -o ./out-pm-ui
-nix build github:dlipicar/logos-app-manager-ui/logos-core-nim -o ./out-app-mgr-ui
-nix build github:dlipicar/logos-storage-ui/logos-core-nim -o ./out-storage-ui
-nix build github:dlipicar/logos-delivery-demo/logos-core-nim -o ./out-delivery-demo
-nix build github:dlipicar/logos-blockchain-ui/logos-core-nim -o ./out-blockchain-ui
-nix build github:dlipicar/openmetrics-ui/logos-core-nim -o ./out-openmetrics-ui
-nix build github:dlipicar/logos-chat-ui/logos-core-nim -o ./out-chat-ui
+# 3. The 8 ported Q5 LGX v1 UI app packages (`#app-lgx`)
+nix build github:dlipicar/logos-package-manager-ui/logos-core-nim#app-lgx -o ./out-pm-ui
+nix build github:dlipicar/logos-app-manager-ui/logos-core-nim#app-lgx -o ./out-app-mgr-ui
+nix build github:dlipicar/logos-storage-ui/logos-core-nim#app-lgx -o ./out-storage-ui
+nix build github:dlipicar/logos-delivery-demo/logos-core-nim#app-lgx -o ./out-delivery-demo
+nix build github:dlipicar/logos-blockchain-ui/logos-core-nim#app-lgx -o ./out-blockchain-ui
+nix build github:dlipicar/openmetrics-ui/logos-core-nim#app-lgx -o ./out-openmetrics-ui
+nix build github:dlipicar/logos-chat-ui/logos-core-nim#app-lgx -o ./out-chat-ui
+nix build github:dlipicar/logos-execution-zone-wallet-ui/logos-core-nim#app-lgx -o ./out-lez-wallet-ui
 ```
 
 > **macOS note:** Keep session paths short (for example `/tmp/lcn-bc/t/session`) so Unix domain socket paths under `<session>/run/` stay well below macOS's 104-byte `SUN_LEN` limit.

@@ -18,7 +18,7 @@
 #include "../app/views/FormBViewManager.h"
 #include "../app/views/IViewSurfaceHost.h"
 #include "../app/window.h"
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
 #include "../app/views/FormAViewManager.h"
 #endif
 
@@ -134,7 +134,13 @@ QString appIdForModule(const QString& moduleName, const QString& packageName) {
     return moduleName;
 }
 
-#if defined(__linux__)
+using ClaimedViewFn = std::function<void(const QString& appName,
+                                         const QString& viewMod,
+                                         const QString& viewInst,
+                                         const QString& backendMod,
+                                         const QString& backendInst)>;
+
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
 // `IViewSurfaceHost` adapter mounting a sandboxed Q5 Form A view inside `MainShellView`
 // (`B1A-R1`, `G1265`) without linking Stage-2 `InProcessQmlSurface` or `WaylandProcessQmlSurface`.
 class FormASurfaceHost final : public logos::views::IViewSurfaceHost {
@@ -143,7 +149,7 @@ class FormASurfaceHost final : public logos::views::IViewSurfaceHost {
 public:
     FormASurfaceHost(logos::views::FormAViewManager* formA,
                      ShellRuntimeAdapter* runtime,
-                     std::function<void(const QString&, const QString&)> onClaimed,
+                     ClaimedViewFn onClaimed,
                      QObject* parent = nullptr)
         : logos::views::IViewSurfaceHost(parent),
           m_formA(formA),
@@ -255,7 +261,7 @@ private:
         }
         m_viewModule = viewMod;
         m_viewInstance = viewInst;
-        if (m_onClaimed) m_onClaimed(viewMod, viewInst);
+        if (m_onClaimed) m_onClaimed(m_appName, viewMod, viewInst, m_backendModule, backendInst);
 
         if (QWidget* existing = m_formA->surfaceWidget(viewMod, viewInst)) {
             attachWidget(existing);
@@ -307,7 +313,7 @@ private:
 
     QPointer<logos::views::FormAViewManager> m_formA;
     QPointer<ShellRuntimeAdapter> m_runtime;
-    std::function<void(const QString&, const QString&)> m_onClaimed;
+    ClaimedViewFn m_onClaimed;
     QString m_appName;
     QString m_backendModule;
     QString m_viewModuleHint;
@@ -336,7 +342,7 @@ const lcn_form_b_host_v1_t* resolveFormBHostTable() {
 }
 
 bool shouldUseFormBGroup(const lcn_form_b_host_v1_t* formBHost) {
-#if !defined(__linux__)
+#if !defined(__linux__) || defined(LOGOS_LINUX_FORM_B)
     return formBHost != nullptr;
 #else
     if (!formBHost || !formBHost->get_current_member) return false;
@@ -362,7 +368,7 @@ public:
                      const lcn_trusted_qt_host_v1_t* hostTable,
                      QString sessionDir,
                      QString userDir,
-                     std::function<void(const QString&, const QString&)> onClaimed,
+                     ClaimedViewFn onClaimed,
                      QObject* parent = nullptr)
         : logos::views::IViewSurfaceHost(parent),
           m_formB(formB),
@@ -482,33 +488,54 @@ private:
         m_packageName = pkgName;
         m_packageVersion = pkgVersion;
 
-        // Configured built-in Q5 views (empty `packageName`) are admitted offline in `host_groups.ui.members`.
-        if (pkgName.isEmpty()) {
-            startAdmittedView();
-            return;
-        }
-
-        // Package-backed third-party view: verify D2 group `"ui"` admission before starting!
+        // [RUN-0994, RUN-0995, LFB-C4] Authoritatively determine whether `viewInst` is an offline
+        // built-in (no `selection.package`) or a package-backed third-party view (`selection.package`
+        // present) via Runtime Control `get_execution_summary`. Never rely on `list_modules`, which
+        // omits `package` — fail closed if `get_execution_summary` fails!
         QPointer<FormBSurfaceHost> self(this);
-        m_runtime->queryUiGroupAsync(
-            [self, viewMod](bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err) {
+        m_runtime->getExecutionSummaryPackageAsync(
+            viewInst,
+            [self, viewMod](bool summaryOk, const QString& summaryPkg, const QString& summaryVer,
+                            const QString& summaryErr) {
                 if (!self) return;
-                if (!ok || !info) {
+                if (!summaryOk) {
                     emit self->surfaceFailed(
                         self->m_appName,
-                        QStringLiteral("Unable to inspect host group \"ui\": %1")
-                            .arg(err.isEmpty() ? QStringLiteral("unavailable") : err));
+                        QStringLiteral("Unable to inspect execution summary for %1: %2")
+                            .arg(viewMod, summaryErr.isEmpty() ? QStringLiteral("unavailable") : summaryErr));
                     return;
                 }
-                const std::string wantMod = viewMod.toStdString();
-                const bool admitted = std::any_of(
-                    info->runtime_admissions.begin(), info->runtime_admissions.end(),
-                    [&wantMod](const logos::lcn::HostGroupAdmissionInfo& a) { return a.module == wantMod; });
-                if (admitted) {
+                if (!summaryPkg.isEmpty()) {
+                    self->m_packageName = summaryPkg;
+                    self->m_packageVersion = summaryVer;
+                }
+                // Non-package offline built-in Q5 views are admitted offline in `host_groups.ui.members`.
+                if (self->m_packageName.isEmpty()) {
                     self->startAdmittedView();
                     return;
                 }
-                self->promptWindowShareTrust(*info);
+
+                // Package-backed third-party view: verify D2 group `"ui"` admission before starting!
+                self->m_runtime->queryUiGroupAsync(
+                    [self, viewMod](bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err) {
+                        if (!self) return;
+                        if (!ok || !info) {
+                            emit self->surfaceFailed(
+                                self->m_appName,
+                                QStringLiteral("Unable to inspect host group \"ui\": %1")
+                                    .arg(err.isEmpty() ? QStringLiteral("unavailable") : err));
+                            return;
+                        }
+                        const std::string wantMod = viewMod.toStdString();
+                        const bool admitted = std::any_of(
+                            info->runtime_admissions.begin(), info->runtime_admissions.end(),
+                            [&wantMod](const logos::lcn::HostGroupAdmissionInfo& a) { return a.module == wantMod; });
+                        if (admitted) {
+                            self->startAdmittedView();
+                            return;
+                        }
+                        self->promptWindowShareTrust(*info);
+                    });
             });
     }
 
@@ -657,7 +684,7 @@ private:
 
     void startAdmittedView() {
         if (!m_runtime || !m_formB) return;
-        if (m_onClaimed) m_onClaimed(m_viewModule, m_viewInstance);
+        if (m_onClaimed) m_onClaimed(m_appName, m_viewModule, m_viewInstance, m_backendModule, m_backendInstance);
 
         if (QWidget* existing = m_formB->surfaceWidget(m_viewModule, m_viewInstance)) {
             attachWidget(existing);
@@ -725,7 +752,7 @@ private:
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QString m_sessionDir;
     QString m_userDir;
-    std::function<void(const QString&, const QString&)> m_onClaimed;
+    ClaimedViewFn m_onClaimed;
     QString m_appName;
     QString m_backendModule;
     QString m_viewModuleHint;
@@ -920,7 +947,7 @@ public:
         if (m_intentsHost) {
             m_intentsHost->shutdown();
         }
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
         if (m_formA) {
             m_formA->shutdown();
         }
@@ -963,7 +990,7 @@ public:
         (void)logos::lcn::workers::waitAll(1500);
         m_intentsHost.reset();
         m_formB.reset();
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
         m_formA.reset();
 #endif
         m_core.reset();
@@ -1070,8 +1097,9 @@ private:
                     m_hostTable,
                     QString::fromStdString(m_config.session_dir),
                     QString::fromStdString(m_config.user_dir),
-                    [this](const QString& mod, const QString& inst) {
-                        m_claimedViews.insert(mod + QLatin1Char('/') + inst);
+                    [this](const QString& appName, const QString& mod, const QString& inst,
+                           const QString& backendMod, const QString& backendInst) {
+                        recordClaimedView(appName, mod, inst, backendMod, backendInst);
                     },
                     parent);
             });
@@ -1079,7 +1107,7 @@ private:
                 if (m_formB) m_formB->setDensity(density);
             });
         }
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
         if (!m_useFormB) {
             const QString saveRecPath = QString::fromStdString(m_config.user_dir) +
                                         QStringLiteral("/state/form-a-saves.cbor");
@@ -1099,8 +1127,9 @@ private:
                 return new FormASurfaceHost(
                     m_formA.get(),
                     m_runtime.get(),
-                    [this](const QString& mod, const QString& inst) {
-                        m_claimedViews.insert(mod + QLatin1Char('/') + inst);
+                    [this](const QString& appName, const QString& mod, const QString& inst,
+                           const QString& backendMod, const QString& backendInst) {
+                        recordClaimedView(appName, mod, inst, backendMod, backendInst);
                     },
                     parent);
             });
@@ -1360,7 +1389,7 @@ private:
                             }
                             if (!matched) m_formB->clearActiveView();
                         }
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
                         if (m_formA) {
                             bool matched = false;
                             for (const auto& kv : m_mountedViews) {
@@ -1417,6 +1446,36 @@ private:
         }
     }
 
+    void recordClaimedView(const QString& appName,
+                           const QString& viewMod,
+                           const QString& viewInst,
+                           const QString& backendMod,
+                           const QString& backendInst) {
+        m_claimedViews.insert(viewMod + QLatin1Char('/') + viewInst);
+        if (!appName.isEmpty()) {
+            if (!viewMod.isEmpty()) m_moduleAppIds[viewMod] = appName;
+            if (!viewInst.isEmpty()) m_instanceAppIds[viewInst] = appName;
+            if (!backendMod.isEmpty()) m_moduleAppIds[backendMod] = appName;
+            if (!backendInst.isEmpty()) m_instanceAppIds[backendInst] = appName;
+        }
+    }
+
+    QString canonicalAppId(const QString& moduleName,
+                           const QString& instanceId,
+                           const QString& packageName) const {
+        if (!instanceId.isEmpty()) {
+            if (auto it = m_instanceAppIds.find(instanceId); it != m_instanceAppIds.end()) {
+                return it->second;
+            }
+        }
+        if (!moduleName.isEmpty()) {
+            if (auto it = m_moduleAppIds.find(moduleName); it != m_moduleAppIds.end()) {
+                return it->second;
+            }
+        }
+        return appIdForModule(moduleName, packageName);
+    }
+
     std::optional<logos::lcn::ConsentCallerApp> resolveCallerApp(
         const logos::lcn::ConsentCallerIdentity& caller) const {
         if (!m_runtime || caller.instanceId.empty()) return std::nullopt;
@@ -1428,7 +1487,7 @@ private:
         app.moduleName = rec->module;
         app.packageName = rec->packageName;
         app.packageVersion = rec->packageVersion;
-        app.appId = appIdForModule(rec->module, rec->packageName);
+        app.appId = canonicalAppId(rec->module, rec->instance, rec->packageName);
         return app;
     }
 
@@ -1448,7 +1507,7 @@ private:
         mv.key = key;
         mv.moduleName = moduleName;
         mv.instanceId = instanceId;
-        mv.appId = appIdForModule(moduleName, pkgName);
+        mv.appId = canonicalAppId(moduleName, instanceId, pkgName);
         mv.widget = widget;
         m_mountedViews.emplace(key, mv);
 
@@ -1456,7 +1515,7 @@ private:
         if (m_formB) {
             m_formB->setActiveView(moduleName, instanceId);
         }
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
         if (m_formA) {
             m_formA->setActiveView(moduleName, instanceId);
         }
@@ -1520,11 +1579,13 @@ private:
     std::unique_ptr<Window> m_window;
     std::unique_ptr<logos::lcn::ConsentPromptService> m_consent;
     std::unique_ptr<logos::views::FormBViewManager> m_formB;
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
     std::unique_ptr<logos::views::FormAViewManager> m_formA;
 #endif
 
     std::map<QString, MountedView> m_mountedViews;
+    std::map<QString, QString> m_moduleAppIds;
+    std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
     QStringList m_lastKnownInstances;
     QString m_activeAppId;

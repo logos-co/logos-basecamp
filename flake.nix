@@ -10,7 +10,7 @@
     # Root nixpkgs follows it, never the reverse; its `logos-core-nim` follows ours so `logosd` and
     # `lcn-qt-host` share the exact post-C3 `carrier.cddl` digest (`b1a-shell-module-code-review.md`).
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/e1f2801f3c39104dc5d38614f5169a55e9e2e4bf";
+      url = "github:logos-co/logos-qt-host/90caf50a1526248078025b2bc08cf440cdd4fbfb";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
@@ -178,6 +178,19 @@
       inputs.logos-module-builder.follows = "logos-module-builder";
     };
 
+    logos-lez-wallet-ui = {
+      url = "github:dlipicar/logos-execution-zone-wallet-ui/logos-core-nim";
+      inputs.nixpkgs.follows = "logos-sdk-common/nixpkgs";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
+      inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-view-module.follows = "logos-view-module";
+      inputs.logos-view-module-runtime.follows = "logos-view-module-runtime";
+      inputs.logos-module-builder.follows = "logos-module-builder";
+      inputs.logos-ui-contracts.follows = "logos-ui-contracts";
+      inputs.intents-module.follows = "logos-intents-module";
+    };
+
     logos-nix = {
       url = "github:logos-co/logos-nix/6e0f4a7120fced10829b0b3a698ff619a11d4605";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -241,6 +254,7 @@
     , logos-delivery-demo
     , logos-blockchain-ui
     , openmetrics-ui
+    , logos-lez-wallet-ui
     , logos-nix
     , logos-design-system
     , logos-qt-mcp
@@ -276,52 +290,30 @@
         let
           # [G1142] hostPkgs: root nixpkgs follows logos-qt-host's, and this asserts its Qt.
           pkgs = logos-qt-host.lib.hostPkgsFor system;
-        in
-        f {
-          inherit system pkgs;
-          logosSdkCpp = logos-sdk-cpp.packages.${system}.logos-sdk-cpp;
-          logosViewModule = logos-view-module.packages.${system}.logos-view-module;
-          logosViewModuleRuntime = logos-view-module-runtime.packages.${system}.logos-view-module-runtime;
-          basecampInstallerCommon = basecamp-installer-common-qt.packages.${system}.qt;
-          # [G1159] The QML sandbox, the window guard, the trusted-dialog helper and the resource checks.
-          lcnQtGuard = logos-qt-host.packages.${system}.lcn-qt-guard;
-          lcnQtHost = logos-qt-host.packages.${system}.default;
-          lcnViewKit = logos-qt-host.packages.${system}.lcn-view-kit;
-          qtHostPkg = logos-qt-host.packages.${system}.qt-host;
-          # [Q4, B1-B] `LcnQt::embed` is cross-platform (Form B on all OSes + Form A on Linux).
-          lcnQtEmbed = logos-qt-host.packages.${system}.lcn-qt-embed;
-          lcnCommonPkg = logos-sdk-common.packages.${system}.lcn-common;
-          logosCppGenPkg = logos-sdk-cpp.packages.${system}.cppGen;
-          uiContractsPkg = logos-ui-contracts.packages.${system}.default;
-          logosdPkg = logosd-nim.packages.${system}.logosd;
-          logosctlPkg = logosd-nim.packages.${system}.logosctl;
-          lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
-          httpsFetchModule = https-fetch-module.packages.${system}.default;
-          intentsModule = logos-intents-module.packages.${system}.default;
-          appPackageManagerUi = logos-package-manager-ui.packages.${system}.default;
-          appAppManagerUi = logos-app-manager-ui.packages.${system}.default;
-          appStorageUi = logos-storage-ui.packages.${system}.default;
-          appChatUi = logos-chat-ui.packages.${system}.default;
-          appDeliveryDemo = logos-delivery-demo.packages.${system}.default;
-          appBlockchainUi = logos-blockchain-ui.packages.${system}.default;
-          appOpenmetricsUi = openmetrics-ui.packages.${system}.default;
-          # [B2 Wave 3, G1280] Multi-module Q5 `qt-host.presentation.1` `.lgx` packages (`app-lgx`).
-          appPackageManagerUiQ5 = logos-package-manager-ui.packages.${system}.app-lgx;
-          appAppManagerUiQ5 = logos-app-manager-ui.packages.${system}.app-lgx;
-          appStorageUiQ5 = logos-storage-ui.packages.${system}.app-lgx;
-          appChatUiQ5 = logos-chat-ui.packages.${system}.app-lgx;
-          appDeliveryDemoQ5 = logos-delivery-demo.packages.${system}.app-lgx;
-          appBlockchainUiQ5 = logos-blockchain-ui.packages.${system}.app-lgx;
-          appOpenmetricsUiQ5 = openmetrics-ui.packages.${system}.app-lgx;
-          installerClientHeaders = basecamp-installer-common.packages.${system}.clientHeaders;
-          logosDesignSystem = logos-design-system.packages.${system}.default;
-          logosQtMcp = logos-qt-mcp.packages.${system}.default;
-          # [G1202, B1A-R2] On Linux every bundle (bin-bundle-dir, the mock bundle, the AppImage) goes through
+          # [G1202, B1A-R2, LFB-C3] On Linux every bundle (bin-bundle-dir, the mock bundle, the AppImage) goes through
           # nix/glibc-repoint.nix (Ubuntu 26.04 glibc 2.43 floor) AND re-seals `trusted-native.list` +
           # `shell-digest.json` AFTER all `patchelf` / `glibc-repoint` mutations on `libbasecamp_shell.so`!
-          dirBundler = drv:
+          # For Linux Form B (`stripWayland = true`), also strip the Wayland client plugins & libs that
+          # `nix-bundle-dir`'s generic `qtApp` bundler copies unconditionally on Linux.
+          dirBundlerWith = { stripWayland ? false }: drv:
             let
-              bundle = nix-bundle-dir.bundlers.${system}.qtApp drv;
+              rawBundle = nix-bundle-dir.bundlers.${system}.qtApp drv;
+              bundle = if pkgs.stdenv.isLinux && stripWayland
+                then pkgs.runCommand "${rawBundle.name}-no-wayland" { } ''
+                  set -euo pipefail
+                  cp -a ${rawBundle} "$out"
+                  chmod -R u+w "$out"
+                  rm -rf \
+                    "$out"/lib/qt/plugins/platforms/libqwayland*.so \
+                    "$out"/lib/qt/plugins/wayland-* \
+                    "$out"/lib/qt/plugins/platformthemes/libqgtk3.so \
+                    "$out"/lib/libQt6Wayland*.so* \
+                    "$out"/lib/libQt6WlShellIntegration*.so* \
+                    "$out"/lib/libwayland-*.so* \
+                    "$out"/lib/libgtk-3.so* \
+                    "$out"/lib/libgdk-3.so*
+                ''
+                else rawBundle;
               repointed = if pkgs.stdenv.isLinux
                 then import ./nix/glibc-repoint.nix { inherit pkgs bundle; }
                 else bundle;
@@ -378,6 +370,50 @@
                   --shell-root "$out/share/logos-basecamp/contracts/basecamp_shell.root"
               fi
             '';
+        in
+        f {
+          inherit system pkgs;
+          logosSdkCpp = logos-sdk-cpp.packages.${system}.logos-sdk-cpp;
+          logosViewModule = logos-view-module.packages.${system}.logos-view-module;
+          logosViewModuleRuntime = logos-view-module-runtime.packages.${system}.logos-view-module-runtime;
+          basecampInstallerCommon = basecamp-installer-common-qt.packages.${system}.qt;
+          # [G1159] The QML sandbox, the window guard, the trusted-dialog helper and the resource checks.
+          lcnQtGuard = logos-qt-host.packages.${system}.lcn-qt-guard;
+          lcnQtHost = logos-qt-host.packages.${system}.default;
+          lcnViewKit = logos-qt-host.packages.${system}.lcn-view-kit;
+          qtHostPkg = logos-qt-host.packages.${system}.qt-host;
+          # [Q4, B1-B] `LcnQt::embed` is cross-platform (Form B on all OSes + Form A on Linux).
+          lcnQtEmbed = logos-qt-host.packages.${system}.lcn-qt-embed;
+          lcnQtEmbedFormB = logos-qt-host.packages.${system}.lcn-qt-embed-form-b;
+          lcnCommonPkg = logos-sdk-common.packages.${system}.lcn-common;
+          logosCppGenPkg = logos-sdk-cpp.packages.${system}.cppGen;
+          uiContractsPkg = logos-ui-contracts.packages.${system}.default;
+          logosdPkg = logosd-nim.packages.${system}.logosd;
+          logosctlPkg = logosd-nim.packages.${system}.logosctl;
+          lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
+          httpsFetchModule = https-fetch-module.packages.${system}.default;
+          intentsModule = logos-intents-module.packages.${system}.default;
+          appPackageManagerUi = logos-package-manager-ui.packages.${system}.default;
+          appAppManagerUi = logos-app-manager-ui.packages.${system}.default;
+          appStorageUi = logos-storage-ui.packages.${system}.default;
+          appChatUi = logos-chat-ui.packages.${system}.default;
+          appDeliveryDemo = logos-delivery-demo.packages.${system}.default;
+          appBlockchainUi = logos-blockchain-ui.packages.${system}.default;
+          appOpenmetricsUi = openmetrics-ui.packages.${system}.default;
+          # [B2 Wave 3, G1280] Multi-module Q5 `qt-host.presentation.1` `.lgx` packages (`app-lgx`).
+          appPackageManagerUiQ5 = logos-package-manager-ui.packages.${system}.app-lgx;
+          appAppManagerUiQ5 = logos-app-manager-ui.packages.${system}.app-lgx;
+          appStorageUiQ5 = logos-storage-ui.packages.${system}.app-lgx;
+          appChatUiQ5 = logos-chat-ui.packages.${system}.app-lgx;
+          appDeliveryDemoQ5 = logos-delivery-demo.packages.${system}.app-lgx;
+          appBlockchainUiQ5 = logos-blockchain-ui.packages.${system}.app-lgx;
+          appOpenmetricsUiQ5 = openmetrics-ui.packages.${system}.app-lgx;
+          appLezWalletUiQ5 = logos-lez-wallet-ui.packages.${system}.app-lgx;
+          installerClientHeaders = basecamp-installer-common.packages.${system}.clientHeaders;
+          logosDesignSystem = logos-design-system.packages.${system}.default;
+          logosQtMcp = logos-qt-mcp.packages.${system}.default;
+          dirBundler = dirBundlerWith { };
+          dirBundlerFormB = dirBundlerWith { stripWayland = true; };
         }
       );
     in
@@ -394,6 +430,7 @@
         , lcnViewKit
         , qtHostPkg
         , lcnQtEmbed
+        , lcnQtEmbedFormB
         , lcnCommonPkg
         , logosCppGenPkg
         , uiContractsPkg
@@ -416,10 +453,12 @@
         , appDeliveryDemoQ5
         , appBlockchainUiQ5
         , appOpenmetricsUiQ5
+        , appLezWalletUiQ5
         , installerClientHeaders
         , logosDesignSystem
         , logosQtMcp
         , dirBundler
+        , dirBundlerFormB
         }:
         let
           common = import ./nix/default.nix { inherit pkgs; };
@@ -456,6 +495,29 @@
 
           launcherPkg = import ./nix/launcher.nix {
             inherit pkgs common src logosSdkCpp lcnQtHost;
+          };
+
+          # [LFB-C1..C4] Linux Form B (non-Wayland, shared `"ui"` host group matching macOS):
+          # zero Qt6::WaylandCompositor, zero qtwayland, zero lcn-qt-view-host!
+          shellModuleFormB = import ./nix/shell-module.nix {
+            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg;
+            lcnQtEmbed = lcnQtEmbedFormB;
+            portable = false;
+            useFormB = true;
+          };
+
+          shellModuleFormBPortable = import ./nix/shell-module.nix {
+            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg;
+            lcnQtEmbed = lcnQtEmbedFormB;
+            portable = true;
+            useFormB = true;
+          };
+
+          launcherPkgFormB = import ./nix/launcher.nix {
+            inherit pkgs common src logosSdkCpp lcnQtHost;
+            useFormB = true;
           };
 
           # Stages an LGX v1 built-in UI app (resources + ui/basecamp-app.cbor +
@@ -659,6 +721,7 @@ PY
             appOpenmetricsUiQ5
             appBlockchainUiQ5
             appDeliveryDemoQ5
+            appLezWalletUiQ5
           ];
 
           appStage2 = import ./nix/app.nix {
@@ -705,6 +768,24 @@ PY
             shellModule = shellModulePortable;
           };
 
+          appFormB = import ./nix/app-b1.nix {
+            inherit pkgs common src qtHostPkg mainUIPluginShell
+                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+            shellModule = shellModuleFormB;
+            launcherPkg = launcherPkgFormB;
+            useFormB = true;
+          };
+
+          appDistributedFormB = import ./nix/app-b1.nix {
+            inherit pkgs common src qtHostPkg mainUIPluginShell
+                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+            shellModule = shellModuleFormBPortable;
+            launcherPkg = launcherPkgFormB;
+            useFormB = true;
+          };
+
           appMockPortable = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg
@@ -719,9 +800,11 @@ PY
           });
 
           binBundleDir = withMainProgram (dirBundler appDistributed);
+          binBundleDirFormB = withMainProgram (dirBundlerFormB appDistributedFormB);
           binBundleDirMock = withMainProgram (dirBundler appMockPortable);
 
           symbolGate = import ./nix/symbol-gate.nix { inherit pkgs; appPkg = app; };
+          symbolGateFormB = import ./nix/symbol-gate.nix { inherit pkgs; appPkg = appFormB; };
           symbolGateNegative = import ./nix/symbol-gate.nix {
             inherit pkgs; appPkg = app; negativeControl = true;
           };
@@ -736,6 +819,20 @@ PY
             bundlePkg = binBundleDir;
             label = "bundle";
           };
+          shellSingleImageGateFormB = import ./nix/shell-single-image-gate.nix {
+            inherit pkgs qtHostPkg lcnQtHost lcnViewKit;
+            shellModule = shellModuleFormB;
+            bundlePkg = appFormB;
+            useFormB = true;
+            label = "form-b";
+          };
+          shellSingleImageGateBundleFormB = import ./nix/shell-single-image-gate.nix {
+            inherit pkgs qtHostPkg lcnQtHost lcnViewKit;
+            shellModule = shellModuleFormBPortable;
+            bundlePkg = binBundleDirFormB;
+            useFormB = true;
+            label = "bundle-form-b";
+          };
           shellSingleImageGateNegative = import ./nix/shell-single-image-gate.nix {
             inherit pkgs shellModule qtHostPkg lcnQtHost lcnViewKit;
             bundlePkg = app;
@@ -749,14 +846,16 @@ PY
             logosUiContracts = logos-ui-contracts.packages.${system}.default;
           };
 
-          # [q1 item 5 plan §9.9] Qt's QML debugger and preview stay off in what is released.
+          # [q1 item 5 plan §9.9, LFB-C2] Qt's QML debugger and preview stay off in what is released.
           qmlDebuggerTest = import ./nix/qml-debugger-test.nix {
             inherit pkgs;
             appPkg = appStage2;
-            appPkgs = [ app appDistributed appStage2 ];
+            appPkgs = [ app appDistributed appStage2 ]
+              ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ appFormB appDistributedFormB ];
           };
 
           linkGate = import ./nix/link-gate.nix { inherit pkgs; bundlePkg = app; };
+          linkGateFormB = import ./nix/link-gate.nix { inherit pkgs; bundlePkg = appFormB; };
           linkGateNegative = import ./nix/link-gate.nix {
             inherit pkgs; bundlePkg = app; negativeControl = true;
           };
@@ -789,8 +888,16 @@ PY
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
                     appPackageManagerUiQ5 appAppManagerUiQ5 appStorageUiQ5 appChatUiQ5
-                    appOpenmetricsUiQ5 appBlockchainUiQ5 appDeliveryDemoQ5;
+                    appOpenmetricsUiQ5 appBlockchainUiQ5 appDeliveryDemoQ5 appLezWalletUiQ5;
             appPkg = app;
+          };
+
+          b2FormBE2ETest = import ./nix/b2-form-b-e2e-test.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
+                    appPackageManagerUiQ5 appAppManagerUiQ5 appStorageUiQ5 appChatUiQ5
+                    appOpenmetricsUiQ5 appBlockchainUiQ5 appDeliveryDemoQ5 appLezWalletUiQ5;
+            appPkg = appFormB;
           };
 
           qmlTests = import ./nix/qml-tests.nix {
@@ -999,6 +1106,54 @@ PY
             desktopFile = ./assets/logos-basecamp.desktop;
             icon = ./app/icons/logos.png;
           };
+
+          # [LFB-C1..C4] Linux Form B (non-Wayland, shared `"ui"` host group matching macOS)
+          app-form-b = appFormB;
+          bin-bundle-dir-form-b = binBundleDirFormB;
+          bin-appimage-form-b = nix-bundle-appimage.lib.${system}.mkAppImage {
+            drv = appDistributedFormB;
+            name = "logos-basecamp-form-b";
+            bundle = dirBundlerFormB appDistributedFormB;
+            desktopFile = ./assets/logos-basecamp.desktop;
+            icon = ./app/icons/logos.png;
+          };
+          symbol-gate-form-b = symbolGateFormB;
+          link-gate-form-b = linkGateFormB;
+          shell-single-image-gate-form-b = shellSingleImageGateFormB;
+          shell-single-image-gate-bundle-form-b = shellSingleImageGateBundleFormB;
+          glibc-gate-form-b = import ./nix/glibc-gate.nix { inherit pkgs; bundle = binBundleDirFormB; };
+          host-sonames-gate-form-b = import ./nix/host-sonames.nix {
+            inherit pkgs;
+            bundle = binBundleDirFormB;
+            list = ./nix/host-libraries-form-b.txt;
+          };
+          # [LFB-C3] Airtight zero-Wayland bundle audit (closes host-sonames carried-lib loophole)
+          # + planted negative control proving `host-sonames-gate-form-b` rejects Form A `binBundleDir`!
+          no-wayland-gate-form-b = pkgs.runCommand "logos-basecamp-no-wayland-gate-form-b" {
+            nativeBuildInputs = [ pkgs.binutils-unwrapped pkgs.coreutils pkgs.findutils pkgs.gawk pkgs.gnugrep pkgs.gnused ];
+          } ''
+            set -euo pipefail
+            if find "${binBundleDirFormB}" -mindepth 1 -iname '*wayland*' | grep -q .; then
+              echo "FAIL (LFB-C3): Wayland file(s) carried inside bin-bundle-dir-form-b:" >&2
+              find "${binBundleDirFormB}" -mindepth 1 -iname '*wayland*' >&2
+              exit 1
+            fi
+            if [ -e "${binBundleDirFormB}/bin/lcn-qt-view-host" ]; then
+              echo "FAIL (LFB-C3): lcn-qt-view-host present in bin-bundle-dir-form-b" >&2
+              exit 1
+            fi
+            # Planted negative control: `host-libraries-form-b.txt` MUST reject Form A `binBundleDir`
+            # specifically because Form A needs `libwayland-client.so.0`.
+            rc=0
+            HOST_LIBS=${./nix/host-libraries-form-b.txt} HOST_ARCH=${pkgs.stdenv.hostPlatform.parsed.cpu.name} \
+              bash ${./nix/host-sonames.sh} "${binBundleDir}" > neg.report || rc=$?
+            [ "$rc" -eq 1 ] || { echo "FAIL: negative control did not reject Form A bundle (rc=$rc)"; cat neg.report; exit 1; }
+            grep -q 'unlisted libwayland-client\.so\.0' neg.report || {
+              echo "FAIL: negative control rejected Form A bundle for wrong reason:"; cat neg.report; exit 1;
+            }
+            echo "no-wayland-gate-form-b: PASS (zero *wayland* files in bin-bundle-dir-form-b; planted negative control rejected Form A with unlisted libwayland-client.so.0)" | tee "$out"
+          '';
+          b2-form-b-e2e-test = b2FormBE2ETest;
         }
         // lib.optionalAttrs pkgs.stdenv.isDarwin {
           bin-macos-app = (nix-bundle-macos-app.lib.${system}.mkMacOSApp {
@@ -1237,7 +1392,7 @@ PY
         };
       };
 
-      apps = forAllSystems ({ system, ... }: {
+      apps = forAllSystems ({ pkgs, system, ... }: {
         default = {
           type = "app";
           program = "${self.packages.${system}.app}/bin/LogosBasecamp";
@@ -1245,6 +1400,11 @@ PY
         app-mock = {
           type = "app";
           program = "${self.packages.${system}.app-mock}/bin/LogosBasecamp";
+        };
+      } // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+        app-form-b = {
+          type = "app";
+          program = "${self.packages.${system}.app-form-b}/bin/LogosBasecamp";
         };
       });
 
@@ -1298,6 +1458,17 @@ PY
         b2-e2e-test = self.packages.${system}.b2-e2e-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
+        # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check
+        symbol-gate-form-b = self.packages.${system}.symbol-gate-form-b;
+        link-gate-form-b = self.packages.${system}.link-gate-form-b;
+        shell-single-image-gate-form-b = self.packages.${system}.shell-single-image-gate-form-b;
+        shell-single-image-gate-bundle-form-b = self.packages.${system}.shell-single-image-gate-bundle-form-b;
+        glibc-gate-form-b = self.packages.${system}.glibc-gate-form-b;
+        host-sonames-gate-form-b = self.packages.${system}.host-sonames-gate-form-b;
+        no-wayland-gate-form-b = self.packages.${system}.no-wayland-gate-form-b;
+        b2-form-b-e2e-test = self.packages.${system}.b2-form-b-e2e-test;
+        bin-bundle-dir-form-b = self.packages.${system}.bin-bundle-dir-form-b;
+        bin-appimage-form-b = self.packages.${system}.bin-appimage-form-b;
       } // lib.optionalAttrs pkgs.stdenv.isDarwin {
         bin-macos-app = self.packages.${system}.bin-macos-app;
       });

@@ -20,15 +20,18 @@
 , qtHostPkg       # packages.<sys>.qt-host (`include/lcn/trusted_qt_host.h`, `include/lcn/form_b_host.h`)
 , portable ? false
 , buildStatic ? false
+, useFormB ? false
 }:
 
 let
   buildInfoHeader = import ./build-info.nix { inherit pkgs buildInfo; };
   stdenv = common.stdenv;
   isLinux = stdenv.hostPlatform.isLinux;
+  isLinuxFormB = isLinux && useFormB;
+  withFormAWayland = isLinux && !useFormB;
 in
 stdenv.mkDerivation {
-  pname = "logos-basecamp-shell-module";
+  pname = "logos-basecamp-shell-module" + pkgs.lib.optionalString isLinuxFormB "-form-b";
   version = common.version;
 
   inherit src;
@@ -49,7 +52,7 @@ stdenv.mkDerivation {
     lcnViewKit
     lcnQtEmbed
     qtHostPkg
-  ] ++ pkgs.lib.optionals isLinux [
+  ] ++ pkgs.lib.optionals withFormAWayland [
     pkgs.qt6.qtwayland
     pkgs.wayland
   ];
@@ -77,6 +80,7 @@ stdenv.mkDerivation {
       -DQT_QML_NO_QML_PREVIEW=ON \
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
       -DBASECAMP_SHELL_BUILD_STATIC=${if buildStatic then "ON" else "OFF"} \
+      -DBASECAMP_LINUX_FORM_B=${if isLinuxFormB then "ON" else "OFF"} \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}"

@@ -184,7 +184,6 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         } else {
             qtHostEnv = {
                 "DISPLAY",
-                "WAYLAND_DISPLAY",
                 "XDG_RUNTIME_DIR",
                 "XDG_SESSION_TYPE",
                 "QT_QPA_PLATFORM",
@@ -197,6 +196,11 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
                 "SSL_CERT_DIR",
                 "HOME",
             };
+            // [LFB-C3] Omit WAYLAND_DISPLAY in Linux Form B (zero-Wayland XCB bundle) so Qt never
+            // probes a missing libqwayland plugin on Wayland desktops; keep it on Form A.
+            if (!(isLinuxEffective && formB)) {
+                qtHostEnv.push_back("WAYLAND_DISPLAY");
+            }
             if (isLinuxEffective && spec.forwardLdLibraryPathToQtHost) {
                 qtHostEnv.push_back("LD_LIBRARY_PATH");
             }

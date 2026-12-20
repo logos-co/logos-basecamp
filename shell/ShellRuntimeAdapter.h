@@ -81,7 +81,7 @@ public:
                         std::string nodeMode,
                         QObject* parent = nullptr,
                         bool useFormBGroup =
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
                             false
 #else
                             true
@@ -115,6 +115,12 @@ public:
                          std::function<void(bool ok, const QString& error)> onDone = {});
     void recoverModuleAsync(const QString& instanceId,
                             std::function<void(bool ok, const QString& error)> onDone = {});
+    // [RUN-0994, RUN-0995, LFB-C4] Queries `get_execution_summary` to determine authoritatively
+    // whether `instanceId` is backed by a package (`selection.package.{package, version}`) or is
+    // a non-package offline built-in (`pkgName.isEmpty()`). Fails closed on RC/decode error.
+    void getExecutionSummaryPackageAsync(
+        const QString& instanceId,
+        std::function<void(bool ok, const QString& pkgName, const QString& pkgVersion, const QString& error)> onDone);
 
     // Cached snapshot of module records (updated from `list_modules` & RC event subscriptions).
     std::vector<ShellModuleRecord> cachedModules() const;

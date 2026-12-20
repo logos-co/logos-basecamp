@@ -4,13 +4,15 @@
 , src
 , logosSdkCpp
 , lcnQtHost
+, useFormB ? false
 }:
 
 let
   stdenv = common.stdenv;
+  isLinuxFormB = stdenv.hostPlatform.isLinux && useFormB;
 in
 stdenv.mkDerivation {
-  pname = "logos-basecamp-launcher";
+  pname = "logos-basecamp-launcher" + pkgs.lib.optionalString isLinuxFormB "-form-b";
   version = common.version;
 
   inherit src;
@@ -38,7 +40,8 @@ stdenv.mkDerivation {
       -DCMAKE_BUILD_TYPE=Release \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp}" \
-      -DLCN_BLAKE3_DIR="${lcnQtHost}"
+      -DLCN_BLAKE3_DIR="${lcnQtHost}" \
+      -DBASECAMP_LINUX_FORM_B=${if isLinuxFormB then "ON" else "OFF"}
     runHook postConfigure
   '';
 

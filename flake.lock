@@ -494,6 +494,52 @@
         "type": "github"
       }
     },
+    "logos-lez-wallet-ui": {
+      "inputs": {
+        "intents-module": [
+          "logos-intents-module"
+        ],
+        "logos-core-nim": [
+          "logos-core-nim"
+        ],
+        "logos-module-builder": [
+          "logos-module-builder"
+        ],
+        "logos-sdk-common": [
+          "logos-sdk-common"
+        ],
+        "logos-sdk-cpp": [
+          "logos-sdk-cpp"
+        ],
+        "logos-ui-contracts": [
+          "logos-ui-contracts"
+        ],
+        "logos-view-module": [
+          "logos-view-module"
+        ],
+        "logos-view-module-runtime": [
+          "logos-view-module-runtime"
+        ],
+        "nixpkgs": [
+          "logos-sdk-common",
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797791352,
+        "narHash": "sha256-8MDZnQ32BBR2quvOJbq/yn9AeEIO/CaUsXFL29iJVRE=",
+        "owner": "dlipicar",
+        "repo": "logos-execution-zone-wallet-ui",
+        "rev": "2db7d056195d2e8f159dd3010c06ea865f895477",
+        "type": "github"
+      },
+      "original": {
+        "owner": "dlipicar",
+        "ref": "logos-core-nim",
+        "repo": "logos-execution-zone-wallet-ui",
+        "type": "github"
+      }
+    },
     "logos-lidl": {
       "inputs": {
         "logos-nix": [
@@ -1884,17 +1930,17 @@
         "nixpkgs": "nixpkgs_23"
       },
       "locked": {
-        "lastModified": 1797691105,
-        "narHash": "sha256-GMyOayRjr0ZX2oq6MsEYvcpU5tNrW4PDxB3bh9dPAu0=",
+        "lastModified": 1797793122,
+        "narHash": "sha256-Y1HTehb/+FA/KaTUmmRsI0MfurZ/Yyh5jhq2Y8OG1OM=",
         "owner": "logos-co",
         "repo": "logos-qt-host",
-        "rev": "e1f2801f3c39104dc5d38614f5169a55e9e2e4bf",
+        "rev": "90caf50a1526248078025b2bc08cf440cdd4fbfb",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
         "repo": "logos-qt-host",
-        "rev": "e1f2801f3c39104dc5d38614f5169a55e9e2e4bf",
+        "rev": "90caf50a1526248078025b2bc08cf440cdd4fbfb",
         "type": "github"
       }
     },
@@ -3699,6 +3745,7 @@
         "logos-delivery-demo": "logos-delivery-demo",
         "logos-design-system": "logos-design-system_2",
         "logos-intents-module": "logos-intents-module",
+        "logos-lez-wallet-ui": "logos-lez-wallet-ui",
         "logos-module-builder": "logos-module-builder",
         "logos-nix": "logos-nix_20",
         "logos-package-manager-ui": "logos-package-manager-ui",

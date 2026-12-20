@@ -48,6 +48,11 @@ find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 
+option(BASECAMP_LINUX_FORM_B "Build Linux Form B (non-Wayland shared host group 'ui') shell" OFF)
+if(BASECAMP_LINUX_FORM_B)
+    add_compile_definitions(LOGOS_LINUX_FORM_B=1)
+endif()
+
 find_package(LcnQtEmbed CONFIG REQUIRED)
 set(SHELL_EXTRA_SOURCES
     ../app/dialogs/TrustedWindowShareDialog.h
@@ -56,7 +61,7 @@ set(SHELL_EXTRA_SOURCES
     ../app/views/FormBViewManager.cpp
 )
 set(SHELL_EXTRA_LIBS LcnQt::embed)
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT BASECAMP_LINUX_FORM_B)
     list(APPEND SHELL_EXTRA_SOURCES
         ../app/views/FormAViewManager.h
         ../app/views/FormAViewManager.cpp

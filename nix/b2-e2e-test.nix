@@ -1,5 +1,5 @@
 # Live Linux Form A E2E test for Phase 5 Step `B2` Wave 3 (`G1280`–`G1286`):
-# Exercises ALL 7 real ported multi-module Q5 `.lgx` UI apps on the real cut-over B1 `app`:
+# Exercises ALL 8 real ported multi-module Q5 `.lgx` UI apps on the real cut-over B1 `app`:
 #   Built-in Q5 system apps (configured in `daemon-config.cbor` with `B2-C4` read-only S22 policy):
 #     1. `logos-package-manager-ui` (`package_manager_ui_backend` + `package_manager_ui_view`)
 #     2. `logos-app-manager-ui`     (`app_manager_ui_backend`     + `app_manager_ui_view`)
@@ -10,6 +10,7 @@
 #     5. `openmetrics-ui`           (`openmetrics_ui_backend`     + `openmetrics_ui_view`)
 #     6. `logos-blockchain-ui`      (`blockchain_ui_backend`      + `blockchain_ui_view`)
 #     7. `logos-delivery-demo`      (`delivery_demo_backend`      + `delivery_demo_view`, O4 `consent_prompt`)
+#     8. `logos-lez-wallet-ui`      (`lez_wallet_ui_backend`      + `lez_wallet_ui_view`, O4 `consent_prompt`)
 { pkgs
 , common
 , src
@@ -29,6 +30,7 @@
 , appOpenmetricsUiQ5
 , appBlockchainUiQ5
 , appDeliveryDemoQ5
+, appLezWalletUiQ5
 }:
 
 let
@@ -131,10 +133,10 @@ EOF
     else if stdenv.hostPlatform.system == "aarch64-linux" then "linux-aarch64"
     else "darwin-arm64";
 
-  # Sign all 5 user apps (and verify all 7 `app-lgx` packages' stubs & QML dirs!) into a local-store
+  # Sign all 6 user apps (and verify all 8 `app-lgx` packages' stubs & QML dirs!) into a local-store
   # catalog signed with one ephemeral SLH-DSA-SHA2-192s key.
   appsCatalog = stdenv.mkDerivation {
-    pname = "b2-all7-q5-catalog";
+    pname = "b2-all8-q5-catalog";
     version = "1.0.0";
     dontUnpack = true;
     dontStrip = true;
@@ -155,7 +157,7 @@ EOF
       PUB_HEX=$(cat work/pubkey.hex)
 
       cat > work/trust.json <<EOF
-{"anchors":[{"kid":"b2-wave3-key","public_key":"$PUB_HEX","packages":["logos-package-manager-ui","logos-app-manager-ui","logos-storage-ui","logos-chat-ui","openmetrics-ui","logos-blockchain-ui","logos-delivery-demo"]}]}
+{"anchors":[{"kid":"b2-wave3-key","public_key":"$PUB_HEX","packages":["logos-package-manager-ui","logos-app-manager-ui","logos-storage-ui","logos-chat-ui","openmetrics-ui","logos-blockchain-ui","logos-delivery-demo","logos-lez-wallet-ui"]}]}
 EOF
 
       verify_and_pack() {
@@ -199,6 +201,7 @@ EOF
       verify_and_pack "openmetrics-ui"           "openmetrics_ui_view"     "${appOpenmetricsUiQ5}"    1
       verify_and_pack "logos-blockchain-ui"      "blockchain_ui_view"      "${appBlockchainUiQ5}"     1
       verify_and_pack "logos-delivery-demo"      "delivery_demo_view"      "${appDeliveryDemoQ5}"     1
+      verify_and_pack "logos-lez-wallet-ui"      "lez_wallet_ui_view"      "${appLezWalletUiQ5}"      1
 
       lcn-pkg repo-sync \
         --dir:work/repo \
@@ -290,11 +293,11 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
     done
   }
 
-  echo "== Stage 1: Verify real B1+B2 bundle layout (all 7 Q5 .lgx + 2 built-in Q5 apps, ZERO Stage 2) =="
+  echo "== Stage 1: Verify real B1+B2 bundle layout (all 8 Q5 .lgx + 2 built-in Q5 apps, ZERO Stage 2) =="
   PRE_COUNT=$(find "$BUNDLE/share/logos-basecamp/preinstalled" -maxdepth 1 -type f -name '*.lgx' | wc -l | tr -d ' ')
   echo "Staged preinstalled Q5 .lgx count: $PRE_COUNT"
-  [ "$PRE_COUNT" -eq 7 ] || { echo "FAIL: expected 7 preinstalled Q5 .lgx packages, got $PRE_COUNT"; exit 1; }
-  for name in logos-package-manager-ui logos-app-manager-ui logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo; do
+  [ "$PRE_COUNT" -eq 8 ] || { echo "FAIL: expected 8 preinstalled Q5 .lgx packages, got $PRE_COUNT"; exit 1; }
+  for name in logos-package-manager-ui logos-app-manager-ui logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui; do
     ls "$BUNDLE/share/logos-basecamp/preinstalled/$name-"*.lgx >/dev/null 2>&1 || {
       echo "FAIL: missing preinstalled .lgx for $name"; exit 1;
     }
@@ -429,7 +432,7 @@ for needle in [
 print("  [OK] Verified daemon-config.cbor B2-C4 PM readers & intents policy for package_manager_ui & app_manager_ui!")
 PY
 
-  echo "== Stage 3: Load 5 User Q5 Apps into Local Store & Install ALL 5 via Live StoreOrder + D1 + Option A2 =="
+  echo "== Stage 3: Load 6 User Q5 Apps into Local Store & Install ALL 6 via Live StoreOrder + D1 + Option A2 =="
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop --wait
   for _ in $(seq 1 40); do
     if ! pgrep -f "$SESS" >/dev/null 2>&1; then break; fi
@@ -441,7 +444,7 @@ PY
   CAT_HEX=$(tr -d '\r\n' < "${appsCatalog}/catalog.hex")
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" trust anchor add \
     --kid b2-wave3-key --key "$PUBKEY_HEX" --development \
-    logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo
+    logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
   cp -L "${appsCatalog}/objects/"* "$SESS/state/local-store/"
   chmod 0600 "$SESS/state/local-store/"*
 
@@ -462,7 +465,8 @@ PY
     "logos-chat-ui:chat_ui_backend:chat_ui_view" \
     "openmetrics-ui:openmetrics_ui_backend:openmetrics_ui_view" \
     "logos-blockchain-ui:blockchain_ui_backend:blockchain_ui_view" \
-    "logos-delivery-demo:delivery_demo_backend:delivery_demo_view"; do
+    "logos-delivery-demo:delivery_demo_backend:delivery_demo_view" \
+    "logos-lez-wallet-ui:lez_wallet_ui_backend:lez_wallet_ui_view"; do
     IFS=: read -r pkg backMod viewMod <<< "$spec"
     ver=$(jq -r --arg p "$pkg" '.entries[] | select(.package == $p) | .version' "${appsCatalog}/catalog.json")
     test -n "$ver" || { echo "FAIL: $pkg missing from catalog.json"; exit 1; }
@@ -496,6 +500,12 @@ assert "target_instance" not in chans[0] or chans[0]["target_instance"] is None,
 assert chans[0]["require_display"] is True, chans
 PY
 
+    # Defer opening `logos-delivery-demo` until Stage 4c so it opens freshly into foreground
+    # right after Stage 4b tests `logos-lez-wallet-ui` (avoids reopening an existing tab whose view was stopped).
+    if [ "$pkg" = "logos-delivery-demo" ]; then
+      continue
+    fi
+
     # Open app via `basecamp://app/<pkg>` through `basecamp_shell` (`PackageCoordinator` Q5 discovery!)
     OPEN_OUT=$(printf 'basecamp://app/%s' "$pkg" | \
       "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
@@ -519,30 +529,89 @@ assert doc.get("status") == "ok" and isinstance(doc.get("result"), dict), f"{sys
 PY
     echo "   [OK] $pkg@$ver live in sandboxed lcn-qt-view-host ($viewInst) + backend ($backInst) + get_view_state OK!"
 
-    # Keep `logos-delivery-demo` open for Stage 4 O4 `consent_prompt` verification; stop the others.
-    if [ "$pkg" != "logos-delivery-demo" ]; then
+    # Keep `logos-lez-wallet-ui` (last opened, so foreground!) open for Stage 4 O4 verification;
+    # stop all other views so Stage 4 can reopen `logos-delivery-demo` cleanly into foreground.
+    if [ "$pkg" != "logos-lez-wallet-ui" ]; then
       "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop "$viewMod" --instance "$viewInst" >/dev/null
     fi
   done
 
-  echo "== Stage 4: Verify O4 delivery_demo_backend -> consent_prompt on basecamp_shell & ZERO shell grants =="
+  echo "== Stage 4: Verify O4 delivery_demo & lez_wallet_ui -> consent_prompt on basecamp_shell & ZERO shell grants =="
   DELIV_BACK="''${INSTALLED_BACK[logos-delivery-demo]}"
   DELIV_VIEW="''${INSTALLED_VIEW[logos-delivery-demo]}"
+  LEZ_BACK="''${INSTALLED_BACK[logos-lez-wallet-ui]}"
+  LEZ_VIEW="''${INSTALLED_VIEW[logos-lez-wallet-ui]}"
 
-  # 4a. Verify `basecamp_shell` holds ZERO grants to `delivery_demo_backend` or `rln_module`,
-  #     and `delivery_demo_backend` holds `consent_prompt` pinned to `"shell"` with NO commitment retention!
+  # 4a. Verify `basecamp_shell` holds ZERO grants to `delivery_demo_backend`, `rln_module`,
+  #     `lez_wallet_ui_backend`, or `lez_core`, and both backends hold `consent_prompt` pinned
+  #     to `"shell"` with NO commitment retention!
   GRANTS_JSON=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json grant list || true)
   python3 - "$SESS/daemon-config.cbor" "$GRANTS_JSON" "$DELIV_BACK" <<'PY'
 import json, sys
 raw_cfg = open(sys.argv[1], "rb").read()
 assert b"delivery_demo" not in raw_cfg, "daemon-config.cbor must NOT grant shell access to delivery_demo"
 assert b"rln_module" not in raw_cfg, "daemon-config.cbor must NOT grant shell access to rln_module"
+assert b"lez_wallet_ui" not in raw_cfg, "daemon-config.cbor must NOT grant shell access to lez_wallet_ui"
+assert b"lez_core" not in raw_cfg, "daemon-config.cbor must NOT grant shell access to lez_core"
 assert b"basecamp.sensitive.prompt" not in raw_cfg, "basecamp.sensitive.prompt leaked into daemon-config.cbor"
-print("Verified daemon-config.cbor has ZERO shell grants to delivery_demo/rln_module and ZERO basecamp.sensitive.prompt!")
+print("Verified daemon-config.cbor has ZERO shell grants to delivery_demo/rln_module/lez_wallet_ui/lez_core and ZERO basecamp.sensitive.prompt!")
 PY
 
-  # 4b. Remote-mode fast refusal (`G327`): `set_remote_mode(true)` -> `unlock_keystore` returns `remote-refused`
-  #     WITHOUT invoking `consent_prompt`!
+  # 4b. [CW-C3] `lez_wallet_ui_backend` (currently foreground) G327 remote-mode fast refusal
+  #     + live O4 `consent_prompt` round-trip!
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call lez_wallet_ui_backend set_remote_mode \
+    --instance "$LEZ_BACK" remote_mode=true
+  LEZ_REMOTE_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call lez_wallet_ui_backend open_wallet \
+    --instance "$LEZ_BACK")
+  echo "remote-mode lez open_wallet -> $LEZ_REMOTE_OUT"
+  python3 - "$LEZ_REMOTE_OUT" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+f = doc.get("result", {}).get("failure", {})
+assert f.get("code") == "remote-refused", f"expected remote-refused, got {doc}"
+print("Verified G327 remote-mode refusal in live lez_wallet_ui_backend!")
+PY
+  if grep -q "consent_prompt:.*module=lez_wallet_ui_backend" "$SESS/logs/"* 2>/dev/null; then
+    echo "FAIL (G327): consent_prompt was invoked while lez_wallet_ui_backend was in remote_mode!"
+    exit 1
+  fi
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call lez_wallet_ui_backend set_remote_mode \
+    --instance "$LEZ_BACK" remote_mode=false
+  set +e
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 5s call lez_wallet_ui_backend open_wallet \
+    --instance "$LEZ_BACK" >/dev/null 2>&1
+  set -e
+  sleep 0.5
+  if ! grep -Eq "consent_prompt:.*module=lez_wallet_ui_backend.*purpose=unlock.*dialog_shown=true" "$SESS/logs/"*; then
+    echo "FAIL (O4/CW-C3): lez_wallet_ui_backend.open_wallet did NOT trigger basecamp_shell consent_prompt dialog!"
+    grep -i "consent_prompt\|lez_wallet_ui" "$SESS/logs/"* || true
+    exit 1
+  fi
+  echo "Verified LIVE O4 flow: lez_wallet_ui_backend.open_wallet -> basecamp_shell consent_prompt (dialog_shown=true)!"
+
+  # 4c. Stop `lez_wallet_ui_view` and freshly open `logos-delivery-demo` (6th user app) into foreground,
+  #     verify sandboxed view host + `get_view_state`, then verify G327 remote-mode fast refusal
+  #     & live O4 `consent_prompt` on `delivery_demo_backend`!
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop lez_wallet_ui_view --instance "$LEZ_VIEW" >/dev/null
+  DELIV_OPEN=$(printf 'basecamp://app/logos-delivery-demo' | \
+    "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
+      --instance shell --contract "$LINK_ROOT" url=@-)
+  echo "   open_link basecamp://app/logos-delivery-demo -> $DELIV_OPEN"
+  python3 - "$DELIV_OPEN" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc["status"] == "ok" and doc["result"]["accepted"] is True, doc
+PY
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait delivery_demo_backend --instance "$DELIV_BACK" --state ready
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait delivery_demo_view --instance "$DELIV_VIEW" --state ready
+  assert_view_hosts_confined
+  STATE_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call delivery_demo_backend get_view_state --instance "$DELIV_BACK")
+  python3 - "$STATE_OUT" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+assert doc.get("status") == "ok" and isinstance(doc.get("result"), dict), f"logos-delivery-demo get_view_state failed: {doc}"
+PY
+  echo "   [OK] logos-delivery-demo@''${INSTALLED_VER[logos-delivery-demo]} live in sandboxed lcn-qt-view-host ($DELIV_VIEW) + backend ($DELIV_BACK) + get_view_state OK!"
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call delivery_demo_backend set_remote_mode \
     --instance "$DELIV_BACK" remote_mode=true
   REMOTE_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call delivery_demo_backend unlock_keystore \
@@ -559,11 +628,6 @@ PY
     echo "FAIL (G327): consent_prompt was invoked while delivery_demo_backend was in remote_mode!"
     exit 1
   fi
-
-  # 4c. Live O4 `consent_prompt` round-trip: reset `remote_mode=false`, invoke `unlock_keystore({})`,
-  #     verify `basecamp_shell` receives the authenticated `consent_prompt` call from
-  #     `delivery_demo_backend` and opens `ConsentPromptDialog` (`dialog_shown=true`), then cancel
-  #     cleanly via deadline and verify ZERO `basecamp.sensitive.prompt` and ZERO leaked failure codes!
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call delivery_demo_backend set_remote_mode \
     --instance "$DELIV_BACK" remote_mode=false
   set +e
@@ -589,9 +653,10 @@ PY
     exit 1
   fi
 
-  echo "== Stage 5: Clean LIFO Uninstall of all 5 Installed Q5 Apps & Clean Managed Shutdown =="
+  echo "== Stage 5: Clean LIFO Uninstall of all 6 Installed Q5 Apps & Clean Managed Shutdown =="
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop delivery_demo_view --instance "$DELIV_VIEW" >/dev/null || true
-  for pkg in logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo; do
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop lez_wallet_ui_view --instance "$LEZ_VIEW" >/dev/null || true
+  for pkg in logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui; do
     ver="''${INSTALLED_VER[$pkg]}"
     "${storeDriver}/bin/b1_store_driver" uninstall-expect-ok "$SESS" "$DECL_CBOR" "$pkg" "$ver"
     echo "  [OK] LIFO uninstalled $pkg@$ver"
@@ -614,7 +679,7 @@ PY
     exit 1
   fi
 
-  echo "=== B2 WAVE 3 ALL-7-APPS LINUX FORM A E2E TEST: ALL 5 STAGES PASSED! ==="
+  echo "=== B2 WAVE 3 ALL-8-APPS LINUX FORM A E2E TEST: ALL 5 STAGES PASSED! ==="
   mkdir -p "$out"
   echo ok > "$out/result"
 ''

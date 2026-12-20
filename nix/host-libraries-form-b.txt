@@ -1,0 +1,45 @@
+# [G1202, LFB-C3] Host libraries for the Linux Form B (non-Wayland, shared `"ui"` host group)
+# Basecamp bundle on Ubuntu 26.04: identical to `nix/host-libraries.txt` MINUS `libwayland-client.so.0`.
+# `host-sonames-gate-form-b` holds `bin-bundle-dir-form-b` to this list both ways (paired with an
+# explicit zero-`*wayland*` filename audit), proving zero Wayland library is needed or carried.
+
+# glibc
+ld-linux-x86-64.so.2 libc6 x86_64
+ld-linux-aarch64.so.1 libc6 aarch64
+libc.so.6 libc6
+libdl.so.2 libc6
+libm.so.6 libc6
+libpthread.so.0 libc6
+libresolv.so.2 libc6
+librt.so.1 libc6
+
+# the C++ runtime
+libstdc++.so.6 libstdc++6
+libgcc_s.so.1 libgcc-s1
+
+# graphics
+libdrm.so.2 libdrm2
+libEGL.so.1 libegl1
+libgbm.so.1 libgbm1
+libGLX.so.0 libglx0
+libOpenGL.so.0 libopengl0
+libvulkan.so.1 libvulkan1
+run-time libegl-mesa0
+run-time libgl1
+run-time libgl1-mesa-dri
+
+# fonts and text
+libfontconfig.so.1 libfontconfig1
+libfreetype.so.6 libfreetype6
+libfribidi.so.0 libfribidi0
+libharfbuzz.so.0 libharfbuzz0b
+run-time fontconfig-config
+run-time fonts-dejavu-core
+
+# the X11 client libraries (ZERO Wayland!)
+libX11.so.6 libx11-6
+libX11-xcb.so.1 libx11-xcb1
+libxcb.so.1 libxcb1
+
+# the AppImage file itself
+run-time fuse3

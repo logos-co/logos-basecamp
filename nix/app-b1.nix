@@ -20,14 +20,17 @@
 , lcnViewKit ? null
 , builtInQ5Apps ? []
 , preinstalledQ5Apps ? []
+, useFormB ? false
 }:
 
 let
   stdenv = common.stdenv;
+  isLinux = stdenv.hostPlatform.isLinux;
+  isLinuxFormB = isLinux && useFormB;
   ext = if stdenv.hostPlatform.isDarwin then "dylib" else "so";
 in
 stdenv.mkDerivation {
-  pname = "logos-basecamp";
+  pname = "logos-basecamp" + pkgs.lib.optionalString isLinuxFormB "-form-b";
   version = common.version;
 
   dontUnpack = true;
@@ -45,7 +48,7 @@ stdenv.mkDerivation {
   passthru = {
     extraDirs = [ "libexec" "lib/logos-core" "modules" "plugins" "share/logos-basecamp" "share/logos-core" ];
     extraClosurePaths = [ pkgs.qt6.qtsvg ]
-      ++ pkgs.lib.optionals stdenv.isLinux [ pkgs.qt6.qtwayland ];
+      ++ pkgs.lib.optionals (isLinux && !useFormB) [ pkgs.qt6.qtwayland ];
   };
 
   installPhase = ''
@@ -60,10 +63,10 @@ stdenv.mkDerivation {
     cp -L "${launcherPkg}/bin/LogosBasecamp" "$out/bin/LogosBasecamp"
     chmod 0755 "$out/bin/LogosBasecamp"
 
-    # 2. `lcn-qt-host`, Linux Form A `lcn-qt-view-host`, and `liblcn_qml_adapter`.
+    # 2. `lcn-qt-host`, Linux Form A `lcn-qt-view-host` (omitted in Form B), and `liblcn_qml_adapter`.
     cp -L "${qtHostPkg}/bin/lcn-qt-host" "$out/bin/lcn-qt-host"
     chmod 0755 "$out/bin/lcn-qt-host"
-    ${pkgs.lib.optionalString stdenv.isLinux ''
+    ${pkgs.lib.optionalString (isLinux && !useFormB) ''
       cp -L "${qtHostPkg}/bin/lcn-qt-view-host" "$out/bin/lcn-qt-view-host"
       chmod 0755 "$out/bin/lcn-qt-view-host"
     ''}
@@ -141,7 +144,7 @@ stdenv.mkDerivation {
       fi
     '') builtInQ5Apps}
 
-    # [B2 Wave 3] Stage all 7 real multi-module Q5 `.lgx` packages (from `app-lgx`) so the bundle
+    # [B2 Wave 3] Stage all 8 real multi-module Q5 `.lgx` packages (from `app-lgx`) so the bundle
     # carries every verified Q5 app archive without raw ELF exposure to `patchelf` / `glibc-gate`.
     ${pkgs.lib.optionalString (preinstalledQ5Apps != []) ''
       mkdir -p "$out/share/logos-basecamp/preinstalled"
@@ -189,7 +192,7 @@ stdenv.mkDerivation {
       fi
     ''}
 
-    ${pkgs.lib.optionalString stdenv.isLinux ''
+    ${pkgs.lib.optionalString isLinux ''
       mkdir -p "$out/share/applications" "$out/share/icons/hicolor/256x256/apps"
       if [ -f "${src}/assets/logos-basecamp.desktop" ]; then
         cp "${src}/assets/logos-basecamp.desktop" "$out/share/applications/"
@@ -197,12 +200,27 @@ stdenv.mkDerivation {
       if [ -f "${src}/app/icons/logos.png" ]; then
         cp "${src}/app/icons/logos.png" "$out/share/icons/hicolor/256x256/apps/logos-basecamp.png"
       fi
-
+    ''}
+    ${pkgs.lib.optionalString (isLinux && !useFormB) ''
       # [G1159, B1-A] Enforce zero Qt Widgets in `lcn-qt-view-host`!
       ''${READELF:-readelf} -d "$out/bin/lcn-qt-view-host" | grep NEEDED > lcn-qt-view-host-needed.txt
       grep -E 'libQt6Quick\.so' lcn-qt-view-host-needed.txt > /dev/null
       if grep -E 'libQt6(Quick)?Widgets' lcn-qt-view-host-needed.txt; then
         echo "Error: lcn-qt-view-host links Qt Widgets" >&2; exit 1
+      fi
+    ''}
+    ${pkgs.lib.optionalString isLinuxFormB ''
+      # [LFB-C2] Linux Form B (non-Wayland shared host group `"ui"`):
+      #   1. ZERO `lcn-qt-view-host` binary;
+      #   2. `lcn-qt-host` exports `lcn_form_b_host_v1` and links ZERO Wayland;
+      #   3. `libbasecamp_shell.so` links ZERO Wayland!
+      ! test -e "$out/bin/lcn-qt-view-host"
+      ''${NM:-nm} -D "$out/bin/lcn-qt-host" | grep -E 'T _*lcn_form_b_host_v1' > /dev/null
+      if ''${READELF:-readelf} -d "$out/bin/lcn-qt-host" | grep -i wayland; then
+        echo "Error: Form B lcn-qt-host links Wayland" >&2; exit 1
+      fi
+      if ''${READELF:-readelf} -d "$out/lib/logos-core/libbasecamp_shell.so" | grep -i wayland; then
+        echo "Error: Form B libbasecamp_shell.so links Wayland" >&2; exit 1
       fi
     ''}
 

@@ -1,11 +1,10 @@
 # [G1202] host-sonames-gate: the libraries the Linux bundle takes from the host, held to nix/host-libraries.txt
 # both ways (nix/host-sonames.sh). With `controls`, each control runs the same script over its own folder and
 # list, must be refused, and must print exactly its findings, as "<kind> <name>" pairs.
-{ pkgs, bundle ? null, controls ? null }:
+{ pkgs, bundle ? null, controls ? null, list ? ./host-libraries.txt }:
 let
   inherit (pkgs) lib;
   arch = pkgs.stdenv.hostPlatform.parsed.cpu.name;
-  list = ./host-libraries.txt;
   tools = [ pkgs.binutils-unwrapped pkgs.gawk pkgs.coreutils pkgs.findutils pkgs.gnused ];
 in
 if controls == null then

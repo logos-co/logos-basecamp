@@ -20,6 +20,7 @@
 , lcnViewKit ? null
 , bundlePkg ? null
 , negativeControl ? false
+, useFormB ? false
 , label ? ""
 }:
 
@@ -128,7 +129,7 @@ EOF
     fi
   ''}
 
-  ${pkgs.lib.optionalString (!isDarwin) ''
+  ${pkgs.lib.optionalString (!isDarwin && !useFormB) ''
     echo "== Check 4: lcn-qt-view-host links QtQuick and ZERO QtWidgets =="
     VH="${if bundlePkg != null then "${bundlePkg}/bin/lcn-qt-view-host" else "${qtHostPkg}/bin/lcn-qt-view-host"}"
     [ -x "$VH" ] || { bad "lcn-qt-view-host present" "MISSING"; }
@@ -143,6 +144,38 @@ EOF
       grep -E 'libQt6(Quick)?Widgets' "$TMPDIR/vh-needed.txt" | sed 's/^/    /'
     else
       note "lcn-qt-view-host zero QtWidgets" "0  OK"
+    fi
+  ''}
+  ${pkgs.lib.optionalString (!isDarwin && useFormB) ''
+    echo "== Check 4 (Linux Form B): ZERO lcn-qt-view-host, ZERO Wayland/Form A, lcn_form_b_host_v1 present =="
+    ${pkgs.lib.optionalString (bundlePkg != null) ''
+      if [ -e "${bundlePkg}/bin/lcn-qt-view-host" ]; then
+        bad "Form B zero lcn-qt-view-host" "PRESENT!"
+      else
+        note "Form B zero lcn-qt-view-host" "0  OK"
+      fi
+    ''}
+    QTH="${if bundlePkg != null then "${bundlePkg}/bin/lcn-qt-host" else "${qtHostPkg}/bin/lcn-qt-host"}"
+    if ${tp}nm -D "$QTH" | grep -qE 'T _*lcn_form_b_host_v1'; then
+      note "lcn-qt-host exports lcn_form_b_host_v1" "OK"
+    else
+      bad "lcn-qt-host exports lcn_form_b_host_v1" "MISSING"
+    fi
+    if ${tp}readelf -d "$QTH" | grep -qi wayland; then
+      bad "lcn-qt-host zero Wayland DT_NEEDED" "LINKED WAYLAND!"
+    else
+      note "lcn-qt-host zero Wayland DT_NEEDED" "0  OK"
+    fi
+    if ${tp}readelf -d "$SHELL_LIB" | grep -qi wayland; then
+      bad "libbasecamp_shell zero Wayland DT_NEEDED" "LINKED WAYLAND!"
+    else
+      note "libbasecamp_shell zero Wayland DT_NEEDED" "0  OK"
+    fi
+    fa_n=$(grep -Ec 'FormAViewManager|FormASurfaceHost|FormACompositor|FormAChannelHost' "$TMPDIR/shell.defined" || true)
+    if [ "$fa_n" -eq 0 ]; then
+      note "libbasecamp_shell zero Form A symbols" "0  OK"
+    else
+      bad "libbasecamp_shell zero Form A symbols" "$fa_n  FOUND!"
     fi
   ''}
 

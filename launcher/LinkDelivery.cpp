@@ -774,12 +774,12 @@ bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
 
     ProcessCommand startCmd;
     startCmd.program = spec.logosctlPath;
-    startCmd.args = {"--session-dir", spec.sessionDir, "module", "start", "shell"};
+    startCmd.args = {"--session-dir", spec.sessionDir, "module", "start", "basecamp_shell", "--instance", "shell"};
     const ProcessResult startRes = fn(startCmd);
     if (startRes.exitCode != 0) {
         if (errorOut) {
             *errorOut = startRes.stdErr.empty()
-                ? ("logosctl module start shell failed with exit " + std::to_string(startRes.exitCode))
+                ? ("logosctl module start basecamp_shell --instance shell failed with exit " + std::to_string(startRes.exitCode))
                 : startRes.stdErr;
         }
         return false;

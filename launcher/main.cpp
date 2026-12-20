@@ -747,7 +747,7 @@ int main(int argc, char** argv) {
     if (!checkFile(logosctlPath, "logosctl") ||
         !checkFile(moduleHostPath, "logos-module-host") ||
         !checkFile(qtHostPath, "lcn-qt-host") ||
-#if defined(__linux__)
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
         !checkFile(qtViewHostPath, "lcn-qt-view-host") ||
 #endif
         !checkFile(shellLibPath, "libbasecamp_shell") ||
@@ -808,12 +808,21 @@ int main(int argc, char** argv) {
     spec.moduleHostPath = moduleHostPath.string();
     spec.qtHostPath = qtHostPath.string();
 #if defined(__linux__)
+#if defined(LOGOS_LINUX_FORM_B)
+    spec.qtViewHostPath.clear();
+    spec.isLinux = true;
+    spec.isWindows = false;
+    spec.useFormBGroup = true;
+    spec.disclaimResponsibility = false;
+    spec.forwardLdLibraryPathToQtHost = true;
+#else
     spec.qtViewHostPath = qtViewHostPath.string();
     spec.isLinux = true;
     spec.isWindows = false;
     spec.useFormBGroup = false;
     spec.disclaimResponsibility = false;
     spec.forwardLdLibraryPathToQtHost = true;
+#endif
 #elif defined(_WIN32)
     spec.isLinux = false;
     spec.isWindows = true;
@@ -1386,10 +1395,8 @@ int main(int argc, char** argv) {
         std::vector<std::string> daemonEnvAllow = {
             "HOME",
             "DISPLAY",
-            "WAYLAND_DISPLAY",
             "XDG_RUNTIME_DIR",
             "XDG_SESSION_TYPE",
-            "QT_QPA_PLATFORM",
             "QT_SCALE_FACTOR",
             "QT_AUTO_SCREEN_SCALE_FACTOR",
             "QT_SCREEN_SCALE_FACTORS",
@@ -1398,6 +1405,30 @@ int main(int argc, char** argv) {
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
         };
+#if defined(__linux__) && defined(LOGOS_LINUX_FORM_B)
+        // [LFB-C3] Linux Form B ships ZERO Wayland plugins: omit WAYLAND_DISPLAY, and omit
+        // ambient QT_QPA_PLATFORM when it asks strictly for wayland without an xcb/offscreen
+        // fallback so Qt picks XCB/XWayland cleanly instead of qFatal on missing libqwayland.
+        {
+            bool forwardQpa = true;
+            if (const char* qpa = std::getenv("QT_QPA_PLATFORM")) {
+                std::string v(qpa);
+                std::string low = v;
+                for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (low.rfind("wayland", 0) == 0 &&
+                    low.find("xcb") == std::string::npos &&
+                    low.find("offscreen") == std::string::npos) {
+                    forwardQpa = false;
+                }
+            }
+            if (forwardQpa) {
+                daemonEnvAllow.push_back("QT_QPA_PLATFORM");
+            }
+        }
+#else
+        daemonEnvAllow.push_back("WAYLAND_DISPLAY");
+        daemonEnvAllow.push_back("QT_QPA_PLATFORM");
+#endif
 #if defined(__linux__)
         daemonEnvAllow.push_back("LD_LIBRARY_PATH");
 #endif
@@ -1467,10 +1498,10 @@ int main(int argc, char** argv) {
             return 1;
         }
     } else {
-        // Daemon already running: ensure `"shell"` is started if it was stopped.
+        // Daemon already running: ensure `"shell"` (`basecamp_shell`) is started if it was stopped.
         logos::launcher::ProcessCommand startShellCmd;
         startShellCmd.program = logosctlPath.string();
-        startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "shell"};
+        startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance", "shell"};
         (void)logos::launcher::runPosixProcess(startShellCmd);
     }
 

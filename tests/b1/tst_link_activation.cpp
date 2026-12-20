@@ -802,9 +802,9 @@ void testRelaunchUiGroupFlow() {
     assert(logos::launcher::relaunchUiGroup(spec, probe, &err, runner));
     assert(polls == 3);
     assert(recorded.size() == 3);
-    // 1. `logosctl --session-dir ... module start shell`
+    // 1. `logosctl --session-dir ... module start basecamp_shell --instance shell`
     assert(recorded[0].program == "/opt/basecamp/bin/logosctl");
-    assert(recorded[0].args == (std::vector<std::string>{"--session-dir", "/tmp/b1b-relaunch-sess", "module", "start", "shell"}));
+    assert(recorded[0].args == (std::vector<std::string>{"--session-dir", "/tmp/b1b-relaunch-sess", "module", "start", "basecamp_shell", "--instance", "shell"}));
     // 2. `wait_window`
     assert(std::find(recorded[1].args.begin(), recorded[1].args.end(), "wait_window") != recorded[1].args.end());
     // 3. `open_link url=@-` with URL strictly in stdin (NEVER in argv!)
@@ -965,6 +965,80 @@ void testWindowsFormBDaemonConfig() {
     std::cout << "[PASS] testWindowsFormBDaemonConfig\n";
 }
 
+void testLinuxFormBDaemonConfig() {
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = "rt-linux-form-b-test";
+    spec.runDir = "/tmp/lfb-run";
+    spec.moduleHostPath = "/opt/logos/libexec/logos-core/logos-module-host";
+    spec.qtHostPath = "/opt/logos/bin/lcn-qt-host";
+    spec.qtViewHostPath = "";  // No qt-view-host in Linux Form B!
+    spec.isLinux = true;
+    spec.isWindows = false;
+    spec.useFormBGroup = true;
+    spec.disclaimResponsibility = false;
+    spec.forwardLdLibraryPathToQtHost = true;
+    spec.shell.libPath = "/opt/logos/lib/logos-core/libbasecamp_shell.so";
+    spec.shell.blake3Hash.fill(0x12);
+    spec.shell.primaryRoot.fill(0x23);
+    spec.shell.consentRoot.fill(0x34);
+    spec.shell.linkRoot.fill(0x45);
+    spec.shell.openLinkRoot.fill(0x56);
+    spec.shell.waitWindowRoot.fill(0x67);
+    spec.shell.configDeclaration = {0xA0};
+    spec.shellConfig.ctlSocket = "/tmp/lfb-run/logosctl.sock";
+    spec.shellConfig.cliSocket = "/tmp/lfb-run/lcn_call.sock";
+    spec.shellConfig.userDir = "/tmp/lfb-user";
+    spec.shellConfig.sessionDir = "/tmp/lfb-sess";
+    spec.shellConfig.pmStateDir = "/tmp/lfb-sess/state/modules/pm";
+
+    logos::launcher::BuiltInQ5ViewSpec pmView;
+    pmView.appId = "package_manager_ui";
+    pmView.backendInstance = "package_manager_ui_backend";
+    pmView.viewModule = "package_manager_ui_view";
+    pmView.viewInstance = "package_manager_ui_view";
+    pmView.stubPath = "/opt/logos/share/logos-basecamp/builtins/package_manager_ui/libpackage_manager_ui_view.view.so";
+    pmView.stubHash.fill(0x5B);
+    pmView.resourceDir = "/opt/logos/share/logos-basecamp/builtins/package_manager_ui/package_manager_ui_view";
+    pmView.qtViewConfigDecl = {0xA0};
+    pmView.backendContractRoot.fill(0x6C);
+    spec.builtInQ5Views.push_back(pmView);
+
+    logos::launcher::PackageManagerSpec pmSpec;
+    pmSpec.catalogDigest.fill(0x88);
+    pmSpec.allowRuntimePins = true;
+    spec.packageManager = pmSpec;
+
+    const auto cborBytes = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+    auto dec = logos::sdk::cbor::decode(cborBytes);
+    assert(dec.has_value() && dec->is(Kind::Map));
+
+    // 1. ZERO `host_channels` and ZERO `qt-view-host` on Linux Form B!
+    assert(dec->find("host_channels") == nullptr);
+    const Value* hp = dec->find("runtime")->find("host_programs");
+    assert(hp && hp->is(Kind::Array) && hp->items().size() == 1);
+    assert(hp->items()[0].find("name")->text_view() == "qt-host");
+    // [G1101] disclaim_responsibility is macOS-only!
+    assert(hp->items()[0].find("disclaim_responsibility") == nullptr);
+    // [LFB-C3] Linux Form B forwards DISPLAY + LD_LIBRARY_PATH, and OMITS WAYLAND_DISPLAY!
+    const Value* env = hp->items()[0].find("env");
+    assert(env && arrayHasText(*env, "DISPLAY"));
+    assert(arrayHasText(*env, "LD_LIBRARY_PATH"));
+    assert(!arrayHasText(*env, "WAYLAND_DISPLAY"));
+
+    // 2. Shared host group `"ui"` matches macOS Form B (`process`, `qt-host`, `allow_solo_fallback: false`).
+    const Value* hg = dec->find("host_groups");
+    assert(hg && hg->is(Kind::Array) && hg->items().size() == 1);
+    const Value& uiGrp = hg->items()[0];
+    assert(uiGrp.find("name")->text_view() == "ui");
+    assert(uiGrp.find("placement")->text_view() == "process");
+    assert(uiGrp.find("program")->text_view() == "qt-host");
+    assert(uiGrp.find("bootstrap_member")->text_view() == "shell");
+    assert(uiGrp.find("allow_solo_fallback")->as_bool() == false);
+    assert(uiGrp.find("allow_runtime_admission")->as_bool() == true);
+
+    std::cout << "[PASS] testLinuxFormBDaemonConfig\n";
+}
+
 #if defined(_WIN32)
 void testWindowsPeerSidAuthAndStdinPipe(const char* selfExe) {
     // [P6-C6] 1. Real Windows AF_UNIX socket + SIO_AF_UNIX_GETPEERPID + EqualSid verification:
@@ -1068,6 +1142,7 @@ int main(int argc, char** argv) {
     testBuiltInQ5AppsAndS22Policy();
     testFormBMacOSDaemonConfigAndD2HostGroup();
     testWindowsFormBDaemonConfig();
+    testLinuxFormBDaemonConfig();
     testD2CtlWireRoundTrips();
     testRelaunchUiGroupFlow();
     testLinkDeliveryStdinOnly();
