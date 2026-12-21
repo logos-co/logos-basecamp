@@ -737,10 +737,13 @@ IntentDialog {
                                         color: Theme.palette.text
                                         elide: Text.ElideRight
                                     }
-                                    LogosBadge {
-                                        objectName: "linkInstallSourceNew"
-                                        visible: !d.added
-                                        text: qsTr("New")
+                                    // Whether you have it: never added, switched
+                                    // off, or one of yours (the chip of the
+                                    // "What changes" rows).
+                                    ChangeChip {
+                                        objectName: "linkInstallSourceState"
+                                        label: !d.added ? qsTr("New repository") : !d.turnedOn ? qsTr("Switched off") : qsTr("In your repositories")
+                                        tone: !d.added ? "warning" : !d.turnedOn ? "info" : "neutral"
                                     }
                                     Item {
                                         Layout.fillWidth: true
