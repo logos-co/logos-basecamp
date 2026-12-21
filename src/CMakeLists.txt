@@ -40,15 +40,19 @@ include_directories(${BASECAMP_INTERFACES})
 set(SOURCES
     MainShellView.h
     MainShellView.cpp
-    MainContainer.h
-    MainContainer.cpp
+    ShellCore.h
+    ShellCore.cpp
+    ShellFrame.h
+    ShellFrame.cpp
+    LegacyFrame.h
+    LegacyFrame.cpp
     WorkspaceArea.h
     WorkspaceArea.cpp
     ShortcutBridge.h
     ShortcutBridge.cpp
     ShellDevQml.h
     ShellDevQml.cpp
-    SidebarTooltip.h
+    OverlayTooltip.h
     ShellPicture.h
     ShellPicture.cpp
     ThemeColours.h
@@ -186,6 +190,7 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/IntentInstallDialog.qml
         Basecamp/Shell/UninstallDialog.qml
         Basecamp/Shell/WelcomeTab.qml
+        Basecamp/Shell/DockedLayoutHelp.qml
         Basecamp/Shell/OnboardingShell.qml
         Basecamp/Shell/OfflineToast.qml
         Basecamp/Shell/OnboardingView.qml

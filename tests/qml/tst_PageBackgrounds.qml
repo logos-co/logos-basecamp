@@ -124,7 +124,7 @@ TestCase {
     }
 
     // Onboarding covers the window before any theme is picked: the shell
-    // never hands it the picture (MainContainer), and it takes none itself.
+    // never hands it the picture (ShellCore), and it takes none itself.
     function test_onboarding_has_no_picture() {
         const view = createTemporaryObject(onboardingComp, testCase, { width: 900, height: 700 })
         verify(view)

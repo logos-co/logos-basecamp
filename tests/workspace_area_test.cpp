@@ -503,7 +503,7 @@ private slots:
         QVERIFY2(!ws.testAttribute(Qt::WA_TranslucentBackground),
             "WorkspaceArea must NOT set WA_TranslucentBackground — "
             "on macOS this makes drag-tab conflict with window-move.");
-        // The color must match MainContainer's shell (#171717) so
+        // The color must match the shell's (#171717) so
         // there's no visible seam between shell and workspace.
         const QColor expected("#171717");
         QCOMPARE(ws.palette().color(QPalette::Window), expected);
@@ -841,6 +841,26 @@ private slots:
     // (avoids spinning up a QML runtime). These tests exercise the
     // backend-provided constructor's visibility contract only —
     // rendering + backend binding is a doctest-layer concern.
+
+    // A stopped app's view stays in its card, hidden behind the panel: the
+    // dock in front is the panel, or the stopped app's shortcuts stay live.
+    void aStoppedAppsPanelIsTheDockInFront()
+    {
+        WorkspaceArea ws;
+        ws.resize(800, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        auto* view = new QQuickWidget;
+        ws.addPluginDock(view, "A");
+        processDeferred();
+        QCOMPARE(ws.activeDockWidget(), view);
+
+        auto* panel = new QQuickWidget;
+        QVERIFY(ws.showStoppedPanel("A", panel));
+        processDeferred();
+        QCOMPARE(ws.activeDockWidget(), panel);
+        QVERIFY(!ws.showStoppedPanel("B", new QQuickWidget(&ws)));
+    }
 
     void welcomePageAbsentWithoutBackend()
     {

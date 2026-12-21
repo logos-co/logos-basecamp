@@ -6,7 +6,6 @@
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QShortcut>
-#include <QStackedWidget>
 #include <QString>
 #include <QVariant>
 #include <QVariantList>
@@ -18,18 +17,11 @@ namespace {
 constexpr auto kShortcutClass = "QQuickShortcut";
 } // namespace
 
-ShortcutBridge::ShortcutBridge(QWidget* host,
-                               QStackedWidget* stack,
-                               DockPaneProvider dockProvider)
+ShortcutBridge::ShortcutBridge(QWidget* host, PaneProvider pane)
     : QObject(host)
     , m_host(host)
-    , m_stack(stack)
-    , m_dockProvider(std::move(dockProvider))
+    , m_pane(std::move(pane))
 {
-    if (m_stack) {
-        connect(m_stack, &QStackedWidget::currentChanged,
-                this, &ShortcutBridge::rebindDeferred);
-    }
     rebindDeferred();
 }
 
@@ -44,20 +36,8 @@ void ShortcutBridge::rebindDeferred()
 void ShortcutBridge::rebind()
 {
     clearMirrors();
-
-    QWidget* current = m_stack ? m_stack->currentWidget() : nullptr;
-    if (!current) return;
-
-    if (auto* qw = qobject_cast<QQuickWidget*>(current)) {
-        scanPane(qw);
-        return;
-    }
-    // Current widget hosts a QQuickWidget rather than being one (e.g.
-    // WorkspaceArea → active dock). Ask the host for it.
-    if (m_dockProvider) {
-        if (QQuickWidget* dockPane = m_dockProvider())
-            scanPane(dockPane);
-    }
+    if (QQuickWidget* pane = m_pane ? m_pane() : nullptr)
+        scanPane(pane);
 }
 
 bool ShortcutBridge::scanPane(QQuickWidget* pane)

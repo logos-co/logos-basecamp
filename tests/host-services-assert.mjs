@@ -73,7 +73,7 @@
 // ---------------------------------------------------------------------------
 
 // Click options that pin the click to the sidebar SECTION button. Without the
-// type filter, findAndClick's breadth-first walk matches MainContainer's
+// type filter, findAndClick's breadth-first walk matches LegacyFrame's
 // "Loading Package Manager…" QLabel first and reports success without opening
 // anything — see the long note in ui-tests.mjs.
 export const PMUI_SIDEBAR_SECTION = { exact: true, type: "SidebarCircleButton" };

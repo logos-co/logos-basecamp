@@ -20,6 +20,8 @@ Item {
     // The theme a safe start set aside, shown as Dark this time:
     // { id, reason: "asked" | "unfinished" }, or null.
     property var themeSetAside: null
+    // Help for the shell's layout, under Appearance; empty for none.
+    property url layoutHelp: ""
 
     // Where the shell's intents land.
     function showRepositories() { view.showRepositories() }
@@ -115,6 +117,7 @@ Item {
         densityChoice:         root.themes ? root.themes.densityChoice : ""
         defaultDensity:        root.themes ? root.themes.defaultDensity : "comfortable"
         themeSetAside:         root.themeSetAside
+        layoutHelp:            root.layoutHelp
         savedTheme:            root.themes ? root.themes.saved : "dark"
         picture:               root.themes ? root.themes.picture : ""
 

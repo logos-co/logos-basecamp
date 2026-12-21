@@ -41,6 +41,8 @@ Item {
     property var usedThemes: []
     // How long a new theme is tried before going back.
     property int trialSeconds: 15
+    // The shell's help for its layout, shown last; empty for none.
+    property url layoutHelp: ""
 
     // Logos::ThemeManager's densityChoice ("" for Automatic) and
     // defaultDensity, what Automatic is on this device.
@@ -658,31 +660,16 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.size.borderWidth
                 color: Theme.palette.borderSubtle
+                visible: layoutHelpLoader.visible
             }
 
-            // The shortcut is WorkspaceArea's Ctrl+Shift+L; Qt maps Ctrl to Cmd on macOS.
-            ColumnLayout {
+            Loader {
+                id: layoutHelpLoader
+                objectName: "appearance.layoutHelp"
                 Layout.fillWidth: true
-                spacing: Theme.spacing.tiny
-
-                LogosText {
-                    objectName: "appearance.dockedLayout.title"
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Docked layout (experimental)")
-                    font.pixelSize: Theme.typography.subtitleText
-                    font.weight: Theme.typography.weightMedium
-                    color: Theme.palette.text
-                }
-                LogosText {
-                    objectName: "appearance.dockedLayout.description"
-                    text: qsTr("With two or more apps open, press %1 to show them side by side, and again to go back to tabs. You can drag apps to rearrange them. This mode isn't feature complete yet and you may run into layout issues; your arrangement resets each time you switch.")
-                          .arg(Qt.platform.os === "osx" ? "⇧⌘L" : "Ctrl+Shift+L")
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: Theme.palette.textSecondary
-                    wrapMode: Text.WordWrap
-                    Layout.fillWidth: true
-                }
+                active: root.layoutHelp.toString() !== ""
+                source: root.layoutHelp
+                visible: item !== null
             }
         }
     }

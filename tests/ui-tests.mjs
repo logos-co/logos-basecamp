@@ -88,7 +88,7 @@ const CI_MODE = process.argv.includes("--ci");
 
 // Pins a click to a sidebar SECTION button. findAndClick substring-matches
 // `text` breadth-first and a QWidget click never fails, so a bare
-// app.click("Package Manager") lands on MainContainer's shallower
+// app.click("Package Manager") lands on LegacyFrame's shallower
 // "Loading Package Manager…" placeholder label and reports success.
 const sidebarSection = { exact: true, type: "SidebarCircleButton" };
 
@@ -241,7 +241,7 @@ async function findWelcomePage(app) {
   return (await findByType(app, "WelcomeTab"))[0] || null;
 }
 
-// The QQuickWidget the overlay dialogs live in (MainContainer's overlay):
+// The QQuickWidget the overlay dialogs live in (ShellCore's overlay):
 // whether it shows, and its size.
 async function overlayHost(app) {
   for (const m of await findByType(app, "QQuickWidget")) {
@@ -1192,10 +1192,10 @@ test("apps inspector: search filters the table", async (app) => {
 // docked are one state (UIPluginManager::onPluginLoaded always opens the
 // dock), so the test keeps the Settings section current while fixture A's
 // dock sits behind it. The reload is not silent either — loading reopens the
-// dock and flips the shell to the workspace section
-// (MainContainer::onPluginWindowRequested / onNavigateToApps) — so every
-// read goes through backend.settings.apps and the row's toggle, which stay
-// instantiated whatever section is current, never through what is on screen.
+// dock and flips the shell to the workspace section (LegacyFrame::showApp)
+// — so every read goes through backend.settings.apps and the row's toggle,
+// which stay instantiated whatever section is current, never through what is
+// on screen.
 
 test("apps inspector: unload/reload of a non-visible UI plugin", async (app) => {
   const welcome = await requireWelcomePage(app);
@@ -1262,7 +1262,7 @@ test("apps inspector: unload/reload of a non-visible UI plugin", async (app) => 
 // PMUI is no longer launched from the sidebar app launcher (filtered out
 // in UIPluginManager::launcherApps); it now lives behind the dedicated
 // "Package Manager" sidebar section button, which lazy-loads PMUI into
-// MainContainer's QStackedWidget slot 2 on first click.
+// LegacyFrame's QStackedWidget slot 2 on first click.
 test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
   // This used to assert ["Reload"], which is NOT evidence of anything: the
   // Reload button is rendered by basecamp's OWN InspectorPanelHeader.qml:85
@@ -1277,7 +1277,7 @@ test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
   //                                         src/qml/Panels/HeaderBar.qml
   //   "Types"                             — src/qml/Panels/CategorySidebar.qml
   // Neither appears anywhere in basecamp's own QML, so neither can be
-  // satisfied unless PMUI's QML is live in MainContainer's stack slot 2 —
+  // satisfied unless PMUI's QML is live in LegacyFrame's stack slot 2 —
   // which requires the plugin to have loaded and its ui-host to be up.
   //
   // 45s, not the default 10s: the load spawns a ui-host process, waits on its
@@ -1288,7 +1288,7 @@ test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
                    { ...sidebarSection, timeout: 45000 });
 
   // The placeholder QLabel is removed from the stack the moment PMUI's real
-  // widget is inserted (MainContainer's pluginWindowRequested intercept), so
+  // widget is inserted (LegacyFrame::showApp), so
   // its absence is a second, independent witness that the swap happened —
   // and it is exactly the object the old bare click was hitting.
   const stillPlaceholder = await app.findByProperty("text", "Loading Package Manager…");
@@ -1316,11 +1316,11 @@ test("host-services: package_manager_ui completes a capability-gated call chain"
 //
 // Regression guard for the M1 fix (da5da84). PMUI renders in a fixed stack
 // page, not a dock (the dock-close case is A32), so unload/reload exercises
-// MainContainer's two intercepts: onPluginWindowRemoveRequested swaps the
-// stale page for a fresh placeholder and nulls m_pmuiWidget, and a reload's
-// onPluginWindowRequested re-intercepts package_manager_ui while
-// !m_pmuiWidget — folded back into the stack, never a dock (dockCount stays
-// 0 throughout; `workspace.dock.<name>` objectNames do not exist). PMUI live
+// LegacyFrame's section page: removeApp swaps the stale page for a fresh
+// placeholder and clears the page's view, and a reload's showApp puts
+// package_manager_ui back while the page has none — folded back into the
+// stack, never a dock (dockCount stays 0 throughout;
+// `workspace.dock.<name>` objectNames do not exist). PMUI live
 // is proven only by its own two strings (see the section-click test above:
 // "Reload" is the shell's own chrome); absence after the unload is asserted
 // as the exact negation of that same presence witness.
@@ -1421,7 +1421,7 @@ test("package manager: a reload while it is on screen keeps it on screen", async
     const props = res.properties ?? res.result?.properties ?? [];
     return props.find((p) => p.name === "currentIndex")?.value;
   };
-  const PMUI_PAGE = 2;  // MainContainer kModulesStackIndex
+  const PMUI_PAGE = 2;  // LegacyFrame: the Package Manager's page
   assertEq(await pageShown(), PMUI_PAGE, "page shown before the reload");
 
   const welcome = await requireWelcomePage(app);
@@ -2980,15 +2980,14 @@ test("window: hide-to-tray and restore preserves open docks", async (app) => {
 // An inspector test, placed here for the fixture-A state it shares with A31:
 // dock open and payload rendered. The row's toggle ends in
 // UIPluginManager::unloadUiModule (deferred through the event loop) →
-// pluginWindowRemoveRequested → MainContainer::removePluginDock, the removal
+// pluginWindowRemoveRequested → LegacyFrame::removeApp → removePluginDock, the removal
 // A4's closeDock takes, so the dock count drops to 0 and the active app
 // clears. Nothing on that path switches the section: Settings stays current
 // and the welcome page's host QQuickWidget sits hidden behind it, so the test
 // switches to the workspace (backend index 0, the C++ WorkspaceArea —
 // ContentViews.qml) before asserting the greeting. The reload goes through
 // the sidebar tile, as the gate says; loading reopens the dock and flips the
-// shell to the workspace by itself (MainContainer::onPluginWindowRequested /
-// onNavigateToApps). Fixture A has no dependents, so no unload-cascade dialog
+// shell to the workspace by itself (LegacyFrame::showApp). Fixture A has no dependents, so no unload-cascade dialog
 // is expected — one would hold the dock count at 1 and fail the first gate.
 // Leaves the workspace as found: the dock is closed only if it was closed at
 // the start, and the test ends in the workspace section either way.

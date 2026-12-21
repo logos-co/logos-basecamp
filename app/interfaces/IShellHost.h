@@ -36,7 +36,7 @@ class QWidget;
 // Bump on ANY vtable change to IShellHost or IShellObserver.
 constexpr int IShellHost_abi = 4;
 
-// Host → shell notifications. Implemented shell-side by MainContainer.
+// Host → shell notifications. Implemented shell-side by ShellCore.
 //
 // Plain virtuals rather than signals: a signal/slot connection would make the
 // two sides agree on a metaobject, exactly the coupling this boundary avoids.

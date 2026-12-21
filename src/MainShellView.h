@@ -5,7 +5,7 @@
 #include <QObject>
 #include <QPointer>
 
-class MainContainer;
+class ShellCore;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // MainShellView — the IShellView implementation for Basecamp's own UI shell.
@@ -35,5 +35,5 @@ private:
     // QPointer auto-nulls when the widget is destroyed by its Qt parent (Window
     // owns it as the central widget), so a later destroyShell() is a no-op
     // rather than a double delete.
-    QPointer<MainContainer> m_shell;
+    QPointer<ShellCore> m_shell;
 };

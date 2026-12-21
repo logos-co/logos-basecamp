@@ -125,6 +125,12 @@ public:
         return layout()->itemAt(0)->widget();
     }
 
+    // What the card shows: the stopped panel once there is one, else the plugin.
+    QWidget* shownWidget() const {
+        if (!layout() || layout()->count() == 0) return nullptr;
+        return layout()->itemAt(layout()->count() - 1)->widget();
+    }
+
     // Shows `panel` in the plugin's place. The plugin widget stays at index 0,
     // where every lookup reads it, only hidden; removing the dock deletes the
     // panel with the card.
@@ -605,9 +611,9 @@ void WorkspaceArea::followQuickWidget(QQuickWidget* view)
     ViewPlacement::follow(view);
 }
 
-bool WorkspaceArea::showStoppedPanel(QWidget* pluginWidget, QWidget* panel)
+bool WorkspaceArea::showStoppedPanel(const QString& moduleName, QWidget* panel)
 {
-    QDockWidget* dock = m_docks.value(nameForWidget(pluginWidget));
+    QDockWidget* dock = m_docks.value(moduleName);
     auto* card = dock ? dynamic_cast<DockCard*>(dock->widget()) : nullptr;
     if (!card) return false;
     card->showPanel(panel);
@@ -840,7 +846,7 @@ QQuickWidget* WorkspaceArea::activeDockWidget() const
         if (!dock || dock->visibleRegion().isEmpty()) continue;
         QWidget* dockChild = dock->widget();
         if (auto* card = dynamic_cast<DockCard*>(dockChild))
-            dockChild = card->pluginWidget();
+            dockChild = card->shownWidget();
         if (auto* qw = appQuickWidget(dockChild))
             return qw;
     }
