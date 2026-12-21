@@ -265,7 +265,7 @@ TestCase {
         verify(find(dlg, "linkInstallProvenance").visible);
         // The source: its name, NEW, its host only, and Basecamp's verdict once.
         compare(find(dlg, "linkInstallSourceName").text, "Example Apps");
-        verify(find(dlg, "linkInstallSourceNew").visible);
+        compare(find(dlg, "linkInstallSourceState").label, "New repository");
         compare(find(dlg, "linkInstallSourceHost").text, "apps.example.org");
         compare(find(dlg, "linkInstallSourceTrust").text, "Not signed: nobody vouches for it");
         // Shared with the source: no chip of its own.
@@ -351,9 +351,39 @@ TestCase {
         });
         var dlg = openWith(readyState([testCase.appA], true, added));
         compare(shownButtons(dlg), ["Cancel", "Install (1)"]);
-        verify(!find(dlg, "linkInstallSourceNew").visible);
+        compare(find(dlg, "linkInstallSourceState").label, "In your repositories");
         compare(find(dlg, "linkInstallSummary").text, "Installs 1 app + 2 packages · 6.0 KB");
         dlg.destroy();
+    }
+
+    // The repository row says, before anything else, whether the link brings
+    // a repository you never added, one you switched off, or one you have:
+    // the same chip as the "What changes" rows, never cut short.
+    function test_repository_row_chip_says_its_state() {
+        var cases = [
+            { added: false, enabled: false, label: "New repository", tone: "warning" },
+            { added: true, enabled: false, label: "Switched off", tone: "info" },
+            { added: true, enabled: true, label: "In your repositories", tone: "neutral" }
+        ];
+        for (var i = 0; i < cases.length; ++i) {
+            var c = cases[i];
+            var repo = Object.assign({}, testCase.repo, {
+                added: c.added,
+                enabled: c.enabled
+            });
+            var dlg = openWith(readyState([testCase.appA], true, repo));
+            var chip = waitFor(dlg, "linkInstallSourceState");
+            compare(chip.label, c.label, c.label);
+            compare(chip.tone, c.tone, c.label);
+            var words = chip.children[0];
+            compare(words.text, c.label, c.label);
+            tryVerify(function () {
+                return chip.width >= words.implicitWidth;
+            }, 3000, c.label + " is cut short");
+            // One chip: the old NEW badge is gone.
+            compare(find(dlg, "linkInstallSourceNew"), null);
+            dlg.destroy();
+        }
     }
 
     function test_everything_installed_offers_open() {
