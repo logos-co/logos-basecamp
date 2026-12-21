@@ -2,7 +2,9 @@
 // no frame but ShellFrame, and none of Legacy's parts. No frame holds what is
 // the core's: the dialogs, onboarding, the offline notice, "app stopped",
 // Settings, the theme manager and its safe start, shortcuts. Nor does a frame
-// reach the host: it asks through the model, which doesn't either. A frame is
+// name the host (IShellHost, IShellObserver): it asks through the model, which
+// doesn't either. The backend object a frame is handed for its QML isn't
+// checked here. A frame is
 // a src/*Frame.{h,cpp} other than ShellFrame. Comments don't count; strings
 // (a QML file's URL) do.
 

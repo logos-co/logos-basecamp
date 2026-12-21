@@ -137,10 +137,53 @@ private slots:
         QVERIFY(!shell.model().app("chat_ui"));
         QVERIFY(!shell.core.views().view("chat_ui"));
         QCOMPARE(shell.model().front(), QString());
-        QCOMPARE(shell.host.visibleApp, QString());
         shell.core.onPresentAppRequested(&view);    // gone: nothing
         shell.core.onPluginWindowRemoveRequested(&view);
         QCOMPARE(shell.model().front(), QString());
+    }
+
+    // Before the frame says anything, and whatever its layout (a new dock
+    // side by side changes no tab): a new app in the workspace is in front.
+    // A section's app shows in its section instead.
+    void aNewAppInTheWorkspaceComesToTheFront()
+    {
+        Shell shell;
+        QWidget chat, notes, wallet, appsView;
+        shell.core.onPluginWindowRequested(&chat, "chat_ui");
+        QCOMPARE(shell.model().front(), QString("chat_ui"));
+        shell.core.onPluginWindowRequested(&notes, "notes_ui");
+        shell.core.onPluginWindowRequested(&wallet, "wallet_ui");
+        QCOMPARE(shell.model().front(), QString("wallet_ui"));
+        QCOMPARE(shell.host.visibleApp, QString("wallet_ui"));
+
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QVERIFY(!apps.isEmpty());
+        shell.core.onPluginWindowRequested(&appsView, apps);
+        QCOMPARE(shell.model().front(), QString("wallet_ui"));
+    }
+
+    // The host clears its visible app on unload, and may have moved on to an
+    // app still loading: an app going leaves it be. So does a new view of an
+    // open app, which is in front again.
+    void anAppGoingLeavesTheHostItsVisibleApp()
+    {
+        Shell shell;
+        QWidget chat, chatAgain;
+        shell.core.onPluginWindowRequested(&chat, "chat_ui");
+        shell.host.visibleApp = "wallet_ui";   // launched, still loading
+        shell.core.onPluginWindowRemoveRequested(&chat);
+        QCOMPARE(shell.model().front(), QString());
+        QCOMPARE(shell.host.visibleApp, QString("wallet_ui"));
+
+        shell.core.onPluginWindowRequested(&chat, "chat_ui");
+        shell.host.visibleApp = "wallet_ui";
+        QStringList held;   // the host's visible app as front changes
+        QObject watching;
+        connect(shell.core.model(), &ShellModel::frontChanged, &watching,
+                [&] { held << shell.host.visibleApp; });
+        shell.core.onPluginWindowRequested(&chatAgain, "chat_ui");
+        QCOMPARE(held, (QStringList{"wallet_ui", "chat_ui"}));
+        QCOMPARE(shell.model().front(), QString("chat_ui"));
     }
 
     // Asked to present the app in front, the frame hears it again: its own
@@ -231,8 +274,8 @@ private slots:
 
         model.close("chat_ui");
         QCOMPARE(shell.host.unloaded, QStringList{"chat_ui"});
-        model.bringToFront("notes_ui");
-        QCOMPARE(shell.host.visibleApp, QString("notes_ui"));
+        model.bringToFront("chat_ui");
+        QCOMPARE(shell.host.visibleApp, QString("chat_ui"));
         model.navigate(ShellSection::Settings);
         QCOMPARE(shell.host.section, int(ShellSection::Settings));
         QCOMPARE(model.destination(), int(ShellSection::Settings));

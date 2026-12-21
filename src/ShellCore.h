@@ -95,6 +95,8 @@ private:
     // The widgets behind the model's names, for the frame to place.
     ShellViews m_views;
     ShellFrame* m_frame = nullptr;
+    // While an app's row goes (onFrontChanged).
+    bool m_removing = false;
 
     // Settings, with Appearance; placed by the frame.
     QQuickWidget* m_settingsView = nullptr;

@@ -19,6 +19,7 @@
 #include <QQuickWindow>
 #include <QEvent>
 #include <QTimer>
+#include <QScopedValueRollback>
 #include <utility>
 
 ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* parent)
@@ -132,9 +133,12 @@ void ShellCore::connectModel()
     connect(m_model, &ShellModel::tooltipRequested, this, &ShellCore::onTooltipRequested);
 }
 
-// Keeps the host's visible app on the one in front, however it got there.
+// Keeps the host's visible app on the one in front, however it got there;
+// but not emptied by an app going, as the host clears its own on unload and
+// may have moved on to an app still loading.
 void ShellCore::onFrontChanged()
 {
+    if (m_removing && m_model->front().isEmpty()) return;
     m_host->setCurrentVisibleApp(m_model->front());
 }
 
@@ -402,6 +406,7 @@ void ShellCore::onPluginWindowRequested(QWidget* widget, const QString& title)
     const QString& name = title;
     // A new view of an open app replaces it.
     if (m_model->app(name)) {
+        const QScopedValueRollback<bool> removing(m_removing, true);
         m_model->remove(name);
         m_views.remove(name);
     }
@@ -411,8 +416,9 @@ void ShellCore::onPluginWindowRequested(QWidget* widget, const QString& title)
     m_model->add({name, label.isEmpty() ? name : label, section, false});
 
     if (section == ShellSection::Workspace) {
-        // A new app shows, in the workspace.
+        // A new app shows, in the workspace, in front.
         m_host->setCurrentSectionIndex(ShellSection::Workspace);
+        m_model->setFront(name);
     } else if (m_host->backendObject()->property("currentVisibleApp").toString() == name) {
         // Standalone mode opening it as the app under development: show it.
         m_host->setCurrentSectionIndex(section);
@@ -423,6 +429,7 @@ void ShellCore::onPluginWindowRemoveRequested(QWidget* widget)
 {
     const QString name = m_views.nameOf(widget);
     if (name.isEmpty()) return;
+    const QScopedValueRollback<bool> removing(m_removing, true);
     m_model->remove(name);
     m_views.remove(name);
 }

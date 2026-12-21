@@ -5,6 +5,7 @@
 
 #include "ShellModel.h"
 
+#include <QAbstractItemModelTester>
 #include <QSignalSpy>
 #include <QtTest/QtTest>
 
@@ -27,6 +28,20 @@ private slots:
         QCOMPARE(model.roleNames().value(ShellModel::SectionRole), QByteArray("section"));
         QVERIFY(model.app("chat_ui"));
         QVERIFY(!model.app("notes_ui"));
+    }
+
+    // Qt's rules for a model, through each change the core makes.
+    void itKeepsQtsModelRules()
+    {
+        ShellModel model;
+        QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        model.add({"chat_ui", "Chat", ShellSection::Workspace, false});
+        model.add({"notes_ui", "Notes", ShellSection::Workspace, false});
+        model.add({"chat_ui", "Chat", ShellSection::Workspace, false});
+        model.setStopped("notes_ui");
+        model.remove("notes_ui");
+        model.remove("chat_ui");
+        QCOMPARE(model.rowCount(), 0);
     }
 
     // A frame sees the old row go before the new one comes.

@@ -12,6 +12,8 @@ struct ShellFrameParts {
     ShellModel* model;
     const ShellViews* views;
     // The `backend` QML binds, for the frame's own views (a sidebar, home).
+    // The host's object: the boundary test keeps frames off IShellHost, not
+    // off this, until frames get their own API (basecamp.api.frame).
     QObject* backend;
     QWidget* parent;
 };

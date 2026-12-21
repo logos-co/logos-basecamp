@@ -271,8 +271,8 @@ void LegacyFrame::showStoppedApps(int first, int last)
 }
 
 // The app in front is a dock: raised. Its page, if it has one, is the
-// destination's to show. Not one the frame just said is in front: a tab is
-// found by its title, so raising it again could pick another app's alike.
+// destination's to show. Not one the frame just said is in front: it shows
+// it already.
 void LegacyFrame::showFront()
 {
     if (m_reportingFront) return;

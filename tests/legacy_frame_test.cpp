@@ -15,6 +15,7 @@
 #include <QPointer>
 #include <QSignalSpy>
 #include <QStackedWidget>
+#include <QTabBar>
 #include <QtTest/QtTest>
 
 namespace {
@@ -44,14 +45,24 @@ struct Legacy {
     WorkspaceArea* workspace() const { return frame->findChild<WorkspaceArea*>(); }
 
     // The frame owns it once placed.
-    QWidget* open(const QString& name, int section)
+    QWidget* open(const QString& name, int section, const QString& title = {})
     {
         auto* view = new QWidget;
         views.setView(name, view);
-        model.add({name, name + " title", section, false});
+        model.add({name, title.isEmpty() ? name + " title" : title, section, false});
         return view;
     }
 };
+
+// The workspace's tab for `name`'s dock, by the dock Qt keeps in its data.
+std::pair<QTabBar*, int> tabOf(WorkspaceArea* workspace, const QString& name)
+{
+    const auto id = reinterpret_cast<quintptr>(workspace->dockFor(name));
+    for (QTabBar* bar : workspace->findChildren<QTabBar*>())
+        for (int i = 0; i < bar->count(); ++i)
+            if (qvariant_cast<quintptr>(bar->tabData(i)) == id) return {bar, i};
+    return {nullptr, -1};
+}
 
 } // namespace
 
@@ -123,9 +134,8 @@ private slots:
         QVERIFY(legacy.workspace()->dockFor("chat_ui")->isAncestorOf(docked));
     }
 
-    // What the frame says is in front it shows already: not raised again, as
-    // a tab is found by its title and two apps may share one. What the core
-    // puts in front is raised, even if it was in front already.
+    // What the frame says is in front it shows already: not raised again.
+    // What the core puts in front is raised, even if it was in front already.
     void onlyTheCoresFrontIsRaised()
     {
         Legacy legacy;
@@ -142,6 +152,35 @@ private slots:
         b->hide();
         legacy.model.setFront("wallet_b");
         QVERIFY(!b->isHidden());
+    }
+
+    // Two apps may share a title: each is its own tab, in front, reported
+    // and closed as itself.
+    void appsTitledAlikeStayApart()
+    {
+        Legacy legacy;
+        legacy.open("wallet_a", ShellSection::Workspace, "Wallet");
+        legacy.open("wallet_b", ShellSection::Workspace, "Wallet");
+        for (int i = 0; i < 3; ++i) {   // Qt makes the tab bar on a layout pass
+            QCoreApplication::sendPostedEvents();
+            QCoreApplication::processEvents();
+        }
+        auto [bar, tabA] = tabOf(legacy.workspace(), "wallet_a");
+        const int tabB = tabOf(legacy.workspace(), "wallet_b").second;
+        QVERIFY(bar && tabA >= 0 && tabB >= 0);
+
+        legacy.model.setFront("wallet_b");
+        QCOMPARE(bar->currentIndex(), tabB);
+        legacy.model.setFront("wallet_a");
+        QCOMPARE(bar->currentIndex(), tabA);
+
+        bar->setCurrentIndex(tabB);
+        QTRY_COMPARE(legacy.model.front(), QString("wallet_b"));
+
+        QSignalSpy closes(&legacy.model, &ShellModel::closeRequested);
+        emit bar->tabCloseRequested(tabB);
+        QCOMPARE(closes.size(), 1);
+        QCOMPARE(closes.first().first().toString(), QString("wallet_b"));
     }
 
     void theFramesRequestsGoToTheModel()
