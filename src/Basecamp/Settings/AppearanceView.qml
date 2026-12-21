@@ -41,6 +41,8 @@ Item {
     property var usedThemes: []
     // How long a new theme is tried before going back.
     property int trialSeconds: 15
+    // The shell's help for its layout, shown last; empty for none.
+    property url layoutHelp: ""
 
     // Logos::ThemeManager's densityChoice ("" for Automatic) and
     // defaultDensity, what Automatic is on this device.
