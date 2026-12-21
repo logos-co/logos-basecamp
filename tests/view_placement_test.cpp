@@ -48,7 +48,7 @@ private slots:
         auto* view = new QQuickWidget(frame);
         view->setResizeMode(QQuickWidget::SizeRootObjectToView);
         view->setGeometry(30, 20, 300, 200);
-        // Followed before its QML loads, as MainContainer does, which then
+        // Followed before its QML loads, as ShellCore does, which then
         // loads with nothing moving.
         ViewPlacement::follow(view);
         window.show();

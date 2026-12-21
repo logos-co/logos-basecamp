@@ -44,7 +44,9 @@ logos-basecamp/
 ├── src/                                  # The main_ui UI shell plugin
 │   ├── CMakeLists.txt                    # Plugin build (Qt only, no logos runtime)
 │   ├── MainShellView.h/cpp               # IShellView entry point
-│   ├── MainContainer.h/cpp               # UI coordinator (sidebar + content)
+│   ├── ShellCore.h/cpp                   # What every shell has (dialogs, Settings, theme…)
+│   ├── ShellFrame.h/cpp                  # A shell's layout, driven by the core
+│   ├── LegacyFrame.h/cpp                 # Legacy's: sidebar + page stack
 │   ├── WorkspaceArea.h/cpp               # Dock-based app workspace
 │   ├── Basecamp/                         # QML UI files, by feature
 ├── nix/                                  # Nix build modules
@@ -150,7 +152,7 @@ All `logos_core_*` calls are made from two locations: `app/main.cpp` (startup/sh
 
 ### LogosAPI Usage
 
-A single `LogosAPI` instance is created in `main()` with the module name `"core"` and passed through the component hierarchy: `main() → Window → MainContainer → MainUIBackend`.
+A single `LogosAPI` instance is created in `main()` with the module name `"core"` and passed through the component hierarchy: `main() → Window → MainUIBackend`; the shell reaches the backend only through `IShellHost`.
 
 **Getting module clients:**
 ```cpp
@@ -218,11 +220,11 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, eight named opera
 | `fetchUiPluginMetadata()` | Async call to `package_manager.getInstalledUiPluginsAsync()` to populate UI App metadata cache |
 | `confirmInstallGate(name)` / `cancelInstallGate(name)` | Forward the user's install-gate decision back to `package_manager` so the initiator (`package_manager_ui`) proceeds or aborts |
 
-### MainContainer
+### ShellCore and ShellFrame
 
-**Files:** `src/MainContainer.h`, `src/MainContainer.cpp` — plugin side, Qt only
+**Files:** `src/ShellCore.h/.cpp`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
 
-**Purpose:** UI coordinator that assembles the sidebar (QML `SidebarPanel`) and content area (stacked widget with `WorkspaceArea` + QML system views), and routes navigation between them. It does **not** create `MainUIBackend` any more — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`.
+**Purpose:** `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It observes the host (`IShellObserver`) and drives a `ShellFrame`, the shell's layout, by app name: `showApp`, `focusApp`, `removeApp`, `showStopped`, `showWorkspace`, `showSettings`. The frame tells it back which app the user closed, which is in front, when the view in front changed (for its shortcuts) and where a tooltip goes, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/shell_core_test.cpp` drives the core with a frame of its own; `tests/shell_core_boundary_test.cpp` keeps each to its side.
 
 ### LogosQmlBridge
 
@@ -278,7 +280,7 @@ The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`
 
 **File:** `src/Basecamp/Shell/ContentViews.qml`
 
-**Purpose:** The Settings section's content view: places one `SettingsPage`, handing it `backend.settings` and the `themeManager`, and answers the shell's own intents (`basecamp.repositories.manage` lands on the page's Repositories).
+**Purpose:** The shell core's Settings view, which the frame places: one `SettingsPage`, handed `backend.settings`, the `themeManager` and the frame's `layoutHelp`. It answers the shell's own intents (`basecamp.repositories.manage` lands on the page's Repositories).
 
 ### SettingsPage
 
@@ -312,7 +314,7 @@ main()
  ├─ logos_core_get_loaded_modules()                    # Log loaded modules
  ├─ LogosAPI("core", nullptr)                          # Create SDK instance
  ├─ Window(&logosAPI)
- │   └─ setCentralWidget(new MainContainer(&logosAPI))
+ │   └─ setCentralWidget(MainShellView::createShell(host))  # ShellCore with LegacyFrame
  │       ├─ MainUIBackend(logosAPI)
  │       │   ├─ initializeSections()                   # Dashboard, Modules, Settings + app sections
  │       │   ├─ m_statsTimer.start(2000)               # Poll module stats every 2s

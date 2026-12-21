@@ -153,7 +153,7 @@ class App {
   // click(objectName) emits the object's clicked(); click(text, { type,
   // exact }) picks the instance of `type` whose text matches (exact, or a
   // case-insensitive substring) — how the sidebar SECTION buttons are
-  // addressed, since a bare text search would land on MainContainer's
+  // addressed, since a bare text search would land on LegacyFrame's
   // "Loading Package Manager…" placeholder first (ui-tests.mjs,
   // sidebarSection).
   async click(name, opts = {}) {

@@ -1083,9 +1083,14 @@ TestCase {
         }
     }
 
-    // The section is the only place the docked-layout shortcut is written down.
+    // Legacy's layout help (LegacyFrame::layoutHelp), the only place the
+    // docked layout's shortcut is written down.
     function test_docked_layout_section_names_the_platform_shortcut() {
-        const view = makeView()
+        const view = createTemporaryObject(viewComp, testCase.Window.window.contentItem, {
+            layoutHelp: Qt.resolvedUrl("../../src/Basecamp/Shell/DockedLayoutHelp.qml")
+        })
+        verify(view)
+        waitForRendering(view)
         const title = findChild(view, "appearance.dockedLayout.title")
         const text = findChild(view, "appearance.dockedLayout.description")
         verify(title && title.visible)
@@ -1096,6 +1101,13 @@ TestCase {
         verify(text.text.indexOf("two or more apps") >= 0, text.text)
         verify(text.text.indexOf("%1") < 0, "shortcut placeholder left unfilled")
         verify(text.lineCount > 1, "description should wrap, not run off the page")
+    }
+
+    // A shell without layout help shows none.
+    function test_no_layout_help_without_one() {
+        const view = makeView()
+        verify(!findChild(view, "appearance.dockedLayout.title"))
+        verify(!findChild(view, "appearance.layoutHelp").visible)
     }
 
     // Nothing saved: it matches the device, and the slider shows the

@@ -7,16 +7,17 @@ import Basecamp.Backend
 Item {
     id: root
 
-    // Section indices come from ShellSection (src/ShellSections.h), the single
-    // source of truth shared with MainContainer's C++ switch and
-    // SidebarPanel.qml's viewSections order.
-    readonly property int sidebarAppManager: ShellSection.AppManager
-    readonly property int sidebarSettings:   ShellSection.Settings
-    readonly property int sidebarPackages:   ShellSection.PackageManager
+    // Section indices come from ShellSection (app/interfaces/ShellSections.h),
+    // shared with ShellCore and the frames.
+    readonly property int appManagerSection: ShellSection.AppManager
+    readonly property int settingsSection:   ShellSection.Settings
+    readonly property int packagesSection:   ShellSection.PackageManager
     // Settings' part of Basecamp's API, for the Settings page.
     readonly property var settings: backend.settings
-    // Set by MainContainer when a safe start set the theme aside.
+    // Set by ShellCore when a safe start set the theme aside.
     property var themeSetAside: null
+    // The frame's help for its layout (ShellFrame::layoutHelp), set by ShellCore.
+    property url layoutHelp: ""
 
     Connections {
         target: backend
@@ -36,20 +37,20 @@ Item {
         function onShellIntentRequested(requestId, intent, params, requesterName) {
             switch (intent) {
             case "basecamp.repositories.manage":
-                backend.setCurrentActiveSectionIndex(root.sidebarSettings)
+                backend.setCurrentActiveSectionIndex(root.settingsSection)
                 settingsPage.showRepositories()
                 backend.respondToShellIntent(requestId, true, ({}), "")
                 return
             case "basecamp.settings.open":
-                backend.setCurrentActiveSectionIndex(root.sidebarSettings)
+                backend.setCurrentActiveSectionIndex(root.settingsSection)
                 backend.respondToShellIntent(requestId, true, ({}), "")
                 return
             case "basecamp.apps.open":
-                backend.setCurrentActiveSectionIndex(root.sidebarAppManager)
+                backend.setCurrentActiveSectionIndex(root.appManagerSection)
                 backend.respondToShellIntent(requestId, true, ({}), "")
                 return
             case "basecamp.packages.open":
-                backend.setCurrentActiveSectionIndex(root.sidebarPackages)
+                backend.setCurrentActiveSectionIndex(root.packagesSection)
                 backend.respondToShellIntent(requestId, true, ({}), "")
                 return
             }
@@ -59,16 +60,16 @@ Item {
         }
     }
 
-    // Settings, the one content view left here. Apps (backend idx 0) is the
-    // C++ WorkspaceArea, and Applications and Package Manager are their apps,
-    // sandboxed QQuickWidgets in MainContainer's stack.
+    // Settings, which ShellCore makes for every shell and the frame places.
+    // Applications and Package Manager are their own apps.
     SettingsPage {
         id: settingsPage
         anchors.fill: parent
         settings: root.settings
-        // themeManager is set on this view only (MainContainer).
+        // themeManager is set on this view only (ShellCore).
         themes: themeManager
         themeSetAside: root.themeSetAside
+        layoutHelp: root.layoutHelp
     }
 }
 

@@ -5,7 +5,7 @@ import Logos.Controls
 import Basecamp.Backend 1.0
 
 // Global dialog layer hosted in a transparent top-level QQuickWidget
-// (MainContainer::m_overlayWidget). Keeps the ContentViews-scoped layer
+// (ShellCore::m_overlayWidget). Keeps the ContentViews-scoped layer
 // from being the only place these dialogs can render — the user can now
 // click a plugin icon in the sidebar while on the Apps/workspace screen
 // and get the missing-deps popup, which previously needed them to
@@ -30,7 +30,7 @@ Item {
 
     // True iff any dialog is currently visible. Drives input-blocking
     // (WA_TransparentForMouseEvents flip) on the hosting QQuickWidget
-    // — see MainContainer::onOverlayActiveChanged.
+    // — see ShellCore::onOverlayActiveChanged.
     property bool anyDialogOpen: missingDepsDialog.visible
                                   || unloadCascadeDialog.visible
                                   || uninstallDialog.visible
@@ -40,8 +40,11 @@ Item {
                                   || loadFailedDialog.visible
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
-    property string sidebarTooltipText: ""
-    property real   sidebarTooltipY:    0
+    // A frame's tooltip (ShellCore::onTooltipRequested): its left edge and
+    // vertical centre, in this view; no text, none.
+    property string tooltipText: ""
+    property real   tooltipX:    0
+    property real   tooltipY:    0
 
     signal overlayActiveChanged(bool active)
 
@@ -195,14 +198,14 @@ Item {
     }
 
     LogosToolTip {
-        id: sidebarTip
+        id: frameTip
         parent: root
-        text: root.sidebarTooltipText
+        text: root.tooltipText
         visible: text !== ""
         delay: 0
         placement: LogosToolTip.Right
-        manualX: 68
-        manualY: root.sidebarTooltipY - height / 2
+        manualX: root.tooltipX
+        manualY: root.tooltipY - height / 2
     }
 
 

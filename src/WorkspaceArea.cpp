@@ -605,9 +605,9 @@ void WorkspaceArea::followQuickWidget(QQuickWidget* view)
     ViewPlacement::follow(view);
 }
 
-bool WorkspaceArea::showStoppedPanel(QWidget* pluginWidget, QWidget* panel)
+bool WorkspaceArea::showStoppedPanel(const QString& moduleName, QWidget* panel)
 {
-    QDockWidget* dock = m_docks.value(nameForWidget(pluginWidget));
+    QDockWidget* dock = m_docks.value(moduleName);
     auto* card = dock ? dynamic_cast<DockCard*>(dock->widget()) : nullptr;
     if (!card) return false;
     card->showPanel(panel);

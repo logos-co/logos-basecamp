@@ -503,7 +503,7 @@ private slots:
         QVERIFY2(!ws.testAttribute(Qt::WA_TranslucentBackground),
             "WorkspaceArea must NOT set WA_TranslucentBackground — "
             "on macOS this makes drag-tab conflict with window-move.");
-        // The color must match MainContainer's shell (#171717) so
+        // The color must match the shell's (#171717) so
         // there's no visible seam between shell and workspace.
         const QColor expected("#171717");
         QCOMPARE(ws.palette().color(QPalette::Window), expected);

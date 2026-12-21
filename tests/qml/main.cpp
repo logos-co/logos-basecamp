@@ -76,7 +76,7 @@ public:
         // its theme files from fixtures/themes.
         QCoreApplication::setOrganizationName("Logos");
         QCoreApplication::setApplicationName("BasecampQmlTests");
-        // The app's controls style (MainContainer sets Basic), not the platform's.
+        // The app's controls style (MainShellView sets Basic), not the platform's.
         if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
             qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
@@ -90,7 +90,7 @@ public slots:
     void qmlEngineAvailable(QQmlEngine* engine)
     {
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
-        // The host's theme object, as MainContainer gives it to ContentViews,
+        // The host's theme object, as ShellCore gives it to ContentViews,
         // and its pictures, as ShellPicture lets the shell's views show them.
         engine->rootContext()->setContextProperty("themeManager", &m_themeManager);
         Logos::ThemeManager::addPictureProvider(engine);

@@ -34,6 +34,8 @@ LogosSurface {
     property string defaultDensity:      "comfortable"
     // The theme a safe start set aside: { id, reason }, or null.
     property var    themeSetAside:       null
+    // Help for the shell's layout, or empty (AppearanceView).
+    property url    layoutHelp:          ""
     // The theme kept, whatever is being tried.
     property string savedTheme:          "dark"
     // Added themes used before, which switch at once (AppearanceView).
@@ -209,6 +211,7 @@ LogosSurface {
                 id: appearanceView
                 objectName: "settingsView.appearance"
                 setAside: root.themeSetAside
+                layoutHelp: root.layoutHelp
                 savedTheme: root.savedTheme
                 usedThemes: root.usedThemes
                 onCheckRequested:   file => root.themeCheckRequested(file)

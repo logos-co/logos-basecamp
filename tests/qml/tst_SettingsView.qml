@@ -72,7 +72,7 @@ TestCase {
         }
     }
 
-    // Told its width as Basecamp tells its content view's theme (MainContainer's
+    // Told its width as Basecamp tells its content view's theme (ShellCore's
     // followViewWidth): a phone-wide view gets the phone's type and touch sizes.
     function makeView(w, props) {
         Theme.viewWidth = w

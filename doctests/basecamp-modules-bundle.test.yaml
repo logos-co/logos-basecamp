@@ -295,7 +295,7 @@ sections:
               text: "The **Applications** view lists the apps you can install and the ones already on disk."
               screenshot: "bundle-applications.png"
 
-            # Click the Package Manager sidebar entry → MainContainer routes
+            # Click the Package Manager sidebar entry → LegacyFrame routes
             # the click to stack slot 2, which hosts the bundled
             # package_manager_ui plugin's sandboxed QQuickWidget. We don't
             # assert on PMUI's own QML text — its QQmlEngine is sandboxed and

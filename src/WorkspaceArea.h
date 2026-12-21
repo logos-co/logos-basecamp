@@ -42,7 +42,7 @@ public:
     void activatePluginDock(const QString& moduleName);
     void removePluginDock(QWidget* pluginWidget);
     void activatePluginDock(QWidget* pluginWidget);
-    bool showStoppedPanel(QWidget* pluginWidget, QWidget* panel);
+    bool showStoppedPanel(const QString& moduleName, QWidget* panel);
     // An app's view follows its width and its place in the window (for the
     // theme's background gradient), across hot reloads.
     void followAppView(QWidget* appView);
