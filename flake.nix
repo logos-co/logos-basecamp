@@ -64,6 +64,9 @@
       inputs.basecamp-installer-common.follows = "basecamp-installer-common";
     };
     logos-design-system.url = "github:logos-co/logos-design-system";
+    # It passes Qt SVG on, so it must build with our Qt: its own logos-nix gives
+    # another Windows Qt ("detected mismatched Qt dependencies").
+    logos-design-system.inputs.logos-nix.follows = "logos-nix";
     # The words and rules the two installer apps share. src/Basecamp/Installer
     # holds a copy of its JavaScript; the shared-installer-words check keeps it
     # this revision.
