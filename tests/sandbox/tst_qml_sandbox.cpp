@@ -1071,6 +1071,7 @@ private slots:
         QCOMPARE(images->sourceFor(dataUrl), url);
         QCOMPARE(engine.interceptUrl(QUrl(url), QQmlAbstractUrlInterceptor::UrlString), QUrl(url));
         QCOMPARE(engine.interceptUrl(QUrl(url), QQmlAbstractUrlInterceptor::QmlFile), QUrl());
+        QCOMPARE(engine.interceptUrl(QUrl(url + QStringLiteral("%0A")), QQmlAbstractUrlInterceptor::UrlString), QUrl());
         QCOMPARE(engine.interceptUrl(QUrl(QStringLiteral("image://other/123")),
                                      QQmlAbstractUrlInterceptor::UrlString), QUrl());
         QCOMPARE(engine.interceptUrl(QUrl(dataUrl), QQmlAbstractUrlInterceptor::UrlString), QUrl());
@@ -1092,8 +1093,6 @@ private slots:
         QVERIFY(!why.isEmpty());
     }
 
-    // A request is never scaled UP, and never beyond the largest allowed image:
-    // asking for Qt.size(30000, 30000) used to allocate gigabytes.
     // A theme's icons (the design system's image://logos-icons/<key>), and
     // nothing else under that name; the theme's picture stays the shell's.
     void sandboxAllowsThemeIconsOnly()
@@ -1114,6 +1113,8 @@ private slots:
             QStringLiteral("image://logos-icons/a/") + key,
             QStringLiteral("image://logos-icons/") + key + QStringLiteral("?x=1"),
             QStringLiteral("image://logos-icons/") + key + QStringLiteral("#f"),
+            // Decoded, a newline at the end: a plain `$` matches before it.
+            QStringLiteral("image://logos-icons/") + key + QStringLiteral("%0A"),
             QStringLiteral("image://user@logos-icons/") + key,
             QStringLiteral("image://logos-icons:80/") + key,
             QStringLiteral("image://logos-theme/dark/") + key.left(16),
@@ -1123,6 +1124,8 @@ private slots:
                      qPrintable(url));
     }
 
+    // A request is never scaled UP, and never beyond the largest allowed image:
+    // asking for Qt.size(30000, 30000) used to allocate gigabytes.
     void sandboxClampsRequestedSize()
     {
         QTemporaryDir dir(workRoot() + QStringLiteral("/tst_sandbox_images-XXXXXX"));
