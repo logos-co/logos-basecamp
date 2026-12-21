@@ -1,4 +1,4 @@
-// srcdeps: WorkspaceArea.cpp ShellDevQml.cpp
+// srcdeps: WorkspaceArea.cpp ShellDevQml.cpp ShellPicture.cpp
 // libdeps: Logos::DesignSystem
 //
 // Unit tests for WorkspaceArea.

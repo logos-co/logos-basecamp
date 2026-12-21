@@ -3,6 +3,7 @@
 #include "IShellHost.h"
 
 #include <QWidget>
+#include <memory>
 #include <QHBoxLayout>
 #include <QList>
 #include <QPointer>
@@ -11,6 +12,8 @@
 class QQuickWidget;
 class QTimer;
 namespace Logos { class ThemeManager; }
+class ShellPicture;
+class ThemeSafeStart;
 class WorkspaceArea;
 class ShortcutBridge;
 
@@ -137,5 +140,7 @@ private:
     // Installs and switches themes. Given only to the content view, where
     // Settings → Appearance lives: apps may read the theme, not change it.
     Logos::ThemeManager* m_themeManager = nullptr;
+    ShellPicture* m_picture = nullptr;
+    std::unique_ptr<ThemeSafeStart> m_safeStart;
 };
 

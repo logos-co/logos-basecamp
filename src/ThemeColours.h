@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShellPicture.h"
+
 #include <ThemeStore.h>
 
 #include <QBrush>
@@ -12,6 +14,7 @@
 #include <QQuickWidget>
 #include <QRectF>
 #include <QString>
+#include <QTransform>
 #include <QWidget>
 
 #include <functional>
@@ -54,11 +57,25 @@ inline void clearToBackground(QQuickWidget* widget)
     bind(widget, [widget] { widget->setClearColor(color("background")); });
 }
 
-// The theme's background at `widget`'s place in its window: its gradient laid
-// over the whole window, as the QML views draw it, else the flat colour.
+// The theme's background at `widget`'s place in its window, laid over the
+// whole window as the QML views draw it (LogosSurface's `picture`): its picture,
+// covering the window and centred as Image.PreserveAspectCrop is, else its
+// gradient, else the flat colour.
 inline QBrush background(const QWidget* widget)
 {
     const QWidget* window = widget->window();
+    const ShellPicture* picture = ShellPicture::current();
+    if (picture && !picture->image().isNull()) {
+        const QImage image = picture->image();
+        const QSizeF area(window->size());
+        const qreal scale = qMax(area.width() / image.width(), area.height() / image.height());
+        const QPointF at = (QPointF(area.width(), area.height())
+                            - QPointF(image.width(), image.height()) * scale) / 2
+                           - QPointF(widget->mapTo(window, QPoint(0, 0)));
+        QBrush brush(image);
+        brush.setTransform(QTransform::fromTranslate(at.x(), at.y()).scale(scale, scale));
+        return brush;
+    }
     return Logos::ThemeStore::instance()->brush(
         QStringLiteral("background"),
         QRectF(-QPointF(widget->mapTo(window, QPoint(0, 0))), QSizeF(window->size())),
@@ -77,8 +94,9 @@ protected:
         if (event->type() != QEvent::Paint) return false;
         auto* widget = static_cast<QWidget*>(watched);
         const QBrush brush = background(widget);
-        if (brush.gradient()) {
+        if (brush.style() != Qt::SolidPattern) {
             QPainter p(widget);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
             p.fillRect(static_cast<QPaintEvent*>(event)->rect(), brush);
         }
         return false;
@@ -96,15 +114,23 @@ inline void fillWithBackground(QWidget* widget)
     });
 }
 
-// fillWithBackground(), with the theme's background gradient painted over the
-// fill, under what `widget` paints itself. The palette keeps the flat colour, so children
-// don't take the gradient laid out for this widget.
+// Repaints `widget` whenever background() changes, until it is destroyed.
+inline void repaintOnBackground(QWidget* widget)
+{
+    QObject::connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::gradientsChanged,
+                     widget, [widget] { widget->update(); });
+    if (ShellPicture* picture = ShellPicture::current())
+        QObject::connect(picture, &ShellPicture::changed, widget, [widget] { widget->update(); });
+}
+
+// fillWithBackground(), with the theme's background picture or gradient
+// painted over the fill, under what `widget` paints itself. The palette keeps
+// the flat colour, so children don't take what is laid out for this widget.
 inline void paintBackground(QWidget* widget)
 {
     fillWithBackground(widget);
     widget->installEventFilter(new detail::BackgroundPainter(widget));
-    QObject::connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::gradientsChanged,
-                     widget, [widget] { widget->update(); });
+    repaintOnBackground(widget);
 }
 
 } // namespace ThemeColours

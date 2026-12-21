@@ -11,6 +11,9 @@ import Basecamp.Icons
 Control {
     id: root
 
+    // The theme's picture, set by the shell (ShellPicture); "" for none.
+    property url picture: ""
+
     /** Property to set the different ui modules discovered **/
     property var launcherApps: backend.launcherApps
     /** Current active section index **/
@@ -56,13 +59,14 @@ Control {
     }
 
     // The page around the card, under it (a Control's background is at z -1):
-    // the theme's background gradient where it has one.
+    // the theme's background, gradient and picture.
     LogosSurface {
         objectName: "sidebar.page"
         anchors.fill: parent
         z: -2
         slot: "background"
         color: Theme.palette.background
+        picture: root.picture
     }
 
     background: Rectangle {

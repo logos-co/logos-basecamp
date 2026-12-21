@@ -72,15 +72,16 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
         setAutoFillBackground(false);
-        auto* store = Logos::ThemeStore::instance();
-        connect(store, &Logos::ThemeStore::paletteChanged, this, [this] { update(); });
-        connect(store, &Logos::ThemeStore::gradientsChanged, this, [this] { update(); });
+        connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::paletteChanged,
+                this, [this] { update(); });
+        ThemeColours::repaintOnBackground(this);
     }
 
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
 
         // Full rect minus rounded interior = 4 corner slivers.
         QPainterPath outer;
@@ -248,6 +249,8 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
         m_welcomeWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
         ThemeColours::clearToBackground(m_welcomeWidget);
         ViewPlacement::follow(m_welcomeWidget);
+        if (ShellPicture* picture = ShellPicture::current())
+            picture->show(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);
         ShellDevQml::load(m_welcomeWidget,
             QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomePage.qml")),

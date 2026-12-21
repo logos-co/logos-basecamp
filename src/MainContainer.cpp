@@ -2,7 +2,9 @@
 #include "DefaultApps.h"
 #include "ShellSections.h"
 #include "ShellDevQml.h"
+#include "ShellPicture.h"
 #include "ThemeColours.h"
+#include "ThemeSafeStart.h"
 #include "ShortcutBridge.h"
 #include "SidebarTooltip.h"
 #include "ViewPlacement.h"
@@ -81,6 +83,15 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
 
     // Before any QML loads, so the saved theme applies from the first frame.
     m_themeManager = new Logos::ThemeManager(m_host->themesDirectory(), this);
+    // Dark for this start, if asked or if the last start with the theme
+    // didn't get going; the marker goes once this one has (below).
+    m_safeStart = std::make_unique<ThemeSafeStart>(
+        m_themeManager,
+        ThemeSafeStart::markerFor(m_host->themesDirectory()),
+        qEnvironmentVariableIntValue("LOGOS_DARK_THEME") == 1);
+    QTimer::singleShot(15000, this, [this] { m_safeStart->finish(); });
+    // The theme's picture, on the shell's own views and the chrome between.
+    m_picture = new ShellPicture(m_themeManager, this);
 
     setupUi();
 
@@ -193,6 +204,7 @@ MainContainer::~MainContainer()
     // but this covers the path where Qt's parent-child teardown destroys the
     // central widget first. Idempotent.
     detachFromHost();
+    m_safeStart->finish();
     qDebug() << "MainContainer destroyed";
 }
 
@@ -227,6 +239,7 @@ void MainContainer::setupUi()
     // set clear color to sidebar so that rounded corners don't show white
     ThemeColours::clearToBackground(m_sidebarWidget);
     ViewPlacement::follow(m_sidebarWidget);
+    m_picture->show(m_sidebarWidget);
 
     // === CONTENT AREA (vertical layout with stack + app launcher) ===
     QWidget* contentArea = new QWidget(this);
@@ -248,12 +261,14 @@ void MainContainer::setupUi()
     m_contentWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(m_contentWidget);
     ViewPlacement::follow(m_contentWidget);
+    m_picture->show(m_contentWidget);
     m_contentWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
     m_contentWidget->rootContext()->setContextProperty("themeManager", m_themeManager);
     ShellDevQml::load(m_contentWidget,
         QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/ContentViews.qml")),
-        [](QObject* root) {
+        [this](QObject* root) {
             Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
+            root->setProperty("themeSetAside", m_safeStart->setAside());
         });
     m_contentStack->addWidget(m_contentWidget);
 
@@ -655,6 +670,7 @@ QQuickWidget* MainContainer::makeAppStoppedPanel(const QString& name)
     panel->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(panel);
     ViewPlacement::follow(panel);
+    m_picture->show(panel);
     panel->setSource(QUrl(QStringLiteral(
         "qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/AppStoppedPanel.qml")));
     QObject* root = panel->rootObject();

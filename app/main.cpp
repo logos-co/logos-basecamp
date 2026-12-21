@@ -266,6 +266,11 @@ int main(int argc, char *argv[])
                            "Repeatable."),
             QStringLiteral("app=dir"));
         parser.addOption(qmlSourceOption);
+        QCommandLineOption darkThemeOption(QStringLiteral("dark-theme"),
+            QStringLiteral("Start in Dark, keeping the saved theme: for a theme that "
+                           "keeps Basecamp from starting. Settings → Appearance offers "
+                           "it again. Also LOGOS_DARK_THEME=1."));
+        parser.addOption(darkThemeOption);
         QCommandLineOption widthOption(QStringLiteral("width"),
             QStringLiteral("Initial window width."), QStringLiteral("px"));
         parser.addOption(widthOption);
@@ -318,6 +323,10 @@ int main(int argc, char *argv[])
             }
             qputenv("LOGOS_USER_DIR", absUserDir.toUtf8());
         }
+
+        // The shell reads it when it makes its theme manager (ThemeSafeStart).
+        if (parser.isSet(darkThemeOption))
+            qputenv("LOGOS_DARK_THEME", "1");
 
         launchUri = parser.value(uriOption);
         forceNewInstance = parser.isSet(newInstanceOption);
@@ -377,6 +386,14 @@ int main(int argc, char *argv[])
             qputenv("LOGOS_USER_DIR", hostProfile.defaultUserDir.toUtf8());
         }
     }
+
+    // Without the guard below, another instance may share the user directory:
+    // the shell's ThemeSafeStart then keeps no marker, as it would read that
+    // one's. Never inherited from a process this one's environment reached.
+    if (forceNewInstance)
+        qputenv("LOGOS_NEW_INSTANCE", "1");
+    else
+        qunsetenv("LOGOS_NEW_INSTANCE");
 
     // The resolved session directory. Read once, here, because two separate
     // things key off it and they must agree: the single-instance socket name
