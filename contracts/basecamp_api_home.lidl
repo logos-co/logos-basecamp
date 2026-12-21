@@ -24,14 +24,17 @@ module basecamp_api_home {
   ; Opens an installed app; App Manager shows one that isn't.
   method openApp(name: tstr, repositoryUrl: tstr) -> bool
   method reopenApp(name: tstr) -> bool
-  ; Package Manager shows the package.
-  method showPackage(name: tstr) -> bool
+  ; Package Manager shows the package, from `repositoryUrl` when given (two
+  ; repositories can publish one name).
+  method showPackage(name: tstr, repositoryUrl: tstr) -> bool
   ; Package Manager shows the package to install; Basecamp asks before anything installs.
-  method installPackage(name: tstr) -> bool
+  method installPackage(name: tstr, repositoryUrl: tstr) -> bool
+  ; App Manager and Package Manager. False where this Basecamp hasn't the
+  ; section (standalone mode).
   method discoverApps() -> bool
   method managePackages() -> bool
   ; Where every result of a search shows: App Manager searching for `query`
-  ; for "app", Package Manager for "package".
+  ; for "app", Package Manager for "package". False as above.
   method showAllResults(kind: tstr, query: tstr) -> bool
 
   event catalogLoadingChanged()

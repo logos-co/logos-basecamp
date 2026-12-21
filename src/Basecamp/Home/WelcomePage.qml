@@ -322,8 +322,8 @@ Item {
 
                         onActivated: (name, repo, status) =>
                             status === InstallStatus.NotInstalled
-                                ? root.home.installPackage(name)
-                                : root.home.showPackage(name)
+                                ? root.home.installPackage(name, repo)
+                                : root.home.showPackage(name, repo)
                         onShowAll: root.home.showAllResults("package", d.query)
                     }
 
@@ -409,13 +409,23 @@ Item {
             color: Theme.palette.textTertiary
         }
 
-        Repeater {
+        // A list, not a Repeater: each query is a new model, and a list
+        // makes only the tiles that fit, not one per match.
+        ListView {
             id: tiles
+
+            readonly property int shown: Math.min(count, row.slots)
+
+            Layout.preferredWidth: shown * d.resultCellWidth
+                                   + Math.max(0, shown - 1) * d.resultGap
+            Layout.preferredHeight: d.resultCellHeight
+            orientation: ListView.Horizontal
+            spacing: d.resultGap
+            interactive: false
+            cacheBuffer: 0
             model: row.results
 
             delegate: AppGridDelegate {
-                // Layouts skip invisible items, so hiding caps the row.
-                visible: index < row.slots
                 width: d.resultCellWidth
                 height: d.resultCellHeight
                 tileSize: d.resultTileSize

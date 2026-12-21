@@ -24,11 +24,13 @@ public:
     // Launches it when installed; App Manager shows it when not.
     virtual void openApp(const QString& name, const QString& repositoryUrl) = 0;
     virtual void reopenApp(const QString& name) = 0;
-    virtual void showPackage(const QString& name) = 0;
-    virtual void installPackage(const QString& name) = 0;
-    // App Manager, searching for `query` when there is one.
-    virtual void showApps(const QString& query) = 0;
-    virtual void showPackages() = 0;
+    // From the repository its tile came from, when there is one.
+    virtual void showPackage(const QString& name, const QString& repositoryUrl) = 0;
+    virtual void installPackage(const QString& name, const QString& repositoryUrl) = 0;
+    // App Manager, searching for `query` when there is one. Each answers
+    // whether this Basecamp has the section (standalone mode may not).
+    virtual bool showApps(const QString& query) = 0;
+    virtual bool showPackages() = 0;
 };
 
 // Home's part of Basecamp's API: what a shell's home screen needs (Legacy's
@@ -67,8 +69,8 @@ public:
     Q_INVOKABLE bool refreshCatalog();
     Q_INVOKABLE bool openApp(const QString& name, const QString& repositoryUrl);
     Q_INVOKABLE bool reopenApp(const QString& name);
-    Q_INVOKABLE bool showPackage(const QString& name);
-    Q_INVOKABLE bool installPackage(const QString& name);
+    Q_INVOKABLE bool showPackage(const QString& name, const QString& repositoryUrl);
+    Q_INVOKABLE bool installPackage(const QString& name, const QString& repositoryUrl);
     Q_INVOKABLE bool discoverApps();
     Q_INVOKABLE bool managePackages();
     Q_INVOKABLE bool showAllResults(const QString& kind, const QString& query);

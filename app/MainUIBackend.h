@@ -232,7 +232,7 @@ public slots:
 
     // "Who is this?" from the chooser — the Package Manager's details of a
     // package (packages.show) rather than a summary in a dialog.
-    Q_INVOKABLE void showPackageDetails(const QString& packageName);
+    Q_INVOKABLE void showPackageDetails(const QString& packageName, const QString& repositoryUrl = {});
 
     // "Install this app" from outside the apps — the welcome page's app
     // tiles, intent install offers and deep links (openApp()). Hands off to

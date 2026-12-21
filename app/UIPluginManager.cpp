@@ -161,8 +161,10 @@ void UIPluginManager::setPackageCoordinator(PackageCoordinator* packageCoordinat
     connect(m_packageCoordinator, &PackageCoordinator::coreModulesChanged,
             this, &UIPluginManager::coreModulesChanged);
 
-    // An app a read of the installed packages has, and the last didn't, was
-    // just installed: it is recent.
+    // A whole read of the installed packages against the last: an app it adds
+    // was just installed, so it is recent; an app it drops was uninstalled, so
+    // neither list keeps it. Only here: an app's widget also goes when a module
+    // it runs on is unloaded, and an app closed before its uninstall has none.
     connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
             this, [this](const QVariantList& packages) {
         QStringList apps;
@@ -172,8 +174,9 @@ void UIPluginManager::setPackageCoordinator(PackageCoordinator* packageCoordinat
             if (type == QLatin1String("ui_qml") || type == QLatin1String("ui"))
                 apps << row.value(QStringLiteral("name")).toString();
         }
-        for (const QString& name : m_installedApps.newlyInstalled(apps))
-            recordRecent(name);
+        const InstalledAppsWatch::Change change = m_installedApps.read(apps);
+        recordRecent(change.installed);
+        forgetUninstalled(change.uninstalled);
     });
 }
 
@@ -425,7 +428,6 @@ void UIPluginManager::onPluginLoaded(const QString& name, QWidget* widget,
         m_viewModuleHosts[name] = viewHost;
     m_uiModuleWidgets[name] = widget;
     m_loadedApps.insert(name);
-    recordRecent(name);
 
     // TODO - check if this generic enough for extedning different capabilities 
     // from basecamp to other apps
@@ -482,6 +484,7 @@ void UIPluginManager::onPluginLoaded(const QString& name, QWidget* widget,
     // Last, and after the window exists: a broker draining its activation queue
     // dispatches into the view immediately, so it must already be mounted.
     emit appReady(name);
+    recordRecent({name});
 
     qDebug() << "Successfully loaded UI module:" << name;
 }
@@ -919,11 +922,22 @@ QVariantList UIPluginManager::installedRows(const QStringList& names) const
 
 // Opened or installed. Not Basecamp's own apps, and not what opens as
 // Basecamp quits.
-void UIPluginManager::recordRecent(const QString& name)
+void UIPluginManager::recordRecent(const QStringList& names)
 {
-    if (!m_recentApps || m_shuttingDown || isShellInternalApp(name)) return;
-    m_recentApps->record(name);
+    if (!m_recentApps || m_shuttingDown) return;
+    QStringList apps;
+    for (const QString& name : names)
+        if (!isShellInternalApp(name)) apps << name;
+    if (apps.isEmpty()) return;
+    m_recentApps->record(apps);
     emit recentAppsChanged();
+}
+
+void UIPluginManager::forgetUninstalled(const QStringList& names)
+{
+    if (names.isEmpty()) return;
+    if (m_recentlyClosed && m_recentlyClosed->forget(names)) emit recentlyClosedAppsChanged();
+    if (m_recentApps && m_recentApps->forget(names)) emit recentAppsChanged();
 }
 
 void UIPluginManager::onAppLauncherClicked(const QString& appName)
@@ -933,6 +947,8 @@ void UIPluginManager::onAppLauncherClicked(const QString& appName)
     setCurrentVisibleApp(appName);
     if (m_loadedApps.contains(appName)) {
         activateApp(appName);
+        // Opened again while it runs. A tab click doesn't come here.
+        recordRecent({appName});
     } else {
         loadUiModule(appName);
     }
@@ -1303,17 +1319,8 @@ void UIPluginManager::teardownUiPluginWidgetNow(const QString& moduleName)
     m_loadedApps.remove(moduleName);
     if (m_stoppedApps.removeAll(moduleName) > 0) emit stoppedAppsChanged();
 
-    // This is the uninstall path. Drop any recent-close record so a later
-    // reinstall does not resurrect the app as "recently closed". The read-time
-    // installed-filter would hide it anyway; this keeps the file honest.
-    if (m_recentlyClosed) {
-        m_recentlyClosed->forget(moduleName);
-        emit recentlyClosedAppsChanged();
-    }
-    if (m_recentApps) {
-        m_recentApps->forget(moduleName);
-        emit recentAppsChanged();
-    }
+    // Its history stays: it may still be installed (a module it runs on was
+    // unloaded). An uninstall drops it once a read no longer has it.
 
     if (m_currentVisibleApp == moduleName) {
         m_currentVisibleApp.clear();

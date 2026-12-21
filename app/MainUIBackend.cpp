@@ -96,18 +96,29 @@ public:
             if (backend) backend->onAppLauncherClicked(name);
         }, Qt::QueuedConnection);
     }
-    void showPackage(const QString& name) override { m_backend->showPackageDetails(name); }
-    void installPackage(const QString& name) override { m_backend->requestPackageInstall(name); }
-    void showApps(const QString& query) override
+    void showPackage(const QString& name, const QString& repositoryUrl) override
+    { m_backend->showPackageDetails(name, repositoryUrl); }
+    void installPackage(const QString& name, const QString& repositoryUrl) override
+    { m_backend->requestPackageInstall(name, repositoryUrl); }
+    bool showApps(const QString& query) override
     {
+        if (!offers(ShellSection::AppManager)) return false;
         if (query.isEmpty())
             m_backend->setCurrentActiveSectionIndex(ShellSection::AppManager);
         else
             m_backend->searchApps(query);
+        return true;
     }
-    void showPackages() override { m_backend->setCurrentActiveSectionIndex(ShellSection::PackageManager); }
+    bool showPackages() override
+    {
+        if (!offers(ShellSection::PackageManager)) return false;
+        m_backend->setCurrentActiveSectionIndex(ShellSection::PackageManager);
+        return true;
+    }
 
 private:
+    bool offers(int section) const { return m_backend->availableSections().contains(section); }
+
     MainUIBackend* const m_backend;
     UIPluginManager* const m_ui;
 };
@@ -1100,7 +1111,7 @@ QVariantMap MainUIBackend::providerDetailsFor(const QString& packageName) const
     return out;
 }
 
-void MainUIBackend::showPackageDetails(const QString& packageName)
+void MainUIBackend::showPackageDetails(const QString& packageName, const QString& repositoryUrl)
 {
     if (packageName.isEmpty()) return;
 
@@ -1113,8 +1124,11 @@ void MainUIBackend::showPackageDetails(const QString& packageName)
     // all to reach one settings screen — and it has since been deleted in
     // favour of the generic path. Adding a second would be walking backwards.
     // This also means the shell dogfoods the mechanism it asks apps to use.
+    QVariantMap params{{QStringLiteral("name"), packageName}};
+    // Two repositories can list it: the one its tile came from.
+    if (!repositoryUrl.isEmpty()) params.insert(QStringLiteral("repositoryUrl"), repositoryUrl);
     QPointer<MainUIBackend> self(this);
-    askInstallerApp(QStringLiteral("packages.show"), {{QStringLiteral("name"), packageName}},
+    askInstallerApp(QStringLiteral("packages.show"), params,
                     [self, packageName]() {
         if (self) self->showPackageDetailsFallback(packageName);
     });

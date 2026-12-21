@@ -44,12 +44,16 @@ public:
 
     RecentAppsStore(QString filePath, Format format);
 
-    // Moves name to the front, de-duplicating an earlier entry for the app.
-    void record(const QString& name);
+    // Moves each of names to the front, the first frontmost, de-duplicating
+    // earlier entries. One write for them all.
+    void record(const QStringList& names);
+    void record(const QString& name) { record(QStringList{name}); }
 
-    // Drops name entirely — used on uninstall, so a later reinstall does not
-    // resurrect it as recent.
-    void forget(const QString& name);
+    // Drops each of names entirely: an uninstalled app, so a later reinstall
+    // does not resurrect it as recent. One write, and only if one was there;
+    // answers whether one was.
+    bool forget(const QStringList& names);
+    bool forget(const QString& name) { return forget(QStringList{name}); }
 
     // Most recent first. Callers must still filter against what is installed.
     QStringList names() const;
@@ -65,12 +69,17 @@ private:
     QList<Entry> m_entries;
 };
 
-// Which apps each full read of the installed apps adds since the last read,
-// for the recent apps' "installed". The first read only sets where it starts:
-// what was there at launch wasn't just installed.
+// What each full read of the installed apps changed since the last: the apps
+// installed (recent, as installed) and those uninstalled (their history goes).
+// The first read only sets where it starts: what was there at launch wasn't
+// just installed. Hand it whole reads only: a partial one reads as removals.
 class InstalledAppsWatch {
 public:
-    QStringList newlyInstalled(const QStringList& installed);
+    struct Change {
+        QStringList installed;
+        QStringList uninstalled;
+    };
+    Change read(const QStringList& installed);
 
 private:
     std::optional<QSet<QString>> m_last;

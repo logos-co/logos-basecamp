@@ -130,8 +130,8 @@ public:
     Q_INVOKABLE bool refreshCatalog();
     Q_INVOKABLE bool openApp(const QString& name, const QString& repositoryUrl);
     Q_INVOKABLE bool reopenApp(const QString& name);
-    Q_INVOKABLE bool showPackage(const QString& name);
-    Q_INVOKABLE bool installPackage(const QString& name);
+    Q_INVOKABLE bool showPackage(const QString& name, const QString& repositoryUrl);
+    Q_INVOKABLE bool installPackage(const QString& name, const QString& repositoryUrl);
     Q_INVOKABLE bool discoverApps();
     Q_INVOKABLE bool managePackages();
     Q_INVOKABLE bool showAllResults(const QString& kind, const QString& query);

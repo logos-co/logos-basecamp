@@ -217,21 +217,63 @@ private slots:
     void installedAppsWatchTellsWhatWasInstalled()
     {
         InstalledAppsWatch watch;
-        QVERIFY(watch.newlyInstalled({"wallet_ui", "chat_ui"}).isEmpty());
-        QVERIFY(watch.newlyInstalled({"chat_ui", "wallet_ui"}).isEmpty());
-        QCOMPARE(watch.newlyInstalled({"chat_ui", "wallet_ui", "notes_ui"}), QStringList{"notes_ui"});
+        QVERIFY(watch.read({"wallet_ui", "chat_ui"}).installed.isEmpty());
+        QVERIFY(watch.read({"chat_ui", "wallet_ui"}).installed.isEmpty());
+        QCOMPARE(watch.read({"chat_ui", "wallet_ui", "notes_ui"}).installed, QStringList{"notes_ui"});
         // Uninstalled, then installed again: installed again.
-        QVERIFY(watch.newlyInstalled({"chat_ui", "wallet_ui"}).isEmpty());
-        QCOMPARE(watch.newlyInstalled({"notes_ui", "chat_ui", "wallet_ui", "notes_ui"}),
+        QVERIFY(watch.read({"chat_ui", "wallet_ui"}).installed.isEmpty());
+        QCOMPARE(watch.read({"notes_ui", "chat_ui", "wallet_ui", "notes_ui"}).installed,
                  QStringList{"notes_ui"});
+    }
+
+    // An app a read no longer has was uninstalled, closed or open: its
+    // history goes on that, and on nothing else (#681 review: an app's
+    // widget also goes when a module it runs on is unloaded).
+    void installedAppsWatchTellsWhatWasUninstalled()
+    {
+        InstalledAppsWatch watch;
+        QVERIFY(watch.read({"wallet_ui", "chat_ui", "notes_ui"}).uninstalled.isEmpty());
+        QVERIFY(watch.read({"wallet_ui", "chat_ui", "notes_ui"}).uninstalled.isEmpty());
+        const InstalledAppsWatch::Change change = watch.read({"chat_ui", "mail_ui"});
+        QCOMPARE(change.uninstalled, (QStringList{"notes_ui", "wallet_ui"}));
+        QCOMPARE(change.installed, QStringList{"mail_ui"});
     }
 
     // An empty read at launch is a start like any other.
     void installedAppsWatchStartsFromAnEmptyRead()
     {
         InstalledAppsWatch watch;
-        QVERIFY(watch.newlyInstalled({}).isEmpty());
-        QCOMPARE(watch.newlyInstalled({"wallet_ui"}), QStringList{"wallet_ui"});
+        const InstalledAppsWatch::Change first = watch.read({});
+        QVERIFY(first.installed.isEmpty() && first.uninstalled.isEmpty());
+        QCOMPARE(watch.read({"wallet_ui"}).installed, QStringList{"wallet_ui"});
+    }
+
+    // Apps installed in one read go in together, the first frontmost, in one
+    // write.
+    void recordsSeveralAtOnce()
+    {
+        {
+            RecentAppsStore s(path(), RecentAppsStore::kRecentApps);
+            s.record("blockchain");
+            s.record(QStringList{"wallet_ui", "", "chat_ui", "blockchain"});
+            QCOMPARE(s.names(), (QStringList{"wallet_ui", "chat_ui", "blockchain"}));
+        }
+        QCOMPARE(RecentAppsStore(path(), RecentAppsStore::kRecentApps).names(),
+                 (QStringList{"wallet_ui", "chat_ui", "blockchain"}));
+    }
+
+    // Uninstalled apps go together, and the store says whether one was there,
+    // so the list's change is told only when there was one.
+    void forgetsSeveralAtOnce()
+    {
+        {
+            RecentAppsStore s(path(), RecentAppsStore::kRecentlyClosed);
+            s.record(QStringList{"a", "b", "c"});
+            QVERIFY(s.forget(QStringList{"a", "c", "never_closed"}));
+            QVERIFY(!s.forget(QStringList{"never_closed"}));
+            QCOMPARE(s.names(), QStringList{"b"});
+        }
+        QCOMPARE(afterRestart(), QStringList{"b"});
     }
 };
 

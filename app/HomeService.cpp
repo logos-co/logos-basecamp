@@ -67,41 +67,33 @@ bool HomeService::reopenApp(const QString& name)
     return true;
 }
 
-bool HomeService::showPackage(const QString& name)
+bool HomeService::showPackage(const QString& name, const QString& repositoryUrl)
 {
     if (name.isEmpty()) return false;
-    m_host->showPackage(name);
+    m_host->showPackage(name, repositoryUrl);
     return true;
 }
 
-bool HomeService::installPackage(const QString& name)
+bool HomeService::installPackage(const QString& name, const QString& repositoryUrl)
 {
     if (name.isEmpty()) return false;
-    m_host->installPackage(name);
+    m_host->installPackage(name, repositoryUrl);
     return true;
 }
 
 bool HomeService::discoverApps()
 {
-    m_host->showApps({});
-    return true;
+    return m_host->showApps({});
 }
 
 bool HomeService::managePackages()
 {
-    m_host->showPackages();
-    return true;
+    return m_host->showPackages();
 }
 
 bool HomeService::showAllResults(const QString& kind, const QString& query)
 {
-    if (kind == QLatin1String("app")) {
-        m_host->showApps(query.trimmed());
-        return true;
-    }
-    if (kind == QLatin1String("package")) {
-        m_host->showPackages();
-        return true;
-    }
+    if (kind == QLatin1String("app")) return m_host->showApps(query.trimmed());
+    if (kind == QLatin1String("package")) return m_host->showPackages();
     return false;
 }

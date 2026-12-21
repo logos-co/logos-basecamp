@@ -50,8 +50,8 @@ TestCase {
         function refreshCatalog() { return ask("refreshCatalog") }
         function openApp(name, repositoryUrl) { return ask("openApp " + name + " " + repositoryUrl) }
         function reopenApp(name) { return ask("reopenApp " + name) }
-        function showPackage(name) { return ask("showPackage " + name) }
-        function installPackage(name) { return ask("installPackage " + name) }
+        function showPackage(name, repositoryUrl) { return ask("showPackage " + name + " " + repositoryUrl) }
+        function installPackage(name, repositoryUrl) { return ask("installPackage " + name + " " + repositoryUrl) }
         function discoverApps() { return ask("discoverApps") }
         function managePackages() { return ask("managePackages") }
         function showAllResults(kind, query) { return ask("showAllResults " + kind + " " + query) }
@@ -248,14 +248,15 @@ TestCase {
 
         search(page, "waku")
         verify(packagesRow.visible, "the packages' row")
-        // Not installed: installed through Package Manager.
+        // Not installed: installed through Package Manager, from the tile's
+        // repository (two can publish one name).
         tile(packagesRow, "waku_module").appClicked("waku_module", repo)
-        compare(home.asked[home.asked.length - 1], "installPackage waku_module")
+        compare(home.asked[home.asked.length - 1], "installPackage waku_module " + repo)
         apps.install("waku_module", "1.0.0", "user")
         waitForRendering(page)
         // Installed now, on the row already shown: Package Manager shows it.
         tile(packagesRow, "waku_module").appClicked("waku_module", repo)
-        compare(home.asked[home.asked.length - 1], "showPackage waku_module")
+        compare(home.asked[home.asked.length - 1], "showPackage waku_module " + repo)
     }
 
     // A narrow page has room for two tiles: the rest are behind "show all",
@@ -268,6 +269,23 @@ TestCase {
         verify(more.visible, "more apps than tiles")
         more.clicked()
         compare(home.asked[home.asked.length - 1], "showAllResults app a")
+    }
+
+    // Each query is a new model, so the row makes only the tiles that fit:
+    // it made one per match, hid the rest, and did it again on every key.
+    function test_a_row_makes_only_the_tiles_that_fit() {
+        const page = makePage(390)
+        search(page, "a")
+        const appsRow = find(page, "welcomePage.results.apps")
+        verify(appsRow.matches > appsRow.slots, appsRow.matches + " matches, " + appsRow.slots + " tiles")
+        const made = []
+        const walk = (item) => {
+            if (item.appData) { made.push(item); return }
+            for (let i = 0; i < item.children.length; ++i) walk(item.children[i])
+        }
+        walk(appsRow)
+        compare(made.length, appsRow.slots)
+        for (const t of made) verify(t.visible, t.appData.name + " shown")
     }
 
     // The chips narrow the results by kind; clearing ends the search.

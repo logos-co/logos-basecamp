@@ -24,6 +24,9 @@ public:
     QVariantList recent{QVariantMap{{"name", "chat_ui"}}};
     QVariantList closed{QVariantMap{{"name", "notes_ui"}}};
     QStringList calls;
+    // Standalone mode can leave either out.
+    bool hasAppManager = true;
+    bool hasPackageManager = true;
 
     QAbstractItemModel* catalog() const override { return rows; }
     bool catalogLoading() const override { return loading; }
@@ -34,10 +37,22 @@ public:
     void openApp(const QString& name, const QString& repositoryUrl) override
     { calls << "openApp " + name + " " + repositoryUrl; }
     void reopenApp(const QString& name) override { calls << "reopenApp " + name; }
-    void showPackage(const QString& name) override { calls << "showPackage " + name; }
-    void installPackage(const QString& name) override { calls << "installPackage " + name; }
-    void showApps(const QString& query) override { calls << "showApps " + query; }
-    void showPackages() override { calls << QStringLiteral("showPackages"); }
+    void showPackage(const QString& name, const QString& repositoryUrl) override
+    { calls << "showPackage " + name + " " + repositoryUrl; }
+    void installPackage(const QString& name, const QString& repositoryUrl) override
+    { calls << "installPackage " + name + " " + repositoryUrl; }
+    bool showApps(const QString& query) override
+    {
+        if (!hasAppManager) return false;
+        calls << "showApps " + query;
+        return true;
+    }
+    bool showPackages() override
+    {
+        if (!hasPackageManager) return false;
+        calls << QStringLiteral("showPackages");
+        return true;
+    }
 };
 
 QStandardItem* row(const QString& name, const QString& type, const QString& displayName = {},
@@ -114,15 +129,16 @@ private slots:
         QVERIFY(m_home->refreshCatalog());
         QVERIFY(m_home->openApp("wallet_ui", "https://repo/"));
         QVERIFY(m_home->reopenApp("notes_ui"));
-        QVERIFY(m_home->showPackage("waku_module"));
-        QVERIFY(m_home->installPackage("wallet_module"));
+        QVERIFY(m_home->showPackage("waku_module", "https://b/"));
+        QVERIFY(m_home->installPackage("wallet_module", "https://a/"));
         QVERIFY(m_home->discoverApps());
         QVERIFY(m_home->managePackages());
         QVERIFY(m_home->showAllResults("app", " wal "));
         QVERIFY(m_home->showAllResults("package", "wal"));
         QCOMPARE(m_host->calls,
                  (QStringList{"refreshCatalog", "openApp wallet_ui https://repo/", "reopenApp notes_ui",
-                              "showPackage waku_module", "installPackage wallet_module", "showApps ",
+                              "showPackage waku_module https://b/",
+                              "installPackage wallet_module https://a/", "showApps ",
                               "showPackages", "showApps wal", "showPackages"}));
     }
 
@@ -130,14 +146,31 @@ private slots:
     {
         QVERIFY(!m_home->openApp({}, "https://repo/"));
         QVERIFY(!m_home->reopenApp({}));
-        QVERIFY(!m_home->showPackage({}));
-        QVERIFY(!m_home->installPackage({}));
+        QVERIFY(!m_home->showPackage({}, "https://a/"));
+        QVERIFY(!m_home->installPackage({}, "https://a/"));
         QVERIFY(!m_home->showAllResults("ui_qml", "wal"));
         QVERIFY(m_host->calls.isEmpty());
         // No catalogue to read.
         make(false);
         QVERIFY(!m_home->refreshCatalog());
         QVERIFY(m_host->calls.isEmpty());
+    }
+
+    // Standalone mode can leave App Manager and Package Manager out: asked
+    // for them, the service says it couldn't, not that it did.
+    void refusesASectionThisBasecampHasNot()
+    {
+        m_host->hasAppManager = false;
+        m_host->hasPackageManager = false;
+        QVERIFY(!m_home->discoverApps());
+        QVERIFY(!m_home->managePackages());
+        QVERIFY(!m_home->showAllResults("app", "wal"));
+        QVERIFY(!m_home->showAllResults("package", "wal"));
+        QVERIFY(m_host->calls.isEmpty());
+        m_host->hasPackageManager = true;
+        QVERIFY(m_home->managePackages());
+        QVERIFY(!m_home->discoverApps());
+        QCOMPARE(m_host->calls, QStringList{"showPackages"});
     }
 
     void searchFindsTheKindAndTheQuery()

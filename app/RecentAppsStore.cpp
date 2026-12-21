@@ -90,33 +90,45 @@ void RecentAppsStore::save() const
     }
 }
 
-void RecentAppsStore::record(const QString& name)
+void RecentAppsStore::record(const QStringList& names)
 {
-    if (name.isEmpty()) {
-        return;
+    const QDateTime now = QDateTime::currentDateTimeUtc();
+    bool changed = false;
+    // Last first, so the first ends up frontmost.
+    for (auto it = names.crbegin(); it != names.crend(); ++it) {
+        const QString& name = *it;
+        if (name.isEmpty()) continue;
+        m_entries.removeIf([&name](const Entry& e) { return e.name == name; });
+        m_entries.prepend({name, now});
+        changed = true;
     }
-    m_entries.removeIf([&name](const Entry& e) { return e.name == name; });
-    m_entries.prepend({name, QDateTime::currentDateTimeUtc()});
+    if (!changed) return;
     while (m_entries.size() > kMaxEntries) {
         m_entries.removeLast();
     }
     save();
 }
 
-void RecentAppsStore::forget(const QString& name)
+bool RecentAppsStore::forget(const QStringList& names)
 {
-    if (m_entries.removeIf([&name](const Entry& e) { return e.name == name; }) > 0) {
-        save();
-    }
+    if (m_entries.removeIf([&names](const Entry& e) { return names.contains(e.name); }) == 0)
+        return false;
+    save();
+    return true;
 }
 
-QStringList InstalledAppsWatch::newlyInstalled(const QStringList& installed)
+InstalledAppsWatch::Change InstalledAppsWatch::read(const QStringList& installed)
 {
-    QStringList added;
+    const QSet<QString> now(installed.cbegin(), installed.cend());
+    Change change;
     if (m_last) {
         for (const QString& name : installed)
-            if (!m_last->contains(name) && !added.contains(name)) added << name;
+            if (!m_last->contains(name) && !change.installed.contains(name))
+                change.installed << name;
+        for (const QString& name : *m_last)
+            if (!now.contains(name)) change.uninstalled << name;
+        change.uninstalled.sort();
     }
-    m_last = QSet<QString>(installed.cbegin(), installed.cend());
-    return added;
+    m_last = now;
+    return change;
 }

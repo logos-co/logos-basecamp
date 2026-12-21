@@ -127,8 +127,8 @@ QAbstractItemModel* FixtureHome::search(const QString& query, const QString& kin
 bool FixtureHome::refreshCatalog() { return true; }
 bool FixtureHome::openApp(const QString& name, const QString&) { return noEffect("openApp", name); }
 bool FixtureHome::reopenApp(const QString& name) { return noEffect("reopenApp", name); }
-bool FixtureHome::showPackage(const QString& name) { return noEffect("showPackage", name); }
-bool FixtureHome::installPackage(const QString& name) { return noEffect("installPackage", name); }
+bool FixtureHome::showPackage(const QString& name, const QString&) { return noEffect("showPackage", name); }
+bool FixtureHome::installPackage(const QString& name, const QString&) { return noEffect("installPackage", name); }
 
 // The sections stand in for App Manager and Package Manager, as in Basecamp.
 bool FixtureHome::discoverApps()

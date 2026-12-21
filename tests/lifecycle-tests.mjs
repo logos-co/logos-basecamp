@@ -2593,7 +2593,8 @@ results.push(await runTest("package row: Package Manager shows a package from th
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(packageRow.repo.url)})`);
 
     // What the row does for a package that isn't installed.
-    await app.evalOn(greeting, '(backend.home.installPackage("row_module"), "sent")');
+    await app.evalOn(greeting,
+      `(backend.home.installPackage("row_module", ${JSON.stringify(packageRow.repo.url)}), "sent")`);
     await app.waitFor(async () => {
       assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 2, "the section in front");
       const header = await app.requireObject("pmui.header", 10000);
@@ -3554,6 +3555,20 @@ async function observeChange({ app, repo, userDir, note, look, act, held, expect
 }
 
 const MATRIX_PACKAGES = ["mx_app", "mx_module"];
+// Home's recent apps and Recently Closed, as Basecamp keeps them in the user dir.
+const HISTORY = [["recent-apps.ini", "recentApps", "at"],
+                 ["recently-closed.ini", "recentlyClosed", "closedAt"]];
+function seedHistory(userDir, name) {
+  for (const [file, list, time] of HISTORY)
+    writeFileSync(join(userDir, file), `[${list}]\n1\\name=${name}\n1\\${time}=2026-12-01T10:00:00Z\nsize=1\n`);
+}
+const historyNames = (userDir, file) => existsSync(join(userDir, file))
+  ? [...readFileSync(join(userDir, file), "utf-8").matchAll(/^\d+\\name=(.*)$/gm)].map((m) => m[1])
+  : [];
+async function recentAppNames(app) {
+  const greeting = await app.requireObject("welcomePage.greeting");
+  return JSON.parse(await app.evalOn(greeting, "JSON.stringify(backend.home.recentApps.map((a) => a.name))"));
+}
 // What App Manager shows of an app on disk with nothing to change; of one
 // not installed; and while what it brings is on its way.
 const AM_CURRENT = { tile: "(no badge)", action: "(hidden)", footer: "(hidden)", open: "Open",
@@ -3567,6 +3582,10 @@ const amOnItsWay = (packages, rows) => ({
 const matrixCases = [
   { title: "install", hold: "/mx_module-1.1.0.lgx", seed: () => {},
     expect: { mx_app: "2.0.0", mx_module: "1.1.0" },
+    // Installed, so recent on Home: told by the installed packages' reads.
+    then: (app) => app.waitFor(async () => {
+      assertEq((await recentAppNames(app)).includes("mx_app"), true, "mx_app in backend.home.recentApps");
+    }, { timeout: 30000, interval: 300, description: "mx_app to be a recent app" }),
     shows: { before: AM_ABSENT,
              onItsWay: amOnItsWay(2, { mx_app: "Queued", mx_module: "Downloading…" }),
              after: AM_CURRENT } },
@@ -3606,8 +3625,14 @@ const matrixCases = [
              onItsWay: amOnItsWay(1, { mx_app: "Downloading…", mx_module: "Installed" }),
              after: AM_CURRENT } },
   { title: "uninstall", click: "appManager.details.uninstall", approve: approveUninstall,
-    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod2); },
+    // Recent, and closed: never opened in this run, so no widget goes with it.
+    seed: (u, f) => { seedRelease(u, f.app2); seedRelease(u, f.mod2); seedHistory(u, "mx_app"); },
     expect: { mx_app: "", mx_module: "" },
+    // Uninstalled while closed: off both lists (it used to stay, as no widget went).
+    then: (app, userDir) => app.waitFor(async () => {
+      for (const [file] of HISTORY)
+        assertEq(historyNames(userDir, file).includes("mx_app"), false, `mx_app in ${file}`);
+    }, { timeout: 30000, interval: 300, description: "mx_app's history to go" }),
     shows: { before: AM_CURRENT, after: AM_ABSENT } },
   { title: "failed download", missing: "mx_module-1.1.0.lgx", seed: () => {},
     done: (app) => async () => assertEq(await badgeOf(app, "mx_app"), "Failed", "mx_app's tile"),
@@ -3639,6 +3664,7 @@ for (const c of matrixCases) {
         }
         await clickWhenReady(app, c.click || "appManager.details.action");
       } });
+    if (c.then) await c.then(app, userDir);
   }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
   if (ctx.repo) await ctx.repo.close();
 }

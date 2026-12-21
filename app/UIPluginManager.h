@@ -388,7 +388,9 @@ private:
     std::unique_ptr<RecentAppsStore> m_recentlyClosed;
     std::unique_ptr<RecentAppsStore> m_recentApps;
     InstalledAppsWatch m_installedApps;
-    void recordRecent(const QString& name);
+    void recordRecent(const QStringList& names);
+    // Uninstalled: off both lists.
+    void forgetUninstalled(const QStringList& names);
     // Rows for those of `names` still installed, in their order.
     QVariantList installedRows(const QStringList& names) const;
 
