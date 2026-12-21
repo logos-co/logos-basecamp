@@ -30,6 +30,8 @@
 #include "utils/InstalledPlacement.h"
 #include "utils/LogosBasecampPaths.h"
 #include "utils/RevealInFileManager.h"
+#include "utils/ShellChoice.h"
+#include "utils/ShellStart.h"
 
 #include <QDebug>
 #include <QJSValue>
@@ -191,6 +193,11 @@ public:
                              const QString& parametersJson, const QString& argsJson) override
     { return m_core->callMethod(name, method, parametersJson, argsJson); }
 
+    QString chosenShell() const override
+    { return ShellStart::chosen(LogosBasecampPaths::baseDirectory()); }
+    bool chooseShell(const QString& id) override
+    { return ShellStart::choose(LogosBasecampPaths::baseDirectory(), id); }
+
 private:
     CoreModuleManager* m_core;
     UIPluginManager* m_ui;
@@ -312,6 +319,11 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     facts.buildCommits = LogosBasecampBuildInfo::commits();
     facts.userDirectory = QDir::toNativeSeparators(LogosBasecampPaths::baseDirectory());
     facts.repositoryManagement = m_hostProfile.repositoryManagement;
+    for (const ShellChoice::Shell& shell : ShellChoice::shipped())
+        facts.shells.append(QVariantMap{ { QStringLiteral("id"), shell.id },
+                                         { QStringLiteral("name"), shell.name } });
+    facts.runningShell = m_hostProfile.runningShell;
+    facts.shellSetAside = m_hostProfile.shellSetAside;
     m_settings = new SettingsService(
         std::move(facts),
         std::make_unique<ManagerSettingsHost>(m_coreModuleManager, m_uiPluginManager,

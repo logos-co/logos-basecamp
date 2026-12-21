@@ -25,7 +25,8 @@
 #include "IShellView.h"
 #include "logos_api.h"
 #include "win_dll_search.h"
-#include <QPluginLoader>
+#include "utils/ShellPlugin.h"
+#include "utils/ShellStart.h"
 #ifdef Q_OS_MAC
     #include "trafficLightsTitleBar.h"
     #include "macWindowStyle.h"
@@ -96,68 +97,48 @@ Window::~Window()
 
 void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModuleHost* intentsHost)
 {
-    // The UI shell is a Qt plugin — plugins/main_ui/main_ui.{so,dylib,dll} —
+    // The UI shell is a Qt plugin, Legacy's plugins/main_ui/main_ui.{so,dylib,dll},
     // reached through IShellView / IShellHost. It gets a QWidget* out and eight
     // named operations in, holds no host privilege, and links no logos runtime;
     // nix/symbol-gate.nix enforces that rather than trusting it.
     //
+    // Which shell (utils/ShellStart.h): BASECAMP_SHELL, else the one chosen in
+    // Settings, else the default, and only one this Basecamp ships, from the
+    // bundle. One that fails to load, or didn't start properly before, gives way
+    // to Legacy.
+    ShellStart::Inputs startInputs;
+    startInputs.userDirectory = LogosBasecampPaths::baseDirectory();
+    startInputs.environment = qEnvironmentVariable("BASECAMP_SHELL");
+    startInputs.keepsMarker = qEnvironmentVariableIntValue("LOGOS_NEW_INSTANCE") != 1;
+    m_shellStart = std::make_unique<ShellStart>(startInputs);
+
+    // Each shell lives in its own plugins/ directory, so anything vendored
+    // beside it is invisible to Windows' loader without the preload. No-op
+    // elsewhere; the reference is intentionally held for the process lifetime.
+    QString error;
+    m_shellView = loadShell(*m_shellStart, [](const QString& plugin, QString* error) {
+        const QString path = shellPluginPath(LogosBasecampPaths::embeddedPluginsDirectory(), plugin);
+        ModuleLib::preloadPluginWithOwnDirSearch(path);
+        return loadShellPlugin(path, error);
+    }, &error);
+    // Deliberately no "No main UI module found" fallback widget: an error-label
+    // widget reads as a working app with an empty window. Legacy missing or
+    // mismatched is a broken install, and this says which.
+    if (!m_shellView)
+        qFatal("Failed to load Basecamp's shell: %s", qUtf8Printable(error));
+    // 15 s in, the start went fine; so did one that quits before then.
+    QTimer::singleShot(15000, this, [this] { m_shellStart->finish(); });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_shellStart->finish(); });
+
     // Ownership stays HERE: the backend and its adapter belong to the Window and
     // the shell only borrows them. Deliberately not parented to `this`; ~Window
     // destroys them explicitly and in order.
-    m_backend     = new MainUIBackend(m_logosAPI, m_core, hostProfile, intentsHost, nullptr);
+    LogosBasecamp::HostProfile profile = hostProfile;
+    profile.runningShell = m_shellStart->shell();
+    profile.shellSetAside = m_shellStart->setAside();
+    m_backend     = new MainUIBackend(m_logosAPI, m_core, profile, intentsHost, nullptr);
     m_hostAdapter = new ShellHostAdapter(m_backend, nullptr);
 
-    QString pluginExtension;
-    #if defined(Q_OS_WIN)
-        pluginExtension = ".dll";
-    #elif defined(Q_OS_MAC)
-        pluginExtension = ".dylib";
-    #else // Linux and other Unix-like systems
-        pluginExtension = ".so";
-    #endif
-
-    // Embedded (pre-installed at build time) first, then the user-writable dir.
-    const QString embeddedPath = LogosBasecampPaths::embeddedPluginsDirectory()
-                               + "/main_ui/main_ui" + pluginExtension;
-    const QString mainUiPluginPath =
-        QFile::exists(embeddedPath)
-            ? embeddedPath
-            : LogosBasecampPaths::pluginsDirectory() + "/main_ui/main_ui" + pluginExtension;
-
-    // main_ui lives in its own plugins/main_ui/ directory, so anything vendored
-    // beside it is invisible to Windows' loader without this. No-op elsewhere;
-    // the reference is intentionally held for the process lifetime.
-    ModuleLib::preloadPluginWithOwnDirSearch(mainUiPluginPath);
-
-    QPluginLoader loader(mainUiPluginPath);
-    if (!loader.load()) {
-        qFatal("Failed to load the main UI plugin from %s: %s",
-               qUtf8Printable(mainUiPluginPath), qUtf8Printable(loader.errorString()));
-    }
-    QObject* mainUiInstance = loader.instance();
-
-    // A real cast, not QMetaObject::invokeMethod("createWidget"): the string
-    // form is a silent-failure path — change an argument type and both sides
-    // still compile, then miss at runtime.
-    m_shellView = qobject_cast<IShellView*>(mainUiInstance);
-    if (!m_shellView) {
-        qFatal("main_ui at %s does not implement IShellView",
-               qUtf8Printable(mainUiPluginPath));
-    }
-
-    // All that stands between a stale plugin build and a jump through a
-    // mismatched vtable slot. Both sides take IShellHost_abi from the one copy
-    // in app/interfaces/, so a difference means the plugin was built against a
-    // different revision of that header.
-    if (m_shellView->hostAbiVersion() != IShellHost_abi) {
-        qFatal("main_ui was built against IShellHost ABI %d, host is %d",
-               m_shellView->hostAbiVersion(), IShellHost_abi);
-    }
-
-    // Deliberately no "No main UI module found" fallback widget: an error-label
-    // widget reads as a working app with an empty window. A missing or
-    // mismatched shell is a broken install, and the qFatal paths above say
-    // which.
     setCentralWidget(m_shellView->createShell(m_hostAdapter));
 
     // The launch width is sized for the Package Manager's full table (category

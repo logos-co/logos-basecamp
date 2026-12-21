@@ -320,6 +320,11 @@ set(PROJECT_SOURCES
     utils/PublisherKeyring.cpp
     utils/RevealInFileManager.h
     utils/RevealInFileManager.cpp
+    utils/ShellChoice.h
+    utils/ShellPlugin.h
+    utils/ShellPlugin.cpp
+    utils/ShellStart.h
+    utils/ShellStart.cpp
     utils/StandaloneMode.h
     utils/StandaloneMode.cpp
     utils/DependencyBlocker.h

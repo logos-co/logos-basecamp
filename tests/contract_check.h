@@ -16,12 +16,12 @@
 
 namespace contract_check {
 
-// The contract's type for a Qt one; lists of rows go as JSON.
+// The contract's type for a Qt one; lists of rows and maps go as JSON.
 inline QString lidlType(const QByteArray& qt)
 {
     static const QHash<QByteArray, QString> types{
         {"QString", "tstr"}, {"bool", "bool"}, {"int", "int"}, {"QStringList", "[tstr]"},
-        {"QVariantList", "tstr"}, {"QAbstractItemModel*", "tstr"}};
+        {"QVariantList", "tstr"}, {"QVariantMap", "tstr"}, {"QAbstractItemModel*", "tstr"}};
     return types.value(qt, QStringLiteral("no LIDL type for ") + QString::fromLatin1(qt));
 }
 

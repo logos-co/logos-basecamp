@@ -388,8 +388,9 @@ int main(int argc, char *argv[])
     }
 
     // Without the guard below, another instance may share the user directory:
-    // the shell's ThemeSafeStart then keeps no marker, as it would read that
-    // one's. Never inherited from a process this one's environment reached.
+    // the shell's ThemeSafeStart and Window's ShellStart then keep no marker,
+    // as they would read that one's. Never inherited from a process this
+    // one's environment reached.
     if (forceNewInstance)
         qputenv("LOGOS_NEW_INSTANCE", "1");
     else

@@ -12,6 +12,7 @@
 #include <QScreen>
 #include <QSize>
 #include <functional>
+#include <memory>
 #include <QWindow>
 
 class LogosAPI;
@@ -19,6 +20,7 @@ class IntentsModuleHost;
 class MainUIBackend;
 class ShellHostAdapter;
 class IShellView;
+class ShellStart;
 class QMenu;
 class QAction;
 class QCloseEvent;
@@ -111,6 +113,8 @@ private:
     // The plugin's root instance, reached only through the interface — this
     // image never names MainShellView. Owned by QPluginLoader, not by us.
     IShellView*       m_shellView  = nullptr;
+    // Which shell this start loaded, and its marker until it has started.
+    std::unique_ptr<ShellStart> m_shellStart;
     QSystemTrayIcon* m_trayIcon;
     QMenu* m_trayIconMenu;
     QAction* m_showHideAction;

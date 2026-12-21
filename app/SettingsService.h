@@ -5,6 +5,7 @@
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 
 #include <memory>
 
@@ -51,6 +52,9 @@ public:
     virtual QString moduleEvents(const QString& name) = 0;
     virtual QString callModuleMethod(const QString& name, const QString& method,
                                      const QString& parametersJson, const QString& argsJson) = 0;
+    // The shell the next start loads (ShellStart), and saving another.
+    virtual QString chosenShell() const = 0;
+    virtual bool chooseShell(const QString& id) = 0;
 };
 
 // Settings' part of Basecamp's API: what only Basecamp holds for the Settings
@@ -94,6 +98,14 @@ class SettingsService : public QObject {
     // Why the last change to the trusted publishers failed.
     Q_PROPERTY(QString trustedPublisherChangeError READ trustedPublisherChangeError
                    NOTIFY trustedPublisherChangeFailed)
+    // The shells this Basecamp ships ({id, name}), the one running, and the
+    // one the next start loads. A choice applies at the next start.
+    Q_PROPERTY(QVariantList shells READ shells CONSTANT)
+    Q_PROPERTY(QString runningShell READ runningShell CONSTANT)
+    Q_PROPERTY(QString chosenShell READ chosenShell NOTIFY chosenShellChanged)
+    // { id, reason: "unfinished" | "failed", error } when this start
+    // loaded Legacy instead of the chosen shell (ShellStart); empty otherwise.
+    Q_PROPERTY(QVariantMap shellSetAside READ shellSetAside CONSTANT)
 
 public:
     struct Facts {
@@ -104,6 +116,9 @@ public:
         QVariantList buildCommits;
         QString userDirectory;
         bool repositoryManagement = true;
+        QVariantList shells;
+        QString runningShell;
+        QVariantMap shellSetAside;
     };
 
     SettingsService(Facts facts, std::unique_ptr<SettingsHost> host, QObject* parent = nullptr);
@@ -131,6 +146,10 @@ public:
     QString repositoryError() const { return m_repositoryError; }
     QVariantList trustedPublishers() const;
     QString trustedPublisherChangeError() const { return m_trustedPublisherChangeError; }
+    QVariantList shells() const { return m_facts.shells; }
+    QString runningShell() const { return m_facts.runningShell; }
+    QString chosenShell() const;
+    QVariantMap shellSetAside() const { return m_facts.shellSetAside; }
 
     // Each action answers whether Basecamp took it.
     // Shows the user directory in the system file manager.
@@ -160,6 +179,8 @@ public:
     Q_INVOKABLE QString moduleEvents(const QString& name);
     Q_INVOKABLE QString callModuleMethod(const QString& name, const QString& method,
                                          const QString& parametersJson, const QString& argsJson);
+    // Refused for a shell this Basecamp doesn't ship.
+    Q_INVOKABLE bool chooseShell(const QString& id);
 
     // Basecamp tells it what changed. Not slots: nothing in QML may call them.
     void onAppsChanged();
@@ -181,6 +202,7 @@ signals:
     void repositoryAnswered();
     void trustedPublishersChanged();
     void trustedPublisherChangeFailed();
+    void chosenShellChanged();
 
 private:
     bool mayLoadOrUnload(const QString& name) const;
