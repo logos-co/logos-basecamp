@@ -131,6 +131,7 @@ void ShellCore::setupOverlays()
     // Over the frame's content, outside any layout so nothing moves; only its
     // own rectangle takes input.
     m_offlineToast = new QQuickWidget(this);
+    m_offlineToast->setObjectName(QStringLiteral("offlineToast"));
     m_offlineToast->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_offlineToast->setAttribute(Qt::WA_AlwaysStackOnTop);
     m_offlineToast->setAttribute(Qt::WA_TranslucentBackground);
@@ -328,7 +329,9 @@ void ShellCore::onTooltipRequested(const QString& text, const QPointF& at)
 
 bool ShellCore::eventFilter(QObject* watched, QEvent* event)
 {
-    if (m_frame && watched == m_frame->contentArea() && event->type() == QEvent::Resize
+    // A frame may move its content without resizing it (a narrower bar).
+    const bool moved = event->type() == QEvent::Resize || event->type() == QEvent::Move;
+    if (m_frame && watched == m_frame->contentArea() && moved
         && m_offlineToast && !m_offlineToast->isHidden()) {
         placeOfflineToast();
     }
@@ -416,8 +419,10 @@ QQuickWidget* ShellCore::makeAppStoppedPanel(const QString& name)
 
 void ShellCore::onAppStopped(QWidget* widget, const QString& name)
 {
-    if (!widget) {
-        qWarning() << "ShellCore: no widget for stopped app" << name;
+    // Only the view shown under that name: word of an earlier one must not
+    // cover its successor.
+    if (!widget || m_views.value(name) != widget) {
+        qWarning() << "ShellCore: no view shown for stopped app" << name;
         return;
     }
     QQuickWidget* panel = makeAppStoppedPanel(name);
@@ -426,6 +431,8 @@ void ShellCore::onAppStopped(QWidget* widget, const QString& name)
         panel->deleteLater();
         return;
     }
+    // The stopped app's shortcuts go with its view.
+    m_shortcutBridge->rebindDeferred();
     qInfo() << "ShellCore: showing the stopped panel for" << name;
 }
 

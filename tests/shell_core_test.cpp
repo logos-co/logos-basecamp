@@ -9,42 +9,15 @@
 #include "DefaultApps.h"
 #include "ShellCore.h"
 #include "ShellSections.h"
+#include "fake_shell_host.h"
 
 #include <QHash>
 #include <QPointer>
 #include <QQuickWidget>
 #include <QShortcut>
-#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 namespace {
-
-class FakeHost : public IShellHost {
-public:
-    QObject backend;
-    int section = ShellSection::Workspace;
-    QStringList loaded, unloaded, restarted;
-    QString visibleApp;
-    IShellObserver* observer = nullptr;
-    QTemporaryDir themes;
-
-    QObject* backendObject() override { return &backend; }
-    int currentSectionIndex() const override { return section; }
-    // As MainUIBackend: told only of a change.
-    void setCurrentSectionIndex(int index) override
-    {
-        if (index == section) return;
-        section = index;
-        if (observer) observer->onSectionIndexChanged(index);
-    }
-    void loadUiModule(const QString& name) override { loaded << name; }
-    void unloadUiModule(const QString& name) override { unloaded << name; }
-    void restartUiModule(const QString& name) override { restarted << name; }
-    void setCurrentVisibleApp(const QString& name) override { visibleApp = name; }
-    QString displayNameFor(const QString& name) const override { return name; }
-    QString themesDirectory() const override { return themes.path(); }
-    void setObserver(IShellObserver* o) override { observer = o; }
-};
 
 // Writes down what it's told.
 class FakeFrame : public ShellFrame {
@@ -75,12 +48,15 @@ public:
         calls << "removeApp " + name;
         views.remove(name);
     }
+    // The panel takes the view's place in front, unannounced.
     bool showStopped(const QString& name, QWidget* panel) override
     {
         calls << "showStopped " + name;
         lastPanel = panel;
-        if (holdsStopped) panel->setParent(this);
-        return holdsStopped;
+        if (!holdsStopped) return false;
+        panel->setParent(this);
+        front = qobject_cast<QQuickWidget*>(panel);
+        return true;
     }
     bool keepsOpen(const QString& name) const override { return kept.contains(name); }
     void showWorkspace() override { calls << "showWorkspace"; }
@@ -90,7 +66,7 @@ public:
 };
 
 struct Shell {
-    FakeHost host;
+    FakeShellHost host;
     FakeFrame* frame = nullptr;
     ShellCore core{&host, [this](const ShellFrameParts& parts) {
         frame = new FakeFrame(parts);
@@ -102,6 +78,15 @@ QString sectionApp(int section)
 {
     const auto* app = logos::defaultapps::appInSection(section);
     return app ? app->app : QString();
+}
+
+// An app's view with a Ctrl+K shortcut.
+QQuickWidget* makeShortcutPane(QWidget* parent)
+{
+    auto* pane = new QQuickWidget(parent);
+    pane->setSource(QUrl(QStringLiteral("data:text/plain,") + QString::fromUtf8(QByteArray(
+        "import QtQuick\nItem { Shortcut { sequence: \"Ctrl+K\" } }\n").toPercentEncoding())));
+    return pane;
 }
 
 void pump()
@@ -190,14 +175,30 @@ private slots:
     {
         Shell shell;
         QWidget view;
+        shell.core.onPluginWindowRequested(&view, "chat_ui");
         shell.core.onAppStopped(&view, "chat_ui");
-        QCOMPARE(shell.frame->calls, QStringList{"showStopped chat_ui"});
+        QCOMPARE(shell.frame->calls, (QStringList{"showApp chat_ui", "showStopped chat_ui"}));
         QVERIFY(shell.frame->lastPanel);
         pump();
         QVERIFY(shell.frame->lastPanel);   // the frame's now
 
         shell.core.onAppStopped(nullptr, "notes_ui");
-        QCOMPARE(shell.frame->calls.size(), 1);
+        QCOMPARE(shell.frame->calls.size(), 2);
+    }
+
+    // Word that an earlier view of the app stopped must not cover the view
+    // that replaced it, nor reach a view never shown.
+    void onlyTheShownViewCanStop()
+    {
+        Shell shell;
+        QWidget earlier, later, never;
+        shell.core.onPluginWindowRequested(&earlier, "chat_ui");
+        shell.core.onPluginWindowRequested(&later, "chat_ui");
+        shell.core.onAppStopped(&earlier, "chat_ui");
+        shell.core.onAppStopped(&never, "notes_ui");
+        QCOMPARE(shell.frame->calls, (QStringList{"showApp chat_ui", "showApp chat_ui"}));
+        shell.core.onAppStopped(&later, "chat_ui");
+        QCOMPARE(shell.frame->calls.last(), QString("showStopped chat_ui"));
     }
 
     void aStoppedPanelNothingHoldsIsDeleted()
@@ -205,6 +206,7 @@ private slots:
         Shell shell;
         shell.frame->holdsStopped = false;
         QWidget view;
+        shell.core.onPluginWindowRequested(&view, "chat_ui");
         shell.core.onAppStopped(&view, "chat_ui");
         QVERIFY(shell.frame->lastPanel);
         QTRY_VERIFY(!shell.frame->lastPanel);
@@ -215,9 +217,7 @@ private slots:
     {
         Shell shell;
         shell.core.show();
-        auto* pane = new QQuickWidget(shell.frame);
-        pane->setSource(QUrl(QStringLiteral("data:text/plain,") + QString::fromUtf8(QByteArray(
-            "import QtQuick\nItem { Shortcut { sequence: \"Ctrl+K\" } }\n").toPercentEncoding())));
+        QQuickWidget* pane = makeShortcutPane(shell.frame);
         QTRY_COMPARE(pane->status(), QQuickWidget::Ready);
         pane->show();
         pump();
@@ -232,9 +232,51 @@ private slots:
         QTRY_COMPARE(shell.core.findChildren<QShortcut*>().size(), 0);
     }
 
+    // A stopped app's shortcuts go with its view, whether or not the frame
+    // says what's in front changed.
+    void aStoppedAppsShortcutsGo()
+    {
+        Shell shell;
+        shell.core.show();
+        QQuickWidget* pane = makeShortcutPane(shell.frame);
+        QTRY_COMPARE(pane->status(), QQuickWidget::Ready);
+        pane->show();
+        shell.core.onPluginWindowRequested(pane, "chat_ui");
+        shell.frame->front = pane;
+        emit shell.frame->viewInFrontChanged();
+        QTRY_COMPARE(shell.core.findChildren<QShortcut*>().size(), 1);
+
+        shell.core.onAppStopped(pane, "chat_ui");
+        QTRY_COMPARE(shell.core.findChildren<QShortcut*>().size(), 0);
+    }
+
+    // The offline notice floats over the frame's content wherever the frame
+    // puts it, moved or resized.
+    void theOfflineNoticeFollowsTheContent()
+    {
+        FakeShellHost host;
+        host.backend.setProperty("online", false);
+        FakeFrame* frame = nullptr;
+        ShellCore core(&host, [&frame](const ShellFrameParts& parts) {
+            frame = new FakeFrame(parts);
+            return frame;
+        });
+        core.resize(400, 300);
+        core.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&core));
+        auto* toast = core.findChild<QQuickWidget*>("offlineToast");
+        QVERIFY(toast && !toast->isHidden());
+        const auto over = [&] { return QRect(frame->area->mapTo(&core, QPoint()), frame->area->size()); };
+
+        frame->area->setGeometry(0, 0, 200, 100);
+        QTRY_COMPARE(toast->geometry(), over());
+        frame->area->move(60, 40);
+        QTRY_COMPARE(toast->geometry(), over());
+    }
+
     void theHostLetsGoOfTheCore()
     {
-        FakeHost host;
+        FakeShellHost host;
         {
             ShellCore core(&host, [](const ShellFrameParts& parts) { return new FakeFrame(parts); });
             core.detachFromHost();

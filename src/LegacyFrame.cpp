@@ -258,10 +258,12 @@ bool LegacyFrame::showStopped(const QString& name, QWidget* panel)
     return true;
 }
 
-// A section's page can't be closed, only reloaded.
+// A section's page can't be closed, only reloaded. Where the host doesn't
+// offer the section (standalone mode), its app is docked like any other.
 bool LegacyFrame::keepsOpen(const QString& name) const
 {
-    return pageForApp(name) != nullptr;
+    const SectionPage* page = pageForApp(name);
+    return page && offersSection(page->section);
 }
 
 void LegacyFrame::showWorkspace()

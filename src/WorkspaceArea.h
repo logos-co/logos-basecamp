@@ -50,8 +50,8 @@ public:
     QDockWidget* dockFor(const QString& moduleName) const { return m_docks.value(moduleName); }
     QString nameForWidget(QWidget* w) const;
     QQuickWidget* welcomePageWidget() const { return m_welcomeWidget; }
-    // Front-most plugin dock's QQuickWidget, or nullptr if none is up.
-    // Used by ShortcutBridge to reach dock plugin QML shortcuts.
+    // Front-most plugin dock's QQuickWidget (its stopped panel, once the app
+    // stopped), or nullptr if none is up. Its shortcuts are the ones in force.
     QQuickWidget* activeDockWidget() const;
 
 signals:

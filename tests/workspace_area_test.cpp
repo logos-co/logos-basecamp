@@ -842,6 +842,26 @@ private slots:
     // backend-provided constructor's visibility contract only —
     // rendering + backend binding is a doctest-layer concern.
 
+    // A stopped app's view stays in its card, hidden behind the panel: the
+    // dock in front is the panel, or the stopped app's shortcuts stay live.
+    void aStoppedAppsPanelIsTheDockInFront()
+    {
+        WorkspaceArea ws;
+        ws.resize(800, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        auto* view = new QQuickWidget;
+        ws.addPluginDock(view, "A");
+        processDeferred();
+        QCOMPARE(ws.activeDockWidget(), view);
+
+        auto* panel = new QQuickWidget;
+        QVERIFY(ws.showStoppedPanel("A", panel));
+        processDeferred();
+        QCOMPARE(ws.activeDockWidget(), panel);
+        QVERIFY(!ws.showStoppedPanel("B", new QQuickWidget(&ws)));
+    }
+
     void welcomePageAbsentWithoutBackend()
     {
         WorkspaceArea ws;
