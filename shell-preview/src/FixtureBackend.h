@@ -103,6 +103,53 @@ private:
     FixtureListModel m_modules;
 };
 
+class FixtureBackend;
+
+// Home's part, in place of HomeService (`backend.home`). The catalogue is the
+// backend's `apps`; searching filters it by name and description.
+class FixtureHome : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool catalogAvailable READ catalogAvailable CONSTANT)
+    Q_PROPERTY(bool catalogLoading READ catalogLoading NOTIFY catalogLoadingChanged)
+    Q_PROPERTY(QAbstractItemModel* catalog READ catalog CONSTANT)
+    Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY installedAppsChanged)
+    Q_PROPERTY(QVariantList recentApps READ recentApps NOTIFY recentAppsChanged)
+    Q_PROPERTY(QVariantList recentlyClosedApps READ recentlyClosedApps NOTIFY recentlyClosedAppsChanged)
+
+public:
+    FixtureHome(const QJsonObject& fixture, QAbstractItemModel* catalog, FixtureBackend* backend);
+
+    bool catalogAvailable() const;
+    bool catalogLoading() const;
+    QAbstractItemModel* catalog() const { return m_catalog; }
+    QVariantList installedApps() const;
+    QVariantList recentApps() const;
+    QVariantList recentlyClosedApps() const;
+
+    Q_INVOKABLE QAbstractItemModel* search(const QString& query, const QString& kind) const;
+    Q_INVOKABLE bool refreshCatalog();
+    Q_INVOKABLE bool openApp(const QString& name, const QString& repositoryUrl);
+    Q_INVOKABLE bool reopenApp(const QString& name);
+    Q_INVOKABLE bool showPackage(const QString& name);
+    Q_INVOKABLE bool installPackage(const QString& name);
+    Q_INVOKABLE bool discoverApps();
+    Q_INVOKABLE bool managePackages();
+    Q_INVOKABLE bool showAllResults(const QString& kind, const QString& query);
+
+signals:
+    void catalogLoadingChanged();
+    void installedAppsChanged();
+    void recentAppsChanged();
+    void recentlyClosedAppsChanged();
+
+private:
+    static bool noEffect(const char* action, const QString& argument);
+
+    QJsonObject         m_fixture;
+    QAbstractItemModel* m_catalog;
+    FixtureBackend*     m_backend;
+};
+
 // The QObject the shell binds to, in place of MainUIBackend.
 //
 // Surface derived by enumerating what src/Basecamp/**.qml reads. No Logos.
@@ -111,6 +158,7 @@ class FixtureBackend : public QObject {
     Q_PROPERTY(int currentActiveSectionIndex READ currentActiveSectionIndex WRITE setCurrentActiveSectionIndex NOTIFY currentActiveSectionIndexChanged)
     Q_PROPERTY(QAbstractItemModel* appsModel READ appsModel CONSTANT)
     Q_PROPERTY(QObject* settings READ settings CONSTANT)
+    Q_PROPERTY(QObject* home READ home CONSTANT)
     Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
     Q_PROPERTY(QString currentVisibleApp READ currentVisibleApp NOTIFY currentVisibleAppChanged)
     Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
@@ -126,6 +174,7 @@ public:
     int currentActiveSectionIndex() const;
     QAbstractItemModel* appsModel() const;
     QObject* settings() const;
+    QObject* home() const;
     QVariantList launcherApps() const;
     QString currentVisibleApp() const;
     QStringList loadingModules() const;
@@ -164,6 +213,7 @@ private:
     QJsonObject      m_fixture;
     FixtureListModel m_apps;
     FixtureSettings  m_settings;
+    FixtureHome      m_home;
     int              m_sectionIndex = 0;
     QString          m_currentVisibleApp;
 };

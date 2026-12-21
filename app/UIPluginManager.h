@@ -12,7 +12,7 @@
 #include <memory>
 
 #include "utils/HostProfile.h"
-#include "RecentlyClosedStore.h"
+#include "RecentAppsStore.h"
 #include "logos_api.h"
 #include "logos_api_client.h"
 #include "IComponent.h"
@@ -95,6 +95,9 @@ public:
     // Same row shape as launcherApps(), most-recently-closed first, filtered
     // to apps that are still installed.
     QVariantList recentlyClosedApps() const;
+    // Same row shape, the apps opened or installed, most recent first,
+    // filtered to apps that are still installed.
+    QVariantList recentApps() const;
     QString      currentVisibleApp() const;
     QStringList  loadingModules() const;
     QStringList  stoppedApps() const { return m_stoppedApps; }
@@ -186,6 +189,7 @@ signals:
     void uiModulesChanged();
     void launcherAppsChanged();
     void recentlyClosedAppsChanged();
+    void recentAppsChanged();
     void loadingModulesChanged();
     void currentVisibleAppChanged();
     void navigateToApps();
@@ -379,10 +383,16 @@ private:
     QStringList m_stoppedApps;
     QString       m_currentVisibleApp;
 
-    // Recently-closed list, persisted under LogosBasecampPaths::baseDirectory().
-    std::unique_ptr<RecentlyClosedStore> m_recentlyClosed;
+    // Recently-closed and recent lists, persisted under
+    // LogosBasecampPaths::baseDirectory().
+    std::unique_ptr<RecentAppsStore> m_recentlyClosed;
+    std::unique_ptr<RecentAppsStore> m_recentApps;
+    InstalledAppsWatch m_installedApps;
+    void recordRecent(const QString& name);
+    // Rows for those of `names` still installed, in their order.
+    QVariantList installedRows(const QStringList& names) const;
 
-    // Row shape shared by launcherApps() and recentlyClosedApps().
+    // Row shape shared by launcherApps(), recentlyClosedApps() and recentApps().
     QVariantMap buildAppRow(const QString& pluginName) const;
 
     // Cache of UI plugin name → metadata, fed by PackageCoordinator's

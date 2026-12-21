@@ -5,14 +5,15 @@ import Logos.Theme
 import Basecamp.Backend
 import BasecampTests
 
-import "../../src/Basecamp/Shell"
+import "../../src/Basecamp/Home"
 import "FitChecks.js" as FitChecks
 
 // The welcome page from a phone to a desktop: the margins are the page's,
 // the two cards sit side by side while both keep their width (LogosCardGrid),
 // the greeting steps down with a phone's titles (displayText) and wraps where
 // it must, and Recently Closed wraps instead of running off the side. The
-// desktop looks as it did.
+// desktop looks as it did. It reads only the home service it is handed, and
+// asks that service for everything (home_boundary_test.cpp keeps it so).
 TestCase {
     id: testCase
     name: "WelcomePage"
@@ -31,19 +32,33 @@ TestCase {
 
     TestAppsModel { id: apps }
 
-    // The host's backend, as the page reads it.
-    property var backend: QtObject {
+    // Home's part of Basecamp's API, as the page reads it. Its search is the
+    // service's (AppsFilterProxy), over the test's catalogue.
+    property var home: QtObject {
         property var recentlyClosedApps: [
             { name: "wallet_ui", displayName: "Wallet" }, { name: "chat_ui", displayName: "Chat" },
             { name: "storage_ui", displayName: "Storage" }, { name: "notes_ui", displayName: "Notes" },
             { name: "mail_ui", displayName: "Mail" }]
-        property var appsModel: apps
-        property bool appsLoading: false
-        property bool packageCatalog: true
-        function requestCatalog() {}
+        property bool catalogAvailable: true
+        property bool catalogLoading: false
+        property var asked: []
+        function search(query, kind) {
+            return searchComp.createObject(null, {
+                sourceModel: apps, typeFilter: kind === "app" ? "ui_qml" : "core", searchText: query })
+        }
+        function ask(what) { asked = asked.concat([what]); return true }
+        function refreshCatalog() { return ask("refreshCatalog") }
+        function openApp(name, repositoryUrl) { return ask("openApp " + name + " " + repositoryUrl) }
+        function reopenApp(name) { return ask("reopenApp " + name) }
+        function showPackage(name) { return ask("showPackage " + name) }
+        function installPackage(name) { return ask("installPackage " + name) }
+        function discoverApps() { return ask("discoverApps") }
+        function managePackages() { return ask("managePackages") }
+        function showAllResults(kind, query) { return ask("showAllResults " + kind + " " + query) }
     }
 
-    Component { id: pageComp; WelcomePage {} }
+    Component { id: pageComp; WelcomePage { home: testCase.home } }
+    Component { id: searchComp; AppsFilterProxy {} }
 
     function initTestCase() {
         const rows = []
@@ -55,6 +70,11 @@ TestCase {
 
     function init() {
         failOnWarning(/Binding loop/)
+        // Nothing but `home`: no global backend to fall back on.
+        failOnWarning(/ReferenceError|TypeError/)
+        home.asked = []
+        home.catalogAvailable = true
+        apps.uninstallAll()
     }
 
     function cleanup() {
@@ -184,5 +204,91 @@ TestCase {
         for (const t of tiles)
             verify(at(t, page).x + t.width <= 390, t.objectName + " inside")
         compare(at(tiles[0], page).x, Theme.pageMargin(390), "the first tile at the page's margin")
+    }
+
+    // ── What the page asks of Home's service ──
+
+    function tile(item, name) {
+        if (!item) return null
+        if (item.appData && item.appData.name === name) return item
+        for (let i = 0; i < item.children.length; ++i) {
+            const found = tile(item.children[i], name)
+            if (found) return found
+        }
+        return null
+    }
+
+    function search(page, text) {
+        find(page, "welcomePage.search").text = text
+        waitForRendering(page)
+    }
+
+    function test_the_cards_and_recents_ask_home() {
+        const page = makePage(1280)
+        find(page, "welcomePage.discoverApplications").clicked()
+        find(page, "welcomePage.managePackages").clicked()
+        find(page, "welcomePage.recent.chat_ui").appClicked("chat_ui", "")
+        compare(home.asked, ["discoverApps", "managePackages", "reopenApp chat_ui"])
+    }
+
+    // The first query reads the catalogue; the results are home's search,
+    // an app's row by kind "app" and a package's by "package".
+    function test_a_search_asks_home() {
+        const page = makePage(1280)
+        search(page, "wal")
+        compare(home.asked, ["refreshCatalog"])
+        const appsRow = find(page, "welcomePage.results.apps")
+        const packagesRow = find(page, "welcomePage.results.packages")
+        verify(appsRow.visible, "the apps' row")
+        compare(appsRow.matches, 1)
+        verify(!packagesRow.visible, "no package is called wal")
+
+        tile(appsRow, "wallet_ui").appClicked("wallet_ui", repo)
+        compare(home.asked, ["refreshCatalog", "openApp wallet_ui " + repo])
+
+        search(page, "waku")
+        verify(packagesRow.visible, "the packages' row")
+        // Not installed: installed through Package Manager.
+        tile(packagesRow, "waku_module").appClicked("waku_module", repo)
+        compare(home.asked[home.asked.length - 1], "installPackage waku_module")
+        apps.install("waku_module", "1.0.0", "user")
+        waitForRendering(page)
+        // Installed now, on the row already shown: Package Manager shows it.
+        tile(packagesRow, "waku_module").appClicked("waku_module", repo)
+        compare(home.asked[home.asked.length - 1], "showPackage waku_module")
+    }
+
+    // A narrow page has room for two tiles: the rest are behind "show all",
+    // which home answers.
+    function test_show_all_asks_home() {
+        const page = makePage(390)
+        search(page, "a")
+        const appsRow = find(page, "welcomePage.results.apps")
+        const more = find(appsRow, "welcomePage.showAll")
+        verify(more.visible, "more apps than tiles")
+        more.clicked()
+        compare(home.asked[home.asked.length - 1], "showAllResults app a")
+    }
+
+    // The chips narrow the results by kind; clearing ends the search.
+    function test_the_chips_narrow_by_kind() {
+        const page = makePage(1280)
+        search(page, "a")
+        const appsRow = find(page, "welcomePage.results.apps")
+        verify(appsRow.visible)
+        find(page, "welcomePage.filterPackages").clicked()
+        verify(!appsRow.visible, "packages only")
+        find(page, "welcomePage.filterPackages").clicked()
+        verify(appsRow.visible, "both again")
+        page.clearSearch()
+        waitForRendering(page)
+        verify(!find(page, "welcomePage.searchResults").visible)
+    }
+
+    // No catalogue: nothing to search or discover.
+    function test_without_a_catalogue() {
+        home.catalogAvailable = false
+        const page = makePage(1280)
+        verify(!find(page, "welcomePage.scroller").visible)
     }
 }

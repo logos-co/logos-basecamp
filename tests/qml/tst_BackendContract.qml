@@ -24,8 +24,8 @@ TestCase {
         compare(proxy.visibleCount, 0, "no rows without a source model");
     }
 
-    // The welcome page's proxies, bound to backend.appsModel: what each shows.
-    function test_the_welcome_pages_proxies_filter_by_type_and_search() {
+    // Home's search (HomeService::search) over the catalogue: what each kind shows.
+    function test_homes_search_filters_by_type_and_search() {
         var model = modelComp.createObject(testCase);
         model.setCatalog([
             { name: "main_ui", type: "ui_qml", repositoryUrl: "https://repo/", versions: [] },

@@ -61,8 +61,11 @@ UIPluginManager::UIPluginManager(LogosAPI* logosAPI,
     , m_pluginLoader(nullptr)
     , m_currentVisibleApp("")
 {
-    m_recentlyClosed = std::make_unique<RecentlyClosedStore>(
-        LogosBasecampPaths::baseDirectory() + "/recently-closed.ini");
+    m_recentlyClosed = std::make_unique<RecentAppsStore>(
+        LogosBasecampPaths::baseDirectory() + "/recently-closed.ini",
+        RecentAppsStore::kRecentlyClosed);
+    m_recentApps = std::make_unique<RecentAppsStore>(
+        LogosBasecampPaths::baseDirectory() + "/recent-apps.ini", RecentAppsStore::kRecentApps);
 
     // recentlyClosedApps() filters against m_uiPluginMetadata, which arrives
     // asynchronously via onUiPluginsFetched — long after QML first binds. Without
@@ -71,6 +74,8 @@ UIPluginManager::UIPluginManager(LogosAPI* logosAPI,
     // from disk stays invisible for the whole session.
     connect(this, &UIPluginManager::launcherAppsChanged,
             this, &UIPluginManager::recentlyClosedAppsChanged);
+    connect(this, &UIPluginManager::launcherAppsChanged,
+            this, &UIPluginManager::recentAppsChanged);
 
     m_pluginLoader = new PluginLoader(m_logosAPI, m_coreModuleManager, this);
     if (m_hostProfile.useUserModules)
@@ -155,6 +160,21 @@ void UIPluginManager::setPackageCoordinator(PackageCoordinator* packageCoordinat
             this, &UIPluginManager::launcherAppsChanged);
     connect(m_packageCoordinator, &PackageCoordinator::coreModulesChanged,
             this, &UIPluginManager::coreModulesChanged);
+
+    // An app a read of the installed packages has, and the last didn't, was
+    // just installed: it is recent.
+    connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
+            this, [this](const QVariantList& packages) {
+        QStringList apps;
+        for (const QVariant& package : packages) {
+            const QVariantMap row = package.toMap();
+            const QString type = row.value(QStringLiteral("type")).toString();
+            if (type == QLatin1String("ui_qml") || type == QLatin1String("ui"))
+                apps << row.value(QStringLiteral("name")).toString();
+        }
+        for (const QString& name : m_installedApps.newlyInstalled(apps))
+            recordRecent(name);
+    });
 }
 
 void UIPluginManager::onUiPluginsFetched(const QVariantList& uiPlugins)
@@ -405,6 +425,7 @@ void UIPluginManager::onPluginLoaded(const QString& name, QWidget* widget,
         m_viewModuleHosts[name] = viewHost;
     m_uiModuleWidgets[name] = widget;
     m_loadedApps.insert(name);
+    recordRecent(name);
 
     // TODO - check if this generic enough for extedning different capabilities 
     // from basecamp to other apps
@@ -873,22 +894,36 @@ QVariantList UIPluginManager::launcherApps() const
 
 QVariantList UIPluginManager::recentlyClosedApps() const
 {
-    QVariantList apps;
-    if (!m_recentlyClosed) {
-        return apps;
-    }
+    return m_recentlyClosed ? installedRows(m_recentlyClosed->names()) : QVariantList{};
+}
 
-    // Filter against what is installed *now*: an app uninstalled between
-    // sessions must not render as a tile that launches nothing.
+QVariantList UIPluginManager::recentApps() const
+{
+    return m_recentApps ? installedRows(m_recentApps->names()) : QVariantList{};
+}
+
+// Filtered against what is installed *now*: an app uninstalled between
+// sessions must not render as a tile that launches nothing.
+QVariantList UIPluginManager::installedRows(const QStringList& names) const
+{
+    QVariantList apps;
     const QStringList available = findAvailableUiPlugins();
-    for (const QString& name : m_recentlyClosed->names()) {
+    for (const QString& name : names) {
         if (isShellInternalApp(name) || !available.contains(name)) {
             continue;
         }
         apps.append(buildAppRow(name));
     }
-
     return apps;
+}
+
+// Opened or installed. Not Basecamp's own apps, and not what opens as
+// Basecamp quits.
+void UIPluginManager::recordRecent(const QString& name)
+{
+    if (!m_recentApps || m_shuttingDown || isShellInternalApp(name)) return;
+    m_recentApps->record(name);
+    emit recentAppsChanged();
 }
 
 void UIPluginManager::onAppLauncherClicked(const QString& appName)
@@ -1274,6 +1309,10 @@ void UIPluginManager::teardownUiPluginWidgetNow(const QString& moduleName)
     if (m_recentlyClosed) {
         m_recentlyClosed->forget(moduleName);
         emit recentlyClosedAppsChanged();
+    }
+    if (m_recentApps) {
+        m_recentApps->forget(moduleName);
+        emit recentAppsChanged();
     }
 
     if (m_currentVisibleApp == moduleName) {

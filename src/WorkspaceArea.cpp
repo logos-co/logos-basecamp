@@ -183,7 +183,7 @@ const QString kTabBarSpacerName = QStringLiteral("__tabbar_spacer__");
 //     engine, so isNull() returns false. availableSizes() is the honest check.
 //   * qt_add_qml_module nests RESOURCES under <prefix>/<uri>/<source-relative
 //     path>, so the directory appears twice — the same shape as the
-//     WelcomePage.qml URL above, and easy to get wrong by hand.
+//     WelcomeTab.qml URL below, and easy to get wrong by hand.
 // So: try the known paths, verify the icon carries real pixmap data, then fall
 // back to a search; on failure list what IS there rather than leaving the next
 // person to guess.
@@ -253,14 +253,13 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
             picture->show(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);
         ShellDevQml::load(m_welcomeWidget,
-            QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomePage.qml")),
-            [this](QObject* root) {
+            QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomeTab.qml")),
+            [](QObject* root) {
                 Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
-                wireWelcomePage(root);
             });
 
         if (m_welcomeWidget->status() == QQuickWidget::Error) {
-            qWarning() << "WorkspaceArea: WelcomePage.qml failed to load:"
+            qWarning() << "WorkspaceArea: WelcomeTab.qml failed to load:"
                        << m_welcomeWidget->errors();
         }
 
@@ -293,8 +292,7 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
         m_welcomeWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
         if (!m_welcomeWidget->rootObject()) {
-            qWarning() << "WorkspaceArea: WelcomePage.qml loaded but "
-                          "rootObject is null — navigation not wired.";
+            qWarning() << "WorkspaceArea: WelcomeTab.qml loaded but its rootObject is null.";
         }
     } else {
         auto* placeholder = new QWidget(this);
@@ -835,24 +833,6 @@ void WorkspaceArea::syncWelcomeVisibility()
     if (!welcomeIsCurrent) clearWelcomeSearch();
 }
 
-void WorkspaceArea::wireWelcomePage(QObject* root)
-{
-    connect(root, SIGNAL(discoverApplicationsClicked()),
-            this,    SIGNAL(discoverApplicationsClicked()));
-    connect(root, SIGNAL(managePackagesClicked()),
-            this,    SIGNAL(managePackagesClicked()));
-    connect(root, SIGNAL(reopenAppRequested(QString)),
-            this,    SIGNAL(reopenAppRequested(QString)));
-    connect(root, SIGNAL(appActivated(QString,QString)),
-            this,    SIGNAL(appActivated(QString,QString)));
-    connect(root, SIGNAL(packageActivated(QString)),
-            this,    SIGNAL(packageActivated(QString)));
-    connect(root, SIGNAL(packageInstallRequested(QString)),
-            this,    SIGNAL(packageInstallRequested(QString)));
-    connect(root, SIGNAL(showAllResultsRequested(QString,QString)),
-            this,    SIGNAL(showAllResultsRequested(QString,QString)));
-}
-
 QQuickWidget* WorkspaceArea::activeDockWidget() const
 {
     for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
@@ -1017,7 +997,7 @@ void WorkspaceArea::clearWelcomeSearch()
     if (!root) return;
 
     if (!QMetaObject::invokeMethod(root, "clearSearch")) {
-        qCritical() << "WelcomePage has no clearSearch() — the welcome search "
+        qCritical() << "WelcomeTab has no clearSearch() — the welcome search "
                        "will persist after the page is hidden.";
     }
 }

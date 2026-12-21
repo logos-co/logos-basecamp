@@ -9,19 +9,16 @@ import Logos.Layouts
 import Basecamp.Common
 import Basecamp.Backend 1.0
 
+// Home's page, on Home's part of Basecamp's API (HomeService), which each
+// shell hands it: it shows what that holds and asks it for everything.
 Item {
     id: root
+
+    required property var home
 
     // The theme's picture, set by the shell (ShellPicture); "" for none.
     property url picture: ""
 
-    signal discoverApplicationsClicked()
-    signal managePackagesClicked()
-    signal reopenAppRequested(string moduleName)
-    signal appActivated(string moduleName, string repositoryUrl)
-    signal packageActivated(string moduleName)
-    signal packageInstallRequested(string moduleName)
-    signal showAllResultsRequested(string typeValue, string query)
     function clearSearch() {
         searchField.text = ""
         d.typeFilter = ""
@@ -40,10 +37,7 @@ Item {
     QtObject {
         id: d
         readonly property int maxRecent: 5
-        readonly property var recentApps:
-            typeof backend !== "undefined" && backend !== null
-                ? (backend.recentlyClosedApps || []).slice(0, maxRecent)
-                : []
+        readonly property var recentApps: (root.home.recentlyClosedApps || []).slice(0, maxRecent)
 
         readonly property int columnWidth: 992
         readonly property bool phone: Theme.windowClass(root.width) === "phone"
@@ -75,13 +69,14 @@ Item {
 
         // Results come from the catalog, which is fetched the first time
         // something needs it: the first query here, unless something else was.
-        onSearchingChanged: if (searching && typeof backend !== "undefined" && backend !== null)
-                                backend.requestCatalog()
-        readonly property bool catalogLoading:
-            typeof backend !== "undefined" && backend !== null && backend.appsLoading
+        onSearchingChanged: if (searching) root.home.refreshCatalog()
+        readonly property bool catalogLoading: root.home.catalogLoading
+        // A model per query: its rows follow the catalog while shown.
+        readonly property var appResults: searching ? root.home.search(query, "app") : null
+        readonly property var packageResults: searching ? root.home.search(query, "package") : null
         readonly property bool noMatches:
-            (typeFilter !== "core" ? appsProxy.visibleCount : 0)
-            + (typeFilter !== "ui_qml" ? packagesProxy.visibleCount : 0) === 0
+            (typeFilter !== "package" ? appsRow.matches : 0)
+            + (typeFilter !== "app" ? packagesRow.matches : 0) === 0
 
         readonly property int greetingToSearch: phone ? Theme.spacing.xlarge : 40
         readonly property int searchFieldHeight: 54
@@ -98,8 +93,7 @@ Item {
 
     // Without the catalogue there is nothing to search or discover; this tab
     // then only shows when every app tab is closed.
-    readonly property bool catalogAvailable:
-        typeof backend === "undefined" || backend === null || backend.packageCatalog !== false
+    readonly property bool catalogAvailable: root.home.catalogAvailable !== false
 
     // The page: the theme's background, gradient and picture.
     LogosSurface {
@@ -205,7 +199,7 @@ Item {
                             objectName: "welcomePage.filterApps"
                             visible: d.searching
                             iconSource: LogosIcons.dashboard
-                            filterValue: "ui_qml"
+                            filterValue: "app"
                             Accessible.name: qsTr("Filter to applications")
                         }
 
@@ -213,7 +207,7 @@ Item {
                             objectName: "welcomePage.filterPackages"
                             visible: d.searching
                             iconSource: LogosIcons.modules
-                            filterValue: "core"
+                            filterValue: "package"
                             Accessible.name: qsTr("Filter to packages")
                         }
                     }
@@ -233,7 +227,7 @@ Item {
                         verb: qsTr("Discover")
                         noun: qsTr("Applications")
                         iconSource: LogosIcons.dashboard
-                        onClicked: root.discoverApplicationsClicked()
+                        onClicked: root.home.discoverApps()
                     }
 
                     ActionCard {
@@ -242,7 +236,7 @@ Item {
                         verb: qsTr("Manage")
                         noun: qsTr("Packages")
                         iconSource: LogosIcons.modules
-                        onClicked: root.managePackagesClicked()
+                        onClicked: root.home.managePackages()
                     }
                 }
                 ColumnLayout {
@@ -292,7 +286,7 @@ Item {
                                     installType: ""
                                 })
 
-                                onAppClicked: (name) => root.reopenAppRequested(name)
+                                onAppClicked: (name) => root.home.reopenApp(name)
                             }
                         }
                     }
@@ -309,26 +303,28 @@ Item {
                     // No heading: each row's leading icon says which kind it is,
                     // which also buys the vertical room for a second row.
                     ResultRow {
+                        id: appsRow
                         objectName: "welcomePage.results.apps"
                         iconSource: LogosIcons.dashboard
-                        proxy: appsProxy
-                        active: d.typeFilter === "" || d.typeFilter === "ui_qml"
+                        results: d.appResults
+                        active: d.typeFilter === "" || d.typeFilter === "app"
 
-                        onActivated: (name, repo) => root.appActivated(name, repo)
-                        onShowAll: root.showAllResultsRequested("ui_qml", d.query)
+                        onActivated: (name, repo) => root.home.openApp(name, repo)
+                        onShowAll: root.home.showAllResults("app", d.query)
                     }
 
                     ResultRow {
+                        id: packagesRow
                         objectName: "welcomePage.results.packages"
                         iconSource: LogosIcons.modules
-                        proxy: packagesProxy
-                        active: d.typeFilter === "" || d.typeFilter === "core"
+                        results: d.packageResults
+                        active: d.typeFilter === "" || d.typeFilter === "package"
 
                         onActivated: (name, repo, status) =>
                             status === InstallStatus.NotInstalled
-                                ? root.packageInstallRequested(name)
-                                : root.packageActivated(name)
-                        onShowAll: root.showAllResultsRequested("core", d.query)
+                                ? root.home.installPackage(name)
+                                : root.home.showPackage(name)
+                        onShowAll: root.home.showAllResults("package", d.query)
                     }
 
                     LogosText {
@@ -351,26 +347,6 @@ Item {
                 }
             }
         }
-    }
-
-    // One proxy, not one per type: the results are a single combined row, and
-    // the chips narrow it rather than choosing between two lists.
-    AppsFilterProxy {
-        id: appsProxy
-
-        sourceModel: typeof backend !== "undefined" && backend ? backend.appsModel : null
-        typeFilter: "ui_qml"
-        excludeMainUi: true
-        searchText: d.query
-    }
-
-    AppsFilterProxy {
-        id: packagesProxy
-
-        sourceModel: typeof backend !== "undefined" && backend ? backend.appsModel : null
-        typeFilter: "core"
-        excludeMainUi: true
-        searchText: d.query
     }
 
     component FilterChip: LogosAbstractButton {
@@ -408,13 +384,13 @@ Item {
         id: row
 
         property url iconSource
-        property var proxy: null
+        property var results: null
         property bool active: true
 
         signal activated(string moduleName, string repositoryUrl, int installStatus)
         signal showAll()
 
-        readonly property int matches: row.proxy ? row.proxy.visibleCount : 0
+        readonly property int matches: tiles.count
         readonly property int slots:
             row.matches > d.resultCapacity ? Math.max(1, d.resultCapacity - 1)
                                            : d.resultCapacity
@@ -434,7 +410,8 @@ Item {
         }
 
         Repeater {
-            model: row.proxy
+            id: tiles
+            model: row.results
 
             delegate: AppGridDelegate {
                 // Layouts skip invisible items, so hiding caps the row.
@@ -452,6 +429,7 @@ Item {
 
         LogosAbstractButton {
             id: moreChip
+            objectName: "welcomePage.showAll"
 
             visible: row.overflow > 0
             implicitWidth: d.resultCellWidth

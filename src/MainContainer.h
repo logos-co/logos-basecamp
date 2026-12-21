@@ -73,7 +73,6 @@ private:
     void wireSidebar(QObject* sidebarRoot);
     QQuickWidget* makeAppStoppedPanel(const QString& name);
     bool offersSection(int section) const;
-    void invokeOpenApp(const QString& name, const QString& repositoryUrl);
     void setupUi();
 
     QHBoxLayout* m_mainLayout;

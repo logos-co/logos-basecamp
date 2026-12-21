@@ -80,8 +80,6 @@ qt_add_qml_module(basecamp_backend_qml
         ../app/interfaces/ShellSections.h
         ../app/interfaces/InstallEnums.h
         InstallEnums.cpp
-        AppsFilterProxy.h
-        AppsFilterProxy.cpp
         ModulesFilterProxy.h
         ModulesFilterProxy.cpp
 )
@@ -159,6 +157,20 @@ qt_add_qml_module(basecamp_settings_qml
         Basecamp/Settings/TrustedPublishersView.qml
 )
 
+# Home's page and its tiles, on Home's part of Basecamp's API (HomeService),
+# which a shell hands it: tests/home_boundary_test.cpp keeps it apart from
+# the shell.
+qt_add_qml_module(basecamp_home_qml
+    URI Basecamp.Home
+    VERSION 1.0
+    STATIC
+    RESOURCE_PREFIX /qt/qml
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Basecamp/Home
+    QML_FILES
+        Basecamp/Home/WelcomePage.qml
+        Basecamp/Home/AppGridDelegate.qml
+)
+
 qt_add_qml_module(basecamp_shell_qml
     URI Basecamp.Shell
     VERSION 1.0
@@ -173,7 +185,7 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/IntentChooserDialog.qml
         Basecamp/Shell/IntentInstallDialog.qml
         Basecamp/Shell/UninstallDialog.qml
-        Basecamp/Shell/WelcomePage.qml
+        Basecamp/Shell/WelcomeTab.qml
         Basecamp/Shell/OnboardingShell.qml
         Basecamp/Shell/OfflineToast.qml
         Basecamp/Shell/OnboardingView.qml
@@ -183,7 +195,6 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/OnboardingStorageStep.qml
         Basecamp/Shell/OnboardingStepPage.qml
         Basecamp/Shell/AppStoppedPanel.qml
-        Basecamp/Shell/AppGridDelegate.qml
         Basecamp/Shell/PackageRowDelegate.qml
 )
 
@@ -228,6 +239,7 @@ target_link_libraries(main_ui
         basecamp_sidebar_qml
         basecamp_installer_qml
         basecamp_settings_qml
+        basecamp_home_qml
         basecamp_shell_qml
         basecamp_icons_qml
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_backend_qmlplugin>
@@ -235,6 +247,7 @@ target_link_libraries(main_ui
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_sidebar_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_installer_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_settings_qmlplugin>
+        $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_home_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_shell_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_icons_qmlplugin>
 )

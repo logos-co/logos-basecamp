@@ -2593,7 +2593,7 @@ results.push(await runTest("package row: Package Manager shows a package from th
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(packageRow.repo.url)})`);
 
     // What the row does for a package that isn't installed.
-    await app.evalOn(greeting, '(root.packageInstallRequested("row_module"), "sent")');
+    await app.evalOn(greeting, '(backend.home.installPackage("row_module"), "sent")');
     await app.waitFor(async () => {
       assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 2, "the section in front");
       const header = await app.requireObject("pmui.header", 10000);

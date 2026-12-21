@@ -235,8 +235,10 @@ async function quickWidgetHosts(app) {
   return hosts;
 }
 
+// Legacy's Welcome tab: Home's WelcomePage, typed as the WelcomeTab that
+// hands it backend.home (the inspector matches an object's own type only).
 async function findWelcomePage(app) {
-  return (await findByType(app, "WelcomePage"))[0] || null;
+  return (await findByType(app, "WelcomeTab"))[0] || null;
 }
 
 // The QQuickWidget the overlay dialogs live in (MainContainer's overlay):
@@ -268,8 +270,8 @@ async function requireWelcomePage(app) {
   let welcome = null;
   await app.waitFor(async () => {
     welcome = await findWelcomePage(app);
-    if (!welcome) throw new Error("no WelcomePage instance in the QML tree");
-  }, { timeout: 10000, interval: 500, description: "WelcomePage instance to exist" });
+    if (!welcome) throw new Error("no WelcomeTab instance in the QML tree");
+  }, { timeout: 10000, interval: 500, description: "WelcomeTab instance to exist" });
   return welcome;
 }
 
@@ -280,7 +282,7 @@ const requireWorkspace = (app) => requireObject(app, "workspace");
 // dock is raised. Falls back to the item's Window attached property.
 async function welcomePageHidden(app, welcomeItemId) {
   for (const host of await quickWidgetHosts(app)) {
-    if (typeof host.source === "string" && host.source.includes("WelcomePage.qml")
+    if (typeof host.source === "string" && host.source.includes("WelcomeTab.qml")
         && typeof host.visible === "boolean") {
       return !host.visible;
     }
@@ -289,7 +291,7 @@ async function welcomePageHidden(app, welcomeItemId) {
   if (typeof winVisible === "boolean") return !winVisible;
   throw new Error(
     "cannot determine welcome-page visibility: no QQuickWidget sourced from " +
-    "WelcomePage.qml, and Window.visible is not a boolean");
+    "WelcomeTab.qml, and Window.visible is not a boolean");
 }
 
 // A seeded precondition (nix/integration-test.nix pre-seeds fixture A and
@@ -441,7 +443,7 @@ async function visibilityOf(app, objectName) {
 
 test("welcome: Recently Closed is hidden until an app has been closed", async (app) => {
   const page = await findWelcomePage(app);
-  if (!page) throw new Error("no WelcomePage instance in the QML tree");
+  if (!page) throw new Error("no WelcomeTab instance in the QML tree");
 
   const countRes = await app.inspector.send("evaluate", {
     objectId: page.id, expression: "backend.recentlyClosedApps.length",
@@ -771,7 +773,9 @@ test("open app: opening an installed app presents it once", async (app) => {
   const startDockCount = await ensureFixtureAOpen(app, "A33", welcome.id, workspace.id);
   if (startDockCount === null) return;
 
-  await evalOn(app, welcome.id,
+  // Evaluated on the greeting, in WelcomePage.qml, where `root` is the page.
+  const greeting = await requireObject(app, "welcomePage.greeting");
+  await evalOn(app, greeting.id,
     `Qt.createQmlObject('import QtQuick; Connections { objectName: "test.presentProbe"; ' +
                         'target: backend; property int presented: 0; ' +
                         'function onPresentAppRequested() { presented++ } }', root) !== null`);

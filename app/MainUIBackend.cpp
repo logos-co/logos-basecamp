@@ -23,6 +23,7 @@
 #include "UIPluginManager.h"
 #include "PackageCoordinator.h"
 #include "SettingsService.h"
+#include "HomeService.h"
 #include "BuildInfo.h"
 #include "utils/BuiltInApps.h"
 #include "utils/CatalogNames.h"
@@ -72,6 +73,44 @@ void reemit(Sender* sender, Signal signal, Receiver* receiver, Reemitted reemitt
                   "a re-emitted signal must declare every argument of the one it re-emits");
     QObject::connect(sender, signal, receiver, reemitted);
 }
+
+// Home's service on the backend: what the Welcome page asked of it before.
+class BackendHomeHost final : public HomeHost {
+public:
+    BackendHomeHost(MainUIBackend* backend, UIPluginManager* ui) : m_backend(backend), m_ui(ui) {}
+
+    QAbstractItemModel* catalog() const override { return m_backend->appsModel(); }
+    bool catalogLoading() const override { return m_backend->appsLoading(); }
+    QVariantList installedApps() const override { return m_backend->launcherApps(); }
+    QVariantList recentApps() const override { return m_ui->recentApps(); }
+    QVariantList recentlyClosedApps() const override { return m_backend->recentlyClosedApps(); }
+    void refreshCatalog() override { m_backend->requestCatalog(); }
+    // allowFastLaunch: launch when installed, App Manager on it if not.
+    void openApp(const QString& name, const QString& repositoryUrl) override
+    { m_backend->openApp(name, repositoryUrl, true); }
+    // Later, as the sidebar's launcher does: the click that asked is still
+    // being handled.
+    void reopenApp(const QString& name) override
+    {
+        QMetaObject::invokeMethod(m_backend, [backend = QPointer<MainUIBackend>(m_backend), name]() {
+            if (backend) backend->onAppLauncherClicked(name);
+        }, Qt::QueuedConnection);
+    }
+    void showPackage(const QString& name) override { m_backend->showPackageDetails(name); }
+    void installPackage(const QString& name) override { m_backend->requestPackageInstall(name); }
+    void showApps(const QString& query) override
+    {
+        if (query.isEmpty())
+            m_backend->setCurrentActiveSectionIndex(ShellSection::AppManager);
+        else
+            m_backend->searchApps(query);
+    }
+    void showPackages() override { m_backend->setCurrentActiveSectionIndex(ShellSection::PackageManager); }
+
+private:
+    MainUIBackend* const m_backend;
+    UIPluginManager* const m_ui;
+};
 
 // Settings' service on Basecamp's managers.
 class ManagerSettingsHost final : public SettingsHost {
@@ -295,6 +334,15 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                 settings->onTrustedPublisherChangeFailed(message);
             });
 
+    m_home = new HomeService(m_hostProfile.packageCatalog,
+                             std::make_unique<BackendHomeHost>(this, m_uiPluginManager), this);
+    reemit(this, &MainUIBackend::appsLoadingChanged, m_home, &HomeService::catalogLoadingChanged);
+    reemit(this, &MainUIBackend::launcherAppsChanged, m_home, &HomeService::installedAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::recentAppsChanged,
+           m_home, &HomeService::recentAppsChanged);
+    reemit(this, &MainUIBackend::recentlyClosedAppsChanged,
+           m_home, &HomeService::recentlyClosedAppsChanged);
+
     // Bridges become intent-capable from here on. PluginLoader attaches each
     // ui_qml app's bridge as it loads, before its QML runs.
     m_uiPluginManager->setIntentAdapter(m_intentAdapter);
@@ -417,9 +465,10 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     qDebug() << "MainUIBackend created";
 }
 
-// Settings first: its host reads the managers, which emit as they go.
+// The services first: their hosts read the managers, which emit as they go.
 MainUIBackend::~MainUIBackend()
 {
+    delete m_home;
     delete m_settings;
 }
 
@@ -454,6 +503,7 @@ void MainUIBackend::setCurrentActiveSectionIndex(int index)
 }
 
 QObject* MainUIBackend::settings() const { return m_settings; }
+QObject* MainUIBackend::home() const { return m_home; }
 
 // --- Manager delegations ---------------------------------------------------
 //

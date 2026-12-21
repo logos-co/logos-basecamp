@@ -3,8 +3,8 @@ import QtTest
 import Basecamp.Backend
 import Logos.Theme
 
-// Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
+// Directory import, not `import Basecamp.Home` — see tst_IntentInstallDialog.
+import "../../src/Basecamp/Home"
 
 // The welcome page's app tile: a name that uses the cell rather than the icon
 // under it, and a badge that is part of the tile.

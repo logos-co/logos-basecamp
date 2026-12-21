@@ -2,6 +2,7 @@
 
 #include <QDebug>
 #include <QJsonArray>
+#include <QSortFilterProxyModel>
 
 FixtureSettings::FixtureSettings(const QJsonObject& fixture, QObject* parent)
     : QObject(parent)
@@ -68,11 +69,99 @@ bool FixtureSettings::noEffect(const char* action, const QString& argument)
     return false;
 }
 
+namespace {
+
+// The catalogue's rows of one type whose name, display name or description
+// holds the query.
+class FixtureSearch : public QSortFilterProxyModel {
+public:
+    FixtureSearch(QString query, QString type) : m_query(std::move(query)), m_type(std::move(type)) {}
+
+protected:
+    bool filterAcceptsRow(int row, const QModelIndex& parent) const override
+    {
+        const QModelIndex index = sourceModel()->index(row, 0, parent);
+        auto text = [&](int role) { return sourceModel()->data(index, role).toString(); };
+        if (text(AppsModelRoles::TypeRole) != m_type || text(AppsModelRoles::NameRole) == "main_ui")
+            return false;
+        for (int role : {AppsModelRoles::NameRole, AppsModelRoles::DisplayNameRole,
+                         AppsModelRoles::DescriptionRole})
+            if (text(role).contains(m_query, Qt::CaseInsensitive)) return true;
+        return false;
+    }
+
+private:
+    const QString m_query;
+    const QString m_type;
+};
+
+} // namespace
+
+FixtureHome::FixtureHome(const QJsonObject& fixture, QAbstractItemModel* catalog,
+                         FixtureBackend* backend)
+    : QObject(backend)
+    , m_fixture(fixture)
+    , m_catalog(catalog)
+    , m_backend(backend)
+{
+}
+
+bool FixtureHome::catalogAvailable() const { return m_fixture.value("packageCatalog").toBool(true); }
+bool FixtureHome::catalogLoading() const { return m_fixture.value("appsLoading").toBool(); }
+QVariantList FixtureHome::installedApps() const { return m_fixture.value("launcherApps").toArray().toVariantList(); }
+QVariantList FixtureHome::recentApps() const { return m_fixture.value("recentApps").toArray().toVariantList(); }
+QVariantList FixtureHome::recentlyClosedApps() const
+{ return m_fixture.value("recentlyClosedApps").toArray().toVariantList(); }
+
+QAbstractItemModel* FixtureHome::search(const QString& query, const QString& kind) const
+{
+    const QString type = kind == "app" ? QStringLiteral("ui_qml")
+                       : kind == "package" ? QStringLiteral("core") : QString();
+    if (type.isEmpty()) return nullptr;
+    auto* results = new FixtureSearch(query.trimmed(), type);
+    results->setSourceModel(m_catalog);
+    return results;
+}
+
+// The fixture's catalog is loaded from the start.
+bool FixtureHome::refreshCatalog() { return true; }
+bool FixtureHome::openApp(const QString& name, const QString&) { return noEffect("openApp", name); }
+bool FixtureHome::reopenApp(const QString& name) { return noEffect("reopenApp", name); }
+bool FixtureHome::showPackage(const QString& name) { return noEffect("showPackage", name); }
+bool FixtureHome::installPackage(const QString& name) { return noEffect("installPackage", name); }
+
+// The sections stand in for App Manager and Package Manager, as in Basecamp.
+bool FixtureHome::discoverApps()
+{
+    m_backend->setCurrentActiveSectionIndex(1);
+    return true;
+}
+
+bool FixtureHome::managePackages()
+{
+    m_backend->setCurrentActiveSectionIndex(2);
+    return true;
+}
+
+bool FixtureHome::showAllResults(const QString& kind, const QString&)
+{
+    if (kind == "app") return discoverApps();
+    if (kind == "package") return managePackages();
+    return false;
+}
+
+bool FixtureHome::noEffect(const char* action, const QString& argument)
+{
+    qInfo() << "FixtureHome:" << action << argument << "— fixture build, no effect";
+    return false;
+}
+
 FixtureBackend::FixtureBackend(const QJsonObject& fixture, QObject* parent)
     : QObject(parent)
     , m_fixture(fixture)
     , m_apps(appsRoleNames(), this)
     , m_settings(fixture, this)
+    , m_home(fixture, &m_apps, this)
 {
     m_apps.setRows(m_fixture.value("apps").toArray().toVariantList());
 }
@@ -80,6 +169,7 @@ FixtureBackend::FixtureBackend(const QJsonObject& fixture, QObject* parent)
 int FixtureBackend::currentActiveSectionIndex() const { return m_sectionIndex; }
 QAbstractItemModel* FixtureBackend::appsModel() const { return const_cast<FixtureListModel*>(&m_apps); }
 QObject* FixtureBackend::settings() const { return const_cast<FixtureSettings*>(&m_settings); }
+QObject* FixtureBackend::home() const { return const_cast<FixtureHome*>(&m_home); }
 QVariantList FixtureBackend::launcherApps() const { return m_fixture.value("launcherApps").toArray().toVariantList(); }
 QString FixtureBackend::currentVisibleApp() const { return m_currentVisibleApp; }
 QStringList FixtureBackend::loadingModules() const { QStringList o; for (const auto& v : m_fixture.value("loadingModules").toArray()) o << v.toString(); return o; }

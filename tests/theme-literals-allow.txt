@@ -26,8 +26,8 @@ Shell/OnboardingStorageStep.qml: font.pixelSize: 18 # the onboarding step title,
 Shell/OnboardingStorageStep.qml: spacing: 2 # the status line and its detail; no 2 px spacing token
 Shell/UninstallDialog.qml: Layout.preferredWidth: 24 # the loading spinner, not a control
 Shell/UninstallDialog.qml: Layout.preferredHeight: 24 # the loading spinner, not a control
-Shell/WelcomePage.qml: horizontalPadding: 6 # the ALPHA badge; no 6 px spacing token
-Shell/WelcomePage.qml: verticalPadding: 2 # the ALPHA badge; no 2 px spacing token
+Home/WelcomePage.qml: horizontalPadding: 6 # the ALPHA badge; no 6 px spacing token
+Home/WelcomePage.qml: verticalPadding: 2 # the ALPHA badge; no 2 px spacing token
 Sidebar/BrokenAppMarker.qml: radius: 7 # half the 14 px marker: a circle
 Sidebar/BrokenAppMarker.qml: anchors.topMargin: 3 # where the "!" glyph sits in the marker
 Sidebar/BrokenAppMarker.qml: anchors.bottomMargin: 3 # where the "!" glyph sits in the marker
