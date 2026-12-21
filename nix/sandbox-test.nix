@@ -5,7 +5,9 @@
 # (app/restricted/QmlSandbox.cpp, the code PluginLoader::loadQmlView runs) refuses
 # to load it, while a legitimate pure-QML module still loads. See
 # tests/sandbox/tst_qml_sandbox.cpp for the full description (F-008).
-{ pkgs, src }:
+# tst_sandbox_theme_icons, with the design system linked, checks a sandboxed
+# view shows a theme's icon pack.
+{ pkgs, src, logosDesignSystem }:
 
 pkgs.stdenv.mkDerivation {
   pname = "logos-basecamp-sandbox-test";
@@ -22,13 +24,15 @@ pkgs.stdenv.mkDerivation {
   buildInputs = [
     pkgs.qt6.qtbase
     pkgs.qt6.qtdeclarative
+    logosDesignSystem   # tst_sandbox_theme_icons only
   ];
 
   dontUseCmakeConfigure = true;
 
   buildPhase = ''
     runHook preBuild
-    cmake -S tests/sandbox -B build-sandbox-test -GNinja -DCMAKE_BUILD_TYPE=Debug
+    cmake -S tests/sandbox -B build-sandbox-test -GNinja -DCMAKE_BUILD_TYPE=Debug \
+      -DCMAKE_PREFIX_PATH="${logosDesignSystem}"
     cmake --build build-sandbox-test
     runHook postBuild
   '';
@@ -53,6 +57,8 @@ pkgs.stdenv.mkDerivation {
     ${pkgs.lib.optionalString pkgs.stdenv.isLinux ''
       export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/${pkgs.qt6.qtbase.qtPluginPrefix}"
     ''}
+    # The design system's own icons are .svg files: Qt SVG's image plugin.
+    export QT_PLUGIN_PATH="''${QT_PLUGIN_PATH:+$QT_PLUGIN_PATH:}${pkgs.qt6.qtsvg}/${pkgs.qt6.qtbase.qtPluginPrefix}"
     ctest --test-dir build-sandbox-test --output-on-failure
     runHook postCheck
   '';
