@@ -295,6 +295,83 @@ export function makeBadManifestLgx(outDir, opts = {}) {
   return { file: outFile, built, why };
 }
 
+// no_view_app.lgx: a ui_qml package whose manifest and metadata.json name
+// Main.qml as its view, and whose payload holds metadata.json and qmldir but
+// no Main.qml. Built as makeLgx builds a valid package, the view removed
+// before `lgx add`, never verified (the manifest is sound; only the payload
+// lacks a file). Where the lgx CLI won't add such a payload, or hands back an
+// archive that has the view after all, the file is packed by hand instead: a
+// valid build of the same package, unpacked, its Main.qml removed and the
+// archive tarred again, so its manifest's content hashes still count the
+// view. Returns the file and which way it was built, `built`: "lgx add" or
+// "by hand".
+export function makeNoViewLgx(outDir, opts = {}) {
+  const {
+    fileName = "no_view_app.lgx",
+    name = "no_view_app",
+    version = "0.1.0",
+    displayName = "No View App",
+    lgx = LGX_CLI,
+    variant = process.env.LGX_VARIANT || platformVariant(),
+  } = opts;
+  if (!existsSync(lgx)) throw new Error(`makeNoViewLgx: lgx CLI not found at ${lgx} — set LGX_CLI`);
+  const spec = { name, displayName, version, type: "ui_qml", dependencies: [], optionalDependencies: [],
+                 description: `basecamp test fixture package (${name})` };
+  const outFile = join(outDir, fileName);
+  const work = join(tmpdir(), `lgx-build-${process.pid}-${fileName}`);
+  const seed = join(work, "seed");
+  const payload = join(work, "payload");
+  rmSync(work, { recursive: true, force: true });
+  mkdirSync(join(seed, "variants"), { recursive: true });
+  mkdirSync(outDir, { recursive: true });
+  const tarArgs = (dir) => ["--format", "ustar", "-C", dir, "-czf", outFile, "manifest.json", "variants"];
+  // The archive as the test needs it: the manifest names the view, the
+  // payload has its metadata.json and qmldir, and no Main.qml anywhere.
+  const check = () => {
+    const manifest = readLgxManifest(outFile);
+    if (manifest.name !== name || manifest.type !== "ui_qml" || manifest.view !== "Main.qml") {
+      throw new Error(`manifest is ${JSON.stringify({ name: manifest.name, type: manifest.type, view: manifest.view })}`);
+    }
+    const entries = execFileSync("tar", ["-tzf", outFile], { encoding: "utf-8" })
+      .split("\n").filter((entry) => entry.length > 0);
+    const has = (file) => entries.some((entry) => basename(entry) === file);
+    if (has("Main.qml")) throw new Error(`the archive holds a Main.qml: ${JSON.stringify(entries)}`);
+    for (const file of ["metadata.json", "qmldir"]) {
+      if (!has(file)) throw new Error(`the archive holds no ${file}: ${JSON.stringify(entries)}`);
+    }
+  };
+
+  let built = "lgx add";
+  let why = "";
+  try {
+    writeFileSync(join(seed, "manifest.json"), JSON.stringify(manifestFor(spec), null, 2) + "\n");
+    writePayload(payload, spec);
+    rmSync(join(payload, "Main.qml"));
+    execFileSync("tar", tarArgs(seed));
+    execFileSync(lgx, ["add", outFile, "--variant", variant, "--files", payload, "-y"],
+                 { stdio: ["ignore", "ignore", "pipe"] });
+    check();
+  } catch (e) {
+    built = "by hand";
+    why = String((e.stderr && e.stderr.toString().trim()) || e.message).split("\n")[0];
+    const valid = join(work, "valid.lgx");
+    const unpacked = join(work, "unpacked");
+    makeLgx({ ...spec, outFile: valid, variant, lgx });
+    mkdirSync(unpacked, { recursive: true });
+    execFileSync("tar", ["-xzf", valid, "-C", unpacked]);
+    rmSync(join(unpacked, "variants", variant, "Main.qml"));
+    rmSync(outFile, { force: true });
+    execFileSync("tar", tarArgs(unpacked));
+    try {
+      check();
+    } catch (e2) {
+      throw new Error(`makeNoViewLgx: ${fileName}: ${e2.message}`);
+    }
+  }
+  rmSync(work, { recursive: true, force: true });
+  return { file: outFile, built, why };
+}
+
 export function readLgxManifest(lgxPath) {
   const out = execFileSync("tar", ["-xzOf", lgxPath, "manifest.json"],
     { encoding: "utf-8" });
