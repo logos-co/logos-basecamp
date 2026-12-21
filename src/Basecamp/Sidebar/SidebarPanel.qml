@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Controls
+import Logos.Icons
 import Logos.Theme
 
 import Basecamp.Backend
@@ -38,11 +39,11 @@ Control {
         // `section` is the ShellSection (the Workspace is above).
         // Only those the host offers; a backend without the list offers all.
         readonly property var viewSections: [
-            { name: "Applications",    icon: BasecampIcons.dashboard, section: ShellSection.AppManager,
+            { name: "Applications",    icon: LogosIcons.dashboard, section: ShellSection.AppManager,
               app: backend.sectionApps ? backend.sectionApps[ShellSection.AppManager] || "" : "" },
-            { name: "Package Manager", icon: BasecampIcons.modules,   section: ShellSection.PackageManager,
+            { name: "Package Manager", icon: LogosIcons.modules,   section: ShellSection.PackageManager,
               app: backend.sectionApps ? backend.sectionApps[ShellSection.PackageManager] || "" : "" },
-            { name: "Settings",        icon: BasecampIcons.settings,  section: ShellSection.Settings }
+            { name: "Settings",        icon: LogosIcons.settings,  section: ShellSection.Settings }
         ].filter(function(item) {
             return !backend.availableSections || backend.availableSections.indexOf(item.section) >= 0
         })

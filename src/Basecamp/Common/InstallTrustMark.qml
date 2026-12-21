@@ -41,7 +41,9 @@ Item {
     LogosIcon {
         objectName: "installTrust.markIcon"
         anchors.fill: parent
-        source: Trust.isCheck(root.verdict) ? LogosIcons.check : LogosIcons.warning
+        // The design system's own, never a theme's: a pack could draw its
+        // warning as a tick.
+        source: Trust.isCheck(root.verdict) ? LogosIcons.unthemed.check : LogosIcons.unthemed.warning
         brightness: 1.0
         color: d.tint
     }

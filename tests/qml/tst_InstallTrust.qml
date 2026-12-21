@@ -30,6 +30,7 @@ TestCase {
 
     Component { id: dialogComp; ConfirmationDialog {} }
     Component { id: lineComp; InstallTrustLine {} }
+    Component { id: markComp; InstallTrustMark {} }
     Component { id: publishersComp; TrustedPublishersView { width: 760; height: 600 } }
 
     SignalSpy { id: continueSpy; signalName: "continueClicked" }
@@ -106,8 +107,8 @@ TestCase {
     // The icon a mark shows, in a word.
     function iconWord(markItem) {
         var source = String(findChild(markItem, "installTrust.markIcon").source)
-        return source === String(LogosIcons.check) ? "check"
-             : source === String(LogosIcons.warning) ? "warning" : source
+        return source === String(LogosIcons.unthemed.check) ? "check"
+             : source === String(LogosIcons.unthemed.warning) ? "warning" : source
     }
 
     // A row's mark: its icon in a word and, after a bar, what it says on hover.
@@ -138,6 +139,26 @@ TestCase {
     }
 
     // ── The install gate (package_manager_ui) ──
+
+    // Under a theme whose icon pack replaces check and warning, the mark
+    // still draws the design system's own: no pack can make a package look
+    // trusted.
+    function test_the_mark_ignores_icon_packs() {
+        const r = themeManager.install(Qt.resolvedUrl("fixtures/install/icons.theme.json"), "test.icons")
+        verify(r.ok, (r.errors || []).join("; "))
+        verify(themeManager.select("test.icons"))
+        try {
+            verify(String(LogosIcons.check).startsWith("image://logos-icons/"), LogosIcons.check)
+            verify(String(LogosIcons.warning).startsWith("image://logos-icons/"), LogosIcons.warning)
+            var item = createTemporaryObject(markComp, testCase, { verdict: { status: "trusted", publisher: "Logos" } })
+            compare(iconWord(item), "check")
+            item.verdict = { status: "untrusted", publisher: "Other" }
+            compare(iconWord(item), "warning")
+        } finally {
+            themeManager.select("dark")
+            themeManager.remove("test.icons")
+        }
+    }
 
     function test_gate_waits_for_the_check() {
         var dlg = openGate()

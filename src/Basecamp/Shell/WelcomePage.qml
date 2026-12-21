@@ -3,12 +3,11 @@ import QtQuick.Layouts
 
 import Logos.Theme
 import Logos.Controls
+import Logos.Icons
 import Logos.Layouts
 
 import Basecamp.Common
 import Basecamp.Backend 1.0
-
-import Basecamp.Icons
 
 Item {
     id: root
@@ -205,7 +204,7 @@ Item {
                         FilterChip {
                             objectName: "welcomePage.filterApps"
                             visible: d.searching
-                            iconSource: BasecampIcons.dashboard
+                            iconSource: LogosIcons.dashboard
                             filterValue: "ui_qml"
                             Accessible.name: qsTr("Filter to applications")
                         }
@@ -213,7 +212,7 @@ Item {
                         FilterChip {
                             objectName: "welcomePage.filterPackages"
                             visible: d.searching
-                            iconSource: BasecampIcons.modules
+                            iconSource: LogosIcons.modules
                             filterValue: "core"
                             Accessible.name: qsTr("Filter to packages")
                         }
@@ -233,7 +232,7 @@ Item {
                         scaleFactor: d.cardScale
                         verb: qsTr("Discover")
                         noun: qsTr("Applications")
-                        iconSource: BasecampIcons.dashboard
+                        iconSource: LogosIcons.dashboard
                         onClicked: root.discoverApplicationsClicked()
                     }
 
@@ -242,7 +241,7 @@ Item {
                         scaleFactor: d.cardScale
                         verb: qsTr("Manage")
                         noun: qsTr("Packages")
-                        iconSource: BasecampIcons.modules
+                        iconSource: LogosIcons.modules
                         onClicked: root.managePackagesClicked()
                     }
                 }
@@ -311,7 +310,7 @@ Item {
                     // which also buys the vertical room for a second row.
                     ResultRow {
                         objectName: "welcomePage.results.apps"
-                        iconSource: BasecampIcons.dashboard
+                        iconSource: LogosIcons.dashboard
                         proxy: appsProxy
                         active: d.typeFilter === "" || d.typeFilter === "ui_qml"
 
@@ -321,7 +320,7 @@ Item {
 
                     ResultRow {
                         objectName: "welcomePage.results.packages"
-                        iconSource: BasecampIcons.modules
+                        iconSource: LogosIcons.modules
                         proxy: packagesProxy
                         active: d.typeFilter === "" || d.typeFilter === "core"
 

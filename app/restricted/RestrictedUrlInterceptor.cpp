@@ -160,13 +160,31 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
         return url;
     }
 
+    // Whole paths: a plain `$` also matches before a final newline, which a
+    // decoded %0A gives.
+    static const QRegularExpression mediaPath(
+        QRegularExpression::anchoredPattern(QStringLiteral("/[0-9a-f]{24}")));
+    static const QRegularExpression iconPath(
+        QRegularExpression::anchoredPattern(QStringLiteral("/[0-9a-f]{32}")));
+
     // Only an opaque raster image ID, served by THIS engine's image provider.
     // Reject image://other, query strings, non-hex IDs and every non-URL use.
     if (type == UrlString && url.scheme() == QLatin1String("image") &&
         url.host() == QLatin1String("sandbox-media") &&
         url.userInfo().isEmpty() && url.port() == -1 &&
         !url.hasQuery() && !url.hasFragment() &&
-        QRegularExpression(QStringLiteral("^/[0-9a-f]{24}$")).match(url.path()).hasMatch()) {
+        mediaPath.match(url.path()).hasMatch()) {
+        return url;
+    }
+
+    // A theme's icon: a hash of what it draws, served by the design system's
+    // provider, which every engine importing Logos.Theme gets. Not the theme's
+    // picture (image://logos-theme), which is the shell's alone.
+    if (type == UrlString && url.scheme() == QLatin1String("image") &&
+        url.host() == QLatin1String("logos-icons") &&
+        url.userInfo().isEmpty() && url.port() == -1 &&
+        !url.hasQuery() && !url.hasFragment() &&
+        iconPath.match(url.path()).hasMatch()) {
         return url;
     }
 

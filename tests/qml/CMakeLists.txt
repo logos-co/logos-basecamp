@@ -122,12 +122,7 @@ if(LogosDesignSystem_FOUND)
     set(ICONS_DIR "${BASECAMP_SHELL}/Basecamp/Icons")
     set(ICONS_RESOURCES
         ${ICONS_DIR}/logos-lambda.svg
-        ${ICONS_DIR}/dashboard.svg
-        ${ICONS_DIR}/filter.svg
-        ${ICONS_DIR}/module.svg
-        ${ICONS_DIR}/settings.svg
         ${ICONS_DIR}/tent.png
-        ${ICONS_DIR}/workspace.svg
     )
     foreach(icon_file IN LISTS ICONS_RESOURCES ITEMS ${ICONS_DIR}/BasecampIcons.qml)
         get_filename_component(icon_name "${icon_file}" NAME)
