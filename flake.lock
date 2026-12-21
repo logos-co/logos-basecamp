@@ -112,11 +112,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796999894,
-        "narHash": "sha256-gz4d9HHorFAFVzFKbxhKm2U08dgdTZ2VoxgYGZSgCTI=",
+        "lastModified": 1797872788,
+        "narHash": "sha256-+NgSqgSLu8r9T1lHGFd96pzili4WrCxzlQt1jk6vUCI=",
         "owner": "logos-co",
         "repo": "logos-app-manager-ui",
-        "rev": "7433d517b3582de33edbd08af2b1eadd9f78add9",
+        "rev": "d8c1dde254d0a4e3f54aa54fd530fccbb77972c6",
         "type": "github"
       },
       "original": {
@@ -1188,11 +1188,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797865405,
-        "narHash": "sha256-aqdraNeUyJNTS7T/M9Od7HLoF5YR44r/qP5R+5UbpfE=",
+        "lastModified": 1797872280,
+        "narHash": "sha256-G0RcB4ElbZFfvKauQBP97vXlRpPt4j7Mi41jLmBqauU=",
         "owner": "logos-co",
         "repo": "logos-design-system",
-        "rev": "7446149038c9e8a655c08a6daa443872296216e8",
+        "rev": "ab12e2f0523e72a19e45011e8a9d3b4c6a65678f",
         "type": "github"
       },
       "original": {
@@ -11268,11 +11268,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796999903,
-        "narHash": "sha256-vKlg8vbLuxvQT21fHaHUoxkLma82FcNY66GhJu6KU94=",
+        "lastModified": 1797873114,
+        "narHash": "sha256-oLO6pfgD8qVAkUrbSVfuuLIxxHYFo85eJ4KnwNhot9c=",
         "owner": "logos-co",
         "repo": "logos-package-manager-ui",
-        "rev": "11ab4734d2ffd19540e3e6168033bfbfcb070665",
+        "rev": "da698ab6be5d0844b70ba08fbabd2cb58fd7cc31",
         "type": "github"
       },
       "original": {
