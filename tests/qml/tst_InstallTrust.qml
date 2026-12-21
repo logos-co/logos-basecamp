@@ -355,6 +355,39 @@ TestCase {
         compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
     }
 
+    // Beside an untrusted publisher the title stays the publisher's, and what
+    // couldn't be checked is still named.
+    function test_a_signer_not_checked_beside_an_untrusted_one() {
+        var dlg = openGate("chat", [change("chat_module"), change("mystery")])
+        var t = untrusted()
+        t.packages = t.packages.filter(function(p) { return p.status === "untrusted" })
+        t.packages.push({ name: "mystery", version: "1.0.0", status: "unknown" })
+        delete t.byName.rln
+        t.byName.mystery = { status: "unknown" }
+        dlg.trust = t
+        compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "Trusting “Other” lets what it signs install without asking from now on.",
+                                               "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
+                                               "Couldn't check who signed it: mystery"])
+    }
+
+    // An unsigned package replacing a signed or unsigned copy is named once,
+    // by what it changes.
+    function test_an_unsigned_replacement_is_named_once() {
+        var dlg = openGate("chat", [change("chat_module"), change("rln")])
+        dlg.trust = { needsPrompt: true, blocked: false, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "chat_module", version: "2.0.0", status: "unsigned", replaces: "Acme" },
+                       { name: "rln", version: "0.2.0", status: "unsigned", replacesUnverified: true }],
+            publishers: [],
+            byName: { chat_module: { status: "unsigned", replaces: "Acme" },
+                      rln: { status: "unsigned", replacesUnverified: true } } }
+        compare(noticeTitle(dlg.contentItem), "Something here changes who signed it.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "chat_module is not signed by Acme, who signed the version you have.",
+                                               "rln: the version you have isn't signed, so this may not be from the same publisher."])
+    }
+
     // Where "Trust & install" is offered, the box says what trusting does:
     // it used to be said only in Settings.
     function test_trusting_says_what_it_means() {
