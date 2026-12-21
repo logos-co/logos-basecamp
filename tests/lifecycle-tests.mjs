@@ -52,7 +52,7 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeBadManifestLgx, makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeNoViewLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { makeBadManifestLgx, makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeNoViewLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeCorruptInstalledPlugin, writeInstalledPlugin } from "./fixtures/lgx.mjs";
 import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -2348,6 +2348,152 @@ results.push(await runTest("install: ui_qml package with no view file fails to l
   // no_view_app or its view (its path has the package's name) is expected.
   // Lines that name neither are scanned as in every other test.
   { expectedQmlError: (line) => line.includes(NO_VIEW_APP) }));
+
+// L20. Two packages on disk before the app starts: good_app, laid out as the
+// package manager installs one, and bad_app, a directory whose manifest.json
+// is the text `{not json` beside a Main.qml. The scan of installed packages
+// is the package manager module's, so what it does with a manifest it cannot
+// parse is known only from a run. Whatever that is, the app starts, shows
+// good_app's tile and none for bad_app, opens good_app, lists bad_app neither
+// among the installed apps (backend.settings.apps) nor in Package Manager,
+// and leaves bad_app's files as they were. How the skip is made visible is
+// read, not assumed: a startup notice that names bad_app (closed with OK
+// before good_app is opened), or lines of the app's output that name it;
+// neither is noted as a finding and does not fail. A package installed with
+// hashes and edited afterwards is another case (ui-tests.mjs,
+// tampered_view_fixture).
+const CORRUPT_APP = "bad_app";
+let corruptSeed = null;
+results.push(await runTest("boot: corrupt installed package is skipped, others load",
+  async ({ app, userDir, log, note }) => {
+    const GOOD_TILE = "sidebar.app.good_app";
+    const BAD_TILE = `sidebar.app.${CORRUPT_APP}`;
+    const manifestPath = join(userDir, "plugins", CORRUPT_APP, "manifest.json");
+    const manifestIntact = (when) => {
+      if (!existsSync(manifestPath)) throw new Error(`${manifestPath} is gone ${when}`);
+      const now = readFileSync(manifestPath);
+      if (!now.equals(corruptSeed.bytes)) {
+        throw new Error(`${manifestPath} was rewritten ${when}: ${JSON.stringify(now.toString("utf-8").slice(0, 200))}`);
+      }
+    };
+    manifestIntact("before the first check");
+
+    await app.requireObject(GOOD_TILE, 90000);
+    await expectAbsent(app, BAD_TILE, 5000);
+
+    // A startup notice is emitted as the window comes up, so it is open by
+    // now if there is one. It must be closed before good_app is opened: the
+    // same dialog reports a failed load.
+    const loadFailed = await app.requireObject(LOAD_FAILED);
+    let noticed = false;
+    if ((await app.evalOn(loadFailed, "visible")) === true) {
+      const moduleName = await app.evalOn(loadFailed, "moduleName");
+      const errorMessage = await app.evalOn(loadFailed, "errorMessage");
+      const { title, body } = await gateTexts(app, loadFailed);
+      const words = JSON.stringify({ title, moduleName, body, errorMessage });
+      noticed = [title, moduleName, body, errorMessage].some((t) => typeof t === "string" && t.includes(CORRUPT_APP));
+      note(noticed ? `the skip is visible as a startup notice: ${words}`
+                   : `FINDING: a startup notice is open that does not name ${CORRUPT_APP}: ${words}`);
+      await app.click(`${LOAD_FAILED}.confirm`);
+      await app.waitFor(async () => {
+        assertEq(await app.evalOn(loadFailed, "visible"), false, `${LOAD_FAILED} visible`);
+      }, { timeout: 5000, interval: 100, description: "the startup notice to close" });
+    }
+
+    // The valid neighbour opens.
+    const workspace = await app.requireObject("workspace");
+    const dockCount = () => app.evalOn(workspace, "dockCount");
+    assertEq(await dockCount(), 0, "workspace.dockCount before opening good_app");
+    await app.click(GOOD_TILE);
+    const dockDeadline = Date.now() + 30000;
+    for (;;) {
+      if ((await app.evalOn(loadFailed, "visible")) === true) {
+        throw new Error(`${LOAD_FAILED} opened after clicking ${GOOD_TILE} (about ` +
+                        `${JSON.stringify(await app.evalOn(loadFailed, "moduleName"))}): ` +
+                        `${await app.evalOn(loadFailed, "errorMessage")}`);
+      }
+      if ((await dockCount()) === 1) break;
+      if (Date.now() >= dockDeadline) {
+        throw new Error(`workspace.dockCount did not reach 1 within 30 s of clicking ${GOOD_TILE}`);
+      }
+      await sleep(200);
+    }
+    assertEq(await app.evalOn(loadFailed, "visible"), false, `${LOAD_FAILED} visible with good_app open`);
+    await expectAbsent(app, BAD_TILE, 1000);
+
+    // The installed apps as Settings lists them (backend.settings.apps):
+    // good_app there and loaded, which shows the list is read; bad_app not.
+    const greeting = await app.requireObject("welcomePage.greeting");
+    const appRow = async (name) => JSON.parse(await app.evalOn(greeting, `JSON.stringify((() => {
+      const m = backend.settings.apps;
+      for (let i = 0; i < m.rowCount(); i += 1) {
+        const idx = m.index(i, 0);
+        if (String(m.data(idx, ${UI_MODULE_ROLE.name})) === ${JSON.stringify(name)})
+          return { isLoaded: m.data(idx, ${UI_MODULE_ROLE.isLoaded}) };
+      }
+      return null;
+    })())`));
+    await app.waitFor(async () => {
+      const row = await appRow("good_app");
+      if (row === null) throw new Error("good_app not in backend.settings.apps");
+      assertEq(row.isLoaded, true, "settings.apps isLoaded for good_app");
+    }, { timeout: 10000, interval: 300, description: "good_app listed as loaded" });
+    const badRow = await appRow(CORRUPT_APP);
+    if (badRow !== null) {
+      throw new Error(`backend.settings.apps lists ${CORRUPT_APP}: ${JSON.stringify(badRow)}`);
+    }
+
+    // Package Manager's rows. good_app's pill is the control: where the table
+    // shows it, it must show none for bad_app; where it shows neither, the
+    // table says nothing about packages on disk only, and that is noted.
+    // No repository is added here, unlike where the table is read elsewhere:
+    // with no table at all there is nothing to read, and that is noted too.
+    await openPackageManager(app);
+    let table = null;
+    for (const end = Date.now() + 15000; !table && Date.now() < end;) {
+      table = await app.findByObjectName("pmui.packageList");
+      if (!table) await sleep(300);
+    }
+    if (!table) {
+      note(`Package Manager shows no table without a repository: it says nothing about ${CORRUPT_APP}`);
+    } else {
+      const goodPill = (await packageManagerShows(app, "good_app")).pill;
+      const badPill = (await packageManagerShows(app, CORRUPT_APP)).pill;
+      if (badPill !== "(no pill)") {
+        throw new Error(`Package Manager shows a row for ${CORRUPT_APP}: ${JSON.stringify(badPill)}`);
+      }
+      note(goodPill === "(no pill)"
+        ? `Package Manager shows no row for good_app either: its table says nothing about ${CORRUPT_APP}`
+        : `Package Manager: good_app ${JSON.stringify(goodPill)}, no row for ${CORRUPT_APP}`);
+    }
+
+    // The other way the skip can be visible: the app's output.
+    const lines = log().split("\n").filter((line) => line.includes(CORRUPT_APP));
+    if (lines.length > 0) {
+      note(`${noticed ? "also in" : "the skip is visible in"} the app's output, ${lines.length} line(s) naming ` +
+           `${CORRUPT_APP}: ${JSON.stringify(lines.slice(0, 5).map((line) => line.trim().slice(0, 300)))}`);
+    } else if (!noticed) {
+      note(`FINDING: ${CORRUPT_APP} was skipped with no notice and no log line`);
+    }
+    const exempt = scanForQmlErrors(log()).filter((line) => line.includes(CORRUPT_APP));
+    if (exempt.length > 0) {
+      note(`G-ERR left out ${exempt.length} line(s) naming ${CORRUPT_APP}: ${JSON.stringify(exempt)}`);
+    }
+
+    // The user's files are as they were.
+    manifestIntact("after the run");
+    if (!existsSync(join(userDir, "plugins", CORRUPT_APP, "Main.qml"))) {
+      throw new Error(`${join(userDir, "plugins", CORRUPT_APP, "Main.qml")} is gone after the run`);
+    }
+  },
+  { seed: (userDir) => {
+      writeInstalledPlugin(userDir, { name: "good_app" });
+      corruptSeed = writeCorruptInstalledPlugin(userDir, CORRUPT_APP);
+    },
+    // The corrupt package is this test's subject: a QML error the app prints
+    // about bad_app (its files' paths carry the name) is expected. Lines that
+    // do not name it are scanned as in every other test.
+    expectedQmlError: (line) => line.includes(CORRUPT_APP) }));
 
 // B3. An app App Manager removes takes with it what only it needed: Basecamp
 // plans both, says so, and its answer names both, which the backend removes.
