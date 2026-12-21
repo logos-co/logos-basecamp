@@ -112,6 +112,36 @@ private slots:
         QCOMPARE(choices.rules().first().providerId, QStringLiteral("key:bob"));
     }
 
+    // The person answered the apps the chooser showed them. One that changed
+    // while it was open (an install finishing, a name taken back) isn't the
+    // one they saw: nothing is remembered for it. Nor for one that couldn't
+    // be told when it came up and can now.
+    void aChoiceIsNotKeptForAnAppThatChangedWhileTheChooserWasOpen()
+    {
+        Installed installed;
+        installed.who.remove("wallet_c");    // not read yet when shown
+        const IntentChoices::Parties shown = IntentChoices::whoTheyAre(
+            {"chat_ui", "wallet_a", "wallet_b", "wallet_c"}, installed.identity());
+        installed.who["wallet_b"] = "key:mallory";
+        installed.who["wallet_c"] = "build:c1";
+        const auto asShown = IntentChoices::stillWhoTheyWere(shown, installed.identity());
+
+        IntentChoices choices;
+        QVERIFY(!choices.remember("wallet.send", "chat_ui", "wallet_b", asShown));
+        QVERIFY(!choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_b", asShown));
+        QVERIFY(!choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_c", asShown));
+        QVERIFY(choices.rules().isEmpty());
+
+        // The requester changed: "this app" isn't the one that asked.
+        installed.who["chat_ui"] = "build:x2";
+        QVERIFY(!choices.remember("wallet.send", "chat_ui", "wallet_a", asShown));
+        QVERIFY(choices.rules().isEmpty());
+
+        // Unchanged: kept, held to who it was.
+        QVERIFY(choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_a", asShown));
+        QCOMPARE(choices.rules().first().providerId, QStringLiteral("logos"));
+    }
+
     // Another package under the provider's name, signed by someone else or an
     // unsigned build that isn't the one chosen: the chooser, as for a
     // provider never chosen.

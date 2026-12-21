@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -34,6 +35,13 @@ public:
 
     // Who the app or module `name` is now, or "" when that can't be told.
     using IdentityOf = std::function<QString(const QString& name)>;
+    // Who each of some apps was at one moment: when the chooser came up.
+    using Parties = QHash<QString, QString>;
+    static Parties whoTheyAre(const QStringList& names, const IdentityOf& identityOf);
+    // `now`, for an app still who it was in `then`; "" for one that changed
+    // since, or that couldn't be told then. What the person answered is the
+    // apps the chooser showed them, so only those are remembered.
+    static IdentityOf stillWhoTheyWere(const Parties& then, const IdentityOf& now);
 
     struct Rule {
         QString intent;

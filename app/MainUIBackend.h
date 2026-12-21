@@ -420,7 +420,9 @@ private:
     IntentChooserQueue*  m_chooserQueue    = nullptr;
     // Remembered chooser answers (#612).
     std::unique_ptr<IntentChoices> m_intentChoices;
-    struct ChooserAsk { QString intent; QString requester; };
+    // `parties`: who the requester and each offered provider were when the
+    // chooser came up, which is what the person answers.
+    struct ChooserAsk { QString intent; QString requester; QHash<QString, QString> parties; };
     QHash<QString, ChooserAsk> m_chooserAsks;   // on screen or queued, by dispatch
     void requestIntentChooser(const QString& id, const QString& intent,
                               const QString& requester, const QVariantList& providers);

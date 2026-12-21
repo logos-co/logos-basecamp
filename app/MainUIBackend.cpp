@@ -269,6 +269,15 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                 // Its details and its not-installed section come from the
                 // catalog, which is fetched the first time something needs it.
                 if (m_packageCoordinator) m_packageCoordinator->requestCatalog();
+                // Who each app is as the person sees it: a choice is kept
+                // only for those (resolveIntentChooser()).
+                const auto ask = m_chooserAsks.find(id);
+                if (ask != m_chooserAsks.end()) {
+                    QStringList names{requester};
+                    for (const QVariant& provider : providers)
+                        names.append(provider.toMap().value(QStringLiteral("moduleName")).toString());
+                    ask->parties = IntentChoices::whoTheyAre(names, intentPartyIdentity());
+                }
                 emit intentChooserRequested(id, intent, requester, providers);
             });
     connect(m_chooserQueue, &IntentChooserQueue::close, this, &MainUIBackend::intentChooserDismissed);
@@ -1032,14 +1041,19 @@ void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
                                          const QString& remember)
 {
     const ChooserAsk ask = m_chooserAsks.take(dispatchId);
+    // Kept only for the apps the person was shown: either one changing while
+    // the chooser was open (an install finishing, a name taken back) keeps
+    // nothing. The request goes to the provider either way.
     if (!ask.intent.isEmpty() && canRememberIntentChoice(ask.requester)
         && (remember == QLatin1String("app") || remember == QLatin1String("any"))
         && !m_intentChoices->remember(ask.intent,
                                       remember == QLatin1String("any") ? IntentChoices::kAnyApp
                                                                        : ask.requester,
-                                      providerName, intentPartyIdentity()))
+                                      providerName,
+                                      IntentChoices::stillWhoTheyWere(ask.parties, intentPartyIdentity())))
         qWarning().noquote() << "Intents: not remembering" << providerName << "for" << ask.intent
-                             << "from" << ask.requester << "- who one of them is isn't known yet";
+                             << "from" << ask.requester
+                             << "- who one of them is isn't known, or changed while the chooser was open";
     routeIntentChoice(dispatchId, providerName);
 }
 

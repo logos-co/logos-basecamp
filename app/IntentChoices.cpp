@@ -15,6 +15,21 @@ IntentChoices::IntentChoices(QString filePath)
     load();
 }
 
+IntentChoices::Parties IntentChoices::whoTheyAre(const QStringList& names, const IdentityOf& identityOf)
+{
+    Parties parties;
+    for (const QString& name : names) parties.insert(name, identityOf(name));
+    return parties;
+}
+
+IntentChoices::IdentityOf IntentChoices::stillWhoTheyWere(const Parties& then, const IdentityOf& now)
+{
+    return [then, now](const QString& name) -> QString {
+        const QString was = then.value(name);
+        return !was.isEmpty() && now(name) == was ? was : QString();
+    };
+}
+
 QString IntentChoices::providerFor(const QString& intent, const QString& requester,
                                    const QStringList& offered, const IdentityOf& identityOf) const
 {
