@@ -229,8 +229,10 @@ TestCase {
         compare(mark(dlg.contentItem, "confirmationDialog.trust.lez_core"),
                 "warning | Not signed: nobody vouches for it")
         compare(mark(dlg.contentItem, "confirmationDialog.trust.mystery"), "warning | Couldn't check who signed it")
-        compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
-        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source."])
+        compare(noticeTitle(dlg.contentItem), "Something here isn't signed.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "Not signed: lez_core",
+                                               "Couldn't check who signed it: mystery"])
         compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
     }
 
@@ -271,7 +273,8 @@ TestCase {
         compare(mark(dlg.contentItem, "confirmationDialog.trust.rln"), "warning | Not signed: nobody vouches for it")
         compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
                                                "Trusting “Other” lets what it signs install without asking from now on.",
-                                               "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module"])
+                                               "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
+                                               "Not signed: rln"])
         compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Warning)
 
         var trustButton = findChild(dlg.footer, "confirmationDialog.installGate.trustAndConfirm")
@@ -325,7 +328,9 @@ TestCase {
     }
 
     // Nobody signed it, so there is nobody to trust: "anyway" is the only way
-    // on, and the box says what it means.
+    // on, and the box says nobody signed it. It used to say its publisher
+    // wasn't trusted, which read as wrong right after trusting the publisher
+    // of the repository's signed apps.
     function test_unsigned_offers_no_publisher_to_trust() {
         var dlg = openGate()
         dlg.trust = unsignedOnly()
@@ -333,8 +338,21 @@ TestCase {
         compare(confirm.text, "Install anyway")
         compare(confirm.variant, LogosButton.Variant.Primary)
         verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
-        compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
-        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source."])
+        compare(noticeTitle(dlg.contentItem), "Something here isn't signed.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.", "Not signed: rln"])
+    }
+
+    // A signer that couldn't be read (a keyring Basecamp can't read makes every
+    // one so) is named as that, not as a publisher you don't trust.
+    function test_a_signer_not_checked_says_so() {
+        var dlg = openGate("chat")
+        dlg.trust = { needsPrompt: true, blocked: false, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "chat", version: "1.0.0", status: "unknown" }], publishers: [],
+            byName: { chat: { status: "unknown" } } }
+        compare(noticeTitle(dlg.contentItem), "Couldn't check who signed something here.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "Couldn't check who signed it: chat"])
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
     }
 
     // Where "Trust & install" is offered, the box says what trusting does:
@@ -586,6 +604,7 @@ TestCase {
         // Nothing to install "anyway": no word about choosing to.
         compare(noticeTitle(dlg.contentItem), "This can't be installed.")
         compare(noticeLines(dlg.contentItem), ["“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
+                                               "Not signed: rln",
                                                "Damaged, or the signature doesn't hold: storage_module"])
         compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Error)
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.storage_module") })
