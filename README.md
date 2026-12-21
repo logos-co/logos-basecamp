@@ -374,6 +374,45 @@ The first instance keeps the socket, so a `--new-instance` process is
 **link-deaf** on Linux and Windows: clicked `basecamp://` links keep going to
 whichever instance started first.
 
+#### Starting in Dark (`--dark-theme`)
+
+If a theme makes Basecamp hard to read, or keeps it from starting, start it in
+Dark:
+
+```bash
+./result/bin/LogosBasecamp --dark-theme   # or LOGOS_DARK_THEME=1
+```
+
+The saved theme stays as it is: Settings → Appearance says it was set aside
+and offers it again. Basecamp does the same by itself after a start with a
+theme that didn't get 15 seconds in (a crash, or it was killed): until then it
+leaves `theme-starting` in its user directory. An instance that may share
+its user directory with another (`--new-instance`, or a `--module` host)
+neither reads nor leaves that file, as it would read the other one's: only
+`--dark-theme` starts it in Dark.
+
+#### Choosing the shell (`BASECAMP_SHELL`)
+
+The shell is the frame around the apps: today's sidebar and docks are the
+Legacy shell, the only one Basecamp ships for now. At start Basecamp loads
+`BASECAMP_SHELL` if it is set, else the shell chosen in Settings (saved in
+`shell.ini` in its user directory), else the default, Legacy. Only a shell
+that ships inside this Basecamp loads, from its own `plugins/` folder: any
+other name starts Legacy, and nothing in the user directory can name a
+library.
+
+Basecamp goes back to Legacy by itself when a shell fails to load, and after
+a start with a shell other than Legacy that didn't get 15 seconds in (until
+then it leaves `shell-starting` in its user directory): at once for a shell
+someone chose, at the second such start in a row for the default. Legacy is
+then the choice until another is made. Like `theme-starting`, an instance
+that may share its user directory (`--new-instance`, a `--module` host)
+neither reads nor leaves that file. To start Legacy by hand:
+
+```bash
+BASECAMP_SHELL=legacy ./result/bin/LogosBasecamp
+```
+
 #### Session logging (`config.yaml`)
 
 Everything Basecamp and its module hosts write to stdout/stderr goes to a

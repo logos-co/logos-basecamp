@@ -44,7 +44,11 @@ logos-basecamp/
 ├── src/                                  # The main_ui UI shell plugin
 │   ├── CMakeLists.txt                    # Plugin build (Qt only, no logos runtime)
 │   ├── MainShellView.h/cpp               # IShellView entry point
-│   ├── MainContainer.h/cpp               # UI coordinator (sidebar + content)
+│   ├── ShellCore.h/cpp                   # What every shell has (dialogs, Settings, theme…)
+│   ├── ShellModel.h/cpp                  # The shell's state: open apps, front, destination
+│   ├── ShellViews.h                      # The widgets behind the model's names
+│   ├── ShellFrame.h/cpp                  # A shell's layout, bound to the model
+│   ├── LegacyFrame.h/cpp                 # Legacy's: sidebar + page stack
 │   ├── WorkspaceArea.h/cpp               # Dock-based app workspace
 │   ├── Basecamp/                         # QML UI files, by feature
 ├── nix/                                  # Nix build modules
@@ -150,7 +154,7 @@ All `logos_core_*` calls are made from two locations: `app/main.cpp` (startup/sh
 
 ### LogosAPI Usage
 
-A single `LogosAPI` instance is created in `main()` with the module name `"core"` and passed through the component hierarchy: `main() → Window → MainContainer → MainUIBackend`.
+A single `LogosAPI` instance is created in `main()` with the module name `"core"` and passed through the component hierarchy: `main() → Window → MainUIBackend`; the shell reaches the backend only through `IShellHost`.
 
 **Getting module clients:**
 ```cpp
@@ -183,7 +187,7 @@ logos.package_manager.on("corePluginFileInstalled", [](const QVariantList& data)
 
 **Purpose:** Main `QMainWindow` derivative. Loads the UI shell from the `main_ui` Qt plugin with `QPluginLoader`, casts it to `IShellView`, checks `hostAbiVersion()` against `IShellHost_abi`, and calls `createShell(IShellHost*)`.
 
-The shell's entire contract is `IShellHost`: a `QWidget*` out, eight named operations in. It holds no `LogosAPI*`, no `QtLogosCore*` and no `TokenManager` access, and links no logos runtime — `nix/symbol-gate.nix` enforces that across the in-process image set rather than trusting it.
+The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operations of `IShellHost.h` in. It holds no `LogosAPI*`, no `QtLogosCore*` and no `TokenManager` access, and links no logos runtime — `nix/symbol-gate.nix` enforces that across the in-process image set rather than trusting it.
 
 `Window` also owns `MainUIBackend` and `ShellHostAdapter` (the shell only borrows them) and drives the ordered teardown described in `~Window`. It manages system tray integration (minimize/restore) and applies platform-specific window styling (macOS native titlebar).
 
@@ -218,11 +222,11 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, eight named opera
 | `fetchUiPluginMetadata()` | Async call to `package_manager.getInstalledUiPluginsAsync()` to populate UI App metadata cache |
 | `confirmInstallGate(name)` / `cancelInstallGate(name)` | Forward the user's install-gate decision back to `package_manager` so the initiator (`package_manager_ui`) proceeds or aborts |
 
-### MainContainer
+### ShellCore, ShellModel and ShellFrame
 
-**Files:** `src/MainContainer.h`, `src/MainContainer.cpp` — plugin side, Qt only
+**Files:** `src/ShellCore.h/.cpp`, `src/ShellModel.h/.cpp`, `src/ShellViews.h`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
 
-**Purpose:** UI coordinator that assembles the sidebar (QML `SidebarPanel`) and content area (stacked widget with `WorkspaceArea` + QML system views), and routes navigation between them. It does **not** create `MainUIBackend` any more — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`.
+**Purpose:** `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It observes the host (`IShellObserver`) and keeps a `ShellModel` true to it: the open apps by name (title, the section each shows in, stopped), the app in front and where the shell is (`destination`). A `ShellFrame`, the shell's layout, binds to the model and asks through it (`open`, `close`, `bringToFront`, `navigate`, `showTooltip`), which the core takes to the host; the frame never reaches the host, and the core never calls the frame. The frame places the widgets `ShellViews` hands it (apps' views, stopped panels, Settings), says which view is in front (for its shortcuts) and where notices float, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/shell_model_test.cpp` holds the model, `tests/shell_core_test.cpp` drives the core with a frame of its own, `tests/legacy_frame_test.cpp` drives Legacy's frame from a model, and `tests/shell_core_boundary_test.cpp` keeps each to its side.
 
 ### LogosQmlBridge
 
@@ -256,7 +260,7 @@ The bridge validates that the `LogosAPI` is available and the target Logos Modul
 - **Native code:** the app's install dir is **not** added to the engine's native-plugin search path, and a qmldir living under the app's own (untrusted) dir may **not** declare a native `plugin`. Without this, a `ui_qml` app could ship a `qmldir` with a `plugin` directive plus a matching Qt plugin `.so` and have Qt `dlopen()` it straight into the host process — full native code execution, defeating the network/filesystem guarantees (formerly tracked as finding F-008). Native plugin loading bypasses URL interception entirely, so the qmldir that *declares* the plugin is the choke point: rejecting that qmldir makes the malicious module simply "not installed". The interceptor reads the qmldir as Qt's type loader does, with `QQmlDirParser` (private API, `Qt6::QmlPrivate`): a pattern of its own missed `plugin` lines spaced with Unicode spaces (U+00A0, U+2003, U+3000, …), which Qt splits on too. `sandbox-test` loads a real plugin behind such lines (`sandboxBlocksNativePlugin_unicodeSpaces`). A trusted qmldir that names a plugin is refused too when Qt would load that plugin from outside the trusted dirs: Qt looks for it beside the qmldir as reached, links unresolved, or at its path joined onto that, so a link from an app's dir to a trusted qmldir would otherwise load the app's own library under the trusted plugin's name (`sandboxBlocksNativePlugin_linkedQmldir`). That covers every place Qt looks only because `QmlSandbox::configure` sets the engine's plugin path list to `.`, dropping any dir from `$QML_PLUGIN_PATH`, which Qt adds to every engine (`sandboxSearchesPluginsOnlyBesideQmldir`). The trusted dirs are assumed to hold only what Qt and Basecamp ship (the Nix store, or the copies the bundles make): an app's QML can't write there, and a plugin library there that is itself a link elsewhere isn't checked. Vetted roots (the app lib dir, Qt's module dirs — which legitimately ship native plugins like QtQuick) are exempt.
 - **Qt modules:** of each of Qt's import roots, only the `AllowedQtModules.h` dirs are allowed roots: `QtQuick`, `QtQml`, `QtCore` (submodules included), `QML` (QtQml's builtins), `Qt/labs/folderlistmodel` (QtQuick.Dialogs' non-native dialogs, logos-storage-ui) and `Qt/labs/qmlmodels` (QtQuick.Controls' `TableViewDelegate`). Any other Qt module — `QtWebView`, `QtWebEngine`, `QtRemoteObjects`, `QtNetwork`, … — is "not installed" for an app, and the log names the allowlist. A web view or a remote-objects node would open connections the `DenyAllNAMFactory` never sees, from inside Basecamp's process. `nix/app.nix` ships no `qtwebview`/`qtwebengine`. The interceptor only sees `qmldir` and QML files, and Qt imports a module whose types are already registered in the process without its `qmldir` (and serves the `qmldir` of a loaded Qt QML library from `qrc:`), so Basecamp must not load any other Qt QML module itself — neither by linking its library nor by importing it from the shell's QML. Basecamp's own app dirs (`appLibDir`, the executable's dir) are on the import path but are not treated as Qt roots.
 
-The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`, `nix build .#sandbox-test`), which builds a real malicious QML plugin and asserts it is never loaded while a legitimate pure-QML module still is. The same check also regresses the rest of the `ui_qml` sandbox policy — network deny (HTTP and `file://`), URL-interceptor blocking of remote-scheme loads, out-of-root file reads and Qt modules off the allowlist (imported from a file or through `Qt.createQmlObject`), and the matching positive cases (files under the module's own dir, `qrc:` resources and the Qt imports apps and the design system use still resolve) — i.e. the guarantees the `counter_qml` probe app exercises by hand, now driven against the real `QmlSandbox::configure` — and that `Qt.openUrlExternally` reaches nothing, from QML, library JS or a `WorkerScript`. On top of those mechanism-level slots, `tests/sandbox/evil_app/` is an end-to-end adversarial fixture — the evil twin of `counter_qml` — a real `ui_qml` view whose `Main.qml` automatically fires every escape vector on load and tallies an `escapes` count; the check loads it through the real sandbox and asserts `escapes == 0` (plus a QML-only F-008 probe: an `EvilModule/qmldir` declaring a native plugin must be rejected at import).
+The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`, `nix build .#sandbox-test`), which builds a real malicious QML plugin and asserts it is never loaded while a legitimate pure-QML module still is. The same check also regresses the rest of the `ui_qml` sandbox policy — network deny (HTTP and `file://`), URL-interceptor blocking of remote-scheme loads, out-of-root file reads and Qt modules off the allowlist (imported from a file or through `Qt.createQmlObject`), and the matching positive cases (files under the module's own dir, `qrc:` resources and the Qt imports apps and the design system use still resolve) — i.e. the guarantees the `counter_qml` probe app exercises by hand, now driven against the real `QmlSandbox::configure` — and that `Qt.openUrlExternally` reaches nothing, from QML, library JS or a `WorkerScript`. On top of those mechanism-level slots, `tests/sandbox/evil_app/` is an end-to-end adversarial fixture — the evil twin of `counter_qml` — a real `ui_qml` view whose `Main.qml` automatically fires every escape vector on load and tallies an `escapes` count; the check loads it through the real sandbox and asserts `escapes == 0` (plus a QML-only F-008 probe: an `EvilModule/qmldir` declaring a native plugin must be rejected at import). `tst_sandbox_theme_icons`, its own binary with the design system linked, installs a theme with an icon pack and checks a sandboxed view shows the pack's icon through the sandbox, and the design system's own again once the theme goes back.
 
 | Class | Description |
 |-------|-------------|
@@ -278,7 +282,7 @@ The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`
 
 **File:** `src/Basecamp/Shell/ContentViews.qml`
 
-**Purpose:** The Settings section's content view: places one `SettingsPage`, handing it `backend.settings` and the `themeManager`, and answers the shell's own intents (`basecamp.repositories.manage` lands on the page's Repositories).
+**Purpose:** The shell core's Settings view, which the frame places: one `SettingsPage`, handed `backend.settings`, the `themeManager` and the frame's `layoutHelp`. It answers the shell's own intents (`basecamp.repositories.manage` lands on the page's Repositories).
 
 ### SettingsPage
 
@@ -312,7 +316,7 @@ main()
  ├─ logos_core_get_loaded_modules()                    # Log loaded modules
  ├─ LogosAPI("core", nullptr)                          # Create SDK instance
  ├─ Window(&logosAPI)
- │   └─ setCentralWidget(new MainContainer(&logosAPI))
+ │   └─ setCentralWidget(MainShellView::createShell(host))  # ShellCore with LegacyFrame
  │       ├─ MainUIBackend(logosAPI)
  │       │   ├─ initializeSections()                   # Dashboard, Modules, Settings + app sections
  │       │   ├─ m_statsTimer.start(2000)               # Poll module stats every 2s

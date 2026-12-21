@@ -30,6 +30,7 @@ TestCase {
 
     Component { id: dialogComp; ConfirmationDialog {} }
     Component { id: lineComp; InstallTrustLine {} }
+    Component { id: markComp; InstallTrustMark {} }
     Component { id: publishersComp; TrustedPublishersView { width: 760; height: 600 } }
 
     SignalSpy { id: continueSpy; signalName: "continueClicked" }
@@ -106,8 +107,8 @@ TestCase {
     // The icon a mark shows, in a word.
     function iconWord(markItem) {
         var source = String(findChild(markItem, "installTrust.markIcon").source)
-        return source === String(LogosIcons.check) ? "check"
-             : source === String(LogosIcons.warning) ? "warning" : source
+        return source === String(LogosIcons.unthemed.check) ? "check"
+             : source === String(LogosIcons.unthemed.warning) ? "warning" : source
     }
 
     // A row's mark: its icon in a word and, after a bar, what it says on hover.
@@ -138,6 +139,26 @@ TestCase {
     }
 
     // ── The install gate (package_manager_ui) ──
+
+    // Under a theme whose icon pack replaces check and warning, the mark
+    // still draws the design system's own: no pack can make a package look
+    // trusted.
+    function test_the_mark_ignores_icon_packs() {
+        const r = themeManager.install(Qt.resolvedUrl("fixtures/install/icons.theme.json"), "test.icons")
+        verify(r.ok, (r.errors || []).join("; "))
+        verify(themeManager.select("test.icons"))
+        try {
+            verify(String(LogosIcons.check).startsWith("image://logos-icons/"), LogosIcons.check)
+            verify(String(LogosIcons.warning).startsWith("image://logos-icons/"), LogosIcons.warning)
+            var item = createTemporaryObject(markComp, testCase, { verdict: { status: "trusted", publisher: "Logos" } })
+            compare(iconWord(item), "check")
+            item.verdict = { status: "untrusted", publisher: "Other" }
+            compare(iconWord(item), "warning")
+        } finally {
+            themeManager.select("dark")
+            themeManager.remove("test.icons")
+        }
+    }
 
     function test_gate_waits_for_the_check() {
         var dlg = openGate()
@@ -208,8 +229,10 @@ TestCase {
         compare(mark(dlg.contentItem, "confirmationDialog.trust.lez_core"),
                 "warning | Not signed: nobody vouches for it")
         compare(mark(dlg.contentItem, "confirmationDialog.trust.mystery"), "warning | Couldn't check who signed it")
-        compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
-        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source."])
+        compare(noticeTitle(dlg.contentItem), "Something here isn't signed.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "Not signed: lez_core",
+                                               "Couldn't check who signed it: mystery"])
         compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
     }
 
@@ -250,7 +273,8 @@ TestCase {
         compare(mark(dlg.contentItem, "confirmationDialog.trust.rln"), "warning | Not signed: nobody vouches for it")
         compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
                                                "Trusting “Other” lets what it signs install without asking from now on.",
-                                               "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module"])
+                                               "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
+                                               "Not signed: rln"])
         compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Warning)
 
         var trustButton = findChild(dlg.footer, "confirmationDialog.installGate.trustAndConfirm")
@@ -304,7 +328,9 @@ TestCase {
     }
 
     // Nobody signed it, so there is nobody to trust: "anyway" is the only way
-    // on, and the box says what it means.
+    // on, and the box says nobody signed it. It used to say its publisher
+    // wasn't trusted, which read as wrong right after trusting the publisher
+    // of the repository's signed apps.
     function test_unsigned_offers_no_publisher_to_trust() {
         var dlg = openGate()
         dlg.trust = unsignedOnly()
@@ -312,8 +338,54 @@ TestCase {
         compare(confirm.text, "Install anyway")
         compare(confirm.variant, LogosButton.Variant.Primary)
         verify(!shown(dlg.footer, "confirmationDialog.installGate.trustAndConfirm"))
+        compare(noticeTitle(dlg.contentItem), "Something here isn't signed.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.", "Not signed: rln"])
+    }
+
+    // A signer that couldn't be read (a keyring Basecamp can't read makes every
+    // one so) is named as that, not as a publisher you don't trust.
+    function test_a_signer_not_checked_says_so() {
+        var dlg = openGate("chat")
+        dlg.trust = { needsPrompt: true, blocked: false, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "chat", version: "1.0.0", status: "unknown" }], publishers: [],
+            byName: { chat: { status: "unknown" } } }
+        compare(noticeTitle(dlg.contentItem), "Couldn't check who signed something here.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "Couldn't check who signed it: chat"])
+        compare(findChild(dlg.footer, "confirmationDialog.installGate.confirm").text, "Install anyway")
+    }
+
+    // Beside an untrusted publisher the title stays the publisher's, and what
+    // couldn't be checked is still named.
+    function test_a_signer_not_checked_beside_an_untrusted_one() {
+        var dlg = openGate("chat", [change("chat_module"), change("mystery")])
+        var t = untrusted()
+        t.packages = t.packages.filter(function(p) { return p.status === "untrusted" })
+        t.packages.push({ name: "mystery", version: "1.0.0", status: "unknown" })
+        delete t.byName.rln
+        t.byName.mystery = { status: "unknown" }
+        dlg.trust = t
         compare(noticeTitle(dlg.contentItem), "Not everything here is from a publisher you trust.")
-        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source."])
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "Trusting “Other” lets what it signs install without asking from now on.",
+                                               "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
+                                               "Couldn't check who signed it: mystery"])
+    }
+
+    // An unsigned package replacing a signed or unsigned copy is named once,
+    // by what it changes.
+    function test_an_unsigned_replacement_is_named_once() {
+        var dlg = openGate("chat", [change("chat_module"), change("rln")])
+        dlg.trust = { needsPrompt: true, blocked: false, canTrust: false, trustCoversAll: false,
+            packages: [{ name: "chat_module", version: "2.0.0", status: "unsigned", replaces: "Acme" },
+                       { name: "rln", version: "0.2.0", status: "unsigned", replacesUnverified: true }],
+            publishers: [],
+            byName: { chat_module: { status: "unsigned", replaces: "Acme" },
+                      rln: { status: "unsigned", replacesUnverified: true } } }
+        compare(noticeTitle(dlg.contentItem), "Something here changes who signed it.")
+        compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
+                                               "chat_module is not signed by Acme, who signed the version you have.",
+                                               "rln: the version you have isn't signed, so this may not be from the same publisher."])
     }
 
     // Where "Trust & install" is offered, the box says what trusting does:
@@ -565,6 +637,7 @@ TestCase {
         // Nothing to install "anyway": no word about choosing to.
         compare(noticeTitle(dlg.contentItem), "This can't be installed.")
         compare(noticeLines(dlg.contentItem), ["“Other” · key AE21 6C2E F524 7A37 · chat, chat_module",
+                                               "Not signed: rln",
                                                "Damaged, or the signature doesn't hold: storage_module"])
         compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Error)
         tryVerify(function() { return shown(dlg.contentItem, "confirmationDialog.trust.storage_module") })

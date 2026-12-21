@@ -11,7 +11,6 @@
 
 class QQuickWidget;
 class QShortcut;
-class QStackedWidget;
 class QWidget;
 
 // Mirrors QML `Shortcut { }` blocks inside the current pane's QQuickWidget
@@ -21,16 +20,13 @@ class QWidget;
 class ShortcutBridge : public QObject {
     Q_OBJECT
 public:
-    // Returns an additional QQuickWidget to scan when the current stack
-    // widget isn't itself one (e.g. WorkspaceArea's active dock).
-    using DockPaneProvider = std::function<QQuickWidget*()>;
+    // The pane in front (the shell frame's viewInFront()); null for none.
+    using PaneProvider = std::function<QQuickWidget*()>;
 
-    ShortcutBridge(QWidget* host,
-                   QStackedWidget* stack,
-                   DockPaneProvider dockProvider = {});
+    ShortcutBridge(QWidget* host, PaneProvider pane);
 
-    // Re-scan the current pane. Auto-called on stack switch; call
-    // manually when new QML materialises (plugin arrival, dock swap).
+    // Re-scan the pane in front. Call when it changes or new QML
+    // materialises in it (plugin arrival, dock swap).
     void rebindDeferred();
 
 private slots:
@@ -47,8 +43,7 @@ private:
     void mirrorOneShortcut(QObject* qmlShortcut);
 
     QWidget*                             m_host;
-    QStackedWidget*                      m_stack;
-    DockPaneProvider                     m_dockProvider;
+    PaneProvider                         m_pane;
 
     QList<QPointer<QShortcut>>           m_mirrors;
     QHash<QObject*, QPointer<QObject>>   m_mirrorToQml;

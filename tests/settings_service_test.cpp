@@ -67,6 +67,17 @@ public:
                      .join(QLatin1Char(' '));
         return QStringLiteral("{\"result\":1}");
     }
+    QString chosenShell() const override { return shell; }
+    bool chooseShell(const QString& id) override
+    {
+        calls << "chooseShell " + id;
+        if (!saves) return false;
+        shell = id;
+        return true;
+    }
+
+    QString shell = QStringLiteral("legacy");
+    bool saves = true;
 };
 
 QVariantMap row(const char* name)
@@ -84,6 +95,13 @@ SettingsService::Facts facts()
     f.buildCommits = {QVariantMap{{QStringLiteral("name"), QStringLiteral("logos-basecamp")}}};
     f.userDirectory = QStringLiteral("/home/me/Logos");
     f.repositoryManagement = false;
+    f.shells = {QVariantMap{{QStringLiteral("id"), QStringLiteral("legacy")},
+                            {QStringLiteral("name"), QStringLiteral("Basecamp Legacy")}},
+                QVariantMap{{QStringLiteral("id"), QStringLiteral("tabs")},
+                            {QStringLiteral("name"), QStringLiteral("Tabs")}}};
+    f.runningShell = QStringLiteral("legacy");
+    f.shellSetAside = {{QStringLiteral("id"), QStringLiteral("tabs")},
+                       {QStringLiteral("reason"), QStringLiteral("unfinished")}};
     return f;
 }
 
@@ -118,6 +136,49 @@ private slots:
         QCOMPARE(s.settings.buildCommits().size(), 1);
         QCOMPARE(s.settings.userDirectory(), QStringLiteral("/home/me/Logos"));
         QVERIFY(!s.settings.repositoryManagement());
+        QCOMPARE(s.settings.shells().size(), 2);
+        QCOMPARE(s.settings.runningShell(), QStringLiteral("legacy"));
+        QCOMPARE(s.settings.shellSetAside().value(QStringLiteral("reason")).toString(),
+                 QStringLiteral("unfinished"));
+    }
+
+    // A shell this Basecamp ships is saved for the next start.
+    void aShippedShellIsChosenForTheNextStart()
+    {
+        Service s;
+        QSignalSpy changed(&s.settings, &SettingsService::chosenShellChanged);
+        QVERIFY(s.settings.chooseShell(QStringLiteral("tabs")));
+        QCOMPARE(s.settings.chosenShell(), QStringLiteral("tabs"));
+        QCOMPARE(s.settings.runningShell(), QStringLiteral("legacy"));
+        QCOMPARE(s.host->calls, QStringList{"chooseShell tabs"});
+        QCOMPARE(changed.count(), 1);
+    }
+
+    // Picking the shell the next start loads anyway, the default, saves it
+    // too: a chosen shell falls back sooner, and it stays when the default
+    // changes. Nothing changed, so nothing is announced.
+    void choosingTheDefaultSavesIt()
+    {
+        Service s;
+        QSignalSpy changed(&s.settings, &SettingsService::chosenShellChanged);
+        QVERIFY(s.settings.chooseShell(QStringLiteral("legacy")));
+        QCOMPARE(s.host->calls, QStringList{"chooseShell legacy"});
+        QCOMPARE(changed.count(), 0);
+    }
+
+    // Not a shell it ships: refused, and Basecamp isn't asked. One it couldn't
+    // save is refused too.
+    void onlyAShippedShellCanBeChosen()
+    {
+        Service s;
+        QSignalSpy changed(&s.settings, &SettingsService::chosenShellChanged);
+        QVERIFY(!s.settings.chooseShell(QStringLiteral("/tmp/evil")));
+        QVERIFY(!s.settings.chooseShell(QString()));
+        QVERIFY(s.host->calls.isEmpty());
+        s.host->saves = false;
+        QVERIFY(!s.settings.chooseShell(QStringLiteral("tabs")));
+        QCOMPARE(s.settings.chosenShell(), QStringLiteral("legacy"));
+        QCOMPARE(changed.count(), 0);
     }
 
     void actionsGoToBasecamp()

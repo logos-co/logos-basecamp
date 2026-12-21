@@ -4,7 +4,7 @@ import Logos.Theme
 import Logos.Controls
 
 // Over the content area while offline, the notice at its bottom centre.
-// MainContainer masks the widget to `toastRect`, so the rest of the content
+// ShellCore masks the widget to `toastRect`, so the rest of the content
 // stays clickable. Closing hides it until the connection drops again or a
 // while has passed.
 Item {
@@ -27,7 +27,7 @@ Item {
         message: qsTr("Apps can't be downloaded until you're connected to the internet. Apps "
                       + "you already have still work.")
         onDismissed: {
-            // Hidden by MainContainer from here; shown again next time.
+            // Hidden by ShellCore from here; shown again next time.
             notice.shown = true
             root.dismissed()
         }

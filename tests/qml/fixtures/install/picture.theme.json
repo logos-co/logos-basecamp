@@ -1,0 +1,13 @@
+{
+  "formatVersion": 1,
+  "id": "test.picture",
+  "name": "Picture",
+  "author": "tests",
+  "mode": "dark",
+  "pictures": {
+    "background": {
+      "image": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzU5LjM3LjEwMAD/2wBDAAgICAkICQsLCwsLCw0MDQ0NDQ0NDQ0NDQ0ODg4REREODg4NDQ4OEBARERITEhERERETExQUFBgYFxccHB0iIin/xABNAAEBAAAAAAAAAAAAAAAAAAAABQEBAQEAAAAAAAAAAAAAAAAAAAUGEAEAAAAAAAAAAAAAAAAAAAAAEQEAAAAAAAAAAAAAAAAAAAAA/8AAEQgAIABAAwEiAAIRAAMRAP/aAAwDAQACEQMRAD8AiANIgAAAAAAAAAAAAAAP/9k=",
+      "tintStrength": 0.5
+    }
+  }
+}

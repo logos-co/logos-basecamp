@@ -30,8 +30,7 @@ endif()
 set(EVIL_PLUGIN_PATH "${CMAKE_CURRENT_BINARY_DIR}/evil/libevil_plugin.so")
 
 # ---- The regression test -------------------------------------------------
-add_executable(tst_qml_sandbox
-    tst_qml_sandbox.cpp
+set(SANDBOX_SOURCES
     ${BASECAMP_SRC}/restricted/QmlSandbox.cpp
     ${BASECAMP_SRC}/restricted/SandboxImages.cpp
     ${BASECAMP_SRC}/restricted/SandboxImages.h
@@ -41,6 +40,7 @@ add_executable(tst_qml_sandbox
     ${BASECAMP_SRC}/restricted/DenyAllReply.cpp
     ${BASECAMP_SRC}/restricted/SandboxLogging.cpp
 )
+add_executable(tst_qml_sandbox tst_qml_sandbox.cpp ${SANDBOX_SOURCES})
 target_include_directories(tst_qml_sandbox PRIVATE ${BASECAMP_SRC})
 target_compile_definitions(tst_qml_sandbox PRIVATE
     EVIL_PLUGIN_PATH="${EVIL_PLUGIN_PATH}"
@@ -76,6 +76,7 @@ foreach(slot
     sandboxBlocksQtModuleCreatedFromString
     sandboxAllowsQtImportsAppsUse
     sandboxSupportsScopedInMemoryImages
+    sandboxAllowsThemeIconsOnly
     sandboxClampsRequestedSize
     sandboxDecodesAtDisplaySizeAndTurnsPhotosUpright
     sandboxEnforcesBudgetsAndRelease
@@ -96,3 +97,18 @@ foreach(slot
   set_tests_properties(qml_sandbox.${slot} PROPERTIES
       ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endforeach()
+
+# ---- A theme's icons in an app's view --------------------------------------
+# The design system compiled in, as Basecamp has it; its own binary, so the
+# escape tests above run without it.
+find_package(LogosDesignSystem CONFIG REQUIRED)
+add_executable(tst_sandbox_theme_icons tst_sandbox_theme_icons.cpp ${SANDBOX_SOURCES})
+target_include_directories(tst_sandbox_theme_icons PRIVATE ${BASECAMP_SRC})
+target_compile_definitions(tst_sandbox_theme_icons PRIVATE
+    ICONS_THEME="${CMAKE_CURRENT_SOURCE_DIR}/../qml/fixtures/install/icons.theme.json")
+target_link_libraries(tst_sandbox_theme_icons PRIVATE
+    Qt6::Core Qt6::Qml Qt6::QmlPrivate Qt6::Quick Qt6::Network Qt6::Test Logos::DesignSystem)
+qt_import_qml_plugins(tst_sandbox_theme_icons)
+add_test(NAME qml_sandbox.sandboxedViewShowsThemeIcons COMMAND tst_sandbox_theme_icons)
+set_tests_properties(qml_sandbox.sandboxedViewShowsThemeIcons PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

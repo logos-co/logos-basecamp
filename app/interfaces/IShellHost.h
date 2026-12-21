@@ -34,9 +34,9 @@ class QWidget;
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Bump on ANY vtable change to IShellHost or IShellObserver.
-constexpr int IShellHost_abi = 4;
+constexpr int IShellHost_abi = 5;
 
-// Host → shell notifications. Implemented shell-side by MainContainer.
+// Host → shell notifications. Implemented shell-side by ShellCore.
 //
 // Plain virtuals rather than signals: a signal/slot connection would make the
 // two sides agree on a metaobject, exactly the coupling this boundary avoids.
@@ -83,10 +83,14 @@ public:
     virtual int  currentSectionIndex() const = 0;
     virtual void setCurrentSectionIndex(int index) = 0;
 
+    // An app from a launcher: started, or brought to the front if open.
+    virtual void openApp(const QString& name) = 0;
     virtual void loadUiModule(const QString& name) = 0;
     virtual void unloadUiModule(const QString& name) = 0;
     // Close and reopen an app, in order (a stopped app's "Reopen").
     virtual void restartUiModule(const QString& name) = 0;
+    // The app in front. The host clears it itself when that app goes; the
+    // shell doesn't, as the host may have moved on to an app still loading.
     virtual void setCurrentVisibleApp(const QString& name) = 0;
 
     // Human-readable label for a module name, falling back to the name itself.

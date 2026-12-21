@@ -69,18 +69,14 @@ jobs:
           attic-token-public: ${{ secrets.ATTIC_TOKEN_PUBLIC }}
 
       # The PR's head commit (not the synthetic merge commit), or the pushed one.
-      # Blank for fork PRs, whose commit nix cannot fetch from logos-co: their
-      # specs run against master, which the public cache already holds.
+      # A fork PR's too: GitHub keeps it here as refs/pull/<n>/head, so nix
+      # fetches it from logos-co like any other (#631).
       - name: Resolve commit under test
         id: commit
         shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ] && \
-             [ "${{ github.event.pull_request.head.repo.fork }}" = "true" ]; then
-            echo "sha=" >> "$GITHUB_OUTPUT"
-          else
-            echo "sha=${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
       # Tarred from inside each out-link: its own symlinks (macOS frameworks)
       # stay symlinks, and upload-artifact cannot strip the exec bits.
@@ -90,11 +86,18 @@ jobs:
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
           set -euo pipefail
+          [ -n "$SHA" ] || { echo "::error::no commit under test"; exit 1; }
           outs=(bin-bundle-dir-inspector logos-qt-mcp)
           if [ "$RUNNER_OS" = macOS ]; then outs+=(bin-macos-app); fi
           mkdir -p portable
           for o in "${outs[@]}"; do
-            nix build -L "github:logos-co/logos-basecamp${SHA:+/$SHA}#$o" -o "result-$o"
+            nix build -L "github:logos-co/logos-basecamp/$SHA#$o" -o "result-$o"
+            # Basecamp's build info names the commit it was built from: the
+            # specs run this one, never master in its place (#631).
+            case "$o" in bin-*)
+              grep -rqaF "{\"commit\":\"$SHA\",\"name\":\"logos-basecamp\"}" "result-$o/" \
+                || { echo "::error::$o was not built from $SHA"; exit 1; } ;;
+            esac
             tar -czf "portable/$o.tar.gz" -C "result-$o" .
           done
           ls -la portable
@@ -218,16 +221,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libopengl0 libglx0 libgl1 libegl1 libglu1-mesa libvulkan1
 
+      # As in `build`: what the specs build themselves (fixtures, sources) comes
+      # from the same commit, a fork PR's included.
       - name: Resolve commit under test
         id: commit
         shell: bash
-        run: |
-          if [ "${{ github.event_name }}" = "pull_request" ] && \
-             [ "${{ github.event.pull_request.head.repo.fork }}" = "true" ]; then
-            echo "sha=" >> "$GITHUB_OUTPUT"
-          else
-            echo "sha=${{ github.event.pull_request.head.sha || github.sha }}" >> "$GITHUB_OUTPUT"
-          fi
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: echo "sha=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Download Basecamp's portable outputs
         uses: actions/download-artifact@v4

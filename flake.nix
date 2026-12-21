@@ -64,6 +64,9 @@
       inputs.basecamp-installer-common.follows = "basecamp-installer-common";
     };
     logos-design-system.url = "github:logos-co/logos-design-system";
+    # It passes Qt SVG on, so it must build with our Qt: its own logos-nix gives
+    # another Windows Qt ("detected mismatched Qt dependencies").
+    logos-design-system.inputs.logos-nix.follows = "logos-nix";
     # The words and rules the two installer apps share. src/Basecamp/Installer
     # holds a copy of its JavaScript; the shared-installer-words check keeps it
     # this revision.
@@ -898,8 +901,9 @@
 
           # ui_qml sandbox-escape regression test (F-008). Focused C++ unit test:
           # builds a real malicious QML plugin and asserts the production sandbox
-          # refuses to load it. Build: nix build .#sandbox-test
-          sandbox-test = import ./nix/sandbox-test.nix { inherit pkgs src; };
+          # refuses to load it; and a sandboxed view shows a theme's icon pack.
+          # Build: nix build .#sandbox-test
+          sandbox-test = import ./nix/sandbox-test.nix { inherit pkgs src logosDesignSystem; };
 
           # Pure-model unit tests (AppsModel install-status logic, etc.). Same
           # shape as sandbox-test — standalone QtTest project, no app launch,

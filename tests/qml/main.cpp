@@ -28,6 +28,7 @@ public:
         markInstalled(name, version);
         setInstallType(name, installType);
     }
+    Q_INVOKABLE void uninstallAll() { replaceInstalledSet({}, {}); }
 };
 
 // What a screen reader does to a control, through Qt's accessibility
@@ -75,7 +76,7 @@ public:
         // its theme files from fixtures/themes.
         QCoreApplication::setOrganizationName("Logos");
         QCoreApplication::setApplicationName("BasecampQmlTests");
-        // The app's controls style (MainContainer sets Basic), not the platform's.
+        // The app's controls style (MainShellView sets Basic), not the platform's.
         if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
             qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
@@ -89,10 +90,15 @@ public slots:
     void qmlEngineAvailable(QQmlEngine* engine)
     {
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
-        // The host's theme object, as MainContainer gives it to ContentViews.
+        // The host's theme object, as ShellCore gives it to ContentViews,
+        // and its pictures, as ShellPicture lets the shell's views show them.
         engine->rootContext()->setContextProperty("themeManager", &m_themeManager);
+        Logos::ThemeManager::addPictureProvider(engine);
 #endif
         engine->rootContext()->setContextProperty("screenReader", &m_screenReader);
+        // A user directory for tst_SettingsPage's fake service: Settings
+        // writes there.
+        engine->rootContext()->setContextProperty("testUserDirectory", m_userDir.path());
         qmlRegisterUncreatableType<InstallStatus>("Basecamp.Backend", 1, 0,
             "InstallStatus",
             QStringLiteral("Use InstallStatus.Installed etc.; not instantiable."));
@@ -100,13 +106,15 @@ public slots:
         qmlRegisterUncreatableType<ShellSection>("Basecamp.Backend", 1, 0,
             "ShellSection",
             QStringLiteral("Use ShellSection.Workspace etc.; not instantiable."));
-        qmlRegisterType<AppsFilterProxy>("Basecamp.Backend", 1, 0, "AppsFilterProxy");
+        // Home's search (HomeService::search), for the tests' fake services.
+        qmlRegisterType<AppsFilterProxy>("BasecampTests", 1, 0, "AppsFilterProxy");
         qmlRegisterType<ModulesFilterProxy>("Basecamp.Backend", 1, 0, "ModulesFilterProxy");
         qmlRegisterType<TestAppsModel>("BasecampTests", 1, 0, "TestAppsModel");
     }
 
 private:
     ScreenReader m_screenReader;
+    QTemporaryDir m_userDir;
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM
     QTemporaryDir m_installDir;
     Logos::ThemeManager m_themeManager{ m_installDir.path() };

@@ -72,15 +72,16 @@ public:
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setAttribute(Qt::WA_TranslucentBackground);
         setAutoFillBackground(false);
-        auto* store = Logos::ThemeStore::instance();
-        connect(store, &Logos::ThemeStore::paletteChanged, this, [this] { update(); });
-        connect(store, &Logos::ThemeStore::gradientsChanged, this, [this] { update(); });
+        connect(Logos::ThemeStore::instance(), &Logos::ThemeStore::paletteChanged,
+                this, [this] { update(); });
+        ThemeColours::repaintOnBackground(this);
     }
 
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
 
         // Full rect minus rounded interior = 4 corner slivers.
         QPainterPath outer;
@@ -122,6 +123,12 @@ public:
     QWidget* pluginWidget() const {
         if (!layout() || layout()->count() == 0) return nullptr;
         return layout()->itemAt(0)->widget();
+    }
+
+    // What the card shows: the stopped panel once there is one, else the plugin.
+    QWidget* shownWidget() const {
+        if (!layout() || layout()->count() == 0) return nullptr;
+        return layout()->itemAt(layout()->count() - 1)->widget();
     }
 
     // Shows `panel` in the plugin's place. The plugin widget stays at index 0,
@@ -182,7 +189,7 @@ const QString kTabBarSpacerName = QStringLiteral("__tabbar_spacer__");
 //     engine, so isNull() returns false. availableSizes() is the honest check.
 //   * qt_add_qml_module nests RESOURCES under <prefix>/<uri>/<source-relative
 //     path>, so the directory appears twice — the same shape as the
-//     WelcomePage.qml URL above, and easy to get wrong by hand.
+//     WelcomeTab.qml URL below, and easy to get wrong by hand.
 // So: try the known paths, verify the icon carries real pixmap data, then fall
 // back to a search; on failure list what IS there rather than leaving the next
 // person to guess.
@@ -248,16 +255,17 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
         m_welcomeWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
         ThemeColours::clearToBackground(m_welcomeWidget);
         ViewPlacement::follow(m_welcomeWidget);
+        if (ShellPicture* picture = ShellPicture::current())
+            picture->show(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);
         ShellDevQml::load(m_welcomeWidget,
-            QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomePage.qml")),
-            [this](QObject* root) {
+            QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomeTab.qml")),
+            [](QObject* root) {
                 Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
-                wireWelcomePage(root);
             });
 
         if (m_welcomeWidget->status() == QQuickWidget::Error) {
-            qWarning() << "WorkspaceArea: WelcomePage.qml failed to load:"
+            qWarning() << "WorkspaceArea: WelcomeTab.qml failed to load:"
                        << m_welcomeWidget->errors();
         }
 
@@ -290,8 +298,7 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
         m_welcomeWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
         if (!m_welcomeWidget->rootObject()) {
-            qWarning() << "WorkspaceArea: WelcomePage.qml loaded but "
-                          "rootObject is null — navigation not wired.";
+            qWarning() << "WorkspaceArea: WelcomeTab.qml loaded but its rootObject is null.";
         }
     } else {
         auto* placeholder = new QWidget(this);
@@ -540,10 +547,10 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     dock->raise();
     syncWelcomeVisibility();
 
-    const QString tabText = dock->windowTitle();
+    const quintptr id = reinterpret_cast<quintptr>(dock);
     for (QTabBar* bar : findChildren<QTabBar*>()) {
         for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i) == tabText && !isWelcomeTab(bar, i)) {
+            if (qvariant_cast<quintptr>(bar->tabData(i)) == id) {
                 bar->setCurrentIndex(i);
                 break;
             }
@@ -552,17 +559,19 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     updateQmlPluginActiveStates();
 }
 
-QString WorkspaceArea::moduleNameForTabText(const QString& tabText) const
+// Tabs go by their dock, never their title, which two apps, or an app and
+// Welcome, may share: Qt keeps each tab's dock in its data
+// (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
+QString WorkspaceArea::moduleNameForTab(const QTabBar* tabBar, int index) const
 {
-    if (tabText.isEmpty()) return {};
+    if (!tabBar || index < 0) return {};
+    const quintptr id = qvariant_cast<quintptr>(tabBar->tabData(index));
     for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
-        if (it.value() && it.value()->windowTitle() == tabText) return it.key();
+        if (reinterpret_cast<quintptr>(it.value()) == id) return it.key();
     }
     return {};
 }
 
-// By its dock, as an app may be titled "Welcome" too: Qt keeps each tab's dock
-// in its data (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
 bool WorkspaceArea::isWelcomeTab(const QTabBar* tabBar, int index) const
 {
     return m_welcomeDock && tabBar
@@ -604,9 +613,9 @@ void WorkspaceArea::followQuickWidget(QQuickWidget* view)
     ViewPlacement::follow(view);
 }
 
-bool WorkspaceArea::showStoppedPanel(QWidget* pluginWidget, QWidget* panel)
+bool WorkspaceArea::showStoppedPanel(const QString& moduleName, QWidget* panel)
 {
-    QDockWidget* dock = m_docks.value(nameForWidget(pluginWidget));
+    QDockWidget* dock = m_docks.value(moduleName);
     auto* card = dock ? dynamic_cast<DockCard*>(dock->widget()) : nullptr;
     if (!card) return false;
     card->showPanel(panel);
@@ -692,8 +701,7 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
 
     connect(tabBar, &QTabBar::tabCloseRequested, this,
             [this, tabBar](int index) {
-                if (isWelcomeTab(tabBar, index)) return;
-                const QString moduleName = moduleNameForTabText(tabBar->tabText(index));
+                const QString moduleName = moduleNameForTab(tabBar, index);
                 if (moduleName.isEmpty()) return;
                 emit pluginClosed(moduleName);
             });
@@ -711,8 +719,7 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                     const int idx = guard->currentIndex();
                     if (idx < 0) return;
                     if (guard->tabText(idx) == kTabBarSpacerName) return;
-                    emit activeAppChanged(isWelcomeTab(guard, idx)
-                                              ? QString() : moduleNameForTabText(guard->tabText(idx)));
+                    emit activeAppChanged(moduleNameForTab(guard, idx));
                 });
             });
 }
@@ -800,7 +807,7 @@ void WorkspaceArea::styleAllTabBars()
                 continue;
             }
 
-            if (auto* dock = m_docks.value(moduleNameForTabText(tabText))) {
+            if (auto* dock = m_docks.value(moduleNameForTab(tabBar, i))) {
                 const QIcon icon = dock->windowIcon();
                 if (!icon.isNull()) tabBar->setTabIcon(i, icon);
             }
@@ -832,24 +839,6 @@ void WorkspaceArea::syncWelcomeVisibility()
     if (!welcomeIsCurrent) clearWelcomeSearch();
 }
 
-void WorkspaceArea::wireWelcomePage(QObject* root)
-{
-    connect(root, SIGNAL(discoverApplicationsClicked()),
-            this,    SIGNAL(discoverApplicationsClicked()));
-    connect(root, SIGNAL(managePackagesClicked()),
-            this,    SIGNAL(managePackagesClicked()));
-    connect(root, SIGNAL(reopenAppRequested(QString)),
-            this,    SIGNAL(reopenAppRequested(QString)));
-    connect(root, SIGNAL(appActivated(QString,QString)),
-            this,    SIGNAL(appActivated(QString,QString)));
-    connect(root, SIGNAL(packageActivated(QString)),
-            this,    SIGNAL(packageActivated(QString)));
-    connect(root, SIGNAL(packageInstallRequested(QString)),
-            this,    SIGNAL(packageInstallRequested(QString)));
-    connect(root, SIGNAL(showAllResultsRequested(QString,QString)),
-            this,    SIGNAL(showAllResultsRequested(QString,QString)));
-}
-
 QQuickWidget* WorkspaceArea::activeDockWidget() const
 {
     for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
@@ -857,7 +846,7 @@ QQuickWidget* WorkspaceArea::activeDockWidget() const
         if (!dock || dock->visibleRegion().isEmpty()) continue;
         QWidget* dockChild = dock->widget();
         if (auto* card = dynamic_cast<DockCard*>(dockChild))
-            dockChild = card->pluginWidget();
+            dockChild = card->shownWidget();
         if (auto* qw = appQuickWidget(dockChild))
             return qw;
     }
@@ -987,8 +976,7 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                 const QString& name = it.key();
                 for (QTabBar* tabBar : findChildren<QTabBar*>()) {
                     for (int i = 0; i < tabBar->count(); ++i) {
-                        if (!isWelcomeTab(tabBar, i)
-                            && moduleNameForTabText(tabBar->tabText(i)) == name)
+                        if (moduleNameForTab(tabBar, i) == name)
                             tabBar->setTabIcon(i, icon);
                     }
                 }
@@ -1014,7 +1002,7 @@ void WorkspaceArea::clearWelcomeSearch()
     if (!root) return;
 
     if (!QMetaObject::invokeMethod(root, "clearSearch")) {
-        qCritical() << "WelcomePage has no clearSearch() — the welcome search "
+        qCritical() << "WelcomeTab has no clearSearch() — the welcome search "
                        "will persist after the page is hidden.";
     }
 }

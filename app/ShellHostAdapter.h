@@ -31,6 +31,7 @@ public:
     QObject* backendObject() override;
     int      currentSectionIndex() const override;
     void     setCurrentSectionIndex(int index) override;
+    void     openApp(const QString& name) override;
     void     loadUiModule(const QString& name) override;
     void     unloadUiModule(const QString& name) override;
     void     restartUiModule(const QString& name) override;

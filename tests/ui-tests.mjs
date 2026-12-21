@@ -88,7 +88,7 @@ const CI_MODE = process.argv.includes("--ci");
 
 // Pins a click to a sidebar SECTION button. findAndClick substring-matches
 // `text` breadth-first and a QWidget click never fails, so a bare
-// app.click("Package Manager") lands on MainContainer's shallower
+// app.click("Package Manager") lands on LegacyFrame's shallower
 // "Loading Package Manager…" placeholder label and reports success.
 const sidebarSection = { exact: true, type: "SidebarCircleButton" };
 
@@ -235,11 +235,13 @@ async function quickWidgetHosts(app) {
   return hosts;
 }
 
+// Legacy's Welcome tab: Home's WelcomePage, typed as the WelcomeTab that
+// hands it backend.home (the inspector matches an object's own type only).
 async function findWelcomePage(app) {
-  return (await findByType(app, "WelcomePage"))[0] || null;
+  return (await findByType(app, "WelcomeTab"))[0] || null;
 }
 
-// The QQuickWidget the overlay dialogs live in (MainContainer's overlay):
+// The QQuickWidget the overlay dialogs live in (ShellCore's overlay):
 // whether it shows, and its size.
 async function overlayHost(app) {
   for (const m of await findByType(app, "QQuickWidget")) {
@@ -268,8 +270,8 @@ async function requireWelcomePage(app) {
   let welcome = null;
   await app.waitFor(async () => {
     welcome = await findWelcomePage(app);
-    if (!welcome) throw new Error("no WelcomePage instance in the QML tree");
-  }, { timeout: 10000, interval: 500, description: "WelcomePage instance to exist" });
+    if (!welcome) throw new Error("no WelcomeTab instance in the QML tree");
+  }, { timeout: 10000, interval: 500, description: "WelcomeTab instance to exist" });
   return welcome;
 }
 
@@ -280,7 +282,7 @@ const requireWorkspace = (app) => requireObject(app, "workspace");
 // dock is raised. Falls back to the item's Window attached property.
 async function welcomePageHidden(app, welcomeItemId) {
   for (const host of await quickWidgetHosts(app)) {
-    if (typeof host.source === "string" && host.source.includes("WelcomePage.qml")
+    if (typeof host.source === "string" && host.source.includes("WelcomeTab.qml")
         && typeof host.visible === "boolean") {
       return !host.visible;
     }
@@ -289,7 +291,7 @@ async function welcomePageHidden(app, welcomeItemId) {
   if (typeof winVisible === "boolean") return !winVisible;
   throw new Error(
     "cannot determine welcome-page visibility: no QQuickWidget sourced from " +
-    "WelcomePage.qml, and Window.visible is not a boolean");
+    "WelcomeTab.qml, and Window.visible is not a boolean");
 }
 
 // A seeded precondition (nix/integration-test.nix pre-seeds fixture A and
@@ -441,7 +443,7 @@ async function visibilityOf(app, objectName) {
 
 test("welcome: Recently Closed is hidden until an app has been closed", async (app) => {
   const page = await findWelcomePage(app);
-  if (!page) throw new Error("no WelcomePage instance in the QML tree");
+  if (!page) throw new Error("no WelcomeTab instance in the QML tree");
 
   const countRes = await app.inspector.send("evaluate", {
     objectId: page.id, expression: "backend.recentlyClosedApps.length",
@@ -771,7 +773,9 @@ test("open app: opening an installed app presents it once", async (app) => {
   const startDockCount = await ensureFixtureAOpen(app, "A33", welcome.id, workspace.id);
   if (startDockCount === null) return;
 
-  await evalOn(app, welcome.id,
+  // Evaluated on the greeting, in WelcomePage.qml, where `root` is the page.
+  const greeting = await requireObject(app, "welcomePage.greeting");
+  await evalOn(app, greeting.id,
     `Qt.createQmlObject('import QtQuick; Connections { objectName: "test.presentProbe"; ' +
                         'target: backend; property int presented: 0; ' +
                         'function onPresentAppRequested() { presented++ } }', root) !== null`);
@@ -1188,10 +1192,10 @@ test("apps inspector: search filters the table", async (app) => {
 // docked are one state (UIPluginManager::onPluginLoaded always opens the
 // dock), so the test keeps the Settings section current while fixture A's
 // dock sits behind it. The reload is not silent either — loading reopens the
-// dock and flips the shell to the workspace section
-// (MainContainer::onPluginWindowRequested / onNavigateToApps) — so every
-// read goes through backend.settings.apps and the row's toggle, which stay
-// instantiated whatever section is current, never through what is on screen.
+// dock and flips the shell to the workspace section (ShellCore::onPluginWindowRequested)
+// — so every read goes through backend.settings.apps and the row's toggle,
+// which stay instantiated whatever section is current, never through what is
+// on screen.
 
 test("apps inspector: unload/reload of a non-visible UI plugin", async (app) => {
   const welcome = await requireWelcomePage(app);
@@ -1258,7 +1262,7 @@ test("apps inspector: unload/reload of a non-visible UI plugin", async (app) => 
 // PMUI is no longer launched from the sidebar app launcher (filtered out
 // in UIPluginManager::launcherApps); it now lives behind the dedicated
 // "Package Manager" sidebar section button, which lazy-loads PMUI into
-// MainContainer's QStackedWidget slot 2 on first click.
+// LegacyFrame's QStackedWidget slot 2 on first click.
 test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
   // This used to assert ["Reload"], which is NOT evidence of anything: the
   // Reload button is rendered by basecamp's OWN InspectorPanelHeader.qml:85
@@ -1273,7 +1277,7 @@ test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
   //                                         src/qml/Panels/HeaderBar.qml
   //   "Types"                             — src/qml/Panels/CategorySidebar.qml
   // Neither appears anywhere in basecamp's own QML, so neither can be
-  // satisfied unless PMUI's QML is live in MainContainer's stack slot 2 —
+  // satisfied unless PMUI's QML is live in LegacyFrame's stack slot 2 —
   // which requires the plugin to have loaded and its ui-host to be up.
   //
   // 45s, not the default 10s: the load spawns a ui-host process, waits on its
@@ -1284,7 +1288,7 @@ test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
                    { ...sidebarSection, timeout: 45000 });
 
   // The placeholder QLabel is removed from the stack the moment PMUI's real
-  // widget is inserted (MainContainer's pluginWindowRequested intercept), so
+  // widget is inserted (LegacyFrame::placeInPage), so
   // its absence is a second, independent witness that the swap happened —
   // and it is exactly the object the old bare click was hitting.
   const stillPlaceholder = await app.findByProperty("text", "Loading Package Manager…");
@@ -1312,11 +1316,11 @@ test("host-services: package_manager_ui completes a capability-gated call chain"
 //
 // Regression guard for the M1 fix (da5da84). PMUI renders in a fixed stack
 // page, not a dock (the dock-close case is A32), so unload/reload exercises
-// MainContainer's two intercepts: onPluginWindowRemoveRequested swaps the
-// stale page for a fresh placeholder and nulls m_pmuiWidget, and a reload's
-// onPluginWindowRequested re-intercepts package_manager_ui while
-// !m_pmuiWidget — folded back into the stack, never a dock (dockCount stays
-// 0 throughout; `workspace.dock.<name>` objectNames do not exist). PMUI live
+// LegacyFrame's section page: takeOutOfPage swaps the stale page for a fresh
+// placeholder and clears the page's view, and a reload's placeInPage puts
+// package_manager_ui back while the page has none — folded back into the
+// stack, never a dock (dockCount stays 0 throughout;
+// `workspace.dock.<name>` objectNames do not exist). PMUI live
 // is proven only by its own two strings (see the section-click test above:
 // "Reload" is the shell's own chrome); absence after the unload is asserted
 // as the exact negation of that same presence witness.
@@ -1417,7 +1421,7 @@ test("package manager: a reload while it is on screen keeps it on screen", async
     const props = res.properties ?? res.result?.properties ?? [];
     return props.find((p) => p.name === "currentIndex")?.value;
   };
-  const PMUI_PAGE = 2;  // MainContainer kModulesStackIndex
+  const PMUI_PAGE = 2;  // LegacyFrame: the Package Manager's page
   assertEq(await pageShown(), PMUI_PAGE, "page shown before the reload");
 
   const welcome = await requireWelcomePage(app);
@@ -1811,6 +1815,82 @@ test("module inspector: asking again to unload a module others need waits for th
     await app.waitFor(async () => {
       if (await loaded("backend.settings.modules", "depsvc")) throw new Error("depsvc loaded");
     }, { timeout: 15000, interval: 500, description: "depsvc to unload" });
+  }
+});
+
+// --- Recent apps (#681 review) — opened again, and what an app runs on unloaded ---
+//
+// An app opened again while it runs is recent again (it went through
+// activateApp, which recorded nothing). Unloading depsvc, which dep_user_app
+// runs on, tears dep_user_app's widget down while it stays installed: its
+// recent and recently-closed history stays (teardown used to drop both).
+// Ends in the boot state: neither app nor depsvc loaded.
+
+test("recent apps: opened again it is recent; unloading what it runs on keeps its history", async (app) => {
+  const welcome = await requireObject(app, "welcomePage.greeting");
+  const row = (model, name) => moduleModelRow(app, welcome.id, model, name);
+  const loaded = async (model, name) => (await row(model, name))?.isLoaded === true;
+  const names = async (list) =>
+    JSON.parse(await evalOn(app, welcome.id, `JSON.stringify(backend.home.${list}.map((a) => a.name))`));
+  const waitLoaded = (model, name, want, description) => app.waitFor(async () => {
+    if ((await loaded(model, name)) !== want) throw new Error(`${name} loaded: ${!want}`);
+  }, { timeout: 30000, interval: 500, description });
+  if (await requireSeeded(app, "recent", "dep_user_app fixture", async () => {
+    if ((await row("backend.settings.apps", "dep_user_app")) === null)
+      throw new Error("dep_user_app not in backend.settings.apps");
+    return true;
+  }, "dep_user_app row to appear") === null) {
+    return;
+  }
+
+  const dialog = await requireObject(app, "confirmationDialog.unloadCascade");
+  const open = async () => (await evalOn(app, dialog.id, "visible")) === true;
+  // Its buttons, not the backend: only they close it.
+  const confirm = await requireObject(app, "confirmationDialog.unloadCascade.confirm");
+  const cancel = await requireObject(app, "confirmationDialog.unloadCascade.cancel");
+  try {
+    // Closed once, so Recently Closed has it; then open again.
+    await evalOn(app, welcome.id, `backend.loadUiModule("dep_user_app")`);
+    await waitLoaded("backend.settings.apps", "dep_user_app", true, "dep_user_app to load");
+    await evalOn(app, welcome.id, `backend.unloadUiModule("dep_user_app")`);
+    await waitLoaded("backend.settings.apps", "dep_user_app", false, "dep_user_app to close");
+    await evalOn(app, welcome.id, `backend.loadUiModule("dep_user_app")`);
+    await waitLoaded("backend.settings.apps", "dep_user_app", true, "dep_user_app to load again");
+    await evalOn(app, welcome.id, `backend.loadUiModule(${JSON.stringify(FIXTURE_A.name)})`);
+    await waitLoaded("backend.settings.apps", FIXTURE_A.name, true, "fixture A to load");
+    await app.waitFor(async () => {
+      assertEq((await names("recentApps")).slice(0, 2).join(), `${FIXTURE_A.name},dep_user_app`, "recent apps");
+    }, { timeout: 10000, interval: 300, description: "fixture A, then dep_user_app, recent" });
+
+    // Opened again while it runs: in front again.
+    await evalOn(app, welcome.id, `backend.onAppLauncherClicked("dep_user_app")`);
+    await app.waitFor(async () => {
+      assertEq((await names("recentApps"))[0], "dep_user_app", "the most recent app");
+    }, { timeout: 10000, interval: 300, description: "dep_user_app recent again" });
+
+    // depsvc unloaded, and dep_user_app with it: still installed, its history stays.
+    await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
+    await app.waitFor(async () => { if (!(await open())) throw new Error("not open"); },
+      { timeout: 15000, interval: 250, description: "the unload confirmation to open" });
+    await app.inspector.send("click", { objectId: confirm.id });
+    await app.waitFor(async () => { if (await open()) throw new Error("still open"); },
+      { timeout: 15000, interval: 250, description: "the confirmation to close" });
+    await waitLoaded("backend.settings.apps", "dep_user_app", false, "dep_user_app to go with depsvc");
+    await waitLoaded("backend.settings.modules", "depsvc", false, "depsvc to unload");
+    assertEq((await names("recentApps")).includes("dep_user_app"), true, "dep_user_app in recentApps");
+    assertEq((await names("recentlyClosedApps")).includes("dep_user_app"), true,
+             "dep_user_app in recentlyClosedApps");
+  } finally {
+    // The tests after this one share the instance: leave it as booted.
+    if (await open()) await invoke(app, cancel.id, "clicked", "cancelling the unload (restore)");
+    for (const name of [FIXTURE_A.name, "dep_user_app"]) {
+      if (await loaded("backend.settings.apps", name))
+        await evalOn(app, welcome.id, `backend.unloadUiModule(${JSON.stringify(name)})`);
+    }
+    await waitLoaded("backend.settings.apps", "dep_user_app", false, "dep_user_app to unload (restore)");
+    if (await loaded("backend.settings.modules", "depsvc"))
+      await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
+    await waitLoaded("backend.settings.modules", "depsvc", false, "depsvc to unload (restore)");
   }
 });
 
@@ -2900,15 +2980,14 @@ test("window: hide-to-tray and restore preserves open docks", async (app) => {
 // An inspector test, placed here for the fixture-A state it shares with A31:
 // dock open and payload rendered. The row's toggle ends in
 // UIPluginManager::unloadUiModule (deferred through the event loop) →
-// pluginWindowRemoveRequested → MainContainer::removePluginDock, the removal
+// pluginWindowRemoveRequested → the shell model's row goes → LegacyFrame::takeOutApps → removePluginDock, the removal
 // A4's closeDock takes, so the dock count drops to 0 and the active app
 // clears. Nothing on that path switches the section: Settings stays current
 // and the welcome page's host QQuickWidget sits hidden behind it, so the test
 // switches to the workspace (backend index 0, the C++ WorkspaceArea —
 // ContentViews.qml) before asserting the greeting. The reload goes through
 // the sidebar tile, as the gate says; loading reopens the dock and flips the
-// shell to the workspace by itself (MainContainer::onPluginWindowRequested /
-// onNavigateToApps). Fixture A has no dependents, so no unload-cascade dialog
+// shell to the workspace by itself (ShellCore::onPluginWindowRequested). Fixture A has no dependents, so no unload-cascade dialog
 // is expected — one would hold the dock count at 1 and fail the first gate.
 // Leaves the workspace as found: the dock is closed only if it was closed at
 // the start, and the test ends in the workspace section either way.

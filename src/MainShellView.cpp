@@ -1,8 +1,10 @@
 #include "MainShellView.h"
 
-#include "MainContainer.h"
+#include "LegacyFrame.h"
+#include "ShellCore.h"
 #include "IShellHost.h"
 
+#include <QQuickStyle>
 #include <QWidget>
 
 MainShellView::MainShellView(QObject* parent)
@@ -26,7 +28,10 @@ QWidget* MainShellView::createShell(IShellHost* host)
     }
 
     if (!m_shell) {
-        m_shell = new MainContainer(host);
+        QQuickStyle::setStyle("Basic");
+        m_shell = new ShellCore(host, [](const ShellFrameParts& parts) {
+            return new LegacyFrame(parts);
+        });
     }
     return m_shell.data();
 }
@@ -38,7 +43,7 @@ void MainShellView::destroyShell(QWidget* widget)
     }
 
     // Detach before deleting so no in-flight host callback reaches a
-    // half-destroyed observer. MainContainer's destructor does the same when
+    // half-destroyed observer. ShellCore's destructor does the same when
     // Qt's teardown gets there first; both are idempotent.
     if (widget == m_shell) {
         m_shell->detachFromHost();

@@ -16,8 +16,8 @@ find_package(LogosDesignSystem CONFIG QUIET)
 
 enable_testing()
 
-# AppsModel is host-side; AppsFilterProxy and InstallEnums live in the main_ui
-# shell. This suite covers the seam, so it builds from both.
+# AppsModel and AppsFilterProxy (Home's search) are host-side; InstallEnums
+# lives in the main_ui shell. This suite covers the seam, so it builds from both.
 set(BASECAMP_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
 
@@ -35,7 +35,7 @@ add_executable(qml_tests
     main.cpp
     ${BASECAMP_SRC}/AppsModel.cpp
     ${BASECAMP_INSTALLER_COMMON_MODEL_SOURCES}
-    ${BASECAMP_SHELL}/AppsFilterProxy.cpp
+    ${BASECAMP_SRC}/AppsFilterProxy.cpp
     ${BASECAMP_SHELL}/ModulesFilterProxy.cpp   # the Settings inspectors' tables
     ${BASECAMP_SHELL}/InstallEnums.cpp
     # AUTOMOC pairs a header with a .cpp of the same basename in the SAME
@@ -122,12 +122,7 @@ if(LogosDesignSystem_FOUND)
     set(ICONS_DIR "${BASECAMP_SHELL}/Basecamp/Icons")
     set(ICONS_RESOURCES
         ${ICONS_DIR}/logos-lambda.svg
-        ${ICONS_DIR}/dashboard.svg
-        ${ICONS_DIR}/filter.svg
-        ${ICONS_DIR}/module.svg
-        ${ICONS_DIR}/settings.svg
         ${ICONS_DIR}/tent.png
-        ${ICONS_DIR}/workspace.svg
     )
     foreach(icon_file IN LISTS ICONS_RESOURCES ITEMS ${ICONS_DIR}/BasecampIcons.qml)
         get_filename_component(icon_name "${icon_file}" NAME)

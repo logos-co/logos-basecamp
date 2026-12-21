@@ -1071,6 +1071,7 @@ private slots:
         QCOMPARE(images->sourceFor(dataUrl), url);
         QCOMPARE(engine.interceptUrl(QUrl(url), QQmlAbstractUrlInterceptor::UrlString), QUrl(url));
         QCOMPARE(engine.interceptUrl(QUrl(url), QQmlAbstractUrlInterceptor::QmlFile), QUrl());
+        QCOMPARE(engine.interceptUrl(QUrl(url + QStringLiteral("%0A")), QQmlAbstractUrlInterceptor::UrlString), QUrl());
         QCOMPARE(engine.interceptUrl(QUrl(QStringLiteral("image://other/123")),
                                      QQmlAbstractUrlInterceptor::UrlString), QUrl());
         QCOMPARE(engine.interceptUrl(QUrl(dataUrl), QQmlAbstractUrlInterceptor::UrlString), QUrl());
@@ -1090,6 +1091,37 @@ private slots:
         QString why;
         QVERIFY(loadImage(second, url, QSize(), &why).isNull());
         QVERIFY(!why.isEmpty());
+    }
+
+    // A theme's icons (the design system's image://logos-icons/<key>), and
+    // nothing else under that name; the theme's picture stays the shell's.
+    void sandboxAllowsThemeIconsOnly()
+    {
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_sandbox_icons-XXXXXX"));
+        QVERIFY(dir.isValid());
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + "/view.qml", QString());
+        const QString key = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QUrl icon(QStringLiteral("image://logos-icons/") + key);
+        QCOMPARE(engine.interceptUrl(icon, QQmlAbstractUrlInterceptor::UrlString), icon);
+        QCOMPARE(engine.interceptUrl(icon, QQmlAbstractUrlInterceptor::QmlFile), QUrl());
+        QCOMPARE(engine.interceptUrl(icon, QQmlAbstractUrlInterceptor::JavaScriptFile), QUrl());
+        const QStringList refused = {
+            QStringLiteral("image://logos-icons/") + key.toUpper(),
+            QStringLiteral("image://logos-icons/") + key + QLatin1Char('0'),
+            QStringLiteral("image://logos-icons/") + key.left(31),
+            QStringLiteral("image://logos-icons/a/") + key,
+            QStringLiteral("image://logos-icons/") + key + QStringLiteral("?x=1"),
+            QStringLiteral("image://logos-icons/") + key + QStringLiteral("#f"),
+            // Decoded, a newline at the end: a plain `$` matches before it.
+            QStringLiteral("image://logos-icons/") + key + QStringLiteral("%0A"),
+            QStringLiteral("image://user@logos-icons/") + key,
+            QStringLiteral("image://logos-icons:80/") + key,
+            QStringLiteral("image://logos-theme/dark/") + key.left(16),
+        };
+        for (const QString& url : refused)
+            QVERIFY2(engine.interceptUrl(QUrl(url), QQmlAbstractUrlInterceptor::UrlString).isEmpty(),
+                     qPrintable(url));
     }
 
     // A request is never scaled UP, and never beyond the largest allowed image:

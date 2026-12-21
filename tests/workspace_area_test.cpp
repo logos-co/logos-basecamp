@@ -1,4 +1,4 @@
-// srcdeps: WorkspaceArea.cpp ShellDevQml.cpp
+// srcdeps: WorkspaceArea.cpp ShellDevQml.cpp ShellPicture.cpp
 // libdeps: Logos::DesignSystem
 //
 // Unit tests for WorkspaceArea.
@@ -95,6 +95,14 @@ int tabIndexFor(QTabBar* bar, const QString& text)
 {
     for (int i = 0; i < bar->count(); ++i)
         if (bar->tabText(i) == text) return i;
+    return -1;
+}
+
+// The tab Qt keeps for `dock` (QDockAreaLayoutInfo::updateTabBar).
+int tabIndexOfDock(QTabBar* bar, QDockWidget* dock)
+{
+    for (int i = 0; i < bar->count(); ++i)
+        if (qvariant_cast<quintptr>(bar->tabData(i)) == reinterpret_cast<quintptr>(dock)) return i;
     return -1;
 }
 
@@ -290,6 +298,48 @@ private slots:
 
         QCOMPARE(spy.count(), 1);
         QCOMPARE(spy.first().first().toString(), QString("accounts_ui"));
+    }
+
+    // Two apps may share a title: each tab is its own app's, raised, clicked,
+    // closed and given its icon as itself.
+    void twoAppsTitledAlikeKeepTheirOwnTabs()
+    {
+        WorkspaceArea ws;
+        ws.resize(900, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        QPixmap red(16, 16);
+        red.fill(Qt::red);
+        QWidget* a = makePluginWidget("A");
+        a->setWindowIcon(QIcon(red));
+        ws.addPluginDock(a, "wallet_a", "Wallet");
+        ws.addPluginDock(makePluginWidget("B"), "wallet_b", "Wallet");
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        const int tabA = tabIndexOfDock(bar, ws.dockFor("wallet_a"));
+        const int tabB = tabIndexOfDock(bar, ws.dockFor("wallet_b"));
+        QVERIFY(tabA >= 0 && tabB >= 0 && tabA != tabB);
+        QCOMPARE(bar->tabText(tabA), bar->tabText(tabB));
+
+        ws.activatePluginDock("wallet_b");
+        QCOMPARE(bar->currentIndex(), tabB);
+        ws.activatePluginDock("wallet_a");
+        QCOMPARE(bar->currentIndex(), tabA);
+        processDeferred();
+
+        QSignalSpy fronts(&ws, &WorkspaceArea::activeAppChanged);
+        QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(tabB).center());
+        QTRY_VERIFY(!fronts.isEmpty());
+        QCOMPARE(fronts.last().first().toString(), QString("wallet_b"));
+
+        QSignalSpy closes(&ws, &WorkspaceArea::pluginClosed);
+        emit bar->tabCloseRequested(tabB);
+        QCOMPARE(closes.size(), 1);
+        QCOMPARE(closes.first().first().toString(), QString("wallet_b"));
+
+        QVERIFY(!bar->tabIcon(tabA).isNull());
+        QVERIFY(bar->tabIcon(tabB).isNull());
     }
 
     // --- Stress (row #16 — repeated open/close does not crash) ------------
@@ -503,7 +553,7 @@ private slots:
         QVERIFY2(!ws.testAttribute(Qt::WA_TranslucentBackground),
             "WorkspaceArea must NOT set WA_TranslucentBackground — "
             "on macOS this makes drag-tab conflict with window-move.");
-        // The color must match MainContainer's shell (#171717) so
+        // The color must match the shell's (#171717) so
         // there's no visible seam between shell and workspace.
         const QColor expected("#171717");
         QCOMPARE(ws.palette().color(QPalette::Window), expected);
@@ -841,6 +891,26 @@ private slots:
     // (avoids spinning up a QML runtime). These tests exercise the
     // backend-provided constructor's visibility contract only —
     // rendering + backend binding is a doctest-layer concern.
+
+    // A stopped app's view stays in its card, hidden behind the panel: the
+    // dock in front is the panel, or the stopped app's shortcuts stay live.
+    void aStoppedAppsPanelIsTheDockInFront()
+    {
+        WorkspaceArea ws;
+        ws.resize(800, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        auto* view = new QQuickWidget;
+        ws.addPluginDock(view, "A");
+        processDeferred();
+        QCOMPARE(ws.activeDockWidget(), view);
+
+        auto* panel = new QQuickWidget;
+        QVERIFY(ws.showStoppedPanel("A", panel));
+        processDeferred();
+        QCOMPARE(ws.activeDockWidget(), panel);
+        QVERIFY(!ws.showStoppedPanel("B", new QQuickWidget(&ws)));
+    }
 
     void welcomePageAbsentWithoutBackend()
     {

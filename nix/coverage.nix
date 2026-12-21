@@ -12,7 +12,7 @@
 #
 # Scope caveat: gcovr only sees files that were compiled into the test
 # binaries. Sources no unit test links at all (PackageCoordinator,
-# UIPluginManager, PluginLoader, MainUIBackend app-side; MainContainer and
+# UIPluginManager, PluginLoader, MainUIBackend app-side; LegacyFrame and
 # MainShellView shell-side) produce no
 # .gcno and therefore do NOT appear in the report as 0% — the percentage here
 # is "coverage of the code under unit test", not of all of app/. Adding a
@@ -91,9 +91,9 @@ pkgs.stdenv.mkDerivation {
 
     # --filter keeps the report to production code (the tests' own translation
     # units and CMake's *_autogen moc stubs are excluded). BOTH trees are
-    # listed: the shell split moved AppsFilterProxy, ModulesFilterProxy,
-    # InstallEnums, ShortcutBridge and WorkspaceArea into src/, and all five are
-    # still compiled into unit-test binaries via tests/CMakeLists.txt's srcdeps.
+    # listed: the shell split moved ModulesFilterProxy, InstallEnums,
+    # ShortcutBridge and WorkspaceArea into src/, and all four are still
+    # compiled into unit-test binaries via tests/CMakeLists.txt's srcdeps.
     # With app/ alone their .gcno/.gcda were produced and then discarded, so
     # four of the ten test binaries contributed nothing to the numbers.
     gcovr \

@@ -57,8 +57,9 @@ with no arguments. Both defaults can be overridden:
 ```
 
 `fixtures/shell-fixture.json` supplies the backend data; its keys map to the
-QML-bound members of `FixtureBackend` and its `FixtureSettings`. Editing it and passing `--fixture` avoids
-a rebuild.
+QML-bound members of `FixtureBackend`, its `FixtureSettings` and its `FixtureHome`
+(which also reads `packageCatalog`, `recentApps` and `recentlyClosedApps` when
+present). Editing it and passing `--fixture` avoids a rebuild.
 
 Verified of the built output: **zero** logos-protocol / liblogos / logos-qt-host
 / logos-view-module-runtime paths in its nix closure, and no Logos symbols in the
@@ -68,7 +69,10 @@ binary.
 
 `FixtureBackend` implements what the shell's QML uses of `MainUIBackend`, with
 `FixtureSettings` in place of `SettingsService` (`backend.settings`), which
-`Settings/SettingsPage.qml` uses. The rest is used mostly in
+`Settings/SettingsPage.qml` uses, and `FixtureHome` in place of `HomeService`
+(`backend.home`), which `Home/WelcomePage.qml` uses: its search filters the
+fixture's `apps` by name and description, and Discover, Manage and "show all"
+switch to the App Manager and Package Manager sections. The rest is used mostly in
 `Shell/ContentViews.qml` and `Sidebar/SidebarPanel.qml`. Adding a
 view usually means adding a property here.
 

@@ -61,8 +61,11 @@ UIPluginManager::UIPluginManager(LogosAPI* logosAPI,
     , m_pluginLoader(nullptr)
     , m_currentVisibleApp("")
 {
-    m_recentlyClosed = std::make_unique<RecentlyClosedStore>(
-        LogosBasecampPaths::baseDirectory() + "/recently-closed.ini");
+    m_recentlyClosed = std::make_unique<RecentAppsStore>(
+        LogosBasecampPaths::baseDirectory() + "/recently-closed.ini",
+        RecentAppsStore::kRecentlyClosed);
+    m_recentApps = std::make_unique<RecentAppsStore>(
+        LogosBasecampPaths::baseDirectory() + "/recent-apps.ini", RecentAppsStore::kRecentApps);
 
     // recentlyClosedApps() filters against m_uiPluginMetadata, which arrives
     // asynchronously via onUiPluginsFetched — long after QML first binds. Without
@@ -71,6 +74,8 @@ UIPluginManager::UIPluginManager(LogosAPI* logosAPI,
     // from disk stays invisible for the whole session.
     connect(this, &UIPluginManager::launcherAppsChanged,
             this, &UIPluginManager::recentlyClosedAppsChanged);
+    connect(this, &UIPluginManager::launcherAppsChanged,
+            this, &UIPluginManager::recentAppsChanged);
 
     m_pluginLoader = new PluginLoader(m_logosAPI, m_coreModuleManager, this);
     if (m_hostProfile.useUserModules)
@@ -155,6 +160,24 @@ void UIPluginManager::setPackageCoordinator(PackageCoordinator* packageCoordinat
             this, &UIPluginManager::launcherAppsChanged);
     connect(m_packageCoordinator, &PackageCoordinator::coreModulesChanged,
             this, &UIPluginManager::coreModulesChanged);
+
+    // A whole read of the installed packages against the last: an app it adds
+    // was just installed, so it is recent; an app it drops was uninstalled, so
+    // neither list keeps it. Only here: an app's widget also goes when a module
+    // it runs on is unloaded, and an app closed before its uninstall has none.
+    connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
+            this, [this](const QVariantList& packages) {
+        QStringList apps;
+        for (const QVariant& package : packages) {
+            const QVariantMap row = package.toMap();
+            const QString type = row.value(QStringLiteral("type")).toString();
+            if (type == QLatin1String("ui_qml") || type == QLatin1String("ui"))
+                apps << row.value(QStringLiteral("name")).toString();
+        }
+        const InstalledAppsWatch::Change change = m_installedApps.read(apps);
+        recordRecent(change.installed);
+        forgetUninstalled(change.uninstalled);
+    });
 }
 
 void UIPluginManager::onUiPluginsFetched(const QVariantList& uiPlugins)
@@ -461,6 +484,7 @@ void UIPluginManager::onPluginLoaded(const QString& name, QWidget* widget,
     // Last, and after the window exists: a broker draining its activation queue
     // dispatches into the view immediately, so it must already be mounted.
     emit appReady(name);
+    recordRecent({name});
 
     qDebug() << "Successfully loaded UI module:" << name;
 }
@@ -873,22 +897,47 @@ QVariantList UIPluginManager::launcherApps() const
 
 QVariantList UIPluginManager::recentlyClosedApps() const
 {
-    QVariantList apps;
-    if (!m_recentlyClosed) {
-        return apps;
-    }
+    return m_recentlyClosed ? installedRows(m_recentlyClosed->names()) : QVariantList{};
+}
 
-    // Filter against what is installed *now*: an app uninstalled between
-    // sessions must not render as a tile that launches nothing.
+QVariantList UIPluginManager::recentApps() const
+{
+    return m_recentApps ? installedRows(m_recentApps->names()) : QVariantList{};
+}
+
+// Filtered against what is installed *now*: an app uninstalled between
+// sessions must not render as a tile that launches nothing.
+QVariantList UIPluginManager::installedRows(const QStringList& names) const
+{
+    QVariantList apps;
     const QStringList available = findAvailableUiPlugins();
-    for (const QString& name : m_recentlyClosed->names()) {
+    for (const QString& name : names) {
         if (isShellInternalApp(name) || !available.contains(name)) {
             continue;
         }
         apps.append(buildAppRow(name));
     }
-
     return apps;
+}
+
+// Opened or installed. Not Basecamp's own apps, and not what opens as
+// Basecamp quits.
+void UIPluginManager::recordRecent(const QStringList& names)
+{
+    if (!m_recentApps || m_shuttingDown) return;
+    QStringList apps;
+    for (const QString& name : names)
+        if (!isShellInternalApp(name)) apps << name;
+    if (apps.isEmpty()) return;
+    m_recentApps->record(apps);
+    emit recentAppsChanged();
+}
+
+void UIPluginManager::forgetUninstalled(const QStringList& names)
+{
+    if (names.isEmpty()) return;
+    if (m_recentlyClosed && m_recentlyClosed->forget(names)) emit recentlyClosedAppsChanged();
+    if (m_recentApps && m_recentApps->forget(names)) emit recentAppsChanged();
 }
 
 void UIPluginManager::onAppLauncherClicked(const QString& appName)
@@ -898,6 +947,8 @@ void UIPluginManager::onAppLauncherClicked(const QString& appName)
     setCurrentVisibleApp(appName);
     if (m_loadedApps.contains(appName)) {
         activateApp(appName);
+        // Opened again while it runs. A tab click doesn't come here.
+        recordRecent({appName});
     } else {
         loadUiModule(appName);
     }
@@ -1268,13 +1319,8 @@ void UIPluginManager::teardownUiPluginWidgetNow(const QString& moduleName)
     m_loadedApps.remove(moduleName);
     if (m_stoppedApps.removeAll(moduleName) > 0) emit stoppedAppsChanged();
 
-    // This is the uninstall path. Drop any recent-close record so a later
-    // reinstall does not resurrect the app as "recently closed". The read-time
-    // installed-filter would hide it anyway; this keeps the file honest.
-    if (m_recentlyClosed) {
-        m_recentlyClosed->forget(moduleName);
-        emit recentlyClosedAppsChanged();
-    }
+    // Its history stays: it may still be installed (a module it runs on was
+    // unloaded). An uninstall drops it once a read no longer has it.
 
     if (m_currentVisibleApp == moduleName) {
         m_currentVisibleApp.clear();

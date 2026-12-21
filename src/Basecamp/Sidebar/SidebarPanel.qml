@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 import Logos.Controls
+import Logos.Icons
 import Logos.Theme
 
 import Basecamp.Backend
@@ -10,6 +11,9 @@ import Basecamp.Icons
 
 Control {
     id: root
+
+    // The theme's picture, set by the shell (ShellPicture); "" for none.
+    property url picture: ""
 
     /** Property to set the different ui modules discovered **/
     property var launcherApps: backend.launcherApps
@@ -35,11 +39,11 @@ Control {
         // `section` is the ShellSection (the Workspace is above).
         // Only those the host offers; a backend without the list offers all.
         readonly property var viewSections: [
-            { name: "Applications",    icon: BasecampIcons.dashboard, section: ShellSection.AppManager,
+            { name: "Applications",    icon: LogosIcons.dashboard, section: ShellSection.AppManager,
               app: backend.sectionApps ? backend.sectionApps[ShellSection.AppManager] || "" : "" },
-            { name: "Package Manager", icon: BasecampIcons.modules,   section: ShellSection.PackageManager,
+            { name: "Package Manager", icon: LogosIcons.modules,   section: ShellSection.PackageManager,
               app: backend.sectionApps ? backend.sectionApps[ShellSection.PackageManager] || "" : "" },
-            { name: "Settings",        icon: BasecampIcons.settings,  section: ShellSection.Settings }
+            { name: "Settings",        icon: LogosIcons.settings,  section: ShellSection.Settings }
         ].filter(function(item) {
             return !backend.availableSections || backend.availableSections.indexOf(item.section) >= 0
         })
@@ -56,13 +60,14 @@ Control {
     }
 
     // The page around the card, under it (a Control's background is at z -1):
-    // the theme's background gradient where it has one.
+    // the theme's background, gradient and picture.
     LogosSurface {
         objectName: "sidebar.page"
         anchors.fill: parent
         z: -2
         slot: "background"
         color: Theme.palette.background
+        picture: root.picture
     }
 
     background: Rectangle {

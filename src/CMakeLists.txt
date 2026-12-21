@@ -40,15 +40,24 @@ include_directories(${BASECAMP_INTERFACES})
 set(SOURCES
     MainShellView.h
     MainShellView.cpp
-    MainContainer.h
-    MainContainer.cpp
+    ShellCore.h
+    ShellCore.cpp
+    ShellFrame.h
+    ShellFrame.cpp
+    ShellModel.h
+    ShellModel.cpp
+    ShellViews.h
+    LegacyFrame.h
+    LegacyFrame.cpp
     WorkspaceArea.h
     WorkspaceArea.cpp
     ShortcutBridge.h
     ShortcutBridge.cpp
     ShellDevQml.h
     ShellDevQml.cpp
-    SidebarTooltip.h
+    OverlayTooltip.h
+    ShellPicture.h
+    ShellPicture.cpp
     ThemeColours.h
     ViewPlacement.h
     ${BASECAMP_INTERFACES}/IShellHost.h
@@ -78,8 +87,6 @@ qt_add_qml_module(basecamp_backend_qml
         ../app/interfaces/ShellSections.h
         ../app/interfaces/InstallEnums.h
         InstallEnums.cpp
-        AppsFilterProxy.h
-        AppsFilterProxy.cpp
         ModulesFilterProxy.h
         ModulesFilterProxy.cpp
 )
@@ -151,7 +158,24 @@ qt_add_qml_module(basecamp_settings_qml
         Basecamp/Settings/RepositoriesView.qml
         Basecamp/Settings/AppearanceView.qml
         Basecamp/Settings/ThemeListDelegate.qml
+        Basecamp/Settings/ThemeTrialDialog.qml
+        Basecamp/Settings/ReplaceThemeDialog.qml
+        Basecamp/Settings/RemoveThemeDialog.qml
         Basecamp/Settings/TrustedPublishersView.qml
+)
+
+# Home's page and its tiles, on Home's part of Basecamp's API (HomeService),
+# which a shell hands it: tests/home_boundary_test.cpp keeps it apart from
+# the shell.
+qt_add_qml_module(basecamp_home_qml
+    URI Basecamp.Home
+    VERSION 1.0
+    STATIC
+    RESOURCE_PREFIX /qt/qml
+    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Basecamp/Home
+    QML_FILES
+        Basecamp/Home/WelcomePage.qml
+        Basecamp/Home/AppGridDelegate.qml
 )
 
 qt_add_qml_module(basecamp_shell_qml
@@ -168,7 +192,8 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/IntentChooserDialog.qml
         Basecamp/Shell/IntentInstallDialog.qml
         Basecamp/Shell/UninstallDialog.qml
-        Basecamp/Shell/WelcomePage.qml
+        Basecamp/Shell/WelcomeTab.qml
+        Basecamp/Shell/DockedLayoutHelp.qml
         Basecamp/Shell/OnboardingShell.qml
         Basecamp/Shell/OfflineToast.qml
         Basecamp/Shell/OnboardingView.qml
@@ -178,7 +203,6 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/OnboardingStorageStep.qml
         Basecamp/Shell/OnboardingStepPage.qml
         Basecamp/Shell/AppStoppedPanel.qml
-        Basecamp/Shell/AppGridDelegate.qml
         Basecamp/Shell/PackageRowDelegate.qml
 )
 
@@ -192,12 +216,7 @@ qt_add_qml_module(basecamp_icons_qml
         Basecamp/Icons/BasecampIcons.qml
     RESOURCES
         Basecamp/Icons/logos-lambda.svg
-        Basecamp/Icons/dashboard.svg
-        Basecamp/Icons/filter.svg
-        Basecamp/Icons/module.svg
-        Basecamp/Icons/settings.svg
         Basecamp/Icons/tent.png
-        Basecamp/Icons/workspace.svg
 )
 
 
@@ -228,6 +247,7 @@ target_link_libraries(main_ui
         basecamp_sidebar_qml
         basecamp_installer_qml
         basecamp_settings_qml
+        basecamp_home_qml
         basecamp_shell_qml
         basecamp_icons_qml
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_backend_qmlplugin>
@@ -235,6 +255,7 @@ target_link_libraries(main_ui
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_sidebar_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_installer_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_settings_qmlplugin>
+        $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_home_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_shell_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_icons_qmlplugin>
 )
@@ -248,9 +269,9 @@ if(APPLE)
     )
 elseif(WIN32)
     # MUST be tested before the else-branch, or the plugin is emitted as
-    # main_ui.so -- a genuine PE carrying a Unix extension. app/window.cpp
-    # looks for ".dll" on Q_OS_WIN, so it never finds it and the app reports
-    # "No main UI" with nothing obviously wrong.
+    # main_ui.so -- a genuine PE carrying a Unix extension. Basecamp
+    # (app/utils/ShellPlugin.cpp) looks for ".dll" on Q_OS_WIN, so it never
+    # finds it and the app reports no shell with nothing obviously wrong.
     set_target_properties(main_ui PROPERTIES
         PREFIX ""
         SUFFIX ".dll"

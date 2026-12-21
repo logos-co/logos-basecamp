@@ -42,7 +42,7 @@ public:
     void activatePluginDock(const QString& moduleName);
     void removePluginDock(QWidget* pluginWidget);
     void activatePluginDock(QWidget* pluginWidget);
-    bool showStoppedPanel(QWidget* pluginWidget, QWidget* panel);
+    bool showStoppedPanel(const QString& moduleName, QWidget* panel);
     // An app's view follows its width and its place in the window (for the
     // theme's background gradient), across hot reloads.
     void followAppView(QWidget* appView);
@@ -50,21 +50,13 @@ public:
     QDockWidget* dockFor(const QString& moduleName) const { return m_docks.value(moduleName); }
     QString nameForWidget(QWidget* w) const;
     QQuickWidget* welcomePageWidget() const { return m_welcomeWidget; }
-    // Front-most plugin dock's QQuickWidget, or nullptr if none is up.
-    // Used by ShortcutBridge to reach dock plugin QML shortcuts.
+    // Front-most plugin dock's QQuickWidget (its stopped panel, once the app
+    // stopped), or nullptr if none is up. Its shortcuts are the ones in force.
     QQuickWidget* activeDockWidget() const;
 
 signals:
     void pluginClosed(const QString& moduleName);
     void dockLayoutChanged();
-    // WelcomePage's two navigation blocks.
-    void discoverApplicationsClicked();
-    void managePackagesClicked();
-    void reopenAppRequested(const QString& moduleName);   
-    void appActivated(const QString& moduleName, const QString& repositoryUrl);
-    void packageActivated(const QString& moduleName);
-    void packageInstallRequested(const QString& moduleName);
-    void showAllResultsRequested(const QString& typeValue, const QString& query);
     // Emitted when the front-most dock changes (tab click, close, activate).
     // Empty string when no real dock is current (welcome page).
     void activeAppChanged(const QString& moduleName);
@@ -78,7 +70,6 @@ private slots:
     void followQuickWidget(QQuickWidget* view);
 
 private:
-    void wireWelcomePage(QObject* root);
     void customizeTabBarStyle(QTabBar* tabBar);
     void installTabBarCloseButtons(QTabBar* tabBar);
     void insetTabBarGeometry(QTabBar* tabBar, int insetPx);
@@ -87,7 +78,7 @@ private:
     void updateQmlPluginActiveStates();
     void syncWelcomeVisibility();
     void clearWelcomeSearch();
-    QString moduleNameForTabText(const QString& tabText) const;
+    QString moduleNameForTab(const QTabBar* tabBar, int index) const;
     bool isWelcomeTab(const QTabBar* tabBar, int index) const;
 
     void placeDockInGrid(QDockWidget* dock, int gridIndex);

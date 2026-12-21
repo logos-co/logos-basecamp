@@ -7,7 +7,6 @@
 
 #include <QtTest/QtTest>
 #include <QApplication>
-#include <QLabel>
 #include <QLineEdit>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -53,6 +52,17 @@ void pump()
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
 }
 
+// The bridge as a frame drives it: the pane in front is the stack's current
+// page, rescanned when it changes (LegacyFrame's viewInFrontChanged).
+class StackBridge : public ShortcutBridge {
+public:
+    StackBridge(QWidget* host, QStackedWidget* stack)
+        : ShortcutBridge(host, [stack] { return qobject_cast<QQuickWidget*>(stack->currentWidget()); })
+    {
+        connect(stack, &QStackedWidget::currentChanged, this, &ShortcutBridge::rebindDeferred);
+    }
+};
+
 } // namespace
 
 class ShortcutBridgeTest : public QObject {
@@ -80,7 +90,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         QCOMPARE(mirrorCount(&host), 1);
@@ -105,7 +115,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         QCOMPARE(mirrorCount(&host), 3);
@@ -129,7 +139,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         auto* named = host.findChild<QShortcut*>(QStringLiteral("shortcutBridge.mirror.sc"));
@@ -143,18 +153,14 @@ private slots:
         QCOMPARE(unnamed, 1);
     }
 
-    void nonQuickPaneIsIgnored()
+    // A frame with no QML view in front (a plain widget page) gives none.
+    void noPaneInFrontIsIgnored()
     {
         QWidget host;
-        auto* layout = new QVBoxLayout(&host);
-        auto* stack = new QStackedWidget(&host);
-        layout->addWidget(stack);
-
-        stack->addWidget(new QLabel("plain widget", stack));
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        ShortcutBridge bridge(&host, [] { return nullptr; });
         pump();
 
         QCOMPARE(mirrorCount(&host), 0);
@@ -184,7 +190,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         auto* mirror = host.findChild<QShortcut*>();
@@ -228,7 +234,7 @@ private slots:
         pump();
         QCOMPARE(host.focusWidget(), other);
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         auto* mirror = host.findChild<QShortcut*>();
@@ -262,7 +268,7 @@ private slots:
         other->setFocus();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         auto* mirror = host.findChild<QShortcut*>();
@@ -296,7 +302,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         QObject* qml = findShortcutByObjectName(pane, "sc");
@@ -328,7 +334,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         auto* mirror = host.findChild<QShortcut*>();
@@ -365,7 +371,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         // Only the two pane-wide / app-wide ones get mirrors.
@@ -390,7 +396,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         QCOMPARE(mirrorCount(&host), 2);
@@ -425,7 +431,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
         QCOMPARE(mirrorCount(&host), 2);
 
@@ -460,7 +466,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         const auto mirrors = host.findChildren<QShortcut*>();
@@ -487,7 +493,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
         QCOMPARE(mirrorCount(&host), 0);
 
@@ -533,7 +539,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
 
         QPointer<QShortcut> mirror = host.findChild<QShortcut*>();
@@ -574,7 +580,7 @@ private slots:
         host.show();
         pump();
 
-        ShortcutBridge bridge(&host, stack);
+        StackBridge bridge(&host, stack);
         pump();
         QPointer<QShortcut> first = host.findChild<QShortcut*>();
         QVERIFY(first);

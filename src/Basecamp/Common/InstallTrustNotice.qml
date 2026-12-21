@@ -34,6 +34,10 @@ ColumnLayout {
         readonly property string revokedNames: d.names(p => p.revoked === true && !p.reserved && !p.builtIn
                                                             && !p.backendTaken)
         readonly property string backendTakenNames: d.names(p => p.backendTaken === true)
+        // Not refused, so no line above names them: nobody signed them, or
+        // their signer couldn't be read.
+        readonly property string unsignedNames: d.names(p => p.status === "unsigned" && d.otherwiseUnnamed(p))
+        readonly property string uncheckedNames: d.names(p => p.status === "unknown" && d.otherwiseUnnamed(p))
         // Signed by someone else than the copy they replace, or replacing one
         // nobody signed.
         readonly property var replaced: d.packages.filter(p => !!p.replaces || p.replacesUnverified === true)
@@ -42,6 +46,11 @@ ColumnLayout {
 
         function names(test) {
             return d.packages.filter(test).map(p => p.name).join(", ")
+        }
+
+        function otherwiseUnnamed(p) {
+            return !p.official && !p.builtIn && !p.reserved && !p.backendTaken && !p.checkFailed
+                && !p.revoked && !p.replaces && p.replacesUnverified !== true
         }
 
         function fill(template, values) {
@@ -74,9 +83,12 @@ ColumnLayout {
         shown: !d.pending && d.needsPrompt
         severity: d.blocked || d.replaced.length > 0 || d.publishers.some(p => p.impersonates)
                   ? LogosNotice.Error : LogosNotice.Warning
+        // With no untrusted publisher here, the title says what is wrong instead.
         title: d.blocked ? qsTr("This can't be installed.")
-                         : d.replaced.length > 0 ? qsTr("Something here changes who signed it.")
-                                                 : qsTr("Not everything here is from a publisher you trust.")
+             : d.replaced.length > 0 ? qsTr("Something here changes who signed it.")
+             : d.publishers.length === 0 && d.unsignedNames.length > 0 ? qsTr("Something here isn't signed.")
+             : d.publishers.length === 0 && d.uncheckedNames.length > 0 ? qsTr("Couldn't check who signed something here.")
+             : qsTr("Not everything here is from a publisher you trust.")
         message: {
             const lines = []
             if (!d.blocked)
@@ -88,6 +100,10 @@ ColumnLayout {
             }
             for (let i = 0; i < d.publishers.length; ++i)
                 lines.push(d.describe(d.publishers[i]))
+            if (d.unsignedNames.length > 0)
+                lines.push(d.fill(qsTr("Not signed: %1"), [d.unsignedNames]))
+            if (d.uncheckedNames.length > 0)
+                lines.push(d.fill(qsTr("Couldn't check who signed it: %1"), [d.uncheckedNames]))
             for (let i = 0; i < d.replaced.length; ++i)
                 lines.push(d.replaced[i].replaces
                            ? d.fill(qsTr("%1 is not signed by %2, who signed the version you have."),

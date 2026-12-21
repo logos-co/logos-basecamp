@@ -5,6 +5,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <QVariantMap>
 
 namespace LogosBasecamp {
 
@@ -46,6 +47,11 @@ struct HostProfile {
     // false: a dependency outside its declared version range loads with a
     // warning instead of being refused. A missing dependency still refuses.
     bool enforceDependencyVersions = true;
+
+    // The shell this start loaded, and the one it set aside, if any
+    // (ShellStart::setAside). Set by Window, once it has loaded it.
+    QString runningShell = QStringLiteral("legacy");
+    QVariantMap shellSetAside;
 
     QList<int> availableSections() const;  // ShellSection values
 

@@ -23,12 +23,15 @@
 #include "UIPluginManager.h"
 #include "PackageCoordinator.h"
 #include "SettingsService.h"
+#include "HomeService.h"
 #include "BuildInfo.h"
 #include "utils/BuiltInApps.h"
 #include "utils/CatalogNames.h"
 #include "utils/InstalledPlacement.h"
 #include "utils/LogosBasecampPaths.h"
 #include "utils/RevealInFileManager.h"
+#include "utils/ShellChoice.h"
+#include "utils/ShellStart.h"
 
 #include <QDebug>
 #include <QJSValue>
@@ -72,6 +75,55 @@ void reemit(Sender* sender, Signal signal, Receiver* receiver, Reemitted reemitt
                   "a re-emitted signal must declare every argument of the one it re-emits");
     QObject::connect(sender, signal, receiver, reemitted);
 }
+
+// Home's service on the backend: what the Welcome page asked of it before.
+class BackendHomeHost final : public HomeHost {
+public:
+    BackendHomeHost(MainUIBackend* backend, UIPluginManager* ui) : m_backend(backend), m_ui(ui) {}
+
+    QAbstractItemModel* catalog() const override { return m_backend->appsModel(); }
+    bool catalogLoading() const override { return m_backend->appsLoading(); }
+    QVariantList installedApps() const override { return m_backend->launcherApps(); }
+    QVariantList recentApps() const override { return m_ui->recentApps(); }
+    QVariantList recentlyClosedApps() const override { return m_backend->recentlyClosedApps(); }
+    void refreshCatalog() override { m_backend->requestCatalog(); }
+    // allowFastLaunch: launch when installed, App Manager on it if not.
+    void openApp(const QString& name, const QString& repositoryUrl) override
+    { m_backend->openApp(name, repositoryUrl, true); }
+    // Later, as the sidebar's launcher does: the click that asked is still
+    // being handled.
+    void reopenApp(const QString& name) override
+    {
+        QMetaObject::invokeMethod(m_backend, [backend = QPointer<MainUIBackend>(m_backend), name]() {
+            if (backend) backend->onAppLauncherClicked(name);
+        }, Qt::QueuedConnection);
+    }
+    void showPackage(const QString& name, const QString& repositoryUrl) override
+    { m_backend->showPackageDetails(name, repositoryUrl); }
+    void installPackage(const QString& name, const QString& repositoryUrl) override
+    { m_backend->requestPackageInstall(name, repositoryUrl); }
+    bool showApps(const QString& query) override
+    {
+        if (!offers(ShellSection::AppManager)) return false;
+        if (query.isEmpty())
+            m_backend->setCurrentActiveSectionIndex(ShellSection::AppManager);
+        else
+            m_backend->searchApps(query);
+        return true;
+    }
+    bool showPackages() override
+    {
+        if (!offers(ShellSection::PackageManager)) return false;
+        m_backend->setCurrentActiveSectionIndex(ShellSection::PackageManager);
+        return true;
+    }
+
+private:
+    bool offers(int section) const { return m_backend->availableSections().contains(section); }
+
+    MainUIBackend* const m_backend;
+    UIPluginManager* const m_ui;
+};
 
 // Settings' service on Basecamp's managers.
 class ManagerSettingsHost final : public SettingsHost {
@@ -140,6 +192,11 @@ public:
     QString callModuleMethod(const QString& name, const QString& method,
                              const QString& parametersJson, const QString& argsJson) override
     { return m_core->callMethod(name, method, parametersJson, argsJson); }
+
+    QString chosenShell() const override
+    { return ShellStart::chosen(LogosBasecampPaths::baseDirectory()); }
+    bool chooseShell(const QString& id) override
+    { return ShellStart::choose(LogosBasecampPaths::baseDirectory(), id); }
 
 private:
     CoreModuleManager* m_core;
@@ -262,6 +319,11 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     facts.buildCommits = LogosBasecampBuildInfo::commits();
     facts.userDirectory = QDir::toNativeSeparators(LogosBasecampPaths::baseDirectory());
     facts.repositoryManagement = m_hostProfile.repositoryManagement;
+    for (const ShellChoice::Shell& shell : ShellChoice::shipped())
+        facts.shells.append(QVariantMap{ { QStringLiteral("id"), shell.id },
+                                         { QStringLiteral("name"), shell.name } });
+    facts.runningShell = m_hostProfile.runningShell;
+    facts.shellSetAside = m_hostProfile.shellSetAside;
     m_settings = new SettingsService(
         std::move(facts),
         std::make_unique<ManagerSettingsHost>(m_coreModuleManager, m_uiPluginManager,
@@ -294,6 +356,15 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             [settings = m_settings](const QString&, const QString& message) {
                 settings->onTrustedPublisherChangeFailed(message);
             });
+
+    m_home = new HomeService(m_hostProfile.packageCatalog,
+                             std::make_unique<BackendHomeHost>(this, m_uiPluginManager), this);
+    reemit(this, &MainUIBackend::appsLoadingChanged, m_home, &HomeService::catalogLoadingChanged);
+    reemit(this, &MainUIBackend::launcherAppsChanged, m_home, &HomeService::installedAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::recentAppsChanged,
+           m_home, &HomeService::recentAppsChanged);
+    reemit(this, &MainUIBackend::recentlyClosedAppsChanged,
+           m_home, &HomeService::recentlyClosedAppsChanged);
 
     // Bridges become intent-capable from here on. PluginLoader attaches each
     // ui_qml app's bridge as it loads, before its QML runs.
@@ -417,9 +488,10 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     qDebug() << "MainUIBackend created";
 }
 
-// Settings first: its host reads the managers, which emit as they go.
+// The services first: their hosts read the managers, which emit as they go.
 MainUIBackend::~MainUIBackend()
 {
+    delete m_home;
     delete m_settings;
 }
 
@@ -454,6 +526,7 @@ void MainUIBackend::setCurrentActiveSectionIndex(int index)
 }
 
 QObject* MainUIBackend::settings() const { return m_settings; }
+QObject* MainUIBackend::home() const { return m_home; }
 
 // --- Manager delegations ---------------------------------------------------
 //
@@ -1050,7 +1123,7 @@ QVariantMap MainUIBackend::providerDetailsFor(const QString& packageName) const
     return out;
 }
 
-void MainUIBackend::showPackageDetails(const QString& packageName)
+void MainUIBackend::showPackageDetails(const QString& packageName, const QString& repositoryUrl)
 {
     if (packageName.isEmpty()) return;
 
@@ -1063,8 +1136,11 @@ void MainUIBackend::showPackageDetails(const QString& packageName)
     // all to reach one settings screen — and it has since been deleted in
     // favour of the generic path. Adding a second would be walking backwards.
     // This also means the shell dogfoods the mechanism it asks apps to use.
+    QVariantMap params{{QStringLiteral("name"), packageName}};
+    // Two repositories can list it: the one its tile came from.
+    if (!repositoryUrl.isEmpty()) params.insert(QStringLiteral("repositoryUrl"), repositoryUrl);
     QPointer<MainUIBackend> self(this);
-    askInstallerApp(QStringLiteral("packages.show"), {{QStringLiteral("name"), packageName}},
+    askInstallerApp(QStringLiteral("packages.show"), params,
                     [self, packageName]() {
         if (self) self->showPackageDetailsFallback(packageName);
     });
