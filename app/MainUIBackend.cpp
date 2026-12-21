@@ -270,7 +270,9 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                 // catalog, which is fetched the first time something needs it.
                 if (m_packageCoordinator) m_packageCoordinator->requestCatalog();
                 // Who each app is as the person sees it: a choice is kept
-                // only for those (resolveIntentChooser()).
+                // only for those (resolveIntentChooser()). Each provider says
+                // whether a choice of it can be: the options follow the one
+                // selected, so none is offered that would be dropped.
                 const auto ask = m_chooserAsks.find(id);
                 if (ask != m_chooserAsks.end()) {
                     QStringList names{requester};
@@ -278,7 +280,17 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                         names.append(provider.toMap().value(QStringLiteral("moduleName")).toString());
                     ask->parties = IntentChoices::whoTheyAre(names, intentPartyIdentity());
                 }
-                emit intentChooserRequested(id, intent, requester, providers);
+                const bool requesterKept = ask != m_chooserAsks.end() && canRememberIntentChoice(requester)
+                    && !ask->parties.value(requester).isEmpty();
+                QVariantList shown;
+                for (const QVariant& provider : providers) {
+                    QVariantMap entry = provider.toMap();
+                    const QString name = entry.value(QStringLiteral("moduleName")).toString();
+                    entry.insert(QStringLiteral("canRemember"),
+                                 requesterKept && !ask->parties.value(name).isEmpty());
+                    shown.append(entry);
+                }
+                emit intentChooserRequested(id, intent, requester, shown);
             });
     connect(m_chooserQueue, &IntentChooserQueue::close, this, &MainUIBackend::intentChooserDismissed);
     // Claimed in main.cpp as soon as intents_module loaded; null when it is off.

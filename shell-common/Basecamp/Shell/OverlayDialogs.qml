@@ -156,7 +156,6 @@ Item {
         displayNameLookup: _dialogDeps.displayNameLookup
         detailsLookup: function(name) { return backend.providerDetailsFor(name); }
         installableLookup: function(intent) { return backend.installableProvidersFor(intent); }
-        rememberLookup: function(requester) { return backend.canRememberIntentChoice(requester); }
         onProviderChosen: function(dispatchId, providerName, remember) {
             backend.resolveIntentChooser(dispatchId, providerName, remember);
         }

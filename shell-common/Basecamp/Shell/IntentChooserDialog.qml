@@ -29,8 +29,6 @@ IntentDialog {
     property var detailsLookup:     function (name) { return ({}) }
     // Catalog packages that could service this intent and are not installed.
     property var installableLookup: function (intent) { return [] }
-    // Whether this requester's choice may be remembered (never a link's).
-    property var rememberLookup:    function (requester) { return false }
 
     // ── The request on screen. Read-only: openWith() is the only way in, so
     //    the four fields cannot drift out of step with each other. ───────────
@@ -90,7 +88,6 @@ IntentDialog {
         d.selected      = d.providers.length === 1 ? (d.providers[0].moduleName || "") : ""
         d.answered      = false
         d.remember      = "once"
-        d.canRemember   = root.rememberLookup(d.requesterName) === true
         open()
     }
 
@@ -174,8 +171,26 @@ IntentDialog {
         // around this, so the row never squeezes it.
         readonly property int iconSize: 32
 
+        // How long the choice lasts, as picked. Each provider says whether a
+        // choice of it can be kept (`canRemember`, from the shell): never for
+        // a link's request, nor for an app Basecamp can't tell apart from
+        // another package under its name (#612).
         property string remember: "once"
-        property bool canRemember: false
+        function canRememberFor(name) {
+            for (var i = 0; i < d.providers.length; ++i)
+                if (d.providers[i].moduleName === name)
+                    return d.providers[i].canRemember === true
+            return false
+        }
+        readonly property bool canRememberAny: {
+            for (var i = 0; i < d.providers.length; ++i)
+                if (d.providers[i].canRemember === true)
+                    return true
+            return false
+        }
+        // Picked, and one that can't be kept: only this time, and said so.
+        readonly property bool selectedNotRemembered: d.selected !== "" && !d.canRememberFor(d.selected)
+        readonly property string rememberShown: d.selectedNotRemembered ? "once" : d.remember
 
         // Human phrasing for the shell's own capabilities. Anything else falls
         // back to the raw name rather than inventing wording for a capability
@@ -194,7 +209,7 @@ IntentDialog {
 
         function answer(providerName) {
             d.answered = true
-            root.providerChosen(d.dispatchId, providerName, d.canRemember ? d.remember : "once")
+            root.providerChosen(d.dispatchId, providerName, d.canRememberFor(providerName) ? d.remember : "once")
             root.close()
         }
 
@@ -509,12 +524,13 @@ IntentDialog {
         // Between the list and the Open button: pick the app, then how long
         // the choice lasts, then confirm. Every intent gets all three, since
         // whether one moves value can't be told from its name; the person
-        // decides. Never offered for a link (rememberLookup).
+        // decides. Offered when some provider can be remembered (never for a
+        // link); the options follow the one selected.
         ColumnLayout {
             objectName: "intentChooserRemember"
             Layout.fillWidth: true
             Layout.topMargin: Theme.spacing.small
-            visible: d.canRemember
+            visible: d.canRememberAny
             spacing: 0
 
             Repeater {
@@ -535,19 +551,32 @@ IntentDialog {
                     LogosRadioButton {
                         objectName: "intentChooserRemember_" + option.modelData.key
                         Accessible.name: option.modelData.text
-                        checked: d.remember === option.modelData.key
+                        enabled: !d.selectedNotRemembered
+                        checked: d.rememberShown === option.modelData.key
                         onClicked: d.remember = option.modelData.key
                     }
                     LogosText {
                         Layout.fillWidth: true
+                        enabled: !d.selectedNotRemembered
                         text: option.modelData.text
                         font.pixelSize: Theme.typography.primaryText
-                        color: Theme.palette.text
+                        color: enabled ? Theme.palette.text : Theme.palette.textSubtle
                         wrapMode: Text.Wrap
 
                         TapHandler { onTapped: d.remember = option.modelData.key }
                     }
                 }
+            }
+
+            LogosText {
+                objectName: "intentChooserNotRemembered"
+                Layout.fillWidth: true
+                visible: d.selectedNotRemembered
+                text: qsTr("Basecamp can't confirm who published %1, so this choice can't be remembered.")
+                          .arg(d.selectedName)
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSecondary
+                wrapMode: Text.Wrap
             }
         }
 

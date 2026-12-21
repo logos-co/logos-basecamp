@@ -572,14 +572,14 @@ TestCase {
         dlg.destroy();
     }
 
-    // How long the choice lasts travels with the answer, and only where the
-    // shell said it may be remembered.
+    // How long the choice lasts travels with the answer, and only for a
+    // provider the shell said may be remembered.
     function test_the_remember_option_travels_with_the_answer() {
         var dlg = dialogComp.createObject(testCase);
-        dlg.rememberLookup = function (requester) { return requester === "chat_ui"; };
         var spy = chosenSpy.createObject(testCase, { target: dlg });
-        dlg.openWith({ dispatchId: "d-app", intent: "wallet.send",
-                       requesterName: "chat_ui", providers: testCase.oneProvider });
+        dlg.openWith({ dispatchId: "d-app", intent: "wallet.send", requesterName: "chat_ui",
+                       providers: [{ moduleName: "wallet_a", displayName: "Wallet A", iconSource: "",
+                                     canRemember: true }] });
         waitForRendering(testCase);
 
         var app = null;
@@ -599,10 +599,51 @@ TestCase {
         dlg.destroy();
     }
 
-    // A link's request is caused by a web page: nothing is remembered for it.
+    // "Always" follows the selected app (#612): one Basecamp can't tell apart
+    // from another package under its name (a revoked or malformed key, its
+    // record not read yet) isn't remembered, and the dialog says so before
+    // Open rather than dropping the choice afterwards.
+    function test_remember_follows_the_selected_provider() {
+        var dlg = dialogComp.createObject(testCase);
+        var spy = chosenSpy.createObject(testCase, { target: dlg });
+        dlg.openWith({ dispatchId: "d-sel", intent: "wallet.send", requesterName: "chat_ui",
+                       providers: [
+                           { moduleName: "wallet_a", displayName: "Wallet A", iconSource: "", canRemember: true },
+                           { moduleName: "wallet_b", displayName: "Wallet B", iconSource: "", canRemember: false }
+                       ] });
+        waitForRendering(testCase);
+
+        var group = deepFind(dlg.contentItem, "intentChooserRemember");
+        tryVerify(function () { return group !== null && group.visible; }, 5000,
+                  "offered: one of the apps can be remembered");
+        var always = deepFind(dlg.contentItem, "intentChooserRemember_app");
+        var once = deepFind(dlg.contentItem, "intentChooserRemember_once");
+        var note = deepFind(dlg.contentItem, "intentChooserNotRemembered");
+        verify(note !== null, "the dialog has a line for an app it can't remember");
+
+        mouseClick(deepFind(dlg.contentItem, "intentProvider_wallet_a"));
+        tryVerify(function () { return always.enabled && !note.visible; }, 5000, "Wallet A can be remembered");
+        mouseClick(always);
+        verify(always.checked);
+
+        mouseClick(deepFind(dlg.contentItem, "intentProvider_wallet_b"));
+        tryVerify(function () { return note.visible; }, 5000, "says Wallet B won't be remembered");
+        compare(note.text, "Basecamp can't confirm who published Wallet B, so this choice can't be remembered.");
+        verify(!always.enabled, "no Always for Wallet B");
+        verify(once.checked && !always.checked, "this time only, as it will be");
+
+        mouseClick(deepFind(dlg.footerItem, "intentChooserConfirm"));
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][1], "wallet_b");
+        compare(spy.signalArguments[0][2], "once", "nothing asks to remember what can't be");
+        spy.destroy();
+        dlg.destroy();
+    }
+
+    // A link's request is caused by a web page: the shell marks no provider
+    // as one to remember, and nothing is offered.
     function test_nothing_is_remembered_for_a_link() {
         var dlg = dialogComp.createObject(testCase);
-        dlg.rememberLookup = function (requester) { return false; };
         var spy = chosenSpy.createObject(testCase, { target: dlg });
         dlg.openWith({ dispatchId: "d-link", intent: "wallet.send",
                        requesterName: "logos_link", providers: testCase.oneProvider });

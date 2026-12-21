@@ -3254,17 +3254,12 @@ test("intents: a remembered choice answers without the chooser, and says so", as
   if (!overlay) throw new Error("shell overlay not found");
   const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
 
-  // A link's request is a web page's doing: never remembered.
-  assertEq(await evalOn(app, overlay.id, 'backend.canRememberIntentChoice("logos_link")'), false,
-           "remembering for a link");
-  assertEq(await evalOn(app, overlay.id, 'backend.canRememberIntentChoice("intent_requester_demo")'), true,
-           "remembering for an app");
-  // Nothing installed to hold "this app" to.
-  assertEq(await evalOn(app, overlay.id, 'backend.canRememberIntentChoice("no_such_app")'), false,
-           "remembering for an app that isn't installed");
-
   await ask();
   await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
+  // Both apps are installed and known: each can be remembered.
+  assertEq(await evalOn(app, overlay.id,
+                        "intentChooserDialog.providers.map((p) => p.moduleName + ':' + p.canRemember).sort().join(' ')"),
+           "intent_provider_a:true intent_provider_b:true", "which providers can be remembered");
   const always = await findByObjectName(app.inspector, "intentChooserRemember_app");
   if (!always) throw new Error("the chooser offers no Always option");
   await app.inspector.send("click", { objectId: always.id });
