@@ -16,7 +16,7 @@ public:
     // online, currentVisibleApp).
     QObject backend;
     int section = ShellSection::Workspace;
-    QStringList loaded, unloaded, restarted;
+    QStringList opened, loaded, unloaded, restarted;
     QString visibleApp;
     IShellObserver* observer = nullptr;
     QTemporaryDir themes;
@@ -30,6 +30,7 @@ public:
         section = index;
         if (observer) observer->onSectionIndexChanged(index);
     }
+    void openApp(const QString& name) override { opened << name; }
     void loadUiModule(const QString& name) override { loaded << name; }
     void unloadUiModule(const QString& name) override { unloaded << name; }
     void restartUiModule(const QString& name) override { restarted << name; }

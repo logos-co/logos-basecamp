@@ -1,66 +1,48 @@
-// srcdeps: ShellCore.cpp ShellFrame.cpp ShellDevQml.cpp ShellPicture.cpp ShortcutBridge.cpp
+// srcdeps: ShellCore.cpp ShellFrame.cpp ShellModel.cpp ShellDevQml.cpp ShellPicture.cpp ShortcutBridge.cpp
 // libdeps: Logos::DesignSystem
 //
-// ShellCore driven through a frame of the test's own: what the host says, by
-// widget, reaches the frame by app name, and what the frame says reaches the
-// host. No Legacy code is built in. The shell's QML isn't in unit tests, so
-// the core's views load nothing here; tests/qml and the UI tests cover them.
+// ShellCore with a frame of the test's own: what the host says, by widget,
+// becomes the model's state, by app name, and what the frame asks through the
+// model reaches the host. No Legacy code is built in. The shell's QML isn't
+// in unit tests, so the core's views load nothing here; tests/qml and the UI
+// tests cover them.
 
 #include "DefaultApps.h"
 #include "ShellCore.h"
+#include "ShellModel.h"
 #include "ShellSections.h"
 #include "fake_shell_host.h"
 
-#include <QHash>
 #include <QPointer>
 #include <QQuickWidget>
 #include <QShortcut>
+#include <QSignalSpy>
 #include <QtTest/QtTest>
 
 namespace {
 
-// Writes down what it's told.
+// Places nothing: what is in front is the test's to say, or a stopped app's
+// panel, which takes its view's place unannounced.
 class FakeFrame : public ShellFrame {
 public:
     explicit FakeFrame(const ShellFrameParts& parts)
-        : ShellFrame(parts.parent), host(parts.host), settingsView(parts.settingsView),
-          area(new QWidget(this))
-    {}
+        : ShellFrame(parts), given(parts), area(new QWidget(this))
+    {
+        connect(parts.model, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex& row) {
+            const ShellModel::App& app = model()->at(row.row());
+            if (app.stopped) front = qobject_cast<QQuickWidget*>(views().stoppedPanel(app.name));
+        });
+    }
+    ~FakeFrame() override
+    {
+        if (!closesOnItsWayOut.isEmpty()) model()->close(closesOnItsWayOut);
+    }
 
-    IShellHost* host;
-    QWidget* settingsView;
+    ShellFrameParts given;
     QWidget* area;
-    QStringList calls;
-    QHash<QString, QWidget*> views;
-    QStringList kept;
-    bool holdsStopped = true;
-    QPointer<QWidget> lastPanel;
     QPointer<QQuickWidget> front;
+    QString closesOnItsWayOut;
 
-    void showApp(const QString& name, QWidget* view) override
-    {
-        calls << "showApp " + name;
-        views.insert(name, view);
-    }
-    void focusApp(const QString& name) override { calls << "focusApp " + name; }
-    void removeApp(const QString& name) override
-    {
-        calls << "removeApp " + name;
-        views.remove(name);
-    }
-    // The panel takes the view's place in front, unannounced.
-    bool showStopped(const QString& name, QWidget* panel) override
-    {
-        calls << "showStopped " + name;
-        lastPanel = panel;
-        if (!holdsStopped) return false;
-        panel->setParent(this);
-        front = qobject_cast<QQuickWidget*>(panel);
-        return true;
-    }
-    bool keepsOpen(const QString& name) const override { return kept.contains(name); }
-    void showWorkspace() override { calls << "showWorkspace"; }
-    void showSettings() override { calls << "showSettings"; }
     QQuickWidget* viewInFront() const override { return front; }
     QWidget* contentArea() const override { return area; }
 };
@@ -72,6 +54,7 @@ struct Shell {
         frame = new FakeFrame(parts);
         return frame;
     }};
+    ShellModel& model() { return *core.model(); }
 };
 
 QString sectionApp(int section)
@@ -103,50 +86,100 @@ class ShellCoreTest : public QObject {
     Q_OBJECT
 
 private slots:
-    void theFrameIsTheCoresAndPlacesSettings()
+    void theFrameIsTheCoresAndHasItsParts()
     {
         Shell shell;
         QVERIFY(shell.frame);
         QCOMPARE(shell.frame->parentWidget(), &shell.core);
-        QCOMPARE(shell.frame->host, &shell.host);
-        QVERIFY(shell.frame->settingsView);
+        QCOMPARE(shell.frame->given.model, shell.core.model());
+        QCOMPARE(shell.frame->given.views, &shell.core.views());
+        QVERIFY(shell.core.views().settings());
+        QCOMPARE(shell.frame->given.backend, &shell.host.backend);
         QCOMPARE(shell.host.observer, static_cast<IShellObserver*>(&shell.core));
     }
 
-    void anAppReachesTheFrameByName()
+    void theCoreStartsWhereTheHostIs()
     {
-        Shell shell;
-        QWidget view, other;
-        shell.core.onPluginWindowRequested(&view, "chat_ui");
-        QCOMPARE(shell.frame->views.value("chat_ui"), &view);
-
-        shell.core.onPresentAppRequested(&view);
-        shell.core.onPresentAppRequested(&other);   // never shown: nothing
-        shell.core.onPluginWindowRemoveRequested(&view);
-        shell.core.onPresentAppRequested(&view);    // gone: nothing
-        shell.core.onPluginWindowRemoveRequested(&view);
-        QCOMPARE(shell.frame->calls,
-                 (QStringList{"showApp chat_ui", "focusApp chat_ui", "removeApp chat_ui"}));
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QVERIFY(!apps.isEmpty());
+        FakeShellHost host;
+        host.section = ShellSection::AppManager;
+        ShellCore core(&host, [](const ShellFrameParts& parts) { return new FakeFrame(parts); });
+        QCOMPARE(core.model()->destination(), int(ShellSection::AppManager));
+        QCOMPARE(host.loaded, QStringList{apps});
     }
 
-    void sectionsReachTheFrame()
+    void anAppIsInTheModelByName()
+    {
+        Shell shell;
+        shell.host.setCurrentSectionIndex(ShellSection::Settings);
+        QWidget view, other;
+        shell.core.onPluginWindowRequested(&view, "chat_ui");
+        const ShellModel::App* app = shell.model().app("chat_ui");
+        QVERIFY(app);
+        QCOMPARE(app->title, QString("chat_ui"));
+        QCOMPARE(app->section, int(ShellSection::Workspace));
+        QVERIFY(!app->stopped);
+        QCOMPARE(shell.core.views().view("chat_ui"), &view);
+        // A new app shows, in the workspace.
+        QCOMPARE(shell.model().destination(), int(ShellSection::Workspace));
+
+        // Presented from elsewhere: the workspace, then the app.
+        shell.host.setCurrentSectionIndex(ShellSection::Settings);
+        shell.core.onPresentAppRequested(&view);
+        QCOMPARE(shell.model().destination(), int(ShellSection::Workspace));
+        QCOMPARE(shell.model().front(), QString("chat_ui"));
+        QCOMPARE(shell.host.visibleApp, QString("chat_ui"));
+        shell.core.onPresentAppRequested(&other);   // never shown: nothing
+        QCOMPARE(shell.model().front(), QString("chat_ui"));
+
+        shell.core.onPluginWindowRemoveRequested(&view);
+        QVERIFY(!shell.model().app("chat_ui"));
+        QVERIFY(!shell.core.views().view("chat_ui"));
+        QCOMPARE(shell.model().front(), QString());
+        QCOMPARE(shell.host.visibleApp, QString());
+        shell.core.onPresentAppRequested(&view);    // gone: nothing
+        shell.core.onPluginWindowRemoveRequested(&view);
+        QCOMPARE(shell.model().front(), QString());
+    }
+
+    // Asked to present the app in front, the frame hears it again: its own
+    // word of what is in front may come a turn late.
+    void presentingTheAppInFrontAnnouncesItAgain()
+    {
+        Shell shell;
+        QWidget view;
+        shell.core.onPluginWindowRequested(&view, "chat_ui");
+        QSignalSpy fronts(shell.core.model(), &ShellModel::frontChanged);
+        shell.core.onPresentAppRequested(&view);
+        shell.core.onPresentAppRequested(&view);
+        QCOMPARE(fronts.size(), 2);
+    }
+
+    void sectionsAreTheDestination()
     {
         Shell shell;
         const QString apps = sectionApp(ShellSection::AppManager);
         QVERIFY(!apps.isEmpty());
 
         shell.host.setCurrentSectionIndex(ShellSection::Settings);
-        shell.host.setCurrentSectionIndex(ShellSection::Workspace);
+        QCOMPARE(shell.model().destination(), int(ShellSection::Settings));
         shell.host.setCurrentSectionIndex(ShellSection::AppManager);
-        QCOMPARE(shell.frame->calls,
-                 (QStringList{"showSettings", "showWorkspace", "focusApp " + apps}));
-        // Its app loads on the first visit only.
+        QCOMPARE(shell.model().destination(), int(ShellSection::AppManager));
+        // Its app loads on the first visit only, and shows in its section.
         QCOMPARE(shell.host.loaded, QStringList{apps});
         QWidget view;
         shell.core.onPluginWindowRequested(&view, apps);
+        QCOMPARE(shell.model().app(apps)->section, int(ShellSection::AppManager));
+        QCOMPARE(shell.model().destination(), int(ShellSection::AppManager));
         shell.host.setCurrentSectionIndex(ShellSection::Workspace);
         shell.host.setCurrentSectionIndex(ShellSection::AppManager);
         QCOMPARE(shell.host.loaded, QStringList{apps});
+
+        // Presented: its section.
+        shell.host.setCurrentSectionIndex(ShellSection::Workspace);
+        shell.core.onPresentAppRequested(&view);
+        QCOMPARE(shell.model().destination(), int(ShellSection::AppManager));
     }
 
     // Standalone mode has no Package Manager: the workspace instead.
@@ -155,35 +188,77 @@ private slots:
         Shell shell;
         shell.host.backend.setProperty("availableSections",
             QVariantList{int(ShellSection::Workspace), int(ShellSection::Settings)});
+        shell.host.setCurrentSectionIndex(ShellSection::Settings);
         shell.host.section = ShellSection::PackageManager;
         shell.core.onSectionIndexChanged(ShellSection::PackageManager);
         QCOMPARE(shell.host.section, int(ShellSection::Workspace));
-        QCOMPARE(shell.frame->calls, QStringList{"showWorkspace"});
+        QCOMPARE(shell.model().destination(), int(ShellSection::Workspace));
         QVERIFY(shell.host.loaded.isEmpty());
     }
 
-    void theFrameReachesTheHost()
+    // There, its app is docked like any other, so its stopped panel offers
+    // Close (a section's offers Reopen only).
+    void aSectionAppIsDockedWhereTheHostDoesntOfferIt()
     {
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        QVERIFY(!packages.isEmpty());
         Shell shell;
-        emit shell.frame->closeRequested("chat_ui");
-        emit shell.frame->appInFront("notes_ui");
-        QCOMPARE(shell.host.unloaded, QStringList{"chat_ui"});
-        QCOMPARE(shell.host.visibleApp, QString("notes_ui"));
+        shell.host.backend.setProperty("availableSections",
+            QVariantList{int(ShellSection::Workspace), int(ShellSection::Settings)});
+        QWidget view;
+        shell.core.onPluginWindowRequested(&view, packages);
+        QCOMPARE(shell.model().app(packages)->section, int(ShellSection::Workspace));
     }
 
-    void aStoppedAppsPanelGoesToTheFrame()
+    // Standalone mode opening a section's app as the app under development.
+    void aSectionAppArrivingInFrontShowsItsSection()
+    {
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        Shell shell;
+        shell.host.backend.setProperty("currentVisibleApp", packages);
+        QWidget view;
+        shell.core.onPluginWindowRequested(&view, packages);
+        QCOMPARE(shell.model().destination(), int(ShellSection::PackageManager));
+    }
+
+    void theFramesRequestsReachTheHost()
+    {
+        Shell shell;
+        QWidget chat, notes;
+        shell.core.onPluginWindowRequested(&chat, "chat_ui");
+        shell.core.onPluginWindowRequested(&notes, "notes_ui");
+        ShellModel& model = shell.model();
+
+        model.close("chat_ui");
+        QCOMPARE(shell.host.unloaded, QStringList{"chat_ui"});
+        model.bringToFront("notes_ui");
+        QCOMPARE(shell.host.visibleApp, QString("notes_ui"));
+        model.navigate(ShellSection::Settings);
+        QCOMPARE(shell.host.section, int(ShellSection::Settings));
+        QCOMPARE(model.destination(), int(ShellSection::Settings));
+        // After the click that asked.
+        model.open("chat_ui");
+        QVERIFY(shell.host.opened.isEmpty());
+        QTRY_COMPARE(shell.host.opened, QStringList{"chat_ui"});
+    }
+
+    void aStoppedAppIsStoppedInTheModel()
     {
         Shell shell;
         QWidget view;
         shell.core.onPluginWindowRequested(&view, "chat_ui");
         shell.core.onAppStopped(&view, "chat_ui");
-        QCOMPARE(shell.frame->calls, (QStringList{"showApp chat_ui", "showStopped chat_ui"}));
-        QVERIFY(shell.frame->lastPanel);
+        QVERIFY(shell.model().app("chat_ui")->stopped);
+        QPointer<QWidget> panel = shell.core.views().stoppedPanel("chat_ui");
+        QVERIFY(panel);
         pump();
-        QVERIFY(shell.frame->lastPanel);   // the frame's now
+        QVERIFY(panel);   // the core's until its app goes
 
+        // Once only, and only for an open app.
+        shell.core.onAppStopped(&view, "chat_ui");
+        QCOMPARE(shell.core.views().stoppedPanel("chat_ui"), panel.data());
         shell.core.onAppStopped(nullptr, "notes_ui");
-        QCOMPARE(shell.frame->calls.size(), 2);
+        QVERIFY(!shell.core.views().stoppedPanel("notes_ui"));
     }
 
     // Word that an earlier view of the app stopped must not cover the view
@@ -194,22 +269,25 @@ private slots:
         QWidget earlier, later, never;
         shell.core.onPluginWindowRequested(&earlier, "chat_ui");
         shell.core.onPluginWindowRequested(&later, "chat_ui");
+        QCOMPARE(shell.model().rowCount(), 1);
+        QCOMPARE(shell.core.views().view("chat_ui"), &later);
         shell.core.onAppStopped(&earlier, "chat_ui");
         shell.core.onAppStopped(&never, "notes_ui");
-        QCOMPARE(shell.frame->calls, (QStringList{"showApp chat_ui", "showApp chat_ui"}));
+        QVERIFY(!shell.model().app("chat_ui")->stopped);
         shell.core.onAppStopped(&later, "chat_ui");
-        QCOMPARE(shell.frame->calls.last(), QString("showStopped chat_ui"));
+        QVERIFY(shell.model().app("chat_ui")->stopped);
     }
 
-    void aStoppedPanelNothingHoldsIsDeleted()
+    void aStoppedPanelGoesWithItsApp()
     {
         Shell shell;
-        shell.frame->holdsStopped = false;
         QWidget view;
         shell.core.onPluginWindowRequested(&view, "chat_ui");
         shell.core.onAppStopped(&view, "chat_ui");
-        QVERIFY(shell.frame->lastPanel);
-        QTRY_VERIFY(!shell.frame->lastPanel);
+        QPointer<QWidget> panel = shell.core.views().stoppedPanel("chat_ui");
+        QVERIFY(panel);
+        shell.core.onPluginWindowRemoveRequested(&view);
+        QTRY_VERIFY(!panel);
     }
 
     // The shortcuts in force are those of the frame's view in front.
@@ -284,6 +362,36 @@ private slots:
             host.setObserver(&core);
         }
         QVERIFY(!host.observer);
+    }
+
+    // The core watches the frame's content (for the offline notice). The
+    // frame goes first, and is no longer asked for its content as it goes:
+    // a half-destroyed frame has no contentArea() to call.
+    void theFrameGoesFirstUnasked()
+    {
+        FakeShellHost host;
+        host.backend.setProperty("online", false);
+        {
+            ShellCore core(&host, [](const ShellFrameParts& parts) { return new FakeFrame(parts); });
+            core.show();
+            QVERIFY(QTest::qWaitForWindowExposed(&core));
+        }
+        QVERIFY(!host.observer);
+    }
+
+    // The frame goes before the model it binds to, and nothing it asks on
+    // its way out reaches the host.
+    void whatTheFrameAsksOnItsWayOutGoesNowhere()
+    {
+        FakeShellHost host;
+        {
+            ShellCore core(&host, [](const ShellFrameParts& parts) {
+                auto* frame = new FakeFrame(parts);
+                frame->closesOnItsWayOut = QStringLiteral("chat_ui");
+                return frame;
+            });
+        }
+        QVERIFY(host.unloaded.isEmpty());
     }
 };
 

@@ -1,8 +1,9 @@
 // The shell core (src/ShellCore.*) has no branch for any one shell: it names
 // no frame but ShellFrame, and none of Legacy's parts. No frame holds what is
 // the core's: the dialogs, onboarding, the offline notice, "app stopped",
-// Settings, the theme manager and its safe start, shortcuts. A frame is a
-// src/*Frame.{h,cpp} other than ShellFrame. Comments don't count; strings
+// Settings, the theme manager and its safe start, shortcuts. Nor does a frame
+// reach the host: it asks through the model, which doesn't either. A frame is
+// a src/*Frame.{h,cpp} other than ShellFrame. Comments don't count; strings
 // (a QML file's URL) do.
 
 #include "boundary_check.h"
@@ -73,6 +74,17 @@ private slots:
         QStringList found;
         for (const QString& file : frameFiles())
             found << crossings(file, read(file), kCoreParts);
+        QVERIFY2(found.isEmpty(), qPrintable(found.join('\n')));
+    }
+
+    void noFrameNorTheModelReachesTheHost()
+    {
+        QStringList found;
+        const QStringList files = frameFiles() + QStringList{"ShellFrame.h", "ShellFrame.cpp",
+                                                             "ShellModel.h", "ShellModel.cpp",
+                                                             "ShellViews.h"};
+        for (const QString& file : files)
+            found << crossings(file, read(file), {"IShellHost", "IShellObserver"});
         QVERIFY2(found.isEmpty(), qPrintable(found.join('\n')));
     }
 

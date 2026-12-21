@@ -34,7 +34,7 @@ class QWidget;
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Bump on ANY vtable change to IShellHost or IShellObserver.
-constexpr int IShellHost_abi = 4;
+constexpr int IShellHost_abi = 5;
 
 // Host → shell notifications. Implemented shell-side by ShellCore.
 //
@@ -83,6 +83,8 @@ public:
     virtual int  currentSectionIndex() const = 0;
     virtual void setCurrentSectionIndex(int index) = 0;
 
+    // An app from a launcher: started, or brought to the front if open.
+    virtual void openApp(const QString& name) = 0;
     virtual void loadUiModule(const QString& name) = 0;
     virtual void unloadUiModule(const QString& name) = 0;
     // Close and reopen an app, in order (a stopped app's "Reopen").

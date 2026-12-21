@@ -68,6 +68,11 @@ void ShellHostAdapter::setCurrentSectionIndex(int index)
     if (m_backend) m_backend->setCurrentActiveSectionIndex(index);
 }
 
+void ShellHostAdapter::openApp(const QString& name)
+{
+    if (m_backend) m_backend->onAppLauncherClicked(name);
+}
+
 void ShellHostAdapter::loadUiModule(const QString& name)
 {
     if (m_backend) m_backend->loadUiModule(name);

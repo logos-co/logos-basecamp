@@ -2,8 +2,8 @@
 
 #include "IShellHost.h"
 #include "ShellFrame.h"
+#include "ShellViews.h"
 
-#include <QHash>
 #include <QPointer>
 #include <QWidget>
 #include <functional>
@@ -12,15 +12,17 @@
 class QQuickWidget;
 class QTimer;
 namespace Logos { class ThemeManager; }
+class ShellModel;
 class ShellPicture;
 class ThemeSafeStart;
 class ShortcutBridge;
 
 // ShellCore — what every shell has: the dialogs, first-run onboarding, the
 // offline notice, "app stopped", the theme (manager, safe start, picture),
-// shortcuts, and Settings, which answers the shell's intents. The layout is
-// a ShellFrame (Legacy's: LegacyFrame), driven by app name; the core has no
-// branch for any one of them (tests/shell_core_boundary_test.cpp).
+// shortcuts, and Settings, which answers the shell's intents. It keeps the
+// ShellModel true to the host, and takes the model's requests to it. The
+// layout is a ShellFrame (Legacy's: LegacyFrame), bound to the model; the core
+// has no branch for any one of them (tests/shell_core_boundary_test.cpp).
 //
 // Holds exactly one host-side pointer, an IShellHost*: no LogosAPI*, no
 // QtLogosCore*, no MainUIBackend*. QML reaches the backend as an opaque
@@ -38,6 +40,8 @@ public:
     ~ShellCore();
 
     ShellFrame* frame() const { return m_frame; }
+    ShellModel* model() const { return m_model; }
+    const ShellViews& views() const { return m_views; }
 
     // Stops the host from calling back into this object. Idempotent:
     // MainShellView::destroyShell() calls it before deleting, and the
@@ -47,7 +51,7 @@ public:
 
     // ── IShellObserver ──────────────────────────────────────────────────────
     void onSectionIndexChanged(int index) override;
-    // The host's "show the apps" after a load: the frame's showApp decides.
+    // The host's "show the apps" after a load: an app's arrival decides.
     void onNavigateToApps() override {}
     void onPluginWindowRequested(QWidget* widget, const QString& title) override;
     void onPluginWindowRemoveRequested(QWidget* widget) override;
@@ -66,6 +70,7 @@ private slots:
     // intercepting when one is.
     void onOverlayActiveChanged(bool active);
     void onTooltipRequested(const QString& text, const QPointF& at);
+    void onFrontChanged();
     void onOnboardingFinished();
     void onOnlineChanged();
     void closeOfflineToast();
@@ -76,19 +81,20 @@ private slots:
 
 private:
     QQuickWidget* makeSettingsView();
-    QQuickWidget* makeAppStoppedPanel(const QString& name);
-    // The name the view was shown under; empty if not shown.
-    QString nameOf(const QWidget* view) const;
+    QQuickWidget* makeAppStoppedPanel(const QString& name, bool closable);
+    // Where an app shows: its section where the host offers it, else the
+    // workspace.
+    int sectionFor(const QString& name) const;
+    void connectModel();
     void setupOverlays();
 
     // Not owned — Window owns it and it outlives this widget.
     IShellHost* m_host;
 
+    ShellModel* m_model = nullptr;
+    // The widgets behind the model's names, for the frame to place.
+    ShellViews m_views;
     ShellFrame* m_frame = nullptr;
-
-    // The apps' views by name, as the host handed them over. QPointer: the
-    // host deleteLater()s a view on unload.
-    QHash<QString, QPointer<QWidget>> m_views;
 
     // Settings, with Appearance; placed by the frame.
     QQuickWidget* m_settingsView = nullptr;
