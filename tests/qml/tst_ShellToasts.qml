@@ -34,12 +34,13 @@ TestCase {
     }
 
     // A core module has no screen to switch to: nothing on screen changes, so
-    // the toast says who answered rather than a switch that never happens.
-    function test_a_provider_with_no_screen_is_said_to_answer() {
+    // the toast says where the request went rather than a switch that never
+    // happens. Not "answered": the toast comes before any answer does.
+    function test_a_provider_with_no_screen_is_said_to_be_sent_it() {
         var toasts = createTemporaryObject(toastsComp, testCase);
         toasts.showSwitched("Notary", "doc.sign", "Intent Requester", false);
         verify(toasts.switched.shown);
-        compare(toasts.switched.title, "Answered by Notary");
+        compare(toasts.switched.title, "Sent to Notary");
         compare(toasts.switched.message, "To answer doc.sign for Intent Requester.");
     }
 

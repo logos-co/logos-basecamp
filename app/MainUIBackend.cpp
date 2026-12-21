@@ -1079,12 +1079,11 @@ void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
     routeIntentChoice(dispatchId, providerName);
 }
 
-void MainUIBackend::routeIntentChoice(const QString& dispatchId, const QString& providerName)
+bool MainUIBackend::routeIntentChoice(const QString& dispatchId, const QString& providerName)
 {
     if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
-        m_intentsHost->choose(dispatchId, providerName);
-    else if (m_intentBroker)
-        m_intentBroker->resolveChooser(dispatchId, providerName);
+        return m_intentsHost->choose(dispatchId, providerName);
+    return m_intentBroker && m_intentBroker->resolveChooser(dispatchId, providerName);
 }
 
 void MainUIBackend::cancelIntentChooser(const QString& dispatchId)
@@ -1288,14 +1287,18 @@ void MainUIBackend::requestIntentChooser(const QString& id, const QString& inten
     }
     // Answered as the person said to, and said so every time: switching apps
     // without a click is dramatic even when approved before. A provider with
-    // no screen (a core module) is named too: nothing else would show that it
-    // answered.
+    // no screen (a core module) is named too: nothing else would show that the
+    // request went to it. Only once it did: a requester that gave up meanwhile
+    // sent nothing anywhere.
     const bool shown = remembered == kShellName
         || (m_uiPluginManager && m_uiPluginManager->uiPluginMetadataSnapshot().contains(remembered));
-    emit intentSwitched(displayNameFor(remembered), intent, displayNameFor(requester), shown);
+    const QString providerLabel = displayNameFor(remembered);
+    const QString requesterLabel = displayNameFor(requester);
     // Not from inside the broker's present() call.
-    QMetaObject::invokeMethod(this, [this, id, remembered]() { routeIntentChoice(id, remembered); },
-                              Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, [this, id, remembered, intent, providerLabel, requesterLabel, shown]() {
+        if (routeIntentChoice(id, remembered))
+            emit intentSwitched(providerLabel, intent, requesterLabel, shown);
+    }, Qt::QueuedConnection);
 }
 
 void MainUIBackend::withdrawIntentChooser(const QString& id)

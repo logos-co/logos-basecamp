@@ -31,10 +31,11 @@ Item {
 
     // A remembered choice routed a request without the chooser. A provider
     // with no screen (a core module) answers where nothing on screen changes,
-    // so the toast says who answered rather than a switch.
+    // so the toast says where the request went rather than a switch; not
+    // "answered", which it hasn't yet.
     function showSwitched(providerLabel, intent, requesterLabel, providerShown) {
         linkFailedToast.hide()
-        intentSwitchedToast.show(d.fill(providerShown ? qsTr("Switching to %1") : qsTr("Answered by %1"),
+        intentSwitchedToast.show(d.fill(providerShown ? qsTr("Switching to %1") : qsTr("Sent to %1"),
                                         [providerLabel]),
                                  d.fill(qsTr("To answer %1 for %2."), [intent, requesterLabel]))
     }

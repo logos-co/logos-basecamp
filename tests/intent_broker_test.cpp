@@ -717,9 +717,13 @@ void TestIntentBroker::testChooserResolutionDispatches()
     spin(80);
     const QString dispatchId = spy.first().at(0).toString();
 
-    broker.resolveChooser(dispatchId, QStringLiteral("wallet_b"));
+    QVERIFY(broker.resolveChooser(dispatchId, QStringLiteral("wallet_b")));
     spin(60);
 
+    QCOMPARE(walletB.requests.size(), 1);
+    // Chosen already: a second answer sends nothing, and says so.
+    QVERIFY(!broker.resolveChooser(dispatchId, QStringLiteral("wallet_b")));
+    QVERIFY(!broker.resolveChooser(QStringLiteral("no-such-dispatch"), QStringLiteral("wallet_b")));
     QCOMPARE(walletB.requests.size(), 1);
 }
 

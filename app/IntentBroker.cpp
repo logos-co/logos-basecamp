@@ -366,19 +366,20 @@ void IntentBroker::drainChoiceQueue()
         presentPendingChoice(oldest);
 }
 
-void IntentBroker::resolveChooser(const QString& dispatchId,
+bool IntentBroker::resolveChooser(const QString& dispatchId,
                                   const QString& providerName)
 {
     auto it = m_pending.find(dispatchId);
     if (it == m_pending.end() || it->phase != Phase::AwaitingChoice)
-        return;
+        return false;
 
     if (!m_registry || !m_registry->declaresProvide(providerName, it->intent)) {
         failWithFloor(dispatchId, logos::intent::errUnavailable());
-        return;
+        return false;
     }
 
     chooseProvider(dispatchId, providerName);
+    return true;
 }
 
 void IntentBroker::cancelChooser(const QString& dispatchId)

@@ -424,7 +424,8 @@ private:
     void requestIntentChooser(const QString& id, const QString& intent,
                               const QString& requester, const QVariantList& providers);
     void withdrawIntentChooser(const QString& id);
-    void routeIntentChoice(const QString& id, const QString& provider);
+    // Whether the request went to `provider`: false once it stopped waiting.
+    bool routeIntentChoice(const QString& id, const QString& provider);
     std::function<QString(const QString&)> intentPartyIdentity() const;
     std::optional<QStringList> providesNow(const QString& provider) const;
     // Whether a choice for this requester may be remembered: never for a
