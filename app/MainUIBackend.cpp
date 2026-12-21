@@ -311,6 +311,12 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             m_confirmations, &ConfirmationQueue::activity);
     connect(m_uiPluginManager, &UIPluginManager::installerChangeEnded,
             m_confirmations, &ConfirmationQueue::changeEnded);
+    // Uninstalled on purpose, not for an update: what was remembered for it
+    // goes, so installing it again asks again (#612).
+    connect(m_packageCoordinator, &PackageCoordinator::uninstallConfirmed, this,
+            [this](const QStringList& names) {
+                for (const QString& name : names) m_intentChoices->forget(name);
+            });
     // A change is over once what its update stopped is running again (#596).
     m_confirmations->setSettle([this](const QString& id, bool made, std::function<void()> settled,
                                       std::function<void()> moving) {
@@ -955,6 +961,10 @@ void MainUIBackend::rebuildIntentRegistry()
     for (const QString& problem : problems)
         qWarning().noquote() << "IntentRegistry:" << problem;
 
+    // A remembered choice goes once its provider is installed and no longer
+    // declares the intent (#612); one whose provider is missing stays.
+    m_intentChoices->dropUndeclared([this](const QString& provider) { return providesNow(provider); });
+
     // THE COLD-START GATE, and it must skip the bootstrap call above.
     //
     // A URL that launched the app has been sitting in the inbox since main().
@@ -1280,6 +1290,39 @@ void MainUIBackend::withdrawIntentChooser(const QString& id)
 {
     m_chooserAsks.remove(id);
     m_chooserQueue->withdraw(id);
+}
+
+// What `provider` declares in what is installed now: an app's own
+// metadata.json (the QML path) with its backend's (intents_module's), or a
+// core module's. nullopt when it isn't installed, or a file can't be read:
+// caught mid-update, which must not cost it its remembered choices.
+std::optional<QStringList> MainUIBackend::providesNow(const QString& provider) const
+{
+    if (provider == kShellName || !m_uiPluginManager) return std::nullopt;
+    QStringList dirs;
+    const QMap<QString, QVariantMap> plugins = m_uiPluginManager->uiPluginMetadataSnapshot();
+    if (plugins.contains(provider)) {
+        const QString installDir = plugins.value(provider).value(QStringLiteral("installDir")).toString();
+        dirs.append(installDir);
+        const QString backend = m_uiPluginManager->backendOfApp(provider);
+        if (!backend.isEmpty()) dirs.append(QDir(installDir).filePath(backend));
+    } else if (m_core) {
+        for (const QJsonValue& v : QJsonDocument::fromJson(m_core->modulesInfoJson().toUtf8()).array()) {
+            const QJsonObject module = v.toObject();
+            if (module.value(QStringLiteral("name")).toString() != provider) continue;
+            const QFileInfo path(module.value(QStringLiteral("path")).toString());
+            dirs.append(path.isDir() ? path.absoluteFilePath() : path.absolutePath());
+            break;
+        }
+    }
+    if (dirs.isEmpty()) return std::nullopt;
+    QStringList declared;
+    for (const QString& dir : dirs) {
+        const std::optional<QStringList> provides = IntentRegistry::providesIn(dir);
+        if (!provides) return std::nullopt;
+        declared += *provides;
+    }
+    return declared;
 }
 
 // Who an app or module is beyond its name, for a remembered choice: its

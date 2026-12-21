@@ -7,6 +7,7 @@
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 
 // What the person told the chooser to remember (#612).
 //
@@ -19,9 +20,12 @@
 // publisher keeps it, another package under either name doesn't get it. A
 // requester's own rule wins over an "any app" one.
 //
-// Nothing drops a rule when its provider goes: an update uninstalls, then
-// installs, and the rule has to be there after. A rule that no longer matches
-// anything just answers nothing; Settings lists and revokes them.
+// Rules go when the person uninstalls an app (not the uninstall half of an
+// update), on either side, so installing it again asks again; and on a
+// rescan, when the provider is installed but no longer declares the intent.
+// A provider that is just missing keeps them: an update uninstalls, then
+// installs, and the rule has to be there after. Settings lists and revokes
+// them.
 //
 // The shell's alone: no app reads the rules, and a request answers exactly as
 // it would through the chooser, so this adds no way to learn what is
@@ -65,6 +69,19 @@ public:
     bool remember(const QString& intent, const QString& requester, const QString& provider,
                   const IdentityOf& identityOf);
     bool revoke(const QString& intent, const QString& requester);
+
+    // The person uninstalled `app` (not the uninstall half of an update):
+    // every rule naming it, as requester or as provider, goes. Installed
+    // again, it is asked about again.
+    bool forget(const QString& app);
+
+    // What a provider declares now, or nullopt when it isn't installed or its
+    // declaration can't be read.
+    using DeclaredBy = std::function<std::optional<QStringList>(const QString& provider)>;
+    // After a rescan: a rule goes when its provider is installed but no longer
+    // declares the intent. One whose provider is missing stays: an update
+    // uninstalls, then installs, and a folder can be moved back.
+    bool dropUndeclared(const DeclaredBy& declaredBy);
 
     const QList<Rule>& rules() const { return m_rules; }
 

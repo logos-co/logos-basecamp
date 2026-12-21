@@ -3669,6 +3669,88 @@ for (const c of matrixCases) {
   if (ctx.repo) await ctx.repo.close();
 }
 
+// ---------------------------------------------------------------------------
+// Remembered intent choices (#612) across an uninstall and an update. An
+// uninstall the person confirmed drops every rule naming the app, on either
+// side, so installing it again asks again; an update, which uninstalls and
+// then installs, keeps them. The rules are seeded into the profile; who each
+// side was doesn't matter here, only which rules are kept.
+
+async function choicesRepo(prefix) {
+  const dir = mkdtempSync(join(tmpdir(), `basecamp-choices-${prefix}-`));
+  const provides = [{ intent: "lifecycle.pick" }];
+  const lgx = (version) => makeLgx({
+    outFile: join(dir, `ic_app-${version}.lgx`), name: "ic_app", version, displayName: "Choice App",
+    provides, variant: process.env.LGX_VARIANT });
+  const files = { app1: lgx("1.0.0"), app2: lgx("2.0.0") };
+  const repo = await serveRepository(dir, Object.values(files), { name: `${prefix}-repo`, displayName: "Choices Repo" });
+  return { dir, repo, files };
+}
+
+const SEEDED_CHOICES = [
+  // ic_app answers lifecycle.pick for any app.
+  { intent: "lifecycle.pick", requester: "*", provider: "ic_app", providerId: "seeded" },
+  // ic_app's own request goes to an app not installed.
+  { intent: "lifecycle.ask", requester: "ic_app", requesterId: "seeded", provider: "elsewhere_app", providerId: "seeded" },
+  // Nothing to do with ic_app.
+  { intent: "lifecycle.ask", requester: "other_app", requesterId: "seeded", provider: "elsewhere_app", providerId: "seeded" },
+];
+const seedChoices = (userDir) => writeFileSync(join(userDir, "intent-choices.json"), JSON.stringify({
+  rules: SEEDED_CHOICES.map((r) => ({ requesterId: "", createdAt: "2026-12-21T00:00:00Z", ...r })) }));
+const keptChoices = (userDir) => {
+  const path = join(userDir, "intent-choices.json");
+  if (!existsSync(path)) return [];
+  return JSON.parse(readFileSync(path, "utf-8")).rules.map((r) => `${r.requester}>${r.intent}>${r.provider}`).sort();
+};
+const ALL_CHOICES = SEEDED_CHOICES.map((r) => `${r.requester}>${r.intent}>${r.provider}`).sort();
+
+for (const c of [
+  { title: "a confirmed uninstall forgets the app's remembered choices, and installing it again asks again",
+    seed: (u, f) => { seedRelease(u, f.app2); seedChoices(u); },
+    run: async ({ app, userDir, note }) => {
+      await clickWhenReady(app, "appManager.details.uninstall");
+      await approveUninstall(app);
+      await app.waitFor(async () => assertEq(onDiskVersion(userDir, "ic_app"), "", "ic_app on disk"),
+                        { timeout: 60000, interval: 300, description: "ic_app to be uninstalled" });
+      await app.waitFor(async () => assertEq(keptChoices(userDir).join(" "), "other_app>lifecycle.ask>elsewhere_app",
+                                             "the choices kept after the uninstall"),
+                        { timeout: 10000, interval: 300, description: "ic_app's choices to go" });
+      // Installed again: nothing remembered for it, so the chooser asks.
+      await clickWhenReady(app, "appManager.details.action");
+      await approveChange(app);
+      await app.waitFor(async () => assertEq(onDiskVersion(userDir, "ic_app"), "2.0.0", "ic_app on disk"),
+                        { timeout: 60000, interval: 300, description: "ic_app to be installed again" });
+      await new Promise((r) => setTimeout(r, 3000));
+      assertEq(keptChoices(userDir).join(" "), "other_app>lifecycle.ask>elsewhere_app",
+               "the choices kept after installing it again");
+      note(`kept: ${keptChoices(userDir).join(", ")}`);
+    } },
+  { title: "an update keeps the app's remembered choices",
+    seed: (u, f) => { seedRelease(u, f.app1); seedChoices(u); },
+    run: async ({ app, userDir, note }) => {
+      await clickWhenReady(app, "appManager.details.action");
+      await approveChange(app);
+      await app.waitFor(async () => assertEq(onDiskVersion(userDir, "ic_app"), "2.0.0", "ic_app on disk"),
+                        { timeout: 60000, interval: 300, description: "ic_app to be updated" });
+      await new Promise((r) => setTimeout(r, 3000));
+      assertEq(keptChoices(userDir).join(" "), ALL_CHOICES.join(" "), "the choices kept after the update");
+      note(`kept: ${keptChoices(userDir).join(", ")}`);
+    } },
+]) {
+  let ctx;
+  try {
+    ctx = await choicesRepo(c.title.split(" ").slice(1, 4).join("-"));
+  } catch (e) {
+    ctx = { skip: `no local HTTPS repository: ${e.message}` };
+  }
+  results.push(await runTest(`intents: ${c.title}`, async (t) => {
+    await openMatrixAppManager(t.app, ctx.repo, "ic_app");
+    assertEq(keptChoices(t.userDir).join(" "), ALL_CHOICES.join(" "), "the seeded choices, before");
+    await c.run(t);
+  }, ctx.skip ? { skip: ctx.skip } : { env: ctx.repo.env, seed: (u) => c.seed(u, ctx.files) }));
+  if (ctx.repo) await ctx.repo.close();
+}
+
 // basecamp#595: Matrix App 2.0.0 needs an mx_module no repository has yet.
 // Its tile offers no upgrade it can't make, and the details say why: the
 // tile offered Upgrade, and the details only that something couldn't be

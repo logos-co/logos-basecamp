@@ -270,6 +270,9 @@ signals:
     // A package's files installed or removed (package_manager's events).
     void packageFilesChanged();
     void uninstallPlanRequested(const QVariantMap& plan);
+    // An uninstall the person confirmed is going ahead: never the uninstall
+    // half of an update (the remembered intent choices naming them go).
+    void uninstallConfirmed(const QStringList& names);
     void dependencyDataReadyChanged();
 
     // Upgrade/Downgrade/Reinstall cascade dialog trigger. Same dependent-

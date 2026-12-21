@@ -76,6 +76,28 @@ bool IntentChoices::revoke(const QString& intent, const QString& requester)
     return true;
 }
 
+bool IntentChoices::forget(const QString& app)
+{
+    if (app.isEmpty()) return false;
+    const qsizetype before = m_rules.size();
+    m_rules.removeIf([&](const Rule& rule) { return rule.requester == app || rule.provider == app; });
+    if (m_rules.size() == before) return false;
+    save();
+    return true;
+}
+
+bool IntentChoices::dropUndeclared(const DeclaredBy& declaredBy)
+{
+    const qsizetype before = m_rules.size();
+    m_rules.removeIf([&](const Rule& rule) {
+        const std::optional<QStringList> declared = declaredBy(rule.provider);
+        return declared && !declared->contains(rule.intent);
+    });
+    if (m_rules.size() == before) return false;
+    save();
+    return true;
+}
+
 void IntentChoices::load()
 {
     if (m_path.isEmpty()) return;

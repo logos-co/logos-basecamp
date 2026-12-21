@@ -702,6 +702,8 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
             cascadeUnloadForPackage(moduleName);
         }
 
+        if (!isUpgrade) emit uninstallConfirmed({moduleName});
+
         // Answering is what tells the requester it may now remove files. If
         // nobody heard — no intent, or a dispatch that already ended, including
         // the case where the cascade just tore down the requester itself — the
@@ -1381,6 +1383,8 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleN
             m_uiPluginManager->teardownUiPluginWidget(moduleName);
         }
     }
+
+    emit uninstallConfirmed(moduleNames);
 
     // Everything in the batch is unloaded — tell the requester it may remove
     // them; if nobody heard, the removal falls to us.

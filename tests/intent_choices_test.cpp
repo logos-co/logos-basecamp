@@ -174,7 +174,8 @@ private slots:
     }
 
     // An app updates by being uninstalled, then installed: in between it is
-    // neither offered nor known. Its rule is there for it after.
+    // neither offered nor known, and nothing forgets it (forget() is for an
+    // uninstall the person asked for). Its rule is there for it after.
     void aRuleSurvivesAnUninstallFollowedByAnInstall()
     {
         Installed installed;
@@ -192,6 +193,73 @@ private slots:
                  QStringLiteral("wallet_b"));
         QCOMPARE(IntentChoices(path).providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()),
                  QStringLiteral("wallet_b"));
+    }
+
+    // #612: the person uninstalled an app (not an update's uninstall, which
+    // keeps its rules, above): every rule naming it goes, on either side.
+    void anUninstallForgetsTheAppOnEitherSide()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        IntentChoices choices(path);
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        choices.remember("wallet.sign", IntentChoices::kAnyApp, "wallet_b", installed.identity());
+        choices.remember("wallet.send", "notes_ui", "wallet_a", installed.identity());
+        choices.remember("chat.open", IntentChoices::kAnyApp, "chat_ui", installed.identity());
+
+        QVERIFY(choices.forget("chat_ui"));
+        QCOMPARE(choices.rules().size(), 2);
+        QVERIFY(choices.forget("wallet_b"));
+        QCOMPARE(choices.rules().size(), 1);
+        QCOMPARE(choices.rules().first().provider, QStringLiteral("wallet_a"));
+        QVERIFY(!choices.forget("wallet_b"));
+        QCOMPARE(IntentChoices(path).rules().size(), 1);
+    }
+
+    // Installed again after an uninstall, by the same publisher: the chooser,
+    // as for an app never chosen.
+    void reinstalledAfterAnUninstallItIsAskedAgain()
+    {
+        Installed installed;
+        IntentChoices choices;
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        const QString wallet = installed.who.take("wallet_b");
+        choices.forget("wallet_b");
+        installed.who.insert("wallet_b", wallet);
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_a", "wallet_b"}, installed.identity()),
+                 QString());
+    }
+
+    // #612: a provider that no longer declares the intent loses its rule for
+    // it. One that is missing (mid-update, its folder moved) or whose
+    // declaration can't be read keeps it.
+    void aProviderThatNoLongerDeclaresTheIntentLosesItsRule()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        IntentChoices choices(path);
+        choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+        choices.remember("wallet.sign", IntentChoices::kAnyApp, "wallet_b", installed.identity());
+        choices.remember("wallet.send", IntentChoices::kAnyApp, "wallet_a", installed.identity());
+        choices.remember("wallet.send", "notes_ui", "wallet_c", installed.identity());
+        choices.remember("chat.open", IntentChoices::kAnyApp, "chat_ui", installed.identity());
+
+        const QHash<QString, QStringList> declared{{"wallet_b", {"wallet.sign"}},   // dropped wallet.send
+                                                   {"chat_ui", {}}};                // declares nothing now
+        // wallet_a missing, wallet_c unreadable: neither can be told.
+        const auto declaredBy = [&](const QString& provider) -> std::optional<QStringList> {
+            if (!declared.contains(provider)) return std::nullopt;
+            return declared.value(provider);
+        };
+        QVERIFY(choices.dropUndeclared(declaredBy));
+        QCOMPARE(choices.rules().size(), 3);
+        for (const IntentChoices::Rule& rule : choices.rules())
+            QVERIFY2(!(rule.provider == "wallet_b" && rule.intent == "wallet.send") && rule.provider != "chat_ui",
+                     qPrintable(rule.provider + " " + rule.intent));
+        QVERIFY(!choices.dropUndeclared(declaredBy));
+        QCOMPARE(IntentChoices(path).rules().size(), 3);
     }
 
     // The requester uninstalled, and a new app installed under its name by

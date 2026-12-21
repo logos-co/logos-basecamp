@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <QAbstractItemModel>
 #include "ICoreRuntime.h"
@@ -429,6 +430,7 @@ private:
     void withdrawIntentChooser(const QString& id);
     void routeIntentChoice(const QString& id, const QString& provider);
     std::function<QString(const QString&)> intentPartyIdentity() const;
+    std::optional<QStringList> providesNow(const QString& provider) const;
     static inline const QString kShellName = QStringLiteral("main_ui");
     ConfirmationQueue*   m_confirmations   = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
