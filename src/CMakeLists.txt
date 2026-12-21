@@ -261,9 +261,9 @@ if(APPLE)
     )
 elseif(WIN32)
     # MUST be tested before the else-branch, or the plugin is emitted as
-    # main_ui.so -- a genuine PE carrying a Unix extension. app/window.cpp
-    # looks for ".dll" on Q_OS_WIN, so it never finds it and the app reports
-    # "No main UI" with nothing obviously wrong.
+    # main_ui.so -- a genuine PE carrying a Unix extension. Basecamp
+    # (app/utils/ShellPlugin.cpp) looks for ".dll" on Q_OS_WIN, so it never
+    # finds it and the app reports no shell with nothing obviously wrong.
     set_target_properties(main_ui PROPERTIES
         PREFIX ""
         SUFFIX ".dll"

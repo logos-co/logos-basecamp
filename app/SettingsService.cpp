@@ -5,6 +5,8 @@
 #include <QDebug>
 #include <QTimer>
 
+#include <algorithm>
+
 SettingsService::SettingsService(Facts facts, std::unique_ptr<SettingsHost> host, QObject* parent)
     : QObject(parent)
     , m_facts(std::move(facts))
@@ -25,6 +27,7 @@ QStringList SettingsService::protectedModules() const
 QAbstractItemModel* SettingsService::apps() const { return m_apps; }
 QAbstractItemModel* SettingsService::modules() const { return m_modules; }
 QString SettingsService::downloadSource() const { return m_host->downloadSource(); }
+QString SettingsService::chosenShell() const { return m_host->chosenShell(); }
 
 bool SettingsService::openUserDirectory() { return m_host->openUserDirectory(); }
 
@@ -186,6 +189,22 @@ void SettingsService::onTrustedPublisherChangeFailed(const QString& error)
 {
     m_trustedPublisherChangeError = error;
     emit trustedPublisherChangeFailed();
+}
+
+bool SettingsService::chooseShell(const QString& id)
+{
+    const bool shipped = std::any_of(m_facts.shells.cbegin(), m_facts.shells.cend(),
+                                     [&id](const QVariant& shell) {
+        return shell.toMap().value(QStringLiteral("id")).toString() == id;
+    });
+    if (!shipped) {
+        qWarning() << "SettingsService: refused to choose shell" << id << "- this Basecamp doesn't ship it";
+        return false;
+    }
+    if (id == chosenShell()) return true;
+    if (!m_host->chooseShell(id)) return false;
+    emit chosenShellChanged();
+    return true;
 }
 
 bool SettingsService::managesRepositories(const char* action) const
