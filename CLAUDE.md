@@ -153,6 +153,7 @@ Prefer high-level tools (`qml_find_and_click`, `qml_find_by_type`, `qml_find_by_
 ## Documentation Map
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture, Form A/B, Q5 view packaging, QML/View/Backend interfaces
+- [TESTING.md](TESTING.md) — Full-stack launcher (`scripts/run-full-stack.sh`), manual setup steps, and test gates
 - [README.md](README.md) — Quick start, CLI flags, builds, bundles, and bundled Q5 apps
 - [docs/running-logos-core-nim.md](docs/running-logos-core-nim.md) — Full runbook (Managed/External/Remote, devnet & live Testnet)
 - [docs/presentation-profile.md](docs/presentation-profile.md) — `qt-host.presentation.1` integration and platform limits

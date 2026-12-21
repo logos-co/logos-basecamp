@@ -165,6 +165,7 @@ nix build '.#logos-qt-mcp' -o ./result-mcp
 ## Documentation
 
 - [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Full architecture, Form A & Form B, "UI as a module" (`qt-host.presentation.1`), and `Backend <-> View Module <-> QML` communication.
+- [**`TESTING.md`**](TESTING.md) — One-command full-stack launcher (`scripts/run-full-stack.sh`), manual build/install steps for all 8 Q5 apps and protocol modules, and automated CI gates.
 - [**`docs/running-logos-core-nim.md`**](docs/running-logos-core-nim.md) — Step-by-step build, launch, `lcn-node` integration, Testnet v0.4 peering, and troubleshooting guide.
 - [**`docs/presentation-profile.md`**](docs/presentation-profile.md) — Normative `qt-host.presentation.1` platform integration, trusted dialogs, host-group trade-offs, and security limits.
 - [**`docs/app-to-app-intents.md`**](docs/app-to-app-intents.md) — Capability-based app-to-app intents and `basecamp://` deep-link rules.

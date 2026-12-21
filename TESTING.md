@@ -1,0 +1,225 @@
+# Testing & Running Basecamp with All Modules
+
+This guide explains how to build and launch **Logos Basecamp** with all **8 Q5 UI apps** and all **live protocol
+modules** (`storage`, `lez_rln`, `rln`, `membership_alloc`, `delivery`, `blockchain`, `openmetrics`, `chat`,
+`lez_core`, `lez_indexer`) — either in one command using [`scripts/run-full-stack.sh`](scripts/run-full-stack.sh) or
+step by step by hand — plus how to run the automated verification suites.
+
+> [!NOTE]
+> **Local Development Trust Key:** `scripts/run-full-stack.sh` generates an ephemeral SLH-DSA-SHA2-192s signing key
+> inside `--work-dir` (default `/tmp/lcn-bc`) and registers it with `--development` for that isolated session only.
+> It never modifies your default Basecamp user directory or production trust anchors.
+
+---
+
+## 1. One-Command Full-Stack Launcher (`scripts/run-full-stack.sh`)
+
+```bash
+# Fastest: Basecamp + all 8 Q5 UI apps (no protocol node)
+./scripts/run-full-stack.sh --apps-only
+
+# Full stack on offline loopback devnet (Basecamp + all 8 Q5 apps + all protocol modules)
+./scripts/run-full-stack.sh --network devnet
+
+# Full stack on live public Testnet v0.4 / logos.test
+./scripts/run-full-stack.sh --network testnet-0.4
+
+# Linux non-Wayland Form B build (.#app-form-b) on devnet or testnet-0.4
+./scripts/run-full-stack.sh --form-b --network devnet
+
+# Load the local Q5 catalog only, then click Install in Package Manager / App Manager:
+./scripts/run-full-stack.sh --no-install --network devnet
+# After installing apps in the UI, wire their backend -> protocol / consent / intents grants:
+./scripts/run-full-stack.sh --grant-installed
+
+# Inspect or stop the running session
+./scripts/run-full-stack.sh --status
+./scripts/run-full-stack.sh --stop
+```
+
+### What `scripts/run-full-stack.sh` automates
+
+1. Builds Basecamp (`.#app` on macOS and Linux Form A; `.#app-form-b` with `--form-b` on Linux).
+2. Unpacks the 6 user Q5 `.lgx` archives staged in `share/logos-basecamp/preinstalled/`, verifies every format-1 view
+   stub digest (`lcn-viewstub digest`) and QML tree (`logos-qml-check --view-dir`), signs them with an ephemeral
+   local key (`lcn-pkg sign` + `lcn-pkg lgx pack` + `lcn-pkg verify`), and indexes them into a local catalog
+   (`lcn-pkg repo-sync`).
+3. Generates Basecamp's `--config-only` `daemon-config.cbor` in an isolated `--work-dir` (`$WORK_DIR/s` session dir,
+   `$WORK_DIR/u` user dir — kept short for macOS's 104-byte Unix socket limit).
+4. Unless `--apps-only` is set, builds `lcn-node`, `chat-module`, `lez-core-module`, and `lez-indexer-module` from
+   `--node-flake` (default `github:logos-co/logos-node-nim`), merges the live protocol modules and `lcn_call` grant
+   scopes via [`scripts/merge-node-config.py`](scripts/merge-node-config.py), initializes the session, and validates
+   with `logosctl daemon config check`.
+5. Registers the ephemeral dev key offline (`logosctl trust anchor add ... --development ...`), copies catalog objects
+   into `<session>/state/local-store/` (`0600`), starts `logosd` + `basecamp_shell`, and loads the catalog
+   (`logosctl reload-package-catalog`).
+6. Unless `--no-install` is set, installs all 6 user Q5 apps via `logosctl` (`package install`, split `--placement`
+   `module create`, `D1` `module configure-install`, `Option A2` `module grant-provider <view> <backend>`), issues
+   least-privilege `<app>_backend -> <protocol>` / `consent_prompt` / narrowed `intents_module` grants online via
+   `logosctl grant issue`, and on Form B (macOS & Linux `--form-b`) admits all 6 views to group `"ui"`
+   (`logosctl group admit ui`) and performs one clean `--relaunch-ui-group` + `group stop ui` cycle.
+
+### Script options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--with-node` / `--apps-only` | `--with-node` | Include live protocol modules from `lcn-node`, or run Basecamp + Q5 apps only |
+| `--network devnet\|testnet-0.4` | `devnet` | Network profile passed to `lcn-node` (`devnet` = offline loopback, `testnet-0.4` = live `logos.test`) |
+| `--form-b` | off | Linux only: build and run non-Wayland Form B (`.#app-form-b`) |
+| `--no-install` | off | Load the local catalog into Package Manager / App Manager without pre-installing apps |
+| `--grant-installed` | — | Discover installed `<app>_backend` instances in the running session and issue their protocol grants online |
+| `--work-dir DIR` | `/tmp/lcn-bc` | Isolated working/session root (keep short on macOS) |
+| `--node-flake REF` | `github:logos-co/logos-node-nim` | Flake ref for `lcn-node` and protocol modules (pass a local repo path to test local module changes) |
+| `--basecamp-flake REF` | this repo | Flake ref for Basecamp |
+| `--status` / `--stop` | — | Inspect or stop the session under `--work-dir` |
+
+---
+
+## 2. Manual Step-by-Step Instructions
+
+### Step 1: Build Basecamp
+
+```bash
+# Default build (Linux Form A multi-process Wayland / macOS Form B shared "ui" host group)
+nix build .#app -o ./out-basecamp
+
+# Linux non-Wayland Form B (single-process UI matching macOS, zero Wayland)
+nix build .#app-form-b -o ./out-basecamp
+
+# Optional distributable bundles:
+nix build .#bin-macos-app -o ./out-macos          # macOS .app
+nix build .#bin-appimage -o ./out-appimage        # Linux Form A AppImage
+nix build .#bin-appimage-form-b -o ./out-appimage # Linux Form B AppImage
+nix build .#packages.x86_64-windows.bin-bundle-dir -o ./out-win  # Windows UCRT (from x86_64-linux)
+```
+
+`./out-basecamp` ships `LogosBasecamp`, `logosd`, `logosctl`, `lcn-qt-host` (+ `lcn-qt-view-host` on Linux Form A),
+`libbasecamp_shell`, `main_ui`, `logos-module-host`, companion modules (`logos_package_manager`, `lcn_local_store`,
+`https_fetch`, `intents_module`), both built-in Q5 apps (`package_manager_ui`, `app_manager_ui`), and all 8 signed
+Q5 `.lgx` archives under `./out-basecamp/share/logos-basecamp/preinstalled/`.
+
+### Step 2: Quickest Standalone Launch (Managed Mode)
+
+```bash
+./out-basecamp/bin/LogosBasecamp --development-trust
+```
+
+This starts a local `logosd` session with `basecamp_shell` and the two built-in installer apps (`package_manager_ui`
+and `app_manager_ui`), and shuts `logosd` down cleanly when you quit.
+
+### Step 3: Build a Local Catalog of All 6 User Q5 Apps (and Optional Protocol Modules)
+
+1. **Generate a local dev key (`--out:` colon syntax for `lcn-pkg`):**
+   ```bash
+   mkdir -p /tmp/lcn-bc/repo /tmp/lcn-bc/objects /tmp/lcn-bc/unpack
+   nix run github:logos-co/logos-core-nim#lcn-pkg -- keygen --out:/tmp/lcn-bc/dev.key
+   # Save the printed 96-hex public key into PUB_HEX
+   ```
+2. **Re-sign the 6 preinstalled Q5 `.lgx` apps with that single dev key** (each archive in `preinstalled/` is a
+   `tar.gz` containing `manifest.cbor`, `manifest.cose`, and `variants/`):
+   ```bash
+   for pkg in logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui; do
+     src=$(ls ./out-basecamp/share/logos-basecamp/preinstalled/${pkg}-*.lgx | head -n 1)
+     mkdir -p "/tmp/lcn-bc/unpack/$pkg"
+     tar -xzf "$src" -C "/tmp/lcn-bc/unpack/$pkg"
+     nix run github:logos-co/logos-core-nim#lcn-pkg -- sign \
+       "/tmp/lcn-bc/unpack/$pkg/manifest.cbor" --kid:local-dev-key --key:/tmp/lcn-bc/dev.key \
+       --out:"/tmp/lcn-bc/unpack/$pkg/local.cose"
+     nix run github:logos-co/logos-core-nim#lcn-pkg -- lgx pack \
+       --manifest:"/tmp/lcn-bc/unpack/$pkg/manifest.cbor" \
+       --cose:"/tmp/lcn-bc/unpack/$pkg/local.cose" \
+       --variants:"/tmp/lcn-bc/unpack/$pkg/variants" \
+       --out:"/tmp/lcn-bc/repo/${pkg}.lgx"
+   done
+   ```
+   *(Optional)* To also pack all 10 non-Storage protocol modules into `.lgx` packages:
+   ```bash
+   nix run github:logos-co/logos-node-nim#pack-all -- \
+     --key /tmp/lcn-bc/dev.key --kid local-dev-key --out /tmp/lcn-bc/repo
+   ```
+3. **Build the local catalog index (`repo-sync`):**
+   ```bash
+   nix run github:logos-co/logos-core-nim#lcn-pkg -- repo-sync \
+     --dir:/tmp/lcn-bc/repo \
+     --storage:local \
+     --sequence:1 \
+     --objects-dir:/tmp/lcn-bc/objects \
+     --out:/tmp/lcn-bc/catalog.cbor \
+     --json > /tmp/lcn-bc/catalog.json
+   CAT_HEX=$(b3sum --no-names /tmp/lcn-bc/catalog.cbor)
+   ```
+
+### Step 4: Initialize Offline Trust, Stage Objects, Launch, and Reload Catalog
+
+`logosctl trust anchor add` is an **offline** command (it must run before `logosd` locks the session):
+
+```bash
+SESS=/tmp/lcn-bc/s
+USER_DIR=/tmp/lcn-bc/u
+
+# 1. Generate Basecamp's daemon-config.cbor and initialize the session via logosctl init
+./out-basecamp/bin/LogosBasecamp --config-only \
+  --session-dir "$SESS" --user-dir "$USER_DIR" --node-mode managed --development-trust
+cp "$SESS/daemon-config.cbor" /tmp/lcn-bc/basecamp-config.cbor
+rm -rf "$SESS"
+./out-basecamp/bin/logosctl --session-dir "$SESS" init \
+  --config "@/tmp/lcn-bc/basecamp-config.cbor" --development
+
+# 2. Register trust anchor offline & stage local-store objects
+mkdir -p "$SESS/state/local-store"
+./out-basecamp/bin/logosctl --session-dir "$SESS" trust anchor add \
+  --kid local-dev-key --key "$PUB_HEX" --development \
+  logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
+cp -L /tmp/lcn-bc/objects/* "$SESS/state/local-store/"
+chmod 0600 "$SESS/state/local-store/"*
+
+# 3. Start logosd + basecamp_shell and load the local catalog
+./out-basecamp/bin/logosctl --session-dir "$SESS" daemon start --wait-ready
+./out-basecamp/bin/logosctl --session-dir "$SESS" reload-package-catalog \
+  --storage local --object "hex:$CAT_HEX" --digest "$CAT_HEX"
+```
+
+### Step 5: Install & Open Apps
+
+- **In the UI:** Open **Package Manager** or **App Manager** in the sidebar and click **Install**. Basecamp runs
+  `ViewPackageVerifier` + `StoreOrder` (`package install`, split placement pin, `create_module`, `D1`
+  `configure-module-install`, and `Option A2` `grant-provider-access` from `<app>_view` to `<app>_backend`).
+- **On Form B (macOS, Windows, Linux `.#app-form-b`):** Clicking a newly installed third-party app opens
+  **`TrustedWindowShareDialog`**. Approving admits `<app>_view` to group `"ui"` (`D2` `admit-group-member`) and
+  restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group`, keeping `logosd` and running backends alive.
+- **Inspect live state:**
+  ```bash
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" status
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" module ls
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" route ls
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" group ls ui   # Form B only
+  ```
+
+---
+
+## 3. Automated Test Suites & CI Gates
+
+```bash
+# Full verification suite for the current host platform (64 checks on x86_64-linux, 31 on aarch64-darwin)
+nix flake check --no-update-lock-file
+
+# Unit, QML, mock, and QML guard checks
+nix build .#b1-unit-tests .#unit-tests .#qml-tests .#mock-tests .#sandbox-test .#evil-app-same -L
+
+# Contract, theme, symbol, single-image, and linkage gates
+nix build .#generated-current .#symbol-gate .#link-gate .#shell-single-image-gate .#qml-debugger-test -L
+
+# Linux Form A & Form B live E2E + floor gates (x86_64-linux / aarch64-linux)
+nix build .#b1-e2e-test .#b2-e2e-test .#b2-form-b-e2e-test -L
+nix build .#glibc-gate .#host-sonames-gate .#host-sonames-gate-form-b .#no-wayland-gate-form-b -L
+nix build .#direct-static-modules -L
+
+# Windows x86_64 UCRT cross-build gates (from x86_64-linux)
+nix build .#packages.x86_64-windows.ucrt-gate \
+          .#packages.x86_64-windows.symbol-gate \
+          .#packages.x86_64-windows.symbol-gate-negative \
+          .#packages.x86_64-windows.win-tests -L
+```
+
+On native Windows 11, run `tests/windows/run-basecamp-win-e2e.ps1` against the extracted
+`packages.x86_64-windows.bin-bundle-dir` output.
