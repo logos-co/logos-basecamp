@@ -28,6 +28,7 @@ public:
         markInstalled(name, version);
         setInstallType(name, installType);
     }
+    Q_INVOKABLE void uninstallAll() { replaceInstalledSet({}, {}); }
 };
 
 // What a screen reader does to a control, through Qt's accessibility
@@ -105,7 +106,8 @@ public slots:
         qmlRegisterUncreatableType<ShellSection>("Basecamp.Backend", 1, 0,
             "ShellSection",
             QStringLiteral("Use ShellSection.Workspace etc.; not instantiable."));
-        qmlRegisterType<AppsFilterProxy>("Basecamp.Backend", 1, 0, "AppsFilterProxy");
+        // Home's search (HomeService::search), for the tests' fake services.
+        qmlRegisterType<AppsFilterProxy>("BasecampTests", 1, 0, "AppsFilterProxy");
         qmlRegisterType<ModulesFilterProxy>("Basecamp.Backend", 1, 0, "ModulesFilterProxy");
         qmlRegisterType<TestAppsModel>("BasecampTests", 1, 0, "TestAppsModel");
     }

@@ -341,6 +341,8 @@ set(PROJECT_SOURCES
 
     MainUIBackend.cpp
     SettingsService.cpp
+    HomeService.cpp
+    AppsFilterProxy.cpp
     ShellIntents.cpp
 
     # Deep links: basecamp:// from a browser. LinkUrl.cpp is the parser and is
@@ -360,7 +362,7 @@ set(PROJECT_SOURCES
     UIPluginPresenter.cpp
     CoreModuleManager.cpp
     CoreDependencyLoader.cpp
-    RecentlyClosedStore.cpp
+    RecentAppsStore.cpp
     OnboardingState.cpp
     UIPluginManager.cpp
     PackageCoordinator.cpp
@@ -416,7 +418,7 @@ if(WIN32)
     set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
-# The UI shell's seven qt_add_qml_module targets live in ../src. They are STATIC
+# The UI shell's eight qt_add_qml_module targets live in ../src. They are STATIC
 # modules registering their types from a static initializer, so they link into
 # the main_ui plugin — the image that loads the QML — not this executable.
 target_include_directories(LogosBasecamp PRIVATE

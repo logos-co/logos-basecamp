@@ -5,6 +5,7 @@ import QtQuick.Window
 import Logos.Theme
 
 // Directory imports: see tst_IntentInstallDialog.qml.
+import "../../src/Basecamp/Home"
 import "../../src/Basecamp/Settings"
 import "../../src/Basecamp/Shell"
 import "../../src/Basecamp/Sidebar"
@@ -36,17 +37,21 @@ TestCase {
         property bool isMockBackend: false
         property bool isPortableBuild: false
         property bool isDevPortableBuild: false
-        property var recentlyClosedApps: []
-        property var appsModel: null
-        property bool appsLoading: false
-        property bool packageCatalog: false
-        function requestCatalog() {}
         property int storageState: 0
         property string storageError: ""
     }
 
     Component { id: sidebarComp; SidebarPanel {} }
-    Component { id: welcomeComp; WelcomePage {} }
+    // Home's service, with no catalogue: the page's background and picture alone.
+    property var home: QtObject {
+        property bool catalogAvailable: false
+        property bool catalogLoading: false
+        property var recentlyClosedApps: []
+        function search(query, kind) { return null }
+        function refreshCatalog() { return false }
+    }
+
+    Component { id: welcomeComp; WelcomePage { home: testCase.home } }
     Component { id: settingsComp; SettingsView {} }
     Component { id: onboardingComp; OnboardingShell {} }
     Component { id: stoppedComp; AppStoppedPanel { appId: "some_app"; appName: "Some App" } }

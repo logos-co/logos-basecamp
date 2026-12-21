@@ -31,6 +31,7 @@ class ShellIntentEndpoint;
 class ShellIntentChooser;
 class ShellIntentInstaller;
 class SettingsService;
+class HomeService;
 
 
 
@@ -52,14 +53,16 @@ class SettingsService;
 // down UI widgets). PackageCoordinator is then injected into UIPluginManager via
 // setPackageCoordinator so UIPluginManager can query installType / missing-deps
 // for its uiModules() / launcherApps() builders. Qt deletes children in the
-// order they were made, so the destructor deletes SettingsService first: its
-// host reads all three, and they still emit as they go.
+// order they were made, so the destructor deletes HomeService and
+// SettingsService first: their hosts read all three, and they still emit as
+// they go.
 //
 // Everything the QML layer calls (`backend.requestCatalog()`, etc.) is a
 // one-line delegation into one of the three managers. Signals from the
 // managers that QML cares about (`launcherAppsChanged`,
 // `uninstallPlanRequested`, …) are re-emitted here via signal-to-signal
-// connects. Settings' part lives on `settings` (SettingsService). Navigation
+// connects. Settings' part lives on `settings` (SettingsService), Home's on
+// `home` (HomeService). Navigation
 // is the only behavior that lives on this class itself.
 class MainUIBackend : public QObject {
     Q_OBJECT
@@ -74,6 +77,8 @@ class MainUIBackend : public QObject {
 
     // Settings' part of Basecamp's API (SettingsService).
     Q_PROPERTY(QObject* settings READ settings CONSTANT)
+    // Home's part (HomeService): the Welcome page's, or any shell's home screen.
+    Q_PROPERTY(QObject* home READ home CONSTANT)
 
     // App Launcher
     Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
@@ -177,6 +182,7 @@ public:
     // into this header would push it into every TU that includes it.
     QAbstractItemModel* appsModel() const;
     QObject* settings() const;
+    QObject* home() const;
 
 public slots:
     // Navigation
@@ -226,7 +232,7 @@ public slots:
 
     // "Who is this?" from the chooser — the Package Manager's details of a
     // package (packages.show) rather than a summary in a dialog.
-    Q_INVOKABLE void showPackageDetails(const QString& packageName);
+    Q_INVOKABLE void showPackageDetails(const QString& packageName, const QString& repositoryUrl = {});
 
     // "Install this app" from outside the apps — the welcome page's app
     // tiles, intent install offers and deep links (openApp()). Hands off to
@@ -496,4 +502,5 @@ private:
     UIPluginManager*   m_uiPluginManager;
     PackageCoordinator*    m_packageCoordinator;
     SettingsService* m_settings = nullptr;
+    HomeService* m_home = nullptr;
 };

@@ -131,44 +131,6 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
         m_host->setCurrentVisibleApp(moduleName);
     });
 
-    // WelcomePage's two navigation blocks → the views that own those flows.
-    connect(m_workspaceArea, &WorkspaceArea::discoverApplicationsClicked, this, [this]() {
-        m_host->setCurrentSectionIndex(ShellSection::AppManager);
-    });
-    connect(m_workspaceArea, &WorkspaceArea::managePackagesClicked, this, [this]() {
-        m_host->setCurrentSectionIndex(ShellSection::PackageManager);
-    });
-    connect(m_workspaceArea, SIGNAL(reopenAppRequested(QString)),
-            m_host->backendObject(), SLOT(onAppLauncherClicked(QString)),
-            Qt::QueuedConnection);
-
-    connect(m_workspaceArea, &WorkspaceArea::appActivated, this,
-            [this](const QString& name, const QString& repositoryUrl) {
-        invokeOpenApp(name, repositoryUrl);
-    });
-    connect(m_workspaceArea, &WorkspaceArea::packageActivated, this,
-            [this](const QString& name) {
-        QMetaObject::invokeMethod(m_host->backendObject(),
-                                  "showPackageDetails",
-                                  Q_ARG(QString, name));
-    });
-    connect(m_workspaceArea, &WorkspaceArea::packageInstallRequested, this,
-            [this](const QString& name) {
-        QMetaObject::invokeMethod(m_host->backendObject(),
-                                  "requestPackageInstall",
-                                  Q_ARG(QString, name));
-    });
-    connect(m_workspaceArea, &WorkspaceArea::showAllResultsRequested, this,
-            [this](const QString& typeValue, const QString& query) {
-        // Apps: App Manager, asked to search for them.
-        if (typeValue != QStringLiteral("core")
-            && QMetaObject::invokeMethod(m_host->backendObject(), "searchApps", Q_ARG(QString, query)))
-            return;
-        m_host->setCurrentSectionIndex(typeValue == QStringLiteral("core")
-                                           ? ShellSection::PackageManager
-                                           : ShellSection::AppManager);
-    });
-
     qDebug() << "MainContainer created";
 }
 
@@ -182,20 +144,6 @@ void MainContainer::wireSidebar(QObject* sidebarRoot)
             m_host->backendObject(), SLOT(setCurrentActiveSectionIndex(int)));
     connect(sidebarRoot, SIGNAL(tooltipRequested(QString, qreal)),
             this, SLOT(onSidebarTooltipRequested(QString, qreal)));
-}
-
-void MainContainer::invokeOpenApp(const QString& name,
-                                  const QString& repositoryUrl)
-{
-    if (!QMetaObject::invokeMethod(m_host->backendObject(), "openApp",
-                                   Q_ARG(QString, name),
-                                   Q_ARG(QString, repositoryUrl),
-                                   // allowFastLaunch: launch when installed,
-                                   // App Manager on it if not.
-                                   Q_ARG(bool, true))) {
-        qCritical() << "openApp(QString,QString,bool) not found on"
-                    << "the backend — welcome-page app tiles will do nothing.";
-    }
 }
 
 MainContainer::~MainContainer()

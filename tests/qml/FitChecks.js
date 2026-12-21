@@ -17,7 +17,7 @@ function walk(root, item, found) {
         const child = item.children[i]
         if (!child.visible || child.opacity === 0 || drawsNothing(child))
             continue
-        if (child.width > 0 && child.height > 0) {
+        if (child.width > 0 && child.height > 0 && !isScrolledContent(child, item)) {
             const span = extent(child, root)
             if (span.left < -0.5 || span.right > root.width + 0.5) {
                 found.push(child)
@@ -34,6 +34,13 @@ function walk(root, item, found) {
 function drawsNothing(item) {
     return item.children.length === 0
            && ("sourceComponent" in item || !("color" in item || "text" in item || "source" in item))
+}
+
+// A Flickable's content item, which is as wide as everything it could scroll
+// to: a list's is, even where it makes only the rows in view. What it holds
+// is checked instead.
+function isScrolledContent(item, parent) {
+    return "flicking" in parent && parent.contentItem === item
 }
 
 // Where a part is painted, across: its box, or its text where an unwrapped,

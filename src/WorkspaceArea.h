@@ -57,14 +57,6 @@ public:
 signals:
     void pluginClosed(const QString& moduleName);
     void dockLayoutChanged();
-    // WelcomePage's two navigation blocks.
-    void discoverApplicationsClicked();
-    void managePackagesClicked();
-    void reopenAppRequested(const QString& moduleName);   
-    void appActivated(const QString& moduleName, const QString& repositoryUrl);
-    void packageActivated(const QString& moduleName);
-    void packageInstallRequested(const QString& moduleName);
-    void showAllResultsRequested(const QString& typeValue, const QString& query);
     // Emitted when the front-most dock changes (tab click, close, activate).
     // Empty string when no real dock is current (welcome page).
     void activeAppChanged(const QString& moduleName);
@@ -78,7 +70,6 @@ private slots:
     void followQuickWidget(QQuickWidget* view);
 
 private:
-    void wireWelcomePage(QObject* root);
     void customizeTabBarStyle(QTabBar* tabBar);
     void installTabBarCloseButtons(QTabBar* tabBar);
     void insetTabBarGeometry(QTabBar* tabBar, int insetPx);

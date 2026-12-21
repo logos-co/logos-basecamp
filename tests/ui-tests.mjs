@@ -235,8 +235,10 @@ async function quickWidgetHosts(app) {
   return hosts;
 }
 
+// Legacy's Welcome tab: Home's WelcomePage, typed as the WelcomeTab that
+// hands it backend.home (the inspector matches an object's own type only).
 async function findWelcomePage(app) {
-  return (await findByType(app, "WelcomePage"))[0] || null;
+  return (await findByType(app, "WelcomeTab"))[0] || null;
 }
 
 // The QQuickWidget the overlay dialogs live in (MainContainer's overlay):
@@ -268,8 +270,8 @@ async function requireWelcomePage(app) {
   let welcome = null;
   await app.waitFor(async () => {
     welcome = await findWelcomePage(app);
-    if (!welcome) throw new Error("no WelcomePage instance in the QML tree");
-  }, { timeout: 10000, interval: 500, description: "WelcomePage instance to exist" });
+    if (!welcome) throw new Error("no WelcomeTab instance in the QML tree");
+  }, { timeout: 10000, interval: 500, description: "WelcomeTab instance to exist" });
   return welcome;
 }
 
@@ -280,7 +282,7 @@ const requireWorkspace = (app) => requireObject(app, "workspace");
 // dock is raised. Falls back to the item's Window attached property.
 async function welcomePageHidden(app, welcomeItemId) {
   for (const host of await quickWidgetHosts(app)) {
-    if (typeof host.source === "string" && host.source.includes("WelcomePage.qml")
+    if (typeof host.source === "string" && host.source.includes("WelcomeTab.qml")
         && typeof host.visible === "boolean") {
       return !host.visible;
     }
@@ -289,7 +291,7 @@ async function welcomePageHidden(app, welcomeItemId) {
   if (typeof winVisible === "boolean") return !winVisible;
   throw new Error(
     "cannot determine welcome-page visibility: no QQuickWidget sourced from " +
-    "WelcomePage.qml, and Window.visible is not a boolean");
+    "WelcomeTab.qml, and Window.visible is not a boolean");
 }
 
 // A seeded precondition (nix/integration-test.nix pre-seeds fixture A and
@@ -441,7 +443,7 @@ async function visibilityOf(app, objectName) {
 
 test("welcome: Recently Closed is hidden until an app has been closed", async (app) => {
   const page = await findWelcomePage(app);
-  if (!page) throw new Error("no WelcomePage instance in the QML tree");
+  if (!page) throw new Error("no WelcomeTab instance in the QML tree");
 
   const countRes = await app.inspector.send("evaluate", {
     objectId: page.id, expression: "backend.recentlyClosedApps.length",
@@ -771,7 +773,9 @@ test("open app: opening an installed app presents it once", async (app) => {
   const startDockCount = await ensureFixtureAOpen(app, "A33", welcome.id, workspace.id);
   if (startDockCount === null) return;
 
-  await evalOn(app, welcome.id,
+  // Evaluated on the greeting, in WelcomePage.qml, where `root` is the page.
+  const greeting = await requireObject(app, "welcomePage.greeting");
+  await evalOn(app, greeting.id,
     `Qt.createQmlObject('import QtQuick; Connections { objectName: "test.presentProbe"; ' +
                         'target: backend; property int presented: 0; ' +
                         'function onPresentAppRequested() { presented++ } }', root) !== null`);
@@ -1811,6 +1815,82 @@ test("module inspector: asking again to unload a module others need waits for th
     await app.waitFor(async () => {
       if (await loaded("backend.settings.modules", "depsvc")) throw new Error("depsvc loaded");
     }, { timeout: 15000, interval: 500, description: "depsvc to unload" });
+  }
+});
+
+// --- Recent apps (#681 review) — opened again, and what an app runs on unloaded ---
+//
+// An app opened again while it runs is recent again (it went through
+// activateApp, which recorded nothing). Unloading depsvc, which dep_user_app
+// runs on, tears dep_user_app's widget down while it stays installed: its
+// recent and recently-closed history stays (teardown used to drop both).
+// Ends in the boot state: neither app nor depsvc loaded.
+
+test("recent apps: opened again it is recent; unloading what it runs on keeps its history", async (app) => {
+  const welcome = await requireObject(app, "welcomePage.greeting");
+  const row = (model, name) => moduleModelRow(app, welcome.id, model, name);
+  const loaded = async (model, name) => (await row(model, name))?.isLoaded === true;
+  const names = async (list) =>
+    JSON.parse(await evalOn(app, welcome.id, `JSON.stringify(backend.home.${list}.map((a) => a.name))`));
+  const waitLoaded = (model, name, want, description) => app.waitFor(async () => {
+    if ((await loaded(model, name)) !== want) throw new Error(`${name} loaded: ${!want}`);
+  }, { timeout: 30000, interval: 500, description });
+  if (await requireSeeded(app, "recent", "dep_user_app fixture", async () => {
+    if ((await row("backend.settings.apps", "dep_user_app")) === null)
+      throw new Error("dep_user_app not in backend.settings.apps");
+    return true;
+  }, "dep_user_app row to appear") === null) {
+    return;
+  }
+
+  const dialog = await requireObject(app, "confirmationDialog.unloadCascade");
+  const open = async () => (await evalOn(app, dialog.id, "visible")) === true;
+  // Its buttons, not the backend: only they close it.
+  const confirm = await requireObject(app, "confirmationDialog.unloadCascade.confirm");
+  const cancel = await requireObject(app, "confirmationDialog.unloadCascade.cancel");
+  try {
+    // Closed once, so Recently Closed has it; then open again.
+    await evalOn(app, welcome.id, `backend.loadUiModule("dep_user_app")`);
+    await waitLoaded("backend.settings.apps", "dep_user_app", true, "dep_user_app to load");
+    await evalOn(app, welcome.id, `backend.unloadUiModule("dep_user_app")`);
+    await waitLoaded("backend.settings.apps", "dep_user_app", false, "dep_user_app to close");
+    await evalOn(app, welcome.id, `backend.loadUiModule("dep_user_app")`);
+    await waitLoaded("backend.settings.apps", "dep_user_app", true, "dep_user_app to load again");
+    await evalOn(app, welcome.id, `backend.loadUiModule(${JSON.stringify(FIXTURE_A.name)})`);
+    await waitLoaded("backend.settings.apps", FIXTURE_A.name, true, "fixture A to load");
+    await app.waitFor(async () => {
+      assertEq((await names("recentApps")).slice(0, 2).join(), `${FIXTURE_A.name},dep_user_app`, "recent apps");
+    }, { timeout: 10000, interval: 300, description: "fixture A, then dep_user_app, recent" });
+
+    // Opened again while it runs: in front again.
+    await evalOn(app, welcome.id, `backend.onAppLauncherClicked("dep_user_app")`);
+    await app.waitFor(async () => {
+      assertEq((await names("recentApps"))[0], "dep_user_app", "the most recent app");
+    }, { timeout: 10000, interval: 300, description: "dep_user_app recent again" });
+
+    // depsvc unloaded, and dep_user_app with it: still installed, its history stays.
+    await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
+    await app.waitFor(async () => { if (!(await open())) throw new Error("not open"); },
+      { timeout: 15000, interval: 250, description: "the unload confirmation to open" });
+    await app.inspector.send("click", { objectId: confirm.id });
+    await app.waitFor(async () => { if (await open()) throw new Error("still open"); },
+      { timeout: 15000, interval: 250, description: "the confirmation to close" });
+    await waitLoaded("backend.settings.apps", "dep_user_app", false, "dep_user_app to go with depsvc");
+    await waitLoaded("backend.settings.modules", "depsvc", false, "depsvc to unload");
+    assertEq((await names("recentApps")).includes("dep_user_app"), true, "dep_user_app in recentApps");
+    assertEq((await names("recentlyClosedApps")).includes("dep_user_app"), true,
+             "dep_user_app in recentlyClosedApps");
+  } finally {
+    // The tests after this one share the instance: leave it as booted.
+    if (await open()) await invoke(app, cancel.id, "clicked", "cancelling the unload (restore)");
+    for (const name of [FIXTURE_A.name, "dep_user_app"]) {
+      if (await loaded("backend.settings.apps", name))
+        await evalOn(app, welcome.id, `backend.unloadUiModule(${JSON.stringify(name)})`);
+    }
+    await waitLoaded("backend.settings.apps", "dep_user_app", false, "dep_user_app to unload (restore)");
+    if (await loaded("backend.settings.modules", "depsvc"))
+      await evalOn(app, welcome.id, `backend.settings.unloadModule("depsvc")`);
+    await waitLoaded("backend.settings.modules", "depsvc", false, "depsvc to unload (restore)");
   }
 });
 

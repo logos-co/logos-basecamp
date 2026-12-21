@@ -33,11 +33,11 @@ Settings is the first part. The rest of `MainUIBackend` splits the same way (sec
 | `basecamp.api.frame` | the shell | sections, launcher apps, the visible app, loading and stopped apps, open or present an app, notices, overlay state |
 | `basecamp.api.presenter` | the shell draws, Basecamp decides | choosers, install, upgrade, uninstall and unload confirmations, the install gate |
 | `basecamp.api.settings` | Settings | the Dashboard, the Apps and Module Inspectors (their lists and the Module Inspector's method calls), the download source, the package repositories and the trusted publishers (section 5); the themes come from the shell's theme manager |
-| `basecamp.api.home` | Home, Search | installed apps, recently closed apps; read-only catalog |
+| `basecamp.api.home` | Home, Search | the catalog (read-only), installed apps, recent apps (opened or installed), recently closed apps, search; the home page's requests: open or reopen an app, show or install a package, Discover apps, Manage packages, show all results (section 5b) |
 | `basecamp.api.activity` | Activity | pending requests, later notifications |
 | *(Basecamp only)* | onboarding | first-run choice, download source at first run, storage state |
 
-The shell reaches every part in-process (`backend` and `IShellHost`). Writing each part down as a contract is the versioned shell API of epic #541 (S4.3). Only `basecamp.api.settings` is built.
+The shell reaches every part in-process (`backend` and `IShellHost`). Writing each part down as a contract is the versioned shell API of epic #541 (S4.3). `basecamp.api.settings` and `basecamp.api.home` are built.
 
 ## 4. Rules
 
@@ -105,6 +105,19 @@ classDiagram
 
 `SettingsService` holds the rules and is unit-tested against a fake host; `ManagerSettingsHost` only passes requests to the managers. `MainUIBackend` deletes the service before its managers on shutdown, because the managers still emit while Qt deletes them (children go in the order they were made).
 
+## 5b. `basecamp.api.home.v1` (built)
+
+`contracts/basecamp_api_home.lidl`, implemented by `HomeService` (`app/HomeService.h`), which a shell's home screen uses as `backend.home`: Legacy's Welcome tab today, Basecampium's New tab next.
+
+- **Each method of the contract is a property or method of `HomeService`, and each event a signal,** held by `tests/home_contract_test.cpp` as Settings' is (both use `tests/contract_check.h`). In-process the catalog and each search's results are Qt models, and the app lists lists of maps.
+- **Reads:** `catalogAvailable` (this Basecamp offers a package catalogue), `catalogLoading` (its first read hasn't finished), `catalog` (every app and package, installed and the catalogue's: `AppsModel`), `installedApps` (the launcher's rows), `recentApps` (opened or installed, newest first) and `recentlyClosedApps`, each filtered to what is still installed.
+- **Search:** `search(query, kind)` answers the catalog's rows of a kind (`app` or `package`) that match, as a model of their own: two screens searching never share a query, and the rows follow the catalog while they are shown, so an install shows on them. Which rows match, and their order, are `AppsFilterProxy`'s, which moved from the shell into Basecamp for it, so every shell's search ranks alike. QML owns what a search returns and collects it once nothing refers to it. A page searches again on each key, so it shows the results in a view that makes only the rows in sight (the Welcome page's `ListView`): a `Repeater` makes one per match each time, seconds a query with 500.
+- **Actions,** each answering whether Basecamp took it: `refreshCatalog` (refused without a catalogue), `openApp` (an installed app opens; App Manager shows one that isn't), `reopenApp`, `showPackage` and `installPackage` (Package Manager shows it, from the repository its tile came from, since two can publish one name; Basecamp asks before anything installs, as before), `discoverApps` (App Manager), `managePackages` (Package Manager), `showAllResults(kind, query)` (App Manager searching for the query, or Package Manager). A request without a name, for another kind, or for a section this Basecamp hasn't (standalone mode can leave App Manager and Package Manager out) is refused. Basecamp, not the shell, decides where each goes: before, the Welcome page emitted seven signals and Legacy's `MainContainer` picked sidebar sections for them.
+- **Events,** none carrying data: `catalogLoadingChanged`, `installedAppsChanged`, `recentAppsChanged`, `recentlyClosedAppsChanged`.
+- **Recent apps** are kept like Recently Closed (`RecentAppsStore`, `<user dir>/recent-apps.ini`): an app goes to the front when it opens, also when it already runs, and when a read of the installed packages has it and the one before didn't (`InstalledAppsWatch`; what is there at launch wasn't just installed). It leaves both lists when a read no longer has it, open or closed: not when its widget goes, which also happens when a module it runs on is unloaded. Basecamp's own apps are never in either list.
+- **The page:** `WelcomePage` (`src/Basecamp/Home/`, the `Basecamp.Home` module, with its tiles) holds `home` and nothing else; Legacy places it as `Shell/WelcomeTab.qml` (`WelcomePage { home: backend.home }`). Nothing in `Basecamp.Home` imports the shell, names a shell file, or reads the global `backend`, and only the page holds the service (`tests/home_boundary_test.cpp`, the same check as Settings', `tests/boundary_check.h`).
+- **The host:** `HomeService` asks the rest of Basecamp through `HomeHost`; `MainUIBackend` gives it one over itself (`BackendHomeHost`, which opens apps through `openApp`, shows packages through `showPackageDetails` and `requestPackageInstall`, and searches App Manager through `searchApps`, as the shell did), and deletes it before its managers.
+
 ## 6. What protects what
 
 | Check | Where | Stops |
@@ -114,6 +127,9 @@ classDiagram
 | **The contract matches the service** | `settings_contract_test` | the contract file and the code saying different things |
 | **Events carry no data** (rule 5) | `settings_contract_test` | a contract that couldn't be served as it is |
 | **Settings reaches only what it's handed** | `settings_boundary_test` | a Settings screen importing the shell or reading the global `backend` or `themeManager`, which each shell would then have to provide |
+| **Home's service decides where requests go** | `HomeService`, `BackendHomeHost` | each shell choosing its own section for Discover, Manage or a result, or skipping Basecamp's install confirmation |
+| **Home's contract matches its service** | `home_contract_test` | as Settings' |
+| **Home reaches only what it's handed** | `home_boundary_test` | a Home screen importing the shell or reading the global `backend` |
 
 ## 7. How it's tested
 
@@ -125,7 +141,11 @@ classDiagram
 | Each screen alone | `tests/qml/tst_SettingsView.qml`, `tst_PluginInterfaceView.qml`, the publisher tests in `tst_InstallTrust.qml` | data in; what each asks for; answers reach the screen that asked, and late ones for another module or publisher are dropped |
 | Settings' boundary | `tests/settings_boundary_test.cpp` | no shell import, no global `backend` or `themeManager` in `src/Basecamp/Settings`; only `SettingsPage` holds the service and the theme manager, and hands neither down; no property bound to a function (`f: x => …`) |
 | Basecamp's own page, through the service | the UI suite (`tests/ui-tests.mjs`, `.#integration-test`), the lifecycle suite, the doctests | the real app, through `backend.settings` |
-| The shell without Basecamp | `shell-preview` (`FixtureSettings` stands in for the service) | the shell's QML runs against the same surface |
+| The shell without Basecamp | `shell-preview` (`FixtureSettings` and `FixtureHome` stand in for the services) | the shell's QML runs against the same surface |
+| Home's service | `tests/home_service_test.cpp`, against a fake host | reads, each request reaching Basecamp, refusals, search by kind and query, a model per search that follows the catalog, QML owning what it searched |
+| Home's contract and boundary | `tests/home_contract_test.cpp`, `tests/home_boundary_test.cpp` | as Settings' |
+| Home's page without a shell | `tests/qml/tst_WelcomePage.qml`, against a fake service | the page from a phone to a desktop; each card, tile, result and "show all" asking the service; the filter chips |
+| Recent apps | `tests/recent_apps_store_test.cpp` | both lists persisted apart, Recently Closed's file as it was, what counts as installed |
 
 The lifecycle suite runs nightly, not on PRs. When a change renames something it reads, run it on the branch: `gh workflow run nightly.yml --ref <branch>`.
 
@@ -136,8 +156,8 @@ A new rule should come with a test that fails without it.
 1. **Change the `.lidl` file first** (rule 1). Methods return a type; events take no parameters.
 2. **Make the service match:** a property for each read, a `Q_INVOKABLE` for each action (returning whether Basecamp took it), a signal for each event. The contract test fails until the two agree.
 3. **Mind the version.** Nothing outside Basecamp is served a contract yet, so change it freely. Once one is (section 9), adding a method or an optional field keeps the version; removing or changing anything means a new file and version, and the old one stays for one release.
-4. **Mirror it in the fakes:** `shell-preview`'s `FixtureSettings`, and the fake service in `tests/qml/tst_SettingsPage.qml`.
-5. **Rename what reads it:** `tests/*.mjs` and `doctests/` read `backend.settings.*`. Search for the old name, including names built into strings (`backend("name")`), and run the lifecycle suite (section 7). In an app's view, `backend` is that app's own backend, not Basecamp's.
+4. **Mirror it in the fakes:** `shell-preview`'s `FixtureSettings` and `FixtureHome`, and the fake services in `tests/qml/tst_SettingsPage.qml` and `tst_WelcomePage.qml`.
+5. **Rename what reads it:** `tests/*.mjs` and `doctests/` read `backend.settings.*` and `backend.home.*`. Search for the old name, including names built into strings (`backend("name")`), and run the lifecycle suite (section 7). In an app's view, `backend` is that app's own backend, not Basecamp's.
 6. **Update section 5 of this document.**
 
 ## 9. Later, on the new core

@@ -1,0 +1,44 @@
+module basecamp_api_home {
+  version "1.0.0"
+  description "Home's part of Basecamp's API (basecamp.api.home.v1): what a shell's home screen needs, such as Legacy's Welcome tab or a New tab page, served inside Basecamp to the shell. Each method is a property or method of HomeService with the same name and parameters, each event a signal. Lists of rows are JSON arrays; an action answers whether Basecamp took it."
+  depends []
+
+  ; Whether this Basecamp offers a package catalogue at all.
+  method catalogAvailable() -> bool
+  ; The catalogue's first read hasn't finished.
+  method catalogLoading() -> bool
+  ; Every app and package Basecamp knows: those installed and the catalogue's.
+  ; Read-only: installing goes through installPackage or openApp.
+  method catalog() -> tstr
+  method installedApps() -> tstr
+  ; Opened or installed, newest first, and still installed.
+  method recentApps() -> tstr
+  method recentlyClosedApps() -> tstr
+  ; The apps ("app") or other packages ("package") that match `query`, in the
+  ; order Basecamp ranks them. Each call is its own: two screens searching
+  ; never share a query.
+  method search(query: tstr, kind: tstr) -> tstr
+
+  ; Reads the catalogue, the first time anything needs it.
+  method refreshCatalog() -> bool
+  ; Opens an installed app; App Manager shows one that isn't.
+  method openApp(name: tstr, repositoryUrl: tstr) -> bool
+  method reopenApp(name: tstr) -> bool
+  ; Package Manager shows the package, from `repositoryUrl` when given (two
+  ; repositories can publish one name).
+  method showPackage(name: tstr, repositoryUrl: tstr) -> bool
+  ; Package Manager shows the package to install; Basecamp asks before anything installs.
+  method installPackage(name: tstr, repositoryUrl: tstr) -> bool
+  ; App Manager and Package Manager. False where this Basecamp hasn't the
+  ; section (standalone mode).
+  method discoverApps() -> bool
+  method managePackages() -> bool
+  ; Where every result of a search shows: App Manager searching for `query`
+  ; for "app", Package Manager for "package". False as above.
+  method showAllResults(kind: tstr, query: tstr) -> bool
+
+  event catalogLoadingChanged()
+  event installedAppsChanged()
+  event recentAppsChanged()
+  event recentlyClosedAppsChanged()
+}
