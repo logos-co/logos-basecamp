@@ -1094,6 +1094,35 @@ private slots:
 
     // A request is never scaled UP, and never beyond the largest allowed image:
     // asking for Qt.size(30000, 30000) used to allocate gigabytes.
+    // A theme's icons (the design system's image://logos-icons/<key>), and
+    // nothing else under that name; the theme's picture stays the shell's.
+    void sandboxAllowsThemeIconsOnly()
+    {
+        QTemporaryDir dir(workRoot() + QStringLiteral("/tst_sandbox_icons-XXXXXX"));
+        QVERIFY(dir.isValid());
+        QQmlEngine engine;
+        QmlSandbox::configure(&engine, dir.path(), dir.path() + "/view.qml", QString());
+        const QString key = QStringLiteral("0123456789abcdef0123456789abcdef");
+        const QUrl icon(QStringLiteral("image://logos-icons/") + key);
+        QCOMPARE(engine.interceptUrl(icon, QQmlAbstractUrlInterceptor::UrlString), icon);
+        QCOMPARE(engine.interceptUrl(icon, QQmlAbstractUrlInterceptor::QmlFile), QUrl());
+        QCOMPARE(engine.interceptUrl(icon, QQmlAbstractUrlInterceptor::JavaScriptFile), QUrl());
+        const QStringList refused = {
+            QStringLiteral("image://logos-icons/") + key.toUpper(),
+            QStringLiteral("image://logos-icons/") + key + QLatin1Char('0'),
+            QStringLiteral("image://logos-icons/") + key.left(31),
+            QStringLiteral("image://logos-icons/a/") + key,
+            QStringLiteral("image://logos-icons/") + key + QStringLiteral("?x=1"),
+            QStringLiteral("image://logos-icons/") + key + QStringLiteral("#f"),
+            QStringLiteral("image://user@logos-icons/") + key,
+            QStringLiteral("image://logos-icons:80/") + key,
+            QStringLiteral("image://logos-theme/dark/") + key.left(16),
+        };
+        for (const QString& url : refused)
+            QVERIFY2(engine.interceptUrl(QUrl(url), QQmlAbstractUrlInterceptor::UrlString).isEmpty(),
+                     qPrintable(url));
+    }
+
     void sandboxClampsRequestedSize()
     {
         QTemporaryDir dir(workRoot() + QStringLiteral("/tst_sandbox_images-XXXXXX"));

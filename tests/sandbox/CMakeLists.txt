@@ -76,6 +76,7 @@ foreach(slot
     sandboxBlocksQtModuleCreatedFromString
     sandboxAllowsQtImportsAppsUse
     sandboxSupportsScopedInMemoryImages
+    sandboxAllowsThemeIconsOnly
     sandboxClampsRequestedSize
     sandboxDecodesAtDisplaySizeAndTurnsPhotosUpright
     sandboxEnforcesBudgetsAndRelease

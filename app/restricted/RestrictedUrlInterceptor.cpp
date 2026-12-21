@@ -170,6 +170,17 @@ QUrl RestrictedUrlInterceptor::intercept(const QUrl& url, DataType type)
         return url;
     }
 
+    // A theme's icon: a hash of what it draws, served by the design system's
+    // provider, which every engine importing Logos.Theme gets. Not the theme's
+    // picture (image://logos-theme), which is the shell's alone.
+    if (type == UrlString && url.scheme() == QLatin1String("image") &&
+        url.host() == QLatin1String("logos-icons") &&
+        url.userInfo().isEmpty() && url.port() == -1 &&
+        !url.hasQuery() && !url.hasFragment() &&
+        QRegularExpression(QStringLiteral("^/[0-9a-f]{32}$")).match(url.path()).hasMatch()) {
+        return url;
+    }
+
     if (url.isLocalFile()) {
         const QString raw   = url.toLocalFile();
 

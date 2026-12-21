@@ -197,12 +197,7 @@ qt_add_qml_module(basecamp_icons_qml
         Basecamp/Icons/BasecampIcons.qml
     RESOURCES
         Basecamp/Icons/logos-lambda.svg
-        Basecamp/Icons/dashboard.svg
-        Basecamp/Icons/filter.svg
-        Basecamp/Icons/module.svg
-        Basecamp/Icons/settings.svg
         Basecamp/Icons/tent.png
-        Basecamp/Icons/workspace.svg
 )
 
 

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
+import Logos.Icons
 import Logos.Theme
-import Basecamp.Icons
 
 AbstractButton {
     id: root
@@ -23,7 +23,7 @@ AbstractButton {
         width: 56
         height: 46
         anchors.centerIn: parent
-        source: BasecampIcons.workspace
+        source: LogosIcons.workspace
         fillMode: Image.PreserveAspectFit
     }
 
