@@ -1,9 +1,10 @@
 #include "LegacyFrame.h"
 #include "DefaultApps.h"
-#include "IShellHost.h"
 #include "ShellDevQml.h"
+#include "ShellModel.h"
 #include "ShellPicture.h"
 #include "ShellSections.h"
+#include "ShellViews.h"
 #include "ThemeColours.h"
 #include "ViewPlacement.h"
 #include "WorkspaceArea.h"
@@ -14,6 +15,7 @@
 #include <QLabel>
 #include <QQmlContext>
 #include <QQuickWidget>
+#include <QScopedValueRollback>
 #include <QStackedWidget>
 #include <QVBoxLayout>
 
@@ -53,8 +55,7 @@ QWidget* makeSectionPlaceholder(int section, QWidget* parent)
 } // namespace
 
 LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
-    : ShellFrame(parts.parent)
-    , m_host(parts.host)
+    : ShellFrame(parts)
 {
     auto* mainLayout = new QHBoxLayout(this);
     mainLayout->setSpacing(0);
@@ -64,7 +65,7 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
     // === SIDEBAR (QML) ===
     m_sidebarWidget = new QQuickWidget(this);
     m_sidebarWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
-    m_sidebarWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
+    m_sidebarWidget->rootContext()->setContextProperty("backend", backend());
     ShellDevQml::load(m_sidebarWidget,
         QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Sidebar/Basecamp/Sidebar/SidebarPanel.qml")),
         [this](QObject* root) { wireSidebar(root); });
@@ -87,12 +88,13 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
     m_contentStack->setObjectName(QStringLiteral("contentStack"));  // UI tests
     m_contentStack->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
-    m_workspaceArea = new WorkspaceArea(m_host->backendObject(), m_contentStack);
+    m_workspaceArea = new WorkspaceArea(backend(), m_contentStack);
     m_contentStack->addWidget(m_workspaceArea);
-    m_contentStack->addWidget(parts.settingsView ? parts.settingsView : new QWidget(m_contentStack));
+    QWidget* settings = views().settings();
+    m_contentStack->addWidget(settings ? settings : new QWidget(m_contentStack));
 
     // From index 2: a page per section app, a centered "Loading…" label
-    // until its view arrives (showApp).
+    // until its view arrives.
     for (const int section : {int(ShellSection::PackageManager), int(ShellSection::AppManager)}) {
         const auto* app = logos::defaultapps::appInSection(section);
         if (!app) continue;
@@ -106,10 +108,31 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
 
     m_contentStack->setCurrentIndex(kWorkspacePage);
 
-    connect(m_workspaceArea, &WorkspaceArea::pluginClosed, this, &ShellFrame::closeRequested);
+    // The model, shown: what it holds now, then each change.
+    ShellModel* shell = model();
+    if (const int rows = shell->rowCount(); rows > 0) {
+        placeApps(0, rows - 1);
+        showStoppedApps(0, rows - 1);
+    }
+    showDestination();
+    showFront();
+    connect(shell, &QAbstractItemModel::rowsInserted, this,
+            [this](const QModelIndex&, int first, int last) { placeApps(first, last); });
+    connect(shell, &QAbstractItemModel::rowsAboutToBeRemoved, this,
+            [this](const QModelIndex&, int first, int last) { takeOutApps(first, last); });
+    connect(shell, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex& from, const QModelIndex& to, const QList<int>& roles) {
+                if (roles.isEmpty() || roles.contains(ShellModel::StoppedRole))
+                    showStoppedApps(from.row(), to.row());
+            });
+    connect(shell, &ShellModel::frontChanged, this, &LegacyFrame::showFront);
+    connect(shell, &ShellModel::destinationChanged, this, &LegacyFrame::showDestination);
+
+    connect(m_workspaceArea, &WorkspaceArea::pluginClosed, shell, &ShellModel::close);
     // A tab click raises a dock without touching the stack.
     connect(m_workspaceArea, &WorkspaceArea::activeAppChanged, this, [this](const QString& name) {
-        emit appInFront(name);
+        const QScopedValueRollback<bool> reporting(m_reportingFront, true);
+        model()->bringToFront(name);
         emit viewInFrontChanged();
     });
     connect(m_contentStack, &QStackedWidget::currentChanged, this, &ShellFrame::viewInFrontChanged);
@@ -118,162 +141,155 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
 // Connects to SidebarPanel's signals; runs again after each shell hot reload.
 void LegacyFrame::wireSidebar(QObject* sidebarRoot)
 {
-    connect(sidebarRoot, SIGNAL(launchUIModule(QString)),
-            m_host->backendObject(), SLOT(onAppLauncherClicked(QString)),
-            Qt::QueuedConnection);
-    connect(sidebarRoot, SIGNAL(updateLauncherIndex(int)),
-            m_host->backendObject(), SLOT(setCurrentActiveSectionIndex(int)));
+    connect(sidebarRoot, SIGNAL(launchUIModule(QString)), model(), SLOT(open(QString)));
+    connect(sidebarRoot, SIGNAL(updateLauncherIndex(int)), model(), SLOT(navigate(int)));
     connect(sidebarRoot, SIGNAL(tooltipRequested(QString, qreal)),
             this, SLOT(onSidebarTooltipRequested(QString, qreal)));
 }
 
 void LegacyFrame::onSidebarTooltipRequested(const QString& text, qreal y)
 {
-    emit tooltipRequested(text, m_sidebarWidget->mapTo(this, QPointF(kTooltipX, y)));
+    model()->showTooltip(text, m_sidebarWidget->mapTo(this, QPointF(kTooltipX, y)));
 }
 
 bool LegacyFrame::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_sidebarWidget && event->type() == QEvent::Leave)
-        emit tooltipRequested(QString(), QPointF());
+        model()->showTooltip(QString(), QPointF());
     return ShellFrame::eventFilter(watched, event);
 }
 
-bool LegacyFrame::offersSection(int section) const
-{
-    return ShellSection::offered(m_host->backendObject(), section);
-}
-
-LegacyFrame::SectionPage* LegacyFrame::pageForApp(const QString& app)
+LegacyFrame::SectionPage* LegacyFrame::pageForSection(int section)
 {
     for (SectionPage& page : m_sectionPages) {
-        if (page.app == app) return &page;
+        if (page.section == section) return &page;
     }
     return nullptr;
 }
 
-const LegacyFrame::SectionPage* LegacyFrame::pageForApp(const QString& app) const
+LegacyFrame::SectionPage* LegacyFrame::pageHolding(const QString& app)
 {
-    return const_cast<LegacyFrame*>(this)->pageForApp(app);
+    for (SectionPage& page : m_sectionPages) {
+        if (page.app == app && page.widget) return &page;
+    }
+    return nullptr;
 }
 
-void LegacyFrame::show(int stackIndex, int section)
+// An app in a section is not a dock: it becomes its section's page, in the
+// placeholder's place. Any other is docked in the workspace.
+void LegacyFrame::placeApps(int first, int last)
 {
-    m_contentStack->setCurrentIndex(stackIndex);
-    m_host->setCurrentSectionIndex(section);
-}
-
-void LegacyFrame::showApp(const QString& name, QWidget* view)
-{
-    // A section app is not a dock: it becomes its section's page of the
-    // stack, replacing the placeholder that sits there at startup. Only where
-    // that section exists — a host without it (standalone mode) docks it like
-    // any other app.
-    SectionPage* page = pageForApp(name);
-    if (page && !page->widget && offersSection(page->section)) {
-        page->widget = view;
-        QWidget* placeholder = m_contentStack->widget(page->stackIndex);
-        const bool showing = placeholder && m_contentStack->currentWidget() == placeholder;
-        view->setParent(m_contentStack);
-        m_contentStack->insertWidget(page->stackIndex, view);
-        if (showing) m_contentStack->setCurrentWidget(view);
-        if (placeholder) {
-            m_contentStack->removeWidget(placeholder);
-            placeholder->deleteLater();
+    for (int row = first; row <= last; ++row) {
+        const ShellModel::App& app = model()->at(row);
+        QWidget* view = views().view(app.name);
+        if (!view) continue;
+        SectionPage* page = pageForSection(app.section);
+        if (page && page->app == app.name && !page->widget) {
+            placeInPage(*page, view);
+            continue;
         }
-        m_workspaceArea->followAppView(view);
-        // A new pane's QML just materialised: its shortcuts.
-        emit viewInFrontChanged();
-        // Standalone mode opening it as the app under development: show it.
-        if (QObject* backend = m_host->backendObject();
-            backend && backend->property("currentVisibleApp").toString() == name)
-            m_host->setCurrentSectionIndex(page->section);
-        return;
+        m_workspaceArea->addPluginDock(view, app.name, app.title);
+        qDebug() << "LegacyFrame: Added plugin dock to WorkspaceArea:"
+                 << app.title << "(module:" << app.name << ")";
     }
-
-    const QString resolved = m_host->displayNameFor(name);
-    const QString label = resolved.isEmpty() ? name : resolved;
-    m_workspaceArea->addPluginDock(view, name, label);
-    qDebug() << "LegacyFrame: Added plugin dock to WorkspaceArea:"
-             << label << "(module:" << name << ")";
-    // A new app comes to the front, in the workspace.
-    show(kWorkspacePage, ShellSection::Workspace);
 }
 
-void LegacyFrame::focusApp(const QString& name)
+void LegacyFrame::placeInPage(SectionPage& page, QWidget* view)
 {
-    // A section's page, its app's view or the placeholder while it loads.
-    if (const SectionPage* page = pageForApp(name); page && offersSection(page->section)) {
-        show(page->stackIndex, page->section);
-        return;
+    page.widget = view;
+    QWidget* placeholder = m_contentStack->widget(page.stackIndex);
+    const bool showing = placeholder && m_contentStack->currentWidget() == placeholder;
+    view->setParent(m_contentStack);
+    m_contentStack->insertWidget(page.stackIndex, view);
+    if (showing) m_contentStack->setCurrentWidget(view);
+    if (placeholder) {
+        m_contentStack->removeWidget(placeholder);
+        placeholder->deleteLater();
     }
-    // The workspace first, or the tab becomes current behind whatever the
-    // user is actually looking at.
-    show(kWorkspacePage, ShellSection::Workspace);
-    m_workspaceArea->activatePluginDock(name);
+    m_workspaceArea->followAppView(view);
+    // A new pane's QML just materialised: its shortcuts.
+    emit viewInFrontChanged();
 }
 
-void LegacyFrame::removeApp(const QString& name)
+// The view goes once the row has (the host deletes it): out of the dock, or
+// the page back to its placeholder.
+void LegacyFrame::takeOutApps(int first, int last)
 {
-    SectionPage* page = pageForApp(name);
-    if (!page || !page->widget) {
-        m_workspaceArea->removePluginDock(name);
-        return;
+    for (int row = first; row <= last; ++row) {
+        const QString name = model()->at(row).name;
+        if (SectionPage* page = pageHolding(name))
+            takeOutOfPage(*page);
+        else
+            m_workspaceArea->removePluginDock(name);
     }
-    QWidget* widget = page->widget;
+}
+
+void LegacyFrame::takeOutOfPage(SectionPage& page)
+{
+    QWidget* widget = page.widget;
     // Removing the page on screen lets the stack show whichever is next;
     // keep the section's page on screen across a reload (Reopen).
     QWidget* current = m_contentStack->currentWidget();
     const bool showing = current == widget
-        || (page->stoppedPanel && current == page->stoppedPanel);
-    if (page->stoppedPanel) {
-        m_contentStack->removeWidget(page->stoppedPanel);
-        page->stoppedPanel->deleteLater();
-        page->stoppedPanel = nullptr;
+        || (page.stoppedPanel && current == page.stoppedPanel);
+    // The core deletes the panel, with the app.
+    if (page.stoppedPanel) {
+        m_contentStack->removeWidget(page.stoppedPanel);
+        page.stoppedPanel = nullptr;
     }
     // Not left in the stack, as the host deletes it once this returns; and a
     // page taken out without one put back shifts every page after it, so a
     // section switch shows the wrong one or indexes past the end.
     m_contentStack->removeWidget(widget);
-    QWidget* placeholder = makeSectionPlaceholder(page->section, m_contentStack);
-    m_contentStack->insertWidget(page->stackIndex, placeholder);
+    QWidget* placeholder = makeSectionPlaceholder(page.section, m_contentStack);
+    m_contentStack->insertWidget(page.stackIndex, placeholder);
     if (showing) m_contentStack->setCurrentWidget(placeholder);
-    page->widget = nullptr;
+    page.widget = nullptr;
 }
 
-bool LegacyFrame::showStopped(const QString& name, QWidget* panel)
+// A stopped app's panel, in its view's place.
+void LegacyFrame::showStoppedApps(int first, int last)
 {
-    SectionPage* page = pageForApp(name);
-    if (!page || !page->widget)
-        return m_workspaceArea->showStoppedPanel(name, panel);
-
-    const int index = m_contentStack->indexOf(page->widget);
-    if (index < 0 || page->stoppedPanel) return false;
-    const bool showing = m_contentStack->currentWidget() == page->widget;
-    panel->setParent(m_contentStack);
-    m_contentStack->insertWidget(index, panel);
-    m_contentStack->removeWidget(page->widget);
-    if (showing) m_contentStack->setCurrentWidget(panel);
-    page->stoppedPanel = panel;
-    return true;
+    for (int row = first; row <= last; ++row) {
+        const ShellModel::App& app = model()->at(row);
+        QWidget* panel = app.stopped ? views().stoppedPanel(app.name) : nullptr;
+        if (!panel) continue;
+        SectionPage* page = pageHolding(app.name);
+        if (!page) {
+            m_workspaceArea->showStoppedPanel(app.name, panel);
+            continue;
+        }
+        const int index = m_contentStack->indexOf(page->widget);
+        if (index < 0 || page->stoppedPanel) continue;
+        const bool showing = m_contentStack->currentWidget() == page->widget;
+        panel->setParent(m_contentStack);
+        m_contentStack->insertWidget(index, panel);
+        m_contentStack->removeWidget(page->widget);
+        if (showing) m_contentStack->setCurrentWidget(panel);
+        page->stoppedPanel = panel;
+    }
 }
 
-// A section's page can't be closed, only reloaded. Where the host doesn't
-// offer the section (standalone mode), its app is docked like any other.
-bool LegacyFrame::keepsOpen(const QString& name) const
+// The app in front is a dock: raised. Its page, if it has one, is the
+// destination's to show. Not one the frame just said is in front: it shows
+// it already.
+void LegacyFrame::showFront()
 {
-    const SectionPage* page = pageForApp(name);
-    return page && offersSection(page->section);
+    if (m_reportingFront) return;
+    const QString name = model()->front();
+    if (!name.isEmpty() && !pageHolding(name)) m_workspaceArea->activatePluginDock(name);
 }
 
-void LegacyFrame::showWorkspace()
+void LegacyFrame::showDestination()
 {
-    show(kWorkspacePage, ShellSection::Workspace);
-}
-
-void LegacyFrame::showSettings()
-{
-    show(kSettingsPage, ShellSection::Settings);
+    const int destination = model()->destination();
+    int index = kWorkspacePage;
+    if (destination == ShellSection::Settings) {
+        index = kSettingsPage;
+    } else if (const SectionPage* page = pageForSection(destination)) {
+        index = page->stackIndex;
+    }
+    m_contentStack->setCurrentIndex(index);
 }
 
 QQuickWidget* LegacyFrame::viewInFront() const

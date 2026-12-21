@@ -44,6 +44,9 @@ set(SOURCES
     ShellCore.cpp
     ShellFrame.h
     ShellFrame.cpp
+    ShellModel.h
+    ShellModel.cpp
+    ShellViews.h
     LegacyFrame.h
     LegacyFrame.cpp
     WorkspaceArea.h

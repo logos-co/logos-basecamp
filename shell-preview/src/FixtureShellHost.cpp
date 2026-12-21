@@ -16,6 +16,12 @@ void FixtureShellHost::setCurrentSectionIndex(int index)
     if (m_observer) m_observer->onSectionIndexChanged(index);
 }
 
+void FixtureShellHost::openApp(const QString& name)
+{
+    qInfo() << "FixtureShellHost: openApp" << name
+            << "— no plugin loading in the preview host";
+}
+
 void FixtureShellHost::loadUiModule(const QString& name)
 {
     qInfo() << "FixtureShellHost: loadUiModule" << name

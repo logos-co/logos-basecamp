@@ -98,6 +98,14 @@ int tabIndexFor(QTabBar* bar, const QString& text)
     return -1;
 }
 
+// The tab Qt keeps for `dock` (QDockAreaLayoutInfo::updateTabBar).
+int tabIndexOfDock(QTabBar* bar, QDockWidget* dock)
+{
+    for (int i = 0; i < bar->count(); ++i)
+        if (qvariant_cast<quintptr>(bar->tabData(i)) == reinterpret_cast<quintptr>(dock)) return i;
+    return -1;
+}
+
 void toggleLayoutMode(WorkspaceArea& ws)
 {
     QTest::keyClick(&ws, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
@@ -290,6 +298,48 @@ private slots:
 
         QCOMPARE(spy.count(), 1);
         QCOMPARE(spy.first().first().toString(), QString("accounts_ui"));
+    }
+
+    // Two apps may share a title: each tab is its own app's, raised, clicked,
+    // closed and given its icon as itself.
+    void twoAppsTitledAlikeKeepTheirOwnTabs()
+    {
+        WorkspaceArea ws;
+        ws.resize(900, 600);
+        ws.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&ws));
+        QPixmap red(16, 16);
+        red.fill(Qt::red);
+        QWidget* a = makePluginWidget("A");
+        a->setWindowIcon(QIcon(red));
+        ws.addPluginDock(a, "wallet_a", "Wallet");
+        ws.addPluginDock(makePluginWidget("B"), "wallet_b", "Wallet");
+        processDeferred();
+        QTabBar* bar = tabBarOf(ws);
+        QVERIFY(bar);
+        const int tabA = tabIndexOfDock(bar, ws.dockFor("wallet_a"));
+        const int tabB = tabIndexOfDock(bar, ws.dockFor("wallet_b"));
+        QVERIFY(tabA >= 0 && tabB >= 0 && tabA != tabB);
+        QCOMPARE(bar->tabText(tabA), bar->tabText(tabB));
+
+        ws.activatePluginDock("wallet_b");
+        QCOMPARE(bar->currentIndex(), tabB);
+        ws.activatePluginDock("wallet_a");
+        QCOMPARE(bar->currentIndex(), tabA);
+        processDeferred();
+
+        QSignalSpy fronts(&ws, &WorkspaceArea::activeAppChanged);
+        QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(tabB).center());
+        QTRY_VERIFY(!fronts.isEmpty());
+        QCOMPARE(fronts.last().first().toString(), QString("wallet_b"));
+
+        QSignalSpy closes(&ws, &WorkspaceArea::pluginClosed);
+        emit bar->tabCloseRequested(tabB);
+        QCOMPARE(closes.size(), 1);
+        QCOMPARE(closes.first().first().toString(), QString("wallet_b"));
+
+        QVERIFY(!bar->tabIcon(tabA).isNull());
+        QVERIFY(bar->tabIcon(tabB).isNull());
     }
 
     // --- Stress (row #16 — repeated open/close does not crash) ------------

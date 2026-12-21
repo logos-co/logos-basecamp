@@ -78,7 +78,7 @@ private:
     void updateQmlPluginActiveStates();
     void syncWelcomeVisibility();
     void clearWelcomeSearch();
-    QString moduleNameForTabText(const QString& tabText) const;
+    QString moduleNameForTab(const QTabBar* tabBar, int index) const;
     bool isWelcomeTab(const QTabBar* tabBar, int index) const;
 
     void placeDockInGrid(QDockWidget* dock, int gridIndex);

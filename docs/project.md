@@ -45,7 +45,9 @@ logos-basecamp/
 │   ├── CMakeLists.txt                    # Plugin build (Qt only, no logos runtime)
 │   ├── MainShellView.h/cpp               # IShellView entry point
 │   ├── ShellCore.h/cpp                   # What every shell has (dialogs, Settings, theme…)
-│   ├── ShellFrame.h/cpp                  # A shell's layout, driven by the core
+│   ├── ShellModel.h/cpp                  # The shell's state: open apps, front, destination
+│   ├── ShellViews.h                      # The widgets behind the model's names
+│   ├── ShellFrame.h/cpp                  # A shell's layout, bound to the model
 │   ├── LegacyFrame.h/cpp                 # Legacy's: sidebar + page stack
 │   ├── WorkspaceArea.h/cpp               # Dock-based app workspace
 │   ├── Basecamp/                         # QML UI files, by feature
@@ -185,7 +187,7 @@ logos.package_manager.on("corePluginFileInstalled", [](const QVariantList& data)
 
 **Purpose:** Main `QMainWindow` derivative. Loads the UI shell from the `main_ui` Qt plugin with `QPluginLoader`, casts it to `IShellView`, checks `hostAbiVersion()` against `IShellHost_abi`, and calls `createShell(IShellHost*)`.
 
-The shell's entire contract is `IShellHost`: a `QWidget*` out, eight named operations in. It holds no `LogosAPI*`, no `QtLogosCore*` and no `TokenManager` access, and links no logos runtime — `nix/symbol-gate.nix` enforces that across the in-process image set rather than trusting it.
+The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operations of `IShellHost.h` in. It holds no `LogosAPI*`, no `QtLogosCore*` and no `TokenManager` access, and links no logos runtime — `nix/symbol-gate.nix` enforces that across the in-process image set rather than trusting it.
 
 `Window` also owns `MainUIBackend` and `ShellHostAdapter` (the shell only borrows them) and drives the ordered teardown described in `~Window`. It manages system tray integration (minimize/restore) and applies platform-specific window styling (macOS native titlebar).
 
@@ -220,11 +222,11 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, eight named opera
 | `fetchUiPluginMetadata()` | Async call to `package_manager.getInstalledUiPluginsAsync()` to populate UI App metadata cache |
 | `confirmInstallGate(name)` / `cancelInstallGate(name)` | Forward the user's install-gate decision back to `package_manager` so the initiator (`package_manager_ui`) proceeds or aborts |
 
-### ShellCore and ShellFrame
+### ShellCore, ShellModel and ShellFrame
 
-**Files:** `src/ShellCore.h/.cpp`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
+**Files:** `src/ShellCore.h/.cpp`, `src/ShellModel.h/.cpp`, `src/ShellViews.h`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
 
-**Purpose:** `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It observes the host (`IShellObserver`) and drives a `ShellFrame`, the shell's layout, by app name: `showApp`, `focusApp`, `removeApp`, `showStopped`, `showWorkspace`, `showSettings`. The frame tells it back which app the user closed, which is in front, when the view in front changed (for its shortcuts) and where a tooltip goes, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/shell_core_test.cpp` drives the core with a frame of its own; `tests/shell_core_boundary_test.cpp` keeps each to its side.
+**Purpose:** `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It observes the host (`IShellObserver`) and keeps a `ShellModel` true to it: the open apps by name (title, the section each shows in, stopped), the app in front and where the shell is (`destination`). A `ShellFrame`, the shell's layout, binds to the model and asks through it (`open`, `close`, `bringToFront`, `navigate`, `showTooltip`), which the core takes to the host; the frame never reaches the host, and the core never calls the frame. The frame places the widgets `ShellViews` hands it (apps' views, stopped panels, Settings), says which view is in front (for its shortcuts) and where notices float, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/shell_model_test.cpp` holds the model, `tests/shell_core_test.cpp` drives the core with a frame of its own, `tests/legacy_frame_test.cpp` drives Legacy's frame from a model, and `tests/shell_core_boundary_test.cpp` keeps each to its side.
 
 ### LogosQmlBridge
 

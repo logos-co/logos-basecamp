@@ -1192,7 +1192,7 @@ test("apps inspector: search filters the table", async (app) => {
 // docked are one state (UIPluginManager::onPluginLoaded always opens the
 // dock), so the test keeps the Settings section current while fixture A's
 // dock sits behind it. The reload is not silent either — loading reopens the
-// dock and flips the shell to the workspace section (LegacyFrame::showApp)
+// dock and flips the shell to the workspace section (ShellCore::onPluginWindowRequested)
 // — so every read goes through backend.settings.apps and the row's toggle,
 // which stay instantiated whatever section is current, never through what is
 // on screen.
@@ -1288,7 +1288,7 @@ test("package_manager_ui: section click loads PMUI's own QML", async (app) => {
                    { ...sidebarSection, timeout: 45000 });
 
   // The placeholder QLabel is removed from the stack the moment PMUI's real
-  // widget is inserted (LegacyFrame::showApp), so
+  // widget is inserted (LegacyFrame::placeInPage), so
   // its absence is a second, independent witness that the swap happened —
   // and it is exactly the object the old bare click was hitting.
   const stillPlaceholder = await app.findByProperty("text", "Loading Package Manager…");
@@ -1316,8 +1316,8 @@ test("host-services: package_manager_ui completes a capability-gated call chain"
 //
 // Regression guard for the M1 fix (da5da84). PMUI renders in a fixed stack
 // page, not a dock (the dock-close case is A32), so unload/reload exercises
-// LegacyFrame's section page: removeApp swaps the stale page for a fresh
-// placeholder and clears the page's view, and a reload's showApp puts
+// LegacyFrame's section page: takeOutOfPage swaps the stale page for a fresh
+// placeholder and clears the page's view, and a reload's placeInPage puts
 // package_manager_ui back while the page has none — folded back into the
 // stack, never a dock (dockCount stays 0 throughout;
 // `workspace.dock.<name>` objectNames do not exist). PMUI live
@@ -2980,14 +2980,14 @@ test("window: hide-to-tray and restore preserves open docks", async (app) => {
 // An inspector test, placed here for the fixture-A state it shares with A31:
 // dock open and payload rendered. The row's toggle ends in
 // UIPluginManager::unloadUiModule (deferred through the event loop) →
-// pluginWindowRemoveRequested → LegacyFrame::removeApp → removePluginDock, the removal
+// pluginWindowRemoveRequested → the shell model's row goes → LegacyFrame::takeOutApps → removePluginDock, the removal
 // A4's closeDock takes, so the dock count drops to 0 and the active app
 // clears. Nothing on that path switches the section: Settings stays current
 // and the welcome page's host QQuickWidget sits hidden behind it, so the test
 // switches to the workspace (backend index 0, the C++ WorkspaceArea —
 // ContentViews.qml) before asserting the greeting. The reload goes through
 // the sidebar tile, as the gate says; loading reopens the dock and flips the
-// shell to the workspace by itself (LegacyFrame::showApp). Fixture A has no dependents, so no unload-cascade dialog
+// shell to the workspace by itself (ShellCore::onPluginWindowRequested). Fixture A has no dependents, so no unload-cascade dialog
 // is expected — one would hold the dock count at 1 and fail the first gate.
 // Leaves the workspace as found: the dock is closed only if it was closed at
 // the start, and the test ends in the workspace section either way.

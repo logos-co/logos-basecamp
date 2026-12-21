@@ -3,6 +3,7 @@
 #include "OverlayTooltip.h"
 #include "ShellSections.h"
 #include "ShellDevQml.h"
+#include "ShellModel.h"
 #include "ShellPicture.h"
 #include "ThemeColours.h"
 #include "ThemeSafeStart.h"
@@ -18,6 +19,8 @@
 #include <QQuickWindow>
 #include <QEvent>
 #include <QTimer>
+#include <QScopedValueRollback>
+#include <utility>
 
 ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* parent)
     : QWidget(parent)
@@ -45,8 +48,10 @@ ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* p
     // The window's background, gradient and all; the views paint over it.
     ThemeColours::paintBackground(this);
 
+    m_model = new ShellModel(this);
     m_settingsView = makeSettingsView();
-    m_frame = makeFrame({m_host, m_settingsView, this});
+    m_views.setSettings(m_settingsView);
+    m_frame = makeFrame({m_model, &m_views, m_host->backendObject(), this});
     if (!m_frame) {
         qFatal("ShellCore requires a frame");
     }
@@ -66,18 +71,13 @@ ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* p
     setupOverlays();
 
     // The frame's view in front, whichever it is.
-    m_shortcutBridge = new ShortcutBridge(this, [this] { return m_frame->viewInFront(); });
+    m_shortcutBridge = new ShortcutBridge(this, [this] {
+        return m_frame ? m_frame->viewInFront() : nullptr;
+    });
     connect(m_frame, &ShellFrame::viewInFrontChanged,
             m_shortcutBridge, &ShortcutBridge::rebindDeferred);
 
-    connect(m_frame, &ShellFrame::closeRequested, this, [this](const QString& name) {
-        m_host->unloadUiModule(name);
-    });
-    // Keeps the host's visible app on the one in front, however it got there.
-    connect(m_frame, &ShellFrame::appInFront, this, [this](const QString& name) {
-        m_host->setCurrentVisibleApp(name);
-    });
-    connect(m_frame, &ShellFrame::tooltipRequested, this, &ShellCore::onTooltipRequested);
+    connectModel();
 
     // Subscribe to the host. These arrive as IShellObserver virtual calls
     // rather than signals: a signal/slot connection would make both sides agree
@@ -89,6 +89,9 @@ ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* p
     // their width, down to the phone layouts of the design system.
     setMinimumSize(360, 480);
 
+    // Where the host is from the start.
+    onSectionIndexChanged(m_host->currentSectionIndex());
+
     qDebug() << "ShellCore created";
 }
 
@@ -98,11 +101,45 @@ ShellCore::~ShellCore()
     // but this covers the path where Qt's parent-child teardown destroys the
     // central widget first. Idempotent.
     detachFromHost();
-    // The frame goes with the children, after this object's members: nothing
-    // it says on the way out may reach them.
-    if (m_frame) m_frame->disconnect(this);
+    // Nothing the frame says on the way out reaches the host. It goes first,
+    // while the model it binds to is still there, and no longer this object's:
+    // a half-destroyed frame must not be asked for its content area.
+    m_model->disconnect(this);
+    if (ShellFrame* frame = std::exchange(m_frame, nullptr)) {
+        frame->disconnect(this);
+        if (QWidget* area = frame->contentArea()) area->removeEventFilter(this);
+        delete frame;
+    }
     m_safeStart->finish();
     qDebug() << "ShellCore destroyed";
+}
+
+// What the frame asks, to the host.
+void ShellCore::connectModel()
+{
+    // After the click that asked, as the sidebar always has.
+    connect(m_model, &ShellModel::openRequested, this, [this](const QString& name) {
+        QMetaObject::invokeMethod(this, [this, name] { m_host->openApp(name); },
+                                  Qt::QueuedConnection);
+    });
+    connect(m_model, &ShellModel::closeRequested, this, [this](const QString& name) {
+        m_host->unloadUiModule(name);
+    });
+    // The destination follows once the host has it (onSectionIndexChanged).
+    connect(m_model, &ShellModel::navigateRequested, this, [this](int section) {
+        m_host->setCurrentSectionIndex(section);
+    });
+    connect(m_model, &ShellModel::frontChanged, this, &ShellCore::onFrontChanged);
+    connect(m_model, &ShellModel::tooltipRequested, this, &ShellCore::onTooltipRequested);
+}
+
+// Keeps the host's visible app on the one in front, however it got there;
+// but not emptied by an app going, as the host clears its own on unload and
+// may have moved on to an app still loading.
+void ShellCore::onFrontChanged()
+{
+    if (m_removing && m_model->front().isEmpty()) return;
+    m_host->setCurrentVisibleApp(m_model->front());
 }
 
 void ShellCore::detachFromHost()
@@ -331,72 +368,91 @@ bool ShellCore::eventFilter(QObject* watched, QEvent* event)
 {
     // A frame may move its content without resizing it (a narrower bar).
     const bool moved = event->type() == QEvent::Resize || event->type() == QEvent::Move;
-    if (m_frame && watched == m_frame->contentArea() && moved
+    if (moved && m_frame && watched == m_frame->contentArea()
         && m_offlineToast && !m_offlineToast->isHidden()) {
         placeOfflineToast();
     }
     return QWidget::eventFilter(watched, event);
 }
 
-QString ShellCore::nameOf(const QWidget* view) const
+int ShellCore::sectionFor(const QString& name) const
 {
-    if (!view) return {};
-    for (auto it = m_views.cbegin(); it != m_views.cend(); ++it) {
-        if (it.value() == view) return it.key();
-    }
-    return {};
+    const int section = logos::defaultapps::sectionOf(name);
+    return section >= 0 && ShellSection::offered(m_host->backendObject(), section)
+        ? section : int(ShellSection::Workspace);
 }
 
 void ShellCore::onSectionIndexChanged(int index)
 {
-    if (!ShellSection::offered(m_host->backendObject(), index)) {
+    if (!ShellSection::isValid(index) || !ShellSection::offered(m_host->backendObject(), index)) {
         m_host->setCurrentSectionIndex(ShellSection::Workspace);
         return;
     }
 
     qDebug() << "ShellCore: Active section index changed to" << index;
 
-    switch (index) {
-    case ShellSection::Workspace:
-        m_frame->showWorkspace();
-        break;
-    case ShellSection::Settings:
-        m_frame->showSettings();
-        break;
-    default:
-        // A section shows its default app (DefaultApps.h), loaded on first visit.
-        if (const auto* app = logos::defaultapps::appInSection(index)) {
-            if (!m_views.value(app->app)) m_host->loadUiModule(app->app);
-            m_frame->focusApp(app->app);
-        }
-        break;
+    // A section shows its default app (DefaultApps.h), loaded on first visit.
+    if (index != ShellSection::Workspace && index != ShellSection::Settings) {
+        if (const auto* app = logos::defaultapps::appInSection(index);
+            app && !m_views.view(app->app))
+            m_host->loadUiModule(app->app);
     }
+    m_model->setDestination(index);
 }
 
 void ShellCore::onPluginWindowRequested(QWidget* widget, const QString& title)
 {
-    if (!widget) return;
-    m_views.insert(title, widget);
-    m_frame->showApp(title, widget);
+    if (!widget || title.isEmpty()) return;
+    const QString& name = title;
+    // A new view of an open app replaces it.
+    if (m_model->app(name)) {
+        const QScopedValueRollback<bool> removing(m_removing, true);
+        m_model->remove(name);
+        m_views.remove(name);
+    }
+    m_views.setView(name, widget);
+    const QString label = m_host->displayNameFor(name);
+    const int section = sectionFor(name);
+    m_model->add({name, label.isEmpty() ? name : label, section, false});
+
+    if (section == ShellSection::Workspace) {
+        // A new app shows, in the workspace, in front.
+        m_host->setCurrentSectionIndex(ShellSection::Workspace);
+        m_model->setFront(name);
+    } else if (m_host->backendObject()->property("currentVisibleApp").toString() == name) {
+        // Standalone mode opening it as the app under development: show it.
+        m_host->setCurrentSectionIndex(section);
+    }
 }
 
 void ShellCore::onPluginWindowRemoveRequested(QWidget* widget)
 {
-    const QString name = nameOf(widget);
+    const QString name = m_views.nameOf(widget);
     if (name.isEmpty()) return;
-    m_frame->removeApp(name);
+    const QScopedValueRollback<bool> removing(m_removing, true);
+    m_model->remove(name);
     m_views.remove(name);
 }
 
 void ShellCore::onPresentAppRequested(QWidget* widget)
 {
-    const QString name = nameOf(widget);
-    if (!name.isEmpty()) m_frame->focusApp(name);
+    const QString name = m_views.nameOf(widget);
+    const ShellModel::App* app = name.isEmpty() ? nullptr : m_model->app(name);
+    if (!app) return;
+    if (app->section != ShellSection::Workspace) {
+        m_host->setCurrentSectionIndex(app->section);
+        return;
+    }
+    // The workspace first, or the app comes to the front behind whatever the
+    // user is actually looking at.
+    m_host->setCurrentSectionIndex(ShellSection::Workspace);
+    m_model->setFront(name);
 }
 
-QQuickWidget* ShellCore::makeAppStoppedPanel(const QString& name)
+QQuickWidget* ShellCore::makeAppStoppedPanel(const QString& name, bool closable)
 {
-    auto* panel = new QQuickWidget;
+    // The core's until a frame places it; not shown until then.
+    auto* panel = new QQuickWidget(this);
     panel->setResizeMode(QQuickWidget::SizeRootObjectToView);
     ThemeColours::clearToBackground(panel);
     ViewPlacement::follow(panel);
@@ -411,7 +467,7 @@ QQuickWidget* ShellCore::makeAppStoppedPanel(const QString& name)
     const QString label = m_host->displayNameFor(name);
     root->setProperty("appId", name);
     root->setProperty("appName", label.isEmpty() ? name : label);
-    root->setProperty("closable", !m_frame->keepsOpen(name));
+    root->setProperty("closable", closable);
     connect(root, SIGNAL(reopenRequested(QString)), this, SLOT(onStoppedAppReopenRequested(QString)));
     connect(root, SIGNAL(closeRequested(QString)), this, SLOT(onStoppedAppCloseRequested(QString)));
     return panel;
@@ -419,18 +475,17 @@ QQuickWidget* ShellCore::makeAppStoppedPanel(const QString& name)
 
 void ShellCore::onAppStopped(QWidget* widget, const QString& name)
 {
-    // Only the view shown under that name: word of an earlier one must not
+    // Only the view open under that name: word of an earlier one must not
     // cover its successor.
-    if (!widget || m_views.value(name) != widget) {
+    const ShellModel::App* app = m_model->app(name);
+    if (!widget || !app || m_views.view(name) != widget) {
         qWarning() << "ShellCore: no view shown for stopped app" << name;
         return;
     }
-    QQuickWidget* panel = makeAppStoppedPanel(name);
-    if (!m_frame->showStopped(name, panel)) {
-        qWarning() << "ShellCore: nothing holds" << name << "- stopped panel not shown";
-        panel->deleteLater();
-        return;
-    }
+    if (app->stopped) return;
+    // A section's app can't be closed, only reloaded; a docked one can.
+    m_views.setStoppedPanel(name, makeAppStoppedPanel(name, app->section == ShellSection::Workspace));
+    m_model->setStopped(name);
     // The stopped app's shortcuts go with its view.
     m_shortcutBridge->rebindDeferred();
     qInfo() << "ShellCore: showing the stopped panel for" << name;

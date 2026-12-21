@@ -547,10 +547,10 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     dock->raise();
     syncWelcomeVisibility();
 
-    const QString tabText = dock->windowTitle();
+    const quintptr id = reinterpret_cast<quintptr>(dock);
     for (QTabBar* bar : findChildren<QTabBar*>()) {
         for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i) == tabText && !isWelcomeTab(bar, i)) {
+            if (qvariant_cast<quintptr>(bar->tabData(i)) == id) {
                 bar->setCurrentIndex(i);
                 break;
             }
@@ -559,17 +559,19 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     updateQmlPluginActiveStates();
 }
 
-QString WorkspaceArea::moduleNameForTabText(const QString& tabText) const
+// Tabs go by their dock, never their title, which two apps, or an app and
+// Welcome, may share: Qt keeps each tab's dock in its data
+// (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
+QString WorkspaceArea::moduleNameForTab(const QTabBar* tabBar, int index) const
 {
-    if (tabText.isEmpty()) return {};
+    if (!tabBar || index < 0) return {};
+    const quintptr id = qvariant_cast<quintptr>(tabBar->tabData(index));
     for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
-        if (it.value() && it.value()->windowTitle() == tabText) return it.key();
+        if (reinterpret_cast<quintptr>(it.value()) == id) return it.key();
     }
     return {};
 }
 
-// By its dock, as an app may be titled "Welcome" too: Qt keeps each tab's dock
-// in its data (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
 bool WorkspaceArea::isWelcomeTab(const QTabBar* tabBar, int index) const
 {
     return m_welcomeDock && tabBar
@@ -699,8 +701,7 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
 
     connect(tabBar, &QTabBar::tabCloseRequested, this,
             [this, tabBar](int index) {
-                if (isWelcomeTab(tabBar, index)) return;
-                const QString moduleName = moduleNameForTabText(tabBar->tabText(index));
+                const QString moduleName = moduleNameForTab(tabBar, index);
                 if (moduleName.isEmpty()) return;
                 emit pluginClosed(moduleName);
             });
@@ -718,8 +719,7 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                     const int idx = guard->currentIndex();
                     if (idx < 0) return;
                     if (guard->tabText(idx) == kTabBarSpacerName) return;
-                    emit activeAppChanged(isWelcomeTab(guard, idx)
-                                              ? QString() : moduleNameForTabText(guard->tabText(idx)));
+                    emit activeAppChanged(moduleNameForTab(guard, idx));
                 });
             });
 }
@@ -807,7 +807,7 @@ void WorkspaceArea::styleAllTabBars()
                 continue;
             }
 
-            if (auto* dock = m_docks.value(moduleNameForTabText(tabText))) {
+            if (auto* dock = m_docks.value(moduleNameForTab(tabBar, i))) {
                 const QIcon icon = dock->windowIcon();
                 if (!icon.isNull()) tabBar->setTabIcon(i, icon);
             }
@@ -976,8 +976,7 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
                 const QString& name = it.key();
                 for (QTabBar* tabBar : findChildren<QTabBar*>()) {
                     for (int i = 0; i < tabBar->count(); ++i) {
-                        if (!isWelcomeTab(tabBar, i)
-                            && moduleNameForTabText(tabBar->tabText(i)) == name)
+                        if (moduleNameForTab(tabBar, i) == name)
                             tabBar->setTabIcon(i, icon);
                     }
                 }
