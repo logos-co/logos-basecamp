@@ -100,11 +100,15 @@ ShellStart::ShellStart(const Inputs& inputs)
         strikes = marker->strikes + 1;
 
     if (strikes >= ShellChoice::strikesToFallBack(start.chosen)) {
-        setAside(QStringLiteral("unfinished"));
         // One BASECAMP_SHELL named is that run's to say. Otherwise Legacy is
-        // the choice until the person makes another.
-        if (inputs.environment.isEmpty())
-            saveChoice(m_userDirectory, ShellChoice::legacy());
+        // the choice until the person makes another; until that is saved the
+        // marker stays, so the next start sets the shell aside again.
+        if (inputs.environment.isEmpty() && !saveChoice(m_userDirectory, ShellChoice::legacy())) {
+            qWarning("ShellStart: couldn't save Legacy as the choice in %s; keeping %s",
+                     qPrintable(choiceFile(m_userDirectory)), qPrintable(m_marker));
+            m_keepsMarker = true;
+        }
+        setAside(QStringLiteral("unfinished"));
         return;
     }
     if (!m_marker.isEmpty())
@@ -119,7 +123,8 @@ void ShellStart::failed(const QString& error)
 
 void ShellStart::finish() const
 {
-    removeMarker(m_marker);
+    if (!m_keepsMarker)
+        removeMarker(m_marker);
 }
 
 void ShellStart::setAside(const QString& reason, const QString& error)
@@ -142,8 +147,7 @@ QString ShellStart::chosen(const QString& userDirectory, const QList<ShellChoice
 bool ShellStart::choose(const QString& userDirectory, const QString& id,
                         const QList<ShellChoice::Shell>& shipped)
 {
-    if (!ShellChoice::find(id, shipped) || !saveChoice(userDirectory, id))
-        return false;
-    removeMarker(markerFile(userDirectory));
-    return true;
+    // The marker stays: it is a start's, maybe another instance's on this
+    // user directory, and that start crashing must still count.
+    return ShellChoice::find(id, shipped) && saveChoice(userDirectory, id);
 }

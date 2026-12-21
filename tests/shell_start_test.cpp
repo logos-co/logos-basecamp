@@ -8,6 +8,7 @@
 
 #include "utils/ShellStart.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QSettings>
@@ -193,15 +194,49 @@ private slots:
         QFile::remove(target);
     }
 
-    // Choosing again starts clean: no strike left from before.
-    void choosingClearsTheStrikes()
+    // Legacy couldn't be saved as the choice (shell.ini is a folder here): the
+    // marker stays, so each start sets the shell aside again instead of trying
+    // it with no strikes. A folder of its own: QSettings keeps what this
+    // process read of the shared one.
+    void aFallbackThatCantBeSavedKeepsItsStrikes()
+    {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkdir(QStringLiteral("shell.ini")));
+        ShellStart::Inputs in = inputs(kTabs);
+        in.userDirectory = dir.path();
+        { ShellStart crashed(in); }
+        { ShellStart again(in); }
+        {
+            ShellStart start(in);
+            QCOMPARE(start.shell(), ShellChoice::legacy());
+            start.finish();
+            QVERIFY(QFile::exists(dir.filePath(QStringLiteral("shell-starting"))));
+        }
+        ShellStart next(in);
+        QCOMPARE(next.shell(), ShellChoice::legacy());
+        QCOMPARE(next.setAside(), setAside(QStringLiteral("unfinished")));
+    }
+
+    // A choice made while a shell starts, here or in another instance on this
+    // user directory, leaves that start's marker: its crash still counts. Once
+    // the shell was set aside, choosing it again starts it.
+    void aChoiceMadeWhileAShellStartsKeepsItsMarker()
     {
         choose(kTabs);
-        { ShellStart crashed(inputs()); }
+        {
+            ShellStart crashed(inputs());
+            QCOMPARE(crashed.shell(), kTabs);
+            choose(kTabs);
+            QVERIFY(QFile::exists(marker()));
+        }
+        {
+            ShellStart start(inputs());
+            QCOMPARE(start.shell(), ShellChoice::legacy());
+            QCOMPARE(start.setAside(), setAside(QStringLiteral("unfinished")));
+        }
         choose(kTabs);
-        QVERIFY(!QFile::exists(marker()));
-        ShellStart start(inputs());
-        QCOMPARE(start.shell(), kTabs);
+        ShellStart again(inputs());
+        QCOMPARE(again.shell(), kTabs);
     }
 
     void onlyAShippedShellCanBeChosen()

@@ -201,9 +201,12 @@ bool SettingsService::chooseShell(const QString& id)
         qWarning() << "SettingsService: refused to choose shell" << id << "- this Basecamp doesn't ship it";
         return false;
     }
-    if (id == chosenShell()) return true;
+    // Saved even when it is the shell the next start loads already: the
+    // default, which nobody chose, falls back sooner when picked (two strikes
+    // become one) and stays when the default changes (S4.6).
+    const QString before = chosenShell();
     if (!m_host->chooseShell(id)) return false;
-    emit chosenShellChanged();
+    if (chosenShell() != before) emit chosenShellChanged();
     return true;
 }
 

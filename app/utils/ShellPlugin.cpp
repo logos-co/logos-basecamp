@@ -2,6 +2,7 @@
 
 #include "IShellHost.h"
 #include "IShellView.h"
+#include "ShellStart.h"
 
 #include <QPluginLoader>
 
@@ -44,4 +45,23 @@ QString shellPluginPath(const QString& pluginsDirectory, const QString& plugin)
     const QString extension = QStringLiteral(".so");
 #endif
     return pluginsDirectory + QLatin1Char('/') + plugin + extension;
+}
+
+IShellView* loadShell(ShellStart& start, const ShellLoader& load, QString* error,
+                      const QList<ShellChoice::Shell>& shipped)
+{
+    const auto attempt = [&](const QString& id) -> IShellView* {
+        const auto shell = ShellChoice::find(id, shipped);
+        if (!shell) {
+            *error = QStringLiteral("no shell %1 ships with this Basecamp").arg(id);
+            return nullptr;
+        }
+        return load(shell->plugin, error);
+    };
+    IShellView* view = attempt(start.shell());
+    if (!view && start.shell() != ShellChoice::legacy()) {
+        start.failed(*error);
+        view = attempt(start.shell());
+    }
+    return view;
 }

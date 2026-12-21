@@ -142,8 +142,7 @@ private slots:
                  QStringLiteral("unfinished"));
     }
 
-    // A shell this Basecamp ships is saved for the next start; choosing the
-    // one chosen asks nothing.
+    // A shell this Basecamp ships is saved for the next start.
     void aShippedShellIsChosenForTheNextStart()
     {
         Service s;
@@ -151,9 +150,20 @@ private slots:
         QVERIFY(s.settings.chooseShell(QStringLiteral("tabs")));
         QCOMPARE(s.settings.chosenShell(), QStringLiteral("tabs"));
         QCOMPARE(s.settings.runningShell(), QStringLiteral("legacy"));
-        QVERIFY(s.settings.chooseShell(QStringLiteral("tabs")));
         QCOMPARE(s.host->calls, QStringList{"chooseShell tabs"});
         QCOMPARE(changed.count(), 1);
+    }
+
+    // Picking the shell the next start loads anyway, the default, saves it
+    // too: a chosen shell falls back sooner, and it stays when the default
+    // changes. Nothing changed, so nothing is announced.
+    void choosingTheDefaultSavesIt()
+    {
+        Service s;
+        QSignalSpy changed(&s.settings, &SettingsService::chosenShellChanged);
+        QVERIFY(s.settings.chooseShell(QStringLiteral("legacy")));
+        QCOMPARE(s.host->calls, QStringList{"chooseShell legacy"});
+        QCOMPARE(changed.count(), 0);
     }
 
     // Not a shell it ships: refused, and Basecamp isn't asked. One it couldn't

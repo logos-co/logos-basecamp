@@ -25,7 +25,6 @@
 #include "IShellView.h"
 #include "logos_api.h"
 #include "win_dll_search.h"
-#include "utils/ShellChoice.h"
 #include "utils/ShellPlugin.h"
 #include "utils/ShellStart.h"
 #ifdef Q_OS_MAC
@@ -116,18 +115,12 @@ void Window::setupUi(const LogosBasecamp::HostProfile& hostProfile, IntentsModul
     // Each shell lives in its own plugins/ directory, so anything vendored
     // beside it is invisible to Windows' loader without the preload. No-op
     // elsewhere; the reference is intentionally held for the process lifetime.
-    const auto load = [](const QString& id, QString* error) -> IShellView* {
-        const QString path = shellPluginPath(LogosBasecampPaths::embeddedPluginsDirectory(),
-                                             ShellChoice::find(id)->plugin);
+    QString error;
+    m_shellView = loadShell(*m_shellStart, [](const QString& plugin, QString* error) {
+        const QString path = shellPluginPath(LogosBasecampPaths::embeddedPluginsDirectory(), plugin);
         ModuleLib::preloadPluginWithOwnDirSearch(path);
         return loadShellPlugin(path, error);
-    };
-    QString error;
-    m_shellView = load(m_shellStart->shell(), &error);
-    if (!m_shellView && m_shellStart->shell() != ShellChoice::legacy()) {
-        m_shellStart->failed(error);
-        m_shellView = load(m_shellStart->shell(), &error);
-    }
+    }, &error);
     // Deliberately no "No main UI module found" fallback widget: an error-label
     // widget reads as a working app with an empty window. Legacy missing or
     // mismatched is a broken install, and this says which.

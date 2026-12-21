@@ -37,15 +37,16 @@ public:
 
     // shell() didn't load: Legacy instead. The choice stays.
     void failed(const QString& error);
-    // It started, or Basecamp quits before it could tell.
+    // It started, or Basecamp quits before it could tell. The marker stays
+    // when Legacy couldn't be saved as the choice after a set-aside.
     void finish() const;
 
     // What the next start loads, unless it is asked for another or sets it aside.
     static QString chosen(const QString& userDirectory,
                           const QList<ShellChoice::Shell>& shipped = ShellChoice::shipped(),
                           const QString& defaultShell = ShellChoice::defaultShell());
-    // For the next start, with no strikes against it. False for a shell this
-    // Basecamp doesn't ship, or when it can't be saved.
+    // For the next start. False for a shell this Basecamp doesn't ship, or
+    // when it can't be saved. The strikes stay with the start they count.
     static bool choose(const QString& userDirectory, const QString& id,
                        const QList<ShellChoice::Shell>& shipped = ShellChoice::shipped());
 
@@ -56,4 +57,5 @@ private:
     QString m_marker;
     QString m_shell;
     QVariantMap m_setAside;
+    bool m_keepsMarker = false;
 };
