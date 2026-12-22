@@ -24,19 +24,8 @@ TestCase {
     width: 900
     height: 700
 
+    // What onboarding reads of the global backend; the sidebar reads `frame`.
     property var backend: QtObject {
-        property var launcherApps: []
-        property int currentActiveSectionIndex: 0
-        property var sectionApps: ({})
-        property var availableSections: null
-        property var loadingModules: []
-        property var stoppedApps: []
-        property string currentVisibleApp: ""
-        property string buildVersion: ""
-        property bool devHost: false
-        property bool isMockBackend: false
-        property bool isPortableBuild: false
-        property bool isDevPortableBuild: false
         property int storageState: 0
         property string storageError: ""
     }

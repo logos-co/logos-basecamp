@@ -1,7 +1,6 @@
 #include "FrameService.h"
 
 #include "DefaultApps.h"
-#include "utils/Frontmost.h"
 
 #include <QDebug>
 #include <QMetaObject>
@@ -314,6 +313,8 @@ bool FrameService::isOnItsWay(const QString& name) const
 
 bool FrameService::isOnScreen(const QString& name) const
 {
-    return logos::isFrontmost(name, m_host->sectionOf(name), m_section,
-                              ShellSection::Workspace, m_front);
+    if (name.isEmpty()) return false;
+    // A section's app is on screen with its section, whichever app is in front.
+    if (const int section = m_host->sectionOf(name); section >= 0) return m_section == section;
+    return m_front == name && m_section == ShellSection::Workspace;
 }

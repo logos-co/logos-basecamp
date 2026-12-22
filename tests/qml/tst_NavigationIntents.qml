@@ -5,8 +5,9 @@ import QtTest
 import "../../src/Basecamp/Shell"
 
 // The shell's navigation intents answer whether the person got there: a
-// section this Basecamp doesn't offer (standalone mode's Package Manager)
-// is unavailable, not a success with nothing shown.
+// section this Basecamp doesn't offer (standalone mode's Package Manager),
+// or Repositories where they aren't managed here, has failed, not a success
+// with nothing shown.
 TestCase {
     id: testCase
     name: "NavigationIntents"
@@ -17,6 +18,9 @@ TestCase {
         function respondToShellIntent(requestId, ok, result, error) {
             answers = answers.concat([{ requestId: requestId, ok: ok, error: error }])
             return true
+        }
+        property var settings: QtObject {
+            property bool repositoryManagement: true
         }
         // Basecamp's frame service: go() answers whether the section is offered.
         property var frame: QtObject {
@@ -35,6 +39,7 @@ TestCase {
     function init() {
         backend.answers = []
         backend.frame.shown = []
+        backend.settings.repositoryManagement = true
     }
 
     function test_answer_data() {
@@ -46,13 +51,16 @@ TestCase {
             { tag: "apps", sections: all, intent: "basecamp.apps.open", ok: true, shown: ["app_manager"] },
             { tag: "apps, not offered", sections: standalone, intent: "basecamp.apps.open", ok: false, shown: [] },
             { tag: "settings", sections: standalone, intent: "basecamp.settings.open", ok: true, shown: ["settings"] },
-            { tag: "repositories", sections: standalone, intent: "basecamp.repositories.manage", ok: true, shown: ["settings"] },
+            { tag: "repositories", sections: all, intent: "basecamp.repositories.manage", ok: true, shown: ["settings"], asked: 1 },
+            { tag: "repositories, not managed here", sections: standalone, managed: false,
+              intent: "basecamp.repositories.manage", ok: false, shown: [] },
             { tag: "unknown", sections: all, intent: "basecamp.nowhere", ok: false, shown: [] },
         ]
     }
 
     function test_answer(data) {
         backend.frame.sections = data.sections
+        backend.settings.repositoryManagement = data.managed !== false
         const intents = createTemporaryObject(intentsComp, testCase)
         verify(intents)
         let repositories = 0
@@ -64,8 +72,8 @@ TestCase {
         compare(backend.answers.length, 1)
         compare(backend.answers[0].requestId, "req-1")
         compare(backend.answers[0].ok, data.ok)
-        compare(backend.answers[0].error, data.ok ? "" : "unavailable")
+        compare(backend.answers[0].error, data.ok ? "" : "failed")
         compare(backend.frame.shown, data.shown)
-        compare(repositories, data.tag === "repositories" ? 1 : 0)
+        compare(repositories, data.asked || 0)
     }
 }

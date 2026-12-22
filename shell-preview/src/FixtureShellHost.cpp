@@ -14,4 +14,5 @@ QString FixtureShellHost::themesDirectory() const
     return QDir::tempPath() + QStringLiteral("/basecamp-shell-preview/themes");
 }
 
-void FixtureShellHost::setObserver(IShellObserver* observer) { m_observer = observer; }
+// No view ever arrives (FixtureShellHost.h): nothing to tell an observer.
+void FixtureShellHost::setObserver(IShellObserver*) {}

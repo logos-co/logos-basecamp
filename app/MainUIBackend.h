@@ -90,33 +90,15 @@ class MainUIBackend : public QObject {
     // The frame's app in front.
     Q_PROPERTY(QString currentVisibleApp READ currentVisibleApp NOTIFY currentVisibleAppChanged)
     Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
-    // Open apps whose backend module stopped on its own.
-    Q_PROPERTY(QStringList stoppedApps READ stoppedApps NOTIFY stoppedAppsChanged)
 
-    // Build info (baked in at nix build time), for the sidebar's badge.
+    // Build info (baked in at nix build time); the sidebar reads the frame's
+    // `build`.
     //   * buildVersion: VERSION file contents (empty when not baked in).
     //   * isPortableBuild: true for distributed/release builds, false for dev.
     //   * isDevPortableBuild: a portable build its developer made (never published).
     Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
     Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
     Q_PROPERTY(bool isDevPortableBuild READ isDevPortableBuild CONSTANT)
-    Q_PROPERTY(QVariantList availableSections READ availableSections CONSTANT)
-    // Section index -> the default app shown as that section, where offered.
-    Q_PROPERTY(QVariantMap sectionApps READ sectionApps CONSTANT)
-    Q_PROPERTY(bool packageCatalog READ packageCatalog CONSTANT)
-    Q_PROPERTY(bool devHost READ devHost CONSTANT)
-
-    //   * isMockBackend: this Basecamp is serving FIXTURE DATA. No module is
-    //     running, nothing is installed or downloaded, and every list on screen
-    //     came out of a JSON file.
-    //
-    // Surfaced in the UI deliberately. A mock-backed build is indistinguishable
-    // from a working one at a glance — modules listed, catalog populated, stats
-    // ticking — which is exactly what makes it dangerous to mistake for the real
-    // thing. The sidebar badge is the cheapest possible guard against someone
-    // filing a bug, or shipping a screenshot, from a build that was never
-    // talking to anything.
-    Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
 
     Q_PROPERTY(bool onboardingRequired READ onboardingRequired NOTIFY onboardingRequiredChanged)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
@@ -125,11 +107,6 @@ class MainUIBackend : public QObject {
 
     // True until the first catalog fetch has finished.
     Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsLoadingChanged)
-
-    // Gates every Uninstall affordance until the dependency caches have been
-    // populated once — see PackageCoordinator::dependencyDataReady.
-    Q_PROPERTY(bool dependencyDataReady READ dependencyDataReady
-               NOTIFY dependencyDataReadyChanged)
 
 public:
     // `intentsHost`: intents_module's presenter, already claimed; this takes it.
@@ -153,16 +130,13 @@ public:
     QVariantList recentlyClosedApps() const;
     QString      currentVisibleApp() const;
     QStringList  loadingModules() const;
-    QStringList  stoppedApps() const;
 
     // Build info accessors (see Q_PROPERTY declarations above).
     QString buildVersion() const;
     bool isPortableBuild() const;
     bool isDevPortableBuild() const;
-    QVariantList availableSections() const;
-    QVariantMap sectionApps() const;
-    bool packageCatalog() const;
-    bool devHost() const;
+    // Serving fixture data (LOGOS_MOCK_FIXTURE): the sidebar says so (the
+    // frame's `build.mocked`), so nobody mistakes it for a working build.
     bool isMockBackend() const;
 
     bool onboardingRequired() const;
@@ -170,7 +144,6 @@ public:
     QString storageState() const;
     QString storageError() const;
     bool appsLoading() const;
-    bool dependencyDataReady() const;
 
     // Accessors for C++ coordination code (WorkspaceArea etc.) that needs
     // a handle to the managers directly. QML goes through the delegating
@@ -197,8 +170,6 @@ public slots:
     void loadUiModule(const QString& moduleName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
-    // An open app, shown wherever it is (the frame's present).
-    void activateApp(const QString& appName);
 
     // Friendly module label, resolved from the catalog with fallback to `name`.
     Q_INVOKABLE QString displayNameFor(const QString& moduleName) const;
@@ -302,7 +273,6 @@ signals:
     void recentlyClosedAppsChanged();
     void currentVisibleAppChanged();
     void loadingModulesChanged();
-    void stoppedAppsChanged();
 
     // ── Intents ─────────────────────────────────────────────────────────
     // An app asked for a capability the shell provides. Answer with
@@ -358,7 +328,6 @@ signals:
     // documents the payload.
     void uninstallPlanRequested(const QVariantMap& plan);
 
-    void dependencyDataReadyChanged();
     // Distinct signal for upgrade/downgrade/reinstall — see
     // PackageCoordinator::upgradeCascadeConfirmationRequested for why we
     // can't reuse the uninstall variant (the dialog needs the target

@@ -22,6 +22,5 @@ public:
     void     setObserver(IShellObserver* observer) override;
 
 private:
-    FixtureBackend  m_backend;
-    IShellObserver* m_observer = nullptr;
+    FixtureBackend m_backend;
 };

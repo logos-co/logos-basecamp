@@ -430,14 +430,21 @@ private slots:
         QCOMPARE(frame.service->front(), QString());
     }
 
-    // The app in front stays while Settings is up, but isn't on screen.
+    // The app in front stays while Settings is up, but isn't on screen. A
+    // section's app is on screen with its section, whichever app is in front:
+    // it once had to be that app too, so App Manager never was (basecamp#578).
     void onScreenIsTheAppInFrontInTheWorkspaceOrASectionShown()
     {
         TestFrame frame;
+        QVERIFY(!frame.service->isOnScreen({}));
         const QString apps = sectionApp(ShellSection::AppManager);
-        frame.service->appOpened("chat_ui");
         frame.service->appOpened(apps);
+        frame.service->goTo(ShellSection::AppManager);
+        QVERIFY(frame.service->isOnScreen(apps));
+        frame.service->appOpened("notes_ui");
+        frame.service->appOpened("chat_ui");
         QVERIFY(frame.service->isOnScreen("chat_ui"));
+        QVERIFY(!frame.service->isOnScreen("notes_ui"));
         QVERIFY(!frame.service->isOnScreen(apps));
         frame.service->goTo(ShellSection::Settings);
         QCOMPARE(frame.service->front(), QString("chat_ui"));

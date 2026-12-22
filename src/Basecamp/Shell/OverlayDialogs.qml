@@ -2,7 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import Logos.Theme
 import Logos.Controls
-import Basecamp.Backend 1.0
 
 // Global dialog layer hosted in a transparent top-level QQuickWidget
 // (ShellCore::m_overlayWidget). Keeps the ContentViews-scoped layer
@@ -56,8 +55,8 @@ Item {
     QtObject {
         id: _dialogDeps
         property var displayNameLookup: function(name) { return backend.displayNameFor(name); }
-        readonly property string appsApp: backend.sectionApps
-                                          ? backend.sectionApps[ShellSection.AppManager] || "" : ""
+        // App Manager, where this Basecamp offers it.
+        readonly property string appsApp: backend.frame.sectionApp("app_manager")
     }
 
     // Each dialog instance carries a mode-derived objectName (matching the

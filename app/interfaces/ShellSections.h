@@ -2,7 +2,6 @@
 
 #include <QObject>
 #include <QString>
-#include <QVariant>
 #include <QtQml/qqml.h>
 
 // Which top-level section of the shell is in front.
@@ -44,12 +43,5 @@ public:
             if (toString(Value(v)) == name) return v;
         }
         return -1;
-    }
-
-    // Whether the backend offers the section; one without availableSections
-    // (shell-preview) offers every section.
-    static bool offered(const QObject* backend, int section) {
-        const QVariant available = backend ? backend->property("availableSections") : QVariant();
-        return !available.isValid() || available.toList().contains(QVariant(section));
     }
 };

@@ -283,7 +283,7 @@ The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`
 
 **File:** `src/Basecamp/Shell/ContentViews.qml`
 
-**Purpose:** The shell core's Settings view, which the frame places: one `SettingsPage`, handed `backend.settings`, the `themeManager` and the frame's `layoutHelp`. Its `NavigationIntents.qml` answers the shell's navigation intents by whether the frame's `go` took them (`unavailable` for a section this Basecamp doesn't offer); `basecamp.repositories.manage` lands on the page's Repositories.
+**Purpose:** The shell core's Settings view, which the frame places: one `SettingsPage`, handed `backend.settings`, the `themeManager` and the frame's `layoutHelp`. Its `NavigationIntents.qml` answers the shell's navigation intents by whether the frame's `go` took them (`failed` for a section this Basecamp doesn't offer); `basecamp.repositories.manage` lands on the page's Repositories, and fails where repositories aren't managed here (standalone mode).
 
 ### SettingsPage
 
