@@ -3710,13 +3710,17 @@ if (noNetworkTest.includes(FILTER)) {
   try {
     noNetwork = await matrixRepo("no-network", []);
   } catch (e) {
-    if (e.code !== "ENOENT" || e.path !== "openssl") {
-      throw new Error("L15 repository setup failed", { cause: e });
+    if (e.code === "ENOENT" && e.path === "openssl") {
+      noNetwork = { skip: `no local HTTPS repository: ${e.message}` };
+    } else {
+      noNetwork = { setupError: e };
     }
-    noNetwork = { skip: `no local HTTPS repository: ${e.message}` };
   }
 }
-results.push(await runTest(noNetworkTest,
+if (noNetwork.setupError) {
+  console.log(`  ${noNetworkTest} ... \x1b[31mFAIL\x1b[0m — repository setup failed: ${noNetwork.setupError.message}`);
+}
+results.push(noNetwork.setupError ? "fail" : await runTest(noNetworkTest,
   async ({ app, userDir, note }) => {
     const { repo } = noNetwork;
     const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
