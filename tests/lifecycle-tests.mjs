@@ -3693,6 +3693,15 @@ const connectTo = (port) => new Promise((done) => {
 });
 const entriesLike = (dir, prefix) =>
   existsSync(dir) ? readdirSync(dir).filter((entry) => entry.startsWith(prefix)) : [];
+// package_downloader stages what it fetches outside the user dir, in
+// $TMPDIR/lgpd-<uid> (its stagingDir()), as <name>-<version>.lgx with a random
+// suffix and ".https" or ".logos" while it is on its way: names the user dir's
+// partial-file scan neither reaches nor matches. Earlier tests' downloads may
+// still be there, so what counts is what is new.
+const stagedDownloads = () => {
+  const staging = join(tmpdir(), `lgpd-${process.geteuid()}`);
+  return MATRIX_PACKAGES.flatMap((name) => entriesLike(staging, `${name}-`));
+};
 let noNetwork;
 try {
   noNetwork = await matrixRepo("no-network", []);
@@ -3715,6 +3724,7 @@ results.push(await runTest("install: catalog install with no network fails visib
     assertEq(await connectTo(port), "ECONNREFUSED", `a connection to the closed repository (port ${port})`);
     const served = repo.requests.length;
     const partial = snapshotPartialFiles(userDir);
+    const staged = new Set(stagedDownloads());
 
     await clickWhenReady(app, "appManager.details.action");
     const clicked = Date.now();
@@ -3773,6 +3783,8 @@ results.push(await runTest("install: catalog install with no network fails visib
     if (await app.findByObjectName("sidebar.app.mx_app"))
       throw new Error("mx_app is in the sidebar after its install failed");
     assertNoNewPartialFiles(userDir, partial);
+    assertEq(stagedDownloads().filter((file) => !staged.has(file)).join(", "), "",
+             "new files in the downloader's staging directory");
 
     // No confirmation is left open.
     for (const name of ["confirmationDialog.installGate", "confirmationDialog.upgradeCascade", "uninstallDialog"]) {
