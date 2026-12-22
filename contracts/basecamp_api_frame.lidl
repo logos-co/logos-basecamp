@@ -12,7 +12,8 @@ module basecamp_api_frame {
   ; what was in front before it, if still open, else "".
   method front() -> tstr
   ; The section shown: "workspace", "app_manager", "package_manager" or
-  ; "settings".
+  ; "settings". Basecamp may show the workspace itself when the shown
+  ; section's app won't come.
   method section() -> tstr
   ; The sections this Basecamp offers, in that order.
   method sections() -> [tstr]

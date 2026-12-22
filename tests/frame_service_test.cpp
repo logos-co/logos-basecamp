@@ -320,6 +320,60 @@ private slots:
         QCOMPARE(frame.service->section(), QString("app_manager"));
     }
 
+    // At start, App Manager's load waits for the installed packages, and an
+    // app asked for meanwhile replaces it (parkedLoadDropped): Applications,
+    // shown, would wait for nothing, so the workspace shows, with the app on
+    // its way in front. Shown again, the section starts its app again.
+    void aSectionsAppThatDoesntComeLeavesItsSection()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QVERIFY(frame.service->go("app_manager"));
+        QVERIFY(frame.service->open("wallet_ui"));
+        QTRY_COMPARE(frame.host->calls, (QStringList{"load " + apps, "load wallet_ui"}));
+        frame.service->appFailed(apps);
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+        QVERIFY(frame.service->go("app_manager"));
+        QTRY_COMPARE(frame.host->calls.size(), 3);
+        QCOMPARE(frame.host->calls.last(), "load " + apps);
+    }
+
+    // Not the section shown, or open after all, or asked for again: nothing
+    // moves.
+    void onlyTheShownSectionsAppThatDoesntComeMovesIt()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        QVERIFY(frame.service->go("package_manager"));
+        frame.service->appFailed(apps);
+        QCOMPARE(frame.service->section(), QString("package_manager"));
+
+        frame.service->appOpened(packages);
+        frame.service->appFailed(packages);
+        QCOMPARE(frame.service->section(), QString("package_manager"));
+
+        QTRY_VERIFY(frame.host->calls.contains("load " + packages));
+        frame.service->appClosed(packages);
+        frame.host->loading << packages;
+        frame.service->appFailed(packages);
+        QCOMPARE(frame.service->section(), QString("package_manager"));
+    }
+
+    // The host may refuse a load inside load() itself (a missing dependency):
+    // the section shown leaves too.
+    void aSectionsAppRefusedAtOnceLeavesItsSection()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        frame.host->onLoad = [&frame](const QString& name) { frame.service->appFailed(name); };
+        QVERIFY(frame.service->go("app_manager"));
+        QCOMPARE(frame.service->section(), QString("app_manager"));
+        QTRY_COMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(frame.host->calls, (QStringList{"load " + apps}));
+    }
+
     // Nothing open behind it any more, or the frame showed its home
     // meanwhile: the home.
     void anAppThatDoesntComeLeavesTheHome()

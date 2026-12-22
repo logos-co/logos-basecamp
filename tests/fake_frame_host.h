@@ -10,6 +10,7 @@
 #include <QHash>
 #include <QStringList>
 
+#include <functional>
 #include <memory>
 
 class FakeFrameHost final : public FrameHost {
@@ -20,6 +21,8 @@ public:
     QHash<QString, QString> titles;
     // A default app is shown as its section only where it is offered.
     QList<int> offered;
+    // Runs inside load(): a load refused there and then.
+    std::function<void(const QString&)> onLoad;
 
     QVariantList launcherApps() const override { return launcher; }
     QStringList loadingApps() const override { return loading; }
@@ -29,7 +32,11 @@ public:
         const int section = logos::defaultapps::sectionOf(name);
         return section >= 0 && offered.contains(section) ? section : -1;
     }
-    void load(const QString& name) override { calls << "load " + name; }
+    void load(const QString& name) override
+    {
+        calls << "load " + name;
+        if (onLoad) onLoad(name);
+    }
     void unload(const QString& name) override { calls << "unload " + name; }
     void restart(const QString& name) override { calls << "restart " + name; }
     void reopened(const QString& name) override { calls << "reopened " + name; }
