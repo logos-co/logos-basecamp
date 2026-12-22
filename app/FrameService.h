@@ -195,6 +195,7 @@ private:
     // Came or didn't: once all have, the one in front last comes back.
     void reopenEnded(const QString& name);
     void keepOpenAppsNow();
+    bool lastQuitFrontIsOpen() const;
     // Where `name` goes among `names` to keep the last quit's order.
     int keptPlace(const QStringList& names, const QString& name) const;
 
@@ -219,5 +220,9 @@ private:
     // once the installed apps are known (m_reopenStarted).
     QStringList m_reopening;
     bool m_reopenStarted = false;
+    // In front, on its way, when they came, with none open behind it: if it
+    // doesn't come before the front moves, the one in front at the last
+    // quit takes the front.
+    QString m_fallsBackToLastQuit;
     int m_reopenSettleMs = 15000;
 };

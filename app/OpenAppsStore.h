@@ -21,14 +21,17 @@ public:
     // Writes only a change.
     void setApps(const Apps& apps);
 
-    // Set while a start reopens them, until 15 s after they came.
+    // Set while a start reopens them, until 15 s after they came. False if
+    // it couldn't be written: a mark then isn't set. A write that failed is
+    // made again at the next call, changed or not.
     bool reopening() const { return m_reopening; }
-    void setReopening(bool reopening);
+    bool setReopening(bool reopening);
 
 private:
-    void save() const;
+    bool save();
 
     QString m_path;
+    bool m_unsaved = false;
     Apps m_apps;
     bool m_reopening = false;
 };

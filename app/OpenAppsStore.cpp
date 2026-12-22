@@ -26,19 +26,21 @@ OpenAppsStore::OpenAppsStore(QString filePath)
 
 void OpenAppsStore::setApps(const Apps& apps)
 {
-    if (apps == m_apps) return;
+    if (apps == m_apps && !m_unsaved) return;
     m_apps = apps;
     save();
 }
 
-void OpenAppsStore::setReopening(bool reopening)
+bool OpenAppsStore::setReopening(bool reopening)
 {
-    if (reopening == m_reopening) return;
+    if (reopening == m_reopening && !m_unsaved) return true;
     m_reopening = reopening;
-    save();
+    if (save()) return true;
+    if (reopening) m_reopening = false;
+    return false;
 }
 
-void OpenAppsStore::save() const
+bool OpenAppsStore::save()
 {
     // QSettings makes no folder, and fails silently without one.
     QDir().mkpath(QFileInfo(m_path).absolutePath());
@@ -50,6 +52,8 @@ void OpenAppsStore::save() const
     else
         settings.remove(kReopeningKey);
     settings.sync();
-    if (settings.status() != QSettings::NoError)
+    m_unsaved = settings.status() != QSettings::NoError;
+    if (m_unsaved)
         qWarning() << "OpenAppsStore: failed to write" << m_path << "status:" << settings.status();
+    return !m_unsaved;
 }

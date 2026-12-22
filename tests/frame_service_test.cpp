@@ -7,6 +7,8 @@
 #include "fake_frame_host.h"
 
 #include <QAbstractItemModelTester>
+#include <QDir>
+#include <QFile>
 #include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -600,6 +602,8 @@ private slots:
         QTRY_COMPARE(frame.host->calls, (QStringList{"load chat_ui", "load notes_ui"}));
         QVERIFY(OpenAppsStore(path).reopening());
         QCOMPARE(OpenAppsStore(path).apps().names, (QStringList{"chat_ui", "notes_ui"}));
+        // The frame following its home, none in front: no choice.
+        QVERIFY(frame.service->bringToFront(""));
 
         frame.service->appOpened("notes_ui");
         QCOMPARE(frame.service->front(), QString());
@@ -758,6 +762,216 @@ private slots:
         QCOMPARE(OpenAppsStore(path).apps().names, QStringList());
         QVERIFY(!frame.service->restoreApps());
         QVERIFY(frame.host->waiting.empty());
+    }
+
+    // A start that can't mark itself reopening them reopens none: one that
+    // brings Basecamp down would come back at every start.
+    void aStartThatCantMarkItselfReopensNothing()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->restoreApps());
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QDir().mkdir(path));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("failed to write"));
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("not reopening chat_ui"));
+        frame.host->appsKnown();
+        QTest::qWait(20);
+        QVERIFY(frame.host->calls.isEmpty());
+        // Not one coming back: opened, it is in front.
+        QVERIFY(QDir().rmdir(path));
+        frame.service->appOpened("chat_ui");
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+    }
+
+    // A link's app still on its way when the rest came back, that then
+    // doesn't come, gives the front to the one in front at the last quit;
+    // as it does failing first.
+    void aLinksAppThatDoesntComeLeavesTheKeptFront()
+    {
+        for (const bool failsFirst : {false, true}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath("open-apps.ini");
+            OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "chat_ui"});
+            TestFrame frame;
+            frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui"),
+                                    launcherRow("wallet_ui")};
+            frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+            QVERIFY(frame.service->open("wallet_ui"));
+            QVERIFY(frame.service->restoreApps());
+            frame.host->appsKnown();
+            QTRY_COMPARE(frame.host->calls.size(), 3);
+            frame.host->loading << "wallet_ui";
+            // The frame showing its home again, which it already shows: no
+            // choice.
+            QVERIFY(!frame.service->bringToFront(""));
+            const auto walletFails = [&frame]() {
+                frame.host->loading.removeAll("wallet_ui");
+                frame.service->appFailed("wallet_ui");
+            };
+            if (failsFirst) walletFails();
+            frame.service->appOpened("chat_ui");
+            frame.service->appOpened("notes_ui");
+            if (!failsFirst) {
+                QCOMPARE(frame.service->front(), QString("wallet_ui"));
+                QVERIFY(!frame.service->bringToFront(""));
+                walletFails();
+            }
+            QCOMPARE(frame.service->front(), QString("chat_ui"));
+        }
+    }
+
+    // That fallback is for that wait only: the link's app, once it came (its
+    // Reopen failing then), or didn't, or the person moved on while it came,
+    // or another app was shown meanwhile, then asked for again and not
+    // coming, leaves the home.
+    void theLastQuitsFallbackIsForThatWaitOnly()
+    {
+        enum Then { Arrives, Fails, MovesOn, Presented };
+        for (const Then then : {Arrives, Fails, MovesOn, Presented}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath("open-apps.ini");
+            OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "chat_ui"});
+            TestFrame frame;
+            frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui"),
+                                    launcherRow("wallet_ui")};
+            frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+            QVERIFY(frame.service->open("wallet_ui"));
+            QVERIFY(frame.service->restoreApps());
+            frame.host->appsKnown();
+            QTRY_COMPARE(frame.host->calls.size(), 3);
+            frame.host->loading << "wallet_ui";
+            const auto walletFails = [&frame]() {
+                frame.host->loading.removeAll("wallet_ui");
+                frame.service->appFailed("wallet_ui");
+            };
+            frame.service->appOpened("chat_ui");
+            frame.service->appOpened("notes_ui");
+            switch (then) {
+            case Arrives:
+                frame.host->loading.removeAll("wallet_ui");
+                frame.service->appOpened("wallet_ui");
+                frame.service->appGoing("wallet_ui");
+                frame.service->appFailed("wallet_ui");
+                break;
+            case Fails:
+                walletFails();
+                QCOMPARE(frame.service->front(), QString("chat_ui"));
+                QVERIFY(frame.service->bringToFront(""));
+                break;
+            case MovesOn:
+                QVERIFY(frame.service->bringToFront("chat_ui"));
+                QVERIFY(frame.service->bringToFront(""));
+                break;
+            case Presented:
+                // An intent's provider, while the link's app still comes.
+                frame.service->present("notes_ui");
+                QCOMPARE(frame.service->front(), QString("notes_ui"));
+                break;
+            }
+            if (then == Presented) {
+                QVERIFY(frame.service->open("wallet_ui"));
+                frame.service->appClosed("notes_ui");
+            } else {
+                QCOMPARE(frame.service->front(), QString());
+                QVERIFY(frame.service->open("wallet_ui"));
+            }
+            QTRY_COMPARE(frame.host->calls.size(), 4);
+            frame.host->loading << "wallet_ui";
+            walletFails();
+            QCOMPARE(frame.service->front(), QString());
+        }
+    }
+
+    // The one in front at the last quit that is a section's app now, open
+    // as its section, isn't put in front: when they came, nor as a link's
+    // app's fallback.
+    void aKeptFrontNowASectionsAppIsntPutInFront()
+    {
+        for (const bool link : {false, true}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath("open-apps.ini");
+            const QString apps = sectionApp(ShellSection::AppManager);
+            OpenAppsStore(path).setApps({{"chat_ui", apps}, apps});
+            TestFrame frame;
+            frame.host->launcher = {launcherRow("chat_ui"), launcherRow(apps),
+                                    launcherRow("wallet_ui")};
+            frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+            if (link) QVERIFY(frame.service->open("wallet_ui"));
+            QVERIFY(frame.service->restoreApps());
+            frame.host->appsKnown();
+            QTRY_VERIFY(frame.host->calls.contains("load chat_ui"));
+            if (link) frame.host->loading << "wallet_ui";
+            QVERIFY(frame.service->go("app_manager"));
+            frame.service->appOpened(apps);
+            frame.service->appOpened("chat_ui");
+            if (link) {
+                frame.host->loading.removeAll("wallet_ui");
+                frame.service->appFailed("wallet_ui");
+            }
+            QCOMPARE(frame.service->front(), QString());
+        }
+    }
+
+    // The home the person goes to from an app while they come stays: from
+    // the link's app in front, or from the app shown while the link's app is
+    // on its way (which then doesn't come); and is kept so.
+    void aHomeChosenWhileReopeningStays()
+    {
+        for (const bool onItsWay : {false, true}) {
+            QTemporaryDir dir;
+            const QString path = dir.filePath("open-apps.ini");
+            OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "chat_ui"});
+            TestFrame frame;
+            frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui"),
+                                    launcherRow("wallet_ui"), launcherRow("calc_ui")};
+            frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+            if (onItsWay) frame.service->appOpened("calc_ui");
+            QVERIFY(frame.service->open("wallet_ui"));
+            QVERIFY(frame.service->restoreApps());
+            frame.host->appsKnown();
+            QTRY_COMPARE(frame.host->calls.size(), 3);
+            if (onItsWay) frame.host->loading << "wallet_ui";
+            else frame.service->appOpened("wallet_ui");
+
+            QCOMPARE(frame.service->bringToFront(""), !onItsWay);
+            frame.service->appOpened("chat_ui");
+            frame.service->appOpened("notes_ui");
+            if (onItsWay) {
+                frame.host->loading.removeAll("wallet_ui");
+                frame.service->appFailed("wallet_ui");
+            }
+            QCOMPARE(frame.service->front(), QString());
+            QCOMPARE(OpenAppsStore(path).apps().front, QString());
+        }
+    }
+
+    // A frame that shows its home as the app in front goes, before the
+    // service has moved the front, chose nothing: the kept front comes.
+    void aHomeAsTheFrontGoesIsNoChoice()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui"),
+                                launcherRow("wallet_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->open("wallet_ui"));
+        frame.service->appOpened("wallet_ui");
+        QVERIFY(frame.service->restoreApps());
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls.size(), 3);
+        QObject::connect(frame.service->apps(), &QAbstractItemModel::rowsRemoved,
+                         frame.service.get(), [&frame]() { frame.service->bringToFront(""); });
+        frame.service->appClosed("wallet_ui");
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened("notes_ui");
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
     }
 
     // What opens before the shell asks (a link that started Basecamp) doesn't

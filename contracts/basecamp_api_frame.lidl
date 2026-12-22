@@ -10,7 +10,9 @@ module basecamp_api_frame {
   method apps() -> tstr
   ; The workspace app in front, or the one on its way there; "" for none. It
   ; stays while another section is shown. If the one on its way doesn't come,
-  ; what was in front before it, if still open, else "".
+  ; what was in front before it, if still open (or, for one in front and on
+  ; its way since the apps restoreApps reopens came back with none open
+  ; behind it, the one in front at the last quit), else "".
   method front() -> tstr
   ; The section shown: "workspace", "app_manager", "package_manager" or
   ; "settings". Basecamp may show the workspace itself when the shown
@@ -46,11 +48,12 @@ module basecamp_api_frame {
   ; Reopens the workspace apps open when Basecamp last quit, in their old
   ; places, once the installed apps are known, without taking the front or
   ; the section; the one in front at the quit is in front again unless
-  ; another app is by then. A shell turns it on by asking, once a start; its
-  ; frame then places each row at its index and doesn't raise a new one on
-  ; its own. Refused where Basecamp keeps none (standalone mode, another
-  ; instance), asked again, or after a start that reopened them and ended
-  ; within 15 s of their coming.
+  ; another app is by then or the person went from an app to the home
+  ; meanwhile. A shell turns it on by asking, once a start; its frame then
+  ; places each row at its index and doesn't raise a new one on its own.
+  ; Refused where Basecamp keeps none (standalone mode, another instance),
+  ; asked again, or after a start that reopened them and ended within 15 s
+  ; of their coming.
   method restoreApps() -> bool
 
   event frontChanged()
