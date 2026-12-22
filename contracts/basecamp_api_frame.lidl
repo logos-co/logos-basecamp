@@ -8,7 +8,8 @@ module basecamp_api_frame {
   ; reopening it comes as a new row). Rows are only added and removed.
   method apps() -> tstr
   ; The workspace app in front, or the one on its way there; "" for none. It
-  ; stays while another section is shown.
+  ; stays while another section is shown. If the one on its way doesn't come,
+  ; what was in front before it.
   method front() -> tstr
   ; The section shown: "workspace", "app_manager", "package_manager" or
   ; "settings".
@@ -18,6 +19,7 @@ module basecamp_api_frame {
   ; The launcher's rows, installed apps that aren't sections: name,
   ; displayName, iconPath, isLoaded, hasMissingDeps, …
   method launcherApps() -> tstr
+  ; Loading, from when Basecamp is asked to start them.
   method loadingApps() -> [tstr]
   method stoppedApps() -> [tstr]
   ; What the build is, for the frame to say: version, kind ("portable",

@@ -171,8 +171,8 @@ private slots:
         QVERIFY(client->reopen(appsName));
         QVERIFY(client->open("notes_ui"));
         QVERIFY(!client->open({}));
-        QCOMPARE(shell.calls(),
-                 (QStringList{"unload chat_ui", "restart " + appsName, "load notes_ui"}));
+        QTRY_COMPARE(shell.calls(),
+                     (QStringList{"unload chat_ui", "restart " + appsName, "load notes_ui"}));
         QCOMPARE(sections.size(), 1);
         QCOMPARE(fronts.size(), 2);
     }

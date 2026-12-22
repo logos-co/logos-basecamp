@@ -86,12 +86,7 @@ public:
     QStringList loadingApps() const override { return m_ui->loadingModules(); }
     QString displayNameFor(const QString& name) const override { return m_backend->displayNameFor(name); }
     int sectionOf(const QString& name) const override { return m_ui->sectionOfApp(name); }
-    void load(const QString& name) override
-    {
-        QMetaObject::invokeMethod(m_ui, [ui = QPointer<UIPluginManager>(m_ui), name]() {
-            if (ui) ui->loadUiModule(name);
-        }, Qt::QueuedConnection);
-    }
+    void load(const QString& name) override { m_ui->loadUiModule(name); }
     // Both wait a turn themselves.
     void unload(const QString& name) override { m_ui->unloadUiModule(name); }
     void restart(const QString& name) override { m_ui->restartUiModule(name); }
@@ -530,6 +525,12 @@ void MainUIBackend::wireFrame()
             });
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped, m_frame,
             [frame = m_frame](const QString& name, QWidget*) { frame->appStopped(name); });
+    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice, m_frame,
+            [frame = m_frame](const QString& name, const QString&) { frame->appFailed(name); });
+    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested, m_frame,
+            [frame = m_frame](const QString& name, const QVariantList&, const QString&) {
+                frame->appFailed(name);
+            });
     connect(m_uiPluginManager, &UIPluginManager::presentAppRequested,
             m_frame, &FrameService::present);
     connect(m_uiPluginManager, &UIPluginManager::startupAppsOpened,

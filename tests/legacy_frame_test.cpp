@@ -197,21 +197,33 @@ private slots:
     }
 
     // Legacy shows the Welcome tab a turn after the last tab goes; an app
-    // still loading stays in front.
+    // still loading stays in front, and the Welcome tab is if it fails.
     void itsHomeAfterAnAppWentLeavesTheAppOnItsWay()
     {
         Legacy legacy;
         legacy.open("chat_ui");
         legacy.service().open("wallet_ui");
-        legacy.basecamp.host->loading << "wallet_ui";
         legacy.service().appClosed("chat_ui");
         legacy.views.remove("chat_ui");
         emit legacy.workspace()->activeAppChanged(QString());
         QCOMPARE(legacy.service().front(), QString("wallet_ui"));
 
-        legacy.basecamp.host->loading.clear();   // its load failed
-        emit legacy.workspace()->activeAppChanged(QString());
+        legacy.service().appFailed("wallet_ui");
         QCOMPARE(legacy.service().front(), QString());
+    }
+
+    // An app that doesn't come gives the front back to the one still shown.
+    void aFailedAppLeavesTheAppShownInFront()
+    {
+        Legacy legacy;
+        legacy.open("chat_ui");
+        legacy.open("notes_ui");
+        QCOMPARE(legacy.service().front(), QString("notes_ui"));
+        legacy.service().open("wallet_ui");
+        QCOMPARE(legacy.service().front(), QString("wallet_ui"));
+        legacy.service().appFailed("wallet_ui");
+        QCOMPARE(legacy.service().front(), QString("notes_ui"));
+        QVERIFY(legacy.service().isOnScreen("notes_ui"));
     }
 
     void theFramesRequestsGoToBasecamp()

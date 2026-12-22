@@ -115,11 +115,14 @@ private slots:
         TestFrame frame;
         QSignalSpy fronts(frame.service.get(), &FrameService::frontChanged);
         QVERIFY(!frame.service->open({}));
-        // On its way: in front already, as the launcher shows it.
+        // On its way: in front already, as the launcher shows it. Started a
+        // turn later, loading from now.
         QVERIFY(frame.service->open("chat_ui"));
-        QCOMPARE(frame.host->calls, QStringList{"load chat_ui"});
         QCOMPARE(frame.service->front(), QString("chat_ui"));
         QCOMPARE(fronts.size(), 1);
+        QVERIFY(frame.host->calls.isEmpty());
+        QCOMPARE(frame.service->loadingApps(), QStringList{"chat_ui"});
+        QTRY_COMPARE(frame.host->calls, QStringList{"load chat_ui"});
 
         // Open: shown, in the workspace, and a recent app again.
         frame.service->appOpened("chat_ui");
@@ -139,7 +142,7 @@ private slots:
         const QString apps = sectionApp(ShellSection::AppManager);
         QVERIFY(frame.service->open(apps));
         QCOMPARE(frame.service->section(), QString("app_manager"));
-        QCOMPARE(frame.host->calls, QStringList{"load " + apps});
+        QTRY_COMPARE(frame.host->calls, QStringList{"load " + apps});
         QCOMPARE(frame.service->front(), QString());
     }
 
@@ -186,7 +189,7 @@ private slots:
         TestFrame frame;
         const QString apps = sectionApp(ShellSection::AppManager);
         QVERIFY(frame.service->go("app_manager"));
-        QCOMPARE(frame.host->calls, QStringList{"load " + apps});
+        QTRY_COMPARE(frame.host->calls, QStringList{"load " + apps});
         frame.host->loading << apps;
         frame.service->go("workspace");
         frame.service->go("app_manager");
@@ -199,7 +202,29 @@ private slots:
         frame.service->appClosed(apps);
         frame.service->go("workspace");
         frame.service->go("app_manager");
-        QCOMPARE(frame.host->calls, (QStringList{"load " + apps, "load " + apps}));
+        QTRY_COMPARE(frame.host->calls, (QStringList{"load " + apps, "load " + apps}));
+    }
+
+    // The load waits a turn, the click that asked still being handled; asked
+    // again meanwhile, the app is loading already.
+    void anAppAskedForTwiceInATurnStartsOnce()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QSignalSpy loading(frame.service.get(), &FrameService::loadingAppsChanged);
+        QVERIFY(frame.service->go("app_manager"));
+        QVERIFY(frame.service->go("workspace"));
+        QVERIFY(frame.service->go("app_manager"));
+        QVERIFY(frame.service->open(apps));
+        QVERIFY(frame.service->open("chat_ui"));
+        QVERIFY(frame.service->open("chat_ui"));
+        QVERIFY(frame.host->calls.isEmpty());
+        QCOMPARE(frame.service->loadingApps(), (QStringList{apps, "chat_ui"}));
+        QCOMPARE(loading.size(), 2);
+        QTRY_COMPARE(frame.host->calls, (QStringList{"load " + apps, "load chat_ui"}));
+        // Asked of the host: loading as it says, here nothing.
+        QCOMPARE(frame.service->loadingApps(), QStringList());
+        QCOMPARE(loading.size(), 4);
     }
 
     void onlyAnOpenAppInTheWorkspaceIsBroughtToTheFront()
@@ -245,11 +270,67 @@ private slots:
         frame.service->appClosed("wallet_ui");
         QCOMPARE(frame.service->front(), QString());
 
-        // Refused while loading: no longer on its way.
+        // Asked to load, on its way before the host has it.
         frame.service->open("notes_ui");
         QCOMPARE(frame.service->front(), QString("notes_ui"));
+        QVERIFY(!frame.service->bringToFront({}));
+        // Refused while loading: no longer on its way.
+        QTRY_VERIFY(frame.host->calls.contains("load notes_ui"));
         QVERIFY(frame.service->bringToFront({}));
         QCOMPARE(frame.service->front(), QString());
+    }
+
+    // Its load failed or was refused: what was in front comes back, unless
+    // the person moved on or it came after all.
+    void anAppThatDoesntComeGivesTheFrontBack()
+    {
+        TestFrame frame;
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened("notes_ui");
+        QVERIFY(frame.service->bringToFront("chat_ui"));
+
+        frame.service->open("wallet_ui");
+        frame.service->open("calc_ui");   // behind it too, chat_ui
+        frame.service->appFailed("calc_ui");
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+        frame.service->appFailed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+
+        frame.service->open("wallet_ui");
+        QVERIFY(frame.service->bringToFront("notes_ui"));
+        frame.service->appFailed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString("notes_ui"));
+
+        frame.service->open("wallet_ui");
+        frame.service->appOpened("wallet_ui");
+        frame.service->appFailed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+    }
+
+    // Nothing open behind it any more, or the frame showed its home
+    // meanwhile: the home.
+    void anAppThatDoesntComeLeavesTheHome()
+    {
+        TestFrame frame;
+        frame.service->appOpened("chat_ui");
+        frame.service->open("wallet_ui");
+        frame.service->appClosed("chat_ui");
+        frame.service->appFailed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString());
+
+        frame.service->appOpened("chat_ui");
+        frame.service->open("wallet_ui");
+        QVERIFY(!frame.service->bringToFront({}));
+        frame.service->appFailed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString());
+        QVERIFY(frame.service->isOpen("chat_ui"));
+
+        // Standalone mode's first app, the same.
+        TestFrame start;
+        start.host->loading << "chat_ui";
+        start.service->startWith("chat_ui");
+        start.service->appFailed("chat_ui");
+        QCOMPARE(start.service->front(), QString());
     }
 
     // Asked to present the app in front, the frame hears it again: its own

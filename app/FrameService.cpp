@@ -4,6 +4,7 @@
 #include "utils/Frontmost.h"
 
 #include <QDebug>
+#include <QMetaObject>
 
 // ── FrameApps ───────────────────────────────────────────────────────────────
 
@@ -99,7 +100,14 @@ FrameService::~FrameService() = default;
 
 QAbstractItemModel* FrameService::apps() const { return m_apps; }
 QVariantList FrameService::launcherApps() const { return m_host->launcherApps(); }
-QStringList FrameService::loadingApps() const { return m_host->loadingApps(); }
+QStringList FrameService::loadingApps() const
+{
+    QStringList names = m_host->loadingApps();
+    for (const QString& name : m_asked) {
+        if (!names.contains(name)) names << name;
+    }
+    return names;
+}
 QStringList FrameService::stoppedApps() const { return m_apps->stopped(); }
 
 QStringList FrameService::sections() const
@@ -136,8 +144,8 @@ bool FrameService::open(const QString& name)
         return true;
     }
     // On its way: in front once it arrives.
-    setFront(name);
-    m_host->load(name);
+    waitFor(name);
+    load(name);
     return true;
 }
 
@@ -161,8 +169,12 @@ bool FrameService::bringToFront(const QString& name)
 {
     if (name.isEmpty()) {
         // The frame shows its home as another app goes, maybe a turn later;
-        // an app on its way comes to the front once it arrives all the same.
-        if (isOnItsWay(m_front)) return false;
+        // an app on its way comes to the front once it arrives all the same,
+        // and the home again if it doesn't.
+        if (isOnItsWay(m_front)) {
+            m_behind.clear();
+            return false;
+        }
     } else {
         const FrameApps::App* app = m_apps->find(name);
         if (!app || app->section != ShellSection::Workspace) return false;
@@ -182,13 +194,35 @@ bool FrameService::goTo(int section)
     // A section's app starts the first time it is shown, and again once it
     // closed or failed to.
     const QString app = sectionAppOf(section);
-    if (!app.isEmpty() && !isOpen(app) && !m_host->loadingApps().contains(app))
-        m_host->load(app);
+    if (!app.isEmpty() && !isOpen(app) && !isLoading(app)) load(app);
     if (section != m_section) {
         m_section = section;
         emit sectionChanged();
     }
     return true;
+}
+
+void FrameService::load(const QString& name)
+{
+    if (m_asked.contains(name)) return;
+    m_asked << name;
+    emit loadingAppsChanged();
+    QMetaObject::invokeMethod(this, [this, name]() {
+        m_asked.removeOne(name);
+        m_host->load(name);
+        emit loadingAppsChanged();
+    }, Qt::QueuedConnection);
+}
+
+bool FrameService::isLoading(const QString& name) const
+{
+    return m_asked.contains(name) || m_host->loadingApps().contains(name);
+}
+
+void FrameService::waitFor(const QString& name)
+{
+    if (!isOnItsWay(m_front)) m_behind = m_front;
+    setFront(name);
 }
 
 void FrameService::setFront(const QString& name)
@@ -242,6 +276,13 @@ void FrameService::appStopped(const QString& name)
     if (m_apps->setStopped(name)) emit stoppedAppsChanged();
 }
 
+void FrameService::appFailed(const QString& name)
+{
+    // The person moved on, or it came after all.
+    if (name.isEmpty() || name != m_front || isOpen(name)) return;
+    setFront(isOpen(m_behind) ? m_behind : QString());
+}
+
 void FrameService::present(const QString& name)
 {
     const FrameApps::App* app = m_apps->find(name);
@@ -259,16 +300,16 @@ void FrameService::present(const QString& name)
 void FrameService::startWith(const QString& name)
 {
     // A load refused at once (missing dependencies) said so already.
-    if (name.isEmpty() || (!isOpen(name) && !m_host->loadingApps().contains(name))) return;
+    if (name.isEmpty() || (!isOpen(name) && !isLoading(name))) return;
     if (const int section = m_host->sectionOf(name); section >= 0)
         goTo(section);
     else
-        setFront(name);
+        waitFor(name);
 }
 
 bool FrameService::isOnItsWay(const QString& name) const
 {
-    return !name.isEmpty() && !isOpen(name) && m_host->loadingApps().contains(name);
+    return !name.isEmpty() && !isOpen(name) && isLoading(name);
 }
 
 bool FrameService::isOnScreen(const QString& name) const

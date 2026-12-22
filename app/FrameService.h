@@ -24,7 +24,7 @@ public:
     virtual QString displayNameFor(const QString& name) const = 0;
     // The ShellSection `name` is shown as here, or -1: it goes in the workspace.
     virtual int sectionOf(const QString& name) const = 0;
-    // After the call that asked has returned: a click's view may go with it.
+    // At once; the service waits a turn before it asks.
     virtual void load(const QString& name) = 0;
     // Basecamp asks first if other apps run on it.
     virtual void unload(const QString& name) = 0;
@@ -132,6 +132,9 @@ public:
     // appGoing, and it is no longer in front.
     void appClosed(const QString& name);
     void appStopped(const QString& name);
+    // Its load failed or was refused. If it was on its way to the front, what
+    // was in front before comes back, if still open.
+    void appFailed(const QString& name);
     // An open app shown wherever it is: its section, or the workspace with it
     // in front.
     void present(const QString& name);
@@ -151,8 +154,14 @@ signals:
 
 private:
     QString sectionAppOf(int section) const;
+    // After the call that asked has returned: a click's view may go with it.
+    // Loading from then on; asked again meanwhile, once.
+    void load(const QString& name);
+    bool isLoading(const QString& name) const;
     bool isOnItsWay(const QString& name) const;
     void setFront(const QString& name);
+    // In front on its way, remembering what it is in front of.
+    void waitFor(const QString& name);
     // Announced even if it is in front already: the frame's own word of what
     // it shows may come a turn late.
     void announceFront(const QString& name);
@@ -162,5 +171,9 @@ private:
     const std::unique_ptr<FrameHost> m_host;
     FrameApps* const m_apps;
     QString m_front;
+    // In front before the app on its way, for if it doesn't come.
+    QString m_behind;
+    // Asked to load, not asked of the host yet.
+    QStringList m_asked;
     int m_section = ShellSection::Workspace;
 };
