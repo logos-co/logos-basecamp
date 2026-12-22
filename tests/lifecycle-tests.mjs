@@ -3473,7 +3473,9 @@ async function clickWhenReady(app, objectName) {
   await app.waitFor(async () => {
     assertEq(await app.evalOn(button, "visible && enabled"), true, `${objectName} ready`);
   }, { timeout: 30000, interval: 300, description: `${objectName} to be ready` });
+  const clicked = Date.now();
   await app.send("callMethod", { objectId: button.id, method: "clicked" });
+  return clicked;
 }
 
 // Approves Basecamp's install or upgrade dialog, whichever opened.
@@ -3732,8 +3734,7 @@ results.push(await runTest(noNetworkTest,
     const partial = snapshotPartialFiles(userDir);
     const staged = new Set(stagedDownloads());
 
-    await clickWhenReady(app, "appManager.details.action");
-    const clicked = Date.now();
+    const clicked = await clickWhenReady(app, "appManager.details.action");
     // Basecamp's dialog is approved if it opens, as the matrix does. The
     // tile must reach "Failed" within a minute of the click, and the app is
     // at no point installed.
