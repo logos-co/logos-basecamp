@@ -919,6 +919,10 @@
             inherit pkgs src basecampInstallerCommon logosPackageHeaders logosDesignSystem;
           };
 
+          # A shell built from the shell API alone (tests/test-shell/), loaded
+          # as Basecamp loads a shell: Settings, Repositories, the theme.
+          test-shell = import ./nix/test-shell.nix { inherit pkgs src logosDesignSystem; };
+
           # Coverage report for the unit-test suite: same targets as
           # .#unit-tests, compiled with --coverage and reported via gcovr.
           # Report-only for now (failUnderLine = 0) — raise the threshold as
@@ -1091,6 +1095,7 @@
         sandbox-test = self.packages.${system}.sandbox-test;
         unit-tests = self.packages.${system}.unit-tests;
         qml-tests = self.packages.${system}.qml-tests;
+        test-shell = self.packages.${system}.test-shell;
         integration-test = self.packages.${system}.integration-test;
         shutdown-test = self.packages.${system}.shutdown-test;
         download-source-test = self.packages.${system}.download-source-test;

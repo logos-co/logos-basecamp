@@ -1,0 +1,6 @@
+{
+    "name": "test_shell",
+    "version": "1.0.0",
+    "description": "A shell built from the shell API alone, for tests",
+    "type": "ui"
+}

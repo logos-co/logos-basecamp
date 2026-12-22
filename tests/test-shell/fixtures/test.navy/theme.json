@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "id": "test.navy",
+  "name": "Test Navy",
+  "author": "tests",
+  "mode": "dark",
+  "palette": {
+    "background": "#102438"
+  }
+}

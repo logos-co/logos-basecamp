@@ -1,5 +1,6 @@
 // What every shell shares (shell-common/) names no shell, and a shell
-// (shells/<name>/) builds from the shell API alone: its own files,
+// (shells/<name>/, and the test shell, tests/test-shell/shell/) builds from
+// the shell API alone: its own files,
 // shell-common's, and the contract headers in app/interfaces/. The core
 // (ShellCore) has no branch for any one shell. No frame holds what is the
 // core's: the dialogs, onboarding, the offline notice, "app stopped",
@@ -8,8 +9,8 @@
 // frame service (FrameClient), which doesn't either. The backend object a
 // frame is handed only goes on to its QML contexts, for UI tests and the
 // Welcome tab's `home`; Legacy's other QML reads `frame`, never `backend`. A
-// frame is a shells/<name>/*Frame.{h,cpp}. Comments don't count; strings (a
-// QML file's URL) do.
+// frame is a *Frame.{h,cpp} in a shell's folder, and each has one. Comments
+// don't count; strings (a QML file's URL) do.
 
 #include "boundary_check.h"
 
@@ -52,11 +53,14 @@ QStringList filesUnder(const QString& dir, const QStringList& patterns)
 const QStringList kCode{"*.h", "*.cpp"};
 const QStringList kQml{"*.qml", "*.js"};
 
+// Every shell: shells/<name>/, and the test shell.
 QStringList shellDirs()
 {
     QStringList dirs;
     for (const QString& name : QDir(kShells).entryList(QDir::Dirs | QDir::NoDotAndDotDot))
         dirs << kShells + QLatin1Char('/') + name;
+    // The test shell, held to the same API.
+    dirs << kRoot + QStringLiteral("/tests/test-shell/shell");
     return dirs;
 }
 
@@ -234,7 +238,12 @@ private slots:
     // shell's CMakeLists.txt could widen its way past.
     void aShellBuildsFromTheShellApiAlone()
     {
-        QVERIFY(!shellDirs().isEmpty());
+        // Legacy and the test shell at least, each with code and QML: a
+        // folder moved away would leave nothing checked.
+        QVERIFY(shellDirs().size() >= 2);
+        for (const QString& dir : shellDirs())
+            QVERIFY2(!filesUnder(dir, kCode).isEmpty() && !filesUnder(dir, kQml).isEmpty(),
+                     qPrintable(dir));
         const QStringList common = modulesIn(kCommon);
         QVERIFY(common.contains(QStringLiteral("Basecamp.Shell")));
         QStringList found;
@@ -255,7 +264,12 @@ private slots:
 
     void noFrameHoldsTheCoresParts()
     {
-        QVERIFY(!frameFiles().isEmpty());
+        // A frame renamed out of *Frame.* would leave its shell unchecked.
+        const QStringList frames = frameFiles();
+        for (const QString& dir : shellDirs())
+            QVERIFY2(std::any_of(frames.begin(), frames.end(),
+                                 [&dir](const QString& f) { return f.startsWith(dir + '/'); }),
+                     qPrintable(dir + QStringLiteral(": no *Frame.h/.cpp")));
         QStringList found;
         for (const QString& file : frameFiles())
             found << crossings(shown(file), read(file), kCoreParts);

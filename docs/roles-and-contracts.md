@@ -147,7 +147,7 @@ classDiagram
 | **The frame's service decides what happens** | `FrameService`, `BackendFrameHost` | each shell deciding for itself which app is in front, when a section's app starts, or closing an app without Basecamp's confirmation |
 | **The frame's contract matches its service** | `frame_contract_test` | as Settings' |
 | **A frame reaches Basecamp only through its service** | `shell_core_boundary_test` | a frame or `FrameClient` naming the host's interface, a frame's code using the backend, or Legacy's QML reading the global `backend` |
-| **A shell builds from the shell API alone** | `shell_core_boundary_test`; each shell's CMakeLists.txt sees only `shell-common/` and `app/interfaces/` | `shell-common/` naming a shell, or a shell including or importing anything but its own files, shell-common's and the contract headers, so a new shell would need Legacy's or the host's |
+| **A shell builds from the shell API alone** | `shell_core_boundary_test`; each shell's CMakeLists.txt sees only `shell-common/` and `app/interfaces/`; `.#test-shell` builds one that way and runs it (Settings, Repositories, the theme; its frame over the frame service) | `shell-common/` naming a shell, or a shell including or importing anything but its own files, shell-common's and the contract headers, so a new shell would need Legacy's or the host's |
 
 ## 7. How it's tested
 
