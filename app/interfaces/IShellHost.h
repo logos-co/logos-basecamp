@@ -18,7 +18,9 @@ class QWidget;
 // any runtime singleton. The symbol gate enforces that: widening this surface
 // with a logos type fails the build. backendObject() is the escape hatch and is
 // safe for the same reason — QML resolves it through the metaobject, so the
-// shell never has to name a host C++ type.
+// shell never has to name a host C++ type. Basecamp's API reaches the shell
+// on it: `frame` (FrameService: the open apps, the one in front, the section
+// shown, and what to do with them), `home`, `settings`.
 //
 // IShellHost_abi is compiled into BOTH sides; bump it on ANY vtable change —
 // added, removed, reordered or re-signatured methods. A stale plugin is a
@@ -34,7 +36,7 @@ class QWidget;
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Bump on ANY vtable change to IShellHost or IShellObserver.
-constexpr int IShellHost_abi = 5;
+constexpr int IShellHost_abi = 6;
 
 // Host → shell notifications. Implemented shell-side by ShellCore.
 //
@@ -45,29 +47,11 @@ class IShellObserver {
 public:
     virtual ~IShellObserver() = default;
 
-    virtual void onSectionIndexChanged(int index) = 0;
-    virtual void onNavigateToApps() = 0;
-
-    // Workspace/dock coordination. The QWidget* is owned by the host side and
-    // reparented into the shell's workspace; the shell must not delete it.
-    virtual void onPluginWindowRequested(QWidget* widget, const QString& title) = 0;
+    // An app's view, the widget behind its row in the frame's apps: given
+    // before the row arrives, taken back once the row has gone. The host
+    // owns it; the shell places it and must not delete it.
+    virtual void onPluginWindowRequested(QWidget* widget, const QString& name) = 0;
     virtual void onPluginWindowRemoveRequested(QWidget* widget) = 0;
-
-    // "Bring this app to the front" is two different actions depending on where
-    // the widget was mounted — raise a dock tab, or select a section for one
-    // hoisted into the content stack. Only the shell knows which, having made
-    // that call when the widget arrived, so the host asks for the outcome and
-    // the shell picks the mechanism.
-    //
-    // The widget pointer is the whole request: an app name would be a second,
-    // weaker way to ask the same question, and the shell already knows where it
-    // put each widget.
-    virtual void onPresentAppRequested(QWidget* widget) = 0;
-
-    // The backend module behind `widget` (an open app) stopped on its own. The
-    // shell shows a "stopped" panel in that app's place; the widget stays the
-    // host's and will be removed by the normal onPluginWindowRemoveRequested.
-    virtual void onAppStopped(QWidget* widget, const QString& name) = 0;
 };
 
 // Shell → host operations. Implemented host-side by ShellHostAdapter.
@@ -79,22 +63,6 @@ public:
     // the shell never names a host C++ type; QML resolves properties, signals
     // and slots on it through the metaobject.
     virtual QObject* backendObject() = 0;
-
-    virtual int  currentSectionIndex() const = 0;
-    virtual void setCurrentSectionIndex(int index) = 0;
-
-    // An app from a launcher: started, or brought to the front if open.
-    virtual void openApp(const QString& name) = 0;
-    virtual void loadUiModule(const QString& name) = 0;
-    virtual void unloadUiModule(const QString& name) = 0;
-    // Close and reopen an app, in order (a stopped app's "Reopen").
-    virtual void restartUiModule(const QString& name) = 0;
-    // The app in front. The host clears it itself when that app goes; the
-    // shell doesn't, as the host may have moved on to an app still loading.
-    virtual void setCurrentVisibleApp(const QString& name) = 0;
-
-    // Human-readable label for a module name, falling back to the name itself.
-    virtual QString displayNameFor(const QString& name) const = 0;
 
     // Absolute directory for installed themes and the theme choice. The host
     // owns paths, so it follows --user-dir like the rest of the user's data.

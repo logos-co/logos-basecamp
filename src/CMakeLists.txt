@@ -42,10 +42,10 @@ set(SOURCES
     MainShellView.cpp
     ShellCore.h
     ShellCore.cpp
+    FrameClient.h
+    FrameClient.cpp
     ShellFrame.h
     ShellFrame.cpp
-    ShellModel.h
-    ShellModel.cpp
     ShellViews.h
     LegacyFrame.h
     LegacyFrame.cpp
@@ -186,6 +186,7 @@ qt_add_qml_module(basecamp_shell_qml
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Basecamp/Shell
     QML_FILES
         Basecamp/Shell/ContentViews.qml
+        Basecamp/Shell/NavigationIntents.qml
         Basecamp/Shell/OverlayDialogs.qml
         Basecamp/Shell/ConfirmationDialog.qml
         Basecamp/Shell/IntentDialog.qml

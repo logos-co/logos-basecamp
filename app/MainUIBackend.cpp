@@ -24,6 +24,7 @@
 #include "PackageCoordinator.h"
 #include "SettingsService.h"
 #include "HomeService.h"
+#include "FrameService.h"
 #include "BuildInfo.h"
 #include "utils/BuiltInApps.h"
 #include "utils/CatalogNames.h"
@@ -76,16 +77,37 @@ void reemit(Sender* sender, Signal signal, Receiver* receiver, Reemitted reemitt
     QObject::connect(sender, signal, receiver, reemitted);
 }
 
+// The frame's service on UIPluginManager.
+class BackendFrameHost final : public FrameHost {
+public:
+    BackendFrameHost(MainUIBackend* backend, UIPluginManager* ui) : m_backend(backend), m_ui(ui) {}
+
+    QVariantList launcherApps() const override { return m_ui->launcherApps(); }
+    QStringList loadingApps() const override { return m_ui->loadingModules(); }
+    QString displayNameFor(const QString& name) const override { return m_backend->displayNameFor(name); }
+    int sectionOf(const QString& name) const override { return m_ui->sectionOfApp(name); }
+    void load(const QString& name) override { m_ui->loadUiModule(name); }
+    // Both wait a turn themselves.
+    void unload(const QString& name) override { m_ui->unloadUiModule(name); }
+    void restart(const QString& name) override { m_ui->restartUiModule(name); }
+    void reopened(const QString& name) override { m_ui->recordOpened(name); }
+
+private:
+    MainUIBackend* const m_backend;
+    UIPluginManager* const m_ui;
+};
+
 // Home's service on the backend: what the Welcome page asked of it before.
 class BackendHomeHost final : public HomeHost {
 public:
-    BackendHomeHost(MainUIBackend* backend, UIPluginManager* ui) : m_backend(backend), m_ui(ui) {}
+    BackendHomeHost(MainUIBackend* backend, UIPluginManager* ui, FrameService* frame)
+        : m_backend(backend), m_ui(ui), m_frame(frame) {}
 
     QAbstractItemModel* catalog() const override { return m_backend->appsModel(); }
     bool catalogLoading() const override { return m_backend->appsLoading(); }
-    QVariantList installedApps() const override { return m_backend->launcherApps(); }
+    QVariantList installedApps() const override { return m_ui->launcherApps(); }
     QVariantList recentApps() const override { return m_ui->recentApps(); }
-    QVariantList recentlyClosedApps() const override { return m_backend->recentlyClosedApps(); }
+    QVariantList recentlyClosedApps() const override { return m_ui->recentlyClosedApps(); }
     void refreshCatalog() override { m_backend->requestCatalog(); }
     // allowFastLaunch: launch when installed, App Manager on it if not.
     void openApp(const QString& name, const QString& repositoryUrl) override
@@ -94,8 +116,8 @@ public:
     // being handled.
     void reopenApp(const QString& name) override
     {
-        QMetaObject::invokeMethod(m_backend, [backend = QPointer<MainUIBackend>(m_backend), name]() {
-            if (backend) backend->onAppLauncherClicked(name);
+        QMetaObject::invokeMethod(m_frame, [frame = QPointer<FrameService>(m_frame), name]() {
+            if (frame) frame->open(name);
         }, Qt::QueuedConnection);
     }
     void showPackage(const QString& name, const QString& repositoryUrl) override
@@ -104,25 +126,17 @@ public:
     { m_backend->requestPackageInstall(name, repositoryUrl); }
     bool showApps(const QString& query) override
     {
-        if (!offers(ShellSection::AppManager)) return false;
-        if (query.isEmpty())
-            m_backend->setCurrentActiveSectionIndex(ShellSection::AppManager);
-        else
-            m_backend->searchApps(query);
+        if (query.isEmpty()) return m_frame->goTo(ShellSection::AppManager);
+        if (!m_frame->sections().contains(ShellSection::nameOf(ShellSection::AppManager))) return false;
+        m_backend->searchApps(query);
         return true;
     }
-    bool showPackages() override
-    {
-        if (!offers(ShellSection::PackageManager)) return false;
-        m_backend->setCurrentActiveSectionIndex(ShellSection::PackageManager);
-        return true;
-    }
+    bool showPackages() override { return m_frame->goTo(ShellSection::PackageManager); }
 
 private:
-    bool offers(int section) const { return m_backend->availableSections().contains(section); }
-
     MainUIBackend* const m_backend;
     UIPluginManager* const m_ui;
+    FrameService* const m_frame;
 };
 
 // Settings' service on Basecamp's managers.
@@ -211,7 +225,6 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                              IntentsModuleHost* intentsHost, QObject* parent)
     : QObject(parent)
     , m_hostProfile(hostProfile)
-    , m_currentActiveSectionIndex(0)
     , m_logosAPI(logosAPI)
     , m_core(core)
     , m_ownsLogosAPI(false)
@@ -357,23 +370,24 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                 settings->onTrustedPublisherChangeFailed(message);
             });
 
+    wireFrame();
+
     m_home = new HomeService(m_hostProfile.packageCatalog,
-                             std::make_unique<BackendHomeHost>(this, m_uiPluginManager), this);
+                             std::make_unique<BackendHomeHost>(this, m_uiPluginManager, m_frame),
+                             this);
     reemit(this, &MainUIBackend::appsLoadingChanged, m_home, &HomeService::catalogLoadingChanged);
-    reemit(this, &MainUIBackend::launcherAppsChanged, m_home, &HomeService::installedAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
+           m_home, &HomeService::installedAppsChanged);
     reemit(m_uiPluginManager, &UIPluginManager::recentAppsChanged,
            m_home, &HomeService::recentAppsChanged);
-    reemit(this, &MainUIBackend::recentlyClosedAppsChanged,
+    reemit(m_uiPluginManager, &UIPluginManager::recentlyClosedAppsChanged,
            m_home, &HomeService::recentlyClosedAppsChanged);
 
     // Bridges become intent-capable from here on. PluginLoader attaches each
     // ui_qml app's bridge as it loads, before its QML runs.
     m_uiPluginManager->setIntentAdapter(m_intentAdapter);
 
-    m_intentPresenter = new UIPluginPresenter(
-        m_uiPluginManager,
-        [this]() { return m_currentActiveSectionIndex; },
-        this);
+    m_intentPresenter = new UIPluginPresenter(m_uiPluginManager, m_frame, this);
     m_intentPresenter->setDialogProbe([this]() { return m_overlayActive; });
     m_intentBroker->setPresenter(m_intentPresenter);
     wireIntents();
@@ -382,18 +396,6 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     // Forward manager signals into our own signals of the same name. QML
     // binds to these; by funneling through the facade we keep a stable
     // surface regardless of which manager emitted them.
-    reemit(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
-           this,              &MainUIBackend::launcherAppsChanged);
-    reemit(m_uiPluginManager, &UIPluginManager::recentlyClosedAppsChanged,
-           this,              &MainUIBackend::recentlyClosedAppsChanged);
-    reemit(m_uiPluginManager, &UIPluginManager::loadingModulesChanged,
-           this,              &MainUIBackend::loadingModulesChanged);
-    reemit(m_uiPluginManager, &UIPluginManager::stoppedAppsChanged,
-           this,              &MainUIBackend::stoppedAppsChanged);
-    reemit(m_uiPluginManager, &UIPluginManager::currentVisibleAppChanged,
-           this,              &MainUIBackend::currentVisibleAppChanged);
-    reemit(m_uiPluginManager, &UIPluginManager::navigateToApps,
-           this,              &MainUIBackend::navigateToApps);
     reemit(m_uiPluginManager, &UIPluginManager::packageInstallFailedNotice,
            this,              &MainUIBackend::installFailureNoticeRequested);
     reemit(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice,
@@ -402,19 +404,11 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
            this,              &MainUIBackend::missingDepsPopupRequested);
     reemit(m_uiPluginManager, &UIPluginManager::unloadCascadeConfirmationRequested,
            this,              &MainUIBackend::unloadCascadeConfirmationRequested);
-    reemit(m_uiPluginManager, &UIPluginManager::pluginWindowRequested,
-           this,              &MainUIBackend::pluginWindowRequested);
-    reemit(m_uiPluginManager, &UIPluginManager::pluginWindowRemoveRequested,
-           this,              &MainUIBackend::pluginWindowRemoveRequested);
-    reemit(m_uiPluginManager, &UIPluginManager::presentAppRequested,
-           this,              &MainUIBackend::presentAppRequested);
 
     // Forward PackageCoordinator dialog signals. One uninstallPlanRequested
     // serves one package or several — see buildPlanPayload.
     reemit(m_packageCoordinator, &PackageCoordinator::uninstallPlanRequested,
            this,             &MainUIBackend::uninstallPlanRequested);
-    reemit(m_packageCoordinator, &PackageCoordinator::dependencyDataReadyChanged,
-           this,             &MainUIBackend::dependencyDataReadyChanged);
     // Distinct upgrade/downgrade/reinstall cascade signal — same dialog shape
     // as the uninstall variant, but the title + body need the target version +
     // UpgradeMode so a downgrade doesn't look like a bare uninstall.
@@ -427,9 +421,8 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     reemit(m_packageCoordinator, &PackageCoordinator::confirmationWithdrawn,
            this,             &MainUIBackend::confirmationWithdrawn);
     connect(m_packageCoordinator, &PackageCoordinator::launchAppRequested,
-            this, [this](const QString& name) {
-        m_uiPluginManager->onAppLauncherClicked(name);
-    }, Qt::QueuedConnection);
+            m_frame, [frame = m_frame](const QString& name) { frame->open(name); },
+            Qt::QueuedConnection);
     // An app goes to App Manager, any other package to Package Manager.
     connect(m_packageCoordinator, &PackageCoordinator::installRequested,
             this, [this](const QString& name, const QString& repositoryUrl) {
@@ -493,6 +486,55 @@ MainUIBackend::~MainUIBackend()
 {
     delete m_home;
     delete m_settings;
+    delete m_frame;
+}
+
+// The frame's service, told what happens to each app's view. The shell has a
+// view before its row arrives, and keeps it until its row has gone.
+void MainUIBackend::wireFrame()
+{
+    const QString kind = LogosBasecampBuildInfo::isDevPortableBuild() ? QStringLiteral("devPortable")
+                       : LogosBasecampBuildInfo::isPortableBuild()  ? QStringLiteral("portable")
+                                                                    : QStringLiteral("dev");
+    const QVariantMap build{{QStringLiteral("version"), LogosBasecampBuildInfo::version()},
+                            {QStringLiteral("kind"), kind},
+                            {QStringLiteral("standalone"), m_hostProfile.devHost},
+                            {QStringLiteral("mocked"), isMockBackend()}};
+    m_frame = new FrameService(m_hostProfile.availableSections(), build,
+                               std::make_unique<BackendFrameHost>(this, m_uiPluginManager), this);
+
+    // Received by the frame, so nothing reaches it once it has gone.
+    connect(m_uiPluginManager, &UIPluginManager::pluginWindowRequested, m_frame,
+            [this](QWidget* widget, const QString& name) {
+                // A new view of an open app: its old row goes before its old view.
+                m_frame->appGoing(name);
+                emit pluginWindowRequested(widget, name);
+                m_frame->appOpened(name);
+            });
+    connect(m_uiPluginManager, &UIPluginManager::pluginWindowRemoveRequested, m_frame,
+            [this](QWidget* widget, const QString& name) {
+                m_frame->appClosed(name);
+                emit pluginWindowRemoveRequested(widget);
+            });
+    connect(m_uiPluginManager, &UIPluginManager::appBackendStopped, m_frame,
+            [frame = m_frame](const QString& name, QWidget*) { frame->appStopped(name); });
+    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice, m_frame,
+            [frame = m_frame](const QString& name, const QString&) { frame->appFailed(name); });
+    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested, m_frame,
+            [frame = m_frame](const QString& name, const QVariantList&, const QString&) {
+                frame->appFailed(name);
+            });
+    connect(m_uiPluginManager, &UIPluginManager::parkedLoadDropped,
+            m_frame, &FrameService::appFailed);
+    connect(m_uiPluginManager, &UIPluginManager::presentAppRequested,
+            m_frame, &FrameService::present);
+    connect(m_uiPluginManager, &UIPluginManager::startupAppsOpened,
+            m_frame, &FrameService::startWith);
+
+    reemit(m_uiPluginManager, &UIPluginManager::launcherAppsChanged,
+           m_frame,           &FrameService::launcherAppsChanged);
+    reemit(m_uiPluginManager, &UIPluginManager::loadingModulesChanged,
+           m_frame,           &FrameService::loadingAppsChanged);
 }
 
 QAbstractItemModel* MainUIBackend::appsModel() const
@@ -508,44 +550,19 @@ void MainUIBackend::beginShutdown()
     }
 }
 
-int MainUIBackend::currentActiveSectionIndex() const
-{
-    return m_currentActiveSectionIndex;
-}
-
-void MainUIBackend::setCurrentActiveSectionIndex(int index)
-{
-    // Section list is owned by QML (SidebarPanel). The upper bound is
-    // self-policed there; we only guard against negative indices.
-    // Per-section side effects (e.g., the Modules-view auto-refresh) live
-    // in the QML view that becomes visible, not here.
-    if (m_currentActiveSectionIndex != index && index >= 0) {
-        m_currentActiveSectionIndex = index;
-        emit currentActiveSectionIndexChanged();
-    }
-}
-
 QObject* MainUIBackend::settings() const { return m_settings; }
 QObject* MainUIBackend::home() const { return m_home; }
+QObject* MainUIBackend::frame() const { return m_frame; }
 
 // --- Manager delegations ---------------------------------------------------
 //
 // Each slot is a one-liner routing to the right manager.
 
-QVariantList MainUIBackend::launcherApps() const     { return m_uiPluginManager->launcherApps(); }
-QVariantList MainUIBackend::recentlyClosedApps() const { return m_uiPluginManager->recentlyClosedApps(); }
-QString      MainUIBackend::currentVisibleApp() const{ return m_uiPluginManager->currentVisibleApp(); }
-QStringList  MainUIBackend::loadingModules() const   { return m_uiPluginManager->loadingModules(); }
-QStringList  MainUIBackend::stoppedApps() const      { return m_uiPluginManager->stoppedApps(); }
-
 // UIPluginManager — UI plugin widget lifecycle + local unload cascade.
 void MainUIBackend::loadUiModule(const QString& n)            { m_uiPluginManager->loadUiModule(n); }
 void MainUIBackend::unloadUiModule(const QString& n)          { m_uiPluginManager->unloadUiModule(n); }
 void MainUIBackend::restartUiModule(const QString& n)         { m_uiPluginManager->restartUiModule(n); }
-void MainUIBackend::activateApp(const QString& n)             { m_uiPluginManager->activateApp(n); }
 void MainUIBackend::confirmUnloadCascade(const QString& n)    { m_uiPluginManager->confirmUnloadCascade(n); }
-void MainUIBackend::onAppLauncherClicked(const QString& n)    { m_uiPluginManager->onAppLauncherClicked(n); }
-void MainUIBackend::setCurrentVisibleApp(const QString& n)    { m_uiPluginManager->setCurrentVisibleApp(n); }
 void MainUIBackend::setOverlayActive(bool active)             { m_overlayActive = active; }
 
 // PackageCoordinator — package_manager IPC and package-lifecycle cascade.
@@ -569,10 +586,9 @@ void MainUIBackend::wireIntents()
                 m_intentBroker->onAppUnavailable(name);
             });
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped,
-            this, [this](const QString& name, QWidget* widget) {
+            this, [this](const QString& name, QWidget*) {
                 m_intentBroker->onAppUnavailable(name);
                 m_confirmations->requesterGone(name);
-                emit appStopped(widget, name);
             });
     connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested,
             this, [this](const QString& name, const QVariantList&, const QString&) {
@@ -642,9 +658,9 @@ void MainUIBackend::wireIntents()
     }
 
     // The shell's endpoint. deliverRequest returns the receiver count of the
-    // QML-facing signal: zero means nothing in ContentViews.qml is listening,
-    // and the broker must turn that into a timeout rather than waiting forever
-    // on a handler that does not exist.
+    // QML-facing signal: zero means nothing in NavigationIntents.qml is
+    // listening, and the broker must turn that into a timeout rather than
+    // waiting forever on a handler that does not exist.
     m_shellEndpoint = std::make_unique<ShellIntentEndpoint>(
         [this](const QString& dispatchId, const QString& intent,
                const QVariantMap& params, const QString& requesterName) {
@@ -742,11 +758,11 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     // dispatch id that binds an answer to the dialog it came from.
     //
     // They also could not use the relay's receiver count: that counts
-    // ContentViews' connections, and these dialogs live in the separate
+    // NavigationIntents' connections, and these dialogs live in the separate
     // OverlayDialogs widget.
     // Also serviced in C++ rather than the QML relay: it takes a
     // parameter, has to decide whether the named app is installed, and
-    // must answer on a timing floor. A `case` in ContentViews' switch
+    // must answer on a timing floor. A `case` in NavigationIntents' switch
     // could do none of that.
     if (intent == kAppLaunchIntent)
         return beginAppLaunch(dispatchId, params);
@@ -1154,7 +1170,7 @@ void MainUIBackend::requestAppInstall(const QString& appName, const QString& rep
     if (!repositoryUrl.isEmpty()) params.insert(QStringLiteral("repositoryUrl"), repositoryUrl);
     QPointer<MainUIBackend> self(this);
     askInstallerApp(QStringLiteral("apps.install"), params, [self]() {
-        if (self) self->setCurrentActiveSectionIndex(ShellSection::AppManager);
+        if (self) self->m_frame->goTo(ShellSection::AppManager);
     });
 }
 
@@ -1165,13 +1181,13 @@ void MainUIBackend::requestPackageInstall(const QString& packageName, const QStr
     if (!repositoryUrl.isEmpty()) params.insert(QStringLiteral("repositoryUrl"), repositoryUrl);
     QPointer<MainUIBackend> self(this);
     askInstallerApp(QStringLiteral("packages.install"), params, [self]() {
-        if (self) self->setCurrentActiveSectionIndex(ShellSection::PackageManager);
+        if (self) self->m_frame->goTo(ShellSection::PackageManager);
     });
 }
 
 void MainUIBackend::searchApps(const QString& query)
 {
-    setCurrentActiveSectionIndex(ShellSection::AppManager);
+    m_frame->goTo(ShellSection::AppManager);
     if (query.isEmpty()) return;
     // Its section is in front already; the query reaches App Manager only
     // through intents_module.
@@ -1260,15 +1276,15 @@ int MainUIBackend::beginAppLaunch(const QString& dispatchId,
     // Gating the launch on the snapshot made this silently do nothing whenever
     // the snapshot was empty or stale — the name was absent, so it fell to the
     // install branch, and with nothing to install it with the click vanished.
-    // onAppLauncherClicked/activateApp already no-op on a name they do not
-    // recognise, so trying first and asking questions after is both simpler and
-    // strictly harder to break.
+    // A name nothing knows fails to load and says so, and the frame gives the
+    // front back (FrameService::appFailed), so trying first and asking
+    // questions after is both simpler and strictly harder to break.
     const bool known = m_uiPluginManager
                     && m_uiPluginManager->uiPluginMetadataSnapshot().contains(appName);
 
     const int appSection = m_uiPluginManager ? m_uiPluginManager->sectionOfApp(appName) : -1;
     if (appSection >= 0) {
-        setCurrentActiveSectionIndex(appSection);
+        m_frame->goTo(appSection);
     } else if (!appName.isEmpty() && m_intentPresenter) {
         m_intentPresenter->ensureAppLoaded(appName);
         m_intentPresenter->presentApp(appName);
@@ -1289,7 +1305,7 @@ void MainUIBackend::showPackageDetailsFallback(const QString&)
 {
     // No Package Manager to ask: intents_module, the only way it answers, is
     // not running. Its section still does something rather than nothing.
-    setCurrentActiveSectionIndex(ShellSection::PackageManager);
+    m_frame->goTo(ShellSection::PackageManager);
 }
 
 void MainUIBackend::beginIntentInstall(const QString& providerName)
@@ -1343,41 +1359,10 @@ bool MainUIBackend::online() const
 bool MainUIBackend::appsLoading() const
 { return !m_packageCoordinator || m_packageCoordinator->appsLoading(); }
 
-bool MainUIBackend::dependencyDataReady() const
-{ return m_packageCoordinator && m_packageCoordinator->dependencyDataReady(); }
-
 void MainUIBackend::requestCatalog()                                       { m_packageCoordinator->requestCatalog(); }
 void MainUIBackend::chooseOnboardingSource(const QString& source)          { m_packageCoordinator->chooseOnboardingSource(source); }
 void MainUIBackend::completeOnboarding()                                    { m_packageCoordinator->completeOnboarding(); }
 void MainUIBackend::retryStorage()                                         { m_packageCoordinator->retryStorage(); }
-
-// --- Build info -----------------------------------------------------------
-//
-// Thin QML-facing wrappers over the shared LogosBasecampBuildInfo helper
-// (app/utils/BuildInfo.h), which reads the nix-generated logos_build_info.h.
-
-QString      MainUIBackend::buildVersion() const    { return LogosBasecampBuildInfo::version(); }
-bool         MainUIBackend::isPortableBuild() const { return LogosBasecampBuildInfo::isPortableBuild(); }
-bool         MainUIBackend::isDevPortableBuild() const { return LogosBasecampBuildInfo::isDevPortableBuild(); }
-bool         MainUIBackend::packageCatalog() const { return m_hostProfile.packageCatalog; }
-bool         MainUIBackend::devHost() const { return m_hostProfile.devHost; }
-
-QVariantList MainUIBackend::availableSections() const
-{
-    QVariantList sections;
-    for (int s : m_hostProfile.availableSections()) sections << s;
-    return sections;
-}
-
-QVariantMap MainUIBackend::sectionApps() const
-{
-    QVariantMap apps;
-    for (const QString& app : logos::defaultapps::apps()) {
-        const int section = m_hostProfile.sectionOfApp(app);
-        if (section >= 0) apps.insert(QString::number(section), app);
-    }
-    return apps;
-}
 
 // Read the environment rather than a compile-time flag.
 bool         MainUIBackend::isMockBackend() const

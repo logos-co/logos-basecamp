@@ -5,7 +5,7 @@
 #include <QString>
 #include <QWidget>
 
-// ShellViews — the widgets behind ShellModel's names, for a frame made of
+// ShellViews — the widgets behind the frame's apps, for a frame made of
 // widgets: each open app's view, the panel shown once it stopped, and
 // Settings. ShellCore fills it; a frame only reads it. The views are the
 // host's. The panels are the core's: one goes when its app does, whoever

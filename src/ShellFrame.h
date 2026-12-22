@@ -1,19 +1,21 @@
 #pragma once
 
+#include <QPointF>
 #include <QUrl>
 #include <QWidget>
 
+class FrameClient;
 class QQuickWidget;
-class ShellModel;
 class ShellViews;
 
 // What a frame is made from. The frame is the core's child.
 struct ShellFrameParts {
-    ShellModel* model;
+    // Basecamp's frame service; the frame's QML binds to api->service().
+    FrameClient* api;
     const ShellViews* views;
-    // The `backend` QML binds, for the frame's own views (a sidebar, home).
-    // The host's object: the boundary test keeps frames off IShellHost, not
-    // off this, until frames get their own API (basecamp.api.frame).
+    // The host's object, which the frame's QML contexts carry as `backend`:
+    // UI tests reach Basecamp through it, and a home screen reads `home` on
+    // it. The frame itself reads only `api` (shell_core_boundary_test).
     QObject* backend;
     QWidget* parent;
 };
@@ -24,12 +26,13 @@ struct ShellFrameParts {
 // intents). Legacy's is LegacyFrame; a test drives the core with its own
 // (tests/shell_core_test.cpp).
 //
-// A frame binds to the ShellModel: it shows the model's apps where its layout
-// puts them, the app in front and the destination, and asks through the
-// model's slots (open, close, bring to front, navigate, a tooltip). The core
-// keeps the model true; it never calls the frame, nor does the frame reach
-// the host. What is left here is the widgets: the frame places
-// ShellViews' widgets and says which view is in front, for its shortcuts.
+// A frame binds to Basecamp's frame service (basecamp.api.frame): it shows
+// the open apps where its layout puts them, the app in front and the section,
+// and asks the service (open, close, bring to front, go). Basecamp decides
+// what happens; the frame decides how it looks. The core never calls the
+// frame, nor does the frame reach the host. What is left here is the widgets:
+// the frame places ShellViews' widgets and says which view is in front, for
+// its shortcuts.
 class ShellFrame : public QWidget
 {
     Q_OBJECT
@@ -48,14 +51,17 @@ public:
 signals:
     // viewInFront() may be another view, or have new QML.
     void viewInFrontChanged();
+    // `at`: the tooltip's left edge, in the frame's coordinates. Empty text
+    // hides it. The core shows it, over everything.
+    void tooltipRequested(const QString& text, const QPointF& at);
 
 protected:
-    ShellModel* model() const { return m_model; }
+    FrameClient* api() const { return m_api; }
     const ShellViews& views() const { return *m_views; }
     QObject* backend() const { return m_backend; }
 
 private:
-    ShellModel* m_model;
+    FrameClient* m_api;
     const ShellViews* m_views;
     QObject* m_backend;
 };

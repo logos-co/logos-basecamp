@@ -98,11 +98,11 @@ private:
 } // namespace
 
 FixtureHome::FixtureHome(const QJsonObject& fixture, QAbstractItemModel* catalog,
-                         FixtureBackend* backend)
-    : QObject(backend)
+                         FixtureFrame* frame, QObject* parent)
+    : QObject(parent)
     , m_fixture(fixture)
     , m_catalog(catalog)
-    , m_backend(backend)
+    , m_frame(frame)
 {
 }
 
@@ -133,14 +133,12 @@ bool FixtureHome::installPackage(const QString& name, const QString&) { return n
 // The sections stand in for App Manager and Package Manager, as in Basecamp.
 bool FixtureHome::discoverApps()
 {
-    m_backend->setCurrentActiveSectionIndex(1);
-    return true;
+    return m_frame->go(QStringLiteral("app_manager"));
 }
 
 bool FixtureHome::managePackages()
 {
-    m_backend->setCurrentActiveSectionIndex(2);
-    return true;
+    return m_frame->go(QStringLiteral("package_manager"));
 }
 
 bool FixtureHome::showAllResults(const QString& kind, const QString&)
@@ -156,27 +154,73 @@ bool FixtureHome::noEffect(const char* action, const QString& argument)
     return false;
 }
 
+FixtureFrame::FixtureFrame(const QJsonObject& fixture, QObject* parent)
+    : QObject(parent)
+    , m_fixture(fixture)
+    , m_apps({{Qt::UserRole + 1, "name"}, {Qt::UserRole + 2, "title"},
+              {Qt::UserRole + 3, "section"}, {Qt::UserRole + 4, "stopped"}}, this)
+{
+}
+
+QString FixtureFrame::front() const { return m_fixture.value("currentVisibleApp").toString(); }
+QVariantList FixtureFrame::launcherApps() const { return m_fixture.value("launcherApps").toArray().toVariantList(); }
+QStringList FixtureFrame::loadingApps() const { QStringList o; for (const auto& v : m_fixture.value("loadingModules").toArray()) o << v.toString(); return o; }
+QString FixtureFrame::sectionApp(const QString&) const { return {}; }
+
+QStringList FixtureFrame::sections() const
+{
+    return {QStringLiteral("workspace"), QStringLiteral("app_manager"),
+            QStringLiteral("package_manager"), QStringLiteral("settings")};
+}
+
+QVariantMap FixtureFrame::build() const
+{
+    const QString kind = m_fixture.value("isDevPortableBuild").toBool() ? QStringLiteral("devPortable")
+                       : m_fixture.value("isPortableBuild").toBool()   ? QStringLiteral("portable")
+                                                                       : QStringLiteral("dev");
+    return {{QStringLiteral("version"), m_fixture.value("buildVersion").toString()},
+            {QStringLiteral("kind"), kind},
+            {QStringLiteral("standalone"), false},
+            {QStringLiteral("mocked"), m_fixture.value("isMockBackend").toBool()}};
+}
+
+bool FixtureFrame::open(const QString& name)
+{
+    qInfo() << "FixtureFrame: open" << name << "— no plugin loading in the preview host";
+    return false;
+}
+
+bool FixtureFrame::close(const QString&) { return false; }
+bool FixtureFrame::reopen(const QString&) { return false; }
+
+// Only the frame's home: no app is open.
+bool FixtureFrame::bringToFront(const QString& name) { return name.isEmpty(); }
+
+bool FixtureFrame::go(const QString& section)
+{
+    if (!sections().contains(section)) return false;
+    if (section != m_section) {
+        m_section = section;
+        emit sectionChanged();
+    }
+    return true;
+}
+
 FixtureBackend::FixtureBackend(const QJsonObject& fixture, QObject* parent)
     : QObject(parent)
     , m_fixture(fixture)
     , m_apps(appsRoleNames(), this)
     , m_settings(fixture, this)
-    , m_home(fixture, &m_apps, this)
+    , m_home(fixture, &m_apps, &m_frame, this)
+    , m_frame(fixture, this)
 {
     m_apps.setRows(m_fixture.value("apps").toArray().toVariantList());
 }
 
-int FixtureBackend::currentActiveSectionIndex() const { return m_sectionIndex; }
 QAbstractItemModel* FixtureBackend::appsModel() const { return const_cast<FixtureListModel*>(&m_apps); }
 QObject* FixtureBackend::settings() const { return const_cast<FixtureSettings*>(&m_settings); }
 QObject* FixtureBackend::home() const { return const_cast<FixtureHome*>(&m_home); }
-QVariantList FixtureBackend::launcherApps() const { return m_fixture.value("launcherApps").toArray().toVariantList(); }
-QString FixtureBackend::currentVisibleApp() const { return m_currentVisibleApp; }
-QStringList FixtureBackend::loadingModules() const { QStringList o; for (const auto& v : m_fixture.value("loadingModules").toArray()) o << v.toString(); return o; }
-QString FixtureBackend::buildVersion() const { return m_fixture.value("buildVersion").toString(); }
-bool FixtureBackend::isPortableBuild() const { return m_fixture.value("isPortableBuild").toBool(); }
-bool FixtureBackend::isDevPortableBuild() const { return m_fixture.value("isDevPortableBuild").toBool(); }
-bool FixtureBackend::isMockBackend() const { return m_fixture.value("isMockBackend").toBool(); }
+QObject* FixtureBackend::frame() const { return const_cast<FixtureFrame*>(&m_frame); }
 bool FixtureBackend::appsLoading() const { return m_fixture.value("appsLoading").toBool(); }
 
 QString FixtureBackend::displayNameFor(const QString& moduleName) const
@@ -239,24 +283,4 @@ void FixtureBackend::openApp(const QString& name, const QString& repositoryUrl, 
 
 // The fixture's catalog is loaded from the start.
 void FixtureBackend::requestCatalog() {}
-
-void FixtureBackend::setCurrentVisibleApp(const QString& name)
-{
-    if (m_currentVisibleApp == name) return;
-    m_currentVisibleApp = name;
-    emit currentVisibleAppChanged();
-}
-
-void FixtureBackend::setCurrentActiveSectionIndex(int index)
-{
-    if (m_sectionIndex == index) return;
-    m_sectionIndex = index;
-    emit currentActiveSectionIndexChanged();
-}
-
-void FixtureBackend::onAppLauncherClicked(const QString& appName)
-{
-    Q_UNUSED(appName);
-    qInfo() << "FixtureBackend: onAppLauncherClicked — fixture build, no effect";
-}
 

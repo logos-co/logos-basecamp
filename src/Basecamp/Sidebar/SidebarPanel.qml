@@ -6,7 +6,6 @@ import Logos.Controls
 import Logos.Icons
 import Logos.Theme
 
-import Basecamp.Backend
 import Basecamp.Icons
 
 Control {
@@ -15,13 +14,14 @@ Control {
     // The theme's picture, set by the shell (ShellPicture); "" for none.
     property url picture: ""
 
-    /** Property to set the different ui modules discovered **/
-    property var launcherApps: backend.launcherApps
-    /** Current active section index **/
-    property int currentActiveSectionIndex: backend.currentActiveSectionIndex
+    // Everything shown comes from Basecamp's frame service (`frame`,
+    // basecamp.api.frame); what the person asks goes out as signals.
+    property var launcherApps: frame.launcherApps
+    // "workspace", "app_manager", "package_manager" or "settings".
+    property string section: frame.section
 
     signal launchUIModule(string name)
-    signal updateLauncherIndex(int index)
+    signal sectionRequested(string section)
     signal tooltipRequested(string text, real y)
 
     padding: 0
@@ -33,20 +33,22 @@ Control {
         id: _d
 
         readonly property var workspaceSections: [
-            { name: "Workspace", icon: BasecampIcons.tents }
+            { name: "Workspace", icon: BasecampIcons.tents, section: "workspace" }
         ]
 
-        // `section` is the ShellSection (the Workspace is above).
-        // Only those the host offers; a backend without the list offers all.
+        // The sections below the apps (the Workspace is above), those this
+        // Basecamp offers; `app` is the one shown as it.
         readonly property var viewSections: [
-            { name: "Applications",    icon: LogosIcons.dashboard, section: ShellSection.AppManager,
-              app: backend.sectionApps ? backend.sectionApps[ShellSection.AppManager] || "" : "" },
-            { name: "Package Manager", icon: LogosIcons.modules,   section: ShellSection.PackageManager,
-              app: backend.sectionApps ? backend.sectionApps[ShellSection.PackageManager] || "" : "" },
-            { name: "Settings",        icon: LogosIcons.settings,  section: ShellSection.Settings }
+            { name: "Applications",    icon: LogosIcons.dashboard, section: "app_manager" },
+            { name: "Package Manager", icon: LogosIcons.modules,   section: "package_manager" },
+            { name: "Settings",        icon: LogosIcons.settings,  section: "settings" }
         ].filter(function(item) {
-            return !backend.availableSections || backend.availableSections.indexOf(item.section) >= 0
+            return (frame.sections || []).indexOf(item.section) >= 0
+        }).map(function(item) {
+            return Object.assign({ app: frame.sectionApp(item.section) }, item)
         })
+
+        readonly property var build: frame.build || ({})
 
         readonly property var loadedApps: (root.launcherApps || []).filter(function(item) {
             return item && item.isLoaded === true
@@ -105,10 +107,10 @@ Control {
                     required property var modelData
 
                     width: parent.width
-                    checked: root.currentActiveSectionIndex === index
+                    checked: root.section === modelData.section
                     text: modelData.name
                     icon.source: modelData.icon
-                    onClicked: root.updateLauncherIndex(index)
+                    onClicked: root.sectionRequested(modelData.section)
                     onTooltipRequested: (text, y) => root.tooltipRequested(text, y)
                 }
             }
@@ -149,10 +151,10 @@ Control {
                             objectName: "sidebar.app." + modelData.name
                             Layout.fillWidth: true
                             loaded: true
-                            loading: backend.loadingModules.indexOf(modelData.name) >= 0
-                            stopped: (backend.stoppedApps || []).indexOf(modelData.name) >= 0
+                            loading: (frame.loadingApps || []).indexOf(modelData.name) >= 0
+                            stopped: (frame.stoppedApps || []).indexOf(modelData.name) >= 0
                             enabled: !loading
-                            checked: modelData.name === (backend.currentVisibleApp || "")
+                            checked: modelData.name === (frame.front || "")
                             appName: modelData.name
                             text: modelData.displayName || modelData.name
                             iconSource: modelData.iconPath
@@ -177,7 +179,7 @@ Control {
                             objectName: "sidebar.app." + modelData.name
                             Layout.fillWidth: true
                             loaded: false
-                            loading: backend.loadingModules.indexOf(modelData.name) >= 0
+                            loading: (frame.loadingApps || []).indexOf(modelData.name) >= 0
                             enabled: !loading
                             appName: modelData.name
                             text: modelData.displayName || modelData.name
@@ -203,12 +205,12 @@ Control {
                 model: _d.viewSections
                 delegate: SidebarCircleButton {
                     objectName: "sidebar.section." + modelData.section
-                    checked: backend.currentActiveSectionIndex === modelData.section
+                    checked: root.section === modelData.section
                     text: modelData.name
                     icon.source: modelData.icon
                     stopped: !!modelData.app
-                             && (backend.stoppedApps || []).indexOf(modelData.app) >= 0
-                    onClicked: root.updateLauncherIndex(modelData.section)
+                             && (frame.stoppedApps || []).indexOf(modelData.app) >= 0
+                    onClicked: root.sectionRequested(modelData.section)
                     onTooltipRequested: (text, y) => root.tooltipRequested(text, y)
                 }
             }
@@ -223,16 +225,17 @@ Control {
             Layout.alignment: Qt.AlignHCenter
             horizontalAlignment: TextEdit.AlignHCenter
             text: {
-                const base = (backend.buildVersion.length > 0 ? backend.buildVersion + " · " : "")
-                    + (backend.isDevPortableBuild === true ? qsTr("Dev portable")
-                       : backend.isPortableBuild ? qsTr("Portable") : qsTr("Dev"))
-                    + (backend.devHost ? " · " + qsTr("Standalone") : "")
-                return backend.isMockBackend
+                const version = _d.build.version || ""
+                const base = (version.length > 0 ? version + " · " : "")
+                    + (_d.build.kind === "devPortable" ? qsTr("Dev portable")
+                       : _d.build.kind === "portable" ? qsTr("Portable") : qsTr("Dev"))
+                    + (_d.build.standalone === true ? " · " + qsTr("Standalone") : "")
+                return _d.build.mocked === true
                     ? base + " " + qsTr("(Mocked)")
                     : base
             }
-            color: backend.isMockBackend ? Theme.palette.warning
-                                         : Theme.palette.textSecondary
+            color: _d.build.mocked === true ? Theme.palette.warning
+                                            : Theme.palette.textSecondary
             font.pixelSize: Theme.typography.badgeText
             wrapMode: TextEdit.WrapAnywhere
         }

@@ -2,7 +2,6 @@
 
 #include <QObject>
 #include <QString>
-#include <QVariant>
 #include <QtQml/qqml.h>
 
 // Which top-level section of the shell is in front.
@@ -28,15 +27,21 @@ public:
         }
         return QString();
     }
-    
+
     static bool isValid(int v) {
         return v >= Workspace && v <= Settings;
     }
 
-    // Whether the backend offers the section; one without availableSections
-    // (shell-preview) offers every section.
-    static bool offered(const QObject* backend, int section) {
-        const QVariant available = backend ? backend->property("availableSections") : QVariant();
-        return !available.isValid() || available.toList().contains(QVariant(section));
+    // Its name in Basecamp's API (basecamp.api.frame); "" for none.
+    static QString nameOf(int v) {
+        return isValid(v) ? toString(Value(v)) : QString();
+    }
+
+    // The section named `name`, or -1.
+    static int fromName(const QString& name) {
+        for (int v = Workspace; v <= Settings; ++v) {
+            if (toString(Value(v)) == name) return v;
+        }
+        return -1;
     }
 };

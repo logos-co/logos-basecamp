@@ -1,0 +1,50 @@
+module basecamp_api_frame {
+  version "1.0.0"
+  description "The frame's part of Basecamp's API (basecamp.api.frame.v1): the open apps, the one in front and the section shown, with Basecamp's rules for changing them, served inside Basecamp to the shell's frame (Legacy's sidebar and workspace). Basecamp decides what happens; the frame decides how it looks. Each method is a property or method of FrameService with the same name and parameters, each event a signal. Lists of rows are JSON arrays; an action answers whether Basecamp took it."
+  depends []
+
+  ; One row per open app, in the order they opened: name, title, section
+  ; ("workspace" or the section it is shown as), stopped (its backend stopped;
+  ; reopening it comes as a new row). Rows are only added and removed.
+  method apps() -> tstr
+  ; The workspace app in front, or the one on its way there; "" for none. It
+  ; stays while another section is shown. If the one on its way doesn't come,
+  ; what was in front before it, if still open, else "".
+  method front() -> tstr
+  ; The section shown: "workspace", "app_manager", "package_manager" or
+  ; "settings".
+  method section() -> tstr
+  ; The sections this Basecamp offers, in that order.
+  method sections() -> [tstr]
+  ; The launcher's rows, installed apps that aren't sections: name,
+  ; displayName, iconPath, isLoaded, hasMissingDeps, …
+  method launcherApps() -> tstr
+  ; Loading, from when Basecamp is asked to start them.
+  method loadingApps() -> [tstr]
+  method stoppedApps() -> [tstr]
+  ; What the build is, for the frame to say: version, kind ("portable",
+  ; "devPortable" or "dev"), standalone, mocked.
+  method build() -> tstr
+  ; The app shown as `section`, or "".
+  method sectionApp(section: tstr) -> tstr
+
+  ; Starts the app, or brings it to the front if it is open; a section's app
+  ; shows its section.
+  method open(name: tstr) -> bool
+  ; An open app in the workspace. Basecamp asks first if other apps run on it.
+  method close(name: tstr) -> bool
+  ; Closes an open app and starts it again (a stopped app's Reopen).
+  method reopen(name: tstr) -> bool
+  ; The workspace app the person put in front, or "" for the frame's home;
+  ; "" is refused while the app in front is still loading, as it comes to
+  ; the front once it arrives.
+  method bringToFront(name: tstr) -> bool
+  ; Shows a section this Basecamp offers; its app starts the first time.
+  method go(section: tstr) -> bool
+
+  event frontChanged()
+  event sectionChanged()
+  event launcherAppsChanged()
+  event loadingAppsChanged()
+  event stoppedAppsChanged()
+}

@@ -30,14 +30,14 @@ Settings is the first part. The rest of `MainUIBackend` splits the same way (sec
 
 | Contract | Used by | What's in it |
 |---|---|---|
-| `basecamp.api.frame` | the shell | sections, launcher apps, the visible app, loading and stopped apps, open or present an app, notices, overlay state |
+| `basecamp.api.frame` | the shell | the open apps, the app in front, the section shown and those offered, launcher apps, loading and stopped apps, the build; open, close, reopen, bring to front, go to a section (section 5c); notices and overlay state later |
 | `basecamp.api.presenter` | the shell draws, Basecamp decides | choosers, install, upgrade, uninstall and unload confirmations, the install gate |
 | `basecamp.api.settings` | Settings | the Dashboard, the Apps and Module Inspectors (their lists and the Module Inspector's method calls), the download source, the package repositories, the trusted publishers and the shell choice (section 5); the themes come from the shell's theme manager |
 | `basecamp.api.home` | Home, Search | the catalog (read-only), installed apps, recent apps (opened or installed), recently closed apps, search; the home page's requests: open or reopen an app, show or install a package, Discover apps, Manage packages, show all results (section 5b) |
 | `basecamp.api.activity` | Activity | pending requests, later notifications |
 | *(Basecamp only)* | onboarding | first-run choice, download source at first run, storage state |
 
-The shell reaches every part in-process (`backend` and `IShellHost`). Writing each part down as a contract is the versioned shell API of epic #541 (S4.3). `basecamp.api.settings` and `basecamp.api.home` are built.
+The shell reaches every part in-process (`backend` and `IShellHost`). Writing each part down as a contract is the versioned shell API of epic #541 (S4.3). `basecamp.api.settings`, `basecamp.api.home` and `basecamp.api.frame` are built.
 
 ## 4. Rules
 
@@ -68,9 +68,9 @@ Each rule is here because something goes wrong without it.
   - Where Basecamp manages no repositories (`repositoryManagement` false: standalone mode), the repository and publisher actions are refused and their lists are empty.
   - Unloading something others need still asks the person first, in Basecamp's dialog.
 - **Events,** none carrying data (rule 5; the contract test fails on one that does): `appsChanged`, `modulesChanged`, `loadingChanged`, `downloadSourceChanged`, `downloadSourceAnswered`, `repositoriesChanged`, `repositoriesLoadingChanged`, `repositoryAnswered`, `trustedPublishersChanged`, `trustedPublisherChangeFailed`, `chosenShellChanged`. An answer is read after its event.
-- **The page:** `SettingsPage` (`src/Basecamp/Settings/`) wires Settings' screens to the service. The shell core places one for every shell (`ContentViews.qml`, which the frame shows) and hands it `settings` (`backend.settings`), `themes` (the core's theme manager) and the frame's help for its layout (`layoutHelp`, shown under Appearance); `ContentViews.qml` only places it and lands the shell's intents on it (`showRepositories`). Only the page holds the two: `SettingsView` and each screen under it take data, emit what they want and are answered through their `show…`/`report…` functions (a module's Interface: `moduleInterfaceRequested` → `showModuleInterface`, `moduleCallRequested` → `showModuleCallResult`; a publisher's apps: `appsFromPublisherRequested` → `showAppsFromPublisher`), so each is tested alone. Nothing in `Basecamp.Settings` imports the shell, names a shell file, or reads the global `backend` or `themeManager` (`tests/settings_boundary_test.cpp`). The screens do use Qt, the design system (its `Theme` lists the themes) and Basecamp's shared QML modules (`Basecamp.Common`, `Basecamp.Icons`, `Basecamp.Backend`'s filter proxies), which every shell inside Basecamp has.
+- **The page:** `SettingsPage` (`src/Basecamp/Settings/`) wires Settings' screens to the service. The shell core places one for every shell (`ContentViews.qml`, which the frame shows) and hands it `settings` (`backend.settings`), `themes` (the core's theme manager) and the frame's help for its layout (`layoutHelp`, shown under Appearance); `ContentViews.qml` only places it and lands the shell's intents on it (`showRepositories`, from `NavigationIntents.qml`, which answers the shell's navigation intents by whether the frame's `go` took them, and refuses Repositories where they aren't managed here). Only the page holds the two: `SettingsView` and each screen under it take data, emit what they want and are answered through their `show…`/`report…` functions (a module's Interface: `moduleInterfaceRequested` → `showModuleInterface`, `moduleCallRequested` → `showModuleCallResult`; a publisher's apps: `appsFromPublisherRequested` → `showAppsFromPublisher`), so each is tested alone. Nothing in `Basecamp.Settings` imports the shell, names a shell file, or reads the global `backend` or `themeManager` (`tests/settings_boundary_test.cpp`). The screens do use Qt, the design system (its `Theme` lists the themes) and Basecamp's shared QML modules (`Basecamp.Common`, `Basecamp.Icons`, `Basecamp.Backend`'s filter proxies), which every shell inside Basecamp has.
 - **The themes** stay with the shell's theme manager (`Logos::ThemeManager`), which the shell hands the page: the theme store lives in the shell's design-system library (decision 11).
-- **The sidebar's build label** reads its own copy of the build facts from `MainUIBackend` (`buildVersion`, `isPortableBuild`, `isDevPortableBuild`): it is the shell's, not Settings'.
+- **The sidebar's build label** reads its own copy of the build facts from the frame (`frame.build`, section 5c): it is the shell's, not Settings'.
 
 ```mermaid
 classDiagram
@@ -119,6 +119,19 @@ classDiagram
 - **The page:** `WelcomePage` (`src/Basecamp/Home/`, the `Basecamp.Home` module, with its tiles) holds `home` and nothing else; Legacy places it as `Shell/WelcomeTab.qml` (`WelcomePage { home: backend.home }`). Nothing in `Basecamp.Home` imports the shell, names a shell file, or reads the global `backend`, and only the page holds the service (`tests/home_boundary_test.cpp`, the same check as Settings', `tests/boundary_check.h`).
 - **The host:** `HomeService` asks the rest of Basecamp through `HomeHost`; `MainUIBackend` gives it one over itself (`BackendHomeHost`, which opens apps through `openApp`, shows packages through `showPackageDetails` and `requestPackageInstall`, and searches App Manager through `searchApps`, as the shell did), and deletes it before its managers.
 
+## 5c. `basecamp.api.frame.v1` (built)
+
+`contracts/basecamp_api_frame.lidl`, implemented by `FrameService` (`app/FrameService.h`), which the shell uses as `backend.frame`: Legacy's sidebar and workspace today, Basecampium's tabs next. Basecamp decides what happens to apps and sections; the shell decides how it looks.
+
+- **Each method of the contract is a property or method of `FrameService`, and each event a signal,** held by `tests/frame_contract_test.cpp` as Settings' is. In-process `apps` is a Qt model (`FrameApps`, whose rows are only added and removed), `launcherApps` a list of maps and `build` a map.
+- **Reads:** `apps` (a row per open app, in the order they opened: name, title, `section`, which is `workspace` or the section it is shown as, and `stopped`), `front` (the workspace app in front, or the one on its way there; kept while another section is shown; if the one on its way doesn't come, what was in front before, if still open, else none), `section` (the one shown), `sections` (those this Basecamp offers: standalone mode can leave App Manager and Package Manager out), `sectionApp(section)`, `launcherApps`, `loadingApps` (from when Basecamp is asked to start them), `stoppedApps`, and `build` (version, kind, standalone, mocked: the sidebar's label).
+- **Actions,** each answering whether Basecamp took it: `open` (an app that isn't open starts, in front while on its way; one that is is shown where it is, and is a recent app again; a section's app shows its section), `close` (an open workspace app; Basecamp still asks first if others run on it), `reopen` (an open app, closed and started again: a stopped app's Reopen), `bringToFront` (an open workspace app the person put in front, or `""` for the frame's home; `""` is refused while the app in front is still loading, as it comes to the front once it arrives), `go` (a section this Basecamp offers; its app starts on the first visit, and again after it closed).
+- **Events,** none carrying data: `frontChanged`, `sectionChanged`, `launcherAppsChanged`, `loadingAppsChanged`, `stoppedAppsChanged`. The rows' own changes are the model's.
+- **Basecamp's side,** not in the contract: `MainUIBackend` tells the service each view's arrival and going (`appGoing`, so an open app's old row goes before its old view, then `appOpened` once the shell has the new one; `appClosed` before a view goes), a stopped backend (`appStopped`), a load that failed, was refused, or was replaced while it waited for the installed packages to be read (`appFailed`: an app on its way to the front gives it back to what was there, if still open), a request to show an open app (`present`: loading one already open, an intent's provider) and standalone mode's first app (`startWith`, which leaves one whose load was refused); `UIPluginPresenter` opens apps through it and asks whether one is on screen (`isOnScreen`). The facade keeps no navigation members: the UI suites read and ask the service.
+- **The shell:** `ShellCore` takes each app's view from the host by name (`IShellObserver` carries only views now) and reads the rows through `FrameClient` (`src/FrameClient.h`), a typed client holding no state; a stopped app's panel asks the service to reopen or close it. A frame (`ShellFrame`) binds to the service through the same client: Legacy's shows `section` as the page in front and `front` as the dock raised, and asks `open`, `close`, `bringToFront` and `go`. Its sidebar reads `frame`, never `backend`. A frame's QML contexts still carry `backend`, as the UI suites (logos-blockchain-ui's too) evaluate `backend.*` in the sidebar's and the Welcome tab's, and Welcome hands on `backend.home`; `tests/shell_core_boundary_test.cpp` fails if a frame's own code uses it, if a frame or `FrameClient` names the host's interface, or if the sidebar's QML reads the global `backend`.
+- **The host:** `FrameService` asks the rest of Basecamp through `FrameHost`; `MainUIBackend` gives it one over `UIPluginManager` (`BackendFrameHost`); the service asks `load` a turn after the call that asked, as a click's view may go with it, and counts the app as loading meanwhile, so it asks once, and deletes the service before its managers.
+- **Why:** before, the shell held this state (`ShellModel`) and copied Basecamp's rules into it: a new app in front, a section's app starting on the first visit, the app in front kept for one on its way. Each new shell would have copied them again; now every shell draws the same answers.
+
 ## 6. What protects what
 
 | Check | Where | Stops |
@@ -131,6 +144,9 @@ classDiagram
 | **Home's service decides where requests go** | `HomeService`, `BackendHomeHost` | each shell choosing its own section for Discover, Manage or a result, or skipping Basecamp's install confirmation |
 | **Home's contract matches its service** | `home_contract_test` | as Settings' |
 | **Home reaches only what it's handed** | `home_boundary_test` | a Home screen importing the shell or reading the global `backend` |
+| **The frame's service decides what happens** | `FrameService`, `BackendFrameHost` | each shell deciding for itself which app is in front, when a section's app starts, or closing an app without Basecamp's confirmation |
+| **The frame's contract matches its service** | `frame_contract_test` | as Settings' |
+| **A frame reaches Basecamp only through its service** | `shell_core_boundary_test` | a frame or `FrameClient` naming the host's interface, a frame's code using the backend, or the sidebar reading the global `backend` |
 
 ## 7. How it's tested
 
@@ -147,6 +163,9 @@ classDiagram
 | Home's contract and boundary | `tests/home_contract_test.cpp`, `tests/home_boundary_test.cpp` | as Settings' |
 | Home's page without a shell | `tests/qml/tst_WelcomePage.qml`, against a fake service | the page from a phone to a desktop; each card, tile, result and "show all" asking the service; the filter chips |
 | Recent apps | `tests/recent_apps_store_test.cpp` | both lists persisted apart, Recently Closed's file as it was, what counts as installed |
+| The frame's service | `tests/frame_service_test.cpp`, against a fake host | rows added and removed in order (Qt's model tester), a new view of an open app replacing its row, the rules for `front` and `section`, close, reopen and stops, `present` and the first app, what is on screen, an app that won't come |
+| The frame's contract | `tests/frame_contract_test.cpp` | as Settings' |
+| The shell over the service | `tests/shell_core_test.cpp`, `tests/legacy_frame_test.cpp`, each with a real `FrameService` on a fake host | views kept by name, a stopped app's panel, Legacy's sidebar and pages following the service, each request reaching it |
 
 The lifecycle suite runs nightly, not on PRs. When a change renames something it reads, run it on the branch: `gh workflow run nightly.yml --ref <branch>`.
 
@@ -157,9 +176,9 @@ A new rule should come with a test that fails without it.
 1. **Change the `.lidl` file first** (rule 1). Methods return a type; events take no parameters.
 2. **Make the service match:** a property for each read, a `Q_INVOKABLE` for each action (returning whether Basecamp took it), a signal for each event. The contract test fails until the two agree.
 3. **Mind the version.** Nothing outside Basecamp is served a contract yet, so change it freely. Once one is (section 9), adding a method or an optional field keeps the version; removing or changing anything means a new file and version, and the old one stays for one release.
-4. **Mirror it in the fakes:** `shell-preview`'s `FixtureSettings` and `FixtureHome`, and the fake services in `tests/qml/tst_SettingsPage.qml` and `tst_WelcomePage.qml`.
-5. **Rename what reads it:** `tests/*.mjs` and `doctests/` read `backend.settings.*` and `backend.home.*`. Search for the old name, including names built into strings (`backend("name")`), and run the lifecycle suite (section 7). In an app's view, `backend` is that app's own backend, not Basecamp's.
-6. **Update section 5 of this document.**
+4. **Mirror it in the fakes:** `shell-preview`'s `FixtureSettings`, `FixtureHome` and `FixtureFrame`, and the fake services in `tests/qml/tst_SettingsPage.qml`, `tst_WelcomePage.qml` and `tst_PageBackgrounds.qml` (the sidebar's `frame`).
+5. **Rename what reads it:** `tests/*.mjs` and `doctests/` read `backend.settings.*`, `backend.home.*` and `backend.frame.*`. Search for the old name, including names built into strings (`backend("name")`), and run the lifecycle suite (section 7). In an app's view, `backend` is that app's own backend, not Basecamp's.
+6. **Update its section of this document** (5, 5b or 5c).
 
 ## 9. Later, on the new core
 

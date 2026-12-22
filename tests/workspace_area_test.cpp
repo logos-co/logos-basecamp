@@ -1255,7 +1255,7 @@ private slots:
     // reported names the open app — never "".
     //
     // HONEST LIMIT: this does not discriminate on x86_64. The bug it belongs to
-    // (currentVisibleApp="" with a dock open) only reproduces on macOS and
+    // (the app in front "" with a dock open) only reproduces on macOS and
     // aarch64, where Qt passes through a furniture tab on the way to the app's
     // tab and the old code emitted from the index the SIGNAL carried rather
     // than the settled one. Verified against a control build with the old

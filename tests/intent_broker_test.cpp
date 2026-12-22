@@ -1997,7 +1997,7 @@ void TestIntentBroker::testDialogOpenedDuringDwellSuppressesTheReturn()
 
 void TestIntentBroker::testShellAnsweringDuringDeliveryIsSafe()
 {
-    // ContentViews.qml answers settings.open/apps.open from its own handler.
+    // NavigationIntents.qml answers settings.open/apps.open from its own handler.
     QTemporaryDir root;
     IntentRegistry registry;
     const QString chat = writeApp(root, QStringLiteral("chat"),

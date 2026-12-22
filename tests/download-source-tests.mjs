@@ -108,8 +108,8 @@ class Basecamp {
   // Basecamp's backend, once onboarding is over.
   backend(expression) { return this.eval("welcomePage.greeting", `backend.${expression}`); }
 
-  async section(index) {
-    await this.backend(`setCurrentActiveSectionIndex(${index})`);
+  async section(name) {
+    await this.backend(`frame.go(${JSON.stringify(name)})`);
     await sleep(500);
   }
 
@@ -155,7 +155,7 @@ class Basecamp {
   // App Manager is an app: its view comes up on the first visit, and its
   // backend reads the downloader for itself. Its notice, once it has.
   async appManager() {
-    await this.section(1);
+    await this.section("app_manager");
     await waitUntil(() => this.find("appManager.downloadNotice"), 30000, "the App Manager");
     const want = await this.basecampState();
     await waitUntil(async () => {
@@ -167,7 +167,7 @@ class Basecamp {
   }
 
   async packageManager() {
-    await this.section(2);
+    await this.section("package_manager");
     await waitUntil(() => this.find("pmui.BackendStore"), 30000, "the Package Manager");
     return {
       ...(await this.json("pmui.BackendStore", "({ source: downloadSource, storage: storageState })")),
@@ -253,7 +253,7 @@ scenario("Storage only, storage unloaded: both views say so", async (app) => {
   // and with them storage again.
   await app.packageManager();
   await app.appManager();
-  await app.section(3);
+  await app.section("settings");
   await app.unloadStorage();
   await app.waitForStorage("failed", 15000);
   expectNotice("App Manager", await app.appManager(), STORAGE_DOWN);
@@ -267,7 +267,7 @@ scenario("Storage only, storage unloaded: both views say so", async (app) => {
 scenario("Storage only, storage unloaded, then the Package Manager opens: both clear", async (app) => {
   await app.advanced({ github: false, storage: true });
   await app.finishStorageStep();
-  await app.section(3);
+  await app.section("settings");
   await app.unloadStorage();
   await app.waitForStorage("failed", 15000);
   await app.packageManager();
@@ -283,7 +283,7 @@ scenario("Both sources, storage down: only the Package Manager mentions it", asy
   await app.waitForStorage("running");
   await app.packageManager();
   await app.appManager();
-  await app.section(3);
+  await app.section("settings");
   await app.unloadStorage();
   await app.waitForStorage("failed", 15000);
   expectNotice("App Manager", await app.appManager(), null);

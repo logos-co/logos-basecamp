@@ -707,7 +707,7 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
             });
 
     // Track tab-current changes so we can update plugin isActiveTab and
-    // sync the sidebar's active-app highlight (backend.currentVisibleApp).
+    // tell Basecamp's frame which app is in front.
     connect(tabBar, &QTabBar::currentChanged, this,
             [this, tabBar](int index) {
                 Q_UNUSED(index)
