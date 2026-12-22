@@ -3779,7 +3779,16 @@ results.push(await runTest("install: catalog install with no network fails visib
       const dialog = await app.findByObjectName(name);
       if (dialog) assertEq(await app.evalOn(dialog, "visible"), false, `${name} visible`);
     }
-    // The reason, where this tree can read one.
+    const downloadError = await shownText(app, "appManager.details.error");
+    const origin = new URL(repo.url).origin;
+    const fixturePackage = MATRIX_PACKAGES.some((name) =>
+      downloadError.includes(`${origin}/${name}-`));
+    // libcurl error 7 means the connection could not be established.
+    if (!fixturePackage || !downloadError.includes("(curl error 7)")) {
+      throw new Error(`expected a connection failure fetching a fixture package, got ${JSON.stringify(downloadError)}`);
+    }
+
+    // Basecamp's own notice is optional.
     const notice = await app.findByObjectName(INSTALL_ERROR);
     if (notice && (await app.evalOn(notice, "visible")) === true) {
       const reason = String(await app.evalOn(notice, "errorMessage") ?? "").trim();
