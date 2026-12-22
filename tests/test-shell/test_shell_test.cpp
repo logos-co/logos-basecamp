@@ -16,7 +16,6 @@
 #include <QMainWindow>
 #include <QPluginLoader>
 #include <QQmlContext>
-#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickWidget>
 #include <QStackedWidget>
@@ -45,10 +44,10 @@ QObject* findIn(QQuickWidget* view, const QString& objectName)
     return root ? walk(walk, root) : nullptr;
 }
 
-QColor themeBackground(QObject* item)
+// What a surface is painted with, with no gradient (the test theme has none).
+QColor fill(QObject* surface)
 {
-    QQmlExpression expression(qmlContext(item), item, QStringLiteral("Theme.palette.background"));
-    return expression.evaluate().value<QColor>();
+    return surface->property("color").value<QColor>();
 }
 
 } // namespace
@@ -157,7 +156,11 @@ private slots:
 
     void itOpensRepositories()
     {
-        QVERIFY(settings()->isVisible());
+        bool shown = false;
+        QVERIFY(QMetaObject::invokeMethod(frame(), "go", Q_RETURN_ARG(bool, shown),
+                                          Q_ARG(QString, QStringLiteral("settings"))));
+        QVERIFY(shown);
+        QTRY_VERIFY(settings()->isVisible());
         QObject* page = findIn(settings(), QStringLiteral("settingsPage.view"));
         QVERIFY(page);
         QObject* refresh = findIn(settings(), QStringLiteral("repositories.refreshButton"));
@@ -176,11 +179,11 @@ private slots:
         QVERIFY(themes);
         QObject* barRoot = bar()->rootObject();
         QVERIFY(barRoot);
-        QObject* repositories = findIn(settings(), QStringLiteral("repositories.refreshButton"));
-        QVERIFY(repositories);
+        QObject* settingsView = findIn(settings(), QStringLiteral("settingsPage.view"));
+        QVERIFY(settingsView);
         const QColor navy(QStringLiteral("#102438"));
-        QVERIFY(barRoot->property("background").value<QColor>() != navy);
-        QVERIFY(themeBackground(repositories) != navy);
+        QVERIFY(fill(barRoot) != navy);
+        QVERIFY(fill(settingsView) != navy);
 
         QVariantMap installed;
         QVERIFY(QMetaObject::invokeMethod(themes, "install", Q_RETURN_ARG(QVariantMap, installed),
@@ -193,9 +196,9 @@ private slots:
                                           Q_ARG(QString, QStringLiteral("test.navy"))));
         QVERIFY(selected);
 
-        // The shell's own QML and the shared Settings alike.
-        QTRY_COMPARE(barRoot->property("background").value<QColor>(), navy);
-        QTRY_COMPARE(themeBackground(repositories), navy);
+        // What the shell's own QML and the shared Settings paint, alike.
+        QTRY_COMPARE(fill(barRoot), navy);
+        QTRY_COMPARE(fill(settingsView), navy);
     }
 };
 

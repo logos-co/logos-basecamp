@@ -14,9 +14,6 @@ LogosSurface {
     implicitHeight: row.implicitHeight + 2 * Theme.spacing.small
     // `picture`, the theme's, is set by the shell (ShellPicture).
 
-    // What the bar is painted with: the test switches the theme and reads it.
-    readonly property color background: Theme.palette.background
-
     function title(section) {
         switch (section) {
         case "workspace": return qsTr("Workspace")

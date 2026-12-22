@@ -182,6 +182,40 @@ private slots:
         QCOMPARE(shell.pages()->currentWidget(), again);
     }
 
+    // An app stopped in front of the one opened after it, or a section's
+    // app closing while the app of another section waits beside it: the
+    // panel, or the waiting page, shows next, never what is beside it, even
+    // for a moment.
+    void nothingBesideShowsInPassing()
+    {
+        Shell shell;
+        QList<QWidget*> shown;
+        const auto record = [&shown](QStackedWidget* stack) {
+            QObject::connect(stack, &QStackedWidget::currentChanged, stack,
+                             [&shown, stack](int index) { shown << stack->widget(index); });
+        };
+        record(shell.workspace());
+        record(shell.pages());
+
+        shell.open("chat_ui");
+        shell.open("notes_ui");
+        QVERIFY(shell.service().bringToFront("chat_ui"));
+        auto* panel = new QWidget;
+        shell.views.setStoppedPanel("chat_ui", panel);
+        shown.clear();
+        shell.service().appStopped("chat_ui");
+        QCOMPARE(shown, QList<QWidget*>{panel});
+
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QVERIFY(shell.service().go("app_manager"));
+        QVERIFY(shell.open(apps));
+        QVERIFY(shell.open(sectionApp(ShellSection::PackageManager)));
+        QCOMPARE(shell.pages()->currentWidget(), shell.views.view(apps));
+        shown.clear();
+        QVERIFY(shell.close(apps));
+        QCOMPARE(shown, QList<QWidget*>{shell.page("testShell.waiting")});
+    }
+
     // A stopped app's panel takes its view's place, shown if it was; the
     // reopened app's new view replaces both, the home meanwhile (not the
     // app beside it).

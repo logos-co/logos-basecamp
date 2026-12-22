@@ -62,11 +62,14 @@ test shell's `TestShellView`, `TestShellFrame` and `Basecamp.TestShell`.
    - Settings, `views().settings()`, and the section shown, `api()->section()`
      (`sectionChanged`);
    - the app in front, `api()->front()` (`frontChanged`); one on its way has
-     no view yet, so what shows stays until it comes or fails. If what shows
-     is taken out meanwhile, show the home yourself: a `QStackedWidget` would
-     show a neighbour, maybe another app;
+     no view yet, so what shows stays until it comes or fails;
    - a stopped app's panel, `views().stoppedPanel(name)`, in its view's place
      (the row's `dataChanged`).
+
+   Before taking out the widget that shows, make its replacement current (the
+   panel, the home, the section's empty page): a `QStackedWidget` that loses
+   its current widget shows the next one, maybe another app, if only for a
+   moment.
 
    It asks Basecamp through `api()` (`open`, `close`, `bringToFront`, `go`) and
    never calls the host. It says which QML view is in front, for the shortcuts
@@ -102,9 +105,15 @@ test shell's `TestShellView`, `TestShellFrame` and `Basecamp.TestShell`.
   Legacy's: apps opening, on their way, in front, stopped and closing, the
   sections, and what was open before the frame was built.
 
-The same fixture host runs any shell by hand:
-`nix run .#shell-preview -- --shell <plugin>`, the test shell's being
-`result/plugins/test_shell.so` (`.dylib` on macOS) after that build.
+The same fixture host runs any shell by hand, given the plugin's absolute
+path (Qt looks a relative one up in its library paths, not the current
+folder). After that build, the test shell:
+
+```
+nix run .#shell-preview -- --shell "$PWD/result/plugins/test_shell.so"
+```
+
+(`test_shell.dylib` on macOS).
 
 ## Shipping it
 

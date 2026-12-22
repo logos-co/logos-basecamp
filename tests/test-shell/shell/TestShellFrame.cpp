@@ -130,8 +130,11 @@ void TestShellFrame::takeOutApps(int first, int last)
         QStackedWidget* stack = stackFor(app.section);
         for (QWidget* widget : {views().view(app.name), views().stoppedPanel(app.name)}) {
             if (!widget) continue;
-            // What showed goes: the home, until the app in front is here.
-            if (stack == m_workspace && stack->currentWidget() == widget) stack->setCurrentWidget(m_home);
+            // What showed goes: the home, or the section's waiting page, until
+            // the app is here. First, or the stack shows the next widget,
+            // another app maybe.
+            if (stack->currentWidget() == widget)
+                stack->setCurrentWidget(stack == m_workspace ? m_home : m_waiting);
             stack->removeWidget(widget);
         }
         if (m_sectionApps.value(app.section) == app.name) m_sectionApps.remove(app.section);
@@ -149,10 +152,10 @@ void TestShellFrame::showStopped(int first, int last)
         QWidget* view = views().view(app.name);
         QStackedWidget* stack = stackFor(app.section);
         if (!panel || !view || stack->indexOf(panel) >= 0 || stack->indexOf(view) < 0) continue;
-        const bool showing = stack->currentWidget() == view;
         stack->insertWidget(stack->indexOf(view), panel);
+        // The panel first, or the stack shows the next widget a moment.
+        if (stack->currentWidget() == view) stack->setCurrentWidget(panel);
         stack->removeWidget(view);
-        if (showing) stack->setCurrentWidget(panel);
     }
 }
 
