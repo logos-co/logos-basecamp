@@ -12,9 +12,9 @@ class WorkspaceArea;
 // LegacyFrame — Legacy's layout: the sidebar, and beside it a stack of pages
 // (objectName "contentStack", which UI tests read): 0 the workspace (docked
 // apps, or the Welcome tab), 1 Settings, then a page per section app from 2,
-// the Package Manager's then App Manager's. Bound to the ShellModel: an app
-// in the workspace is a dock, one in a section is that section's page, and
-// the destination is the page in front.
+// the Package Manager's then App Manager's. Bound to Basecamp's frame
+// service: an app in the workspace is a dock, one in a section is that
+// section's page, and the section shown is the page in front.
 class LegacyFrame : public ShellFrame
 {
     Q_OBJECT
@@ -31,6 +31,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
+    void onSidebarSectionRequested(const QString& section);
     void onSidebarTooltipRequested(const QString& text, qreal y);
 
 private:
@@ -49,12 +50,12 @@ private:
     // The page the app's view is on; null for a docked app.
     SectionPage* pageHolding(const QString& app);
 
-    // The model's rows and state, shown.
+    // Basecamp's frame, shown.
     void placeApps(int first, int last);
     void takeOutApps(int first, int last);
     void showStoppedApps(int first, int last);
     void showFront();
-    void showDestination();
+    void showSection();
 
     void placeInPage(SectionPage& page, QWidget* view);
     void takeOutOfPage(SectionPage& page);

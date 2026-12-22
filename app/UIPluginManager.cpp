@@ -59,7 +59,6 @@ UIPluginManager::UIPluginManager(LogosAPI* logosAPI,
     , m_coreModuleManager(coreModuleManager)
     , m_packageCoordinator(nullptr)
     , m_pluginLoader(nullptr)
-    , m_currentVisibleApp("")
 {
     m_recentlyClosed = std::make_unique<RecentAppsStore>(
         LogosBasecampPaths::baseDirectory() + "/recently-closed.ini",
@@ -89,10 +88,6 @@ UIPluginManager::UIPluginManager(LogosAPI* logosAPI,
     connect(m_pluginLoader, &PluginLoader::moduleBackendStopped,
             this, [this](const QString& name) {
                 qWarning() << "The backend of" << name << "stopped; reopen the app to restart it";
-                if (!m_stoppedApps.contains(name)) {
-                    m_stoppedApps.append(name);
-                    emit stoppedAppsChanged();
-                }
                 emit appBackendStopped(name, m_uiModuleWidgets.value(name));
             });
 }
@@ -242,7 +237,7 @@ void UIPluginManager::openStartupApps()
         }
         loadUiModule(name);
     }
-    setCurrentVisibleApp(apps.first());
+    emit startupAppsOpened(apps.first());
 }
 
 void UIPluginManager::reloadLoadedPluginIcon(const QString& name, QWidget* widget) const
@@ -312,7 +307,7 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
 
     if (m_loadedUiModules.contains(moduleName) || m_qmlPluginWidgets.contains(moduleName)) {
         qDebug() << "Module" << moduleName << "is already loaded";
-        activateApp(moduleName);
+        emit presentAppRequested(moduleName);
         return;
     }
 
@@ -479,7 +474,6 @@ void UIPluginManager::onPluginLoaded(const QString& name, QWidget* widget,
     emit uiModulesChanged();
     emit launcherAppsChanged();
     emit pluginWindowRequested(widget, name);
-    emit navigateToApps();
 
     // Last, and after the window exists: a broker draining its activation queue
     // dispatches into the view immediately, so it must already be mounted.
@@ -609,7 +603,7 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     IComponent* component = m_loadedUiModules.value(moduleName);
 
     if (widget) {
-        emit pluginWindowRemoveRequested(widget);
+        emit pluginWindowRemoveRequested(widget, moduleName);
     }
 
     if (component && widget) {
@@ -631,7 +625,6 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     m_uiModuleWidgets.remove(moduleName);
     m_qmlPluginWidgets.remove(moduleName);
     m_loadedApps.remove(moduleName);
-    if (m_stoppedApps.removeAll(moduleName) > 0) emit stoppedAppsChanged();
 
     // The user closed this app. Three paths deliberately do NOT record:
     //   * shutdown() — it unloads every open app on quit, which would file them
@@ -647,25 +640,7 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     emit uiModulesChanged();
     emit launcherAppsChanged();
 
-    if (m_currentVisibleApp == moduleName) {
-        m_currentVisibleApp.clear();
-        emit currentVisibleAppChanged();
-    }
-
     qDebug() << "Successfully unloaded UI module:" << moduleName;
-}
-
-void UIPluginManager::activateApp(const QString& appName)
-{
-    QWidget* widget = m_uiModuleWidgets.value(appName);
-    if (!widget) return;
-
-    // Before the raise, so a synchronous receiver already sees the new app.
-    setCurrentVisibleApp(appName);
-
-    // No navigateToApps(): which section to land on is the shell's call, since
-    // only it knows whether the widget was docked or hoisted into the stack.
-    emit presentAppRequested(widget);
 }
 
 
@@ -710,23 +685,6 @@ bool UIPluginManager::isUiAppLoaded(const QString& moduleName) const
 {
     return m_uiModuleWidgets.contains(moduleName)
         || m_qmlPluginWidgets.contains(moduleName);
-}
-
-void UIPluginManager::setCurrentVisibleApp(const QString& pluginName)
-{
-    if (m_currentVisibleApp != pluginName) {
-        m_currentVisibleApp = pluginName;
-        // No launcherApps row depends on which app is in front, so only
-        // currentVisibleAppChanged: a launcherAppsChanged here made every
-        // reader of the list (home, Settings, search) rebuild it on each switch
-        // to an app tab, before the tab could paint.
-        emit currentVisibleAppChanged();
-    }
-}
-
-QString UIPluginManager::currentVisibleApp() const
-{
-    return m_currentVisibleApp;
 }
 
 void UIPluginManager::loadCoreModule(const QString& moduleName)
@@ -938,20 +896,6 @@ void UIPluginManager::forgetUninstalled(const QStringList& names)
     if (names.isEmpty()) return;
     if (m_recentlyClosed && m_recentlyClosed->forget(names)) emit recentlyClosedAppsChanged();
     if (m_recentApps && m_recentApps->forget(names)) emit recentAppsChanged();
-}
-
-void UIPluginManager::onAppLauncherClicked(const QString& appName)
-{
-    qDebug() << "App launcher clicked:" << appName;
-
-    setCurrentVisibleApp(appName);
-    if (m_loadedApps.contains(appName)) {
-        activateApp(appName);
-        // Opened again while it runs. A tab click doesn't come here.
-        recordRecent({appName});
-    } else {
-        loadUiModule(appName);
-    }
 }
 
 void UIPluginManager::confirmUnloadCascade(const QString& moduleName)
@@ -1303,7 +1247,7 @@ void UIPluginManager::teardownUiPluginWidgetNow(const QString& moduleName)
     // the widget isn't reparented to a dying container; then destroy it
     // via the component's hook (which may own it) or deleteLater on the
     // bare QML host.
-    if (widget) emit pluginWindowRemoveRequested(widget);
+    if (widget) emit pluginWindowRemoveRequested(widget, moduleName);
     if (component && widget) component->destroyWidget(widget);
     if (m_qmlPluginWidgets.contains(moduleName) && widget) widget->deleteLater();
 
@@ -1317,15 +1261,9 @@ void UIPluginManager::teardownUiPluginWidgetNow(const QString& moduleName)
     m_uiModuleWidgets.remove(moduleName);
     m_qmlPluginWidgets.remove(moduleName);
     m_loadedApps.remove(moduleName);
-    if (m_stoppedApps.removeAll(moduleName) > 0) emit stoppedAppsChanged();
 
     // Its history stays: it may still be installed (a module it runs on was
     // unloaded). An uninstall drops it once a read no longer has it.
-
-    if (m_currentVisibleApp == moduleName) {
-        m_currentVisibleApp.clear();
-        emit currentVisibleAppChanged();
-    }
 }
 
 QString UIPluginManager::getPluginType(const QString& name) const

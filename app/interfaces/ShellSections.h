@@ -28,9 +28,22 @@ public:
         }
         return QString();
     }
-    
+
     static bool isValid(int v) {
         return v >= Workspace && v <= Settings;
+    }
+
+    // Its name in Basecamp's API (basecamp.api.frame); "" for none.
+    static QString nameOf(int v) {
+        return isValid(v) ? toString(Value(v)) : QString();
+    }
+
+    // The section named `name`, or -1.
+    static int fromName(const QString& name) {
+        for (int v = Workspace; v <= Settings; ++v) {
+            if (toString(Value(v)) == name) return v;
+        }
+        return -1;
     }
 
     // Whether the backend offers the section; one without availableSections

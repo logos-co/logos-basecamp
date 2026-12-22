@@ -2,7 +2,7 @@
 
 ShellFrame::ShellFrame(const ShellFrameParts& parts)
     : QWidget(parts.parent)
-    , m_model(parts.model)
+    , m_api(parts.api)
     , m_views(parts.views)
     , m_backend(parts.backend)
 {

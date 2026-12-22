@@ -705,10 +705,11 @@ test("sidebar: footer shows the build type, with the version when present", asyn
 
 // --- Sidebar (A7) — the active tile follows currentVisibleApp ---
 //
-// The tile's highlight binds `checked: modelData.name === backend.currentVisibleApp`
-// and a section click only flips the content stack, so the tile stays lit
-// while Settings is front-most. Re-clicking it goes through launchUIModule →
-// navigateToApps, back to workspace section 0. Ends with the dock open.
+// The tile's highlight binds `checked: modelData.name === frame.front`
+// (backend.currentVisibleApp is the same) and a section click only flips the
+// content stack, so the tile stays lit while Settings is front-most.
+// Re-clicking it goes through launchUIModule → frame.open, which presents the
+// open app: back to workspace section 0. Ends with the dock open.
 
 test("sidebar: active tile follows currentVisibleApp across section switches", async (app) => {
   const welcome = await requireWelcomePage(app);
@@ -774,13 +775,14 @@ test("open app: opening an installed app presents it once", async (app) => {
   if (startDockCount === null) return;
 
   // Evaluated on the greeting, in WelcomePage.qml, where `root` is the page.
+  // Basecamp's frame announces the app in front each time it presents one.
   const greeting = await requireObject(app, "welcomePage.greeting");
   await evalOn(app, greeting.id,
     `Qt.createQmlObject('import QtQuick; Connections { objectName: "test.presentProbe"; ' +
-                        'target: backend; property int presented: 0; ' +
-                        'function onPresentAppRequested() { presented++ } }', root) !== null`);
+                        'target: backend.frame; property int presented: 0; ' +
+                        'function onFrontChanged() { presented++ } }', root) !== null`);
   const probe = await findByObjectName(app.inspector, "test.presentProbe");
-  if (!probe) throw new Error("the presentAppRequested probe was not created");
+  if (!probe) throw new Error("the frontChanged probe was not created");
 
   await evalOn(app, welcome.id,
     `backend.openApp(${JSON.stringify(FIXTURE_A.name)}, "", true)`);
@@ -2980,7 +2982,7 @@ test("window: hide-to-tray and restore preserves open docks", async (app) => {
 // An inspector test, placed here for the fixture-A state it shares with A31:
 // dock open and payload rendered. The row's toggle ends in
 // UIPluginManager::unloadUiModule (deferred through the event loop) →
-// pluginWindowRemoveRequested → the shell model's row goes → LegacyFrame::takeOutApps → removePluginDock, the removal
+// pluginWindowRemoveRequested → the frame service's row goes → LegacyFrame::takeOutApps → removePluginDock, the removal
 // A4's closeDock takes, so the dock count drops to 0 and the active app
 // clears. Nothing on that path switches the section: Settings stays current
 // and the welcome page's host QQuickWidget sits hidden behind it, so the test

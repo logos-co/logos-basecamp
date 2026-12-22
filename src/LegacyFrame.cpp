@@ -1,7 +1,7 @@
 #include "LegacyFrame.h"
 #include "DefaultApps.h"
+#include "FrameClient.h"
 #include "ShellDevQml.h"
-#include "ShellModel.h"
 #include "ShellPicture.h"
 #include "ShellSections.h"
 #include "ShellViews.h"
@@ -17,6 +17,7 @@
 #include <QQuickWidget>
 #include <QScopedValueRollback>
 #include <QStackedWidget>
+#include <QAbstractItemModel>
 #include <QVBoxLayout>
 
 namespace {
@@ -65,6 +66,7 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
     // === SIDEBAR (QML) ===
     m_sidebarWidget = new QQuickWidget(this);
     m_sidebarWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
+    m_sidebarWidget->rootContext()->setContextProperty("frame", api()->service());
     m_sidebarWidget->rootContext()->setContextProperty("backend", backend());
     ShellDevQml::load(m_sidebarWidget,
         QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Sidebar/Basecamp/Sidebar/SidebarPanel.qml")),
@@ -108,31 +110,31 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
 
     m_contentStack->setCurrentIndex(kWorkspacePage);
 
-    // The model, shown: what it holds now, then each change.
-    ShellModel* shell = model();
-    if (const int rows = shell->rowCount(); rows > 0) {
+    // Basecamp's frame, shown: what it holds now, then each change.
+    FrameClient* frame = api();
+    if (const int rows = frame->count(); rows > 0) {
         placeApps(0, rows - 1);
         showStoppedApps(0, rows - 1);
     }
-    showDestination();
+    showSection();
     showFront();
-    connect(shell, &QAbstractItemModel::rowsInserted, this,
+    QAbstractItemModel* apps = frame->apps();
+    connect(apps, &QAbstractItemModel::rowsInserted, this,
             [this](const QModelIndex&, int first, int last) { placeApps(first, last); });
-    connect(shell, &QAbstractItemModel::rowsAboutToBeRemoved, this,
+    connect(apps, &QAbstractItemModel::rowsAboutToBeRemoved, this,
             [this](const QModelIndex&, int first, int last) { takeOutApps(first, last); });
-    connect(shell, &QAbstractItemModel::dataChanged, this,
-            [this](const QModelIndex& from, const QModelIndex& to, const QList<int>& roles) {
-                if (roles.isEmpty() || roles.contains(ShellModel::StoppedRole))
-                    showStoppedApps(from.row(), to.row());
+    connect(apps, &QAbstractItemModel::dataChanged, this,
+            [this](const QModelIndex& from, const QModelIndex& to) {
+                showStoppedApps(from.row(), to.row());
             });
-    connect(shell, &ShellModel::frontChanged, this, &LegacyFrame::showFront);
-    connect(shell, &ShellModel::destinationChanged, this, &LegacyFrame::showDestination);
+    connect(frame, &FrameClient::frontChanged, this, &LegacyFrame::showFront);
+    connect(frame, &FrameClient::sectionChanged, this, &LegacyFrame::showSection);
 
-    connect(m_workspaceArea, &WorkspaceArea::pluginClosed, shell, &ShellModel::close);
+    connect(m_workspaceArea, &WorkspaceArea::pluginClosed, frame, &FrameClient::close);
     // A tab click raises a dock without touching the stack.
     connect(m_workspaceArea, &WorkspaceArea::activeAppChanged, this, [this](const QString& name) {
         const QScopedValueRollback<bool> reporting(m_reportingFront, true);
-        model()->bringToFront(name);
+        api()->bringToFront(name);
         emit viewInFrontChanged();
     });
     connect(m_contentStack, &QStackedWidget::currentChanged, this, &ShellFrame::viewInFrontChanged);
@@ -141,21 +143,29 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
 // Connects to SidebarPanel's signals; runs again after each shell hot reload.
 void LegacyFrame::wireSidebar(QObject* sidebarRoot)
 {
-    connect(sidebarRoot, SIGNAL(launchUIModule(QString)), model(), SLOT(open(QString)));
-    connect(sidebarRoot, SIGNAL(updateLauncherIndex(int)), model(), SLOT(navigate(int)));
+    // After the click that asked: an app's view may come or go.
+    connect(sidebarRoot, SIGNAL(launchUIModule(QString)), api(), SLOT(open(QString)),
+            Qt::QueuedConnection);
+    connect(sidebarRoot, SIGNAL(sectionRequested(QString)),
+            this, SLOT(onSidebarSectionRequested(QString)));
     connect(sidebarRoot, SIGNAL(tooltipRequested(QString, qreal)),
             this, SLOT(onSidebarTooltipRequested(QString, qreal)));
 }
 
+void LegacyFrame::onSidebarSectionRequested(const QString& section)
+{
+    api()->go(ShellSection::fromName(section));
+}
+
 void LegacyFrame::onSidebarTooltipRequested(const QString& text, qreal y)
 {
-    model()->showTooltip(text, m_sidebarWidget->mapTo(this, QPointF(kTooltipX, y)));
+    emit tooltipRequested(text, m_sidebarWidget->mapTo(this, QPointF(kTooltipX, y)));
 }
 
 bool LegacyFrame::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == m_sidebarWidget && event->type() == QEvent::Leave)
-        model()->showTooltip(QString(), QPointF());
+        emit tooltipRequested(QString(), QPointF());
     return ShellFrame::eventFilter(watched, event);
 }
 
@@ -180,7 +190,7 @@ LegacyFrame::SectionPage* LegacyFrame::pageHolding(const QString& app)
 void LegacyFrame::placeApps(int first, int last)
 {
     for (int row = first; row <= last; ++row) {
-        const ShellModel::App& app = model()->at(row);
+        const FrameClient::App app = api()->at(row);
         QWidget* view = views().view(app.name);
         if (!view) continue;
         SectionPage* page = pageForSection(app.section);
@@ -216,7 +226,7 @@ void LegacyFrame::placeInPage(SectionPage& page, QWidget* view)
 void LegacyFrame::takeOutApps(int first, int last)
 {
     for (int row = first; row <= last; ++row) {
-        const QString name = model()->at(row).name;
+        const QString name = api()->at(row).name;
         if (SectionPage* page = pageHolding(name))
             takeOutOfPage(*page);
         else
@@ -251,7 +261,7 @@ void LegacyFrame::takeOutOfPage(SectionPage& page)
 void LegacyFrame::showStoppedApps(int first, int last)
 {
     for (int row = first; row <= last; ++row) {
-        const ShellModel::App& app = model()->at(row);
+        const FrameClient::App app = api()->at(row);
         QWidget* panel = app.stopped ? views().stoppedPanel(app.name) : nullptr;
         if (!panel) continue;
         SectionPage* page = pageHolding(app.name);
@@ -271,22 +281,22 @@ void LegacyFrame::showStoppedApps(int first, int last)
 }
 
 // The app in front is a dock: raised. Its page, if it has one, is the
-// destination's to show. Not one the frame just said is in front: it shows
-// it already.
+// section's to show. Not one the frame just said is in front: it shows it
+// already.
 void LegacyFrame::showFront()
 {
     if (m_reportingFront) return;
-    const QString name = model()->front();
+    const QString name = api()->front();
     if (!name.isEmpty() && !pageHolding(name)) m_workspaceArea->activatePluginDock(name);
 }
 
-void LegacyFrame::showDestination()
+void LegacyFrame::showSection()
 {
-    const int destination = model()->destination();
+    const int section = api()->section();
     int index = kWorkspacePage;
-    if (destination == ShellSection::Settings) {
+    if (section == ShellSection::Settings) {
         index = kSettingsPage;
-    } else if (const SectionPage* page = pageForSection(destination)) {
+    } else if (const SectionPage* page = pageForSection(section)) {
         index = page->stackIndex;
     }
     m_contentStack->setCurrentIndex(index);

@@ -22,7 +22,8 @@ logos-basecamp/
 │   ├── utils/                            # Utility classes (paths, file helpers)
 │   ├── macos/                            # macOS-specific code (titlebar styling)
 │   ├── icons/                            # Application icons
-│   ├── MainUIBackend.h/cpp               # Core logic (module state, stats, navigation)
+│   ├── MainUIBackend.h/cpp               # Core logic (module state, stats)
+│   ├── FrameService.h/cpp                # basecamp.api.frame: open apps, front, section
 │   ├── ShellHostAdapter.h/cpp            # IShellHost over MainUIBackend
 │   ├── CoreModuleManager.h/cpp           # Core-module lifecycle over the SDK facade
 │   ├── UIPluginManager.h/cpp             # UI-plugin load/unload, widget ownership
@@ -45,9 +46,9 @@ logos-basecamp/
 │   ├── CMakeLists.txt                    # Plugin build (Qt only, no logos runtime)
 │   ├── MainShellView.h/cpp               # IShellView entry point
 │   ├── ShellCore.h/cpp                   # What every shell has (dialogs, Settings, theme…)
-│   ├── ShellModel.h/cpp                  # The shell's state: open apps, front, destination
-│   ├── ShellViews.h                      # The widgets behind the model's names
-│   ├── ShellFrame.h/cpp                  # A shell's layout, bound to the model
+│   ├── FrameClient.h/cpp                 # The shell's typed reads of Basecamp's frame service
+│   ├── ShellViews.h                      # The widgets behind the open apps' names
+│   ├── ShellFrame.h/cpp                  # A shell's layout, bound to the frame service
 │   ├── LegacyFrame.h/cpp                 # Legacy's: sidebar + page stack
 │   ├── WorkspaceArea.h/cpp               # Dock-based app workspace
 │   ├── Basecamp/                         # QML UI files, by feature
@@ -195,7 +196,7 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operati
 
 **Files:** `app/MainUIBackend.h`, `app/MainUIBackend.cpp`
 
-**Purpose:** Core logic layer exposed to QML. Central coordinator for both Logos Modules and UI Apps — calls `liblogos_core` to manage Logos Modules, uses `QPluginLoader`/`QQuickWidget` to manage UI Apps, polls stats, handles package install events, and manages navigation. This is where most `logos_core_*` calls and `LogosAPI` interactions happen.
+**Purpose:** Core logic layer exposed to QML. Central coordinator for both Logos Modules and UI Apps — calls `liblogos_core` to manage Logos Modules, uses `QPluginLoader`/`QQuickWidget` to manage UI Apps, polls stats, and handles package install events; navigation is `FrameService`'s (`frame`). This is where most `logos_core_*` calls and `LogosAPI` interactions happen.
 
 **Properties (exposed to QML):**
 
@@ -222,11 +223,11 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operati
 | `fetchUiPluginMetadata()` | Async call to `package_manager.getInstalledUiPluginsAsync()` to populate UI App metadata cache |
 | `confirmInstallGate(name)` / `cancelInstallGate(name)` | Forward the user's install-gate decision back to `package_manager` so the initiator (`package_manager_ui`) proceeds or aborts |
 
-### ShellCore, ShellModel and ShellFrame
+### ShellCore, ShellFrame and Basecamp's frame service
 
-**Files:** `src/ShellCore.h/.cpp`, `src/ShellModel.h/.cpp`, `src/ShellViews.h`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
+**Files:** `app/FrameService.h/.cpp` (host side); `src/ShellCore.h/.cpp`, `src/FrameClient.h/.cpp`, `src/ShellViews.h`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
 
-**Purpose:** `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It observes the host (`IShellObserver`) and keeps a `ShellModel` true to it: the open apps by name (title, the section each shows in, stopped), the app in front and where the shell is (`destination`). A `ShellFrame`, the shell's layout, binds to the model and asks through it (`open`, `close`, `bringToFront`, `navigate`, `showTooltip`), which the core takes to the host; the frame never reaches the host, and the core never calls the frame. The frame places the widgets `ShellViews` hands it (apps' views, stopped panels, Settings), says which view is in front (for its shortcuts) and where notices float, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/shell_model_test.cpp` holds the model, `tests/shell_core_test.cpp` drives the core with a frame of its own, `tests/legacy_frame_test.cpp` drives Legacy's frame from a model, and `tests/shell_core_boundary_test.cpp` keeps each to its side.
+**Purpose:** Basecamp decides what happens to apps and sections; the shell decides how it looks. `FrameService` (`backend.frame`, `basecamp.api.frame.v1`) holds the open apps by name (title, the section each shows in, stopped), the app in front (`front`) and the section shown, with Basecamp's rules for changing them (`open`, `close`, `reopen`, `bringToFront`, `go`). `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It takes each app's view from the host (`IShellObserver`), by name, and reads and asks the frame service through a `FrameClient`, which holds no state of its own. A `ShellFrame`, the shell's layout, binds to the same service and asks it; the frame never reaches the host, and the core never calls the frame. The frame places the widgets `ShellViews` hands it (apps' views, stopped panels, Settings), says which view is in front (for its shortcuts) and where notices float, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`, which reads `frame`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/frame_service_test.cpp` holds the service's rules, `tests/shell_core_test.cpp` drives the core with a frame of its own, `tests/legacy_frame_test.cpp` drives Legacy's frame from the service, with no core, and `tests/shell_core_boundary_test.cpp` keeps each to its side.
 
 ### LogosQmlBridge
 
@@ -352,8 +353,8 @@ User clicks "Load" in UI Apps tab (or clicks app icon in sidebar)
      ├─ Create LogosQmlBridge(logosAPI) → inject as "logos" context property
      ├─ Load QML source file
      ├─ Store widget in m_qmlPluginWidgets and m_uiModuleWidgets
-     ├─ emit pluginWindowRequested(widget, name) → MdiView adds tab
-     └─ emit navigateToApps() → sidebar switches to Apps view
+     ├─ emit pluginWindowRequested(widget, name) → the shell takes the view
+     └─ FrameService::appOpened(name) → its row; a workspace app goes in front
 ```
 
 ### Loading a UI App (C++ Qt Plugin)
@@ -365,8 +366,8 @@ User clicks "Load" in UI Apps tab
      ├─ qobject_cast<IComponent*>(plugin)
      ├─ component->createWidget(logosAPI) → get QWidget
      ├─ Store in m_loadedUiModules and m_uiModuleWidgets
-     ├─ emit pluginWindowRequested(widget, name) → MdiView adds tab
-     └─ emit navigateToApps()
+     ├─ emit pluginWindowRequested(widget, name) → the shell takes the view
+     └─ FrameService::appOpened(name)
 ```
 
 ### Unloading a UI App
@@ -374,7 +375,8 @@ User clicks "Load" in UI Apps tab
 ```
 User clicks close on tab or "Unload" in UI Apps tab
  └─ MainUIBackend::unloadUiModule(name)
-     ├─ emit pluginWindowRemoveRequested(widget) → MdiView removes tab
+     ├─ FrameService::appClosed(name) → its row goes
+     ├─ emit pluginWindowRemoveRequested(widget) → the shell lets the view go
      ├─ For C++ apps: component->destroyWidget(widget)
      ├─ For QML apps: widget->deleteLater()
      ├─ Remove from all tracking maps

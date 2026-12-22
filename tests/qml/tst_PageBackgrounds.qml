@@ -41,6 +41,18 @@ TestCase {
         property string storageError: ""
     }
 
+    // Basecamp's frame service, which the sidebar reads: nothing open.
+    property var frame: QtObject {
+        property var launcherApps: []
+        property string front: ""
+        property string section: "workspace"
+        property var sections: ["workspace", "app_manager", "package_manager", "settings"]
+        property var loadingApps: []
+        property var stoppedApps: []
+        property var build: ({ version: "", kind: "dev", standalone: false, mocked: false })
+        function sectionApp(section) { return "" }
+    }
+
     Component { id: sidebarComp; SidebarPanel {} }
     // Home's service, with no catalogue: the page's background and picture alone.
     property var home: QtObject {

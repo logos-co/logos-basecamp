@@ -1,41 +1,48 @@
 #pragma once
 
-// A host for the shell's tests: records what the shell asks of it, and tells
-// the observer of a section change as MainUIBackend does.
+// A host for the shell's tests: a backend with Basecamp's frame service on it
+// (a real FrameService over a fake host, fake_frame_host.h), and an app's view
+// coming and going in the order MainUIBackend has them.
 
 #include "IShellHost.h"
-#include "ShellSections.h"
+#include "fake_frame_host.h"
 
 #include <QObject>
-#include <QStringList>
 #include <QTemporaryDir>
 
 class FakeShellHost : public IShellHost {
 public:
-    // Dynamic properties stand in for MainUIBackend's (availableSections,
-    // online, currentVisibleApp).
+    // Dynamic properties stand in for MainUIBackend's (online,
+    // onboardingRequired), and `frame` for its frame service.
     QObject backend;
-    int section = ShellSection::Workspace;
-    QStringList opened, loaded, unloaded, restarted;
-    QString visibleApp;
+    TestFrame frame;
     IShellObserver* observer = nullptr;
     QTemporaryDir themes;
 
-    QObject* backendObject() override { return &backend; }
-    int currentSectionIndex() const override { return section; }
-    // Told only of a change.
-    void setCurrentSectionIndex(int index) override
+    explicit FakeShellHost(const QList<int>& sections = allSections())
+        : frame(sections)
     {
-        if (index == section) return;
-        section = index;
-        if (observer) observer->onSectionIndexChanged(index);
+        backend.setProperty("frame", QVariant::fromValue<QObject*>(frame.service.get()));
     }
-    void openApp(const QString& name) override { opened << name; }
-    void loadUiModule(const QString& name) override { loaded << name; }
-    void unloadUiModule(const QString& name) override { unloaded << name; }
-    void restartUiModule(const QString& name) override { restarted << name; }
-    void setCurrentVisibleApp(const QString& name) override { visibleApp = name; }
-    QString displayNameFor(const QString& name) const override { return name; }
+
+    FrameService& service() { return *frame.service; }
+    FakeFrameHost& frameHost() { return *frame.host; }
+
+    // An open app's old row goes, the view goes to the shell, then its row.
+    void openView(QWidget* view, const QString& name)
+    {
+        frame.service->appGoing(name);
+        if (observer) observer->onPluginWindowRequested(view, name);
+        frame.service->appOpened(name);
+    }
+    // The row goes, then the view.
+    void closeView(QWidget* view, const QString& name)
+    {
+        frame.service->appClosed(name);
+        if (observer) observer->onPluginWindowRemoveRequested(view);
+    }
+
+    QObject* backendObject() override { return &backend; }
     QString themesDirectory() const override { return themes.path(); }
     void setObserver(IShellObserver* o) override { observer = o; }
 };

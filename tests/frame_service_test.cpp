@@ -1,0 +1,385 @@
+// srcdeps: FrameService.cpp
+//
+// The frame's part of Basecamp's API on its own, over a fake host: the open
+// apps, the app in front, the section shown, and Basecamp's rules for each
+// thing a frame asks.
+
+#include "fake_frame_host.h"
+
+#include <QAbstractItemModelTester>
+#include <QRegularExpression>
+#include <QSignalSpy>
+#include <QtTest/QtTest>
+
+namespace {
+
+struct Row {
+    QString name;
+    QString title;
+    QString section;
+    bool stopped;
+    bool operator==(const Row& o) const
+    {
+        return name == o.name && title == o.title && section == o.section && stopped == o.stopped;
+    }
+};
+
+QList<Row> rows(const FrameService& frame)
+{
+    QList<Row> out;
+    QAbstractItemModel* apps = frame.apps();
+    const QHash<int, QByteArray> roles = apps->roleNames();
+    for (int row = 0; row < apps->rowCount(); ++row) {
+        const QModelIndex index = apps->index(row, 0);
+        out << Row{index.data(roles.key("name")).toString(), index.data(roles.key("title")).toString(),
+                   index.data(roles.key("section")).toString(), index.data(roles.key("stopped")).toBool()};
+    }
+    return out;
+}
+
+} // namespace
+
+class FrameServiceTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void anOpenAppIsARow()
+    {
+        TestFrame frame;
+        frame.host->titles.insert("chat_ui", "Chat");
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened(packages);
+        QCOMPARE(rows(*frame.service),
+                 (QList<Row>{{"chat_ui", "Chat", "workspace", false},
+                             {packages, packages, "package_manager", false}}));
+        QCOMPARE(frame.service->apps()->roleNames().values().size(), 4);
+        QVERIFY(frame.service->isOpen("chat_ui"));
+        QVERIFY(!frame.service->isOpen("notes_ui"));
+    }
+
+    // Qt's rules for a model, through each change Basecamp makes.
+    void itKeepsQtsModelRules()
+    {
+        TestFrame frame;
+        QAbstractItemModelTester tester(frame.service->apps(),
+                                        QAbstractItemModelTester::FailureReportingMode::QtTest);
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened("notes_ui");
+        frame.service->appOpened("chat_ui");
+        frame.service->appStopped("notes_ui");
+        frame.service->appClosed("notes_ui");
+        frame.service->appClosed("chat_ui");
+        QCOMPARE(frame.service->apps()->rowCount(), 0);
+    }
+
+    // A frame sees the old row go before the new one comes.
+    void aNewViewOfAnOpenAppReplacesIt()
+    {
+        TestFrame frame;
+        frame.service->appOpened("chat_ui");
+        frame.service->appStopped("chat_ui");
+        QStringList seen;
+        connect(frame.service->apps(), &QAbstractItemModel::rowsAboutToBeRemoved, this,
+                [&] { seen << "removed"; });
+        connect(frame.service->apps(), &QAbstractItemModel::rowsInserted, this, [&] { seen << "added"; });
+        QSignalSpy stopped(frame.service.get(), &FrameService::stoppedAppsChanged);
+        frame.service->appOpened("chat_ui");
+        QCOMPARE(seen, (QStringList{"removed", "added"}));
+        QCOMPARE(rows(*frame.service), (QList<Row>{{"chat_ui", "chat_ui", "workspace", false}}));
+        QCOMPARE(frame.service->stoppedApps(), QStringList());
+        QCOMPARE(stopped.size(), 1);
+    }
+
+    // Before the frame says anything, whatever its layout: a new app in the
+    // workspace is in front, and the workspace shown. A section's app shows
+    // in its section instead, when that is gone to.
+    void aNewAppInTheWorkspaceComesToTheFront()
+    {
+        TestFrame frame;
+        frame.service->goTo(ShellSection::Settings);
+        frame.service->appOpened("chat_ui");
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        frame.service->appOpened("wallet_ui");
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+
+        frame.service->goTo(ShellSection::Settings);
+        frame.service->appOpened(sectionApp(ShellSection::AppManager));
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+        QCOMPARE(frame.service->section(), QString("settings"));
+    }
+
+    void openingAnAppStartsItOrShowsIt()
+    {
+        TestFrame frame;
+        QSignalSpy fronts(frame.service.get(), &FrameService::frontChanged);
+        QVERIFY(!frame.service->open({}));
+        // On its way: in front already, as the launcher shows it.
+        QVERIFY(frame.service->open("chat_ui"));
+        QCOMPARE(frame.host->calls, QStringList{"load chat_ui"});
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+        QCOMPARE(fronts.size(), 1);
+
+        // Open: shown, in the workspace, and a recent app again.
+        frame.service->appOpened("chat_ui");
+        frame.service->goTo(ShellSection::Settings);
+        frame.host->calls.clear();
+        fronts.clear();
+        QVERIFY(frame.service->open("chat_ui"));
+        QCOMPARE(frame.host->calls, QStringList{"reopened chat_ui"});
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(fronts.size(), 1);
+    }
+
+    // A section's app is shown as its section, started there the first time.
+    void openingASectionsAppShowsItsSection()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QVERIFY(frame.service->open(apps));
+        QCOMPARE(frame.service->section(), QString("app_manager"));
+        QCOMPARE(frame.host->calls, QStringList{"load " + apps});
+        QCOMPARE(frame.service->front(), QString());
+    }
+
+    // Standalone mode has no Package Manager: its app is docked like any other.
+    void aSectionAppIsDockedWhereItsSectionIsntOffered()
+    {
+        TestFrame frame({ShellSection::Workspace, ShellSection::Settings});
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        QCOMPARE(frame.service->sections(), (QStringList{"workspace", "settings"}));
+        QCOMPARE(frame.service->sectionApp("package_manager"), QString());
+        QVERIFY(!frame.service->go("package_manager"));
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QVERIFY(frame.host->calls.isEmpty());
+
+        frame.service->appOpened(packages);
+        QCOMPARE(rows(*frame.service).first().section, QString("workspace"));
+        QCOMPARE(frame.service->front(), packages);
+        QVERIFY(frame.service->close(packages));
+    }
+
+    void sectionsAreGoneToOnlyWhereOffered()
+    {
+        TestFrame frame;
+        QSignalSpy changes(frame.service.get(), &FrameService::sectionChanged);
+        QCOMPARE(frame.service->sections(),
+                 (QStringList{"workspace", "app_manager", "package_manager", "settings"}));
+        QCOMPARE(frame.service->sectionApp("app_manager"), sectionApp(ShellSection::AppManager));
+        QCOMPARE(frame.service->sectionApp("settings"), QString());
+        QVERIFY(!frame.service->go("nowhere"));
+        QVERIFY(!frame.service->go({}));
+        QVERIFY(!frame.service->goTo(7));
+        QVERIFY(frame.service->go("settings"));
+        QVERIFY(frame.service->go("settings"));
+        QCOMPARE(frame.service->section(), QString("settings"));
+        QCOMPARE(frame.service->sectionIndex(), int(ShellSection::Settings));
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(frame.host->calls.isEmpty());
+    }
+
+    // Its app starts the first time, and again once it closed or failed to;
+    // not while it loads, nor while it is open.
+    void aSectionsAppStartsWhenItIsShown()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        QVERIFY(frame.service->go("app_manager"));
+        QCOMPARE(frame.host->calls, QStringList{"load " + apps});
+        frame.host->loading << apps;
+        frame.service->go("workspace");
+        frame.service->go("app_manager");
+        QCOMPARE(frame.host->calls.size(), 1);
+        frame.host->loading.clear();
+        frame.service->appOpened(apps);
+        frame.service->go("workspace");
+        frame.service->go("app_manager");
+        QCOMPARE(frame.host->calls.size(), 1);
+        frame.service->appClosed(apps);
+        frame.service->go("workspace");
+        frame.service->go("app_manager");
+        QCOMPARE(frame.host->calls, (QStringList{"load " + apps, "load " + apps}));
+    }
+
+    void onlyAnOpenAppInTheWorkspaceIsBroughtToTheFront()
+    {
+        TestFrame frame;
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened("notes_ui");
+        frame.service->appOpened(sectionApp(ShellSection::AppManager));
+        QSignalSpy fronts(frame.service.get(), &FrameService::frontChanged);
+        QSignalSpy launcher(frame.service.get(), &FrameService::launcherAppsChanged);
+        QVERIFY(frame.service->bringToFront("chat_ui"));
+        QVERIFY(frame.service->bringToFront("chat_ui"));
+        QVERIFY(!frame.service->bringToFront("wallet_ui"));
+        QVERIFY(!frame.service->bringToFront(sectionApp(ShellSection::AppManager)));
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+        // The frame's home.
+        QVERIFY(frame.service->bringToFront({}));
+        QCOMPARE(frame.service->front(), QString());
+        // Only what changed: no launcher row reads the app in front.
+        QCOMPARE(fronts.size(), 2);
+        QCOMPARE(launcher.size(), 0);
+    }
+
+    // An app going clears the front only if it was the app in front. The
+    // frame shows its home as it goes, as it pleases (Legacy a turn later):
+    // an app on its way stays in front, and one whose load ended without it
+    // doesn't.
+    void anAppGoingLeavesTheAppOnItsWay()
+    {
+        TestFrame frame;
+        frame.service->appOpened("chat_ui");
+        frame.service->open("wallet_ui");
+        frame.host->loading << "wallet_ui";
+        bool tookItDuring = true;
+        connect(frame.service->apps(), &QAbstractItemModel::rowsRemoved, this,
+                [&] { tookItDuring = frame.service->bringToFront({}); });
+        frame.service->appClosed("chat_ui");
+        QVERIFY(!tookItDuring);
+        QVERIFY(!frame.service->bringToFront({}));
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+
+        frame.service->appOpened("wallet_ui");
+        frame.service->appClosed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString());
+
+        // Refused while loading: no longer on its way.
+        frame.service->open("notes_ui");
+        QCOMPARE(frame.service->front(), QString("notes_ui"));
+        QVERIFY(frame.service->bringToFront({}));
+        QCOMPARE(frame.service->front(), QString());
+    }
+
+    // Asked to present the app in front, the frame hears it again: its own
+    // word of what is in front may come a turn late.
+    void presentingAnAppShowsItWhereverItIs()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened(apps);
+        frame.service->goTo(ShellSection::Settings);
+        QSignalSpy fronts(frame.service.get(), &FrameService::frontChanged);
+        frame.service->present("chat_ui");
+        frame.service->present("chat_ui");
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(fronts.size(), 2);
+
+        frame.service->present(apps);
+        QCOMPARE(frame.service->section(), QString("app_manager"));
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+
+        frame.service->present("notes_ui");   // not open: nothing
+        QCOMPARE(frame.service->section(), QString("app_manager"));
+        QCOMPARE(fronts.size(), 2);
+    }
+
+    void closingAndReopeningGoToBasecamp()
+    {
+        TestFrame frame;
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened(packages);
+        QVERIFY(frame.service->close("chat_ui"));
+        QVERIFY(!frame.service->close("notes_ui"));
+        // A section's app is part of Basecamp: reopened, never closed.
+        QVERIFY(!frame.service->close(packages));
+        QVERIFY(frame.service->reopen(packages));
+        QVERIFY(frame.service->reopen("chat_ui"));
+        QVERIFY(!frame.service->reopen("notes_ui"));
+        QCOMPARE(frame.host->calls,
+                 (QStringList{"unload chat_ui", "restart " + packages, "restart chat_ui"}));
+        // Basecamp says when the row goes.
+        QVERIFY(frame.service->isOpen("chat_ui"));
+    }
+
+    void aStopChangesOneRowOnce()
+    {
+        TestFrame frame;
+        frame.service->appOpened("chat_ui");
+        QSignalSpy data(frame.service->apps(), &QAbstractItemModel::dataChanged);
+        QSignalSpy stopped(frame.service.get(), &FrameService::stoppedAppsChanged);
+        // Stopped again is no news, but chat_ui is open all the same.
+        QTest::failOnWarning(QRegularExpression(R"(no open app "chat_ui")"));
+        frame.service->appStopped("chat_ui");
+        frame.service->appStopped("chat_ui");
+        QTest::ignoreMessage(QtWarningMsg, R"(FrameService: no open app "notes_ui" to show stopped)");
+        frame.service->appStopped("notes_ui");
+        QCOMPARE(data.size(), 1);
+        QCOMPARE(data.first().at(2).value<QList<int>>(), QList<int>{FrameApps::StoppedRole});
+        QCOMPARE(stopped.size(), 1);
+        QCOMPARE(frame.service->stoppedApps(), QStringList{"chat_ui"});
+        QVERIFY(rows(*frame.service).first().stopped);
+
+        frame.service->appClosed("chat_ui");
+        QCOMPARE(frame.service->stoppedApps(), QStringList());
+        QCOMPARE(stopped.size(), 2);
+    }
+
+    // Standalone mode's app under development: its section at once, or in
+    // front once it arrives.
+    void theFirstAppOfAStartShows()
+    {
+        TestFrame frame;
+        const QString packages = sectionApp(ShellSection::PackageManager);
+        frame.host->loading << packages;
+        frame.service->startWith(packages);
+        QCOMPARE(frame.service->section(), QString("package_manager"));
+        QVERIFY(frame.host->calls.isEmpty());
+
+        TestFrame other;
+        other.host->loading << "chat_ui";
+        other.service->startWith("chat_ui");
+        QCOMPARE(other.service->front(), QString("chat_ui"));
+        QCOMPARE(other.service->section(), QString("workspace"));
+        QVERIFY(other.host->calls.isEmpty());
+    }
+
+    // Its load was refused at once (missing dependencies): it isn't asked
+    // for again, which would say so twice, nor shown.
+    void aFirstAppThatDidntStartIsLeft()
+    {
+        TestFrame frame;
+        frame.service->startWith(sectionApp(ShellSection::PackageManager));
+        frame.service->startWith("chat_ui");
+        QVERIFY(frame.host->calls.isEmpty());
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(frame.service->front(), QString());
+    }
+
+    // The app in front stays while Settings is up, but isn't on screen.
+    void onScreenIsTheAppInFrontInTheWorkspaceOrASectionShown()
+    {
+        TestFrame frame;
+        const QString apps = sectionApp(ShellSection::AppManager);
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened(apps);
+        QVERIFY(frame.service->isOnScreen("chat_ui"));
+        QVERIFY(!frame.service->isOnScreen(apps));
+        frame.service->goTo(ShellSection::Settings);
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+        QVERIFY(!frame.service->isOnScreen("chat_ui"));
+        frame.service->goTo(ShellSection::AppManager);
+        QVERIFY(frame.service->isOnScreen(apps));
+        QVERIFY(!frame.service->isOnScreen({}));
+    }
+
+    void readsWhatBasecampHolds()
+    {
+        const QVariantMap build{{"version", "0.5.0"}, {"kind", "portable"},
+                                {"standalone", false}, {"mocked", false}};
+        TestFrame frame(allSections(), build);
+        frame.host->launcher = {QVariantMap{{"name", "chat_ui"}, {"isLoaded", false}}};
+        frame.host->loading = {"chat_ui"};
+        QCOMPARE(frame.service->launcherApps(), frame.host->launcher);
+        QCOMPARE(frame.service->loadingApps(), QStringList{"chat_ui"});
+        QCOMPARE(frame.service->build(), build);
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(frame.service->front(), QString());
+    }
+};
+
+QTEST_GUILESS_MAIN(FrameServiceTest)
+#include "frame_service_test.moc"

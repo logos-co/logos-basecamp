@@ -34,7 +34,7 @@ enum class UIPluginType;
 //   * UI-plugin metadata cache (m_uiPluginMetadata) fed by PackageCoordinator's
 //     uiPluginsFetched signal — consumed here for load dispatch (type, path,
 //     view entry point, icon).
-//   * App launcher visibility bookkeeping (m_loadedApps, m_currentVisibleApp)
+//   * App launcher bookkeeping (m_loadedApps)
 //   * Local unload-cascade confirmation (no package_manager involvement —
 //     just a "you're about to orphan dependents of this running module" gate).
 //
@@ -98,9 +98,9 @@ public:
     // Same row shape, the apps opened or installed, most recent first,
     // filtered to apps that are still installed.
     QVariantList recentApps() const;
-    QString      currentVisibleApp() const;
     QStringList  loadingModules() const;
-    QStringList  stoppedApps() const { return m_stoppedApps; }
+    // Opened again while it runs: a recent app.
+    void recordOpened(const QString& name) { recordRecent({name}); }
 
     // Cross-class helpers used by PackageCoordinator during cascade work.
 
@@ -163,7 +163,6 @@ public slots:
     void loadUiModule(const QString& moduleName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
-    void activateApp(const QString& appName);
 
     // Local unload-cascade confirmation flow, called from QML dialogs.
     Q_INVOKABLE void confirmUnloadCascade(const QString& moduleName);
@@ -179,10 +178,6 @@ public slots:
     // the refresh cadence).
     Q_INVOKABLE void refreshUiModules();
 
-    // App launcher
-    void onAppLauncherClicked(const QString& appName);
-    void setCurrentVisibleApp(const QString& pluginName);
-
 signals:
     // QML-visible property-change signals. MainUIBackend re-emits each into
     // its own matching signal via a signal-to-signal connect.
@@ -191,8 +186,6 @@ signals:
     void recentlyClosedAppsChanged();
     void recentAppsChanged();
     void loadingModulesChanged();
-    void currentVisibleAppChanged();
-    void navigateToApps();
 
     // Core-modules state can flip as a side effect of cascade paths — QML
     // binds to MainUIBackend::coreModulesChanged which aggregates this
@@ -218,7 +211,6 @@ signals:
     // failure to the QML overlay instead of only logging it.
     void pluginLoadFailedNotice(const QString& name, const QString& error);
     void appBackendStopped(const QString& name, QWidget* widget);
-    void stoppedAppsChanged();
 
 
     // Failures filtered out of package_manager_ui's installationProgressUpdated.
@@ -227,14 +219,14 @@ signals:
     // the change Basecamp approved as `change` ended, however it ended.
     void installerChangeEnded(const QString& change);
 
-    // Plugin-window coordination — consumed by WorkspaceArea via
-    // MainUIBackend's forwarders.
-    void pluginWindowRequested(QWidget* widget, const QString& title);
-    void pluginWindowRemoveRequested(QWidget* widget);
+    // An app's view, to the shell and Basecamp's frame (MainUIBackend).
+    void pluginWindowRequested(QWidget* widget, const QString& name);
+    void pluginWindowRemoveRequested(QWidget* widget, const QString& name);
 
-    // Presentation seam — see IShellHost::onPresentAppRequested for why the
-    // shell, not this class, decides what "the front" means.
-    void presentAppRequested(QWidget* widget);
+    // Asked to load an app that is open: Basecamp's frame shows it.
+    void presentAppRequested(const QString& name);
+    // The profile's apps to open are loading; `first` is the one to show.
+    void startupAppsOpened(const QString& first);
 
     // The view finished loading and can receive. IntentBroker's activation
     // queue drains on this.
@@ -380,8 +372,6 @@ private:
 
     // App launcher
     QSet<QString> m_loadedApps;
-    QStringList m_stoppedApps;
-    QString       m_currentVisibleApp;
 
     // Recently-closed and recent lists, persisted under
     // LogosBasecampPaths::baseDirectory().

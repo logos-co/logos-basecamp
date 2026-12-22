@@ -162,7 +162,7 @@ if (scenario === "moved") {
 
   test("built-in: copies planted while it runs move on the next rescan, and Reopen restores Basecamp's own", async (app) => {
     plant();
-    const anchor = await requireObject(app, "sidebar.section.2");
+    const anchor = await requireObject(app, "sidebar.section.package_manager");
     await evalOn(app, anchor.id, "backend.settings.refreshModules()");
     await evalOn(app, anchor.id, "backend.settings.refreshApps()");
     await waitUntilMoved(app, 2 * copies.length, "the new copies to be moved aside");
@@ -193,7 +193,7 @@ if (scenario === "stuck") {
   writeFileSync(setAside, "");
 
   test("built-in: copies that cannot be moved stay, and both apps are refused", async (app) => {
-    await requireObject(app, "sidebar.section.2");
+    await requireObject(app, "sidebar.section.package_manager");
     // The app list is fetched once the window is up; give it time to try.
     await sleep(5000);
     const left = stillPlanted();

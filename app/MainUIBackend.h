@@ -32,6 +32,7 @@ class ShellIntentChooser;
 class ShellIntentInstaller;
 class SettingsService;
 class HomeService;
+class FrameService;
 
 
 
@@ -53,21 +54,21 @@ class HomeService;
 // down UI widgets). PackageCoordinator is then injected into UIPluginManager via
 // setPackageCoordinator so UIPluginManager can query installType / missing-deps
 // for its uiModules() / launcherApps() builders. Qt deletes children in the
-// order they were made, so the destructor deletes HomeService and
-// SettingsService first: their hosts read all three, and they still emit as
-// they go.
+// order they were made, so the destructor deletes the services first: their
+// hosts read the managers, and they still emit as they go.
 //
 // Everything the QML layer calls (`backend.requestCatalog()`, etc.) is a
 // one-line delegation into one of the three managers. Signals from the
 // managers that QML cares about (`launcherAppsChanged`,
 // `uninstallPlanRequested`, …) are re-emitted here via signal-to-signal
 // connects. Settings' part lives on `settings` (SettingsService), Home's on
-// `home` (HomeService). Navigation
-// is the only behavior that lives on this class itself.
+// `home` (HomeService), the frame's — the open apps, the one in front, the
+// section shown — on `frame` (FrameService); the navigation members here
+// read and ask it.
 class MainUIBackend : public QObject {
     Q_OBJECT
 
-    // Navigation
+    // Navigation: the frame's section, as a ShellSection.
     Q_PROPERTY(int currentActiveSectionIndex READ currentActiveSectionIndex WRITE setCurrentActiveSectionIndex NOTIFY currentActiveSectionIndexChanged)
 
     // AppsModel — catalog rows + installed state. QML views bind directly.
@@ -79,11 +80,14 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QObject* settings READ settings CONSTANT)
     // Home's part (HomeService): the Welcome page's, or any shell's home screen.
     Q_PROPERTY(QObject* home READ home CONSTANT)
+    // The frame's part (FrameService): what a shell's frame draws.
+    Q_PROPERTY(QObject* frame READ frame CONSTANT)
 
     // App Launcher
     Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
     // Most-recently-closed apps, persisted across restarts.
     Q_PROPERTY(QVariantList recentlyClosedApps READ recentlyClosedApps NOTIFY recentlyClosedAppsChanged)
+    // The frame's app in front.
     Q_PROPERTY(QString currentVisibleApp READ currentVisibleApp NOTIFY currentVisibleAppChanged)
     Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
     // Open apps whose backend module stopped on its own.
@@ -141,10 +145,10 @@ public:
     void beginShutdown();
     ~MainUIBackend() override;
 
-    // Navigation — lives on this class.
+    // Navigation — the frame's.
     int currentActiveSectionIndex() const;
 
-    // Delegations to UIPluginManager.
+    // Delegations to UIPluginManager and the frame.
     QVariantList launcherApps() const;
     QVariantList recentlyClosedApps() const;
     QString      currentVisibleApp() const;
@@ -183,15 +187,17 @@ public:
     QAbstractItemModel* appsModel() const;
     QObject* settings() const;
     QObject* home() const;
+    QObject* frame() const;
 
 public slots:
-    // Navigation
+    // Navigation: to the section, if this Basecamp offers it (the frame's go).
     void setCurrentActiveSectionIndex(int index);
 
     // UI Module operations — delegated to UIPluginManager.
     void loadUiModule(const QString& moduleName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
+    // An open app, shown wherever it is (the frame's present).
     void activateApp(const QString& appName);
 
     // Friendly module label, resolved from the catalog with fallback to `name`.
@@ -273,9 +279,8 @@ public slots:
                              const QString& repositoryUrl,
                              bool allowFastLaunch = true);
 
-    // App Launcher operations — delegated to UIPluginManager.
+    // Starts an app, or shows it if open (the frame's open).
     void onAppLauncherClicked(const QString& appName);
-    void setCurrentVisibleApp(const QString& pluginName);
 
     // Pushed from OverlayDialogs.qml's anyDialogOpen binding. Read by the
     // intent presenter, which declines to auto-return while a dialog owns the
@@ -298,7 +303,6 @@ signals:
     void currentVisibleAppChanged();
     void loadingModulesChanged();
     void stoppedAppsChanged();
-    void navigateToApps();
 
     // ── Intents ─────────────────────────────────────────────────────────
     // An app asked for a capability the shell provides. Answer with
@@ -384,12 +388,10 @@ signals:
     // Its request ended unanswered: the dialog showing it closes, answering nothing.
     void confirmationWithdrawn(const QString& requestId);
 
-    // MDI coordination (re-emitted from UIPluginManager).
-    void pluginWindowRequested(QWidget* widget, const QString& title);
+    // An app's view, for the shell to place (ShellHostAdapter): before its
+    // row in the frame, and after the row has gone.
+    void pluginWindowRequested(QWidget* widget, const QString& name);
     void pluginWindowRemoveRequested(QWidget* widget);
-    // Presentation seam — see IShellHost::onPresentAppRequested.
-    void presentAppRequested(QWidget* widget);
-    void appStopped(QWidget* widget, const QString& name);
 
     // A `basecamp://` link could not be opened. Developer-facing text only —
     // never anything the URL supplied, since a browser is a requester with no
@@ -459,11 +461,11 @@ private:
     void noticeBuiltInCopy(const QString& name, const QString& from, const QString& to, bool stopped);
 
 private:
+    void wireFrame();
+
     const LogosBasecamp::HostProfile m_hostProfile;
     QSet<QString> m_builtInCopiesLeft;
 
-    // Navigation state.
-    int m_currentActiveSectionIndex;
     bool m_overlayActive = false;
 
     // Intents. Construction order in the ctor is what decides destruction
@@ -503,4 +505,5 @@ private:
     PackageCoordinator*    m_packageCoordinator;
     SettingsService* m_settings = nullptr;
     HomeService* m_home = nullptr;
+    FrameService* m_frame = nullptr;
 };
