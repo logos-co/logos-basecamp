@@ -3702,13 +3702,19 @@ const stagedDownloads = () => {
   const staging = join(tmpdir(), `lgpd-${process.geteuid()}`);
   return MATRIX_PACKAGES.flatMap((name) => entriesLike(staging, `${name}-`));
 };
-let noNetwork;
-try {
-  noNetwork = await matrixRepo("no-network", []);
-} catch (e) {
-  noNetwork = { skip: `no local HTTPS repository: ${e.message}` };
+const noNetworkTest = "install: catalog install with no network fails visibly";
+let noNetwork = { skip: "test not selected" };
+if (noNetworkTest.includes(FILTER)) {
+  try {
+    noNetwork = await matrixRepo("no-network", []);
+  } catch (e) {
+    if (e.code !== "ENOENT" || e.path !== "openssl") {
+      throw new Error("L15 repository setup failed", { cause: e });
+    }
+    noNetwork = { skip: `no local HTTPS repository: ${e.message}` };
+  }
 }
-results.push(await runTest("install: catalog install with no network fails visibly",
+results.push(await runTest(noNetworkTest,
   async ({ app, userDir, note }) => {
     const { repo } = noNetwork;
     const look = () => appManagerShows(app, "mx_app", MATRIX_PACKAGES);
