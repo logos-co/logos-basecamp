@@ -277,9 +277,13 @@ void FrameService::appStopped(const QString& name)
 
 void FrameService::appFailed(const QString& name)
 {
-    // The person moved on, or it came after all.
-    if (name.isEmpty() || name != m_front || isOpen(name)) return;
-    setFront(isOpen(m_behind) ? m_behind : QString());
+    // It came after all.
+    if (name.isEmpty() || isOpen(name)) return;
+    // The section shown waits for its app: the workspace instead, or its page
+    // waits for nothing. Shown again, the section starts its app again.
+    if (name == sectionAppOf(m_section) && !isLoading(name)) goTo(ShellSection::Workspace);
+    // Unless the person moved on, what was in front before comes back.
+    if (name == m_front) setFront(isOpen(m_behind) ? m_behind : QString());
 }
 
 void FrameService::present(const QString& name)

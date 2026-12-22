@@ -131,8 +131,10 @@ public:
     // appGoing, and it is no longer in front.
     void appClosed(const QString& name);
     void appStopped(const QString& name);
-    // Its load failed or was refused. If it was on its way to the front, what
-    // was in front before comes back, if still open.
+    // Its load failed, was refused or was replaced (utils/AppNotComing.h). If
+    // it was on its way to the front, what was in front before comes back, if
+    // still open; if it is the app of the section shown and not asked for
+    // again, the workspace shows.
     void appFailed(const QString& name);
     // An open app shown wherever it is: its section, or the workspace with it
     // in front.

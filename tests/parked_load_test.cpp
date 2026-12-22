@@ -1,8 +1,8 @@
 // The one app load waiting for the installed packages to be read at start
 // (UIPluginManager::loadUiModule): the last one asked for waits, and the one
-// it replaces is named, so Basecamp's frame gives the front back from an app
-// that won't come (FrameService::appFailed). It used to be dropped without a
-// word, and stayed the frame's front.
+// it replaces is named, so whoever waits for that app hears it won't come
+// (utils/AppNotComing.h: the frame's service and both intents brokers). It
+// used to be dropped without a word.
 
 #include "utils/ParkedLoad.h"
 

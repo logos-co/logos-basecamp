@@ -26,6 +26,7 @@
 #include "HomeService.h"
 #include "FrameService.h"
 #include "BuildInfo.h"
+#include "utils/AppNotComing.h"
 #include "utils/BuiltInApps.h"
 #include "utils/CatalogNames.h"
 #include "utils/InstalledPlacement.h"
@@ -518,14 +519,8 @@ void MainUIBackend::wireFrame()
             });
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped, m_frame,
             [frame = m_frame](const QString& name, QWidget*) { frame->appStopped(name); });
-    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice, m_frame,
-            [frame = m_frame](const QString& name, const QString&) { frame->appFailed(name); });
-    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested, m_frame,
-            [frame = m_frame](const QString& name, const QVariantList&, const QString&) {
-                frame->appFailed(name);
-            });
-    connect(m_uiPluginManager, &UIPluginManager::parkedLoadDropped,
-            m_frame, &FrameService::appFailed);
+    onAppNotComing(m_uiPluginManager, m_frame, frameStillLoading(m_frame),
+                   [frame = m_frame](const QString& name) { frame->appFailed(name); });
     connect(m_uiPluginManager, &UIPluginManager::presentAppRequested,
             m_frame, &FrameService::present);
     connect(m_uiPluginManager, &UIPluginManager::startupAppsOpened,
@@ -576,23 +571,18 @@ void MainUIBackend::wireIntents()
     connect(m_uiPluginManager, &UIPluginManager::uiPluginMetadataChanged,
             this, &MainUIBackend::rebuildIntentRegistry);
 
-    // Activation queue drains. appReady is the success edge; the other two are
-    // the failure edges. Without the missing-deps one a request sits for the
-    // full activation deadline while the user stares at a modal dialog.
+    // Activation queue drains. appReady is the success edge; every way an app
+    // won't come is a failure edge. Without one, a request sits for the full
+    // activation deadline: behind a missing-deps dialog, or for an app whose
+    // load another replaced while both waited for the installed packages.
     connect(m_uiPluginManager, &UIPluginManager::appReady,
             m_intentBroker, &IntentBroker::onAppReady);
-    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice,
-            this, [this](const QString& name, const QString&) {
-                m_intentBroker->onAppUnavailable(name);
-            });
+    onAppNotComing(m_uiPluginManager, this, frameStillLoading(m_frame),
+                   [this](const QString& name) { m_intentBroker->onAppUnavailable(name); });
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped,
             this, [this](const QString& name, QWidget*) {
                 m_intentBroker->onAppUnavailable(name);
                 m_confirmations->requesterGone(name);
-            });
-    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested,
-            this, [this](const QString& name, const QVariantList&, const QString&) {
-                m_intentBroker->onAppUnavailable(name);
             });
 
     // The chooser reaches QML through this seam alone, which also tells the
@@ -859,12 +849,8 @@ void MainUIBackend::wireIntentsModule()
                 if (candidates.isEmpty()) m_intentInstaller->nothingInstallable(intent);
                 else m_intentInstaller->offerInstall(intent, candidates);
             });
-    connect(m_uiPluginManager, &UIPluginManager::pluginLoadFailedNotice, this,
-            [this](const QString& name, const QString&) { m_intentsHost->appLoadFailed(name); });
-    connect(m_uiPluginManager, &UIPluginManager::missingDepsPopupRequested, this,
-            [this](const QString& name, const QVariantList&, const QString&) {
-                m_intentsHost->appLoadFailed(name);
-            });
+    onAppNotComing(m_uiPluginManager, this, frameStillLoading(m_frame),
+                   [this](const QString& name) { m_intentsHost->appLoadFailed(name); });
     connect(m_uiPluginManager, &UIPluginManager::appReady,
             m_intentsHost, &IntentsModuleHost::appReady);
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped, this,
