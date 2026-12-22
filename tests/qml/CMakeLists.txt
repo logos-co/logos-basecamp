@@ -17,9 +17,9 @@ find_package(LogosDesignSystem CONFIG QUIET)
 enable_testing()
 
 # AppsModel and AppsFilterProxy (Home's search) are host-side; InstallEnums
-# lives in the main_ui shell. This suite covers the seam, so it builds from both.
+# lives in shell-common. This suite covers the seam, so it builds from both.
 set(BASECAMP_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
-set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
+set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../../shell-common")
 
 if(DEFINED LOGOS_PACKAGE_HEADERS)
     set(LOGOS_PACKAGE_HEADERS_INCLUDE "${LOGOS_PACKAGE_HEADERS}")
@@ -39,7 +39,7 @@ add_executable(qml_tests
     ${BASECAMP_SHELL}/ModulesFilterProxy.cpp   # the Settings inspectors' tables
     ${BASECAMP_SHELL}/InstallEnums.cpp
     # AUTOMOC pairs a header with a .cpp of the same basename in the SAME
-    # directory; InstallEnums.cpp is in src/ and its header in app/interfaces/,
+    # directory; InstallEnums.cpp is in shell-common/ and its header in app/interfaces/,
     # so it must be listed or the link fails on InstallStatus'
     # staticMetaObject.
     ${BASECAMP_SRC}/interfaces/InstallEnums.h

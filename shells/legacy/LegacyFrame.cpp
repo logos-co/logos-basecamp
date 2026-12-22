@@ -69,7 +69,7 @@ LegacyFrame::LegacyFrame(const ShellFrameParts& parts)
     m_sidebarWidget->rootContext()->setContextProperty("frame", api()->service());
     m_sidebarWidget->rootContext()->setContextProperty("backend", backend());
     ShellDevQml::load(m_sidebarWidget,
-        QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Sidebar/Basecamp/Sidebar/SidebarPanel.qml")),
+        QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Legacy/Basecamp/Legacy/SidebarPanel.qml")),
         [this](QObject* root) { wireSidebar(root); });
     m_sidebarWidget->setMinimumWidth(80);
     m_sidebarWidget->setMaximumWidth(80);
@@ -318,5 +318,5 @@ QWidget* LegacyFrame::contentArea() const
 
 QUrl LegacyFrame::layoutHelp() const
 {
-    return QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/DockedLayoutHelp.qml"));
+    return QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Legacy/Basecamp/Legacy/DockedLayoutHelp.qml"));
 }

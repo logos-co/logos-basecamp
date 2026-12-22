@@ -5,7 +5,7 @@ import Logos.Controls
 import Logos.Theme
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 import "FitChecks.js" as FitChecks
 
 // Settings on the design system's LogosSections, in Basecamp's look: the title,

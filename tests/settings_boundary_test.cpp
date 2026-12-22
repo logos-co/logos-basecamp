@@ -1,6 +1,6 @@
-// Settings' screens (src/Basecamp/Settings) reach Basecamp's state only through
-// what SettingsPage is handed: Settings' part of Basecamp's API and the theme
-// manager. None of them imports the shell, names a shell file, or reads the
+// Settings' screens (shell-common/Basecamp/Settings) reach Basecamp's state
+// only through what SettingsPage is handed: Settings' part of Basecamp's API
+// and the theme manager. None of them imports the shell, names a shell file, or reads the
 // global `backend` or `themeManager`, so each shell can place the page, and a
 // test can run it with no shell at all (tests/qml/tst_SettingsPage.qml). Only
 // SettingsPage holds those two, and neither they nor a function are handed
@@ -24,7 +24,7 @@ class SettingsBoundaryTest : public QObject {
 private slots:
     void settingsReachesOnlyWhatItIsHanded()
     {
-        boundary_check::check(QStringLiteral(BASECAMP_SRC_DIR "/../src/Basecamp/Settings"), kPage);
+        boundary_check::check(QStringLiteral(BASECAMP_SRC_DIR "/../shell-common/Basecamp/Settings"), kPage);
     }
 
     // The check itself: it finds each way out, and not a comment or a string.

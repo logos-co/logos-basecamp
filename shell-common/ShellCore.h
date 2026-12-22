@@ -45,8 +45,8 @@ public:
     FrameClient* api() const { return m_api; }
     const ShellViews& views() const { return m_views; }
 
-    // Stops the host from calling back into this object. Idempotent:
-    // MainShellView::destroyShell() calls it before deleting, and the
+    // Stops the host from calling back into this object. Idempotent: the
+    // shell plugin's destroyShell() calls it before deleting, and the
     // destructor calls it again for the path where Qt's parent-child teardown
     // gets here first.
     void detachFromHost();

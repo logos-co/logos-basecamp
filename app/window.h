@@ -111,7 +111,7 @@ private:
     MainUIBackend*    m_backend    = nullptr;
     ShellHostAdapter* m_hostAdapter = nullptr;
     // The plugin's root instance, reached only through the interface — this
-    // image never names MainShellView. Owned by QPluginLoader, not by us.
+    // image never names the shell's class. Owned by QPluginLoader, not by us.
     IShellView*       m_shellView  = nullptr;
     // Which shell this start loaded, and its marker until it has started.
     std::unique_ptr<ShellStart> m_shellStart;

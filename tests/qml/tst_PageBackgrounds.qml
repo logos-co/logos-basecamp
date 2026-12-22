@@ -5,10 +5,10 @@ import QtQuick.Window
 import Logos.Theme
 
 // Directory imports: see tst_IntentInstallDialog.qml.
-import "../../src/Basecamp/Home"
-import "../../src/Basecamp/Settings"
-import "../../src/Basecamp/Shell"
-import "../../src/Basecamp/Sidebar"
+import "../../shell-common/Basecamp/Home"
+import "../../shell-common/Basecamp/Settings"
+import "../../shell-common/Basecamp/Shell"
+import "../../shells/legacy/Basecamp/Legacy"
 
 // S2.5: each page of the shell paints the theme's background gradient where it
 // has one (fixtures/themes/test.gradient), and the flat colour where it hasn't.

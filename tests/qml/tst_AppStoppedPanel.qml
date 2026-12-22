@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // The Package Manager page is embedded and cannot be closed: its stopped
 // panel offers Reopen only. A docked app's offers both.

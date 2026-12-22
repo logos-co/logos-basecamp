@@ -67,7 +67,7 @@
     # It passes Qt SVG on, so it must build with our Qt: its own logos-nix gives
     # another Windows Qt ("detected mismatched Qt dependencies").
     logos-design-system.inputs.logos-nix.follows = "logos-nix";
-    # The words and rules the two installer apps share. src/Basecamp/Installer
+    # The words and rules the two installer apps share. shell-common/Basecamp/Installer
     # holds a copy of its JavaScript; the shared-installer-words check keeps it
     # this revision.
     basecamp-installer-common = {
@@ -233,8 +233,9 @@
           # Basecamp's own UI shell: a privilege-free plugin that links Qt and
           # nothing else from this workspace, which nix/symbol-gate.nix enforces
           # across the in-process image set. It builds from the SAME `src` as
-          # the app; its CMakeLists lives in src/ and can only see
-          # app/interfaces/, so it cannot include a host header even by accident.
+          # the app: Legacy (shells/legacy/) on shell-common/, which can only
+          # see app/interfaces/, so it cannot include a host header even by
+          # accident.
           mainUIPlugin = import ./nix/main-ui.nix {
             inherit pkgs common src logosDesignSystem;
           };
@@ -546,13 +547,13 @@
           mkUiDev = name: basecamp: pkgs.writeShellApplication {
             inherit name;
             text = ''
-              src="$PWD/src"
-              if [ ! -d "$src/Basecamp" ]; then
-                echo "${name}: no src/Basecamp under $PWD — run it from the logos-basecamp checkout" >&2
+              common="$PWD/shell-common" legacy="$PWD/shells/legacy"
+              if [ ! -d "$common/Basecamp" ] || [ ! -d "$legacy/Basecamp" ]; then
+                echo "${name}: no shell-common/Basecamp or shells/legacy/Basecamp under $PWD — run it from the logos-basecamp checkout" >&2
                 exit 1
               fi
-              echo "${name}: shell QML from $src (saves are hot reloaded)"
-              DEV_QML_PATH="$src" exec ${basecamp} "$@"
+              echo "${name}: shell QML from $common and $legacy (saves are hot reloaded)"
+              DEV_QML_PATH="$common:$legacy" exec ${basecamp} "$@"
             '';
           };
 
@@ -1071,10 +1072,10 @@
           nativeBuildInputs = [ pkgs.python3 ];
         } ''
           cd ${./.}
-          diff -r ${common}/qml/Installer src/Basecamp/Installer \
-            || { echo "src/Basecamp/Installer is not the pinned basecamp-installer-common: run scripts/sync-installer-common.sh"; exit 1; }
-          python3 ${common}/tools/shared-words-check ${common}/qml/Installer src \
-            --skip src/Basecamp/Installer --allow tests/shared-words-allow.txt
+          diff -r ${common}/qml/Installer shell-common/Basecamp/Installer \
+            || { echo "shell-common/Basecamp/Installer is not the pinned basecamp-installer-common: run scripts/sync-installer-common.sh"; exit 1; }
+          python3 ${common}/tools/shared-words-check ${common}/qml/Installer shell-common shells \
+            --skip shell-common/Basecamp/Installer --allow tests/shared-words-allow.txt
           touch $out
         '';
         # The shell's QML takes colours and sizes from the design system's
@@ -1083,7 +1084,7 @@
           nativeBuildInputs = [ pkgs.python3 ];
         } ''
           cd ${./.}
-          python3 tests/theme-literals-check src/Basecamp --allow tests/theme-literals-allow.txt
+          python3 tests/theme-literals-check shell-common/Basecamp shells --allow tests/theme-literals-allow.txt
           touch $out
         '';
         smoke-test = self.packages.${system}.smoke-test;

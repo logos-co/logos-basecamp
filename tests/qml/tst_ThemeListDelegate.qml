@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 // One row of Settings → Appearance on its own: it shows what it is given and
 // only emits.

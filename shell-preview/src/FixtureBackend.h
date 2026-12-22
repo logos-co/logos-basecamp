@@ -199,7 +199,8 @@ private:
 
 // The QObject the shell binds to, in place of MainUIBackend.
 //
-// Surface derived by enumerating what src/Basecamp/**.qml reads. No Logos.
+// Surface derived by enumerating what shell-common/Basecamp/**.qml and
+// shells/*/Basecamp/**.qml read. No Logos.
 class FixtureBackend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QAbstractItemModel* appsModel READ appsModel CONSTANT)

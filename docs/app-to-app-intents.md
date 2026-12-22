@@ -278,7 +278,7 @@ Note what the manifest does **not** carry: the author's `params`. Only intent na
 | `intents_module` and its presenter | `logos-intents-module`; `logos-basecamp/app/intents/IntentsModuleHost.{h,cpp}` (§9) |
 | Shell's own capabilities | `logos-basecamp/app/ShellIntents.{h,cpp}` |
 | Deep links | `logos-basecamp/app/links/` — `LinkUrl` (parser), `SingleInstanceGuard`, `LinkUrlInbox`, `LinkRequestCoordinator`, `SchemeRegistrar` |
-| Dialogs | `logos-basecamp/src/Basecamp/Shell/Intent*Dialog.qml` |
+| Dialogs | `logos-basecamp/shell-common/Basecamp/Shell/Intent*Dialog.qml` |
 | App-author guide | `logos-tutorial/guide-intents-for-app-developers.md` |
 | Full reference | `logos-tutorial/logos-developer-guide.md` §8.5 |
 

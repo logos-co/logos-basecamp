@@ -10,7 +10,8 @@
 # it exercises (tests/mock_core_abi_test.cpp there).
 #
 # Uses mock/tests/run-standalone.sh rather than CMake because logos-basecamp
-# has no top-level CMakeLists.txt — app/ and src/ are separate CMake projects —
+# has no top-level CMakeLists.txt — app/ and each shell (shells/<name>/, on
+# shell-common/) are separate CMake projects —
 # so mock/CMakeLists.txt is reachable only from the mock app build.
 { pkgs, src }:
 

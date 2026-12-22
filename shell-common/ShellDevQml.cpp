@@ -24,19 +24,32 @@ namespace {
 
 constexpr int kDebounceMs = 150;
 
-QString devRoot()
+// DEV_QML_PATH is a list, as PATH is: shell-common's folder and the shell's.
+QStringList devRoots()
 {
-    static const QString root = [] {
-        const QString dev = QString::fromUtf8(qgetenv("DEV_QML_PATH")).trimmed();
-        if (dev.isEmpty()) return QString();
-        if (!QFileInfo(dev).isDir()) {
-            qWarning().noquote() << "DEV_QML_PATH is not a directory:" << dev
-                                 << "- using embedded QML";
-            return QString();
+    static const QStringList roots = [] {
+        QStringList found;
+        const QString dev = QString::fromUtf8(qgetenv("DEV_QML_PATH"));
+        for (QString entry : dev.split(QDir::listSeparator(), Qt::SkipEmptyParts)) {
+            entry = entry.trimmed();
+            if (entry.isEmpty()) continue;
+            if (!QFileInfo(entry).isDir()) {
+                qWarning().noquote() << "DEV_QML_PATH: not a directory:" << entry
+                                     << "- its QML stays embedded";
+                continue;
+            }
+            found << QDir(entry).canonicalPath();
         }
-        return QDir(dev).canonicalPath();
+        return found;
     }();
-    return root;
+    return roots;
+}
+
+bool underARoot(const QString& file)
+{
+    for (const QString& root : devRoots())
+        if (file.startsWith(root + QLatin1Char('/'))) return true;
+    return false;
 }
 
 // Bumped on every reload. Each source file is loaded as <file>?reload=<n>, so
@@ -56,15 +69,18 @@ QUrl toSource(const QUrl& url)
     static const QString prefix = QStringLiteral("/qt/qml/Basecamp/");
     if (url.isLocalFile()) {
         const QString file = url.toLocalFile();
-        return file.startsWith(devRoot() + QLatin1Char('/')) ? withGeneration(file) : url;
+        return underARoot(file) ? withGeneration(file) : url;
     }
     if (url.scheme() != QLatin1String("qrc") || !url.path().startsWith(prefix))
         return url;
     const QString rest = url.path().mid(prefix.size());   // <Mod>/<source path>
     const int slash = rest.indexOf(QLatin1Char('/'));
     if (slash < 0) return url;
-    const QString file = QDir(devRoot()).filePath(rest.mid(slash + 1));
-    return QFileInfo(file).isFile() ? withGeneration(file) : url;
+    for (const QString& root : devRoots()) {
+        const QString file = QDir(root).filePath(rest.mid(slash + 1));
+        if (QFileInfo(file).isFile()) return withGeneration(file);
+    }
+    return url;
 }
 
 class SourceInterceptor : public QQmlAbstractUrlInterceptor {
@@ -106,7 +122,7 @@ private:
         connect(m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce, qOverload<>(&QTimer::start));
         connect(m_watcher, &QFileSystemWatcher::directoryChanged, &m_debounce, qOverload<>(&QTimer::start));
         rewatch();
-        qInfo().noquote() << "Shell hot reload: watching" << devRoot()
+        qInfo().noquote() << "Shell hot reload: watching" << devRoots().join(QStringLiteral(", "))
                           << "(LOGOS_QML_HOT_RELOAD=0 disables)";
     }
 
@@ -121,11 +137,13 @@ private:
     Snapshot snapshot() const
     {
         Snapshot snap;
-        QDirIterator files(devRoot(), {"*.qml", "*.js", "*.mjs"}, QDir::Files,
-                           QDirIterator::Subdirectories);
-        while (files.hasNext()) {
-            const QFileInfo info(files.next());
-            snap.insert(info.filePath(), {info.lastModified().toMSecsSinceEpoch(), info.size()});
+        for (const QString& root : devRoots()) {
+            QDirIterator files(root, {"*.qml", "*.js", "*.mjs"}, QDir::Files,
+                               QDirIterator::Subdirectories);
+            while (files.hasNext()) {
+                const QFileInfo info(files.next());
+                snap.insert(info.filePath(), {info.lastModified().toMSecsSinceEpoch(), info.size()});
+            }
         }
         return snap;
     }
@@ -136,9 +154,11 @@ private:
     {
         m_snapshot = snapshot();
         QStringList wanted = m_snapshot.keys();
-        wanted << devRoot();
-        QDirIterator dirs(devRoot(), QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-        while (dirs.hasNext()) wanted << dirs.next();
+        for (const QString& root : devRoots()) {
+            wanted << root;
+            QDirIterator dirs(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+            while (dirs.hasNext()) wanted << dirs.next();
+        }
 
         const QStringList previous = m_watcher->files() + m_watcher->directories();
         if (!previous.isEmpty()) m_watcher->removePaths(previous);
@@ -197,9 +217,14 @@ private:
 
 } // namespace
 
+QUrl sourceOf(const QUrl& url)
+{
+    return toSource(url);
+}
+
 void load(QQuickWidget* view, const QUrl& qrcUrl, std::function<void(QObject* root)> wire)
 {
-    if (devRoot().isEmpty()) {
+    if (devRoots().isEmpty()) {
         view->setSource(qrcUrl);
     } else {
         static SourceInterceptor interceptor;   // stateless; shared by every shell engine
