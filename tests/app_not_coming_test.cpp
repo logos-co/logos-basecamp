@@ -1,10 +1,15 @@
+// srcdeps: FrameService.cpp
+//
 // Each way an app's load says it won't come reaches whoever waits for it:
 // onAppNotComing (utils/AppNotComing.h) over a manager with UIPluginManager's
 // signals, and MainUIBackend wiring the frame's service and both intents
 // brokers through it. A load replaced while it waited for the installed
-// packages reached only the frame, so a pick of that app waited 45 s.
+// packages reached only the frame, so a pick of that app waited 45 s; and a
+// replaced load of an app asked for again reached the brokers, which answered
+// "unavailable" although it came.
 
 #include "boundary_check.h"
+#include "fake_frame_host.h"
 #include "utils/AppNotComing.h"
 
 #include <QFile>
@@ -25,6 +30,9 @@ signals:
     void parkedLoadDropped(const QString& name);
 };
 
+// No app asked for again.
+bool noneLoading(const QString&) { return false; }
+
 // The file's code, its comments blanked.
 QString source(const QString& file)
 {
@@ -44,7 +52,8 @@ private slots:
         FakeManager manager;
         QObject waiter;
         QStringList heard;
-        onAppNotComing(&manager, &waiter, [&heard](const QString& name) { heard << name; });
+        onAppNotComing(&manager, &waiter, noneLoading,
+                       [&heard](const QString& name) { heard << name; });
 
         emit manager.pluginLoadFailedNotice("chat_ui", "broken");
         emit manager.missingDepsPopupRequested("wallet_ui", {}, "absent");
@@ -57,15 +66,53 @@ private slots:
         FakeManager manager;
         QStringList heard;
         auto waiter = std::make_unique<QObject>();
-        onAppNotComing(&manager, waiter.get(), [&heard](const QString& name) { heard << name; });
+        onAppNotComing(&manager, waiter.get(), noneLoading,
+                       [&heard](const QString& name) { heard << name; });
         waiter.reset();
 
         emit manager.parkedLoadDropped("notes_ui");
         QVERIFY(heard.isEmpty());
     }
 
+    // A link asks for an app whose parked load another app's click replaces
+    // in the same turn: the frame counts it asked for until it asks the host,
+    // so its replaced load isn't told; a failure or refusal still is. Once
+    // asked of the host, a replaced load is told again.
+    void aReplacedLoadOfAnAppAskedForAgainIsntTold()
+    {
+        FakeManager manager;
+        TestFrame frame;
+        QObject waiter;
+        QStringList heard;
+        onAppNotComing(&manager, &waiter, frameStillLoading(frame.service.get()),
+                       [&heard](const QString& name) { heard << name; });
+
+        QVERIFY(frame.service->open("notes_ui"));
+        emit manager.parkedLoadDropped("notes_ui");
+        emit manager.parkedLoadDropped("chat_ui");
+        emit manager.pluginLoadFailedNotice("notes_ui", "broken");
+        emit manager.missingDepsPopupRequested("notes_ui", {}, "absent");
+        QCOMPARE(heard, (QStringList{"chat_ui", "notes_ui", "notes_ui"}));
+
+        heard.clear();
+        QTRY_COMPARE(frame.host->calls, QStringList{"load notes_ui"});
+        emit manager.parkedLoadDropped("notes_ui");
+        QCOMPARE(heard, QStringList{"notes_ui"});
+    }
+
+    void aFrameGoneCountsNone()
+    {
+        auto frame = std::make_unique<TestFrame>();
+        QVERIFY(frame->service->open("notes_ui"));
+        const auto stillLoading = frameStillLoading(frame->service.get());
+        QVERIFY(stillLoading("notes_ui"));
+        frame.reset();
+        QVERIFY(!stillLoading("notes_ui"));
+    }
+
     // The frame's service and both brokers hear every way, through the one
-    // helper: none of the three signals reaches them on its own.
+    // helper, by the frame's count: none of the three signals reaches them on
+    // its own.
     void basecampsWaitersHearEveryWay()
     {
         const QString backend = source("MainUIBackend.cpp");
@@ -75,7 +122,8 @@ private slots:
                                   "m_intentsHost->appLoadFailed"};
         for (const QString& waiter : waiters) {
             const QRegularExpression wired(
-                "onAppNotComing\\(\\s*m_uiPluginManager,[^;]*" + QRegularExpression::escape(waiter));
+                "onAppNotComing\\(\\s*m_uiPluginManager,\\s*[^,;]+,\\s*frameStillLoading\\(m_frame\\),"
+                "[^;]*" + QRegularExpression::escape(waiter));
             QVERIFY2(wired.match(backend).hasMatch(), qPrintable(waiter));
         }
 

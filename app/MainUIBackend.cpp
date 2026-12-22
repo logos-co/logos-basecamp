@@ -519,7 +519,7 @@ void MainUIBackend::wireFrame()
             });
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped, m_frame,
             [frame = m_frame](const QString& name, QWidget*) { frame->appStopped(name); });
-    onAppNotComing(m_uiPluginManager, m_frame,
+    onAppNotComing(m_uiPluginManager, m_frame, frameStillLoading(m_frame),
                    [frame = m_frame](const QString& name) { frame->appFailed(name); });
     connect(m_uiPluginManager, &UIPluginManager::presentAppRequested,
             m_frame, &FrameService::present);
@@ -577,7 +577,7 @@ void MainUIBackend::wireIntents()
     // load another replaced while both waited for the installed packages.
     connect(m_uiPluginManager, &UIPluginManager::appReady,
             m_intentBroker, &IntentBroker::onAppReady);
-    onAppNotComing(m_uiPluginManager, this,
+    onAppNotComing(m_uiPluginManager, this, frameStillLoading(m_frame),
                    [this](const QString& name) { m_intentBroker->onAppUnavailable(name); });
     connect(m_uiPluginManager, &UIPluginManager::appBackendStopped,
             this, [this](const QString& name, QWidget*) {
@@ -849,7 +849,7 @@ void MainUIBackend::wireIntentsModule()
                 if (candidates.isEmpty()) m_intentInstaller->nothingInstallable(intent);
                 else m_intentInstaller->offerInstall(intent, candidates);
             });
-    onAppNotComing(m_uiPluginManager, this,
+    onAppNotComing(m_uiPluginManager, this, frameStillLoading(m_frame),
                    [this](const QString& name) { m_intentsHost->appLoadFailed(name); });
     connect(m_uiPluginManager, &UIPluginManager::appReady,
             m_intentsHost, &IntentsModuleHost::appReady);
