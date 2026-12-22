@@ -3816,7 +3816,9 @@ results.push(await runTest(noNetworkTest,
       note("reason: none readable from this tree (no Install Failed notice; App Manager's QML is a flake input)");
     }
     await assertResponsive(app);
-  }, noNetwork.skip ? { skip: noNetwork.skip } : { env: noNetwork.repo.env }));
+  }, noNetwork.skip
+    ? { skip: noNetwork.skip }
+    : { env: { ...noNetwork.repo.env, ...LOGOS_CATALOG_UNREACHABLE } }));
 if (noNetwork.repo && !noNetwork.closed) await noNetwork.repo.close();
 
 // basecamp#595: Matrix App 2.0.0 needs an mx_module no repository has yet.
