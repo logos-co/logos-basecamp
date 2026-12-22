@@ -320,17 +320,21 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
         qDebug() << "UI module" << moduleName
                  << "deferred: dependency data not ready";
         QObject::disconnect(m_pendingGatedLoadConn);
-        m_pendingGatedLoadName = moduleName;
+        const QString dropped = m_parkedLoad.park(moduleName);
         QPointer<UIPluginManager> self(this);
         m_pendingGatedLoadConn = connect(
             m_packageCoordinator, &PackageCoordinator::dependencyDataReadyChanged,
             this, [self, moduleName]() {
                 if (!self) return;
-                if (self->m_pendingGatedLoadName != moduleName) return;   // superseded
-                self->m_pendingGatedLoadName.clear();
+                if (!self->m_parkedLoad.holds(moduleName)) return;   // superseded
+                self->m_parkedLoad.clear();
                 QObject::disconnect(self->m_pendingGatedLoadConn);
                 self->loadUiModule(moduleName);
             });
+        if (!dropped.isEmpty()) {
+            qDebug() << "UI module" << dropped << "dropped: replaced by" << moduleName;
+            emit parkedLoadDropped(dropped);
+        }
         return;
     }
 

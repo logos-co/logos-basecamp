@@ -121,7 +121,6 @@ public:
     Q_INVOKABLE bool go(const QString& section);
 
     // ── Basecamp's own, not the API's ──────────────────────────────────────
-    int sectionIndex() const { return m_section; }
     bool goTo(int section);
     bool isOpen(const QString& name) const;
     // Its view arrived; a new view of an open app replaces it.

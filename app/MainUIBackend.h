@@ -59,17 +59,12 @@ class FrameService;
 //
 // Everything the QML layer calls (`backend.requestCatalog()`, etc.) is a
 // one-line delegation into one of the three managers. Signals from the
-// managers that QML cares about (`launcherAppsChanged`,
-// `uninstallPlanRequested`, …) are re-emitted here via signal-to-signal
-// connects. Settings' part lives on `settings` (SettingsService), Home's on
-// `home` (HomeService), the frame's — the open apps, the one in front, the
-// section shown — on `frame` (FrameService); the navigation members here
-// read and ask it.
+// managers that QML cares about (`uninstallPlanRequested`, …) are re-emitted
+// here via signal-to-signal connects. Settings' part lives on `settings`
+// (SettingsService), Home's on `home` (HomeService), the frame's — the open
+// apps, the one in front, the section shown — on `frame` (FrameService).
 class MainUIBackend : public QObject {
     Q_OBJECT
-
-    // Navigation: the frame's section, as a ShellSection.
-    Q_PROPERTY(int currentActiveSectionIndex READ currentActiveSectionIndex WRITE setCurrentActiveSectionIndex NOTIFY currentActiveSectionIndexChanged)
 
     // AppsModel — catalog rows + installed state. QML views bind directly.
     // Lifetime is tied to MainUIBackend; the pointer is stable across the
@@ -82,23 +77,6 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QObject* home READ home CONSTANT)
     // The frame's part (FrameService): what a shell's frame draws.
     Q_PROPERTY(QObject* frame READ frame CONSTANT)
-
-    // App Launcher
-    Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
-    // Most-recently-closed apps, persisted across restarts.
-    Q_PROPERTY(QVariantList recentlyClosedApps READ recentlyClosedApps NOTIFY recentlyClosedAppsChanged)
-    // The frame's app in front.
-    Q_PROPERTY(QString currentVisibleApp READ currentVisibleApp NOTIFY currentVisibleAppChanged)
-    Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
-
-    // Build info (baked in at nix build time); the sidebar reads the frame's
-    // `build`.
-    //   * buildVersion: VERSION file contents (empty when not baked in).
-    //   * isPortableBuild: true for distributed/release builds, false for dev.
-    //   * isDevPortableBuild: a portable build its developer made (never published).
-    Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
-    Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
-    Q_PROPERTY(bool isDevPortableBuild READ isDevPortableBuild CONSTANT)
 
     Q_PROPERTY(bool onboardingRequired READ onboardingRequired NOTIFY onboardingRequiredChanged)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
@@ -122,19 +100,6 @@ public:
     void beginShutdown();
     ~MainUIBackend() override;
 
-    // Navigation — the frame's.
-    int currentActiveSectionIndex() const;
-
-    // Delegations to UIPluginManager and the frame.
-    QVariantList launcherApps() const;
-    QVariantList recentlyClosedApps() const;
-    QString      currentVisibleApp() const;
-    QStringList  loadingModules() const;
-
-    // Build info accessors (see Q_PROPERTY declarations above).
-    QString buildVersion() const;
-    bool isPortableBuild() const;
-    bool isDevPortableBuild() const;
     // Serving fixture data (LOGOS_MOCK_FIXTURE): the sidebar says so (the
     // frame's `build.mocked`), so nobody mistakes it for a working build.
     bool isMockBackend() const;
@@ -163,10 +128,8 @@ public:
     QObject* frame() const;
 
 public slots:
-    // Navigation: to the section, if this Basecamp offers it (the frame's go).
-    void setCurrentActiveSectionIndex(int index);
-
-    // UI Module operations — delegated to UIPluginManager.
+    // UI Module operations — delegated to UIPluginManager. The UI suites,
+    // Basecamp's and logos-blockchain-ui's, load and unload apps with these.
     void loadUiModule(const QString& moduleName);
     void unloadUiModule(const QString& moduleName);
     void restartUiModule(const QString& moduleName);
@@ -250,9 +213,6 @@ public slots:
                              const QString& repositoryUrl,
                              bool allowFastLaunch = true);
 
-    // Starts an app, or shows it if open (the frame's open).
-    void onAppLauncherClicked(const QString& appName);
-
     // Pushed from OverlayDialogs.qml's anyDialogOpen binding. Read by the
     // intent presenter, which declines to auto-return while a dialog owns the
     // screen. Not a Q_PROPERTY: nothing binds to it, and a property would
@@ -267,13 +227,6 @@ public slots:
     Q_INVOKABLE void retryStorage();
 
 signals:
-    void currentActiveSectionIndexChanged();
-
-    void launcherAppsChanged();
-    void recentlyClosedAppsChanged();
-    void currentVisibleAppChanged();
-    void loadingModulesChanged();
-
     // ── Intents ─────────────────────────────────────────────────────────
     // An app asked for a capability the shell provides. Answer with
     // respondToShellIntent(requestId, …). Exactly one handler should connect;

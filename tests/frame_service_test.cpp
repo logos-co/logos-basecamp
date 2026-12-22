@@ -177,7 +177,6 @@ private slots:
         QVERIFY(frame.service->go("settings"));
         QVERIFY(frame.service->go("settings"));
         QCOMPARE(frame.service->section(), QString("settings"));
-        QCOMPARE(frame.service->sectionIndex(), int(ShellSection::Settings));
         QCOMPARE(changes.size(), 1);
         QVERIFY(frame.host->calls.isEmpty());
     }
@@ -305,6 +304,20 @@ private slots:
         frame.service->appOpened("wallet_ui");
         frame.service->appFailed("wallet_ui");
         QCOMPARE(frame.service->front(), QString("wallet_ui"));
+    }
+
+    // At start, with nothing open, a load waits for the installed packages,
+    // and App Manager's, asked for meanwhile, replaces it (UIPluginManager's
+    // parkedLoadDropped): the front goes home, App Manager stays shown.
+    void anAppDroppedForASectionsAppGivesTheFrontBack()
+    {
+        TestFrame frame;
+        frame.service->open("wallet_ui");
+        QVERIFY(frame.service->go("app_manager"));
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+        frame.service->appFailed("wallet_ui");
+        QCOMPARE(frame.service->front(), QString());
+        QCOMPARE(frame.service->section(), QString("app_manager"));
     }
 
     // Nothing open behind it any more, or the frame showed its home

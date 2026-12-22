@@ -341,8 +341,8 @@ async function waitForDockCount(app, workspaceId, expected, description, timeout
 
 async function waitForVisibleApp(app, anchorId, expected, description) {
   await app.waitFor(async () => {
-    assertEq(await evalOn(app, anchorId, "backend.currentVisibleApp"), expected,
-             "backend.currentVisibleApp");
+    assertEq(await evalOn(app, anchorId, "backend.frame.front"), expected,
+             "backend.frame.front");
   }, { timeout: 10000, interval: 500, description });
 }
 
@@ -446,7 +446,7 @@ test("welcome: Recently Closed is hidden until an app has been closed", async (a
   if (!page) throw new Error("no WelcomeTab instance in the QML tree");
 
   const countRes = await app.inspector.send("evaluate", {
-    objectId: page.id, expression: "backend.recentlyClosedApps.length",
+    objectId: page.id, expression: "backend.home.recentlyClosedApps.length",
   });
   if (countRes.error) {
     throw new Error(`evaluate(recentlyClosedApps.length) failed: ${countRes.error}`);
@@ -559,29 +559,11 @@ test('welcome: "Discover Applications" navigates to Applications', async (app) =
   await invoke(app, button.id, "clicked", 'clicking "Discover Applications"');
   await waitForTexts(app, APPLICATIONS_TEXTS, "Applications view to render");
 
-  // The sidebar "Applications" delegate knows the section index it activates
-  // (onClicked passes _d.workspaceSections.length + index); only objects in
-  // SidebarPanel's delegate scope resolve that expression, which also tells
-  // the button apart from same-text headers.
-  const sidebarHits = await app.findByProperty("text", "Applications");
-  let appsButtonId = null;
-  let applicationsIndex = null;
-  for (const m of sidebarHits.matches ?? []) {
-    const res = await app.inspector.send("evaluate", {
-      objectId: m.id, expression: "_d.workspaceSections.length + index",
-    });
-    if (!res.error && typeof res.result === "number") {
-      appsButtonId = m.id;
-      applicationsIndex = res.result;
-      break;
-    }
-  }
-  if (appsButtonId === null) {
-    throw new Error('sidebar "Applications" button (with section index in scope) not found');
-  }
+  const appsButton = await requireObject(app, "sidebar.section.app_manager");
   await app.waitFor(async () => {
-    assertEq(await evalOn(app, appsButtonId, "backend.currentActiveSectionIndex"),
-             applicationsIndex, "backend.currentActiveSectionIndex");
+    assertEq(await evalOn(app, appsButton.id, "backend.frame.section"), "app_manager",
+             "backend.frame.section");
+    assertEq(await evalOn(app, appsButton.id, "checked"), true, "Applications button checked");
   }, { timeout: 10000, interval: 500, description: "active section to become Applications" });
 
   // What observably hides the welcome page is its host, WorkspaceArea.
@@ -632,7 +614,7 @@ test("workspace: closing the last dock brings the welcome page back", async (app
   }, { timeout: 5000, interval: 250, description: "welcome page to reappear" });
 
   await waitForTexts(app, ["Welcome to Basecamp"], "greeting to render", 5000);
-  await waitForVisibleApp(app, welcome.id, "", "currentVisibleApp to clear");
+  await waitForVisibleApp(app, welcome.id, "", "the front to clear");
 });
 
 // --- Workspace (A5) — re-clicking an open app does not create a second dock ---
@@ -658,8 +640,8 @@ test("workspace: re-clicking an open app does not create a second dock", async (
     if (Date.now() >= settleDeadline) break;
     await sleep(250);
   }
-  assertEq(await evalOn(app, welcome.id, "backend.currentVisibleApp"), FIXTURE_A.name,
-           "backend.currentVisibleApp after re-click");
+  assertEq(await evalOn(app, welcome.id, "backend.frame.front"), FIXTURE_A.name,
+           "backend.frame.front after re-click");
 
   // Fixture A's root is a plain Rectangle, so "one instance" is checked via
   // its host QQuickWidget's source and its unique payload text.
@@ -681,37 +663,37 @@ test("workspace: re-clicking an open app does not create a second dock", async (
 
 // --- Sidebar (A6) — footer shows the build type, with the version when present ---
 //
-// Expectations are derived from backend.buildVersion / backend.isPortableBuild:
+// Expectations are derived from Settings' buildVersion / portableBuild:
 // nix builds bake "0.0.0-dev" when VERSION is absent, but a non-nix build can
 // have an empty buildVersion, leaving the build-type token alone. Scoped to
 // sidebar.buildLabel because DashboardView renders its own "Dev build".
 
 test("sidebar: footer shows the build type, with the version when present", async (app) => {
   const footer = await requireObject(app, "sidebar.buildLabel");
-  const buildVersion = assertType(await evalOn(app, footer.id, "backend.buildVersion"),
-                                  "string", "backend.buildVersion");
-  const isPortable = assertType(await evalOn(app, footer.id, "backend.isPortableBuild"),
-                                "boolean", "backend.isPortableBuild");
-  const isDevPortable = assertType(await evalOn(app, footer.id, "backend.isDevPortableBuild"),
-                                   "boolean", "backend.isDevPortableBuild");
+  const buildVersion = assertType(await evalOn(app, footer.id, "backend.settings.buildVersion"),
+                                  "string", "backend.settings.buildVersion");
+  const isPortable = assertType(await evalOn(app, footer.id, "backend.settings.portableBuild"),
+                                "boolean", "backend.settings.portableBuild");
+  const isDevPortable = assertType(await evalOn(app, footer.id, "backend.settings.devPortableBuild"),
+                                   "boolean", "backend.settings.devPortableBuild");
   const text = assertType(await evalOn(app, footer.id, "text"), "string", "footer text");
 
   // Exact comparison pins the " · " separator and rejects stray suffixes.
   const token = isDevPortable ? "Dev portable" : isPortable ? "Portable" : "Dev";
   assertEq(text, buildVersion.length > 0 ? `${buildVersion} · ${token}` : token,
            `footer text (buildVersion=${JSON.stringify(buildVersion)}, ` +
-           `isPortableBuild=${isPortable})`);
+           `portableBuild=${isPortable})`);
 });
 
-// --- Sidebar (A7) — the active tile follows currentVisibleApp ---
+// --- Sidebar (A7) — the active tile follows the frame's front ---
 //
-// The tile's highlight binds `checked: modelData.name === frame.front`
-// (backend.currentVisibleApp is the same) and a section click only flips the
-// content stack, so the tile stays lit while Settings is front-most.
-// Re-clicking it goes through launchUIModule → frame.open, which presents the
-// open app: back to workspace section 0. Ends with the dock open.
+// The tile's highlight binds `checked: modelData.name === frame.front` and a
+// section click only flips the content stack, so the tile stays lit while
+// Settings is front-most. Re-clicking it goes through launchUIModule →
+// frame.open, which presents the open app: back to the workspace. Ends with
+// the dock open.
 
-test("sidebar: active tile follows currentVisibleApp across section switches", async (app) => {
+test("sidebar: active tile follows the frame's front across section switches", async (app) => {
   const welcome = await requireWelcomePage(app);
   const workspace = await requireWorkspace(app);
   const evalOnWelcome = (expression) => evalOn(app, welcome.id, expression);
@@ -721,8 +703,8 @@ test("sidebar: active tile follows currentVisibleApp across section switches", a
 
   if (!(await openFixtureA(app, "A7", welcome.id, workspace.id))) return;
   await app.waitFor(async () => {
-    assertEq(await evalOnWelcome("backend.currentActiveSectionIndex"), 0,
-             "backend.currentActiveSectionIndex after open");
+    assertEq(await evalOnWelcome("backend.frame.section"), "workspace",
+             "backend.frame.section after open");
     assertEq(await tileChecked(), true, "tile checked after open");
   }, { timeout: 5000, interval: 250, description: "workspace section active and tile lit" });
 
@@ -738,29 +720,29 @@ test("sidebar: active tile follows currentVisibleApp across section switches", a
 
   await invoke(app, settingsButton.id, "clicked", "clicking the Settings button");
   await app.waitFor(async () => {
-    if ((await evalOnWelcome("backend.currentActiveSectionIndex")) === 0) {
-      throw new Error("still on workspace section 0 after the Settings click");
+    if ((await evalOnWelcome("backend.frame.section")) === "workspace") {
+      throw new Error("still on the workspace after the Settings click");
     }
     assertEq(await settingsChecked(), true, "Settings button checked");
   }, { timeout: 10000, interval: 500, description: "Settings section to become active" });
 
   // Single-shot reads: a retried wait would mask a transient un-light.
-  assertEq(await evalOnWelcome("backend.currentVisibleApp"), FIXTURE_A.name,
-           "backend.currentVisibleApp while Settings is active");
+  assertEq(await evalOnWelcome("backend.frame.front"), FIXTURE_A.name,
+           "backend.frame.front while Settings is active");
   assertEq(await tileChecked(), true, "tile checked while Settings is active");
 
   await app.waitFor(() => clickFixtureATile(app),
     { timeout: 10000, interval: 500, description: "re-click on fixture A tile" });
   await app.waitFor(async () => {
-    assertEq(await evalOnWelcome("backend.currentActiveSectionIndex"), 0,
-             "backend.currentActiveSectionIndex after re-click");
+    assertEq(await evalOnWelcome("backend.frame.section"), "workspace",
+             "backend.frame.section after re-click");
   }, { timeout: 10000, interval: 500, description: "workspace section to reactivate" });
 
   assertEq(await tileChecked(), true, "tile checked after returning to the workspace");
   assertEq(await settingsChecked(), false, "Settings button checked after returning");
   assertEq(await evalOn(app, workspace.id, "dockCount"), 1, "WorkspaceArea.dockCount at end");
-  assertEq(await evalOnWelcome("backend.currentVisibleApp"), FIXTURE_A.name,
-           "backend.currentVisibleApp at end");
+  assertEq(await evalOnWelcome("backend.frame.front"), FIXTURE_A.name,
+           "backend.frame.front at end");
 });
 
 // --- Opening an app (A33) — an installed app is presented once ---
@@ -1015,8 +997,8 @@ test("settings: Dashboard shows version, build type and commit list", async (app
   }, { timeout: 10000, interval: 500, description: "Dashboard view to become visible" });
 
   // An empty buildVersion is valid (dirty local builds bake "").
-  const buildVersion = assertType(await evalOn(app, dashboard.id, "backend.buildVersion"),
-                                  "string", "backend.buildVersion");
+  const buildVersion = assertType(await evalOn(app, dashboard.id, "backend.settings.buildVersion"),
+                                  "string", "backend.settings.buildVersion");
   const commitCount = await evalOn(app, dashboard.id, "backend.settings.buildCommits.length");
   if (typeof commitCount !== "number" || commitCount < 1) {
     throw new Error(`backend.settings.buildCommits.length=${JSON.stringify(commitCount)} (expected ≥ 1)`);
@@ -1029,8 +1011,8 @@ test("settings: Dashboard shows version, build type and commit list", async (app
       `backend.settings.buildCommits[0] name=${JSON.stringify(firstName)} ` +
       `commit=${JSON.stringify(firstCommit)} (expected non-empty strings)`);
   }
-  const isPortable = assertType(await evalOn(app, dashboard.id, "backend.isPortableBuild"),
-                                "boolean", "backend.isPortableBuild");
+  const isPortable = assertType(await evalOn(app, dashboard.id, "backend.settings.portableBuild"),
+                                "boolean", "backend.settings.portableBuild");
 
   // One walk over the view: flat text flags, plus each commit row's name and
   // hash, by their objectNames, in order, wherever the row's layout puts them.
@@ -1065,7 +1047,7 @@ test("settings: Dashboard shows version, build type and commit list", async (app
           `no text equal to buildVersion=${JSON.stringify(buildVersion)} in the Dashboard view`);
       }
     } else if (snap.versionLabelVisible !== false) {
-      throw new Error('the "Version" row is visible although backend.buildVersion is empty');
+      throw new Error('the "Version" row is visible although backend.settings.buildVersion is empty');
     }
     if (snap.hasCommits !== true) {
       throw new Error('"Commits" heading not found in the Dashboard view');
@@ -1085,7 +1067,7 @@ test("settings: Dashboard shows version, build type and commit list", async (app
     if (hasExpected !== true || hasOther !== false) {
       throw new Error(
         `build-type texts: "${expectedType}"=${hasExpected} "${otherType}"=${hasOther} ` +
-        `(isPortableBuild=${isPortable}; expected the matching one alone)`);
+        `(portableBuild=${isPortable}; expected the matching one alone)`);
     }
   }, { timeout: 10000, interval: 500,
        description: "Dashboard to render version, build type and commit rows" });
@@ -1865,7 +1847,7 @@ test("recent apps: opened again it is recent; unloading what it runs on keeps it
     }, { timeout: 10000, interval: 300, description: "fixture A, then dep_user_app, recent" });
 
     // Opened again while it runs: in front again.
-    await evalOn(app, welcome.id, `backend.onAppLauncherClicked("dep_user_app")`);
+    await evalOn(app, welcome.id, `backend.frame.open("dep_user_app")`);
     await app.waitFor(async () => {
       assertEq((await names("recentApps"))[0], "dep_user_app", "the most recent app");
     }, { timeout: 10000, interval: 300, description: "dep_user_app recent again" });
@@ -2942,7 +2924,7 @@ test("window: Cmd+M minimize action is wired (macOS only)", async (app) => {
 // Window::showHideWindow hides the QMainWindow only: the WorkspaceArea and its
 // dock widgets stay alive, so a hidden-then-restored window still shows the
 // app that was open. A hide that tore the docks down would read dockCount 0
-// and currentVisibleApp "" after the restore (what closing looks like, A4).
+// and the front "" after the restore (what closing looks like, A4).
 // Leaves the workspace as found: the dock is closed only if it was closed at
 // the start, so the intents block sees what it would have seen.
 
@@ -3017,11 +2999,11 @@ test("apps inspector: unloading the visible app closes its dock", async (app) =>
   // ModuleStatusBadge renders) rather than from the table's text: the model
   // is instantiated whatever section is current.
   await waitForDockCount(app, workspace.id, 0, "unload to close fixture A's dock");
-  await waitForVisibleApp(app, welcome.id, "", "currentVisibleApp to clear after unload");
+  await waitForVisibleApp(app, welcome.id, "", "the front to clear after unload");
   await expectUiModuleRow(app, welcome.id, FIXTURE_A.name, false, "after unload");
 
   // The welcome page is back once the workspace section is current again.
-  await evalOn(app, welcome.id, "backend.setCurrentActiveSectionIndex(0)");
+  await evalOn(app, welcome.id, 'backend.frame.go("workspace")');
   await app.waitFor(async () => {
     if (await welcomePageHidden(app, welcome.id)) {
       throw new Error("welcome page is still hidden after the unload");
@@ -3134,20 +3116,20 @@ async function providerMarker(app, which) {
   return typeof r.result === "string" ? r.result : "";
 }
 
-// backend.currentVisibleApp — "which app is the user actually looking at".
+// backend.frame.front — "which app is the user actually looking at".
 //
 // Read through the overlay root because it lives in the SHELL's engine, where
 // `backend` is a context property; a fixture's anchor is in the plugin's own
 // engine and has no `backend` at all. This is the observable auto-return moves,
 // so every assertion below turns on it.
-async function currentVisibleApp(app) {
+async function frontApp(app) {
   const overlay = await app.inspector.send("findByProperty", {
     property: "objectName", value: "overlayDialogs",
   });
   if (!overlay.matches || !overlay.matches.length)
     throw new Error("shell overlay not found — cannot read backend state");
   const r = await app.inspector.send("evaluate", {
-    objectId: overlay.matches[0].id, expression: "backend.currentVisibleApp",
+    objectId: overlay.matches[0].id, expression: "backend.frame.front",
   });
   return typeof r.result === "string" ? r.result : "";
 }
@@ -3165,7 +3147,7 @@ async function dispatchToManualProvider(app, anchor, intent) {
     { timeout: 8000, interval: 250, description: "confirmation dialog" });
 
   await app.waitFor(async () => {
-    const visible = await currentVisibleApp(app);
+    const visible = await frontApp(app);
     if (visible !== "intent_provider_manual")
       throw new Error(`shell is on "${visible}", not the provider`);
   }, { timeout: 45000, interval: 500, description: "dispatch moved the user" });
@@ -3325,7 +3307,7 @@ test("intents: answering a request returns the user to the caller", async (app) 
   await clickInManualProvider(app, "btnComplete");
 
   await app.waitFor(async () => {
-    const visible = await currentVisibleApp(app);
+    const visible = await frontApp(app);
     if (visible !== "intent_requester_demo")
       throw new Error(`still on "${visible}" — the user was never brought back`);
   }, { timeout: 20000, interval: 250, description: "returned to the requester" });
@@ -3348,7 +3330,7 @@ test("intents: cancelling also returns the user to the caller", async (app) => {
   await clickInManualProvider(app, "btnCancel");
 
   await app.waitFor(async () => {
-    const visible = await currentVisibleApp(app);
+    const visible = await frontApp(app);
     if (visible !== "intent_requester_demo")
       throw new Error(`still on "${visible}" after a cancel`);
   }, { timeout: 20000, interval: 250, description: "returned after cancel" });
@@ -3492,7 +3474,7 @@ test("intents: a package confirmation closes when its request ends, and the next
   const welcome = await findByObjectName(app.inspector, "welcomePage.greeting");
   if (!welcome) throw new Error("no welcomePage.greeting to reach the backend through");
   // App Manager asks too; it waits behind the confirmation on screen.
-  await evalOn(app, welcome.id, '(backend.setCurrentActiveSectionIndex(1), "applications")');
+  await evalOn(app, welcome.id, '(backend.frame.go("app_manager"), "applications")');
   let appManager = null;
   await app.waitFor(async () => {
     appManager = await findByObjectName(app.inspector, "appManager");
@@ -3541,7 +3523,7 @@ test("intents: a hand-off leaves the user where it took them", async (app) => {
   // misbehaving, because the wrong behaviour is merely late, not absent.
   await new Promise((resolve) => setTimeout(resolve, 1500));
 
-  const visible = await currentVisibleApp(app);
+  const visible = await frontApp(app);
   if (visible !== "intent_provider_manual")
     throw new Error(
       `a hand-off bounced the user to "${visible}" — the whole point is that ` +

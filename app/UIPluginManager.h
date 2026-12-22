@@ -12,6 +12,7 @@
 #include <memory>
 
 #include "utils/HostProfile.h"
+#include "utils/ParkedLoad.h"
 #include "RecentAppsStore.h"
 #include "logos_api.h"
 #include "logos_api_client.h"
@@ -225,6 +226,9 @@ signals:
 
     // Asked to load an app that is open: Basecamp's frame shows it.
     void presentAppRequested(const QString& name);
+    // A load waiting for the installed packages to be read, replaced by a
+    // later one: that app won't come.
+    void parkedLoadDropped(const QString& name);
     // The profile's apps to open are loading; `first` is the one to show.
     void startupAppsOpened(const QString& first);
 
@@ -352,9 +356,8 @@ private:
     static bool isBackendNameFor(const QString& appName, const QString& backend);
     PackageCoordinator*    m_packageCoordinator;    // not owned (sibling Qt child); nullable until setPackageCoordinator
 
-    // Load parked on dependencyDataReadyChanged; empty when idle. Last click
-    // wins.
-    QString                 m_pendingGatedLoadName;
+    // Load parked on dependencyDataReadyChanged. Last click wins.
+    ParkedLoad              m_parkedLoad;
     QMetaObject::Connection m_pendingGatedLoadConn;
     bool                    m_startupAppsOpened = false;
     QMetaObject::Connection m_startupOpenConn;

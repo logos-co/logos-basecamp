@@ -155,7 +155,7 @@ test("intents_module: only the Package Manager may ask to confirm an install", a
   await waitForText(app, "requester.status", "Status: #8 clicked: error: unavailable");
   if (!sessionLog().includes("refused basecamp.packages.confirm_install from intent_module_requester_backend"))
     throw new Error("the confirmation was not refused by the restriction");
-  if (await shellEval(app, "backend.currentActiveSectionIndex") !== 0)
+  if (await shellEval(app, "backend.frame.section") !== "workspace")
     throw new Error("the refused confirmation moved the shell");
 });
 
@@ -190,7 +190,7 @@ test("intents_module: Basecamp loads it again after it dies, and claims it again
 
 async function waitForVisibleApp(app, name, description, timeout = 30000) {
   await app.waitFor(async () => {
-    const visible = await shellEval(app, "backend.currentVisibleApp");
+    const visible = await shellEval(app, "backend.frame.front");
     if (visible !== name) throw new Error(`visible: ${visible}`);
   }, { timeout, interval: 250, description });
 }
@@ -275,8 +275,8 @@ test("intents_module: Basecamp's search nothing provides falls back to its secti
 test("intents_module: Basecamp provides its own intents through it", async (app) => {
   await click(app, "requester.openSettings");
   await app.waitFor(async () => {
-    const section = await shellEval(app, "backend.currentActiveSectionIndex");
-    if (section !== 3) throw new Error(`section ${section}`);
+    const section = await shellEval(app, "backend.frame.section");
+    if (section !== "settings") throw new Error(`section ${section}`);
   }, { timeout: 15000, interval: 250, description: "Settings to open" });
   await waitForText(app, "requester.status", "Status: #11 clicked: ok");
 });

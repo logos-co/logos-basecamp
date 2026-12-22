@@ -214,7 +214,7 @@ test("module backend: an app cannot take over an installed module's name", async
   for (const name of ["hijack_by_name", "hijack_by_plugin"]) {
     await evalBackend(`backend.loadUiModule(${JSON.stringify(name)})`);
     await app.waitFor(async () => {
-      if (JSON.parse(await evalBackend("JSON.stringify(backend.loadingModules)")).includes(name))
+      if (JSON.parse(await evalBackend("JSON.stringify(backend.frame.loadingApps)")).includes(name))
         throw new Error(`${name} still loading`);
     }, { timeout: 30000, interval: 500, description: `${name}'s load to finish` });
     if ((await app.findByProperty("objectName", `${name}.root`)).matches?.length)

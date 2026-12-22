@@ -202,12 +202,12 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operati
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `currentActiveSectionIndex` | int | Currently selected navigation section |
-| `sections` | QVariantList | Navigation entries (Dashboard, Modules, Settings, apps) |
-| `uiModules` | QVariantList | Discovered UI Apps with load status |
-| `coreModules` | QVariantList | Discovered Logos Modules with load status and CPU/memory stats |
-| `launcherApps` | QVariantList | UI Apps available for launching |
-| `currentVisibleApp` | QString | Currently focused UI App name |
+| `settings` | QObject | Settings' part of Basecamp's API (`SettingsService`) |
+| `home` | QObject | Home's part (`HomeService`) |
+| `frame` | QObject | The frame's part (`FrameService`): open apps, the app in front, the section shown, launcher apps |
+| `appsModel` | QAbstractItemModel | Catalog rows with their installed state |
+| `appsLoading` | bool | True until the first catalog fetch has finished |
+| `onboardingRequired`, `online`, `storageState`, `storageError` | bool / QString | First-run onboarding and the offline and Storage notices |
 
 **Key Methods:**
 
