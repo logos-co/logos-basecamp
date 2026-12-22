@@ -105,12 +105,26 @@ inline Scanned scan(const QString& text)
     return out;
 }
 
+// QML's `import` and a JavaScript file's `.import`; group 1 is what it imports
+// (a module's name without a trailing `;`).
+inline const QRegularExpression& importLine()
+{
+    static const QRegularExpression import(QStringLiteral("^[ \\t]*\\.?import[ \\t]+(\"[^\"\\n]*\"|[\\w.]+)"),
+                                           QRegularExpression::MultilineOption);
+    return import;
+}
+
+// A quoted import of a file or folder beside the importer: no path, no "..", no URL.
+inline bool importsBeside(const QString& quoted)
+{
+    return !quoted.contains(QLatin1Char('/')) && !quoted.contains(QLatin1String(".."))
+        && !quoted.contains(QLatin1Char(':'));
+}
+
 // Qt, the design system, and Basecamp's modules that are not a shell.
 inline bool importAllowed(const QString& what)
 {
-    if (what.startsWith(QLatin1Char('"')))
-        return !what.contains(QLatin1Char('/')) && !what.contains(QLatin1String(".."))
-            && !what.contains(QLatin1Char(':'));
+    if (what.startsWith(QLatin1Char('"'))) return importsBeside(what);
     for (const char* prefix : {"Qt", "Logos.", "Basecamp.Common", "Basecamp.Icons",
                                "Basecamp.Backend", "Basecamp.Installer"})
         if (what.startsWith(QLatin1String(prefix))) return true;
@@ -135,10 +149,7 @@ inline QStringList crossings(const QString& name, const QString& text, const Pag
 {
     QStringList found;
     const Scanned scanned = scan(text);
-    // QML's `import` and a JavaScript file's `.import`.
-    static const QRegularExpression import(QStringLiteral("^[ \\t]*\\.?import[ \\t]+(\"[^\"\\n]*\"|\\S+)"),
-                                           QRegularExpression::MultilineOption);
-    for (auto it = import.globalMatch(scanned.code); it.hasNext();) {
+    for (auto it = importLine().globalMatch(scanned.code); it.hasNext();) {
         const auto m = it.next();
         if (!importAllowed(m.captured(1)))
             found << QStringLiteral("%1:%2: imports %3")

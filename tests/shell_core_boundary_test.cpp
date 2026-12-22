@@ -129,41 +129,46 @@ QStringList crossings(const QString& file, const QString& text, const QStringLis
     return found;
 }
 
-// A quoted include found in none of `dirs`; "../" can't climb out of one.
+// An include that leaves `dirs`: one in quotes found in none of them, one in
+// quotes or <> that "../" takes out of the folder it was found through (each is
+// an include directory), or one in <> that is a file of app/'s, which compiles
+// only if app/ became an include directory. Any other in <> is Qt's or the system's.
 QStringList includesOutside(const QString& file, const QString& text, const QStringList& dirs)
 {
     QStringList found;
-    static const QRegularExpression include(QStringLiteral(R"re(^\s*#\s*include\s*"([^"]+)")re"),
+    static const QRegularExpression include(QStringLiteral("^[ \\t]*#[ \\t]*include[ \\t]*([\"<])([^\">]+)[\">]"),
                                             QRegularExpression::MultilineOption);
     const QString code = boundary_check::scan(text).code;
     for (auto it = include.globalMatch(code); it.hasNext();) {
         const auto m = it.next();
-        const QString header = m.captured(1);
-        const bool known = std::any_of(dirs.begin(), dirs.end(), [&](const QString& dir) {
-            const QString found = QFileInfo(dir + QLatin1Char('/') + header).canonicalFilePath();
-            return !found.isEmpty()
-                && found.startsWith(QDir(dir).canonicalPath() + QLatin1Char('/'));
-        });
-        if (!known)
+        const bool quoted = m.captured(1) == QLatin1String("\"");
+        const QString header = m.captured(2);
+        bool inside = false, leaves = false;
+        for (const QString& dir : dirs) {
+            const QString path = QFileInfo(dir + QLatin1Char('/') + header).canonicalFilePath();
+            if (path.isEmpty()) continue;
+            (path.startsWith(QDir(dir).canonicalPath() + QLatin1Char('/')) ? inside : leaves) = true;
+        }
+        if (!inside && QFileInfo::exists(QStringLiteral(BASECAMP_SRC_DIR "/") + header)) leaves = true;
+        if (leaves || (quoted && !inside))
             found << QStringLiteral("%1:%2: includes %3").arg(file)
                          .arg(boundary_check::lineOf(code, m.capturedStart())).arg(header);
     }
     return found;
 }
 
-// A QML import other than Qt's, the design system's and `modules`.
+// A QML import or a JavaScript `.import` other than Qt's, the design system's,
+// `modules` and a file beside it.
 QStringList importsOutside(const QString& file, const QString& text, const QStringList& modules)
 {
     QStringList found;
-    static const QRegularExpression import(QStringLiteral(R"re(^\s*import\s+("[^"]*"|[\w.]+))re"),
-                                           QRegularExpression::MultilineOption);
     const QString code = boundary_check::scan(text).code;
-    for (auto it = import.globalMatch(code); it.hasNext();) {
+    for (auto it = boundary_check::importLine().globalMatch(code); it.hasNext();) {
         const auto m = it.next();
         const QString what = m.captured(1);
         const bool allowed = what.startsWith(QLatin1String("Qt"))
             || what.startsWith(QLatin1String("Logos.")) || modules.contains(what)
-            || (what.startsWith(QLatin1Char('"')) && !what.contains(QLatin1Char('/')));
+            || (what.startsWith(QLatin1Char('"')) && boundary_check::importsBeside(what));
         if (!allowed)
             found << QStringLiteral("%1:%2: imports %3").arg(file)
                          .arg(boundary_check::lineOf(code, m.capturedStart())).arg(what);
@@ -353,13 +358,23 @@ private slots:
             "#include <QWidget>\n");
         QCOMPARE(includesOutside("Shell.cpp", code, {dir, kCommon, kInterfaces}),
                  QStringList{"Shell.cpp:4: includes MainUIBackend.h"});
-        // app/interfaces/../FrameService.h is there, but outside the interfaces.
+        // app/interfaces/../FrameService.h is there, but outside the interfaces,
+        // in quotes or in <>, as app/interfaces/ is an include directory.
         const QString climbing = QStringLiteral(
             "#include \"../FrameService.h\"\n"
-            "#include \"../../app/utils/HostProfile.h\"\n");
+            "#include \"../../app/utils/HostProfile.h\"\n"
+            "#include <../FrameService.h>\n"
+            "#include <ShellCore.h>\n"
+            "\n"
+            "// app/ as an include directory\n"
+            "#include <MainUIBackend.h>\n"
+            "#include <utils/HostProfile.h>\n");
         QCOMPARE(includesOutside("Shell.cpp", climbing, {dir, kCommon, kInterfaces}),
                  (QStringList{"Shell.cpp:1: includes ../FrameService.h",
-                              "Shell.cpp:2: includes ../../app/utils/HostProfile.h"}));
+                              "Shell.cpp:2: includes ../../app/utils/HostProfile.h",
+                              "Shell.cpp:3: includes ../FrameService.h",
+                              "Shell.cpp:7: includes MainUIBackend.h",
+                              "Shell.cpp:8: includes utils/HostProfile.h"}));
         const QString qml = QStringLiteral(
             "import QtQuick\n"
             "import Logos.Controls\n"
@@ -367,10 +382,23 @@ private slots:
             "import Basecamp.Legacy\n"
             "import Basecamp.Tabs\n"
             "import \"../../app/qml\"\n"
-            "import \"Parts.js\" as Parts\n");
+            "import \"Parts.js\" as Parts\n"
+            "import \"..\"\n"
+            "import \"qrc:App\"\n"
+            "import Basecamp.Home;\n");
         QCOMPARE(importsOutside("Shell.qml", qml, modulesIn(kCommon) + modulesIn(dir)),
                  (QStringList{"Shell.qml:5: imports Basecamp.Tabs",
-                              "Shell.qml:6: imports \"../../app/qml\""}));
+                              "Shell.qml:6: imports \"../../app/qml\"",
+                              "Shell.qml:8: imports \"..\"",
+                              "Shell.qml:9: imports \"qrc:App\""}));
+        // A JavaScript file imports with `.import`.
+        const QString js = QStringLiteral(
+            ".pragma library\n"
+            ".import \"Words.js\" as Words\n"
+            ".import \"../../app/Helpers.js\" as Helpers\n"
+            ".import QtQuick 2.15 as QQ\n");
+        QCOMPARE(importsOutside("Shell.js", js, modulesIn(kCommon) + modulesIn(dir)),
+                 QStringList{"Shell.js:3: imports \"../../app/Helpers.js\""});
     }
 };
 
