@@ -5,8 +5,8 @@ import Logos.Icons
 import Logos.Theme
 
 // Directory imports, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Shell"
+import "../../shell-common/Basecamp/Settings"
 import Basecamp.Backend 1.0
 import Basecamp.Common
 

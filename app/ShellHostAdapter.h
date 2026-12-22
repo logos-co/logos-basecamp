@@ -10,8 +10,9 @@ class MainUIBackend;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ShellHostAdapter — the host's side of the shell boundary. Implements
-// IShellHost over MainUIBackend and translates its five signals into
-// IShellObserver calls; every operation is a one-line delegation.
+// IShellHost over MainUIBackend and translates its two view signals into
+// IShellObserver calls. Everything else the shell asks goes through Basecamp's
+// API on the backend object (`frame`, `home`, `settings`).
 //
 // It exists so the shell never names MainUIBackend, whose header pulls in
 // the models and logos_api.h — none of which a Qt-only shell could compile
@@ -29,14 +30,6 @@ public:
 
     // ── IShellHost ──────────────────────────────────────────────────────────
     QObject* backendObject() override;
-    int      currentSectionIndex() const override;
-    void     setCurrentSectionIndex(int index) override;
-    void     openApp(const QString& name) override;
-    void     loadUiModule(const QString& name) override;
-    void     unloadUiModule(const QString& name) override;
-    void     restartUiModule(const QString& name) override;
-    void     setCurrentVisibleApp(const QString& name) override;
-    QString  displayNameFor(const QString& name) const override;
     QString  themesDirectory() const override;
     void     setObserver(IShellObserver* observer) override;
 

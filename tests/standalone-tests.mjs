@@ -34,8 +34,8 @@ test("standalone: the sidebar offers only Settings", async (app) => {
   // Manager's "Applications" heading is in the tree even when not offered.
   const count = async (name) =>
     ((await app.findByProperty("objectName", name)).matches ?? []).length;
-  if (await count("sidebar.section.3") !== 1) throw new Error("Settings is not in the sidebar");
-  for (const [section, label] of [[1, "Applications"], [2, "Package Manager"]]) {
+  if (await count("sidebar.section.settings") !== 1) throw new Error("Settings is not in the sidebar");
+  for (const [section, label] of [["app_manager", "Applications"], ["package_manager", "Package Manager"]]) {
     if (await count(`sidebar.section.${section}`) !== 0)
       throw new Error(`"${label}" is in the sidebar of a standalone host`);
   }

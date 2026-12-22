@@ -935,7 +935,7 @@ results.push(await runTest("install: reinstalling the same version — wording a
     // (ui-tests.mjs, waitForVisibleApp); the workspace itself is a C++ widget
     // and only its scalar dockCount is read there.
     const greeting = await app.requireObject("welcomePage.greeting");
-    const visibleApp = () => app.evalOn(greeting, "backend.currentVisibleApp");
+    const visibleApp = () => app.evalOn(greeting, "backend.frame.front");
     assertEq(await app.evalOn(workspace, "dockCount"), 0, "workspace.dockCount before opening the app");
     await app.click(TILE);
     const dockDeadline = Date.now() + 30000;
@@ -947,12 +947,12 @@ results.push(await runTest("install: reinstalling the same version — wording a
       if ((await app.evalOn(workspace, "dockCount")) === 1) break;
       if (Date.now() >= dockDeadline) {
         throw new Error(`workspace.dockCount did not reach 1 within 30 s of clicking ${TILE} ` +
-                        `(currentVisibleApp=${JSON.stringify(await visibleApp())})`);
+                        `(front=${JSON.stringify(await visibleApp())})`);
       }
       await sleep(250);
     }
     await app.waitFor(async () => {
-      assertEq(await visibleApp(), "test_qml_only", "backend.currentVisibleApp");
+      assertEq(await visibleApp(), "test_qml_only", "backend.frame.front");
     }, { timeout: 10000, interval: 500, description: "the reinstalled app to become front-most" });
     const PAYLOAD_TEXT = "Test QML Only (test_qml_only) v0.1.1";
     await app.waitFor(async () => { await app.expectTexts([PAYLOAD_TEXT]); },
@@ -997,7 +997,7 @@ results.push(await runTest("install: downgrade gate leads with warning wording",
     // The evaluate anchor with `backend` in scope that survives dock churn
     // (ui-tests.mjs, waitForVisibleApp).
     const greeting = await app.requireObject("welcomePage.greeting");
-    const visibleApp = () => app.evalOn(greeting, "backend.currentVisibleApp");
+    const visibleApp = () => app.evalOn(greeting, "backend.frame.front");
     const dockCount = () => app.evalOn(workspace, "dockCount");
     // Clicks the tile and waits for the app's dock to be front-most and its
     // payload text to render. A load failure is reported as one. The
@@ -1018,12 +1018,12 @@ results.push(await runTest("install: downgrade gate leads with warning wording",
         if ((await dockCount()) === 1) break;
         if (Date.now() >= dockDeadline) {
           throw new Error(`workspace.dockCount did not reach 1 within 30 s of clicking ${TILE} for ${what} ` +
-                          `(currentVisibleApp=${JSON.stringify(await visibleApp())})`);
+                          `(front=${JSON.stringify(await visibleApp())})`);
         }
         await sleep(250);
       }
       await app.waitFor(async () => {
-        assertEq(await visibleApp(), "test_qml_only", "backend.currentVisibleApp");
+        assertEq(await visibleApp(), "test_qml_only", "backend.frame.front");
       }, { timeout: 10000, interval: 500, description: `${what} to become front-most` });
       await app.waitFor(async () => { await app.expectTexts([payloadText]); },
         { timeout: 20000, interval: 500, description: `${what} to render ${JSON.stringify(payloadText)}` });
@@ -1192,7 +1192,7 @@ results.push(await runTest("install: cancelling the upgrade gate keeps the old v
     // The evaluate anchor with `backend` in scope that survives dock churn
     // (ui-tests.mjs, waitForVisibleApp).
     const greeting = await app.requireObject("welcomePage.greeting");
-    const visibleApp = () => app.evalOn(greeting, "backend.currentVisibleApp");
+    const visibleApp = () => app.evalOn(greeting, "backend.frame.front");
     const dockCount = () => app.evalOn(workspace, "dockCount");
     // The three dialogs a cancelled upgrade must not raise, by name, for the
     // watches below.
@@ -1281,12 +1281,12 @@ results.push(await runTest("install: cancelling the upgrade gate keeps the old v
       if ((await dockCount()) === 1) break;
       if (Date.now() >= dockDeadline) {
         throw new Error(`workspace.dockCount did not reach 1 within 30 s of clicking ${TILE} ` +
-                        `(currentVisibleApp=${JSON.stringify(await visibleApp())})`);
+                        `(front=${JSON.stringify(await visibleApp())})`);
       }
       await sleep(250);
     }
     await app.waitFor(async () => {
-      assertEq(await visibleApp(), "test_qml_only", "backend.currentVisibleApp");
+      assertEq(await visibleApp(), "test_qml_only", "backend.frame.front");
     }, { timeout: 10000, interval: 500, description: "the 0.1.1 app to become front-most" });
     await app.waitFor(async () => { await app.expectTexts([TEXT_0_1_1]); },
       { timeout: 20000, interval: 500, description: `the 0.1.1 app to render ${JSON.stringify(TEXT_0_1_1)}` });
@@ -1312,7 +1312,7 @@ results.push(await runTest("install: cancelling the upgrade gate keeps the old v
     // Nothing moved: the dock is still the one 0.1.1 app, still rendering
     // its payload; the manifest is as installed.
     assertEq(await dockCount(), 1, "workspace.dockCount after the cancel");
-    assertEq(await visibleApp(), "test_qml_only", "backend.currentVisibleApp after the cancel");
+    assertEq(await visibleApp(), "test_qml_only", "backend.frame.front after the cancel");
     if (!(await textRendered(TEXT_0_1_1))) {
       throw new Error(`${JSON.stringify(TEXT_0_1_1)} no longer renders after cancelling the upgrade`);
     }
@@ -1769,7 +1769,7 @@ results.push(await runTest("install and uninstall: App Manager asks, Basecamp's 
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     // A click shows what installing it brings; Install there asks Basecamp.
     const tile = await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
@@ -1840,7 +1840,7 @@ results.push(await runTest("trust: another catalogue's package under a name in L
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const tile = await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
     await app.waitFor(async () => {
@@ -1878,7 +1878,7 @@ results.push(await runTest("trust: App Manager in a build its developer made doe
       return skipTest("a build Logos publishes reserves the names");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const tile = await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
     await app.waitFor(async () => {
@@ -1911,7 +1911,7 @@ if (repo.close) await repo.close();
 results.push(await runTest("uninstall: App Manager removes an app and what only it needed",
   async ({ app, userDir }) => {
     const greeting = await app.requireObject("welcomePage.greeting");
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const tile = await app.requireObject("appManager.app.orphan_app", APP_MANAGER_WAIT_MS);
     await app.evalOn(tile, "detailsRequested(appData.name, appData.repositoryUrl)");
     const uninstall = await app.requireObject("appManager.details.uninstall", 30000);
@@ -1966,7 +1966,7 @@ results.push(await runTest("reinstall: a dependency that drifted is all App Mana
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     const confirmGate = async () => {
       const gate = await app.requireObject(INSTALL_GATE);
@@ -2032,7 +2032,7 @@ results.push(await runTest("pick: the version picked in App Manager for what an 
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     const tile = await app.requireObject("appManager.app.pin_app", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
@@ -2097,7 +2097,7 @@ results.push(await runTest("first gate: its rows name the repository and the opt
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     const tile = await app.requireObject("appManager.app.first_app", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
@@ -2127,7 +2127,7 @@ results.push(await runTest("leave: Applications and Package Manager start afresh
     const greeting = await app.requireObject("welcomePage.greeting");
     const views = [
       { name: "Applications", prefix: "appManager",
-        open: () => app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)") },
+        open: () => app.evalOn(greeting, "backend.frame.go('app_manager')") },
       { name: "Package Manager", prefix: "pmui", open: () => openPackageManager(app) },
     ];
     for (const view of views) {
@@ -2139,7 +2139,7 @@ results.push(await runTest("leave: Applications and Package Manager start afresh
       assertEq(await app.evalOn(header, "searchText"), "zzz", `${view.name}'s search, before leaving`);
       assertEq(await app.evalOn(panel, "panelOpen"), true, `${view.name}'s details, before leaving`);
 
-      await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+      await app.evalOn(greeting, "backend.frame.go('workspace')");
       await view.open();
       await app.waitFor(async () => {
         assertEq(await app.evalOn(panel, "panelOpen"), false, `${view.name}'s details`);
@@ -2167,9 +2167,9 @@ results.push(await runTest("own request: Basecamp's Install shows the app in App
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(own.repo.url)})`);
     // App Manager has the app in its catalogue before it is asked.
-    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)");
+    await app.evalOn(greeting, "backend.frame.go('app_manager')");
     await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
-    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+    await app.evalOn(greeting, "backend.frame.go('workspace')");
 
     await app.evalOn(greeting, `(backend.openApp("test_qml_only", "", true), "sent")`);
     const gate = await app.requireObject(INSTALL_GATE);
@@ -2177,7 +2177,7 @@ results.push(await runTest("own request: Basecamp's Install shows the app in App
       assertEq(await app.evalOn(gate, "visible"), true, `${INSTALL_GATE} visible`);
     }, { timeout: 30000, interval: 300, description: "the install gate to open" });
     assertEq(await app.evalOn(gate, "requesterName"), "app_manager_ui", "the gate's requester");
-    assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 1, "the section in front");
+    assertEq(await app.evalOn(greeting, "backend.frame.section"), "app_manager", "the section in front");
     await app.waitFor(async () => {
       const name = await app.requireObject("appManager.details.name", 10000);
       assertEq(await app.evalOn(name, "text"), "Test QML Only", "the app App Manager shows");
@@ -2216,7 +2216,7 @@ results.push(await runTest("pick an optional: the version picked in App Manager 
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     const tile = await app.requireObject("appManager.app.opt_app", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
@@ -2276,7 +2276,7 @@ results.push(await runTest("fresh plan: a removal let through after an install i
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     const askToInstall = async (name) => {
       const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
@@ -2349,7 +2349,7 @@ results.push(await runTest("swap: an install that replaces an open package unloa
     const fetched = () => repo.requests.filter((p) => p.endsWith(".lgx"));
     const greeting = await app.requireObject("welcomePage.greeting");
     const isLoaded = (name) => app.evalOn(greeting,
-      `JSON.stringify(backend.launcherApps.filter(a => a.name === ${JSON.stringify(name)}).map(a => a.isLoaded))`);
+      `JSON.stringify(backend.frame.launcherApps.filter(a => a.name === ${JSON.stringify(name)}).map(a => a.isLoaded))`);
     const gate = await app.requireObject(INSTALL_GATE);
     const confirm = async (name) => {
       await app.waitFor(async () => {
@@ -2363,7 +2363,7 @@ results.push(await runTest("swap: an install that replaces an open package unloa
     };
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     // uses_shared, on shared_dep 1.0.0 as picked in its details.
     const usesTile = await app.requireObject("appManager.app.uses_shared", APP_MANAGER_WAIT_MS);
@@ -2387,7 +2387,7 @@ results.push(await runTest("swap: an install that replaces an open package unloa
     }, { timeout: 30000, interval: 300, description: "shared_dep to open" });
 
     // needs_new takes shared_dep to 2.0.0 under it.
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const newTile = await app.requireObject("appManager.app.needs_new", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: newTile.id, method: "clicked" });
     await clickDetailsInstall(app);
@@ -2452,9 +2452,9 @@ results.push(await runTest("two repositories: an app picked from the second inst
       assertEq(await app.evalOn(greeting, `${urls}.every(u => backend.settings.repositories.some(r => r.url === u))`),
                true, "both repositories added");
     }, { timeout: 30000, interval: 300, description: "both repositories" });
-    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(1)");
+    await app.evalOn(greeting, "backend.frame.go('app_manager')");
     await app.requireObject("appManager.app.test_qml_only", APP_MANAGER_WAIT_MS);
-    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+    await app.evalOn(greeting, "backend.frame.go('workspace')");
 
     await app.evalOn(greeting, `(backend.openApp("test_qml_only", ${JSON.stringify(second.url)}, true), "sent")`);
     const gate = await app.requireObject(INSTALL_GATE);
@@ -2488,7 +2488,7 @@ async function endedChangeLetsTheNextThrough(app, userDir, { repo, keep, then, a
   const greeting = await app.requireObject("welcomePage.greeting");
   await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  await app.evalOn(greeting, `backend.frame.go('app_manager')`);
   const gate = await app.requireObject(INSTALL_GATE);
   const install = async (name) => {
     const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
@@ -2599,7 +2599,7 @@ results.push(await runTest("package row: Package Manager shows a package from th
     await app.evalOn(greeting,
       `(backend.home.installPackage("row_module", ${JSON.stringify(packageRow.repo.url)}), "sent")`);
     await app.waitFor(async () => {
-      assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 2, "the section in front");
+      assertEq(await app.evalOn(greeting, "backend.frame.section"), "package_manager", "the section in front");
       const header = await app.requireObject("pmui.header", 10000);
       assertEq(await app.evalOn(header, "searchText"), "row_module", "Package Manager's search");
     }, { timeout: 30000, interval: 300, description: "Package Manager to show row_module" });
@@ -2616,11 +2616,11 @@ results.push(await runTest("install offer: Package Manager shows a package an of
     await openPackageManager(app);
     const header = await app.requireObject("pmui.header", APP_MANAGER_WAIT_MS);
     await app.evalOn(header, "openSearch('zzz')");
-    await app.evalOn(greeting, "backend.setCurrentActiveSectionIndex(0)");
+    await app.evalOn(greeting, "backend.frame.go('workspace')");
 
     await app.evalOn(greeting, '(backend.beginIntentInstall("row_module"), "sent")');
     await app.waitFor(async () => {
-      assertEq(await app.evalOn(greeting, "backend.currentActiveSectionIndex"), 2, "the section in front");
+      assertEq(await app.evalOn(greeting, "backend.frame.section"), "package_manager", "the section in front");
       assertEq(await app.evalOn(header, "searchText"), "row_module", "Package Manager's search");
     }, { timeout: 30000, interval: 300, description: "Package Manager to show row_module" });
   }, packageRow.skip ? { skip: packageRow.skip } : { env: packageRow.repo.env }));
@@ -2640,7 +2640,7 @@ async function firstOnItsWay(app, repo, { held, first = "first_app" }) {
   const greeting = await app.requireObject("welcomePage.greeting");
   await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  await app.evalOn(greeting, `backend.frame.go('app_manager')`);
   const gate = await app.requireObject(INSTALL_GATE);
   const openGate = async (name) => {
     const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
@@ -2875,7 +2875,7 @@ results.push(await runTest("two publishers: trusting one, the gate still asks ab
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(twoPublishers.repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const fetched = (name) =>
       JSON.stringify(twoPublishers.repo.requests.filter((p) => p.includes(name) && p.endsWith(".lgx")));
     const openDetails = async (name, line) => {
@@ -3070,7 +3070,7 @@ results.push(await runTest("across apps: Package Manager's Install waits for App
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const gate = await app.requireObject(INSTALL_GATE);
     const tile = await app.requireObject("appManager.app.first_app", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
@@ -3164,7 +3164,7 @@ results.push(await runTest("done while open: an approval made after the change b
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     const gate = await app.requireObject(INSTALL_GATE);
     const tile = await app.requireObject("appManager.app.first_app", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
@@ -3254,7 +3254,7 @@ results.push(await runTest("refresh: Settings' Refresh fetches the indexes again
     const greeting = await app.requireObject("welcomePage.greeting");
     await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
     await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
 
     const tile = await app.requireObject("appManager.app.refresh_app", APP_MANAGER_WAIT_MS);
     await app.send("callMethod", { objectId: tile.id, method: "clicked" });
@@ -3276,7 +3276,7 @@ results.push(await runTest("refresh: Settings' Refresh fetches the indexes again
     }, { timeout: 60000, interval: 300, description: "the refresh to finish" });
     if (indexReads() <= before) throw new Error("Refresh fetched no index");
 
-    await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+    await app.evalOn(greeting, `backend.frame.go('app_manager')`);
     await app.evalOn(await app.requireObject("appManager.app.refresh_app"), "openDetails()");
     const action = await app.requireObject("appManager.details.action", 30000);
     await app.waitFor(async () => {
@@ -3449,7 +3449,7 @@ async function openMatrixAppManager(app, repo, name) {
   const greeting = await app.requireObject("welcomePage.greeting");
   await app.evalOn(greeting, `backend.settings.setDownloadSource("http")`);
   await app.evalOn(greeting, `backend.settings.addRepository(${JSON.stringify(repo.url)})`);
-  await app.evalOn(greeting, `backend.setCurrentActiveSectionIndex(1)`);
+  await app.evalOn(greeting, `backend.frame.go('app_manager')`);
   const tile = await app.requireObject(`appManager.app.${name}`, APP_MANAGER_WAIT_MS);
   // The repository's row: a copy that is none of its releases is listed
   // under "local" too.
@@ -3965,8 +3965,8 @@ for (const c of searchedCases) {
         const loadFailed = await app.findByObjectName(LOAD_FAILED);
         if (loadFailed && (await app.evalOn(loadFailed, "visible")) === true)
           throw new Error(`searched_app failed to load: ${await app.evalOn(loadFailed, "errorMessage")}`);
-        assertEq(await app.evalOn(greeting, "backend.currentVisibleApp"), "searched_app",
-                 "backend.currentVisibleApp");
+        assertEq(await app.evalOn(greeting, "backend.frame.front"), "searched_app",
+                 "backend.frame.front");
         await app.expectTexts([`Searched App (searched_app) v${c.opens}`]);
       }, { timeout: 30000, interval: 300, description: "searched_app to open" });
       const gate = await app.findByObjectName(INSTALL_GATE);

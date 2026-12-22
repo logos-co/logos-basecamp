@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // First-run onboarding, driven through its own buttons. What matters is which
 // download source each route reports, and that a storage failure never changes

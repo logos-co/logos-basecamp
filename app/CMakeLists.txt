@@ -340,13 +340,15 @@ set(PROJECT_SOURCES
     interfaces/BasecampModelRoles.h
     resources.qrc
 
-    # The host side of the shell boundary. The shell itself lives in ../src and
-    # builds as the main_ui plugin; this image never compiles a line of it.
+    # The host side of the shell boundary. The shell itself (Legacy, in
+    # ../shells/legacy, on ../shell-common) builds as the main_ui plugin;
+    # this image never compiles a line of it.
     ShellHostAdapter.cpp
 
     MainUIBackend.cpp
     SettingsService.cpp
     HomeService.cpp
+    FrameService.cpp
     AppsFilterProxy.cpp
     ShellIntents.cpp
 
@@ -423,7 +425,8 @@ if(WIN32)
     set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
-# The UI shell's eight qt_add_qml_module targets live in ../src. They are STATIC
+# The UI shell's eight qt_add_qml_module targets live in ../shell-common and
+# ../shells/legacy. They are STATIC
 # modules registering their types from a static initializer, so they link into
 # the main_ui plugin — the image that loads the QML — not this executable.
 target_include_directories(LogosBasecamp PRIVATE

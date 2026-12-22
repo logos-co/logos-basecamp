@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import, not `import Basecamp.Settings` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 TestCase {
     name: "RepositoryContract"

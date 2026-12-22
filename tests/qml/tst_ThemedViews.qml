@@ -4,9 +4,9 @@ import QtTest
 import Logos.Theme
 
 // Directory imports: see tst_IntentInstallDialog.qml.
-import "../../src/Basecamp/Settings"
-import "../../src/Basecamp/Shell"
-import "../../src/Basecamp/Sidebar"
+import "../../shell-common/Basecamp/Settings"
+import "../../shell-common/Basecamp/Shell"
+import "../../shells/legacy/Basecamp/Legacy"
 import Basecamp.Backend 1.0
 
 // Regression guard for logos-basecamp#546: parts of the shell had hardcoded
@@ -34,7 +34,7 @@ TestCase {
         id: welcomeComp
         OnboardingWelcome {
             width: testCase.width; height: testCase.height
-            logo: Qt.resolvedUrl("../../src/Basecamp/Icons/logos-lambda.svg")
+            logo: Qt.resolvedUrl("../../shell-common/Basecamp/Icons/logos-lambda.svg")
         }
     }
 

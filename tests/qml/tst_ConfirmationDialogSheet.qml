@@ -6,7 +6,7 @@ import Logos.Theme
 import Basecamp.Backend 1.0
 
 // Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 import "FitChecks.js" as FitChecks
 
 // The confirmations Basecamp shows before a change, and its notices, in a

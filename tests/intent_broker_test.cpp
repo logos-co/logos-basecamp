@@ -224,6 +224,7 @@ private slots:
     void testChooserResolutionDispatches();
     void testChooserCancelIsCancelled();
     void testActivationQueueLoadsOnce();
+    void testAppThatWontComeEndsEachQueuedRequestOnce();
     void testProviderFreeTextBecomesFailed();
     void testAmbiguousNeverReachesTheEnvelope();
     void testProviderDeathIsUnavailableNotFailed();
@@ -782,6 +783,56 @@ void TestIntentBroker::testActivationQueueLoadsOnce()
     broker.onAppReady(QStringLiteral("wallet_a"));
     spin(60);
     QCOMPARE(walletA.requests.size(), 2);        // both drained
+}
+
+void TestIntentBroker::testAppThatWontComeEndsEachQueuedRequestOnce()
+{
+    // Requests queued on a provider that won't come (its load failed, was
+    // refused or replaced) each end once, unavailable, and the queue goes with
+    // them: told again, nothing more ends, and a later request starts the
+    // provider again rather than waiting on a load nobody is making.
+    QTemporaryDir root;
+    IntentRegistry registry;
+    buildOneProviderWorld(root, registry);
+
+    FakePresenter presenter;   // wallet_a NOT loaded
+    IntentBroker broker(&registry, &presenter);
+    broker.setTimeouts(5000, 5000, 20);
+
+    FakeChooser chooser;
+    broker.setChooser(&chooser);
+
+    FakeEndpoint chatEndpoint, walletA;
+    broker.registerEndpoint(QStringLiteral("chat_ui"), &chatEndpoint);
+    broker.registerEndpoint(QStringLiteral("wallet_a"), &walletA);
+
+    submitAndConfirm(broker, chooser, &chatEndpoint, QStringLiteral("req-1"),
+                     QStringLiteral("wallet.send"), QStringLiteral("wallet_a"));
+    submitAndConfirm(broker, chooser, &chatEndpoint, QStringLiteral("req-2"),
+                     QStringLiteral("wallet.send"), QStringLiteral("wallet_a"));
+    QCOMPARE(presenter.ensureCalls.size(), 1);
+
+    broker.onAppUnavailable(QStringLiteral("wallet_a"));
+    broker.onAppUnavailable(QStringLiteral("wallet_a"));
+    spin(60);
+    QStringList ended;
+    for (const auto& result : chatEndpoint.results) {
+        QCOMPARE(result.second.value(QStringLiteral("error")).toString(),
+                 QStringLiteral("unavailable"));
+        ended << result.first;
+    }
+    ended.sort();
+    QCOMPARE(ended, (QStringList{QStringLiteral("req-1"), QStringLiteral("req-2")}));
+
+    submitAndConfirm(broker, chooser, &chatEndpoint, QStringLiteral("req-3"),
+                     QStringLiteral("wallet.send"), QStringLiteral("wallet_a"));
+    QCOMPARE(presenter.ensureCalls.size(), 2);   // started again
+
+    presenter.loaded << QStringLiteral("wallet_a");
+    broker.onAppReady(QStringLiteral("wallet_a"));
+    spin(60);
+    QCOMPARE(walletA.requests.size(), 1);        // the new one only
+    QCOMPARE(chatEndpoint.results.size(), 2);
 }
 
 void TestIntentBroker::testProviderFreeTextBecomesFailed()
@@ -1997,7 +2048,7 @@ void TestIntentBroker::testDialogOpenedDuringDwellSuppressesTheReturn()
 
 void TestIntentBroker::testShellAnsweringDuringDeliveryIsSafe()
 {
-    // ContentViews.qml answers settings.open/apps.open from its own handler.
+    // NavigationIntents.qml answers settings.open/apps.open from its own handler.
     QTemporaryDir root;
     IntentRegistry registry;
     const QString chat = writeApp(root, QStringLiteral("chat"),

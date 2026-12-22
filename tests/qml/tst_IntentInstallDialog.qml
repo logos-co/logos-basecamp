@@ -6,7 +6,7 @@ import Logos.Theme
 // into main_ui as a qt_add_qml_module, so there is no importable module here —
 // only the source directory. The design system it depends on IS linked, via
 // Logos::DesignSystem in this suite's CMakeLists.
-import "../../src/Basecamp/Shell" 
+import "../../shell-common/Basecamp/Shell" 
 
 // The install-suggestion dialog, instantiated for real rather than mocked. The
 // integration suite cannot reach it: raising it needs a catalog entry for an

@@ -76,7 +76,7 @@ public:
         // its theme files from fixtures/themes.
         QCoreApplication::setOrganizationName("Logos");
         QCoreApplication::setApplicationName("BasecampQmlTests");
-        // The app's controls style (MainShellView sets Basic), not the platform's.
+        // The app's controls style (the shell plugin sets Basic), not the platform's.
         if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
             qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
 #ifdef HAVE_LOGOS_DESIGN_SYSTEM

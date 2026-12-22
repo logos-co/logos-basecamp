@@ -1,10 +1,9 @@
 // What stops a confirmation going ahead on what it wasn't planned over: a
-// read of the installed packages that failed (FreshReads), a plan approved
-// for later whose packages or their dependents changed since (PlanBasis),
-// and which app is on screen (isFrontmost). From basecamp#578's review.
+// read of the installed packages that failed (FreshReads), and a plan
+// approved for later whose packages or their dependents changed since
+// (PlanBasis). From basecamp#578's review.
 
 #include "utils/FreshReads.h"
-#include "utils/Frontmost.h"
 #include "utils/PlanBasis.h"
 
 #include <QTest>
@@ -153,21 +152,6 @@ private slots:
         // Installed when it was approved, with no row of its own, and removed since.
         releases["app_backend"] = "";
         QCOMPARE(changed(), QStringLiteral("app_backend"));
-    }
-
-    // A section app is on screen when its section is, whatever workspace app
-    // was shown last. It used to need to be that app too, so App Manager's
-    // section never counted as App Manager being on screen.
-    void aSectionAppIsFrontmostWhenItsSectionIs()
-    {
-        const int workspace = 0, apps = 1;
-        QVERIFY(isFrontmost("app_manager_ui", apps, apps, workspace, "wallet_ui"));
-        QVERIFY(isFrontmost("app_manager_ui", apps, apps, workspace, ""));
-        QVERIFY(!isFrontmost("app_manager_ui", apps, workspace, workspace, "app_manager_ui"));
-        QVERIFY(isFrontmost("wallet_ui", -1, workspace, workspace, "wallet_ui"));
-        QVERIFY(!isFrontmost("wallet_ui", -1, apps, workspace, "wallet_ui"));
-        QVERIFY(!isFrontmost("wallet_ui", -1, workspace, workspace, "chat_ui"));
-        QVERIFY(!isFrontmost("", -1, workspace, workspace, ""));
     }
 };
 

@@ -103,7 +103,7 @@ private:
     FixtureListModel m_modules;
 };
 
-class FixtureBackend;
+class FixtureFrame;
 
 // Home's part, in place of HomeService (`backend.home`). The catalogue is the
 // backend's `apps`; searching filters it by name and description.
@@ -117,7 +117,8 @@ class FixtureHome : public QObject {
     Q_PROPERTY(QVariantList recentlyClosedApps READ recentlyClosedApps NOTIFY recentlyClosedAppsChanged)
 
 public:
-    FixtureHome(const QJsonObject& fixture, QAbstractItemModel* catalog, FixtureBackend* backend);
+    FixtureHome(const QJsonObject& fixture, QAbstractItemModel* catalog, FixtureFrame* frame,
+                QObject* parent = nullptr);
 
     bool catalogAvailable() const;
     bool catalogLoading() const;
@@ -147,41 +148,74 @@ private:
 
     QJsonObject         m_fixture;
     QAbstractItemModel* m_catalog;
-    FixtureBackend*     m_backend;
+    FixtureFrame*       m_frame;
+};
+
+// The frame's part, in place of FrameService (`backend.frame`). No app opens
+// in the preview: there are no rows, and opening one only says so. Every
+// section is offered, and going to one shows it.
+class FixtureFrame : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QAbstractItemModel* apps READ apps CONSTANT)
+    Q_PROPERTY(QString front READ front NOTIFY frontChanged)
+    Q_PROPERTY(QString section READ section NOTIFY sectionChanged)
+    Q_PROPERTY(QStringList sections READ sections CONSTANT)
+    Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
+    Q_PROPERTY(QStringList loadingApps READ loadingApps NOTIFY loadingAppsChanged)
+    Q_PROPERTY(QStringList stoppedApps READ stoppedApps NOTIFY stoppedAppsChanged)
+    Q_PROPERTY(QVariantMap build READ build CONSTANT)
+
+public:
+    explicit FixtureFrame(const QJsonObject& fixture, QObject* parent = nullptr);
+
+    QAbstractItemModel* apps() const { return const_cast<FixtureListModel*>(&m_apps); }
+    QString front() const;
+    QString section() const { return m_section; }
+    QStringList sections() const;
+    QVariantList launcherApps() const;
+    QStringList loadingApps() const;
+    QStringList stoppedApps() const { return {}; }
+    QVariantMap build() const;
+    Q_INVOKABLE QString sectionApp(const QString& section) const;
+
+    Q_INVOKABLE bool open(const QString& name);
+    Q_INVOKABLE bool close(const QString& name);
+    Q_INVOKABLE bool reopen(const QString& name);
+    Q_INVOKABLE bool bringToFront(const QString& name);
+    Q_INVOKABLE bool go(const QString& section);
+
+signals:
+    void frontChanged();
+    void sectionChanged();
+    void launcherAppsChanged();
+    void loadingAppsChanged();
+    void stoppedAppsChanged();
+
+private:
+    QJsonObject      m_fixture;
+    FixtureListModel m_apps;
+    QString          m_section = QStringLiteral("workspace");
 };
 
 // The QObject the shell binds to, in place of MainUIBackend.
 //
-// Surface derived by enumerating what src/Basecamp/**.qml reads. No Logos.
+// Surface derived by enumerating what shell-common/Basecamp/**.qml and
+// shells/*/Basecamp/**.qml read. No Logos.
 class FixtureBackend : public QObject {
     Q_OBJECT
-    Q_PROPERTY(int currentActiveSectionIndex READ currentActiveSectionIndex WRITE setCurrentActiveSectionIndex NOTIFY currentActiveSectionIndexChanged)
     Q_PROPERTY(QAbstractItemModel* appsModel READ appsModel CONSTANT)
     Q_PROPERTY(QObject* settings READ settings CONSTANT)
     Q_PROPERTY(QObject* home READ home CONSTANT)
-    Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
-    Q_PROPERTY(QString currentVisibleApp READ currentVisibleApp NOTIFY currentVisibleAppChanged)
-    Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
-    Q_PROPERTY(QString buildVersion READ buildVersion CONSTANT)
-    Q_PROPERTY(bool isPortableBuild READ isPortableBuild CONSTANT)
-    Q_PROPERTY(bool isDevPortableBuild READ isDevPortableBuild CONSTANT)
-    Q_PROPERTY(bool isMockBackend READ isMockBackend CONSTANT)
+    Q_PROPERTY(QObject* frame READ frame CONSTANT)
     Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsLoadingChanged)
 
 public:
     explicit FixtureBackend(const QJsonObject& fixture, QObject* parent = nullptr);
 
-    int currentActiveSectionIndex() const;
     QAbstractItemModel* appsModel() const;
     QObject* settings() const;
     QObject* home() const;
-    QVariantList launcherApps() const;
-    QString currentVisibleApp() const;
-    QStringList loadingModules() const;
-    QString buildVersion() const;
-    bool isPortableBuild() const;
-    bool isDevPortableBuild() const;
-    bool isMockBackend() const;
+    QObject* frame() const;
     bool appsLoading() const;
 
     Q_INVOKABLE QString displayNameFor(const QString& moduleName) const;
@@ -195,25 +229,13 @@ public:
     Q_INVOKABLE void openApp(const QString& name, const QString& repositoryUrl, bool allowFastLaunch = true);
     Q_INVOKABLE void requestCatalog();
 
-    // Not QML-bound: the shell reaches this through IShellHost.
-    void setCurrentVisibleApp(const QString& name);
-
-public slots:
-    void setCurrentActiveSectionIndex(int index);
-    void onAppLauncherClicked(const QString& appName);
-
 signals:
     void appsLoadingChanged();
-    void currentActiveSectionIndexChanged();
-    void currentVisibleAppChanged();
-    void launcherAppsChanged();
-    void loadingModulesChanged();
 
 private:
     QJsonObject      m_fixture;
     FixtureListModel m_apps;
     FixtureSettings  m_settings;
     FixtureHome      m_home;
-    int              m_sectionIndex = 0;
-    QString          m_currentVisibleApp;
+    FixtureFrame     m_frame;
 };

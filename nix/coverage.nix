@@ -12,11 +12,11 @@
 #
 # Scope caveat: gcovr only sees files that were compiled into the test
 # binaries. Sources no unit test links at all (PackageCoordinator,
-# UIPluginManager, PluginLoader, MainUIBackend app-side; LegacyFrame and
-# MainShellView shell-side) produce no
-# .gcno and therefore do NOT appear in the report as 0% — the percentage here
-# is "coverage of the code under unit test", not of all of app/. Adding a
-# source to tests/CMakeLists.txt is what pulls it into the denominator.
+# UIPluginManager, PluginLoader, MainUIBackend app-side; Legacy's
+# LegacyShellView shell-side) produce no .gcno and therefore do NOT appear
+# in the report as 0% — the percentage here is "coverage of the code under
+# unit test", not of all of app/. Adding a source to tests/CMakeLists.txt
+# is what pulls it into the denominator.
 { pkgs, src, basecampInstallerCommon, logosPackageHeaders, logosPackageLib, logosPackageManagerLibrary, logosViewModuleRuntimeSrc, logosDesignSystem
 , failUnderLine ? 0, failUnderBranch ? 0 }:
 
@@ -90,16 +90,16 @@ pkgs.stdenv.mkDerivation {
     mkdir -p $out
 
     # --filter keeps the report to production code (the tests' own translation
-    # units and CMake's *_autogen moc stubs are excluded). BOTH trees are
-    # listed: the shell split moved ModulesFilterProxy, InstallEnums,
-    # ShortcutBridge and WorkspaceArea into src/, and all four are still
-    # compiled into unit-test binaries via tests/CMakeLists.txt's srcdeps.
-    # With app/ alone their .gcno/.gcda were produced and then discarded, so
-    # four of the ten test binaries contributed nothing to the numbers.
+    # units and CMake's *_autogen moc stubs are excluded). EVERY tree is
+    # listed: the host (app/), what the shells share (shell-common/) and each
+    # shell (shells/), all compiled into unit-test binaries via
+    # tests/CMakeLists.txt's srcdeps. A tree left out has its .gcno/.gcda
+    # produced and then discarded, so its tests contribute nothing.
     gcovr \
       --root "$PWD" \
       --filter 'app/' \
-      --filter 'src/' \
+      --filter 'shell-common/' \
+      --filter 'shells/' \
       --exclude '.*_autogen.*' \
       --gcov-executable "${gcovExecutable}" \
       --exclude-unreachable-branches \

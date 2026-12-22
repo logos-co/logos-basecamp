@@ -26,17 +26,21 @@ class ShellTextFillTest : public QObject
 private slots:
     void shell_sentences_are_filled_in_one_pass()
     {
-        const QString shellDir =
-            QFileInfo(QStringLiteral(__FILE__)).absoluteDir().filePath(QStringLiteral("../src"));
-        QVERIFY2(QFileInfo(shellDir).isDir(), qPrintable(shellDir));
+        // shell-common and every shell.
+        QStringList paths;
+        for (const char* dir : {"../shell-common", "../shells"}) {
+            const QString shellDir =
+                QFileInfo(QStringLiteral(__FILE__)).absoluteDir().filePath(QLatin1String(dir));
+            QVERIFY2(QFileInfo(shellDir).isDir(), qPrintable(shellDir));
+            QDirIterator it(shellDir, {QStringLiteral("*.qml"), QStringLiteral("*.js")},
+                            QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) paths << it.next();
+        }
 
         const QString arg = QStringLiteral(".arg(");
         QStringList found;
         int files = 0;
-        QDirIterator it(shellDir, {QStringLiteral("*.qml"), QStringLiteral("*.js")},
-                        QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString path = it.next();
+        for (const QString& path : paths) {
             QFile f(path);
             QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
             ++files;

@@ -4,7 +4,7 @@ import Basecamp.Backend
 import Logos.Theme
 
 // Directory import, not `import Basecamp.Home` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Home"
+import "../../shell-common/Basecamp/Home"
 
 // The welcome page's app tile: a name that uses the cell rather than the icon
 // under it, and a badge that is part of the tile.

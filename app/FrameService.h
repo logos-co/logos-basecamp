@@ -1,0 +1,180 @@
+#pragma once
+
+#include "ShellSections.h"
+
+#include <QAbstractListModel>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <memory>
+
+// What the frame's service asks of the rest of Basecamp. MainUIBackend
+// implements it over UIPluginManager; the unit test with a fake.
+class FrameHost {
+public:
+    virtual ~FrameHost() = default;
+
+    virtual QVariantList launcherApps() const = 0;
+    virtual QStringList loadingApps() const = 0;
+    // Falls back to `name`.
+    virtual QString displayNameFor(const QString& name) const = 0;
+    // The ShellSection `name` is shown as here, or -1: it goes in the workspace.
+    virtual int sectionOf(const QString& name) const = 0;
+    // At once; the service waits a turn before it asks.
+    virtual void load(const QString& name) = 0;
+    // Basecamp asks first if other apps run on it.
+    virtual void unload(const QString& name) = 0;
+    virtual void restart(const QString& name) = 0;
+    // Opened again while it runs: a recent app.
+    virtual void reopened(const QString& name) = 0;
+};
+
+// The open apps, one row each, in the order they opened: FrameService's
+// `apps`. Rows are only added and removed, never moved or reset.
+class FrameApps : public QAbstractListModel
+{
+    Q_OBJECT
+
+public:
+    enum Role {
+        NameRole = Qt::UserRole + 1,
+        TitleRole,
+        // "workspace", or the section it is shown as (ShellSection::nameOf).
+        SectionRole,
+        // Its backend stopped; reopening it comes as a new row.
+        StoppedRole,
+    };
+
+    struct App {
+        QString name;
+        QString title;
+        int section = ShellSection::Workspace;
+        bool stopped = false;
+    };
+
+    using QAbstractListModel::QAbstractListModel;
+
+    int rowCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    // Null if it isn't open.
+    const App* find(const QString& name) const;
+    QStringList stopped() const;
+
+    void add(const App& app);
+    // False if it wasn't open.
+    bool remove(const QString& name);
+    // False if it isn't open, or stopped already.
+    bool setStopped(const QString& name);
+
+private:
+    int rowOf(const QString& name) const;
+
+    QList<App> m_apps;
+};
+
+// The frame's part of Basecamp's API (basecamp.api.frame.v1): the open apps,
+// the one in front and the section shown, and Basecamp's rules for changing
+// them. The shell reads it as `backend.frame` and draws it; how it looks is
+// the shell's, what happens is Basecamp's, so each shell's frame behaves the
+// same. contracts/basecamp_api_frame.lidl.
+class FrameService : public QObject {
+    Q_OBJECT
+
+    // The Qt base, so the shell needn't name FrameApps. Read-only.
+    Q_PROPERTY(QAbstractItemModel* apps READ apps CONSTANT)
+    Q_PROPERTY(QString front READ front NOTIFY frontChanged)
+    Q_PROPERTY(QString section READ section NOTIFY sectionChanged)
+    Q_PROPERTY(QStringList sections READ sections CONSTANT)
+    Q_PROPERTY(QVariantList launcherApps READ launcherApps NOTIFY launcherAppsChanged)
+    Q_PROPERTY(QStringList loadingApps READ loadingApps NOTIFY loadingAppsChanged)
+    Q_PROPERTY(QStringList stoppedApps READ stoppedApps NOTIFY stoppedAppsChanged)
+    Q_PROPERTY(QVariantMap build READ build CONSTANT)
+
+public:
+    // `sections`: the ShellSections offered, in order. `build`: version,
+    // kind, standalone, mocked.
+    FrameService(QList<int> sections, QVariantMap build, std::unique_ptr<FrameHost> host,
+                 QObject* parent = nullptr);
+    ~FrameService() override;
+
+    QAbstractItemModel* apps() const;
+    QString front() const { return m_front; }
+    QString section() const { return ShellSection::nameOf(m_section); }
+    QStringList sections() const;
+    QVariantList launcherApps() const;
+    QStringList loadingApps() const;
+    QStringList stoppedApps() const;
+    QVariantMap build() const { return m_build; }
+    Q_INVOKABLE QString sectionApp(const QString& section) const;
+
+    // Each answers whether Basecamp took it.
+    Q_INVOKABLE bool open(const QString& name);
+    Q_INVOKABLE bool close(const QString& name);
+    Q_INVOKABLE bool reopen(const QString& name);
+    Q_INVOKABLE bool bringToFront(const QString& name);
+    Q_INVOKABLE bool go(const QString& section);
+
+    // ── Basecamp's own, not the API's ──────────────────────────────────────
+    bool goTo(int section);
+    bool isOpen(const QString& name) const;
+    // Its view arrived; a new view of an open app replaces it.
+    void appOpened(const QString& name);
+    // Its row goes, its view once this returns; the app in front stays, as a
+    // new view of it may follow.
+    void appGoing(const QString& name);
+    // appGoing, and it is no longer in front.
+    void appClosed(const QString& name);
+    void appStopped(const QString& name);
+    // Its load failed, was refused or was replaced (utils/AppNotComing.h). If
+    // it was on its way to the front, what was in front before comes back, if
+    // still open; if it is the app of the section shown and not asked for
+    // again, the workspace shows.
+    void appFailed(const QString& name);
+    // An open app shown wherever it is: its section, or the workspace with it
+    // in front.
+    void present(const QString& name);
+    // The app this start opens first (standalone mode's): its section, or in
+    // front once it arrives. Nothing if it neither opened nor is on its way.
+    void startWith(const QString& name);
+    // On screen now: a section app while its section is shown, a workspace
+    // app while it is in front and the workspace shown.
+    bool isOnScreen(const QString& name) const;
+
+signals:
+    void frontChanged();
+    void sectionChanged();
+    void launcherAppsChanged();
+    void loadingAppsChanged();
+    void stoppedAppsChanged();
+
+private:
+    QString sectionAppOf(int section) const;
+    // After the call that asked has returned: a click's view may go with it.
+    // Loading from then on; asked again meanwhile, once.
+    void load(const QString& name);
+    bool isLoading(const QString& name) const;
+    bool isOnItsWay(const QString& name) const;
+    void setFront(const QString& name);
+    // In front on its way, remembering what it is in front of.
+    void waitFor(const QString& name);
+    // Announced even if it is in front already: the frame's own word of what
+    // it shows may come a turn late.
+    void announceFront(const QString& name);
+
+    const QList<int> m_sections;
+    const QVariantMap m_build;
+    const std::unique_ptr<FrameHost> m_host;
+    FrameApps* const m_apps;
+    QString m_front;
+    // In front before the app on its way, for if it doesn't come.
+    QString m_behind;
+    // Asked to load, not asked of the host yet.
+    QStringList m_asked;
+    int m_section = ShellSection::Workspace;
+};

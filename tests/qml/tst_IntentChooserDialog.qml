@@ -4,7 +4,7 @@ import QtTest
 // Directory import, not `import Basecamp.Shell`: the shell's QML is compiled
 // into main_ui as a qt_add_qml_module, so there is no importable module here —
 // only the source directory.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // The provider chooser, instantiated for real.
 //
