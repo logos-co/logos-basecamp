@@ -4,6 +4,9 @@
 
 #include <QDebug>
 #include <QMetaObject>
+#include <QPointer>
+#include <QSet>
+#include <QTimer>
 
 // ── FrameApps ───────────────────────────────────────────────────────────────
 
@@ -56,11 +59,26 @@ QStringList FrameApps::stopped() const
     return names;
 }
 
-void FrameApps::add(const App& app)
+QStringList FrameApps::inWorkspace() const
 {
-    const int row = int(m_apps.size());
+    QStringList names;
+    for (const App& app : m_apps)
+        if (app.section == ShellSection::Workspace) names << app.name;
+    return names;
+}
+
+QStringList FrameApps::names() const
+{
+    QStringList names;
+    for (const App& app : m_apps) names << app.name;
+    return names;
+}
+
+void FrameApps::add(const App& app, int row)
+{
+    if (row < 0 || row > m_apps.size()) row = int(m_apps.size());
     beginInsertRows({}, row, row);
-    m_apps.append(app);
+    m_apps.insert(row, app);
     endInsertRows();
 }
 
@@ -93,6 +111,10 @@ FrameService::FrameService(QList<int> sections, QVariantMap build,
     , m_host(std::move(host))
     , m_apps(new FrameApps(this))
 {
+    // Kept as they change, for a shell that reopens them at the next start.
+    connect(m_apps, &QAbstractItemModel::rowsInserted, this, &FrameService::keepOpenAppsNow);
+    connect(m_apps, &QAbstractItemModel::rowsRemoved, this, &FrameService::keepOpenAppsNow);
+    connect(this, &FrameService::frontChanged, this, &FrameService::keepOpenAppsNow);
 }
 
 FrameService::~FrameService() = default;
@@ -243,12 +265,19 @@ void FrameService::appOpened(const QString& name)
     appGoing(name);
     const int section = m_host->sectionOf(name);
     const QString title = m_host->displayNameFor(name);
+    // One back from the last quit takes its place among the others.
+    const bool back = m_reopening.contains(name);
     m_apps->add({name, title.isEmpty() ? name : title,
-                 section >= 0 ? section : int(ShellSection::Workspace), false});
+                 section >= 0 ? section : int(ShellSection::Workspace), false},
+                back ? keptPlace(m_apps->names(), name) : -1);
     if (section >= 0) return;
-    // A new app shows, in the workspace, in front.
-    goTo(ShellSection::Workspace);
-    announceFront(name);
+    // A new app shows, in the workspace, in front; one back from the last
+    // quit only if asked for meanwhile.
+    if (!back || name == m_front) {
+        goTo(ShellSection::Workspace);
+        announceFront(name);
+    }
+    reopenEnded(name);
 }
 
 void FrameService::appGoing(const QString& name)
@@ -284,6 +313,8 @@ void FrameService::appFailed(const QString& name)
     if (name == sectionAppOf(m_section) && !isLoading(name)) goTo(ShellSection::Workspace);
     // Unless the person moved on, what was in front before comes back.
     if (name == m_front) setFront(isOpen(m_behind) ? m_behind : QString());
+    // Before the reopen starts, one replaced at start is still to reopen.
+    if (m_reopenStarted) reopenEnded(name);
 }
 
 void FrameService::present(const QString& name)
@@ -321,4 +352,106 @@ bool FrameService::isOnScreen(const QString& name) const
     // A section's app is on screen with its section, whichever app is in front.
     if (const int section = m_host->sectionOf(name); section >= 0) return m_section == section;
     return m_front == name && m_section == ShellSection::Workspace;
+}
+
+// ── The apps open at the last quit ──────────────────────────────────────────
+
+void FrameService::keepOpenApps(std::unique_ptr<OpenAppsStore> store)
+{
+    m_kept = std::move(store);
+    if (!m_kept) return;
+    m_lastQuit = m_kept->apps();
+    // The last start reopened them and didn't get far, a crash most likely:
+    // forgotten now, or a start whose shell doesn't ask clears the mark and
+    // the next one reopens them again.
+    if (m_kept->reopening()) {
+        qWarning().noquote() << "FrameService: not reopening" << m_lastQuit.names.join(", ")
+                             << "- the start that last reopened them didn't get"
+                             << m_reopenSettleMs / 1000 << "s in";
+        m_lastStartUnfinished = true;
+        m_lastQuit = {};
+        keepOpenAppsNow();
+        m_kept->setReopening(false);
+    }
+}
+
+void FrameService::stopKeepingOpenApps()
+{
+    // What is open now, even if nothing changed this session.
+    keepOpenAppsNow();
+    m_quitting = true;
+    // A quit isn't a crash, however soon.
+    if (m_kept) m_kept->setReopening(false);
+}
+
+bool FrameService::restoreApps()
+{
+    if (!m_kept || m_restoreAsked || m_lastStartUnfinished) return false;
+    m_restoreAsked = true;
+    // Kept as they were until they come: a quit meanwhile leaves them to reopen.
+    for (const QString& name : std::as_const(m_lastQuit.names))
+        if (!isOpen(name)) m_reopening << name;
+    keepOpenAppsNow();
+    m_host->whenAppsKnown([self = QPointer<FrameService>(this)]() {
+        if (self) QMetaObject::invokeMethod(self, &FrameService::reopenLastQuit, Qt::QueuedConnection);
+    });
+    return true;
+}
+
+void FrameService::reopenLastQuit()
+{
+    if (m_quitting) return;
+    QSet<QString> startable;
+    for (const QVariant& row : m_host->launcherApps()) {
+        const QVariantMap app = row.toMap();
+        if (!app.value(QStringLiteral("hasMissingDeps")).toBool())
+            startable << app.value(QStringLiteral("name")).toString();
+    }
+    // Uninstalled or unable to start meanwhile, or a section's app now.
+    m_reopening.removeIf([&](const QString& name) {
+        return !startable.contains(name) || m_host->sectionOf(name) >= 0;
+    });
+    m_reopenStarted = true;
+    keepOpenAppsNow();
+    if (m_reopening.isEmpty()) return;
+    m_kept->setReopening(true);
+    // Not through open(): they come without taking the front.
+    const QStringList names = m_reopening;
+    for (const QString& name : names)
+        if (!isLoading(name)) load(name);
+}
+
+void FrameService::reopenEnded(const QString& name)
+{
+    if (!m_reopening.removeOne(name) || !m_reopenStarted || !m_reopening.isEmpty() || m_quitting)
+        return;
+    // Unless the person or a link put another app in front meanwhile; shown
+    // once the workspace is.
+    if (m_front.isEmpty() && isOpen(m_lastQuit.front)) setFront(m_lastQuit.front);
+    keepOpenAppsNow();
+    QTimer::singleShot(m_reopenSettleMs, this, [this]() {
+        if (!m_quitting) m_kept->setReopening(false);
+    });
+}
+
+void FrameService::keepOpenAppsNow()
+{
+    if (!m_kept || m_quitting) return;
+    QStringList names = m_apps->inWorkspace();
+    for (const QString& name : std::as_const(m_reopening))
+        if (!names.contains(name)) names.insert(keptPlace(names, name), name);
+    // While they come, the one in front at the quit, unless another is now.
+    QString front = names.contains(m_front) ? m_front : QString();
+    if (front.isEmpty() && !m_reopening.isEmpty() && names.contains(m_lastQuit.front))
+        front = m_lastQuit.front;
+    m_kept->setApps({names, front});
+}
+
+int FrameService::keptPlace(const QStringList& names, const QString& name) const
+{
+    // Before the first one kept after it.
+    const qsizetype at = m_lastQuit.names.indexOf(name);
+    for (int i = 0; i < names.size(); ++i)
+        if (m_lastQuit.names.indexOf(names.at(i)) > at) return i;
+    return int(names.size());
 }

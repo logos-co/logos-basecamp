@@ -1,4 +1,4 @@
-// srcdeps: FrameService.cpp
+// srcdeps: FrameService.cpp OpenAppsStore.cpp
 //
 // The frame's part of Basecamp's API on its own, over a fake host: the open
 // apps, the app in front, the section shown, and Basecamp's rules for each
@@ -9,6 +9,7 @@
 #include <QAbstractItemModelTester>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QtTest/QtTest>
 
 namespace {
@@ -35,6 +36,19 @@ QList<Row> rows(const FrameService& frame)
                    index.data(roles.key("section")).toString(), index.data(roles.key("stopped")).toBool()};
     }
     return out;
+}
+
+QStringList names(const TestFrame& frame)
+{
+    QStringList out;
+    for (const Row& row : rows(*frame.service)) out << row.name;
+    return out;
+}
+
+// A launcher row, as UIPluginManager has it.
+QVariant launcherRow(const QString& name, bool missingDeps = false)
+{
+    return QVariantMap{{"name", name}, {"hasMissingDeps", missingDeps}};
 }
 
 } // namespace
@@ -533,6 +547,262 @@ private slots:
         QCOMPARE(frame.service->build(), build);
         QCOMPARE(frame.service->section(), QString("workspace"));
         QCOMPARE(frame.service->front(), QString());
+    }
+
+    // ── Reopening the apps open at the last quit ───────────────────────────
+
+    // The workspace apps, in the order they opened, and the one in front;
+    // not a section's app, and nothing of a quit's closing.
+    void itKeepsTheOpenApps()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        TestFrame frame;
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened(sectionApp(ShellSection::AppManager));
+        frame.service->appOpened("notes_ui");
+        QVERIFY(frame.service->bringToFront("chat_ui"));
+        QCOMPARE(OpenAppsStore(path).apps().names, (QStringList{"chat_ui", "notes_ui"}));
+        QCOMPARE(OpenAppsStore(path).apps().front, QString("chat_ui"));
+
+        frame.service->appClosed("chat_ui");
+        QCOMPARE(OpenAppsStore(path).apps().names, QStringList{"notes_ui"});
+        QCOMPARE(OpenAppsStore(path).apps().front, QString());
+
+        frame.service->stopKeepingOpenApps();
+        frame.service->appClosed("notes_ui");
+        QCOMPARE(OpenAppsStore(path).apps().names, QStringList{"notes_ui"});
+    }
+
+    // Once the installed apps are known, each kept app that is still
+    // installed, can start and isn't a section's, in its place however they
+    // arrive, without
+    // taking the front; then the one in front last, as nothing else is.
+    void restoringReopensTheKeptApps()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        const QString apps = sectionApp(ShellSection::AppManager);
+        OpenAppsStore(path).setApps({{"chat_ui", "gone_ui", "broken_ui", apps, "notes_ui"}, "chat_ui"});
+        TestFrame frame;
+        QAbstractItemModelTester tester(frame.service->apps(),
+                                        QAbstractItemModelTester::FailureReportingMode::QtTest);
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui"),
+                                launcherRow("broken_ui", true), launcherRow(apps)};
+        frame.service->setReopenSettleMs(50);
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+
+        QVERIFY(frame.service->restoreApps());
+        QVERIFY(!frame.service->restoreApps());
+        QVERIFY(frame.host->calls.isEmpty());
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls, (QStringList{"load chat_ui", "load notes_ui"}));
+        QVERIFY(OpenAppsStore(path).reopening());
+        QCOMPARE(OpenAppsStore(path).apps().names, (QStringList{"chat_ui", "notes_ui"}));
+
+        frame.service->appOpened("notes_ui");
+        QCOMPARE(frame.service->front(), QString());
+        frame.service->appOpened("chat_ui");
+        QCOMPARE(names(frame), (QStringList{"chat_ui", "notes_ui"}));
+        QCOMPARE(frame.service->front(), QString("chat_ui"));
+        QCOMPARE(OpenAppsStore(path).apps().names, (QStringList{"chat_ui", "notes_ui"}));
+        QCOMPARE(OpenAppsStore(path).apps().front, QString("chat_ui"));
+        QVERIFY(OpenAppsStore(path).reopening());
+        QTRY_VERIFY(!OpenAppsStore(path).reopening());
+    }
+
+    // A link's app in front and the person in Settings stay so; an app
+    // asked for while it comes back comes to the front.
+    void reopeningLeavesTheFrontAndSectionAlone()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui", "notes_ui", "calc_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui"),
+                                launcherRow("calc_ui"), launcherRow("wallet_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->open("wallet_ui"));
+        frame.service->appOpened("wallet_ui");
+        QVERIFY(frame.service->restoreApps());
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls.size(), 4);
+        QVERIFY(frame.service->go("settings"));
+
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened("notes_ui");
+        QCOMPARE(frame.service->section(), QString("settings"));
+        QCOMPARE(frame.service->front(), QString("wallet_ui"));
+
+        QVERIFY(frame.service->open("calc_ui"));
+        frame.service->appOpened("calc_ui");
+        QCOMPARE(frame.service->section(), QString("workspace"));
+        QCOMPARE(frame.service->front(), QString("calc_ui"));
+        QCOMPARE(names(frame), (QStringList{"wallet_ui", "chat_ui", "notes_ui", "calc_ui"}));
+    }
+
+    // Ending while another section shows, the one in front last is in front
+    // of the workspace for when it shows, and kept so.
+    void theKeptFrontIsInFrontWhateverTheSection()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "notes_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->restoreApps());
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls.size(), 2);
+        QVERIFY(frame.service->go("settings"));
+        frame.service->appOpened("chat_ui");
+        frame.service->appOpened("notes_ui");
+        QCOMPARE(frame.service->section(), QString("settings"));
+        QCOMPARE(frame.service->front(), QString("notes_ui"));
+        QCOMPARE(OpenAppsStore(path).apps().front, QString("notes_ui"));
+    }
+
+    // A link's load of a kept app, replaced at start by a click on another:
+    // still reopened.
+    void aKeptAppReplacedAtStartIsStillReopened()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->restoreApps());
+        QVERIFY(frame.service->open("chat_ui"));
+        QTRY_COMPARE(frame.host->calls, QStringList{"load chat_ui"});
+        frame.service->appFailed("chat_ui");
+        QCOMPARE(OpenAppsStore(path).apps().names, QStringList{"chat_ui"});
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls, (QStringList{"load chat_ui", "load chat_ui"}));
+    }
+
+    // A kept app asked for before the installed apps are known: asked for
+    // once, in its place, and in front as asked.
+    void aKeptAppOnItsWayIsAskedForOnce()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->restoreApps());
+        QVERIFY(frame.service->open("notes_ui"));
+        QTRY_COMPARE(frame.host->calls, QStringList{"load notes_ui"});
+        frame.host->loading << "notes_ui";
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls, (QStringList{"load notes_ui", "load chat_ui"}));
+        frame.service->appOpened("notes_ui");
+        frame.service->appOpened("chat_ui");
+        QCOMPARE(names(frame), (QStringList{"chat_ui", "notes_ui"}));
+        QCOMPARE(frame.service->front(), QString("notes_ui"));
+    }
+
+    // A quit keeps what is open then, even after a start that changed
+    // nothing (a shell that doesn't reopen them).
+    void aQuitKeepsWhatIsOpenEvenUnchanged()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        frame.service->stopKeepingOpenApps();
+        QCOMPARE(OpenAppsStore(path).apps().names, QStringList());
+    }
+
+    // An app that doesn't come is done with too; the one in front last
+    // didn't come, so the home stays.
+    void anAppThatDoesntComeEndsTheReopening()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "notes_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui")};
+        frame.service->setReopenSettleMs(50);
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->restoreApps());
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls.size(), 2);
+        frame.service->appOpened("chat_ui");
+        frame.service->appFailed("notes_ui");
+        QCOMPARE(frame.service->front(), QString());
+        QCOMPARE(OpenAppsStore(path).apps().names, QStringList{"chat_ui"});
+        QTRY_VERIFY(!OpenAppsStore(path).reopening());
+    }
+
+    // A start that didn't get that far, a crash most likely: forgotten as
+    // this start keeps them, so a shell that never asks can't leave them to
+    // the next.
+    void afterAStartThatDidntFinishReopeningNothingIsReopened()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        {
+            OpenAppsStore crashed(path);
+            crashed.setApps({{"chat_ui"}, "chat_ui"});
+            crashed.setReopening(true);
+        }
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui")};
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("not reopening chat_ui"));
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(!OpenAppsStore(path).reopening());
+        QCOMPARE(OpenAppsStore(path).apps().names, QStringList());
+        QVERIFY(!frame.service->restoreApps());
+        QVERIFY(frame.host->waiting.empty());
+    }
+
+    // What opens before the shell asks (a link that started Basecamp) doesn't
+    // take the place of what was open at the last quit, nor lose it.
+    void anAppOpenedFirstIsReopenedBeside()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("wallet_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        frame.service->appOpened("wallet_ui");
+        QVERIFY(frame.service->restoreApps());
+        QCOMPARE(OpenAppsStore(path).apps().names, (QStringList{"wallet_ui", "chat_ui"}));
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls, QStringList{"load chat_ui"});
+    }
+
+    // Quitting while they come is no crash, and keeps them all.
+    void quittingWhileReopeningKeepsThem()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath("open-apps.ini");
+        OpenAppsStore(path).setApps({{"chat_ui", "notes_ui"}, "chat_ui"});
+        TestFrame frame;
+        frame.host->launcher = {launcherRow("chat_ui"), launcherRow("notes_ui")};
+        frame.service->keepOpenApps(std::make_unique<OpenAppsStore>(path));
+        QVERIFY(frame.service->restoreApps());
+        frame.host->appsKnown();
+        QTRY_COMPARE(frame.host->calls.size(), 2);
+        frame.service->appOpened("chat_ui");
+        frame.service->stopKeepingOpenApps();
+        frame.service->appFailed("notes_ui");
+        frame.service->appClosed("chat_ui");
+        QVERIFY(!OpenAppsStore(path).reopening());
+        QCOMPARE(OpenAppsStore(path).apps().names, (QStringList{"chat_ui", "notes_ui"}));
+        QCOMPARE(OpenAppsStore(path).apps().front, QString("chat_ui"));
+    }
+
+    // Standalone mode and another instance keep none: refused.
+    void restoringIsRefusedWithoutAStore()
+    {
+        TestFrame frame;
+        QVERIFY(!frame.service->restoreApps());
     }
 };
 
