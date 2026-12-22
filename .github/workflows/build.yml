@@ -210,6 +210,9 @@ jobs:
       - name: QML tests
         run: nix build .#qml-tests -L
 
+      - name: Test shell
+        run: nix build .#test-shell -L
+
       # The copy of basecamp-installer-common's JavaScript is the pinned one,
       # and no shell QML writes one of its phrases again. Only under `checks`,
       # which nothing here runs on its own.
@@ -336,6 +339,9 @@ jobs:
 
       - name: QML tests
         run: nix build .#qml-tests -L
+
+      - name: Test shell
+        run: nix build .#test-shell -L
 
       - name: Sandbox test
         run: nix build .#sandbox-test -L
