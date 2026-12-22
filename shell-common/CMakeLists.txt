@@ -1,45 +1,41 @@
-cmake_minimum_required(VERSION 3.21)
-
-project(main_ui LANGUAGES CXX)
-
 # ─────────────────────────────────────────────────────────────────────────────
-# main_ui — Basecamp's UI shell, as a Qt plugin.
+# shell-common — what every shell shares, as a static library each shell's
+# plugin links (add_subdirectory from the shell's own CMakeLists.txt, as
+# shells/legacy/ does): the shell core (ShellCore: dialogs, onboarding, the
+# offline notice, a stopped app's panel, the theme, shortcuts, Settings), the
+# frame interface a shell implements (ShellFrame, over FrameClient), and
+# Basecamp's shared QML modules (Settings, Home, the dialogs, icons).
 #
-# Links Qt and NOTHING ELSE from this workspace: no logos runtime, no
-# logos-qt-host, no liblogos, no generated module wrappers. nix/symbol-gate.nix
-# enforces this, failing if a runtime type is defined in more than one image
-# loaded into the app's process.
+# Links Qt and the design system and NOTHING ELSE from this workspace: no logos
+# runtime, no logos-qt-host, no liblogos, no generated module wrappers.
+# nix/symbol-gate.nix enforces this, failing if a runtime type is defined in
+# more than one image loaded into the app's process.
 #
 # The host is reached only through IShellHost, and the only host headers on the
-# include path are the contract ones in app/interfaces/ — IShellHost.h,
-# IShellView.h, InstallEnums.h, BasecampModelRoles.h — so including
-# MainUIBackend.h or logos_api.h from here does not compile.
+# include path are the contract ones in app/interfaces/, so including
+# MainUIBackend.h or logos_api.h from here does not compile. Nothing here names
+# a shell (tests/shell_core_boundary_test.cpp).
 # ─────────────────────────────────────────────────────────────────────────────
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
 find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickWidgets QuickControls2 REQUIRED)
-qt_standard_project_setup(REQUIRES 6.5)
 
 # The design system ships Logos.Theme / .Icons / .Controls as STATIC
 # qt_add_qml_module targets behind the Logos::DesignSystem umbrella.
 find_package(LogosDesignSystem CONFIG REQUIRED)
 
-# The ONLY host directory this target may see. Widening this to app/ would put
+# The ONLY host directory a shell may see. Widening this to app/ would put
 # MainUIBackend.h, logos_api.h and token_manager.h one #include away.
 set(BASECAMP_INTERFACES ${CMAKE_CURRENT_SOURCE_DIR}/../app/interfaces)
 
 # Global, not per-target: each qt_add_qml_module below creates its OWN target,
-# which does not inherit main_ui's include directories — without this
+# which does not inherit shell_common's include directories — without this
 # basecamp_backend_qml fails to find BasecampModelRoles.h.
 include_directories(${BASECAMP_INTERFACES})
 
-set(SOURCES
-    MainShellView.h
-    MainShellView.cpp
+add_library(shell_common STATIC
     ShellCore.h
     ShellCore.cpp
     FrameClient.h
@@ -47,10 +43,6 @@ set(SOURCES
     ShellFrame.h
     ShellFrame.cpp
     ShellViews.h
-    LegacyFrame.h
-    LegacyFrame.cpp
-    WorkspaceArea.h
-    WorkspaceArea.cpp
     ShortcutBridge.h
     ShortcutBridge.cpp
     ShellDevQml.h
@@ -64,11 +56,8 @@ set(SOURCES
     ${BASECAMP_INTERFACES}/IShellView.h
     ${BASECAMP_INTERFACES}/BasecampModelRoles.h
 )
-
-# SHARED, not MODULE: QPluginLoader is happy with either, and with the
-# PREFIX/SUFFIX block below SHARED produces exactly the artefact names
-# app/window.cpp and the bundler look for.
-add_library(main_ui SHARED ${SOURCES})
+# Linked into a shell's SHARED plugin.
+set_target_properties(shell_common PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ── QML modules ─────────────────────────────────────────────────────────────
 # QML_FILES/RESOURCES resolve against CMAKE_CURRENT_SOURCE_DIR, and a `../`
@@ -104,20 +93,6 @@ qt_add_qml_module(basecamp_common_qml
         Basecamp/Common/OutsideDependencyNotice.qml
         Basecamp/Common/InstallTrustLine.qml
         Basecamp/Common/InstallTrustMark.qml
-)
-
-qt_add_qml_module(basecamp_sidebar_qml
-    URI Basecamp.Sidebar
-    VERSION 1.0
-    STATIC
-    RESOURCE_PREFIX /qt/qml
-    OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/Basecamp/Sidebar
-    QML_FILES
-        Basecamp/Sidebar/SidebarPanel.qml
-        Basecamp/Sidebar/SidebarIconButton.qml
-        Basecamp/Sidebar/SidebarCircleButton.qml
-        Basecamp/Sidebar/SidebarAppDelegate.qml
-        Basecamp/Sidebar/BrokenAppMarker.qml
 )
 
 # The words and rules both installer apps share, from basecamp-installer-common:
@@ -178,6 +153,7 @@ qt_add_qml_module(basecamp_home_qml
         Basecamp/Home/AppGridDelegate.qml
 )
 
+# The core's QML: what every shell shows the same way.
 qt_add_qml_module(basecamp_shell_qml
     URI Basecamp.Shell
     VERSION 1.0
@@ -193,8 +169,6 @@ qt_add_qml_module(basecamp_shell_qml
         Basecamp/Shell/IntentChooserDialog.qml
         Basecamp/Shell/IntentInstallDialog.qml
         Basecamp/Shell/UninstallDialog.qml
-        Basecamp/Shell/WelcomeTab.qml
-        Basecamp/Shell/DockedLayoutHelp.qml
         Basecamp/Shell/OnboardingShell.qml
         Basecamp/Shell/OfflineToast.qml
         Basecamp/Shell/OnboardingView.qml
@@ -220,21 +194,17 @@ qt_add_qml_module(basecamp_icons_qml
         Basecamp/Icons/tent.png
 )
 
-
-# Registers the STATIC qml module plugins with this target. Without it the
-# resource roots exist but nothing imports them.
-qt_import_qml_plugins(main_ui)
-
-target_include_directories(main_ui PRIVATE
+target_include_directories(shell_common PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
     ${BASECAMP_INTERFACES}
 )
 
-# The WHOLE_ARCHIVE entries must not be trimmed: a STATIC qt_add_qml_module
+# PUBLIC, so a shell's plugin links them by linking shell_common. The
+# WHOLE_ARCHIVE entries must not be trimmed: a STATIC qt_add_qml_module
 # registers its types from a static initializer inside the *_qmlplugin archive,
 # so dropping one lets the linker collect it — no build error, blank pane.
-target_link_libraries(main_ui
-    PRIVATE
+target_link_libraries(shell_common
+    PUBLIC
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -245,7 +215,6 @@ target_link_libraries(main_ui
         Logos::DesignSystem
         basecamp_backend_qml
         basecamp_common_qml
-        basecamp_sidebar_qml
         basecamp_installer_qml
         basecamp_settings_qml
         basecamp_home_qml
@@ -253,35 +222,9 @@ target_link_libraries(main_ui
         basecamp_icons_qml
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_backend_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_common_qmlplugin>
-        $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_sidebar_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_installer_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_settings_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_home_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_shell_qmlplugin>
         $<LINK_LIBRARY:WHOLE_ARCHIVE,basecamp_icons_qmlplugin>
 )
-
-if(APPLE)
-    set_target_properties(main_ui PROPERTIES
-        BUNDLE FALSE
-        FRAMEWORK FALSE
-        PREFIX ""
-        SUFFIX ".dylib"
-    )
-elseif(WIN32)
-    # MUST be tested before the else-branch, or the plugin is emitted as
-    # main_ui.so -- a genuine PE carrying a Unix extension. Basecamp
-    # (app/utils/ShellPlugin.cpp) looks for ".dll" on Q_OS_WIN, so it never
-    # finds it and the app reports no shell with nothing obviously wrong.
-    set_target_properties(main_ui PROPERTIES
-        PREFIX ""
-        SUFFIX ".dll"
-    )
-else()
-    set_target_properties(main_ui PROPERTIES
-        PREFIX ""
-        SUFFIX ".so"
-    )
-endif()
-
-install(TARGETS main_ui LIBRARY DESTINATION lib RUNTIME DESTINATION lib)

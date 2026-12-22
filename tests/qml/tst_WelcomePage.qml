@@ -5,7 +5,7 @@ import Logos.Theme
 import Basecamp.Backend
 import BasecampTests
 
-import "../../src/Basecamp/Home"
+import "../../shell-common/Basecamp/Home"
 import "FitChecks.js" as FitChecks
 
 // The welcome page from a phone to a desktop: the margins are the page's,

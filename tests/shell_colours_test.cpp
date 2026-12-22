@@ -1,5 +1,5 @@
 // The shell draws every colour from the theme: Theme.palette in QML,
-// ThemeColours (Logos::ThemeStore) in C++. A colour literal in src/ ignores
+// ThemeColours (Logos::ThemeStore) in C++. A colour literal in shell-common/ or a shell ignores
 // custom themes (logos-basecamp#546), so this fails on any.
 
 #include <QtTest/QtTest>
@@ -15,9 +15,16 @@ class ShellColoursTest : public QObject
 private slots:
     void shell_sources_have_no_colour_literals()
     {
-        const QString shellDir =
-            QFileInfo(QStringLiteral(__FILE__)).absoluteDir().filePath(QStringLiteral("../src"));
-        QVERIFY2(QFileInfo(shellDir).isDir(), qPrintable(shellDir));
+        // shell-common and every shell.
+        QStringList paths;
+        for (const char* dir : {"../shell-common", "../shells"}) {
+            const QString shellDir =
+                QFileInfo(QStringLiteral(__FILE__)).absoluteDir().filePath(QLatin1String(dir));
+            QVERIFY2(QFileInfo(shellDir).isDir(), qPrintable(shellDir));
+            QDirIterator it(shellDir, {QStringLiteral("*.qml"), QStringLiteral("*.cpp"), QStringLiteral("*.h")},
+                            QDir::Files, QDirIterator::Subdirectories);
+            while (it.hasNext()) paths << it.next();
+        }
 
         // "#rgb", "#rrggbb", "#aarrggbb" and numeric rgb()/rgba().
         const QRegularExpression literal(QStringLiteral(
@@ -25,10 +32,7 @@ private slots:
 
         QStringList found;
         int files = 0;
-        QDirIterator it(shellDir, {QStringLiteral("*.qml"), QStringLiteral("*.cpp"), QStringLiteral("*.h")},
-                        QDir::Files, QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString path = it.next();
+        for (const QString& path : paths) {
             QFile f(path);
             QVERIFY2(f.open(QIODevice::ReadOnly), qPrintable(path));
             ++files;

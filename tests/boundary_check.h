@@ -120,7 +120,7 @@ inline bool importAllowed(const QString& what)
 // A string that points at a shell file: a Loader's source, a component's URL.
 inline bool namesShellFile(const QString& text)
 {
-    for (const char* part : {"Basecamp/Shell", "Basecamp/Sidebar", "/Shell/", "/Sidebar/"})
+    for (const char* part : {"Basecamp/Shell", "Basecamp/Legacy", "/Shell/", "/Legacy/", "shells/"})
         if (text.contains(QLatin1String(part))) return true;
     return text.startsWith(QLatin1String("../"));
 }

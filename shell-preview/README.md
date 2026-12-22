@@ -73,7 +73,7 @@ binary.
 (`backend.home`), which `Home/WelcomePage.qml` uses: its search filters the
 fixture's `apps` by name and description, and Discover, Manage and "show all"
 switch to the App Manager and Package Manager sections. The rest is used mostly in
-`Shell/ContentViews.qml` and `Sidebar/SidebarPanel.qml`. Adding a
+`Shell/ContentViews.qml` and Legacy's `Legacy/SidebarPanel.qml`. Adding a
 view usually means adding a property here.
 
 ## For mobile

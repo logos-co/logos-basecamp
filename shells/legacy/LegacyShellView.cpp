@@ -1,4 +1,4 @@
-#include "MainShellView.h"
+#include "LegacyShellView.h"
 
 #include "LegacyFrame.h"
 #include "ShellCore.h"
@@ -7,24 +7,24 @@
 #include <QQuickStyle>
 #include <QWidget>
 
-MainShellView::MainShellView(QObject* parent)
+LegacyShellView::LegacyShellView(QObject* parent)
     : QObject(parent)
 {
 }
 
-MainShellView::~MainShellView()
+LegacyShellView::~LegacyShellView()
 {
     // Null if Window already destroyed the central widget; otherwise this is
     // the last chance to detach the observer.
     destroyShell(m_shell.data());
 }
 
-QWidget* MainShellView::createShell(IShellHost* host)
+QWidget* LegacyShellView::createShell(IShellHost* host)
 {
     // Every host operation goes through this pointer; a null one would surface
     // later as a null dereference inside a click handler instead of here.
     if (!host) {
-        qFatal("MainShellView::createShell requires an IShellHost");
+        qFatal("LegacyShellView::createShell requires an IShellHost");
     }
 
     if (!m_shell) {
@@ -36,7 +36,7 @@ QWidget* MainShellView::createShell(IShellHost* host)
     return m_shell.data();
 }
 
-void MainShellView::destroyShell(QWidget* widget)
+void LegacyShellView::destroyShell(QWidget* widget)
 {
     if (!widget) {
         return;
@@ -53,7 +53,7 @@ void MainShellView::destroyShell(QWidget* widget)
     delete widget;
 }
 
-int MainShellView::hostAbiVersion() const
+int LegacyShellView::hostAbiVersion() const
 {
     return IShellHost_abi;
 }

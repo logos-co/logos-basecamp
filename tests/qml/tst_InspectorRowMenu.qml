@@ -5,7 +5,7 @@ import Logos.Controls
 import Logos.Theme
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 // The inspectors on a phone: each row is a card, its Load/Unload and
 // Interface behind the card's ⋯, with the rules ModuleRowActions has beside

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Build and run the mock-backend tests without any nix or CMake wiring.
 #
-# logos-basecamp has no top-level CMakeLists.txt — app/ and src/ are separate
-# CMake projects driven by nix/app.nix and nix/main-ui.nix. Until a mobile
+# logos-basecamp has no top-level CMakeLists.txt — app/ and each shell
+# (shells/<name>/, on shell-common/) are separate CMake projects driven by
+# nix/app.nix and nix/main-ui.nix. Until a mobile
 # derivation exists to pull in mock/CMakeLists.txt, this script is how you
 # run these tests. It needs only Qt6 + a C++17 compiler.
 #

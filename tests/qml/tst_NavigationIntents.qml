@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import: see tst_IntentInstallDialog.qml.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // The shell's navigation intents answer whether the person got there: a
 // section this Basecamp doesn't offer (standalone mode's Package Manager),

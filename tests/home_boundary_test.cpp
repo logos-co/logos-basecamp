@@ -1,7 +1,8 @@
-// Home's screens (src/Basecamp/Home) reach Basecamp's state only through what
-// WelcomePage is handed: Home's part of Basecamp's API (HomeService). None of
-// them imports the shell, names a shell file, or reads the global `backend`,
-// so each shell can place the page (Legacy's Shell/WelcomeTab.qml), and a test
+// Home's screens (shell-common/Basecamp/Home) reach Basecamp's state only
+// through what WelcomePage is handed: Home's part of Basecamp's API
+// (HomeService). None of them imports the shell, names a shell file, or reads
+// the global `backend`, so each shell can place the page (Legacy's
+// WelcomeTab.qml), and a test
 // can run it with no shell at all (tests/qml/tst_WelcomePage.qml). Only
 // WelcomePage holds the service, and never hands it down (boundary_check.h).
 
@@ -21,7 +22,7 @@ class HomeBoundaryTest : public QObject {
 private slots:
     void homeReachesOnlyWhatItIsHanded()
     {
-        boundary_check::check(QStringLiteral(BASECAMP_SRC_DIR "/../src/Basecamp/Home"), kPage);
+        boundary_check::check(QStringLiteral(BASECAMP_SRC_DIR "/../shell-common/Basecamp/Home"), kPage);
     }
 
     // What the Welcome page used to do, each found.

@@ -1,4 +1,5 @@
-# Builds the main UI shell as a Qt plugin: plugins/main_ui/main_ui.{so,dylib,dll}
+# Builds the shell, Legacy (shells/legacy/, on shell-common/), as a Qt plugin:
+# plugins/main_ui/main_ui.{so,dylib,dll}
 #
 # The shell talks to the host through IShellHost and compiles against Qt plus
 # app/interfaces/ alone. logosDesignSystem is the only logos input, and it is
@@ -32,7 +33,7 @@ pkgs.stdenv.mkDerivation {
     # FindThreads probes for pthreads: "Qt6 could not be found because
     # dependency Threads could not be found". The next line carries Qt's
     # host-TOOL package paths. Both are empty on native builds.
-    cmake -S src -B build \
+    cmake -S shells/legacy -B build \
       $cmakeFlags \
       ${pkgs.lib.escapeShellArgs (pkgs.logosQtCrossCmakeFlags or [ ])} \
       -GNinja \

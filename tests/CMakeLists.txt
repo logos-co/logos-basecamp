@@ -20,10 +20,12 @@ find_package(LogosDesignSystem CONFIG QUIET)
 
 enable_testing()
 
-# Two source roots: the host in ../app, the main_ui shell in ../src. The unit
-# tests cover both; ../app/interfaces holds the contract headers they share.
+# Three source roots: the host in ../app, what every shell shares in
+# ../shell-common, and Legacy in ../shells/legacy. The unit tests cover them
+# all; ../app/interfaces holds the contract headers they share.
 set(BASECAMP_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/../app")
-set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../shell-common")
+set(BASECAMP_LEGACY "${CMAKE_CURRENT_SOURCE_DIR}/../shells/legacy")
 
 if(DEFINED LOGOS_PACKAGE_HEADERS)
     set(LOGOS_PACKAGE_HEADERS_INCLUDE "${LOGOS_PACKAGE_HEADERS}")
@@ -107,19 +109,22 @@ foreach(test_src IN LISTS TEST_SOURCES)
     if(_head MATCHES "//[ \t]*srcdeps:[ \t]*([^\n]*)")
         string(STRIP "${CMAKE_MATCH_1}" _deps_line)
         string(REGEX REPLACE "[ \t]+" ";" _dep_list "${_deps_line}")
-        # Resolve a bare srcdep path against the host root, then the shell
-        # root. Missing in BOTH is fatal: dropping it silently surfaces much
-        # later as an undefined reference from the test's own object file.
+        # Resolve a bare srcdep path against the host root, then
+        # shell-common, then Legacy. Missing in all three is fatal: dropping it
+        # silently surfaces much later as an undefined reference from the
+        # test's own object file.
         foreach(dep IN LISTS _dep_list)
             if(dep)
                 if(EXISTS "${BASECAMP_SRC}/${dep}")
                     list(APPEND _extra_srcs "${BASECAMP_SRC}/${dep}")
                 elseif(EXISTS "${BASECAMP_SHELL}/${dep}")
                     list(APPEND _extra_srcs "${BASECAMP_SHELL}/${dep}")
+                elseif(EXISTS "${BASECAMP_LEGACY}/${dep}")
+                    list(APPEND _extra_srcs "${BASECAMP_LEGACY}/${dep}")
                 else()
                     message(FATAL_ERROR
                         "srcdep '${dep}' for ${test_name} not found under "
-                        "${BASECAMP_SRC} or ${BASECAMP_SHELL}")
+                        "${BASECAMP_SRC}, ${BASECAMP_SHELL} or ${BASECAMP_LEGACY}")
                 endif()
             endif()
         endforeach()
@@ -143,7 +148,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
     endif()
 
     # AUTOMOC pairs a header with a .cpp of the same basename in the SAME
-    # directory, and InstallEnums.cpp (src/) and its header (app/interfaces/)
+    # directory, and InstallEnums.cpp (shell-common/) and its header (app/interfaces/)
     # are in different ones -- so the header rides along on every target to get
     # InstallStatus' staticMetaObject. Elsewhere: a spare moc TU.
     add_executable(${test_name} ${test_src} ${_extra_srcs}
@@ -152,6 +157,7 @@ foreach(test_src IN LISTS TEST_SOURCES)
         ${BASECAMP_SRC}
         ${BASECAMP_SRC}/interfaces
         ${BASECAMP_SHELL}
+        ${BASECAMP_LEGACY}
         ${LOGOS_PACKAGE_HEADERS_INCLUDE}
         ${LOGOS_INTENT_INCLUDE}
     )

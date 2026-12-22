@@ -6,7 +6,7 @@ import Logos.Theme
 import Basecamp.Backend 1.0
 
 // Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // The confirmations Basecamp shows before a change, in a window as wide as a
 // desktop's but short, as a window tiled to half the screen is: the dialog

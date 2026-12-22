@@ -8,7 +8,8 @@
 class ShellCore;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MainShellView — the IShellView implementation for Basecamp's own UI shell.
+// LegacyShellView — the IShellView implementation for Legacy, Basecamp's
+// sidebar shell: a ShellCore (shell-common) holding a LegacyFrame.
 //
 // Q_INTERFACES + Q_PLUGIN_METADATA: QPluginLoader instantiates this class and
 // Window reaches it with `qobject_cast<IShellView*>`. A real cast, not
@@ -17,14 +18,14 @@ class ShellCore;
 //
 // Holds no state beyond the shell it built; the rest arrives via IShellHost*.
 // ─────────────────────────────────────────────────────────────────────────────
-class MainShellView : public QObject, public IShellView {
+class LegacyShellView : public QObject, public IShellView {
     Q_OBJECT
     Q_INTERFACES(IShellView)
     Q_PLUGIN_METADATA(IID IShellView_iid FILE "metadata.json")
 
 public:
-    explicit MainShellView(QObject* parent = nullptr);
-    ~MainShellView() override;
+    explicit LegacyShellView(QObject* parent = nullptr);
+    ~LegacyShellView() override;
 
     // ── IShellView ──────────────────────────────────────────────────────────
     QWidget* createShell(IShellHost* host) override;

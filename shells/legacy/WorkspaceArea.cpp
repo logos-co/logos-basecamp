@@ -259,7 +259,7 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
             picture->show(m_welcomeWidget);
         m_welcomeWidget->rootContext()->setContextProperty("backend", backend);
         ShellDevQml::load(m_welcomeWidget,
-            QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/WelcomeTab.qml")),
+            QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Legacy/Basecamp/Legacy/WelcomeTab.qml")),
             [](QObject* root) {
                 Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
             });

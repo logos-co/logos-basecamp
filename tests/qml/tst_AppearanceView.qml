@@ -6,7 +6,7 @@ import Logos.Controls
 import Logos.Theme
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 // Settings → Appearance. main.cpp gives the theme store fixtures/themes;
 // install results are fed in the way SettingsPage does after the installer runs.
@@ -1087,7 +1087,7 @@ TestCase {
     // docked layout's shortcut is written down.
     function test_docked_layout_section_names_the_platform_shortcut() {
         const view = createTemporaryObject(viewComp, testCase.Window.window.contentItem, {
-            layoutHelp: Qt.resolvedUrl("../../src/Basecamp/Shell/DockedLayoutHelp.qml")
+            layoutHelp: Qt.resolvedUrl("../../shells/legacy/Basecamp/Legacy/DockedLayoutHelp.qml")
         })
         verify(view)
         waitForRendering(view)

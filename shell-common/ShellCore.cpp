@@ -101,8 +101,8 @@ ShellCore::ShellCore(IShellHost* host, const FrameFactory& makeFrame, QWidget* p
 
 ShellCore::~ShellCore()
 {
-    // Belt-and-braces: MainShellView::destroyShell() detaches before deleting,
-    // but this covers the path where Qt's parent-child teardown destroys the
+    // Belt-and-braces: the shell plugin's destroyShell() detaches before
+    // deleting, but this covers the path where Qt's parent-child teardown destroys the
     // central widget first. Idempotent.
     detachFromHost();
     // Nothing the frame asks on its way out reaches Basecamp, nor this

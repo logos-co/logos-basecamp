@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // A row of the install gate's optional packages (ConfirmationDialog).
 TestCase {

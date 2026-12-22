@@ -5,7 +5,7 @@ import Logos.Controls
 import Logos.Theme
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 // SettingsPage with no shell around it: Settings' part of Basecamp's API is a
 // fake with the contract's surface (contracts/basecamp_api_settings.lidl), and

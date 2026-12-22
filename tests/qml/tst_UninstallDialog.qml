@@ -2,7 +2,7 @@ import QtQuick
 import QtTest
 
 // Directory import, not `import Basecamp.Shell` — see tst_IntentInstallDialog.
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
 
 // Who asked for a removal: the line names the app, claims nothing the shell
 // never checked, and leaves a name that reads like a placeholder as it is.

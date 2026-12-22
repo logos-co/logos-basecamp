@@ -5,7 +5,7 @@ import Logos.Controls
 import Logos.Theme
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 // The inspectors' detail: a tap on a row opens it beside the table, or as the
 // page on a phone, with every field, the columns the table drops among them,

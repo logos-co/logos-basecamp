@@ -5,7 +5,7 @@ import Logos.Controls
 import Logos.Theme
 
 // Directory import: see tst_IntentChooserDialog.qml.
-import "../../src/Basecamp/Settings"
+import "../../shell-common/Basecamp/Settings"
 
 // basecamp#562: a module's Interface called every method with no arguments,
 // so a method that takes any could not be called. Each parameter gets a field,

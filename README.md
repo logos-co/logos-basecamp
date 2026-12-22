@@ -110,8 +110,9 @@ nix run .#ui-dev                    # the dev build
 # arguments pass through: nix run .#ui-dev-portable -- --user-dir /tmp/bc
 ```
 
-Both run Basecamp with `DEV_QML_PATH=$PWD/src` and refuse to start outside a
-checkout. Pick by what you need from the package manager: the published
+Both run Basecamp with `DEV_QML_PATH=$PWD/shell-common:$PWD/shells/legacy`
+(folders, separated as in `PATH`; a file comes from the first that has it) and
+refuse to start outside a checkout. Pick by what you need from the package manager: the published
 catalogue ships only portable variants (`darwin-arm64`, `linux-amd64`, …), so a
 dev build lists it but can install nothing from it.
 
@@ -134,20 +135,20 @@ without judging it again.
 
 Setting `DEV_QML_PATH` by hand works on any build,
 `.#bin-bundle-dir` included. It is never on by default: the shell's QML runs
-outside the sandbox, so a default would run whatever `src/` the app was started
+outside the sandbox, so a default would run whatever folders the app was started
 from.
 
-Every shell QML file under `src/Basecamp/` then loads from your checkout, and
-saving one reloads the shell in place: no rebuild, no restart. Loaded apps and
+Every shell QML file under `shell-common/Basecamp/` and
+`shells/legacy/Basecamp/` then loads from your checkout, and saving one reloads the shell in place: no rebuild, no restart. Loaded apps and
 backends keep running; the shell's QML state (scroll positions, open dialogs)
 resets. A save that does not compile is logged and the next good one recovers.
 
 Still needs a restart: the singleton `BasecampIcons`. Still needs a build: a
-new QML file (add it to
-`src/CMakeLists.txt`), C++ changes, and the design system (`Logos.Theme`,
-`Logos.Controls`), which is compiled in. `LOGOS_QML_HOT_RELOAD=0` loads from
-`src/` without watching. For an app's QML rather than the shell's, see
-`--qml-source` below.
+new QML file (add it to `shell-common/CMakeLists.txt` or
+`shells/legacy/CMakeLists.txt`), C++ changes, and the design system
+(`Logos.Theme`, `Logos.Controls`), which is compiled in.
+`LOGOS_QML_HOT_RELOAD=0` loads from the checkout without watching. For an
+app's QML rather than the shell's, see `--qml-source` below.
 
 #### Standalone Mode (`--module`) — developing an app
 

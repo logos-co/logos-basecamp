@@ -42,20 +42,24 @@ logos-basecamp/
 │   ├── ui-tests.mjs                      # Node.js test suite (logos-qt-mcp)
 │   ├── host-services-tests.mjs           # Capability trust-root guard (spec)
 │   └── host-services-assert.mjs          # ...its assertion, shared with ui-tests
-├── src/                                  # The main_ui UI shell plugin
-│   ├── CMakeLists.txt                    # Plugin build (Qt only, no logos runtime)
-│   ├── MainShellView.h/cpp               # IShellView entry point
+├── shell-common/                         # What every shell shares: a static library
+│   ├── CMakeLists.txt                    # Library build (Qt + design system, no logos runtime)
 │   ├── ShellCore.h/cpp                   # What every shell has (dialogs, Settings, theme…)
 │   ├── FrameClient.h/cpp                 # The shell's typed reads of Basecamp's frame service
 │   ├── ShellViews.h                      # The widgets behind the open apps' names
 │   ├── ShellFrame.h/cpp                  # A shell's layout, bound to the frame service
-│   ├── LegacyFrame.h/cpp                 # Legacy's: sidebar + page stack
-│   ├── WorkspaceArea.h/cpp               # Dock-based app workspace
-│   ├── Basecamp/                         # QML UI files, by feature
+│   ├── Basecamp/                         # Shared QML modules, by feature
+├── shells/
+│   └── legacy/                           # Legacy, the sidebar shell: the main_ui plugin
+│       ├── CMakeLists.txt                # Plugin build, on shell-common/
+│       ├── LegacyShellView.h/cpp         # IShellView entry point
+│       ├── LegacyFrame.h/cpp             # Legacy's frame: sidebar + page stack
+│       ├── WorkspaceArea.h/cpp           # Dock-based app workspace
+│       └── Basecamp/Legacy/              # Its QML: sidebar, Welcome tab, layout help
 ├── nix/                                  # Nix build modules
 │   ├── default.nix                       # Common build settings
 │   ├── app.nix                           # Application package
-│   ├── main-ui.nix                       # main_ui UI shell plugin
+│   ├── main-ui.nix                       # main_ui UI shell plugin (shells/legacy)
 │   ├── smoke-test.nix                    # Smoke test derivation
 │   ├── integration-test.nix              # UI integration test harness
 │   ├── host-services-test.nix            # Host-services grant guard
@@ -64,7 +68,7 @@ logos-basecamp/
 │   ├── qml-tests.nix                     # QML tests
 │   ├── sandbox-test.nix                  # ui_qml sandbox-escape regression test
 │   ├── shutdown-test.nix                 # Quit-gesture teardown tests
-│   ├── coverage.nix                      # gcovr report over app/ and src/
+│   ├── coverage.nix                      # gcovr report over app/, shell-common/ and shells/
 │   └── build-info.nix                    # Version/build metadata
 ├── qt-ios/                               # iOS build configuration (experimental)
 │   ├── CMakeLists.txt
@@ -225,7 +229,7 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operati
 
 ### ShellCore, ShellFrame and Basecamp's frame service
 
-**Files:** `app/FrameService.h/.cpp` (host side); `src/ShellCore.h/.cpp`, `src/FrameClient.h/.cpp`, `src/ShellViews.h`, `src/ShellFrame.h/.cpp`, `src/LegacyFrame.h/.cpp` — plugin side, Qt only
+**Files:** `app/FrameService.h/.cpp` (host side); `shell-common/ShellCore.h/.cpp`, `shell-common/FrameClient.h/.cpp`, `shell-common/ShellViews.h`, `shell-common/ShellFrame.h/.cpp`, `shells/legacy/LegacyFrame.h/.cpp` — plugin side, Qt only
 
 **Purpose:** Basecamp decides what happens to apps and sections; the shell decides how it looks. `FrameService` (`backend.frame`, `basecamp.api.frame.v1`) holds the open apps by name (title, the section each shows in, stopped), the app in front (`front`) and the section shown, with Basecamp's rules for changing them (`open`, `close`, `reopen`, `bringToFront`, `go`). `ShellCore` is what every shell has: the overlay dialogs and tooltips, first-run onboarding, the offline notice, a stopped app's panel, the theme (manager, safe start, picture), the shortcut bridge, and the Settings view (`ContentViews.qml`). It takes each app's view from the host (`IShellObserver`), by name, and reads and asks the frame service through a `FrameClient`, which holds no state of its own. A `ShellFrame`, the shell's layout, binds to the same service and asks it; the frame never reaches the host, and the core never calls the frame. The frame places the widgets `ShellViews` hands it (apps' views, stopped panels, Settings), says which view is in front (for its shortcuts) and where notices float, and may give help for its layout under Settings → Appearance (`layoutHelp`). Legacy's frame, `LegacyFrame`, assembles the sidebar (QML `SidebarPanel`, which reads `frame`) and a page stack: `WorkspaceArea`, Settings, then the Package Manager's and App Manager's pages. Neither creates `MainUIBackend` — `Window` owns that and the shell borrows it through `IShellHost`, reaching it from QML as an opaque `QObject*` via `backendObject()`. `tests/frame_service_test.cpp` holds the service's rules, `tests/shell_core_test.cpp` drives the core with a frame of its own, `tests/legacy_frame_test.cpp` drives Legacy's frame from the service, with no core, and `tests/shell_core_boundary_test.cpp` keeps each to its side.
 
@@ -245,7 +249,7 @@ The bridge validates that the `LogosAPI` is available and the target Logos Modul
 
 ### WorkspaceArea
 
-**Files:** `src/WorkspaceArea.h`, `src/WorkspaceArea.cpp` — plugin side, Qt only
+**Files:** `shells/legacy/WorkspaceArea.h`, `shells/legacy/WorkspaceArea.cpp` — plugin side, Qt only
 
 **Purpose:** Dock-based app workspace, one dock per loaded UI App: `addPluginDock` / `removePluginDock` / `activatePluginDock`. It replaced the earlier `MdiView` / `MdiChild` QMdiArea tab pair, which no longer exist.
 
@@ -275,31 +279,31 @@ The escape and its fix are covered by the `sandbox-test` check (`tests/sandbox/`
 
 ### SidebarPanel
 
-**File:** `src/Basecamp/Sidebar/SidebarPanel.qml`
+**File:** `shells/legacy/Basecamp/Legacy/SidebarPanel.qml`
 
 **Purpose:** Left-hand navigation panel. Sections are filtered by type — "workspace" entries appear at the top, "view" entries at the bottom. Loaded apps appear in the middle with close/activate interactions.
 
 ### ContentViews
 
-**File:** `src/Basecamp/Shell/ContentViews.qml`
+**File:** `shell-common/Basecamp/Shell/ContentViews.qml`
 
 **Purpose:** The shell core's Settings view, which the frame places: one `SettingsPage`, handed `backend.settings`, the `themeManager` and the frame's `layoutHelp`. Its `NavigationIntents.qml` answers the shell's navigation intents by whether the frame's `go` took them (`failed` for a section this Basecamp doesn't offer); `basecamp.repositories.manage` lands on the page's Repositories, and fails where repositories aren't managed here (standalone mode).
 
 ### SettingsPage
 
-**File:** `src/Basecamp/Settings/SettingsPage.qml`
+**File:** `shell-common/Basecamp/Settings/SettingsPage.qml`
 
 **Purpose:** Settings wired to Settings' part of Basecamp's API (`SettingsService`, `contracts/basecamp_api_settings.lidl`) and the theme manager. It reaches Basecamp's state through nothing else (`tests/settings_boundary_test.cpp`), so each shell places one and a test runs it with no shell (`tests/qml/tst_SettingsPage.qml`). It is the only file holding them: the views under it take data, emit requests and are answered through their `show…`/`report…` functions, never handed the service or a function.
 
-### ModulesView
+### AppsInspectorView / ModuleInspectorView
 
-**File:** `src/Basecamp/Settings/ModulesView.qml`
+**Files:** `shell-common/Basecamp/Settings/AppsInspectorView.qml`, `shell-common/Basecamp/Settings/ModuleInspectorView.qml`
 
-**Purpose:** Component management screen with two tabs: **UI Apps** (Qt plugins managed by Basecamp) and **Logos Modules** (process-isolated modules managed by liblogos). Lists available/loaded components with load/unload buttons, icons, and status indicators. The Logos Modules tab also shows CPU/memory stats for running modules. Includes "Install LGX Package" action.
+**Purpose:** Settings' Apps Inspector (UI apps) and Module Inspector (Logos Modules, process-isolated, managed by liblogos): view-only lists with load and unload; the Module Inspector also shows CPU/memory stats for running modules. Uninstalling lives in Package Manager.
 
 ### DashboardView / SettingsView
 
-**Files:** `src/Basecamp/Settings/DashboardView.qml`, `src/Basecamp/Settings/SettingsView.qml`
+**Files:** `shell-common/Basecamp/Settings/DashboardView.qml`, `shell-common/Basecamp/Settings/SettingsView.qml`
 
 **Purpose:** System views for overview information and application configuration.
 
@@ -317,7 +321,7 @@ main()
  ├─ logos_core_get_loaded_modules()                    # Log loaded modules
  ├─ LogosAPI("core", nullptr)                          # Create SDK instance
  ├─ Window(&logosAPI)
- │   └─ setCentralWidget(MainShellView::createShell(host))  # ShellCore with LegacyFrame
+ │   └─ setCentralWidget(LegacyShellView::createShell(host))  # ShellCore with LegacyFrame
  │       ├─ MainUIBackend(logosAPI)
  │       │   ├─ initializeSections()                   # Dashboard, Modules, Settings + app sections
  │       │   ├─ m_statsTimer.start(2000)               # Poll module stats every 2s
@@ -459,7 +463,7 @@ An app requests a capability by name; the shell decides who services it. Basecam
 | `app/IntentRegistry` | Who declares what, read from each installed app's `metadata.json` (`provides`, `uses`, `provides[].params`). `ui_qml` only. Reserves `logos.*`. |
 | `app/IntentBroker` | Resolution, consent, dispatch, deadlines, and the anti-spoofing guards. Reaches the world only through four seams, so it is testable without a UI. |
 | `app/IntentBridgeAdapter`, `app/ShellIntent*` | Bind each UI plugin's `LogosQmlBridge` to the broker; re-emit prompts as QML signals. |
-| `src/Basecamp/Shell/Intent*Dialog.qml` | The chooser and the install suggestion. |
+| `shell-common/Basecamp/Shell/Intent*Dialog.qml` | The chooser and the install suggestion. |
 
 Flow: `logos.request` → bridge → broker → registry resolves → user chooses → provider raised and handed the request → result routed back to the requester alone → user returned to the requester, unless the provider declared the intent a hand-off (`"handoff": true`) or the request ended some way the user cannot see the cause of.
 
