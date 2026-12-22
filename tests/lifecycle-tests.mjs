@@ -3752,11 +3752,18 @@ results.push(await runTest("install: catalog install with no network fails visib
     note(`"Failed" ${failedAfter} ms after the click`);
 
     // The same end state as a download that failed.
-    await sleep(3000);
-    const after = await look();
+    const expected = { tile: "Failed", action: "Retry", open: "(hidden)", uninstall: "(hidden)",
+                       mx_app: "Retry", mx_module: "Retry" };
+    const deadline = clicked + 60000;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw new Error("No time left for App Manager to show Retry");
+    let after;
+    await app.waitFor(async () => {
+      after = await look();
+      assertShown("after", after, expected);
+      if (Date.now() > deadline) throw new Error("App Manager showed Retry after 60 s");
+    }, { timeout: remaining, interval: 300, description: "App Manager's failed-install state" });
     note(`after: ${JSON.stringify(after)}`);
-    assertShown("after", after, { tile: "Failed", action: "Retry", open: "(hidden)", uninstall: "(hidden)",
-                                  mx_app: "Retry", mx_module: "Retry" });
 
     // Nothing was served, and nothing is on disk.
     assertEq(repo.requests.length, served, "requests the closed repository answered");
