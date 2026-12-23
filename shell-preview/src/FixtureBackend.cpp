@@ -57,6 +57,9 @@ bool FixtureSettings::setRepositoryEnabled(const QString& url, bool) { return no
 bool FixtureSettings::refreshTrustedPublishers() { return noEffect("refreshTrustedPublishers"); }
 bool FixtureSettings::removeTrustedPublisher(const QString& keyName) { return noEffect("removeTrustedPublisher", keyName); }
 QStringList FixtureSettings::installedFromPublisher(const QString&) const { return {}; }
+QVariantList FixtureSettings::intentChoices() const { return m_fixture.value("intentChoices").toArray().toVariantList(); }
+bool FixtureSettings::revokeIntentChoice(const QString& intent, const QString&) { return noEffect("revokeIntentChoice", intent); }
+bool FixtureSettings::revokeAllIntentChoices() { return noEffect("revokeAllIntentChoices"); }
 QString FixtureSettings::moduleMethods(const QString& name) { noEffect("moduleMethods", name); return {}; }
 QString FixtureSettings::moduleEvents(const QString& name) { noEffect("moduleEvents", name); return {}; }
 QString FixtureSettings::callModuleMethod(const QString& name, const QString& method,

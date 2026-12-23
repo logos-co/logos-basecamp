@@ -85,6 +85,59 @@ private slots:
         QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()), QString());
     }
 
+    // Settings' "Revoke all": nothing is remembered after it, on disk too.
+    void revokeAllRemovesEveryRule()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        {
+            IntentChoices choices(path);
+            choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity());
+            choices.remember("wallet.sign", IntentChoices::kAnyApp, "wallet_a", installed.identity());
+            QVERIFY(choices.revokeAll());
+            QVERIFY(choices.rules().isEmpty());
+            QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()),
+                     QString());
+            QVERIFY(!choices.revokeAll());
+        }
+        QVERIFY(IntentChoices(path).rules().isEmpty());
+    }
+
+    // Settings lists the rules as they are: told after every change, by
+    // whatever made it, and not when nothing changed.
+    void everyChangeIsToldAndNothingElse()
+    {
+        Installed installed;
+        IntentChoices choices;
+        int told = 0;
+        choices.setOnChanged([&told]() { ++told; });
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
+        QVERIFY(told > 0);
+        choices.remember("wallet.sign", "chat_ui", "wallet_a", installed.identity());
+        choices.remember("wallet.pay", "chat_ui", "wallet_a", installed.identity());
+
+        // Nothing to change: nothing told.
+        told = 0;
+        QVERIFY(!choices.revoke("wallet.send", "notes_ui"));
+        QVERIFY(!choices.forget("notes_ui"));
+        QVERIFY(!choices.dropUndeclared([](const QString&) { return std::optional<QStringList>(); }));
+        QCOMPARE(told, 0);
+
+        QVERIFY(choices.revoke("wallet.send", "chat_ui"));
+        QCOMPARE(told, 1);
+        QVERIFY(choices.dropUndeclared([](const QString&) { return std::optional<QStringList>({"wallet.pay"}); }));
+        QCOMPARE(told, 2);
+        QVERIFY(choices.forget("wallet_a"));
+        QCOMPARE(told, 3);
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
+        told = 0;
+        QVERIFY(choices.revokeAll());
+        QCOMPARE(told, 1);
+        QVERIFY(!choices.revokeAll());
+        QCOMPARE(told, 1);
+    }
+
     void anIncompleteChoiceIsNotKept()
     {
         Installed installed;
