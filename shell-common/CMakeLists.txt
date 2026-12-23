@@ -137,6 +137,7 @@ qt_add_qml_module(basecamp_settings_qml
         Basecamp/Settings/ReplaceThemeDialog.qml
         Basecamp/Settings/RemoveThemeDialog.qml
         Basecamp/Settings/TrustedPublishersView.qml
+        Basecamp/Settings/IntentsView.qml
 )
 
 # Home's page and its tiles, on Home's part of Basecamp's API (HomeService),

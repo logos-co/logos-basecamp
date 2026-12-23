@@ -396,5 +396,6 @@ sections:
       This run keeps the chooser's default, "Use only this time", so every
       request above raises it. An app's request can instead be remembered
       ("Always for this intent when requested by this app", or by any app);
-      a link's never is. That path is driven by the integration suite in
-      `tests/ui-tests.mjs`.
+      a link's never is. Settings > Intents lists what was remembered, and
+      Revoke makes the next request ask again. Both paths are driven by the
+      integration suite in `tests/ui-tests.mjs`.
