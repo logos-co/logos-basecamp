@@ -2266,8 +2266,9 @@ results.push(await runTest("install: ui_qml package with no view file fails to l
                description: `the Install Failed notice for a failure only the log reports (${failure.text})` });
         }
         const message = await app.evalOn(installError, "errorMessage");
-        if (typeof message !== "string" || message.trim().length === 0) {
-          throw new Error(`${INSTALL_ERROR} errorMessage is empty: ${JSON.stringify(message)}`);
+        if (typeof message !== "string" || message.trim().length === 0 ||
+            message.trim() === UNSPECIFIED_INSTALL_FAILURE) {
+          throw new Error(`${INSTALL_ERROR} has no package-manager refusal reason: ${JSON.stringify(message)}`);
         }
         note(`FINDING: ${NO_VIEW_APP}.lgx passed the install gate and was then refused with the Install Failed notice: ` +
              JSON.stringify(message));
