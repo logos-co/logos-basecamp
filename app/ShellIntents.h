@@ -58,6 +58,8 @@ inline const QStringList kShellUses = {
     QStringLiteral("packages.install"),
     QStringLiteral("apps.install"),
     QStringLiteral("apps.search"),
+    // After the person's click in a link's dialog (LinkInstallHost).
+    QStringLiteral("apps.installBatch"),
 };
 
 // Declare the shell's provides, hand-offs, uses and requester restrictions:
