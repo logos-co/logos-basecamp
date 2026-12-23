@@ -490,6 +490,21 @@ export function writeInstalledPlugin(userDir, spec) {
   }
 }
 
+// A package directory nobody installed: <user-dir>/plugins/<name>/ with a
+// manifest.json that is not JSON (`content`, written as given) and a Main.qml
+// beside it, so the directory looks like an app. No content hashes, no
+// variant file: deliberately not what installFixture lays out. Returns the
+// manifest's path and the bytes written.
+export function writeCorruptInstalledPlugin(userDir, name, content = "{not json") {
+  const dir = join(userDir, "plugins", name);
+  mkdirSync(dir, { recursive: true });
+  const manifestPath = join(dir, "manifest.json");
+  const bytes = Buffer.from(content, "utf-8");
+  writeFileSync(manifestPath, bytes);
+  writeFileSync(join(dir, "Main.qml"), qmlViewFor({ name, displayName: name, version: "0.1.0" }));
+  return { dir, manifestPath, bytes };
+}
+
 // Copies out of the nix store keep its read-only modes, which would stop both
 // cleanup and an install over them.
 function makeWritable(path) {
