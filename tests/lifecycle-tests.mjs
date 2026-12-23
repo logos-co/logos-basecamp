@@ -52,7 +52,7 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeLgx, makeLifecycleFixtures, makeSigningKey, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { makeLgx, makeLifecycleFixtures, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
 import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -86,6 +86,8 @@ const SHUTDOWN_WAIT_MS = 25000;
 // ---------------------------------------------------------------------------
 const fixtureDir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-lgx-"));
 const FIXTURES = makeLifecycleFixtures(fixtureDir);
+// trunc.lgx: the first 200 bytes of the valid fixture A (test L16).
+const TRUNC_LGX = makeTruncatedLgx(FIXTURES.A_0_1_1, fixtureDir);
 
 // ---------------------------------------------------------------------------
 // The app as a test body sees it: a thin layer over the inspector protocol.
@@ -474,6 +476,98 @@ async function installFailureWitness(app, log) {
   const line = log().split("\n").find((l) => l.includes(PMUI_FAILURE_LOG));
   if (line) return { via: "app log", text: line.trim() };
   return null;
+}
+
+// OK on Basecamp's "Install Failed" notice, and the notice gone within 5 s.
+async function dismissInstallError(app) {
+  const dialog = await app.requireObject(INSTALL_ERROR);
+  await app.click(`${INSTALL_ERROR}.confirm`);
+  await app.waitFor(async () => {
+    assertEq(await app.evalOn(dialog, "visible"), false, `${INSTALL_ERROR} visible`);
+  }, { timeout: 5000, interval: 100, description: "the Install Failed notice to close" });
+}
+
+// What UIPluginManager::onPmuiInstallProgress puts in the notice when PMUI
+// reports a failure with no error text. The notice's message is therefore
+// never empty: a reason was given only when it reads something else.
+const UNSPECIFIED_INSTALL_FAILURE = "The package manager reported an unspecified installation failure.";
+
+// A local file the product cannot install, asked for through Package Manager:
+// Basecamp's "Install Failed" notice opens within 10 s, names the file by one
+// of `labels` and carries the package manager's own reason; no install gate
+// opens, before the notice or in the 3 s after OK closed it; and none of the
+// packages in `absent` has a sidebar tile or an entry under <userDir>/plugins
+// (a partial extraction would leave "<name>" or "<name>.something"). Returns
+// the reason. The caller proves the pending slot free with its next install.
+async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, note, absent = [] }) {
+  const accepted = [].concat(labels);
+  await openPackageManager(app);
+  const store = await app.requireObject("pmui.BackendStore");
+  const gate = await app.requireObject(INSTALL_GATE);
+  const notice = await app.requireObject(INSTALL_ERROR);
+  assertEq(await app.evalOn(gate, "visible"), false, `${INSTALL_GATE} visible before the request`);
+  assertEq(await app.evalOn(notice, "visible"), false, `${INSTALL_ERROR} visible before the request`);
+  const gateStaysShut = async (when) => {
+    if ((await app.evalOn(gate, "visible")) === true) {
+      const { body } = await gateTexts(app, gate);
+      throw new Error(`${INSTALL_GATE} opened ${when}: ${JSON.stringify(body)}`);
+    }
+  };
+
+  const requested = await installLocalPackage(app, store, lgxPath);
+  for (;;) {
+    await gateStaysShut("for a file that cannot be installed");
+    if ((await app.evalOn(notice, "visible")) === true) break;
+    if (Date.now() - requested >= 10000) {
+      const report = await pmuiErrorReport(app, log);
+      throw new Error(`${INSTALL_ERROR} did not open within 10 s of installLocalPackage (` +
+                      (report && report.text ? `the refusal was reported via ${report.via}: ${report.text}`
+                                             : "no refusal was reported anywhere") + ")");
+    }
+    await sleep(100);
+  }
+  note(`${INSTALL_ERROR} opened ${Date.now() - requested} ms after the request`);
+
+  // Read while open: a closed instance keeps stale text.
+  const { title, body } = await gateTexts(app, notice);
+  const message = await app.evalOn(notice, "errorMessage");
+  note(`Install Failed notice: body=${JSON.stringify(body)} errorMessage=${JSON.stringify(message)}`);
+  assertEq(title, "Install Failed", `${INSTALL_ERROR} title`);
+  const wanted = accepted.map((label) => `'${label}' could not be installed. The package manager reported:`);
+  if (!wanted.some((start) => body.startsWith(start))) {
+    throw new Error(`${INSTALL_ERROR} body ${JSON.stringify(body)} does not start ` +
+                    wanted.map((w) => JSON.stringify(w)).join(" or "));
+  }
+  if (typeof message !== "string" || message.trim().length === 0) {
+    throw new Error(`${INSTALL_ERROR} errorMessage is empty: ${JSON.stringify(message)}`);
+  }
+  if (message.trim() === UNSPECIFIED_INSTALL_FAILURE) {
+    throw new Error(`${INSTALL_ERROR} carries the shell's placeholder, not a reason from the package manager: ` +
+                    JSON.stringify(message));
+  }
+  const box = await app.requireObject(`${INSTALL_ERROR}.message`);
+  assertEq(await app.evalOn(box, "visible"), true, `${INSTALL_ERROR}.message visible`);
+  await gateStaysShut("alongside the Install Failed notice");
+
+  await dismissInstallError(app);
+  const closed = Date.now();
+  while (Date.now() - closed < 3000) {
+    await gateStaysShut("after the Install Failed notice was closed");
+    await sleep(100);
+  }
+  await gateStaysShut("after the Install Failed notice was closed");
+
+  // Nothing installed, nothing half-extracted.
+  const pluginsDir = join(userDir, "plugins");
+  for (const name of absent) {
+    await expectAbsent(app, `sidebar.app.${name}`, 2000);
+    const left = existsSync(pluginsDir)
+      ? readdirSync(pluginsDir).filter((entry) => entry.startsWith(name)) : [];
+    if (left.length > 0) {
+      throw new Error(`${pluginsDir} has ${JSON.stringify(left)} after the file was rejected`);
+    }
+  }
+  return message;
 }
 
 // ---------------------------------------------------------------------------
@@ -1905,6 +1999,20 @@ results.push(await runTest("trust: App Manager in a build its developer made doe
                : { env: { ...repo.env, LOGOS_RESERVE_CATALOG_NAMES: "" },
                    seed: holdingLogosNames(["test_qml_only"]) }));
 if (repo.close) await repo.close();
+
+// L16. The plan's number (L15 sits further down, among the App Manager
+// tests). The first 200 bytes of a valid package: not an archive any more, so
+// there is no manifest to name it by and the notice names the file. It is
+// refused with the package manager's reason and no install gate, nothing of
+// it reaches the disk, and the valid package installs right afterwards: the
+// refusal left no pending slot behind.
+results.push(await runTest("install: truncated .lgx is rejected",
+  async ({ app, userDir, log, note }) => {
+    await expectLocalInstallRejected(app, TRUNC_LGX, "trunc.lgx",
+                                     { userDir, log, note, absent: ["test_qml_only"] });
+    await installViaPmu(app, FIXTURES.A_0_1_1, { confirm: true });
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+  }));
 
 // B3. An app App Manager removes takes with it what only it needed: Basecamp
 // plans both, says so, and its answer names both, which the backend removes.
