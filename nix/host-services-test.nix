@@ -8,7 +8,7 @@
 #
 # ── Why this is a check of its own ──────────────────────────────────────────
 #
-# The same assertion is also registered inside tests/ui-tests.mjs, so
+# The same assertion is also registered from tests/ui/package-manager.mjs, so
 # `integration-test` carries it too. This derivation exists because the failure
 # it guards is a PIN failure (basecamp taking a logos-liblogos /
 # default-module-loader that predates the grant), and a pin failure deserves a
