@@ -4,7 +4,7 @@
 // dialog's click and App Manager's answer, with Basecamp's calls faked. A
 // repository change ends on its own answer or its deadline, once; the catalog
 // is polled until it lists the apps; the batch goes to App Manager as
-// Basecamp's apps.installBatch.
+// Basecamp's apps.install_batch.
 
 #include "links/LinkInstallHost.h"
 
@@ -193,7 +193,7 @@ void TestLinkInstallHost::handOffIsBasecampsBatchRequest()
     int answers = 0;
     host.host().handOff(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")},
                         [&](bool o, const QString& e, const QVariantList& r) { ok = o; error = e; results = r; ++answers; });
-    QCOMPARE(calls.intent, QStringLiteral("apps.installBatch"));
+    QCOMPARE(calls.intent, QStringLiteral("apps.install_batch"));
     QCOMPARE(calls.params.value(QStringLiteral("repositoryUrl")).toString(), kRepo);
     // A list, which the payload rules take; no `name`: that is apps.install's.
     QCOMPARE(calls.params.value(QStringLiteral("names")).typeId(), QMetaType::QVariantList);

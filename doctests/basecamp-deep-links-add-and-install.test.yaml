@@ -20,7 +20,7 @@ intro: |
   It then opens a second link that names an `http://` repository. Basecamp must
   refuse that one and add nothing.
 
-  **It needs an App Manager that provides `apps.installBatch`**
+  **It needs an App Manager that provides `apps.install_batch`**
   (logos-app-manager-ui#19). Until Basecamp's lock includes that change, the
   confirm step fails: the batch request has no provider.
 
@@ -269,7 +269,7 @@ sections:
 
       The dialog reads the repository, lists both apps checked, and checks
       what each would be trusted with. One confirm adds the repository and
-      hands both names to App Manager as a single `apps.installBatch` request.
+      hands both names to App Manager as a single `apps.install_batch` request.
     steps:
       - title: "Launch with the link"
         ui_test:
