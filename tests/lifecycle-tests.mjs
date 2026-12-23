@@ -1821,7 +1821,8 @@ async function clickDetailsInstall(app, name) {
   await app.waitFor(async () => {
     if (name) {
       const row = await app.findByObjectName(`appManager.details.package.${name}`);
-      assertEq(row ? await app.evalOn(row, "visible") : false, true, `the details' row for ${name}`);
+      assertEq(row ? await app.evalOn(row, "visible && row.subject === true") : false,
+               true, `the details' own package row for ${name}`);
     }
     assertEq(await app.evalOn(install, "visible && enabled ? text : ''"), "Install",
              "the details' Install");
