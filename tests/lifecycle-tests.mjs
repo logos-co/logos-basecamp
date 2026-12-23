@@ -52,7 +52,7 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeLgx, makeLifecycleFixtures, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
 import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -88,6 +88,9 @@ const fixtureDir = mkdtempSync(join(tmpdir(), "basecamp-lifecycle-lgx-"));
 const FIXTURES = makeLifecycleFixtures(fixtureDir);
 // trunc.lgx: the first 200 bytes of the valid fixture A (test L16).
 const TRUNC_LGX = makeTruncatedLgx(FIXTURES.A_0_1_1, fixtureDir);
+// no_manifest.lgx: fixture A's payload in an archive with no manifest.json
+// (test L17).
+const NO_MANIFEST_LGX = makeNoManifestLgx(fixtureDir);
 
 // ---------------------------------------------------------------------------
 // The app as a test body sees it: a thin layer over the inspector protocol.
@@ -2020,6 +2023,20 @@ if (repo.close) await repo.close();
 results.push(await runTest("install: truncated .lgx is rejected",
   async ({ app, userDir, log, note }) => {
     await expectLocalInstallRejected(app, TRUNC_LGX, "trunc.lgx",
+                                     { userDir, log, note, absent: ["test_qml_only"] });
+    await installViaPmu(app, FIXTURES.A_0_1_1, { confirm: true });
+    await app.requireObject("sidebar.app.test_qml_only", 60000);
+  }));
+
+// L17. A sound archive that carries fixture A's payload and no manifest.json:
+// nothing in it says what package it is, so the notice names the file. As
+// L16: refused with the package manager's reason and no install gate, nothing
+// of the payload reaches the disk, and the valid package installs right
+// afterwards.
+results.push(await runTest("install: .lgx without manifest.json",
+  async ({ app, userDir, log, note }) => {
+    await openPackageManager(app);
+    await expectLocalInstallRejected(app, NO_MANIFEST_LGX, "no_manifest.lgx",
                                      { userDir, log, note, absent: ["test_qml_only"] });
     await installViaPmu(app, FIXTURES.A_0_1_1, { confirm: true });
     await app.requireObject("sidebar.app.test_qml_only", 60000);

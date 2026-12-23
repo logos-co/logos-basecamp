@@ -187,6 +187,28 @@ export function makeBadApp(outDir) {
   return outFile;
 }
 
+// Valid gzip'd ustar holding fixture A's payload under variants/<variant>/ and
+// no manifest.json — deliberately NOT run through lgx (it would refuse). The
+// variant is LGX_VARIANT when set, else the portable one, as makeLgx's.
+export function makeNoManifestLgx(outDir, opts = {}) {
+  const {
+    fileName = "no_manifest.lgx",
+    variant = process.env.LGX_VARIANT || platformVariant(),
+    spec = FIXTURE_A,
+  } = opts;
+  const outFile = join(outDir, fileName);
+  const work = join(tmpdir(), `lgx-build-${process.pid}-no_manifest`);
+  rmSync(work, { recursive: true, force: true });
+  writePayload(join(work, "variants", variant), {
+    description: `basecamp test fixture package (${spec.name})`,
+    ...spec,
+  });
+  mkdirSync(outDir, { recursive: true });
+  execFileSync("tar", ["--format", "ustar", "-C", work, "-czf", outFile, "variants"]);
+  rmSync(work, { recursive: true, force: true });
+  return outFile;
+}
+
 // The first `bytes` bytes of a valid package: a gzip stream cut short, which
 // no reader can open. Copied byte for byte, NOT run through makeLgx or the
 // lgx CLI (they would refuse it).
