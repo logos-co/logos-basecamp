@@ -2443,28 +2443,34 @@ results.push(await runTest("boot: corrupt installed package is skipped, others l
       throw new Error(`backend.settings.apps lists ${CORRUPT_APP}: ${JSON.stringify(badRow)}`);
     }
 
-    // Package Manager's rows. good_app's pill is the control: where the table
-    // shows it, it must show none for bad_app; where it shows neither, the
-    // table says nothing about packages on disk only, and that is noted.
-    // No repository is added here, unlike where the table is read elsewhere:
-    // with no table at all there is nothing to read, and that is noted too.
+    // Read the whole Package Manager model, not just instantiated delegates.
+    // good_app is the control that its installed-package read succeeded.
     await openPackageManager(app);
-    let table = null;
-    for (const end = Date.now() + 15000; !table && Date.now() < end;) {
-      table = await app.findByObjectName("pmui.packageList");
-      if (!table) await sleep(300);
-    }
-    if (!table) {
-      note(`Package Manager shows no table without a repository: it says nothing about ${CORRUPT_APP}`);
-    } else {
-      const goodPill = (await packageManagerShows(app, "good_app")).pill;
-      const badPill = (await packageManagerShows(app, CORRUPT_APP)).pill;
-      if (badPill !== "(no pill)") {
-        throw new Error(`Package Manager shows a row for ${CORRUPT_APP}: ${JSON.stringify(badPill)}`);
-      }
-      note(goodPill === "(no pill)"
-        ? `Package Manager shows no row for good_app either: its table says nothing about ${CORRUPT_APP}`
-        : `Package Manager: good_app ${JSON.stringify(goodPill)}, no row for ${CORRUPT_APP}`);
+    await app.requireObject("pmui.packageList", PMUI_WAIT_MS);
+    const store = await app.requireObject("pmui.BackendStore", PMUI_WAIT_MS);
+    await app.evalOn(store, "setPageSize(1000)");
+    let rows;
+    await app.waitFor(async () => {
+      rows = JSON.parse(await app.evalOn(store, `JSON.stringify((() => {
+        const m = packagesModel, roles = packageRoleIds;
+        if (!backend || !backend.loaded || isLoading || pageSize !== 1000 ||
+            currentPage !== 1 || !m || roles.name === undefined ||
+            roles.installedVersion === undefined || m.rowCount() !== totalCount)
+          return null;
+        const rows = [];
+        for (let i = 0; i < m.rowCount(); i += 1) {
+          const idx = m.index(i, 0);
+          const name = m.data(idx, roles.name);
+          if (!name) return null;
+          rows.push({ name: String(name), installedVersion: String(m.data(idx, roles.installedVersion) || "") });
+        }
+        return rows;
+      })())`));
+      if (!rows || !rows.some((row) => row.name === "good_app" && row.installedVersion === "0.1.0"))
+        throw new Error("Package Manager has not listed the installed good_app");
+    }, { timeout: 30000, interval: 300, description: "Package Manager's installed packages to load" });
+    if (rows.some((row) => row.name === CORRUPT_APP)) {
+      throw new Error(`Package Manager lists ${CORRUPT_APP}: ${JSON.stringify(rows)}`);
     }
 
     // The other way the skip can be visible: the app's output.
