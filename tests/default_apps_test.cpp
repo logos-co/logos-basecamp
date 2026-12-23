@@ -85,6 +85,17 @@ private slots:
         QVERIFY(defaultProviderFor(QStringLiteral("wallet.send")).isEmpty());
     }
 
+    // After the click in a link's dialog, Basecamp sends App Manager the
+    // batch (LinkInstallHost::kBatchIntent). The shell must declare it uses
+    // it, or the broker refuses it as not_declared, and it goes to App
+    // Manager with no chooser, as an app's Install does.
+    void theLinkBatchIsDeclaredAndGoesToAppManager()
+    {
+        QVERIFY(ShellIntents::kShellUses.contains(QStringLiteral("apps.installBatch")));
+        QCOMPARE(defaultProviderFor(QStringLiteral("apps.installBatch")),
+                 QStringLiteral("app_manager_ui_backend"));
+    }
+
     // An app installs through App Manager, any other package through
     // Package Manager; a name no catalog knows yet is an app's.
     void anAppInstallsThroughAppManagerAndAnyOtherPackageThroughPackageManager()
