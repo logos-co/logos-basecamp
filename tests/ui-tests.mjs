@@ -13,7 +13,7 @@
 
 import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
-import { readFileSync, statSync, writeSync } from "node:fs";
+import { readFileSync, renameSync, statSync, writeSync } from "node:fs";
 import {
   assertNoNewQmlErrors, assertResponsive, expectAbsent, findByObjectName, makeTest,
   markQmlErrorBaseline, pollProperty, sleep,
@@ -3094,6 +3094,10 @@ async function chooseProvider(app, provider, missing = `chooser has no delegate 
   const delegate = await findByObjectName(app.inspector, `intentProvider_${provider}`);
   if (!delegate) throw new Error(missing);
   await app.inspector.send("click", { objectId: delegate.id });
+  // A row only selects (#612); Open is the answer.
+  const confirm = await findByObjectName(app.inspector, "intentChooserConfirm");
+  if (!confirm) throw new Error("chooser has no Open button");
+  await app.inspector.send("click", { objectId: confirm.id });
 }
 
 // Returns null when that provider has no view up at all, and its lastHandled
@@ -3238,6 +3242,104 @@ test("intents: two providers raise the chooser, and only the chosen one hears", 
 
   const aMarker = await providerMarker(app, "intent_provider_a");
   if (aMarker) throw new Error(`provider_a saw a request meant for b: "${aMarker}"`);
+});
+
+// "Always for this intent when requested by this app" (#612): the next request
+// goes to the remembered provider with no chooser, and a toast says so. The
+// rule stays for the rest of the run, so this follows the only other test.echo
+// request in this file.
+test("intents: a remembered choice answers without the chooser, and says so", async (app) => {
+  const anchor = await openIntentRequester(app);
+  const overlay = await findByObjectName(app.inspector, "overlayDialogs");
+  if (!overlay) throw new Error("shell overlay not found");
+  const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+
+  await ask();
+  await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
+  // Both apps are installed and known: each can be remembered.
+  assertEq(await evalOn(app, overlay.id,
+                        "intentChooserDialog.providers.map((p) => p.moduleName + ':' + p.canRemember).sort().join(' ')"),
+           "intent_provider_a:true intent_provider_b:true", "which providers can be remembered");
+  const always = await findByObjectName(app.inspector, "intentChooserRemember_app");
+  if (!always) throw new Error("the chooser offers no Always option");
+  await app.inspector.send("click", { objectId: always.id });
+  await chooseProvider(app, "intent_provider_b");
+  await app.waitFor(async () => {
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 500, description: "provider_b answered the chosen request" });
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.visible"), false,
+           "no toast for a choice made in the chooser");
+
+  // Again: no chooser at any point, provider_b answers, and the toast says so.
+  let sawChooser = false;
+  let sawToast = false;
+  await ask();
+  await app.waitFor(async () => {
+    if (await evalOn(app, overlay.id, "intentChooserDialog.visible")) sawChooser = true;
+    if (await evalOn(app, overlay.id, "shellToasts.switched.visible")) sawToast = true;
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 200, description: "the remembered provider answered" });
+  if (sawChooser) throw new Error("a remembered choice raised the chooser");
+  if (!sawToast && !(await evalOn(app, overlay.id, "shellToasts.switched.visible")))
+    throw new Error("an automatic switch showed no toast");
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.title"), "Switching to Provider B", "toast title");
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.message"),
+           "To answer test.echo for Intent Requester.", "the toast names the intent and the app");
+  // Beside the sidebar, never over it.
+  assertEq(await evalOn(app, overlay.id, "contentArea.x > 0 && shellToasts.toastRect.x >= contentArea.x"), true,
+           "the toast stays in the content area");
+  await evalOn(app, overlay.id, "shellToasts.switched.hide()");
+});
+
+// An update uninstalls the provider, then installs it again, and Basecamp
+// rescans in between (#612). The remembered choice has to be there after.
+// Done here by moving the provider's folder out for one scan and back for the
+// next: gone, then back as the same build.
+test("intents: a remembered choice survives its provider going and coming back", async (app) => {
+  const anchor = await openIntentRequester(app);
+  const overlay = await findByObjectName(app.inspector, "overlayDialogs");
+  if (!overlay) throw new Error("shell overlay not found");
+  const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+  const userDir = await evalOn(app, overlay.id, "backend.settings.userDirectory");
+  const installed = resolve(userDir, "plugins", "intent_provider_b");
+  const away = resolve(userDir, "intent_provider_b.away");
+  // Who provider_b is, as the last read of the installed packages says.
+  const status = () => evalOn(app, overlay.id, 'backend.providerDetailsFor("intent_provider_b").trust.status');
+  const rescan = async (want, description) => {
+    await evalOn(app, overlay.id, "backend.settings.refreshApps()");
+    await app.waitFor(async () => {
+      const got = await status();
+      if (got !== want) throw new Error(`provider_b reads "${got}"`);
+    }, { timeout: 30000, interval: 300, description });
+  };
+
+  renameSync(installed, away);
+  try {
+    await rescan("unknown", "a scan without provider_b");
+  } finally {
+    renameSync(away, installed);
+  }
+  await rescan("unsigned", "a scan with provider_b back");
+
+  let sawChooser = false;
+  await ask();
+  await app.waitFor(async () => {
+    if (await evalOn(app, overlay.id, "intentChooserDialog.visible")) {
+      sawChooser = true;
+      return;
+    }
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 200, description: "the remembered provider answered after coming back" });
+  if (sawChooser) {
+    const cancel = await findByObjectName(app.inspector, "intentChooserCancel");
+    if (cancel) await app.inspector.send("click", { objectId: cancel.id });
+    throw new Error("the remembered choice was gone after provider_b came back: the chooser opened");
+  }
+  assertEq(await evalOn(app, overlay.id, "shellToasts.switched.title"), "Switching to Provider B", "toast title");
+  await evalOn(app, overlay.id, "shellToasts.switched.hide()");
 });
 
 test("intents: a single provider still asks before dispatching", async (app) => {

@@ -39,6 +39,12 @@ Item {
                                   || loadFailedDialog.visible
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
+    // The toast on screen, padded for its shadow, or an empty rect: the shell
+    // shows only this part of the overlay over the apps while no dialog is up.
+    readonly property rect toastRect: shellToasts.toastRect
+    // The frame's content area, in the overlay's coordinates (ShellCore sets
+    // it): where the toasts sit, clear of the frame's navigation.
+    property rect contentArea: Qt.rect(0, 0, width, height)
     // A frame's tooltip (ShellCore::onTooltipRequested): its left edge and
     // vertical centre, in this view; no text, none.
     property string tooltipText: ""
@@ -150,8 +156,8 @@ Item {
         displayNameLookup: _dialogDeps.displayNameLookup
         detailsLookup: function(name) { return backend.providerDetailsFor(name); }
         installableLookup: function(intent) { return backend.installableProvidersFor(intent); }
-        onProviderChosen: function(dispatchId, providerName) {
-            backend.resolveIntentChooser(dispatchId, providerName);
+        onProviderChosen: function(dispatchId, providerName, remember) {
+            backend.resolveIntentChooser(dispatchId, providerName, remember);
         }
         onChoiceCancelled: function(dispatchId) {
             backend.cancelIntentChooser(dispatchId);
@@ -184,16 +190,10 @@ Item {
         displayNameLookup: _dialogDeps.displayNameLookup
     }
 
-    LogosToast {
-        id: linkFailedToast
-        objectName: "linkFailedToast"
-        parent: root
-        anchors.horizontalCenter: root.horizontalCenter
-        anchors.bottom: root.bottom
-        anchors.bottomMargin: Theme.spacing.large
-        width: Math.min(root.width - Theme.spacing.large * 2, 480)
-        severity: LogosNotice.Error
-        title: qsTr("Link could not be opened")
+    ShellToasts {
+        id: shellToasts
+        anchors.fill: parent
+        contentArea: root.contentArea
     }
 
     LogosToolTip {
@@ -212,8 +212,12 @@ Item {
         target: backend
         ignoreUnknownSignals: true
 
+        function onIntentSwitched(providerLabel, intent, requesterLabel, providerShown) {
+            shellToasts.showSwitched(providerLabel, intent, requesterLabel, providerShown);
+        }
+
         function onLinkFailed(reason) {
-            linkFailedToast.show(undefined, reason);
+            shellToasts.showLinkFailed(reason);
         }
 
         function onIntentInstallOffered(intent, candidates, details) {

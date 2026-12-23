@@ -696,5 +696,5 @@ step. (This replaced a hand-rolled install-Nix + cachix pair.)
 2. **No module updates** — There is no mechanism to detect or install module updates automatically.
 4. **QML inspector in release** — The inspector is disabled in release builds and cannot be enabled at runtime.
 5. **Nothing is signed** — No published package carries a signature and `trustedSigners` is empty, so a package's name and display name are self-declared claims. Two packages can advertise the same capability under the same label, and the intent chooser cannot tell the user which is which.
-6. **No "always use this app"** — every ambiguous request raises the chooser. Remembering a pick needs a settings screen to review and revoke from, and a way to mark intents that must never be remembered; until both exist it is deliberately not offered.
+6. **Remembered intent choices can't be reviewed yet.** The chooser can remember who answers an intent, for one app or for any app (#612), and a toast says so each time one answers. Until Settings > Intents lists them, a remembered choice is taken back by uninstalling either app (an update keeps it) or by resetting the profile.
 7. **Intents do not return the user to the requesting app** — the provider is brought forward and stays there. Navigating back is the user's job.

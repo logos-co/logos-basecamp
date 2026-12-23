@@ -12,6 +12,7 @@
 #include "ShellIntents.h"
 #include "DefaultApps.h"
 #include "IntentChooserQueue.h"
+#include "IntentChoices.h"
 #include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
 #include "UIPluginPresenter.h"
@@ -259,6 +260,8 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     m_intentBroker   = new IntentBroker(m_intentRegistry, /*presenter=*/nullptr, this);
     m_intentAdapter  = new IntentBridgeAdapter(m_intentBroker, this);
     m_chooserQueue   = new IntentChooserQueue(this);
+    m_intentChoices  = std::make_unique<IntentChoices>(
+        LogosBasecampPaths::baseDirectory() + QStringLiteral("/intent-choices.json"));
     m_confirmations  = new ConfirmationQueue(this);
     connect(m_chooserQueue, &IntentChooserQueue::show, this,
             [this](const QString& id, const QString& intent, const QString& requester,
@@ -266,7 +269,28 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
                 // Its details and its not-installed section come from the
                 // catalog, which is fetched the first time something needs it.
                 if (m_packageCoordinator) m_packageCoordinator->requestCatalog();
-                emit intentChooserRequested(id, intent, requester, providers);
+                // Who each app is as the person sees it: a choice is kept
+                // only for those (resolveIntentChooser()). Each provider says
+                // whether a choice of it can be: the options follow the one
+                // selected, so none is offered that would be dropped.
+                const auto ask = m_chooserAsks.find(id);
+                if (ask != m_chooserAsks.end()) {
+                    QStringList names{requester};
+                    for (const QVariant& provider : providers)
+                        names.append(provider.toMap().value(QStringLiteral("moduleName")).toString());
+                    ask->parties = IntentChoices::whoTheyAre(names, intentPartyIdentity());
+                }
+                const bool requesterKept = ask != m_chooserAsks.end() && canRememberIntentChoice(requester)
+                    && !ask->parties.value(requester).isEmpty();
+                QVariantList shown;
+                for (const QVariant& provider : providers) {
+                    QVariantMap entry = provider.toMap();
+                    const QString name = entry.value(QStringLiteral("moduleName")).toString();
+                    entry.insert(QStringLiteral("canRemember"),
+                                 requesterKept && !ask->parties.value(name).isEmpty());
+                    shown.append(entry);
+                }
+                emit intentChooserRequested(id, intent, requester, shown);
             });
     connect(m_chooserQueue, &IntentChooserQueue::close, this, &MainUIBackend::intentChooserDismissed);
     // Claimed in main.cpp as soon as intents_module loaded; null when it is off.
@@ -299,6 +323,12 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
             m_confirmations, &ConfirmationQueue::activity);
     connect(m_uiPluginManager, &UIPluginManager::installerChangeEnded,
             m_confirmations, &ConfirmationQueue::changeEnded);
+    // Uninstalled on purpose, not for an update: what was remembered for it
+    // goes, so installing it again asks again (#612).
+    connect(m_packageCoordinator, &PackageCoordinator::uninstallConfirmed, this,
+            [this](const QStringList& names) {
+                for (const QString& name : names) m_intentChoices->forget(name);
+            });
     // A change is over once what its update stopped is running again (#596).
     m_confirmations->setSettle([this](const QString& id, bool made, std::function<void()> settled,
                                       std::function<void()> moving) {
@@ -601,11 +631,11 @@ void MainUIBackend::wireIntents()
             const int receivers = this->receivers(
                 SIGNAL(intentChooserRequested(QString, QString, QString, QVariantList)));
             if (receivers > 0)
-                m_chooserQueue->request({dispatchId, intent, requesterName, providers});
+                requestIntentChooser(dispatchId, intent, requesterName, providers);
             return receivers;
         },
         [this](const QString& dispatchId) {
-            m_chooserQueue->withdraw(dispatchId);
+            withdrawIntentChooser(dispatchId);
         });
     m_intentBroker->setChooser(m_intentChooser.get());
 
@@ -833,10 +863,10 @@ void MainUIBackend::wireIntentsModule()
     connect(m_intentsHost, &IntentsModuleHost::chooserRequested, this,
             [this](const QString& id, const QString& intent, const QString& requester,
                    const QVariantList& providers) {
-                m_chooserQueue->request({id, intent, requester, providers});
+                requestIntentChooser(id, intent, requester, providers);
             });
     connect(m_intentsHost, &IntentsModuleHost::chooserDismissed,
-            m_chooserQueue, &IntentChooserQueue::withdraw);
+            this, &MainUIBackend::withdrawIntentChooser);
     connect(m_intentsHost, &IntentsModuleHost::shellDeliveryEnded, this,
             [this](const QString& id) {
                 if (m_packageCoordinator) m_packageCoordinator->shellIntentEnded(id);
@@ -943,6 +973,10 @@ void MainUIBackend::rebuildIntentRegistry()
     for (const QString& problem : problems)
         qWarning().noquote() << "IntentRegistry:" << problem;
 
+    // A remembered choice goes once its provider is installed and no longer
+    // declares the intent (#612); one whose provider is missing stays.
+    m_intentChoices->dropUndeclared([this](const QString& provider) { return providesNow(provider); });
+
     // THE COLD-START GATE, and it must skip the bootstrap call above.
     //
     // A URL that launched the app has been sitting in the inbox since main().
@@ -1025,16 +1059,36 @@ bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const Q
 }
 
 void MainUIBackend::resolveIntentChooser(const QString& dispatchId,
-                                         const QString& providerName)
+                                         const QString& providerName,
+                                         const QString& remember)
+{
+    const ChooserAsk ask = m_chooserAsks.take(dispatchId);
+    // Kept only for the apps the person was shown: either one changing while
+    // the chooser was open (an install finishing, a name taken back) keeps
+    // nothing. The request goes to the provider either way.
+    if (!ask.intent.isEmpty() && canRememberIntentChoice(ask.requester)
+        && (remember == QLatin1String("app") || remember == QLatin1String("any"))
+        && !m_intentChoices->remember(ask.intent,
+                                      remember == QLatin1String("any") ? IntentChoices::kAnyApp
+                                                                       : ask.requester,
+                                      providerName,
+                                      IntentChoices::stillWhoTheyWere(ask.parties, intentPartyIdentity())))
+        qWarning().noquote() << "Intents: not remembering" << providerName << "for" << ask.intent
+                             << "from" << ask.requester
+                             << "- who one of them is isn't known, or changed while the chooser was open";
+    routeIntentChoice(dispatchId, providerName);
+}
+
+bool MainUIBackend::routeIntentChoice(const QString& dispatchId, const QString& providerName)
 {
     if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
-        m_intentsHost->choose(dispatchId, providerName);
-    else if (m_intentBroker)
-        m_intentBroker->resolveChooser(dispatchId, providerName);
+        return m_intentsHost->choose(dispatchId, providerName);
+    return m_intentBroker && m_intentBroker->resolveChooser(dispatchId, providerName);
 }
 
 void MainUIBackend::cancelIntentChooser(const QString& dispatchId)
 {
+    m_chooserAsks.remove(dispatchId);
     if (m_intentsHost && m_intentsHost->ownsChoice(dispatchId))
         m_intentsHost->cancelChoice(dispatchId);
     else if (m_intentBroker)
@@ -1214,6 +1268,96 @@ void MainUIBackend::askInstallerApp(const QString& intent, const QVariantMap& pa
 void MainUIBackend::intentChooserClosed(const QString& dispatchId)
 {
     m_chooserQueue->closed(dispatchId);
+}
+
+// ── Remembered choices (#612) ───────────────────────────────────────────────
+
+void MainUIBackend::requestIntentChooser(const QString& id, const QString& intent,
+                                         const QString& requester, const QVariantList& providers)
+{
+    QStringList offered;
+    for (const QVariant& provider : providers)
+        offered.append(provider.toMap().value(QStringLiteral("moduleName")).toString());
+    const QString remembered = canRememberIntentChoice(requester)
+        ? m_intentChoices->providerFor(intent, requester, offered, intentPartyIdentity()) : QString();
+    if (remembered.isEmpty()) {
+        m_chooserAsks.insert(id, {intent, requester});
+        m_chooserQueue->request({id, intent, requester, providers});
+        return;
+    }
+    // Answered as the person said to, and said so every time: switching apps
+    // without a click is dramatic even when approved before. A provider with
+    // no screen (a core module) is named too: nothing else would show that the
+    // request went to it. Only once it did: a requester that gave up meanwhile
+    // sent nothing anywhere.
+    const bool shown = remembered == kShellName
+        || (m_uiPluginManager && m_uiPluginManager->uiPluginMetadataSnapshot().contains(remembered));
+    const QString providerLabel = displayNameFor(remembered);
+    const QString requesterLabel = displayNameFor(requester);
+    // Not from inside the broker's present() call.
+    QMetaObject::invokeMethod(this, [this, id, remembered, intent, providerLabel, requesterLabel, shown]() {
+        if (routeIntentChoice(id, remembered))
+            emit intentSwitched(providerLabel, intent, requesterLabel, shown);
+    }, Qt::QueuedConnection);
+}
+
+void MainUIBackend::withdrawIntentChooser(const QString& id)
+{
+    m_chooserAsks.remove(id);
+    m_chooserQueue->withdraw(id);
+}
+
+// What `provider` declares in what is installed now: an app's own
+// metadata.json (the QML path) with its backend's (intents_module's), or a
+// core module's. nullopt when it isn't installed, or a file can't be read:
+// caught mid-update, which must not cost it its remembered choices.
+std::optional<QStringList> MainUIBackend::providesNow(const QString& provider) const
+{
+    if (provider == kShellName || !m_uiPluginManager) return std::nullopt;
+    QStringList dirs;
+    const QMap<QString, QVariantMap> plugins = m_uiPluginManager->uiPluginMetadataSnapshot();
+    if (plugins.contains(provider)) {
+        const QString installDir = plugins.value(provider).value(QStringLiteral("installDir")).toString();
+        dirs.append(installDir);
+        const QString backend = m_uiPluginManager->backendOfApp(provider);
+        if (!backend.isEmpty()) dirs.append(QDir(installDir).filePath(backend));
+    } else if (m_core) {
+        for (const QJsonValue& v : QJsonDocument::fromJson(m_core->modulesInfoJson().toUtf8()).array()) {
+            const QJsonObject module = v.toObject();
+            if (module.value(QStringLiteral("name")).toString() != provider) continue;
+            const QFileInfo path(module.value(QStringLiteral("path")).toString());
+            dirs.append(path.isDir() ? path.absoluteFilePath() : path.absolutePath());
+            break;
+        }
+    }
+    if (dirs.isEmpty()) return std::nullopt;
+    QStringList declared;
+    for (const QString& dir : dirs) {
+        const std::optional<QStringList> provides = IntentRegistry::providesIn(dir);
+        if (!provides) return std::nullopt;
+        declared += *provides;
+    }
+    return declared;
+}
+
+// Who an app or module is beyond its name, for a remembered choice: its
+// publisher, or its exact build (PackageCoordinator::installedIdentity()).
+// Basecamp itself is the shell's name, which no package may take.
+std::function<QString(const QString&)> MainUIBackend::intentPartyIdentity() const
+{
+    return [this](const QString& name) -> QString {
+        if (name == kShellName) return QStringLiteral("basecamp");
+        return m_packageCoordinator ? m_packageCoordinator->installedIdentity(name) : QString();
+    };
+}
+
+bool MainUIBackend::canRememberIntentChoice(const QString& requesterName) const
+{
+    // A link's request is a web page's doing, and an app nobody can tell from
+    // another package under its name can't be held to "this app".
+    return !requesterName.isEmpty()
+        && !(m_intentRegistry && m_intentRegistry->isLinkRequester(requesterName))
+        && !intentPartyIdentity()(requesterName).isEmpty();
 }
 
 void MainUIBackend::noticeBuiltInCopy(const QString& name, const QString& from, const QString& to,

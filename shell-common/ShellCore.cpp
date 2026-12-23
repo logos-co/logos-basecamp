@@ -195,6 +195,11 @@ void ShellCore::setupOverlays()
             connect(root, SIGNAL(overlayActiveChanged(bool)),
                     this, SLOT(onOverlayActiveChanged(bool)));
             sizeOverlay();
+            placeOverlayContent();
+            // Queued: showing the overlay lays the toast out, and its new size
+            // would change toastRect inside this very change (a binding loop
+            // that keeps the old rect, and the mask cuts the toast short).
+            connect(root, SIGNAL(toastRectChanged()), this, SLOT(syncOverlay()), Qt::QueuedConnection);
         });
     m_overlayWidget->setVisible(false);
 
@@ -229,6 +234,7 @@ void ShellCore::resizeEvent(QResizeEvent* event)
     if (m_overlayWidget) {
         m_overlayWidget->setGeometry(0, 0, width(), height());
         sizeOverlay();
+        placeOverlayContent();
         // Qt re-stacks siblings on resize in some cases; keep the
         // overlay on top explicitly.
         m_overlayWidget->raise();
@@ -303,6 +309,19 @@ void ShellCore::maskOfflineToast()
     m_offlineToast->setMask(QRegion(r.toAlignedRect()));
 }
 
+// The overlay spans the window, the frame's navigation included; its toasts
+// sit in the frame's content area, so they never cover the navigation or take
+// its taps.
+void ShellCore::placeOverlayContent()
+{
+    QWidget* area = m_frame ? m_frame->contentArea() : nullptr;
+    if (!m_overlayWidget || !area) return;
+    QObject* overlayRoot = m_overlayWidget->rootObject();
+    if (!overlayRoot) return;
+    overlayRoot->setProperty("contentArea",
+                             QRectF(QRect(area->mapTo(this, QPoint(0, 0)), area->size())));
+}
+
 void ShellCore::onOnboardingFinished()
 {
     if (!m_onboardingWidget) return;
@@ -310,15 +329,32 @@ void ShellCore::onOnboardingFinished()
     m_onboardingWidget->deleteLater();
 }
 
-void ShellCore::onOverlayActiveChanged(bool active)
+void ShellCore::onOverlayActiveChanged(bool)
+{
+    syncOverlay();
+}
+
+// The overlay draws over the frame only while it has something to show.
+// A dialog takes the whole window and its clicks; a frame's tooltip shows the
+// whole overlay, and every click passes through to what is under it; a toast
+// alone shows only itself (masked, as the offline toast is) and takes the
+// clicks on it, for its close button and link, and every other click passes.
+void ShellCore::syncOverlay()
 {
     if (!m_overlayWidget) return;
-    // When a dialog is open, the overlay must catch the click on the
-    // Cancel/Continue buttons — so make it opaque to input. When no
-    // dialog is showing, pass every click through to the frame behind it.
-    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, !active);
-    m_overlayWidget->setVisible(active);
-    if (active) m_overlayWidget->raise();
+    QObject* overlayRoot = m_overlayWidget->rootObject();
+    if (!overlayRoot) return;
+    const bool dialogUp = overlayRoot->property("anyDialogOpen").toBool();
+    const bool tipUp = !overlayRoot->property("tooltipText").toString().isEmpty();
+    const QRect toast = overlayRoot->property("toastRect").toRectF().toAlignedRect();
+
+    const bool toastAlone = !dialogUp && !tipUp && !toast.isEmpty();
+    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, !dialogUp && !toastAlone);
+    if (toastAlone) m_overlayWidget->setMask(QRegion(toast));
+    else m_overlayWidget->clearMask();
+    const bool show = dialogUp || tipUp || !toast.isEmpty();
+    m_overlayWidget->setVisible(show);
+    if (show) m_overlayWidget->raise();
 }
 
 void ShellCore::onTooltipRequested(const QString& text, const QPointF& at)
@@ -328,26 +364,23 @@ void ShellCore::onTooltipRequested(const QString& text, const QPointF& at)
     if (!overlayRoot) return;
     if (text.isEmpty()) {
         overlayRoot->setProperty("tooltipText", QString());
-        if (!overlayRoot->property("anyDialogOpen").toBool()) m_overlayWidget->setVisible(false);
+        syncOverlay();
         return;
     }
     const QPointF p = OverlayTooltip::map(m_frame, m_overlayWidget, at);
     overlayRoot->setProperty("tooltipText", text);
     overlayRoot->setProperty("tooltipX", p.x());
     overlayRoot->setProperty("tooltipY", p.y());
-    if (!m_overlayWidget->isVisible()) {
-        m_overlayWidget->setVisible(true);
-        m_overlayWidget->raise();
-    }
+    syncOverlay();
 }
 
 bool ShellCore::eventFilter(QObject* watched, QEvent* event)
 {
     // A frame may move its content without resizing it (a narrower bar).
     const bool moved = event->type() == QEvent::Resize || event->type() == QEvent::Move;
-    if (moved && m_frame && watched == m_frame->contentArea()
-        && m_offlineToast && !m_offlineToast->isHidden()) {
-        placeOfflineToast();
+    if (moved && m_frame && watched == m_frame->contentArea()) {
+        if (m_offlineToast && !m_offlineToast->isHidden()) placeOfflineToast();
+        placeOverlayContent();
     }
     return QWidget::eventFilter(watched, event);
 }

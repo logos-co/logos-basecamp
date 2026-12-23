@@ -760,7 +760,7 @@ void TestIntentsModuleHost::aChoiceReachesTheShellAndItsAnswerTheModule()
     QCOMPARE(provider.value(QStringLiteral("displayName")).toString(), QStringLiteral("Signer"));
     QVERIFY(host.ownsChoice(QStringLiteral("w1")));
 
-    host.choose(QStringLiteral("w1"), QStringLiteral("signer"));
+    QVERIFY2(host.choose(QStringLiteral("w1"), QStringLiteral("signer")), "sent to signer");
     const QList<Sent> answers = m.calls(QStringLiteral("answer"));
     QCOMPARE(answers.size(), 1);
     QCOMPARE(answers[0].args[1].toString(), QStringLiteral("w1"));
@@ -777,8 +777,9 @@ void TestIntentsModuleHost::aChoiceIsAnsweredOnce()
     host.pullWork();
 
     host.cancelChoice(QStringLiteral("w1"));
-    host.choose(QStringLiteral("w1"), QStringLiteral("signer"));
-    host.choose(QStringLiteral("unknown"), QStringLiteral("signer"));
+    // Nothing is sent for a choice no longer open: a toast must not say so.
+    QVERIFY(!host.choose(QStringLiteral("w1"), QStringLiteral("signer")));
+    QVERIFY(!host.choose(QStringLiteral("unknown"), QStringLiteral("signer")));
     QCOMPARE(m.calls(QStringLiteral("answer")).size(), 1);
     QCOMPARE(m.lastAnswer().value(QStringLiteral("action")).toString(), QStringLiteral("cancel"));
     QVERIFY(!host.ownsChoice(QStringLiteral("w1")));

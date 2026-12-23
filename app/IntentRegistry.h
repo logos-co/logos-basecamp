@@ -174,6 +174,11 @@ public:
     bool declaresUse(const QString& moduleName, const QString& intent) const;
     bool declaresProvide(const QString& moduleName, const QString& intent) const;
 
+    // What <installDir>/metadata.json provides, read as rebuild() reads it, for
+    // a package of any type; nullopt when there is no file there, or it can't
+    // be read or parsed: not installed, or caught mid-copy.
+    static std::optional<QStringList> providesIn(const QString& installDir);
+
     // Everything skipped or refused during the last rebuild. Never fatal, never
     // surfaced to an app — but a capability that silently fails to register is
     // otherwise very hard to diagnose from outside.
