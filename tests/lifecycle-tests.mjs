@@ -2488,13 +2488,18 @@ results.push(await runTest("boot: corrupt installed package is skipped, others l
 
     // The user's files are as they were.
     manifestIntact("after the run");
-    if (!existsSync(join(userDir, "plugins", CORRUPT_APP, "Main.qml"))) {
-      throw new Error(`${join(userDir, "plugins", CORRUPT_APP, "Main.qml")} is gone after the run`);
+    const viewPath = join(userDir, "plugins", CORRUPT_APP, "Main.qml");
+    if (!existsSync(viewPath)) {
+      throw new Error(`${viewPath} is gone after the run`);
+    }
+    if (!readFileSync(viewPath).equals(corruptSeed.viewBytes)) {
+      throw new Error(`${viewPath} was rewritten after the run`);
     }
   },
   { seed: (userDir) => {
       writeInstalledPlugin(userDir, { name: "good_app" });
       corruptSeed = writeCorruptInstalledPlugin(userDir, CORRUPT_APP);
+      corruptSeed.viewBytes = readFileSync(join(corruptSeed.dir, "Main.qml"));
     },
     // The corrupt package is this test's subject: a QML error the app prints
     // about bad_app (its files' paths carry the name) is expected. Lines that
