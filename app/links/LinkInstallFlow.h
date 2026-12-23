@@ -77,7 +77,7 @@ public:
         // answers the batch or the hand-off fails.
         std::function<void(const QString& url, const QVariantMap& shownByApp)> approve;
         std::function<void(const QString& url)> revoke;
-        // App Manager's apps.installBatch {repositoryUrl, names}. It answers
+        // App Manager's apps.install_batch {repositoryUrl, names}. It answers
         // when the batch is over, with one result per name: {name, outcome,
         // error}; outcome "installed", "failed", "cancelled", "not_listed",
         // "unavailable" or "installed_already". A refusal answers at once,

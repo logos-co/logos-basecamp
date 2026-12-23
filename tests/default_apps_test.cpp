@@ -5,6 +5,7 @@
 
 #include "DefaultApps.h"
 #include "IntentRegistry.h"
+#include "LogosIntent.h"
 #include "ShellIntents.h"
 #include "ShellSections.h"
 #include "utils/BuiltInApps.h"
@@ -91,9 +92,21 @@ private slots:
     // Manager with no chooser, as an app's Install does.
     void theLinkBatchIsDeclaredAndGoesToAppManager()
     {
-        QVERIFY(ShellIntents::kShellUses.contains(QStringLiteral("apps.installBatch")));
-        QCOMPARE(defaultProviderFor(QStringLiteral("apps.installBatch")),
+        QVERIFY(ShellIntents::kShellUses.contains(QStringLiteral("apps.install_batch")));
+        QCOMPARE(defaultProviderFor(QStringLiteral("apps.install_batch")),
                  QStringLiteral("app_manager_ui_backend"));
+    }
+
+    // A name that fails the grammar is dropped from every declaration with
+    // only a log line, so the provider never provides it and the request is
+    // never answered: every name the shell uses or routes must pass it.
+    void everyNameTheShellUsesPassesTheGrammar()
+    {
+        for (const QString& name : ShellIntents::kShellUses)
+            QVERIFY2(logos::intent::isValidName(name), qPrintable(name));
+        for (const DefaultApp& row : table())
+            for (const QString& name : row.defaultFor)
+                QVERIFY2(logos::intent::isValidName(name), qPrintable(name));
     }
 
     // An app installs through App Manager, any other package through

@@ -57,7 +57,7 @@ public:
         int catalogPolls = 120;               // polls before answering with what is listed
     };
     // The intent App Manager installs a link's batch under.
-    static constexpr const char* kBatchIntent = "apps.installBatch";
+    static constexpr const char* kBatchIntent = "apps.install_batch";
 
     explicit LinkInstallHost(Needs needs, QObject* parent = nullptr);
     LinkInstallHost(Needs needs, Timing timing, QObject* parent = nullptr);

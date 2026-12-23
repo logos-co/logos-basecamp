@@ -47,7 +47,7 @@ inline const QList<DefaultApp>& table()
         return QList<DefaultApp>{
             {Slot::Apps, QStringLiteral("app_manager_ui"), ShellSection::AppManager, confirm,
              false, true,
-             {QStringLiteral("apps.install"), QStringLiteral("apps.search"), QStringLiteral("apps.installBatch")}},
+             {QStringLiteral("apps.install"), QStringLiteral("apps.search"), QStringLiteral("apps.install_batch")}},
             {Slot::Packages, QStringLiteral("package_manager_ui"), ShellSection::PackageManager, confirm,
              true, true, {QStringLiteral("packages.show"), QStringLiteral("packages.install")}},
         };
