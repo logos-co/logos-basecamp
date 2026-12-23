@@ -120,6 +120,7 @@ Item {
         layoutHelp:            root.layoutHelp
         savedTheme:            root.themes ? root.themes.saved : "dark"
         picture:               root.themes ? root.themes.picture : ""
+        intentChoices:         root.settings.intentChoices
 
         onOpenUserDirectoryRequested: if (!root.settings.openUserDirectory())
                                           view.reportOpenUserDirectoryFailed()
@@ -138,6 +139,10 @@ Item {
         onTrustedPublishersRefreshRequested: Qt.callLater(root.settings.refreshTrustedPublishers)
         onAppsFromPublisherRequested: did =>
             view.showAppsFromPublisher(did, root.settings.installedFromPublisher(did))
+
+        // The list follows: Basecamp says intentChoicesChanged.
+        onIntentChoiceRevokeRequested: (intent, requester) => root.settings.revokeIntentChoice(intent, requester)
+        onAllIntentChoicesRevokeRequested: root.settings.revokeAllIntentChoices()
 
         // Apps Inspector (UI plugins). View-only — uninstall lives in PMUI.
         onAppsRefreshRequested:       root.settings.refreshApps()

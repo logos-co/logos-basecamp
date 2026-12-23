@@ -3342,6 +3342,83 @@ test("intents: a remembered choice survives its provider going and coming back",
   await evalOn(app, overlay.id, "shellToasts.switched.hide()");
 });
 
+// Settings > Intents takes a remembered choice back (#612): after Revoke, and
+// after Revoke all, the next request opens the chooser again. Runs after the
+// two tests above, which leave test.echo from Intent Requester remembered.
+test("intents: a revoked choice asks again", async (app) => {
+  let anchor = await openIntentRequester(app);
+  const overlay = await findByObjectName(app.inspector, "overlayDialogs");
+  if (!overlay) throw new Error("shell overlay not found");
+  const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+  const remembered = async () => JSON.parse(await evalOn(app, overlay.id,
+    "JSON.stringify(backend.settings.intentChoices.map((c) => c.intent + ' ' + c.requester))"));
+  const clickNamed = async (name) => {
+    const item = await findByObjectName(app.inspector, name);
+    if (!item) throw new Error(`${name} not found`);
+    await app.inspector.send("click", { objectId: item.id });
+  };
+  // The chooser opens for the next request, and nothing answers it unasked.
+  const asksAgain = async (why) => {
+    await ask();
+    await waitForIntentChooser(app, why, `${why}: the request was answered without the chooser`);
+    await clickNamed("intentChooserCancel");
+    await app.waitFor(async () => {
+      if (await evalOn(app, overlay.id, "intentChooserDialog.visible")) throw new Error("chooser still open");
+    }, { timeout: 8000, interval: 250, description: "the chooser closed" });
+  };
+  const openIntents = async () => {
+    await openSettingsEntry(app, "Intents", ["Remembered choices"]);
+  };
+
+  assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo intent_requester_demo"]),
+           "what the tests before left remembered");
+  await openIntents();
+  const row = "intents.choice.test.echo.intent_requester_demo";
+  await app.waitFor(async () => {
+    if (!(await findByObjectName(app.inspector, row))) throw new Error("no row for the remembered choice");
+  }, { timeout: 10000, interval: 300, description: "the remembered choice listed" });
+  await clickNamed("intents.revoke.test.echo.intent_requester_demo");
+  await app.waitFor(async () => {
+    if (await findByObjectName(app.inspector, row)) throw new Error("the row is still listed");
+  }, { timeout: 10000, interval: 300, description: "the revoked choice gone from the list" });
+  assertEq(JSON.stringify(await remembered()), "[]", "nothing remembered after Revoke");
+
+  anchor = await openIntentRequester(app);
+  await asksAgain("the chooser after Revoke");
+
+  // "Any app" this time, then Revoke all, behind its confirmation.
+  await ask();
+  await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
+  await clickNamed("intentChooserRemember_any");
+  await chooseProvider(app, "intent_provider_b");
+  await app.waitFor(async () => {
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 500, description: "provider_b answered" });
+  assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo *"]), "remembered for any app");
+
+  await openIntents();
+  await app.waitFor(async () => {
+    if (!(await findByObjectName(app.inspector, "intents.choice.test.echo.*")))
+      throw new Error("the new choice is not listed");
+  }, { timeout: 10000, interval: 300, description: "the any-app choice listed" });
+  await clickNamed("intents.revokeAll");
+  await app.waitFor(async () => {
+    if (!(await findByObjectName(app.inspector, "intents.revokeAllConfirm.confirm")))
+      throw new Error("no confirmation");
+  }, { timeout: 8000, interval: 250, description: "Revoke all asks first" });
+  assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo *"]), "nothing goes before Confirm");
+  await clickNamed("intents.revokeAllConfirm.confirm");
+  await app.waitFor(async () => {
+    if ((await remembered()).length !== 0) throw new Error("still remembered");
+    const empty = await findByObjectName(app.inspector, "intents.empty");
+    if (!empty) throw new Error("no empty state");
+  }, { timeout: 10000, interval: 300, description: "nothing remembered after Revoke all" });
+
+  anchor = await openIntentRequester(app);
+  await asksAgain("the chooser after Revoke all");
+});
+
 test("intents: a single provider still asks before dispatching", async (app) => {
   const anchor = await openIntentRequester(app);
 
