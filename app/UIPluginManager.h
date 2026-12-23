@@ -9,6 +9,7 @@
 #include <QMap>
 #include <QPointer>
 #include <QSet>
+#include <functional>
 #include <memory>
 
 #include "utils/HostProfile.h"
@@ -102,6 +103,9 @@ public:
     QStringList  loadingModules() const;
     // Opened again while it runs: a recent app.
     void recordOpened(const QString& name) { recordRecent({name}); }
+    // Once the installed packages are read, at once if they are: until then
+    // an app load waits, and a later one replaces it (ParkedLoad).
+    void whenAppsKnown(std::function<void()> then);
 
     // Cross-class helpers used by PackageCoordinator during cascade work.
 

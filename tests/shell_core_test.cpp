@@ -1,4 +1,4 @@
-// srcdeps: ShellCore.cpp ShellFrame.cpp FrameClient.cpp FrameService.cpp ShellDevQml.cpp ShellPicture.cpp ShortcutBridge.cpp
+// srcdeps: ShellCore.cpp ShellFrame.cpp FrameClient.cpp FrameService.cpp OpenAppsStore.cpp ShellDevQml.cpp ShellPicture.cpp ShortcutBridge.cpp
 // libdeps: Logos::DesignSystem
 //
 // ShellCore with a frame of the test's own, over Basecamp's frame service (a

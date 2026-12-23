@@ -1,4 +1,4 @@
-// srcdeps: LegacyFrame.cpp ShellFrame.cpp FrameClient.cpp FrameService.cpp WorkspaceArea.cpp ShellDevQml.cpp ShellPicture.cpp
+// srcdeps: LegacyFrame.cpp ShellFrame.cpp FrameClient.cpp FrameService.cpp OpenAppsStore.cpp WorkspaceArea.cpp ShellDevQml.cpp ShellPicture.cpp
 // libdeps: Logos::DesignSystem
 //
 // Legacy's frame on its own, bound to Basecamp's frame service (a real

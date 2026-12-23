@@ -92,6 +92,7 @@ public:
     void unload(const QString& name) override { m_ui->unloadUiModule(name); }
     void restart(const QString& name) override { m_ui->restartUiModule(name); }
     void reopened(const QString& name) override { m_ui->recordOpened(name); }
+    void whenAppsKnown(std::function<void()> then) override { m_ui->whenAppsKnown(std::move(then)); }
 
 private:
     MainUIBackend* const m_backend;
@@ -503,6 +504,11 @@ void MainUIBackend::wireFrame()
                             {QStringLiteral("mocked"), isMockBackend()}};
     m_frame = new FrameService(m_hostProfile.availableSections(), build,
                                std::make_unique<BackendFrameHost>(this, m_uiPluginManager), this);
+    // The open apps, for a shell that reopens them at start: not in standalone
+    // mode, nor beside another instance (LOGOS_NEW_INSTANCE=1), whose they are.
+    if (!m_hostProfile.devHost && qEnvironmentVariableIntValue("LOGOS_NEW_INSTANCE") != 1)
+        m_frame->keepOpenApps(std::make_unique<OpenAppsStore>(
+            LogosBasecampPaths::baseDirectory() + QStringLiteral("/open-apps.ini")));
 
     // Received by the frame, so nothing reaches it once it has gone.
     connect(m_uiPluginManager, &UIPluginManager::pluginWindowRequested, m_frame,
@@ -539,6 +545,7 @@ QAbstractItemModel* MainUIBackend::appsModel() const
 
 void MainUIBackend::beginShutdown()
 {
+    if (m_frame) m_frame->stopKeepingOpenApps();   // the apps closing now stay open ones
     if (m_intentsHost) m_intentsHost->shutdown();   // modules stopping now stay stopped
     if (m_uiPluginManager) {
         m_uiPluginManager->shutdown();

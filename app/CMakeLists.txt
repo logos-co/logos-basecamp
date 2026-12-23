@@ -370,6 +370,7 @@ set(PROJECT_SOURCES
     CoreModuleManager.cpp
     CoreDependencyLoader.cpp
     RecentAppsStore.cpp
+    OpenAppsStore.cpp
     OnboardingState.cpp
     UIPluginManager.cpp
     PackageCoordinator.cpp
