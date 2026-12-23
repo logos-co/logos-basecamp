@@ -3,7 +3,6 @@
 #include "LinkUrl.h"
 
 #include <QDebug>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -11,6 +10,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <memory>
 
 namespace {
 
@@ -137,12 +137,6 @@ bool parseObject(const QByteArray& body, QVariantMap* out)
     return true;
 }
 
-// The same verdict is the same words: compared as canonical JSON.
-QByteArray verdictKey(const QVariantMap& verdict)
-{
-    return QJsonDocument(QJsonObject::fromVariantMap(verdict)).toJson(QJsonDocument::Compact);
-}
-
 bool unsure(const QString& status)
 {
     return status.isEmpty() || status == QLatin1String("unknown") || status == QLatin1String("invalid");
@@ -176,40 +170,49 @@ QString LinkInstallFlow::normalizedRepositoryUrl(const QString& raw)
 
 bool LinkInstallFlow::start(const QString& repositoryUrl, const QStringList& apps)
 {
-    m_refusal.clear();
     // The parser checked it; checked again where it is acted on.
     const QString problem = LinkUrl::repositoryUrlProblem(repositoryUrl);
     if (!problem.isEmpty() || apps.size() > LinkUrl::kMaxLinkApps) {
-        qWarning().noquote() << "LinkInstallFlow: refusing" << repositoryUrl << problem;
-        m_refusal = tr("Basecamp can't use the repository address in that link.");
+        qWarning().noquote() << "LinkInstallFlow: refusing" << repositoryUrl.left(LinkUrl::kMaxRepositoryUrlChars)
+                             << problem;
+        emit refused(QStringLiteral("address"));
         return false;
     }
     const QString phase = m_state.value(QStringLiteral("phase")).toString();
-    if (phase == kWorking) {
-        // An add or install is running: never swapped (G2).
+    if (phase == kWorking && progress().value(QStringLiteral("hidden")).toBool()) {
         qWarning().noquote() << "LinkInstallFlow: installing from" << m_url << "; not opening" << repositoryUrl;
-        if (progress().value(QStringLiteral("hidden")).toBool()) {
-            m_refusal = tr("Apps from another link are still installing. Open this link again when they're done.");
-            return false;
-        }
+        emit refused(QStringLiteral("busy"));
+        return false;
+    }
+    // A dialog the person may be about to answer, or whose click is being
+    // carried out, is never repointed under their cursor (G10): it says
+    // another link came, and stays as it is.
+    if (phase == kLoading || phase == kReady || phase == kWorking) {
+        if (normalizedRepositoryUrl(repositoryUrl) == m_url && apps == m_requested) return true;   // the same link again
+        qWarning().noquote() << "LinkInstallFlow:" << m_url << "is open (" << phase << "); not opening"
+                             << repositoryUrl;
         m_state.insert(key("anotherLink"), true);
         emit stateChanged();
         return true;
     }
-    // Nothing started: the new link replaces this one, as Cancel would (the
-    // epoch drops the old one's late answers). No idle in between, so the
-    // dialog stays up and shows the new link.
+    // A problem screen, or the results: the new link replaces them, as Cancel
+    // would. No idle in between, so the dialog stays up and shows the new link.
     if (phase != kIdle)
         qInfo().noquote() << "LinkInstallFlow: replaced" << m_url << "(" << phase << ") with" << repositoryUrl;
     ++m_epoch;
+    abortFetch();
     m_url = normalizedRepositoryUrl(repositoryUrl);
     m_requested = apps;
     m_packageOwner.clear();
     m_bytes.clear();
+    m_plans.clear();
+    m_toJudge.clear();
+    m_shown.clear();
     const QUrl url(m_url);
     m_state = {
         {QStringLiteral("phase"), kLoading},
-        {QStringLiteral("message"), QString()},
+        {QStringLiteral("reason"), QString()},
+        {QStringLiteral("detail"), QString()},
         {QStringLiteral("single"), apps.size() == 1},
         {QStringLiteral("judging"), false},
         {QStringLiteral("repository"), QVariantMap{
@@ -228,11 +231,17 @@ bool LinkInstallFlow::start(const QString& repositoryUrl, const QStringList& app
     return true;
 }
 
-void LinkInstallFlow::setPhase(const QString& phase, const QString& message)
+void LinkInstallFlow::setPhase(const QString& phase, const QString& reason, const QString& detail)
 {
     m_state.insert(QStringLiteral("phase"), phase);
-    m_state.insert(QStringLiteral("message"), message);
+    m_state.insert(QStringLiteral("reason"), reason);
+    m_state.insert(QStringLiteral("detail"), detail);
     emit stateChanged();
+}
+
+void LinkInstallFlow::abortFetch()
+{
+    if (const auto abort = std::exchange(m_abortFetch, {})) abort();
 }
 
 void LinkInstallFlow::setProgress(const QVariantMap& progress)
@@ -246,48 +255,74 @@ void LinkInstallFlow::read()
     setPhase(kLoading);
     const quint64 epoch = m_epoch;
     QPointer<LinkInstallFlow> self(this);
-    m_host.fetch(QUrl(m_url), kMaxDescriptorBytes,
-                 [self, epoch](bool ok, const QByteArray& body, const QString& error) {
+    // A read may answer before fetch() returns: its abort is kept only while
+    // it hasn't.
+    auto answered = std::make_shared<bool>(false);
+    auto abort = m_host.fetch(QUrl(m_url), kMaxDescriptorBytes,
+                              [self, epoch, answered](bool ok, const QByteArray& body, const QString& reason,
+                                                      const QString& detail) {
+        *answered = true;
         if (!self || self->m_epoch != epoch) return;
+        self->m_abortFetch = {};
         if (!ok) {
-            self->setPhase(kUnreachable, error);
+            self->setPhase(kUnreachable, reason, detail);
             return;
         }
         QVariantMap descriptor;
         if (!parseObject(body, &descriptor)) {
-            self->setPhase(kInvalid, tr("It didn't answer with a repository description."));
+            self->setPhase(kInvalid, QStringLiteral("not_repository"));
             return;
         }
-        const QString indexUrl = descriptor.value(QStringLiteral("indexUrl")).toString();
-        const QString problem = LinkUrl::repositoryUrlProblem(indexUrl);
-        if (!problem.isEmpty()) {
-            self->setPhase(kInvalid, tr("Its index address is %1.")
-                                         .arg(indexUrl.isEmpty() ? tr("missing") : problem));
+        // Other catalogues merged under this repository's URL: what installs
+        // could come from any of them, so a link doesn't install from it yet.
+        if (descriptor.contains(QStringLiteral("includesUrl"))) {
+            self->setPhase(kInvalid, QStringLiteral("includes"));
+            return;
+        }
+        // The index the downloader reads over https: the last https address
+        // in `indexUrls`, else `indexUrl`.
+        QString indexUrl = descriptor.value(QStringLiteral("indexUrl")).toString();
+        const QVariant more = descriptor.value(QStringLiteral("indexUrls"));
+        if (more.typeId() == QMetaType::QVariantList)
+            for (const QVariant& u : more.toList())
+                if (QUrl(u.toString()).scheme() == QLatin1String("https")) indexUrl = u.toString();
+        if (indexUrl.isEmpty()) {
+            self->setPhase(kInvalid, QStringLiteral("index_missing"));
+            return;
+        }
+        if (!LinkUrl::repositoryUrlProblem(indexUrl).isEmpty()) {
+            self->setPhase(kInvalid, QStringLiteral("index_address"));
             return;
         }
         self->readIndex(QUrl(indexUrl), descriptor);
     });
+    if (!*answered) m_abortFetch = std::move(abort);
 }
 
 void LinkInstallFlow::readIndex(const QUrl& indexUrl, const QVariantMap& descriptor)
 {
     const quint64 epoch = m_epoch;
     QPointer<LinkInstallFlow> self(this);
-    m_host.fetch(indexUrl, kMaxIndexBytes,
-                 [self, epoch, descriptor](bool ok, const QByteArray& body, const QString& error) {
+    auto answered = std::make_shared<bool>(false);
+    auto abort = m_host.fetch(indexUrl, kMaxIndexBytes,
+                              [self, epoch, descriptor, answered](bool ok, const QByteArray& body,
+                                                                  const QString& reason, const QString& detail) {
+        *answered = true;
         if (!self || self->m_epoch != epoch) return;
+        self->m_abortFetch = {};
         if (!ok) {
-            self->setPhase(kUnreachable, error);
+            self->setPhase(kUnreachable, reason, detail);
             return;
         }
         QVariantMap index;
         if (!parseObject(body, &index)
             || index.value(QStringLiteral("packages")).typeId() != QMetaType::QVariantList) {
-            self->setPhase(kInvalid, tr("Its index isn't a list of packages."));
+            self->setPhase(kInvalid, QStringLiteral("not_index"));
             return;
         }
         self->build(descriptor, index.value(QStringLiteral("packages")).toList());
     });
+    if (!*answered) m_abortFetch = std::move(abort);
 }
 
 void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& packages)
@@ -416,19 +451,29 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
     QVariantList rows;
     const bool single = m_requested.size() == 1;
     // What the link named first, in its order (one it can't have is seen
-    // without scrolling), then, unless it named one, the rest by name.
-    for (const QString& n : std::as_const(m_requested))
+    // without scrolling), then, unless it named one, the rest by name, up to
+    // kMaxListedApps apps in all: a repository may list thousands.
+    int listedApps = 0;
+    for (const QString& n : std::as_const(m_requested)) {
         rows.append(isApp(n) ? appRow(n) : missing(n));
+        if (isApp(n)) ++listedApps;
+    }
     if (!single) {
-        QList<QVariantMap> rest;
-        for (const QString& n : std::as_const(others)) rest << appRow(n);
-        std::sort(rest.begin(), rest.end(), [](const QVariantMap& a, const QVariantMap& b) {
-            const int c = a.value(QStringLiteral("displayName")).toString().compare(
-                b.value(QStringLiteral("displayName")).toString(), Qt::CaseInsensitive);
-            return c != 0 ? c < 0 : a.value(QStringLiteral("name")).toString()
-                                        < b.value(QStringLiteral("name")).toString();
+        // Sorted by what is shown before any row is built: building one reads
+        // what is installed and walks its dependencies.
+        const auto shownName = [&byName](const QString& n) {
+            const QString shown = shortText(byName.value(n).manifest.value(QStringLiteral("display_name")), 64);
+            return shown.isEmpty() ? n : shown;
+        };
+        std::sort(others.begin(), others.end(), [&shownName](const QString& a, const QString& b) {
+            const int c = shownName(a).compare(shownName(b), Qt::CaseInsensitive);
+            return c != 0 ? c < 0 : a < b;
         });
-        for (const QVariantMap& a : rest) rows.append(a);
+        for (const QString& n : std::as_const(others)) {
+            if (listedApps >= kMaxListedApps) break;
+            rows.append(appRow(n));
+            ++listedApps;
+        }
     }
 
     // Checked: what the link named, or the whole repository when it named
@@ -454,13 +499,16 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
     repository.insert(key("added"), added);
     repository.insert(key("enabled"), enabled);
     repository.insert(key("sameNameAs"), sameNameAs);
-    repository.insert(key("trust"), QVariantMap{});
     repository.insert(key("appCount"), appCount);
+    repository.insert(key("unlisted"), std::max(0, appCount - listedApps));
     m_state.insert(key("repository"), repository);
     m_state.insert(key("apps"), rows);
 
     // ── Basecamp's own trust check, for each app as it would install ────
-    QVariantMap plans;
+    // Checked apps first: they are what a click would install.
+    m_plans.clear();
+    m_toJudge.clear();
+    QStringList later;
     for (const QVariant& r : std::as_const(rows)) {
         const QVariantMap row = r.toMap();
         if (row.value(QStringLiteral("status")).toString() != kAvailable) continue;
@@ -477,16 +525,32 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
         for (const QVariant& p : row.value(QStringLiteral("packages")).toList())
             if (p.toMap().value(QStringLiteral("state")).toString() == QLatin1String("install"))
                 plan << planRow(p.toMap().value(QStringLiteral("name")).toString());
-        plans.insert(app, plan);
+        m_plans.insert(app, plan);
+        (row.value(QStringLiteral("checked")).toBool() ? m_toJudge : later) << app;
     }
-    m_state.insert(key("judging"), !plans.isEmpty());
+    m_toJudge << later;
+    m_state.insert(key("judging"), !m_toJudge.isEmpty());
     setPhase(kReady);
-    if (plans.isEmpty()) return;
+    judgeNext();
+}
 
+void LinkInstallFlow::judgeNext()
+{
+    if (m_toJudge.isEmpty()) return;
+    QVariantMap chunk;
+    while (!m_toJudge.isEmpty() && chunk.size() < kJudgeChunk) {
+        const QString app = m_toJudge.takeFirst();
+        chunk.insert(app, m_plans.value(app));
+    }
     const quint64 epoch = m_epoch;
     QPointer<LinkInstallFlow> self(this);
-    m_host.judge(plans, [self, epoch](const QVariantMap& byApp) {
-        if (self && self->m_epoch == epoch) self->judged(byApp);
+    m_host.judge(chunk, [self, epoch, asked = chunk.keys()](const QVariantMap& byApp) {
+        if (!self || self->m_epoch != epoch) return;
+        // An app the check said nothing about is judged Unknown below.
+        QVariantMap answered;
+        for (const QString& app : asked) answered.insert(app, byApp.value(app));
+        self->judged(answered);
+        self->judgeNext();
     });
 }
 
@@ -495,9 +559,14 @@ void LinkInstallFlow::judged(const QVariantMap& byApp)
     QVariantList rows = m_state.value(QStringLiteral("apps")).toList();
     for (QVariant& r : rows) {
         QVariantMap row = r.toMap();
-        if (!row.value(QStringLiteral("trust")).toMap().value(QStringLiteral("pending")).toBool()) continue;
         const QString app = row.value(QStringLiteral("name")).toString();
-        const QVariantMap summary = byApp.value(app).toMap();
+        if (!byApp.contains(app)
+            || !row.value(QStringLiteral("trust")).toMap().value(QStringLiteral("pending")).toBool())
+            continue;
+        QVariantMap summary = byApp.value(app).toMap();
+        // What a click approves: this plan, with this verdict (G10).
+        const QVariantList plan = summary.take(QStringLiteral("plan")).toList();
+        m_shown.insert(app, QVariantMap{{key("plan"), plan}, {key("trust"), summary}});
         QVariantMap verdict = summary.value(QStringLiteral("byName")).toMap().value(app).toMap();
         if (verdict.isEmpty()) verdict = {{key("status"), QStringLiteral("unknown")}};
         // G2: damaged, wrongly signed, or not checked, the app or anything it
@@ -510,7 +579,8 @@ void LinkInstallFlow::judged(const QVariantMap& byApp)
             if (unsure(pkg.value(QStringLiteral("status")).toString()))
                 blockedBy = pkg.value(QStringLiteral("name")).toString();
         }
-        if (blockedBy.isEmpty() && summary.value(QStringLiteral("blocked")).toBool()) blockedBy = app;
+        if (blockedBy.isEmpty() && (summary.value(QStringLiteral("blocked")).toBool() || plan.isEmpty()))
+            blockedBy = app;
         row.insert(key("trust"), verdict);
         // What the install dialog's warning says for it, in its words
         // (InstallTrustNotice). A link never offers to trust a publisher.
@@ -536,35 +606,8 @@ void LinkInstallFlow::judged(const QVariantMap& byApp)
         }
         r = row;
     }
-
-    // The verdict most of its apps share is the repository's, said once;
-    // an app that differs says its own.
-    QHash<QByteArray, int> counts;
-    QByteArray shared;
-    QVariantMap sharedVerdict;
-    for (const QVariant& r : std::as_const(rows)) {
-        const QVariantMap row = r.toMap();
-        const QString status = row.value(QStringLiteral("status")).toString();
-        if (status != kAvailable && status != kBlocked) continue;
-        const QVariantMap verdict = row.value(QStringLiteral("trust")).toMap();
-        if (verdict.value(QStringLiteral("pending")).toBool()) continue;
-        const QByteArray k = verdictKey(verdict);
-        if (++counts[k] > counts.value(shared)) {
-            shared = k;
-            sharedVerdict = verdict;
-        }
-    }
-    for (QVariant& r : rows) {
-        QVariantMap row = r.toMap();
-        if (row.contains(QStringLiteral("trust")))
-            row.insert(key("ownTrust"), verdictKey(row.value(QStringLiteral("trust")).toMap()) != shared);
-        r = row;
-    }
-    QVariantMap repository = m_state.value(QStringLiteral("repository")).toMap();
-    repository.insert(key("trust"), sharedVerdict);
-    m_state.insert(key("repository"), repository);
     m_state.insert(key("apps"), rows);
-    m_state.insert(key("judging"), false);
+    m_state.insert(key("judging"), !m_toJudge.isEmpty());
     emit stateChanged();
 }
 
@@ -635,6 +678,7 @@ bool LinkInstallFlow::confirm(const QStringList& picked)
         {key("added"), add},
         {key("enabled"), enable},
         {key("repositoryError"), QString()},
+        {key("repositoryErrorDetail"), QString()},
         {key("items"), items},
     });
     ++m_epoch;
@@ -647,11 +691,13 @@ void LinkInstallFlow::carryOut(const QStringList& names, bool add, bool enable)
 {
     QPointer<LinkInstallFlow> self(this);
     const QString url = m_url;
-    const auto afterRepository = [self, names](bool ok, const QString& error) {
+    const auto afterRepository = [self, names](bool ok, const QString& reason, const QString& detail) {
         if (!self) return;
         if (!ok) {
             QVariantMap progress = self->progress();
-            progress.insert(key("repositoryError"), error.isEmpty() ? tr("it didn't answer") : error);
+            progress.insert(key("repositoryError"),
+                            reason == QLatin1String("timeout") ? reason : QStringLiteral("failed"));
+            progress.insert(key("repositoryErrorDetail"), shortText(detail, 200));
             QVariantList items = progress.value(QStringLiteral("items")).toList();
             for (QVariant& v : items) {
                 QVariantMap item = v.toMap();
@@ -669,7 +715,7 @@ void LinkInstallFlow::carryOut(const QStringList& names, bool add, bool enable)
     };
     if (add) m_host.addRepository(url, afterRepository);
     else if (enable) m_host.enableRepository(url, afterRepository);
-    else afterRepository(true, {});
+    else afterRepository(true, {}, {});
 }
 
 void LinkInstallFlow::handOver(const QStringList& names)
@@ -708,14 +754,20 @@ void LinkInstallFlow::handOver(const QStringList& names)
             self->finish();
             return;
         }
-        self->m_host.approve(url, go);
-        self->m_host.handOff(url, go, [self](bool ok, const QString& error, const QVariantList& results) {
-            if (self) self->ended(ok, error, results);
+        // The click approves what the dialog showed of each, and only while
+        // this batch runs (G10).
+        QVariantMap shown;
+        for (const QString& n : std::as_const(go)) shown.insert(n, self->m_shown.value(n));
+        self->m_host.approve(url, shown);
+        self->m_host.handOff(url, go, [self, url](bool ok, const QString& error, const QVariantList& results) {
+            if (!self) return;
+            self->m_host.revoke(url);
+            self->batchEnded(ok, error, results);
         });
     });
 }
 
-void LinkInstallFlow::ended(bool ok, const QString& error, const QVariantList& results)
+void LinkInstallFlow::batchEnded(bool ok, const QString& error, const QVariantList& results)
 {
     QHash<QString, QVariantMap> byName;
     for (const QVariant& r : results) byName.insert(r.toMap().value(QStringLiteral("name")).toString(), r.toMap());
@@ -733,7 +785,7 @@ void LinkInstallFlow::ended(bool ok, const QString& error, const QVariantList& r
         if (!ok) {
             // Refused at once, or Basecamp stopped waiting: what is on disk says.
             reason = QStringLiteral("handoff");
-            why = error;
+            why = error.left(200);
             if (!m_host.installedVersion(n).isEmpty()) to = kInstalled;
         } else if (outcome == QLatin1String("installed")) {
             to = kInstalled;
@@ -774,45 +826,39 @@ void LinkInstallFlow::finish()
         return;
     }
     // Hidden: a notice says how it ended, and the flow is free for the next link.
-    const QString repo = m_state.value(QStringLiteral("repository")).toMap()
-                             .value(QStringLiteral("displayName")).toString();
-    QString title, message;
-    bool ok = true;
     const QString repositoryError = progress.value(QStringLiteral("repositoryError")).toString();
-    if (!repositoryError.isEmpty()) {
-        ok = false;
-        title = tr("Couldn't add %1").arg(repo);
-        message = tr("Nothing was installed. %1").arg(repositoryError);
-    } else if (progress.value(QStringLiteral("repositoryOnly")).toBool()) {
-        title = tr("%1 added").arg(repo);
-    } else {
-        int chosen = 0, installed = 0;
-        QStringList notInstalled;
-        QString only;
-        for (const QVariant& v : progress.value(QStringLiteral("items")).toList()) {
-            const QVariantMap item = v.toMap();
-            const QString reason = item.value(QStringLiteral("reason")).toString();
-            const QString state = item.value(QStringLiteral("state")).toString();
-            // What the link named and the dialog showed as not installable
-            // wasn't chosen.
-            if (state == kSkipped && reason != QLatin1String("cancelled")) continue;
-            ++chosen;
-            only = item.value(QStringLiteral("displayName")).toString();
-            if (state == kInstalled) ++installed;
-            else notInstalled << item.value(QStringLiteral("displayName")).toString();
-        }
-        ok = installed == chosen;
-        if (chosen == 1)
-            title = ok ? tr("Installed %1").arg(only) : tr("Couldn't install %1").arg(only);
-        else
-            title = ok ? tr("Installed %1 apps from %2").arg(QString::number(chosen), repo)
-                       : tr("Installed %1 of %2 apps from %3").arg(QString::number(installed), QString::number(chosen), repo);
-        if (!ok) message = tr("Not installed: %1. Applications says why.").arg(notInstalled.join(QStringLiteral(", ")));
+    const bool repositoryOnly = progress.value(QStringLiteral("repositoryOnly")).toBool();
+    int chosen = 0, installed = 0;
+    QStringList notInstalled;
+    QString only;
+    for (const QVariant& v : progress.value(QStringLiteral("items")).toList()) {
+        const QVariantMap item = v.toMap();
+        const QString reason = item.value(QStringLiteral("reason")).toString();
+        const QString state = item.value(QStringLiteral("state")).toString();
+        // What the link named and the dialog showed as not installable
+        // wasn't chosen.
+        if (state == kSkipped && reason != QLatin1String("cancelled")) continue;
+        ++chosen;
+        only = item.value(QStringLiteral("displayName")).toString();
+        if (state == kInstalled) ++installed;
+        else notInstalled << item.value(QStringLiteral("displayName")).toString();
     }
-    qInfo().noquote() << "LinkInstallFlow: ended while hidden:" << title;
+    const QVariantMap outcome{
+        {key("ok"), repositoryError.isEmpty() && installed == chosen},
+        {key("repository"), m_state.value(QStringLiteral("repository")).toMap().value(QStringLiteral("displayName"))},
+        {key("repositoryOnly"), repositoryOnly},
+        {key("repositoryError"), repositoryError},
+        {key("repositoryErrorDetail"), progress.value(QStringLiteral("repositoryErrorDetail"))},
+        {key("chosen"), chosen},
+        {key("installed"), installed},
+        {key("notInstalled"), notInstalled},
+        {key("only"), chosen == 1 ? only : QString()},
+    };
+    qInfo().noquote() << "LinkInstallFlow: ended while hidden:" << installed << "of" << chosen << "installed"
+                      << (repositoryError.isEmpty() ? QString() : QStringLiteral("; the repository: ") + repositoryError);
     m_state = {{QStringLiteral("phase"), kIdle}};
     emit stateChanged();
-    emit notice(title, message, ok);
+    emit ended(outcome);
 }
 
 void LinkInstallFlow::cancel()
@@ -825,6 +871,7 @@ void LinkInstallFlow::cancel()
     }
     if (phase != kResults) qInfo().noquote() << "LinkInstallFlow: cancelled" << m_url;
     ++m_epoch;
+    abortFetch();
     m_state = {{QStringLiteral("phase"), kIdle}};
     emit stateChanged();
 }
@@ -942,5 +989,6 @@ void LinkInstallFlow::retry()
 {
     if (m_state.value(QStringLiteral("phase")).toString() != kUnreachable) return;
     ++m_epoch;
+    abortFetch();
     read();
 }

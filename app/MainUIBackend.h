@@ -25,7 +25,7 @@ class IntentRegistry;
 class IntentBroker;
 class LinkRequestCoordinator;
 class LinkInstallFlow;
-class QNetworkAccessManager;
+class LinkInstallHost;
 class IntentBridgeAdapter;
 class UIPluginPresenter;
 class IntentsModuleHost;
@@ -348,9 +348,11 @@ signals:
     // spoofing surface the chooser is careful to avoid.
     void linkFailed(const QString& reason);
     void linkInstallChanged();
-    // The installs a link started ended while its dialog was hidden. `ok`:
-    // everything chosen installed. Basecamp's own words, for a toast.
-    void linkInstallNotice(const QString& title, const QString& message, bool ok);
+    // The installs a link started ended while its dialog was hidden
+    // (LinkInstallFlow::ended), and a link that wasn't opened ("address",
+    // "busy"): for a toast, which has the words.
+    void linkInstallEnded(const QVariantMap& outcome);
+    void linkInstallRefused(const QString& reason);
 
 public:
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.
@@ -425,8 +427,8 @@ private:
     // order — see the comment there.
     IntentRegistry*      m_intentRegistry  = nullptr;
     LinkRequestCoordinator* m_linkRequests = nullptr;
+    LinkInstallHost* m_linkHost = nullptr;
     LinkInstallFlow* m_linkInstall = nullptr;
-    QNetworkAccessManager* m_linkNetwork = nullptr;
     void wireLinkInstall();
     // False until wireIntents() has done its bootstrap rebuild, so the
     // cold-start link gate opens on a registry that has actually seen disk.

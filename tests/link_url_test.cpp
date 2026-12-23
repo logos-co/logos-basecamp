@@ -199,6 +199,19 @@ void TestLinkUrl::testAddAndInstallUnknownKeysRefused()
     QCOMPARE(LinkUrl::parse(QStringLiteral("basecamp://install?repository=") + enc(kRepo)
                             + QStringLiteral("&apps=a_ui")).kind,
              LinkUrl::Request::Invalid);
+
+    // A long unknown key is cut in the error (and the toast it reaches), as a
+    // name is elsewhere: 64 characters.
+    const QString longKey(1500, QLatin1Char('k'));
+    for (const QString& raw : {QStringLiteral("basecamp://app/chat_ui?repository=") + enc(kRepo) + QLatin1Char('&')
+                                   + longKey + QStringLiteral("=1"),
+                               QStringLiteral("basecamp://install?repository=") + enc(kRepo) + QLatin1Char('&')
+                                   + longKey + QStringLiteral("=1")}) {
+        const auto r = LinkUrl::parse(raw);
+        QCOMPARE(r.kind, LinkUrl::Request::Invalid);
+        QVERIFY2(r.error.contains(QString(64, QLatin1Char('k'))), qPrintable(r.error));
+        QVERIFY2(!r.error.contains(QString(65, QLatin1Char('k'))), qPrintable(r.error.left(200)));
+    }
 }
 
 void TestLinkUrl::testRepeatedRepositoryRefused()
