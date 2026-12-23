@@ -4,8 +4,9 @@ import Logos.Theme
 import Logos.Controls
 
 // The shell's toasts over the apps, in the overlay (OverlayDialogs): a link
-// that could not be opened, and a request a remembered choice answered
-// (#612). ShellCore shows only `toastRect` of the overlay while no dialog
+// that could not be opened, a request a remembered choice answered (#612),
+// and how the installs a link started ended once its dialog was hidden
+// (#626). ShellCore shows only `toastRect` of the overlay while no dialog
 // is up, so the rest of the window takes its own clicks.
 //
 // One at a time: they sit in the same spot, so the newest replaces the other
@@ -19,11 +20,11 @@ Item {
 
     readonly property alias linkFailed: linkFailedToast
     readonly property alias switched: intentSwitchedToast
+    readonly property alias linkInstallEnded: linkInstallToast
 
     // The toast up, padded for its shadow, or an empty rect.
     readonly property rect toastRect: {
-        const toast = intentSwitchedToast.shown ? intentSwitchedToast
-                    : linkFailedToast.shown ? linkFailedToast : null
+        const toast = d.toasts.find((t) => t.shown)
         if (!toast) return Qt.rect(0, 0, 0, 0)
         const pad = Theme.spacing.medium
         return Qt.rect(toast.x - pad, toast.y - pad, toast.width + 2 * pad, toast.height + 2 * pad)
@@ -34,19 +35,31 @@ Item {
     // so the toast says where the request went rather than a switch; not
     // "answered", which it hasn't yet.
     function showSwitched(providerLabel, intent, requesterLabel, providerShown) {
-        linkFailedToast.hide()
+        d.hideAllBut(intentSwitchedToast)
         intentSwitchedToast.show(d.fill(providerShown ? qsTr("Switching to %1") : qsTr("Sent to %1"),
                                         [providerLabel]),
                                  d.fill(qsTr("To answer %1 for %2."), [intent, requesterLabel]))
     }
 
     function showLinkFailed(reason) {
-        intentSwitchedToast.hide()
+        d.hideAllBut(linkFailedToast)
         linkFailedToast.show(undefined, reason)
+    }
+
+    // The words are the link dialog's (LinkInstallDialog.endedWords).
+    function showLinkInstallEnded(title, message, ok) {
+        d.hideAllBut(linkInstallToast)
+        linkInstallToast.severity = ok ? LogosNotice.Success : LogosNotice.Warning
+        linkInstallToast.show(title, message)
     }
 
     QtObject {
         id: d
+        readonly property var toasts: [intentSwitchedToast, linkFailedToast, linkInstallToast]
+        function hideAllBut(toast) {
+            for (const t of toasts)
+                if (t !== toast) t.hide()
+        }
         // Bottom right of the content area, clear of the content's own
         // controls; its full width less the margins on a phone.
         readonly property real toastWidth: Math.max(0, Math.min(root.contentArea.width
@@ -84,5 +97,13 @@ Item {
         width: d.toastWidth
         severity: LogosNotice.Info
         duration: 6000
+    }
+
+    LogosToast {
+        id: linkInstallToast
+        objectName: "linkInstallToast"
+        x: d.toastX(width)
+        y: d.toastY(height)
+        width: d.toastWidth
     }
 }
