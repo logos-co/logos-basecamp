@@ -1,0 +1,447 @@
+name: "Deep links that add a repository and install apps"
+output: basecamp-deep-links-add-and-install.md
+release: ""
+
+intro: |
+  A link can name a repository and the apps to install from it:
+
+  ```html
+  <a href="basecamp://install?repository=https://example.org/logos-repo.json&app=one&app=two">Install in Basecamp</a>
+  ```
+
+  Basecamp opens its install dialog for the link. The dialog reads the
+  repository, lists the apps it names, and checks what each one would be
+  trusted with. After one confirm, Basecamp adds the repository and App Manager
+  installs the chosen apps in one batch.
+
+  This doc-test serves a local HTTPS repository with two QML-only apps, both
+  packaged with `nix-bundle-lgx` and indexed by the release tool's `index.py`.
+  It starts Basecamp without that repository, opens the link, and confirms.
+  It then opens a second link that names an `http://` repository. Basecamp must
+  refuse that one and add nothing.
+
+  **It needs an App Manager that provides `apps.install_batch`**
+  (logos-app-manager-ui#19). Until Basecamp's lock includes that change, the
+  confirm step fails: the batch request has no provider.
+
+what_you_build: |
+  Two QML-only fixture apps, a local HTTPS repository that serves them, a fresh
+  Basecamp user directory, and two links.
+
+what_you_learn:
+  - What a `basecamp://install` link asks for, and what the user confirms
+  - How one confirm adds the repository and installs every checked app
+  - Why a link that names an `http://` repository is refused
+
+prerequisites:
+  - |
+    **Nix** with flakes enabled. Install from [nixos.org](https://nixos.org/download.html), then enable flakes:
+
+    ```bash
+    mkdir -p ~/.config/nix
+    echo 'experimental-features = nix-command flakes' >> ~/.config/nix/nix.conf
+    ```
+  - "**Linux or macOS.** The app runs headless via `QT_QPA_PLATFORM=offscreen`."
+  - "**`jq`**, **`openssl`**, **`curl`** and **`python3`** on your `PATH`."
+  - "**Port 8463 free.** The repository is served from `https://127.0.0.1:8463`."
+  - "**A Basecamp built with the QML inspector** (`#bin-bundle-dir-inspector`). Only that build reads `LOGOS_DEV_LINK_EXTRA_CA`, which lets the link trust the test certificate."
+
+sections:
+  - title: "Build the tools"
+    step: true
+    platform: [linux, macos]
+    steps:
+      - title: "Build logos-qt-mcp"
+        run: |
+          if [ -n "${BASECAMP_QT_MCP:-}" ]; then ln -sfn "$BASECAMP_QT_MCP" logos-qt-mcp
+          else nix build "${BASECAMP_FLAKE:-github:logos-co/logos-basecamp{release}}#logos-qt-mcp" -o logos-qt-mcp; fi
+        code_block: "nix build 'github:logos-co/logos-basecamp{release}#logos-qt-mcp' -o logos-qt-mcp"
+        check_file: "logos-qt-mcp/test-framework/framework.mjs"
+
+      - title: "Build the Basecamp bundle"
+        run: |
+          if [ -n "${BASECAMP_BUNDLE:-}" ]; then ln -sfn "$BASECAMP_BUNDLE" bin-bundle-dir-inspector
+          else nix build "${BASECAMP_FLAKE:-github:logos-co/logos-basecamp{release}}#bin-bundle-dir-inspector" -o bin-bundle-dir-inspector; fi
+        code_block: "nix build 'github:logos-co/logos-basecamp{release}#bin-bundle-dir-inspector' -o bin-bundle-dir-inspector"
+        check_file: "bin-bundle-dir-inspector/bin/LogosBasecamp"
+
+      - title: "Build caddy and the lgx tool"
+        text: "caddy serves the repository. `index.py` uses `lgx` to read each package's manifest."
+        run: |
+          set -eu
+          nix build nixpkgs#caddy -o caddy
+          nix build "${LOGOS_PACKAGE_FLAKE:-github:logos-co/logos-package}#lgx" -o lgx
+        check_file: "lgx/bin/lgx"
+
+  - title: "Package two apps with nix-bundle-lgx"
+    step: true
+    platform: [linux, macos]
+    text: |
+      Two plain QML apps, built the way a module repo builds its `.lgx`:
+      `nix bundle` with the nix-bundle-lgx bundler. Neither is signed. That is
+      allowed for apps outside the Logos names, and the dialog says so.
+    steps:
+      - title: "Write the packaging script"
+        file:
+          path: build/linkadd/package.sh
+          language: bash
+          content: |
+            #!/usr/bin/env bash
+            # package.sh <name> <display name>
+            set -eu
+            NAME="$1"; DISPLAY="$2"
+            BUNDLER="${NIX_BUNDLE_LGX_FLAKE:-github:logos-co/nix-bundle-lgx}"
+            SYSTEM="$(nix eval --impure --raw --expr builtins.currentSystem)"
+            SRC="$PWD/build/linkadd/$NAME"
+            rm -rf "$SRC"; mkdir -p "$SRC"
+
+            cat > "$SRC/metadata.json" <<EOF
+            {
+              "name": "$NAME",
+              "display_name": "$DISPLAY",
+              "version": "1.0.0",
+              "description": "Deep-link add-and-install fixture (test artifact, not a real app)",
+              "type": "ui_qml",
+              "view": "Main.qml",
+              "icon": "icon.png",
+              "category": "misc",
+              "dependencies": []
+            }
+            EOF
+
+            printf 'import QtQuick\nText { text: "%s READY" }\n' "$DISPLAY" > "$SRC/Main.qml"
+
+            # nix-bundle-lgx refuses a ui_qml package without a 256x256 PNG icon.
+            python3 - "$SRC/icon.png" <<'PY'
+            import struct, sys, zlib
+            def chunk(t, d):
+                return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+            raw = b"".join(b"\x00" + b"\x40\x80\xc0" * 256 for _ in range(256))
+            with open(sys.argv[1], "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n"
+                        + chunk(b"IHDR", struct.pack(">IIBBBBB", 256, 256, 8, 2, 0, 0, 0))
+                        + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+            PY
+
+            cat > "$SRC/flake.nix" <<EOF
+            {
+              inputs.bundler.url = "$BUNDLER";
+              inputs.nixpkgs.follows = "bundler/nixpkgs";
+              outputs = { self, nixpkgs, ... }:
+                let pkgs = nixpkgs.legacyPackages."$SYSTEM"; in {
+                  packages."$SYSTEM".default = pkgs.stdenvNoCC.mkDerivation {
+                    pname = "$NAME";
+                    version = "1.0.0";
+                    src = ./.;
+                    installPhase = "mkdir -p \\\$out/lib && cp Main.qml \\\$out/lib/";
+                  };
+                };
+            }
+            EOF
+
+            nix bundle --bundler "$BUNDLER#portable" "path:$SRC#default" -o "build/linkadd/out-$NAME"
+            mkdir -p www
+            cp "build/linkadd/out-$NAME/$NAME.lgx" "www/$NAME.lgx"
+            chmod u+w "www/$NAME.lgx"
+            echo "PACKAGED $NAME"
+
+      - title: "Package both"
+        run: |
+          set -eu
+          rm -rf www
+          bash build/linkadd/package.sh link_add_alpha "Link Add Alpha"
+          bash build/linkadd/package.sh link_add_beta "Link Add Beta"
+        expect_contains:
+          - "PACKAGED link_add_alpha"
+          - "PACKAGED link_add_beta"
+
+  - title: "Serve the repository over local HTTPS"
+    step: true
+    platform: [linux, macos]
+    text: |
+      A link may name only an `https://` repository. The certificate is
+      self-signed, so Basecamp is told to trust it in two places: the link's
+      own fetch reads `LOGOS_DEV_LINK_EXTRA_CA`, and the package downloader
+      reads `SSL_CERT_FILE`.
+    steps:
+      - title: "Generate a certificate"
+        run: |
+          set -eu
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout localhost.key -out localhost.crt \
+            -subj "/CN=localhost" -addext "subjectAltName=IP:127.0.0.1"
+        check_file: "localhost.crt"
+
+      - title: "Trust it alongside the public certificates"
+        text: |
+          `SSL_CERT_FILE` replaces the trusted set rather than adding to it, so
+          the downloader gets the public bundle plus this certificate.
+          `LOGOS_DEV_LINK_EXTRA_CA` adds to the set, so the link gets the
+          certificate alone.
+        run: |
+          set -eu
+          nix build nixpkgs#cacert -o cacert
+          cat cacert/etc/ssl/certs/ca-bundle.crt localhost.crt > trust.pem
+          grep -c "BEGIN CERTIFICATE" trust.pem
+        check_file: "trust.pem"
+
+      - title: "Start the HTTPS server"
+        run: |
+          set -eu
+          if [ -f caddy.pid ]; then kill "$(cat caddy.pid)" 2>/dev/null || true; fi
+
+          cat > Caddyfile <<'EOF'
+          {
+              auto_https off
+              admin off
+          }
+
+          :8463 {
+              bind 127.0.0.1
+              tls localhost.crt localhost.key
+              root * www
+              file_server
+          }
+          EOF
+
+          ./caddy/bin/caddy run --config Caddyfile --adapter caddyfile > caddy.log 2>&1 &
+          echo $! > caddy.pid
+
+          for _ in $(seq 60); do
+            if curl -sk -o /dev/null https://127.0.0.1:8463/; then
+              echo "server up"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          cat caddy.log
+          exit 1
+        expect_contains:
+          - "server up"
+
+      - title: "Build index.json"
+        run: |
+          set -eu
+          {
+            echo "https://127.0.0.1:8463/link_add_alpha.lgx $(pwd)/www/link_add_alpha.lgx"
+            echo "https://127.0.0.1:8463/link_add_beta.lgx $(pwd)/www/link_add_beta.lgx"
+          } > urls.txt
+
+          if [ -n "${INDEX_PY:-}" ]; then cp "$INDEX_PY" index.py
+          else curl -sSLO https://raw.githubusercontent.com/logos-co/logos-modules-release-tool/main/index.py; fi
+
+          PATH="$(pwd)/lgx/bin:$PATH" \
+          SSL_CERT_FILE="$(pwd)/localhost.crt" NIX_SSL_CERT_FILE="$(pwd)/localhost.crt" \
+            python3 index.py build urls.txt --no-icons -o www/index.json 2> index.log
+
+          jq -c '.packages[] | {name, version: .versions[0].version}' www/index.json
+        expect_contains:
+          - "link_add_alpha"
+          - "link_add_beta"
+
+      - title: "Write logos-repo.json"
+        run: |
+          set -eu
+          cat > www/logos-repo.json <<EOF
+          {
+            "schemaVersion": 1,
+            "name": "linkadd-catalog",
+            "displayName": "Link Add Catalog",
+            "description": "Local repository for the deep-link add-and-install doc-test.",
+            "indexUrl": "https://127.0.0.1:8463/index.json",
+            "trustedSigners": []
+          }
+          EOF
+          curl -sk https://127.0.0.1:8463/logos-repo.json | jq -r .displayName
+        expect_contains:
+          - "Link Add Catalog"
+
+  - title: "Open the link, confirm, and both apps install"
+    step: true
+    platform: [linux, macos]
+    text: |
+      Basecamp starts on a fresh user directory that does not know the
+      repository, with the link as its launch argument:
+
+      ```
+      basecamp://install?repository=https://127.0.0.1:8463/logos-repo.json&app=link_add_alpha&app=link_add_beta
+      ```
+
+      The dialog reads the repository, lists both apps checked, and checks
+      what each would be trusted with. One confirm adds the repository and
+      hands both names to App Manager as a single `apps.install_batch` request.
+    steps:
+      - title: "Launch with the link"
+        ui_test:
+          # First-run onboarding is marked done, so the dialog is the only
+          # thing over the window. HOME and the XDG dirs are private, so a
+          # Basecamp already running on this machine is never touched.
+          setup:
+            - 'chmod -R u+w "$PWD/testdata/linkadd" 2>/dev/null || true'
+            - 'rm -rf "$PWD/testdata/linkadd"'
+            - 'mkdir -p "$PWD/testdata/linkadd/user" "$PWD/testdata/linkadd/home" "$PWD/testdata/linkadd/config" "$PWD/testdata/linkadd/cache" "$PWD/testdata/linkadd/data"'
+            - 'printf "[onboarding]\ncompleted=true\n" > "$PWD/testdata/linkadd/user/onboarding.ini"'
+          launch: 'env HOME="$PWD/testdata/linkadd/home" XDG_CONFIG_HOME="$PWD/testdata/linkadd/config" XDG_CACHE_HOME="$PWD/testdata/linkadd/cache" XDG_DATA_HOME="$PWD/testdata/linkadd/data" SSL_CERT_FILE="$PWD/trust.pem" LOGOS_DEV_LINK_EXTRA_CA="$PWD/localhost.crt" LOGOS_NO_SCHEME_REGISTER=1 ./bin-bundle-dir-inspector/bin/LogosBasecamp --user-dir "$PWD/testdata/linkadd/user" "--uri=basecamp://install?repository=https://127.0.0.1:8463/logos-repo.json&app=link_add_alpha&app=link_add_beta"'
+          qt_mcp: "logos-qt-mcp"
+          launch_timeout: 300
+          tests:
+            - name: "The install dialog reads the repository"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "linkInstallDialog"
+              property: "phase"
+              value: "ready"
+              timeout: 120000
+              text: "Nobody clicked anything. The dialog opened for the link, fetched `logos-repo.json` and `index.json`, and found both apps."
+
+            - name: "Both apps are checked"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "linkInstallConfirm"
+              property: "text"
+              value: "Add and install anyway (2)"
+              timeout: 90000
+              text: "The button counts the checked apps: both. Neither app is signed, so the dialog says the user installs them anyway, and its trust notice says why."
+
+            - name: "Both apps are judged, so the confirm is enabled"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "linkInstallConfirm"
+              property: "enabled"
+              value: true
+              timeout: 90000
+              text: "The confirm stays disabled while any checked app's trust is still being checked. Enabled means both verdicts are in, so the dialog shows what the user agrees to."
+              screenshot: "deeplink-add-install-ready.png"
+
+            - name: "Confirm"
+              action: click_object
+              find_by: "objectName"
+              find_value: "linkInstallConfirm"
+
+            - name: "Both installs finish"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "linkInstallDialog"
+              property: "phase"
+              value: "results"
+              timeout: 300000
+              text: "The repository was added, then App Manager installed both apps and answered with one result per app."
+              screenshot: "deeplink-add-install-results.png"
+
+            - name: "Let the results settle"
+              action: sleep
+              ms: 3000
+
+      - title: "Both apps are installed and the repository is saved"
+        text: |
+          The installed apps are directories under the user dir's `plugins/`.
+          The repository list is saved in the user directory, so the repository
+          is there on the next launch too.
+        run: |
+          U=testdata/linkadd/user
+          for n in link_add_alpha link_add_beta; do
+            if [ -f "$U/plugins/$n/metadata.json" ] || [ -f "$U/plugins/$n/manifest.json" ]; then
+              echo "INSTALLED $n"
+            else
+              echo "MISSING $n"
+            fi
+          done
+          grep -rl "127.0.0.1:8463" "$U/module_data" >/dev/null 2>&1 \
+            && echo "REPOSITORY_SAVED" || echo "REPOSITORY_NOT_SAVED"
+        expect_contains:
+          - "INSTALLED link_add_alpha"
+          - "INSTALLED link_add_beta"
+          - "REPOSITORY_SAVED"
+
+      - title: "The log shows one confirm and no second prompt"
+        text: |
+          Each install passes Basecamp's consent gate. The gate lets an install
+          through without another prompt only when it matches what the link's
+          dialog showed. If it does not, the log says
+          `needs the install dialog after all: <reason>`.
+        run: |
+          grep -E "LinkInstallFlow:|as the link's dialog showed|approved .* as it showed|needs the install dialog after all" ui-test-app.log || true
+          grep -q "LinkInstallFlow: confirmed" ui-test-app.log && echo "LINK_CONFIRMED" || echo "LINK_NOT_CONFIRMED"
+          if grep -q "needs the install dialog after all" ui-test-app.log; then
+            echo "SECOND_PROMPT"
+          else
+            echo "NO_SECOND_PROMPT"
+          fi
+        expect_contains:
+          - "LINK_CONFIRMED"
+          - "NO_SECOND_PROMPT"
+
+  - title: "A link to an http:// repository is refused"
+    step: true
+    platform: [linux, macos]
+    text: |
+      Basecamp is running and a second link arrives, naming a repository over
+      plain `http://`. The OS starts a second process, which hands the URL to
+      the first and exits. The first must refuse it before fetching anything,
+      and add nothing.
+    steps:
+      - title: "Click the http link at a running Basecamp"
+        run: |
+          set -u
+          export QT_QPA_PLATFORM=offscreen LOGOS_NO_SCHEME_REGISTER=1
+          export SSL_CERT_FILE="$PWD/trust.pem" LOGOS_DEV_LINK_EXTRA_CA="$PWD/localhost.crt"
+          R="$PWD/testdata/linkadd-refuse"
+          chmod -R u+w "$R" 2>/dev/null || true
+          rm -rf "$R"
+          mkdir -p "$R/user" "$R/home" "$R/config" "$R/cache" "$R/data"
+          printf "[onboarding]\ncompleted=true\n" > "$R/user/onboarding.ini"
+          export HOME="$R/home" XDG_CONFIG_HOME="$R/config" XDG_CACHE_HOME="$R/cache" XDG_DATA_HOME="$R/data"
+          BIN=./bin-bundle-dir-inspector/bin/LogosBasecamp
+          LOG="$PWD/linkadd-refuse.log"
+
+          "$BIN" --user-dir "$R/user" > "$LOG" 2>&1 &
+          FIRST=$!
+
+          WAITED=0
+          while [ "$WAITED" -lt 120 ]; do
+            grep -q "Logos Core started successfully" "$LOG" && break
+            kill -0 "$FIRST" 2>/dev/null || break
+            sleep 1; WAITED=$((WAITED + 1))
+          done
+          if ! kill -0 "$FIRST" 2>/dev/null; then
+            echo "FIRST_INSTANCE_DIED"; tail -40 "$LOG"; exit 1
+          fi
+
+          "$BIN" --user-dir "$R/user" \
+            "--uri=basecamp://install?repository=http://127.0.0.1:8463/logos-repo.json&app=link_add_alpha" \
+            >/dev/null 2>&1
+
+          n=0
+          while [ "$n" -lt 60 ]; do
+            grep -qE "refusing basecamp://install|LinkInstallFlow: refusing" "$LOG" && break
+            sleep 1; n=$((n + 1))
+          done
+          sleep 3
+
+          grep -E "refusing basecamp://install|LinkInstallFlow:" "$LOG" || true
+          grep -qE "refusing basecamp://install.*must be https|LinkInstallFlow: refusing" "$LOG" \
+            && echo "HTTP_LINK_REFUSED" || echo "HTTP_LINK_NOT_REFUSED"
+          grep -q "LinkInstallFlow: confirmed" "$LOG" && echo "SOMETHING_CONFIRMED" || echo "NOTHING_CONFIRMED"
+          grep -rl "127.0.0.1:8463" "$R/user/module_data" >/dev/null 2>&1 \
+            && echo "REPOSITORY_ADDED" || echo "NOTHING_ADDED"
+          ls "$R/user/plugins" 2>/dev/null | grep -q link_add_ \
+            && echo "APP_INSTALLED" || echo "NOTHING_INSTALLED"
+
+          kill "$FIRST" 2>/dev/null || true
+          wait "$FIRST" 2>/dev/null || true
+        expect_contains:
+          - "HTTP_LINK_REFUSED"
+          - "NOTHING_CONFIRMED"
+          - "NOTHING_ADDED"
+          - "NOTHING_INSTALLED"
+
+  - title: "Stop the server"
+    step: true
+    platform: [linux, macos]
+    steps:
+      - title: "Stop caddy"
+        run: |
+          if [ -f caddy.pid ]; then kill "$(cat caddy.pid)" 2>/dev/null || true; rm -f caddy.pid; fi
+          echo "stopped"
+        expect_contains:
+          - "stopped"

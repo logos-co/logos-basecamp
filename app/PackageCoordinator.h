@@ -11,6 +11,7 @@ namespace logos::trust { struct Package; struct OfficialNames; class PublisherKe
 #include "utils/FreshReads.h"
 #include "utils/PlanBasis.h"
 #include "UninstallPlan.h"
+#include "links/LinkConsent.h"
 
 #include <QDateTime>
 #include <QObject>
@@ -144,6 +145,36 @@ public:
                                   const QVariantMap& params,
                                   const QString& requesterName);
 
+    // ── Installs a link started (#626) ──
+    //
+    // The person's one click in the link dialog grants, for each app it
+    // installs from `repositoryUrl`, exactly what that dialog showed of it
+    // (linkconsent::Shown: judgeLinkApps()'s plan and verdict). App Manager's
+    // confirm_install for one of them, once, from the Applications slot, is
+    // answered as the install dialog's Continue would be, but only when what
+    // it would install now is what was shown (linkconsent::differs()).
+    // Anything else shows the install dialog as always (G10). The grant lives
+    // while App Manager installs the batch: revokeLinkApproval() when it
+    // answers or the hand-off fails. Nothing is remembered beyond it, and no
+    // publisher is trusted by it.
+    void grantLinkApproval(const QString& repositoryUrl, const QVariantMap& shownByApp);
+    void revokeLinkApproval(const QString& repositoryUrl);
+    // Basecamp's catalog lists `name` from `repositoryUrl`.
+    bool catalogLists(const QString& repositoryUrl, const QString& name) const
+    {
+        return m_versionsByRepoAndName.contains(catalogKey(repositoryUrl, name));
+    }
+    QString installedVersionOf(const QString& name) const { return m_installedVersionByName.value(name); }
+    // The install dialog's trust check, for apps a link offers from a
+    // repository that may not be added yet: `plans` is {app: [{name, version,
+    // rootHash, repositoryUrl, versions}]}, the app first, then what it would
+    // download, judged against that repository's own entries (`versions`).
+    // `done` gets {app: trustSummary() + {plan}} once the keyring, what is
+    // installed and Logos's names are read: the same verdict, in the same
+    // words, as the install dialog and Applications give, and `plan`, what
+    // approving it would pin (logos::trust::approvedPlan()).
+    void judgeLinkApps(const QVariantMap& plans, std::function<void(const QVariantMap&)> done);
+
 public slots:
     // Install gate (package_manager_ui-initiated). Answer the pending
     // confirm_install intent; PMU then runs the install itself. Basecamp owns
@@ -267,6 +298,8 @@ signals:
     void installedPackagesRead(const QVariantList& packages);
     // A package's download moving, or done (package_downloader's events).
     void packageOnItsWay(const QString& name);
+    // package_downloader's downloadProgress: a package's bytes.
+    void packageDownloadProgress(const QString& name, qint64 received, qint64 total);
     // A package's files installed or removed (package_manager's events).
     void packageFilesChanged();
     void uninstallPlanRequested(const QVariantMap& plan);
@@ -763,6 +796,22 @@ private:
         std::function<void()> judgeAgain;
     };
     TrustVerdict m_gateTrust;
+    // The link dialogs' grants, and the confirm_install one of them is
+    // answering while its trust is judged.
+    LinkApprovals m_linkApprovals;
+    struct LinkGate {
+        QString dispatchId;
+        QString name;
+        QString version;
+        QVariantList changes;
+        QString requester;
+    };
+    LinkGate m_linkGate;
+    // A grant for `name` from `repositoryUrl`, asked by the Applications slot.
+    bool linkApproves(const QString& name, const QString& repositoryUrl, const QString& requester) const;
+    // Answer m_linkGate once its trust is in, or show its dialog.
+    void settleLinkGate();
+    void showLinkGateDialog(const LinkGate& gate);
     logos::trust::PublisherKeyring* m_publisherKeyring = nullptr;
     void configureTrust();
     // The dispatch id of the confirmation on screen for `name`, or empty.

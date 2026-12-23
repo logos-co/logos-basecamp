@@ -39,6 +39,7 @@ Item {
                                   || loadFailedDialog.visible
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
+                                  || linkInstallDialog.visible
     // The toast on screen, padded for its shadow, or an empty rect: the shell
     // shows only this part of the overlay over the apps while no dialog is up.
     readonly property rect toastRect: shellToasts.toastRect
@@ -173,6 +174,18 @@ Item {
 
     }
 
+    // A link's "add this repository and install these apps"
+    // (#626): its state in, the answers out.
+    LinkInstallDialog {
+        id: linkInstallDialog
+        linkState: backend.linkInstall
+        onConfirmed: function(names) { backend.confirmLinkInstall(names); }
+        onDismissed: backend.dismissLinkInstall()
+        onRetryRequested: backend.retryLinkInstall()
+        onOpenRequested: function(name) { backend.openLinkInstallApp(name); }
+        onApplicationsRequested: backend.showApplicationsFromLink()
+    }
+
     ConfirmationDialog {
         id: installErrorDialog
         objectName: "confirmationDialog.installError"
@@ -218,6 +231,18 @@ Item {
 
         function onLinkFailed(reason) {
             shellToasts.showLinkFailed(reason);
+        }
+
+        // The installs a link started ended while its dialog was hidden: the
+        // backend says what happened, the dialog words it.
+        function onLinkInstallEnded(outcome) {
+            const words = linkInstallDialog.endedWords(outcome);
+            shellToasts.showLinkInstallEnded(words.title, words.message, !!outcome.ok);
+        }
+
+        // A link the flow wouldn't open, and why, in the dialog's words.
+        function onLinkInstallRefused(reason) {
+            shellToasts.showLinkFailed(linkInstallDialog.refusalWords(reason));
         }
 
         function onIntentInstallOffered(intent, candidates, details) {
