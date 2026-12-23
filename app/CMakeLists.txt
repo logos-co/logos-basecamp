@@ -360,6 +360,8 @@ set(PROJECT_SOURCES
     links/LinkRequestCoordinator.cpp
     links/LinkInstallFlow.cpp
     links/LinkFetch.cpp
+    links/LinkInstallHost.cpp
+    links/LinkConsent.cpp
     links/SchemeRegistrar.cpp
     links/SingleInstanceGuard.cpp
     IntentRegistry.cpp

@@ -141,8 +141,7 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         }
         qInfo().noquote() << "LinkRequestCoordinator: add-and-install link for"
                           << request.apps.size() << "app(s)";
-        if (const QString refused = m_addAndInstall(request.repository, request.apps); !refused.isEmpty())
-            fail(refused);
+        m_addAndInstall(request.repository, request.apps);
         return;
 
     case LinkUrl::Request::Intent:

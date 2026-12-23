@@ -34,11 +34,13 @@ class LinkInstallFlow : public QObject {
 public:
     // What the flow asks of Basecamp. Every member must be set.
     struct Host {
-        // GET `url`, at most `maxBytes`; done(ok, body, error). https only is
-        // the caller's to check (it is, before every call).
-        std::function<void(const QUrl& url, qint64 maxBytes,
-                           std::function<void(bool ok, const QByteArray& body, const QString& error)>)>
-            fetch;
+        // GET `url`, at most `maxBytes`; done(ok, body, reason, detail), with
+        // LinkFetch's reason codes. https only is the caller's to check (it
+        // is, before every call). Returns what stops the read: a newer link,
+        // or Cancel, aborts it, and `done` is never called then.
+        using FetchDone = std::function<void(bool ok, const QByteArray& body, const QString& reason,
+                                             const QString& detail)>;
+        std::function<std::function<void()>(const QUrl& url, qint64 maxBytes, FetchDone done)> fetch;
         // Runs `then` once the repositories and what is installed are known.
         std::function<void(std::function<void()> then)> whenReady;
         // The added repositories: [{url, enabled, name, displayName}].
@@ -53,22 +55,29 @@ public:
         // it would be installed: `plans` is {app: [{name, version, rootHash,
         // repositoryUrl, versions}]}, the app first, then what it would
         // download, each with the index's entries for it. Answers with
-        // {app: summary} (logos::trust::summary(): byName, blocked, packages).
+        // {app: summary} (logos::trust::summary(): byName, blocked, packages,
+        // ... and `plan`, what approving it pins). Asked for at most
+        // kJudgeChunk apps at a time.
         std::function<void(const QVariantMap& plans, std::function<void(const QVariantMap& byApp)>)> judge;
 
-        // After the click, in this order.
-        std::function<void(const QString& url, std::function<void(bool ok, const QString& error)>)>
-            addRepository;
-        std::function<void(const QString& url, std::function<void(bool ok, const QString& error)>)>
-            enableRepository;
+        // After the click, in this order. done(ok, reason, detail): reason
+        // "timeout" (no answer in time) or "failed", detail the module's own
+        // words, if any.
+        using ChangeDone = std::function<void(bool ok, const QString& reason, const QString& detail)>;
+        std::function<void(const QString& url, ChangeDone done)> addRepository;
+        std::function<void(const QString& url, ChangeDone done)> enableRepository;
         // Waits for Basecamp's own catalog to list `names` from `url`, then
         // answers with those it lists (a deadline answers with what it has).
         std::function<void(const QString& url, const QStringList& names,
                            std::function<void(const QStringList& listed)>)>
             awaitCatalog;
-        // The click's consent for these, from this repository, for one batch.
-        std::function<void(const QString& url, const QStringList& names)> approve;
-        // App Manager's apps.install {name, repositoryUrl, names}. It answers
+        // The click's consent for one batch from this repository: for each
+        // app, what the dialog showed of it ({app: {plan, trust}}, as `judge`
+        // answered). Held until revoke(), which comes when App Manager
+        // answers the batch or the hand-off fails.
+        std::function<void(const QString& url, const QVariantMap& shownByApp)> approve;
+        std::function<void(const QString& url)> revoke;
+        // App Manager's apps.installBatch {repositoryUrl, names}. It answers
         // when the batch is over, with one result per name: {name, outcome,
         // error}; outcome "installed", "failed", "cancelled", "not_listed",
         // "unavailable" or "installed_already". A refusal answers at once,
@@ -85,42 +94,54 @@ public:
     // Bounds on what is read; see the spec's validation table.
     static constexpr qint64 kMaxDescriptorBytes = 64 * 1024;
     static constexpr qint64 kMaxIndexBytes = 8 * 1024 * 1024;
+    // Bounds on what a repository's index makes Basecamp do: the apps listed
+    // (what the link names first), and how many are judged per call, one
+    // call after another, so a repository listing thousands costs no more
+    // than this many.
+    static constexpr int kMaxListedApps = 50;
+    static constexpr int kJudgeChunk = 10;
 
     explicit LinkInstallFlow(Host host, QObject* parent = nullptr);
 
-    // A link's request. While nothing has started (loading, the confirm
-    // screen, a problem screen, the results), it replaces the open one as
-    // Cancel would. While an add or install runs it is never swapped in (G2):
-    // the open dialog says why it didn't open (state's `anotherLink`, still
-    // true on the results), and that counts as answered (true). False, and
-    // nothing changes, when it can't be shown anywhere (the dialog is hidden,
-    // or the address is refused): refusal() says why, for a notice.
+    // A link's request. A dialog the person may be about to answer (loading
+    // or ready) is never repointed under their cursor, and neither is one
+    // whose add or install runs (G10): the open dialog says another link
+    // wasn't opened (state's `anotherLink`, still true on the results), and
+    // that counts as answered (true). The same link again changes nothing.
+    // A problem screen or the results are replaced, as Cancel would. False,
+    // and nothing changes, when it can't be shown anywhere: refused() says
+    // why ("address": a repository address Basecamp can't use; "busy":
+    // another link's installs run with the dialog hidden).
     bool start(const QString& repositoryUrl, const QStringList& apps);
-    // Why the last start() returned false, in plain words.
-    QString refusal() const { return m_refusal; }
 
-    // What the dialog shows:
+    // What the dialog shows. Codes and data only: the dialog has the words.
     //   phase       "idle", "loading", "ready", "unreachable" or "invalid"
-    //               (with `message`), "working", "results"
+    //               (with `reason` and `detail`), "working", "results".
+    //               unreachable: LinkFetch's reasons; invalid:
+    //               "not_repository", "index_missing", "index_address",
+    //               "not_index", "includes" (it merges other catalogues,
+    //               which a link doesn't install from yet)
+    //   anotherLink a second link came while this one was open, and wasn't
+    //               opened
     //   single      the link named one app
     //   repository  {url, host, name, displayName, description, homepage,
-    //               added, enabled, sameNameAs, trust, appCount}; `trust` is
-    //               the verdict most of its apps share, {} while judged
+    //               added, enabled, sameNameAs, appCount, unlisted};
+    //               `unlisted`: its apps beyond kMaxListedApps, not listed
     //   apps        [{name, displayName, version, size, downloadSize,
     //               description, homepage, releasedAt, platforms, status,
-    //               checked, trust, ownTrust, blockedBy, packages}]; status
+    //               checked, trust, blockedBy, packages}]; status
     //               "available", "installed", "no_build", "not_found",
     //               "not_app" or "blocked"; `trust` {pending: true} until
-    //               judged; `ownTrust` when it differs from the repository's;
-    //               `notice` {needsPrompt, blocked, packages, publishers}, the
-    //               install dialog's warning for it, once judged;
-    //               `packages` [{name, version, size, state, trust}] with state
-    //               "install", "have" or "outside"
+    //               judged; `notice` {needsPrompt, blocked, packages,
+    //               publishers}, the install dialog's warning for it, once
+    //               judged; `packages` [{name, version, size, state, trust}]
+    //               with state "install", "have" or "outside"
     //   judging     some app's trust is still being checked
     //   progress    in working and results: {step ("adding", "listing",
     //               "installing", ""), hidden, repositoryOnly, added,
-    //               repositoryError, items: [{name, displayName, version,
-    //               state, reason, error, fraction, received, total,
+    //               repositoryError ("", "timeout" or "failed"),
+    //               repositoryErrorDetail, items: [{name, displayName,
+    //               version, state, reason, error, fraction, received, total,
     //               iconSource}]}; state "waiting", "installing",
     //               "installed", "failed" or "skipped"; `iconSource` is the
     //               installed copy's icon
@@ -156,19 +177,28 @@ public:
 
 signals:
     void stateChanged();
-    // The installs ended while the dialog was hidden: for a notification.
-    // `ok`: everything chosen installed.
-    void notice(const QString& title, const QString& message, bool ok);
+    // The installs ended while the dialog was hidden, for a notice: {ok,
+    // repository (its name as shown), repositoryOnly, repositoryError,
+    // repositoryErrorDetail, chosen, installed, notInstalled (names as
+    // shown), only (the app's name as shown, when one was chosen)}. `ok`:
+    // everything chosen installed.
+    void ended(const QVariantMap& outcome);
+    // A link start() didn't open: "address" or "busy".
+    void refused(const QString& reason);
 
 private:
-    void setPhase(const QString& phase, const QString& message = {});
+    void setPhase(const QString& phase, const QString& reason = {}, const QString& detail = {});
     void read();
     void readIndex(const QUrl& indexUrl, const QVariantMap& descriptor);
     void build(const QVariantMap& descriptor, const QVariantList& packages);
+    // The next kJudgeChunk of m_toJudge, until none is left.
+    void judgeNext();
     void judged(const QVariantMap& byApp);
     void carryOut(const QStringList& names, bool add, bool enable);
     void handOver(const QStringList& names);
-    void ended(bool ok, const QString& error, const QVariantList& results);
+    void batchEnded(bool ok, const QString& error, const QVariantList& results);
+    // Stops a read under way; its answer would be dropped anyway.
+    void abortFetch();
     void finish();
     // While working: the dialog goes and the installs go on. False when
     // there was nothing to hide.
@@ -179,8 +209,14 @@ private:
     Host m_host;
     QVariantMap m_state;
     QString m_url;
-    QString m_refusal;
     QStringList m_requested;
+    std::function<void()> m_abortFetch;
+    // Each listed app's plan for Basecamp's check, those not judged yet, and
+    // what the check answered: what the dialog shows, and what a click on it
+    // approves.
+    QVariantMap m_plans;
+    QStringList m_toJudge;
+    QVariantMap m_shown;
     // Bumped on every start/cancel: an answer for an older read is dropped.
     quint64 m_epoch = 0;
     // Each item's packages, by package name, for its download progress:

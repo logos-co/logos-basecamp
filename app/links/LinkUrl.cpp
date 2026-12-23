@@ -203,7 +203,7 @@ Request parse(const QUrl& url)
             const QUrlQuery query(url);
             for (const auto& item : query.queryItems())
                 if (item.first != QStringLiteral("repository"))
-                    return invalid(QStringLiteral("unknown query key '%1'").arg(item.first));
+                    return invalid(QStringLiteral("unknown query key '%1'").arg(item.first.left(64)));
             QString repository, error;
             if (!singleValue(query, QStringLiteral("repository"), &repository, &error))
                 return invalid(error);
@@ -226,7 +226,7 @@ Request parse(const QUrl& url)
             if (item.first == QStringLiteral("app"))
                 apps.append(item.second);
             else if (item.first != QStringLiteral("repository"))
-                return invalid(QStringLiteral("unknown query key '%1'").arg(item.first));
+                return invalid(QStringLiteral("unknown query key '%1'").arg(item.first.left(64)));
         }
         QString repository, error;
         if (!singleValue(query, QStringLiteral("repository"), &repository, &error))
@@ -252,7 +252,7 @@ Request parse(const QUrl& url)
     // provider reject an empty payload and have nothing pointing at the typo.
     for (const auto& item : query.queryItems()) {
         if (item.first != QStringLiteral("p"))
-            return invalid(QStringLiteral("unknown query key '%1'").arg(item.first));
+            return invalid(QStringLiteral("unknown query key '%1'").arg(item.first.left(64)));
     }
 
     // ONE key, and one is what that has to mean. queryItemValue() answers with

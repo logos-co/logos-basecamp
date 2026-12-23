@@ -1116,7 +1116,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
                     if (!self) return;
                     // A link's dialog approved it: answered once its trust is in.
                     if (resolved && !localFile
-                        && self->linkApproves(name, repositoryUrl, requesterName, /*take=*/false)) {
+                        && self->linkApproves(name, repositoryUrl, requesterName)) {
                         self->m_linkGate = {dispatchId, name, version, changes, requesterName};
                         qInfo().noquote() << "PackageCoordinator:" << name
                                           << "was approved in a link's dialog; checking its trust";
@@ -2922,7 +2922,9 @@ void PackageCoordinator::judgeLinkApps(const QVariantMap& plans, std::function<v
                         logos::trust::trustedDids(self->m_publisherKeyring->keys()),
                         logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, typed),
                         self->officialNames());
-                    out.insert(it.key(), self->trustSummary(it.key(), packages));
+                    QVariantMap summary = self->trustSummary(it.key(), packages);
+                    summary.insert(QStringLiteral("plan"), logos::trust::approvedPlan(it.key(), typed, packages));
+                    out.insert(it.key(), summary);
                 }
                 done(out);
             });
@@ -2930,28 +2932,26 @@ void PackageCoordinator::judgeLinkApps(const QVariantMap& plans, std::function<v
     });
 }
 
-void PackageCoordinator::approveFromLink(const QString& repositoryUrl, const QStringList& names)
+void PackageCoordinator::grantLinkApproval(const QString& repositoryUrl, const QVariantMap& shownByApp)
 {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    m_linkApprovals.removeIf([now](const LinkApproval& a) { return a.until < now; });
-    m_linkApprovals.append({repositoryUrl, names, now + kLinkApprovalMs});
-    qInfo().noquote() << "PackageCoordinator: a link's dialog approved" << names.join(QLatin1Char(','))
-                      << "from" << repositoryUrl;
+    m_linkApprovals.grant(repositoryUrl, shownByApp, QDateTime::currentMSecsSinceEpoch());
+    qInfo().noquote() << "PackageCoordinator: a link's dialog approved" << shownByApp.keys().join(QLatin1Char(','))
+                      << "from" << repositoryUrl << "as it showed them";
+}
+
+void PackageCoordinator::revokeLinkApproval(const QString& repositoryUrl)
+{
+    m_linkApprovals.revoke(repositoryUrl);
 }
 
 bool PackageCoordinator::linkApproves(const QString& name, const QString& repositoryUrl,
-                                      const QString& requester, bool take)
+                                      const QString& requester) const
 {
-    // Only the installer app Basecamp handed the batch to asks under it.
-    if (requester != QLatin1String("app_manager_ui") || name.isEmpty() || repositoryUrl.isEmpty())
-        return false;
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    for (LinkApproval& a : m_linkApprovals) {
-        if (a.until < now || a.repositoryUrl != repositoryUrl || !a.names.contains(name)) continue;
-        if (take) a.names.removeAll(name);   // once
-        return true;
-    }
-    return false;
+    // Only the installer app Basecamp hands a batch to asks under it: the
+    // Applications slot, whichever app holds it.
+    const auto* defaultApp = logos::defaultapps::appNamed(requester);
+    if (!defaultApp || defaultApp->slot != logos::defaultapps::Slot::Apps) return false;
+    return m_linkApprovals.holds(name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
 }
 
 void PackageCoordinator::settleLinkGate()
@@ -2968,15 +2968,18 @@ void PackageCoordinator::settleLinkGate()
         return;   // publishTrust() comes back here
     const LinkGate gate = std::exchange(m_linkGate, {});
     const QString repositoryUrl = m_gateParams.value(QStringLiteral("repositoryUrl")).toString();
-    const bool blocked = t.trust.value(QStringLiteral("blocked")).toBool();
-    const bool outside = !t.trust.value(QStringLiteral("outsideDependencies")).toList().isEmpty();
-    if (blocked || outside || !linkApproves(gate.name, repositoryUrl, gate.requester, /*take=*/true)) {
-        qInfo().noquote() << "PackageCoordinator:" << gate.name << "needs the install dialog after all"
-                          << (blocked ? "(blocked)" : outside ? "(takes from another repository)" : "(approval gone)");
+    QString why = QStringLiteral("approval gone");
+    if (linkApproves(gate.name, repositoryUrl, gate.requester)) {
+        const linkconsent::Shown shown =
+            m_linkApprovals.take(gate.name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
+        why = linkconsent::differs(shown, gate.changes, t.trust, t.approval);
+    }
+    if (!why.isEmpty()) {
+        qInfo().noquote() << "PackageCoordinator:" << gate.name << "needs the install dialog after all:" << why;
         showLinkGateDialog(gate);
         return;
     }
-    qInfo().noquote() << "PackageCoordinator: installing" << gate.name << "as the link's dialog approved";
+    qInfo().noquote() << "PackageCoordinator: installing" << gate.name << "as the link's dialog showed it";
     confirmInstallGate(gate.name);
 }
 

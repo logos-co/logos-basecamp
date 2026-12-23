@@ -11,6 +11,7 @@ namespace logos::trust { struct Package; struct OfficialNames; class PublisherKe
 #include "utils/FreshReads.h"
 #include "utils/PlanBasis.h"
 #include "UninstallPlan.h"
+#include "links/LinkConsent.h"
 
 #include <QDateTime>
 #include <QObject>
@@ -146,15 +147,18 @@ public:
 
     // ── Installs a link started (#626) ──
     //
-    // The person's one click in the link dialog, for `names` from
-    // `repositoryUrl`. Each of App Manager's confirm_install for one of them,
-    // once and within kLinkApprovalMs, is answered as the install dialog's
-    // Continue would be, but only when its plan resolved, nothing in it comes
-    // from another repository and the trust check finished without a block.
-    // Anything else shows the install dialog as always (G2: unexpected asks).
-    // Nothing is remembered beyond it, and no publisher is trusted by it.
-    static constexpr int kLinkApprovalMs = 10 * 60 * 1000;
-    void approveFromLink(const QString& repositoryUrl, const QStringList& names);
+    // The person's one click in the link dialog grants, for each app it
+    // installs from `repositoryUrl`, exactly what that dialog showed of it
+    // (linkconsent::Shown: judgeLinkApps()'s plan and verdict). App Manager's
+    // confirm_install for one of them, once, from the Applications slot, is
+    // answered as the install dialog's Continue would be, but only when what
+    // it would install now is what was shown (linkconsent::differs()).
+    // Anything else shows the install dialog as always (G10). The grant lives
+    // while App Manager installs the batch: revokeLinkApproval() when it
+    // answers or the hand-off fails. Nothing is remembered beyond it, and no
+    // publisher is trusted by it.
+    void grantLinkApproval(const QString& repositoryUrl, const QVariantMap& shownByApp);
+    void revokeLinkApproval(const QString& repositoryUrl);
     // Basecamp's catalog lists `name` from `repositoryUrl`.
     bool catalogLists(const QString& repositoryUrl, const QString& name) const
     {
@@ -165,9 +169,10 @@ public:
     // repository that may not be added yet: `plans` is {app: [{name, version,
     // rootHash, repositoryUrl, versions}]}, the app first, then what it would
     // download, judged against that repository's own entries (`versions`).
-    // `done` gets {app: trustSummary()} once the keyring, what is installed
-    // and Logos's names are read: the same verdict, in the same words, as the
-    // install dialog and Applications give.
+    // `done` gets {app: trustSummary() + {plan}} once the keyring, what is
+    // installed and Logos's names are read: the same verdict, in the same
+    // words, as the install dialog and Applications give, and `plan`, what
+    // approving it would pin (logos::trust::approvedPlan()).
     void judgeLinkApps(const QVariantMap& plans, std::function<void(const QVariantMap&)> done);
 
 public slots:
@@ -791,14 +796,9 @@ private:
         std::function<void()> judgeAgain;
     };
     TrustVerdict m_gateTrust;
-    // approveFromLink()'s grants, and the confirm_install one of them is
+    // The link dialogs' grants, and the confirm_install one of them is
     // answering while its trust is judged.
-    struct LinkApproval {
-        QString repositoryUrl;
-        QStringList names;
-        qint64 until = 0;
-    };
-    QList<LinkApproval> m_linkApprovals;
+    LinkApprovals m_linkApprovals;
     struct LinkGate {
         QString dispatchId;
         QString name;
@@ -807,8 +807,8 @@ private:
         QString requester;
     };
     LinkGate m_linkGate;
-    bool linkApproves(const QString& name, const QString& repositoryUrl, const QString& requester,
-                      bool take);
+    // A grant for `name` from `repositoryUrl`, asked by the Applications slot.
+    bool linkApproves(const QString& name, const QString& repositoryUrl, const QString& requester) const;
     // Answer m_linkGate once its trust is in, or show its dialog.
     void settleLinkGate();
     void showLinkGateDialog(const LinkGate& gate);

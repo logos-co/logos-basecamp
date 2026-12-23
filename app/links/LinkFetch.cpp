@@ -12,18 +12,17 @@
 
 namespace LinkFetch {
 
-void get(QNetworkAccessManager* network, const QUrl& url, qint64 maxBytes, int timeoutMs, Done done)
+Abort get(QNetworkAccessManager* network, const QUrl& url, qint64 maxBytes, int timeoutMs, Done done)
 {
     if (!network || url.scheme() != QStringLiteral("https")) {
-        done(false, {}, QObject::tr("only https addresses are read"));
-        return;
+        done(false, {}, QStringLiteral("not_https"), {});
+        return [] {};
     }
     QNetworkRequest request(url);
     // Never from https to http, and not round in circles.
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setMaximumRedirectsAllowed(5);
-    request.setTransferTimeout(timeoutMs);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LogosBasecamp"));
 #ifdef ENABLE_QML_INSPECTOR
     // Developer builds only (the ones with the QML inspector; no release has
@@ -37,45 +36,61 @@ void get(QNetworkAccessManager* network, const QUrl& url, qint64 maxBytes, int t
     }
 #endif
 
-    QNetworkReply* reply = network->get(request);
-    auto answered = std::make_shared<bool>(false);
-    auto answer = [answered, done](bool ok, const QByteArray& body, const QString& error) {
-        if (*answered) return;
-        *answered = true;
-        done(ok, body, error);
+    QPointer<QNetworkReply> reply = network->get(request);
+    // Set once: the first answer, or the caller's abort, ends it.
+    auto over = std::make_shared<bool>(false);
+    auto answer = [over, done](bool ok, const QByteArray& body, const QString& reason, const QString& detail) {
+        if (*over) return;
+        *over = true;
+        done(ok, body, reason, detail);
     };
+    const auto stop = [reply, answer](const QString& reason) {
+        answer(false, {}, reason, {});
+        if (reply) reply->abort();
+    };
+
+    // A total deadline: a transfer timeout restarts with every byte, so a
+    // server sending one byte every few seconds would keep it going for hours.
+    auto* deadline = new QTimer(reply);
+    deadline->setSingleShot(true);
+    QObject::connect(deadline, &QTimer::timeout, reply, [stop] { stop(QStringLiteral("timeout")); });
+    deadline->start(timeoutMs);
 
     // A body over the bound is refused as it arrives, not after it is in memory.
     QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
-                     [reply, maxBytes, answer](qint64 received, qint64 total) {
-        if (received > maxBytes || total > maxBytes) {
-            answer(false, {}, QObject::tr("it is larger than %1 KiB").arg(maxBytes / 1024));
-            reply->abort();
-        }
+                     [maxBytes, stop](qint64 received, qint64 total) {
+        if (received > maxBytes || total > maxBytes) stop(QStringLiteral("too_large"));
     });
     QObject::connect(reply, &QNetworkReply::finished, reply, [reply, maxBytes, answer]() {
         reply->deleteLater();
-        if (reply->error() == QNetworkReply::OperationCanceledError) {
-            answer(false, {}, QObject::tr("it timed out"));
+        const QNetworkReply::NetworkError error = reply->error();
+        if (error == QNetworkReply::OperationCanceledError) return;   // answered by whoever aborted it
+        if (error == QNetworkReply::InsecureRedirectError || error == QNetworkReply::TooManyRedirectsError) {
+            answer(false, {}, QStringLiteral("redirect"), {});
             return;
         }
-        if (reply->error() != QNetworkReply::NoError) {
+        if (error != QNetworkReply::NoError) {
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            answer(false, {}, status > 0 ? QObject::tr("it answered HTTP %1").arg(status)
-                                         : reply->errorString());
+            if (status > 0) answer(false, {}, QStringLiteral("http"), QString::number(status));
+            else answer(false, {}, QStringLiteral("network"), reply->errorString().left(kMaxDetailChars));
             return;
         }
         if (reply->url().scheme() != QStringLiteral("https")) {
-            answer(false, {}, QObject::tr("it redirected away from https"));
+            answer(false, {}, QStringLiteral("not_https"), {});
             return;
         }
         const QByteArray body = reply->readAll();
         if (body.size() > maxBytes) {
-            answer(false, {}, QObject::tr("it is larger than %1 KiB").arg(maxBytes / 1024));
+            answer(false, {}, QStringLiteral("too_large"), {});
             return;
         }
-        answer(true, body, {});
+        answer(true, body, {}, {});
     });
+
+    return [over, reply] {
+        *over = true;
+        if (reply) reply->abort();
+    };
 }
 
 } // namespace LinkFetch

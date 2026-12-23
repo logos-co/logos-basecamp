@@ -60,10 +60,8 @@ public:
 
     // "Add this repository and install these apps" (LinkUrl AddAndInstall)
     // never reaches the broker: the shell's LinkInstallFlow takes it, and its
-    // dialog is the consent. It answers "" when the link is on screen
-    // (opened, replacing one nothing had started on, or answered in the open
-    // dialog), else why it isn't, in plain words, for linkFailed().
-    using AddAndInstall = std::function<QString(const QString& repository, const QStringList& apps)>;
+    // dialog is the consent. A link it can't open, it says why itself.
+    using AddAndInstall = std::function<void(const QString& repository, const QStringList& apps)>;
     void setAddAndInstallHandler(AddAndInstall handler) { m_addAndInstall = std::move(handler); }
     // With intents_module: a link's request goes there instead of the broker,
     // and its result comes back through resultArrived(). False = refused at once.
