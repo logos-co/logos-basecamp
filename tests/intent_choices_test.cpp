@@ -10,6 +10,7 @@
 
 #include "../app/IntentChoices.h"
 
+#include <QDir>
 #include <QFile>
 #include <QHash>
 #include <QTemporaryDir>
@@ -357,6 +358,32 @@ private slots:
                  QStringLiteral("wallet_b"));
         QCOMPARE(again.rules().first().requesterId, QStringLiteral("key:alice"));
         QCOMPARE(again.rules().first().providerId, QStringLiteral("key:bob"));
+    }
+
+    // A revoke that can't be saved still holds for this session, and says
+    // the file didn't take it; the next save that works says so too.
+    void aSaveThatFailsIsReported()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("profile");
+        const QString path = folder + "/intent-choices.json";
+        IntentChoices choices(path);
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
+        QVERIFY(choices.remember("wallet.sign", "chat_ui", "wallet_a", installed.identity()));
+        QVERIFY(!choices.lastSaveFailed());
+
+        // The file can't be replaced: where it was is now a folder.
+        QVERIFY(QFile::remove(path));
+        QVERIFY(QDir().mkdir(path));
+        QVERIFY(choices.revoke("wallet.send", "chat_ui"));
+        QVERIFY(choices.lastSaveFailed());
+        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()), QString());
+
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(choices.revokeAll());
+        QVERIFY(!choices.lastSaveFailed());
+        QVERIFY(IntentChoices(path).rules().isEmpty());
     }
 
     // A hand-edited file never yields a rule that names no provider, no

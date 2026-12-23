@@ -211,6 +211,7 @@ bool SettingsService::chooseShell(const QString& id)
 }
 
 QVariantList SettingsService::intentChoices() const { return m_host->intentChoices(); }
+bool SettingsService::intentChoicesSaveFailed() const { return m_host->intentChoicesSaveFailed(); }
 
 bool SettingsService::revokeIntentChoice(const QString& intent, const QString& requester)
 {
