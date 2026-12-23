@@ -209,17 +209,6 @@ Item {
         contentArea: root.contentArea
     }
 
-    // How the installs a link started ended, when its dialog was hidden.
-    LogosToast {
-        id: linkInstallToast
-        objectName: "linkInstallToast"
-        parent: root
-        anchors.horizontalCenter: root.horizontalCenter
-        anchors.bottom: root.bottom
-        anchors.bottomMargin: Theme.spacing.large
-        width: Math.min(root.width - Theme.spacing.large * 2, 480)
-    }
-
     LogosToolTip {
         id: frameTip
         parent: root
@@ -248,13 +237,12 @@ Item {
         // backend says what happened, the dialog words it.
         function onLinkInstallEnded(outcome) {
             const words = linkInstallDialog.endedWords(outcome);
-            linkInstallToast.severity = outcome.ok ? LogosNotice.Success : LogosNotice.Warning;
-            linkInstallToast.show(words.title, words.message);
+            shellToasts.showLinkInstallEnded(words.title, words.message, !!outcome.ok);
         }
 
         // A link the flow wouldn't open, and why, in the dialog's words.
         function onLinkInstallRefused(reason) {
-            linkFailedToast.show(undefined, linkInstallDialog.refusalWords(reason));
+            shellToasts.showLinkFailed(linkInstallDialog.refusalWords(reason));
         }
 
         function onIntentInstallOffered(intent, candidates, details) {
