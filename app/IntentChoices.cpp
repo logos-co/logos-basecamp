@@ -61,7 +61,7 @@ bool IntentChoices::remember(const QString& intent, const QString& requester, co
     if (providerId.isEmpty() || (requester != kAnyApp && requesterId.isEmpty())) return false;
     m_rules.prepend({intent, requester, requesterId, provider, providerId,
                      QDateTime::currentDateTimeUtc()});
-    save();
+    changed();
     return true;
 }
 
@@ -72,7 +72,15 @@ bool IntentChoices::revoke(const QString& intent, const QString& requester)
         return rule.intent == intent && rule.requester == requester;
     });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
+    return true;
+}
+
+bool IntentChoices::revokeAll()
+{
+    if (m_rules.isEmpty()) return false;
+    m_rules.clear();
+    changed();
     return true;
 }
 
@@ -82,7 +90,7 @@ bool IntentChoices::forget(const QString& app)
     const qsizetype before = m_rules.size();
     m_rules.removeIf([&](const Rule& rule) { return rule.requester == app || rule.provider == app; });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
     return true;
 }
 
@@ -94,7 +102,7 @@ bool IntentChoices::dropUndeclared(const DeclaredBy& declaredBy)
         return declared && !declared->contains(rule.intent);
     });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
     return true;
 }
 
@@ -120,6 +128,12 @@ void IntentChoices::load()
             continue;
         m_rules.append(rule);
     }
+}
+
+void IntentChoices::changed()
+{
+    save();
+    if (m_onChanged) m_onChanged();
 }
 
 void IntentChoices::save() const

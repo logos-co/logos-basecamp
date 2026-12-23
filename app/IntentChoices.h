@@ -69,6 +69,8 @@ public:
     bool remember(const QString& intent, const QString& requester, const QString& provider,
                   const IdentityOf& identityOf);
     bool revoke(const QString& intent, const QString& requester);
+    // Settings' "Revoke all": every request asks again.
+    bool revokeAll();
 
     // The person uninstalled `app` (not the uninstall half of an update):
     // every rule naming it, as requester or as provider, goes. Installed
@@ -85,10 +87,17 @@ public:
 
     const QList<Rule>& rules() const { return m_rules; }
 
+    // Called after the rules changed, whatever changed them: Settings lists
+    // them as they are.
+    void setOnChanged(std::function<void()> onChanged) { m_onChanged = std::move(onChanged); }
+
 private:
     void load();
     void save() const;
+    // Saves, then says so.
+    void changed();
 
     QString m_path;
     QList<Rule> m_rules;
+    std::function<void()> m_onChanged;
 };
