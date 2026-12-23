@@ -3,7 +3,8 @@ import QtTest
 import Logos.Controls
 import Logos.Theme
 
-import "../../src/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell"
+import "FitChecks.js" as FitChecks
 
 // The link dialog (#626), instantiated for
 // real: what each phase shows, and what a click reports. The backend's checks
@@ -18,6 +19,9 @@ TestCase {
     width: 640
     height: 900
 
+    // A real repository's name, and app names as long as real ones get.
+    readonly property string longRepo: "Zaki Bazaar — The finest (and coarsest) modules from across the lands"
+
     readonly property var repo: ({
             url: "https://apps.example.org/logos-repo.json",
             host: "apps.example.org",
@@ -27,10 +31,8 @@ TestCase {
             added: false,
             enabled: false,
             sameNameAs: "",
-            trust: {
-                status: "unsigned"
-            },
-            appCount: 4
+            appCount: 4,
+            unlisted: 0
         })
 
     readonly property var appA: ({
@@ -46,7 +48,6 @@ TestCase {
             trust: {
                 status: "unsigned"
             },
-            ownTrust: false,
             packages: [
                 {
                     name: "a_module",
@@ -84,7 +85,6 @@ TestCase {
                 status: "untrusted",
                 publisher: "Acme"
             },
-            ownTrust: true,
             packages: []
         })
     readonly property var appC: ({
@@ -113,7 +113,6 @@ TestCase {
             trust: {
                 status: "invalid"
             },
-            ownTrust: true,
             blockedBy: "d_ui",
             packages: []
         })
@@ -122,7 +121,6 @@ TestCase {
         return {
             phase: "ready",
             single: single,
-            message: "",
             judging: false,
             repository: repoOverride || testCase.repo,
             apps: apps
@@ -265,7 +263,7 @@ TestCase {
         verify(find(dlg, "linkInstallProvenance").visible);
         // The source: its name, NEW, its host only, and Basecamp's verdict once.
         compare(find(dlg, "linkInstallSourceName").text, "Example Apps");
-        compare(find(dlg, "linkInstallSourceState").label, "New repository");
+        compare(find(dlg, "linkInstallSourceState").text, "New repository");
         compare(find(dlg, "linkInstallSourceHost").text, "apps.example.org");
         compare(find(dlg, "linkInstallSourceTrust").text, "Not signed: nobody vouches for it");
         // Shared with the source: no chip of its own.
@@ -351,19 +349,32 @@ TestCase {
         });
         var dlg = openWith(readyState([testCase.appA], true, added));
         compare(shownButtons(dlg), ["Cancel", "Install (1)"]);
-        compare(find(dlg, "linkInstallSourceState").label, "In your repositories");
+        compare(find(dlg, "linkInstallSourceState").text, "In your repositories");
         compare(find(dlg, "linkInstallSummary").text, "Installs 1 app + 2 packages · 6.0 KB");
         dlg.destroy();
     }
 
+    // The badges among an item's children (LogosBadge: a label and a
+    // background of its own).
+    function badgesIn(item) {
+        var out = [];
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i];
+            if (c.visible && c.labelItem !== undefined && c.backgroundItem !== undefined && c.iconItem !== undefined)
+                out.push(c);
+        }
+        return out;
+    }
+
     // The repository row says, before anything else, whether the link brings
     // a repository you never added, one you switched off, or one you have:
-    // the same chip as the "What changes" rows, never cut short.
-    function test_repository_row_chip_says_its_state() {
+    // the design system's pill, in the colours of the dialog's other states,
+    // never cut short, and the only pill on the row.
+    function test_repository_row_badge_says_its_state() {
         var cases = [
-            { added: false, enabled: false, label: "New repository", tone: "warning" },
-            { added: true, enabled: false, label: "Switched off", tone: "info" },
-            { added: true, enabled: true, label: "In your repositories", tone: "neutral" }
+            { added: false, enabled: false, label: "New repository", color: Theme.palette.warning },
+            { added: true, enabled: false, label: "Switched off", color: Theme.palette.info },
+            { added: true, enabled: true, label: "In your repositories", color: Theme.palette.textTertiary }
         ];
         for (var i = 0; i < cases.length; ++i) {
             var c = cases[i];
@@ -372,18 +383,45 @@ TestCase {
                 enabled: c.enabled
             });
             var dlg = openWith(readyState([testCase.appA], true, repo));
-            var chip = waitFor(dlg, "linkInstallSourceState");
-            compare(chip.label, c.label, c.label);
-            compare(chip.tone, c.tone, c.label);
-            var words = chip.children[0];
-            compare(words.text, c.label, c.label);
+            var badge = waitFor(dlg, "linkInstallSourceState");
+            compare(badge.text, c.label, c.label);
+            compare(badge.color, c.color, c.label);
             tryVerify(function () {
-                return chip.width >= words.implicitWidth;
+                return badge.labelItem.width >= badge.labelItem.implicitWidth - 0.5;
             }, 3000, c.label + " is cut short");
-            // One chip: the old NEW badge is gone.
-            compare(find(dlg, "linkInstallSourceNew"), null);
+            // One pill on the row: no NEW badge beside it.
+            compare(badgesIn(badge.parent).length, 1, c.label + ": one pill");
             dlg.destroy();
         }
+    }
+
+    // A real repository's long name elides, and its pill stays inside the
+    // row, at phone width too.
+    function test_a_long_repository_name_elides_and_keeps_its_badge_in_the_row() {
+        var longRepoState = Object.assign({}, testCase.repo, {
+            displayName: testCase.longRepo
+        });
+        var widths = [390, 700, 1280];
+        for (var i = 0; i < widths.length; ++i) {
+            testCase.width = widths[i];
+            var dlg = openWith(readyState([testCase.appA], true, longRepoState));
+            var name = waitFor(dlg, "linkInstallSourceName");
+            var badge = find(dlg, "linkInstallSourceState");
+            waitForRendering(testCase);
+            var row = name.parent;
+            verify(badge.x + badge.width <= row.width + 0.5, widths[i] + ": the badge ends at " + (badge.x + badge.width) + " in a row " + row.width + " wide");
+            verify(name.width <= name.implicitWidth + 0.5, widths[i] + ": never wider than its text");
+            if (widths[i] < 1280)
+                verify(name.truncated, widths[i] + ": the name elides");
+            // The source page's name and New badge too.
+            find(dlg, "linkInstallSource").clicked();
+            var pageName = waitFor(dlg, "linkInstallDetailsSourceName");
+            var pageBadge = find(dlg, "linkInstallDetailsSourceNew");
+            waitForRendering(testCase);
+            verify(pageBadge.x + pageBadge.width <= pageName.parent.width + 0.5, widths[i] + ": New stays in the row");
+            dlg.destroy();
+        }
+        testCase.width = 640;
     }
 
     function test_everything_installed_offers_open() {
@@ -471,13 +509,13 @@ TestCase {
     // title, and its frame and its row agree on their corners. A signer's
     // long name wraps its line, so the card is taller than a plain row.
     function test_the_source_card_is_balanced() {
-        var r = Object.assign({}, testCase.repo, {
+        var a = Object.assign({}, testCase.appA, {
             trust: {
                 status: "untrusted",
                 publisher: "The Example Apps Collective of Independent Developers and Friends, Testing Division, Second Office"
             }
         });
-        var dlg = openWith(readyState([testCase.appA, testCase.appB], false, r));
+        var dlg = openWith(readyState([a, testCase.appB], false));
         var source = waitFor(dlg, "linkInstallSource");
         var sourceFrame = frameBeside(source);
         verify(sourceFrame !== null);
@@ -647,29 +685,76 @@ TestCase {
     }
 
     // The design system's hover is lighter than the card; a hovered row's
-    // words stay readable on it (4.5:1), and go back to their own colours.
-    // (A ticked row keeps its tint under the pointer, so it isn't here.)
+    // words stay readable on it (4.5:1), and go back to their own colours
+    // once the pointer leaves. (A ticked row keeps its tint under the
+    // pointer, so it isn't here.)
     function test_hovered_rows_keep_their_words_readable() {
-        var dlg = openWith(readyState([testCase.appA, testCase.appC, testCase.ghost], false));
-        waitFor(dlg, "linkInstallApp_ghost_ui");
+        var noBuild = {
+            name: "mac_ui",
+            displayName: "Mac",
+            version: "1.0.0",
+            status: "no_build",
+            checked: false,
+            platforms: ["plan9-mips"],
+            packages: []
+        };
+        var dlg = openWith(readyState([testCase.appA, testCase.appC, noBuild], false));
+        waitFor(dlg, "linkInstallApp_mac_ui");
         waitForRendering(testCase);
-        // (A status is a pill on its own tint, so it isn't here.)
-        var cases = [["linkInstallApp_ghost_ui", ["linkInstallAppSubtitle_ghost_ui"]], ["linkInstallApp_c_ui", ["linkInstallAppSubtitle_c_ui"]], ["linkInstallSource", ["linkInstallSourceHost"]]];
+        // [row, its words, their own colour]
+        var cases = [["linkInstallApp_mac_ui", "linkInstallAppSubtitle_mac_ui", Theme.palette.textSubtle], ["linkInstallApp_c_ui", "linkInstallAppSubtitle_c_ui", Theme.palette.textSubtle], ["linkInstallSource", "linkInstallSourceHost", Theme.palette.textSecondary]];
         for (var i = 0; i < cases.length; ++i) {
             var row = find(dlg, cases[i][0]);
+            var words = find(dlg, cases[i][1]);
+            compare(words.color, cases[i][2], cases[i][1] + " before");
             // Desktop pointers hover; the offscreen test platform doesn't say so.
             row.hoverEnabled = true;
             mouseMove(row, row.width / 2, row.height / 2);
             tryVerify(function () {
                 return row.hovered;
             }, 2000, cases[i][0] + " hovered");
-            for (var j = 0; j < cases[i][1].length; ++j) {
-                var t = find(dlg, cases[i][1][j]);
-                verify(contrast(t.color, row.hoverColor) >= 4.5, cases[i][1][j] + " " + contrast(t.color, row.hoverColor).toFixed(2) + ":1 on hover");
-            }
+            verify(contrast(words.color, row.hoverColor) >= 4.5, cases[i][1] + " " + contrast(words.color, row.hoverColor).toFixed(2) + ":1 on hover");
+            mouseMove(testCase, 1, 1);
+            tryVerify(function () {
+                return !row.hovered;
+            }, 2000, cases[i][0] + " left");
+            tryCompare(words, "color", cases[i][2], 2000, cases[i][1] + " back to its own colour");
         }
-        mouseMove(testCase, 1, 1);
-        tryCompare(find(dlg, "linkInstallAppStatus_ghost_ui"), "color", Theme.palette.error);
+        dlg.destroy();
+    }
+
+    // A row a click does nothing with (not in the repository, not an app)
+    // takes no focus and shows no hover; a tickable row is one tab stop
+    // that says its state, its checkbox drawn inside it.
+    function test_rows_take_focus_only_where_a_click_does_something() {
+        var notApp = {
+            name: "a_module",
+            displayName: "a_module",
+            status: "not_app",
+            checked: false
+        };
+        var dlg = openWith(readyState([testCase.appA, testCase.appC, testCase.ghost, notApp], false));
+        waitFor(dlg, "linkInstallApp_a_module");
+        var still = ["ghost_ui", "a_module"];
+        for (var i = 0; i < still.length; ++i) {
+            var r = find(dlg, "linkInstallApp_" + still[i]);
+            compare(r.focusPolicy, Qt.NoFocus, still[i] + " takes no focus");
+            verify(!r.activeFocusOnTab, still[i] + " is no tab stop");
+            verify(!r.hoverEnabled, still[i] + " shows no hover");
+        }
+        var c = find(dlg, "linkInstallApp_c_ui");
+        compare(c.focusPolicy, Qt.StrongFocus, "an installed row opens its details");
+        var a = find(dlg, "linkInstallApp_a_ui");
+        compare(a.focusPolicy, Qt.StrongFocus);
+        compare(a.Accessible.role, Accessible.CheckBox);
+        verify(a.Accessible.checked, "says it is ticked");
+        var check = find(dlg, "linkInstallAppCheck_a_ui");
+        compare(check.focusPolicy, Qt.NoFocus, "one tab stop: the row");
+        verify(check.Accessible.ignored, "one name: the row's");
+        // Space on the focused row ticks it.
+        a.forceActiveFocus();
+        keyClick(Qt.Key_Space);
+        compare(dlg.checkedNames, []);
         dlg.destroy();
     }
 
@@ -767,11 +852,46 @@ TestCase {
         dlg.destroy();
     }
 
-    // A second link on the confirm screen replaces the first in the same
-    // dialog: it isn't the person's answer to the first.
-    function test_a_replacing_link_keeps_the_dialog_open() {
-        var dlg = openWith(readyState([testCase.appA], true));
+    // A second link while this one is on the confirm screen (or still
+    // loading): it isn't opened, the dialog keeps this repository under the
+    // pointer, and says why (G10).
+    function test_another_link_on_the_confirm_screen_leaves_it_as_it_is() {
+        var ready = readyState([testCase.appA], true);
+        var dlg = openWith(ready);
         waitFor(dlg, "linkInstallApp_a_ui");
+        verify(!find(dlg, "linkInstallAnotherLink").visible);
+        dlg.linkState = Object.assign({}, ready, {
+            anotherLink: true
+        });
+        var notice = waitFor(dlg, "linkInstallAnotherLink");
+        compare(notice.message, "Another link was opened. Open it again once you've answered this one.");
+        compare(find(dlg, "linkInstallSourceName").text, "Example Apps");
+        compare(dlg.checkedNames, ["a_ui"]);
+        verify(button(dlg, "linkInstallConfirm").enabled);
+        dlg.destroy();
+        dlg = openWith({
+            phase: "loading",
+            anotherLink: true,
+            repository: {
+                url: testCase.repo.url,
+                host: testCase.repo.host
+            }
+        });
+        compare(waitFor(dlg, "linkInstallAnotherLink").message, "Another link was opened. Open it again once you've answered this one.");
+        dlg.destroy();
+    }
+
+    // A new link after a problem screen opens in the same dialog: it isn't
+    // the person's answer to the first.
+    function test_a_replacing_link_keeps_the_dialog_open() {
+        var dlg = openWith({
+            phase: "unreachable",
+            reason: "timeout",
+            repository: {
+                url: testCase.repo.url,
+                host: testCase.repo.host
+            }
+        });
         var other = Object.assign({}, testCase.repo, {
             url: "https://other.example/logos-repo.json",
             host: "other.example",
@@ -915,7 +1035,8 @@ TestCase {
             progress: {
                 step: "",
                 added: false,
-                repositoryError: "no route",
+                repositoryError: "failed",
+                repositoryErrorDetail: "no route",
                 items: [
                     {
                         name: "a_ui",
@@ -927,7 +1048,7 @@ TestCase {
             }
         });
         compare(dlg.title, "Couldn't add Example Apps");
-        compare(find(dlg, "linkInstallResultHeadline").text, "Basecamp couldn't add the repository: No route. Nothing was installed.");
+        compare(find(dlg, "linkInstallResultHeadline").text, "Basecamp couldn't add the repository. No route. Nothing was installed.");
         dlg.destroy();
     }
 
@@ -1134,7 +1255,7 @@ TestCase {
     function test_unreachable_offers_retry_and_no_install() {
         var dlg = openWith({
             phase: "unreachable",
-            message: "it timed out",
+            reason: "timeout",
             repository: {
                 url: testCase.repo.url,
                 host: testCase.repo.host
@@ -1143,8 +1264,7 @@ TestCase {
         compare(shownButtons(dlg), ["Cancel", "Try again"]);
         var problem = find(dlg, "linkInstallProblem");
         verify(problem.visible);
-        // The reason as a sentence: capitalised, with a stop.
-        verify(problem.message.indexOf("It timed out.") >= 0);
+        compare(problem.message, "Basecamp couldn't reach " + testCase.repo.url + ". It took too long to answer. Nothing was added or installed.");
         compare(problem.severity, LogosNotice.Error);
         button(dlg, "linkInstallRetry").clicked();
         compare(retrySpy.count, 1);
@@ -1170,5 +1290,273 @@ TestCase {
         verify(!button(dlg, "linkInstallConfirm").enabled);
         verify(find(dlg, "linkInstallTooMany").visible);
         dlg.destroy();
+    }
+
+    // ── Words the backend leaves to the dialog (G11) ───────────────────────
+
+    function test_each_problem_says_why_data() {
+        return [
+            { tag: "timeout", phase: "unreachable", reason: "timeout", detail: "", says: "It took too long to answer." },
+            { tag: "too_large", phase: "unreachable", reason: "too_large", detail: "", says: "larger than a repository's can be" },
+            { tag: "http", phase: "unreachable", reason: "http", detail: "404", says: "HTTP status 404" },
+            { tag: "redirect", phase: "unreachable", reason: "redirect", detail: "", says: "isn't a secure (https) address" },
+            { tag: "network", phase: "unreachable", reason: "network", detail: "host not found", says: "The connection failed. Host not found." },
+            { tag: "not_https", phase: "unreachable", reason: "not_https", detail: "", says: "only over https" },
+            { tag: "not_repository", phase: "invalid", reason: "not_repository", detail: "", says: "didn't answer with a repository description" },
+            { tag: "index_missing", phase: "invalid", reason: "index_missing", detail: "", says: "names no list of packages" },
+            { tag: "index_address", phase: "invalid", reason: "index_address", detail: "", says: "list of packages isn't at a secure" },
+            { tag: "not_index", phase: "invalid", reason: "not_index", detail: "", says: "isn't one Basecamp can read" },
+            { tag: "includes", phase: "invalid", reason: "includes", detail: "", says: "includes other repositories" }
+        ];
+    }
+
+    function test_each_problem_says_why(data) {
+        var dlg = openWith({
+            phase: data.phase,
+            reason: data.reason,
+            detail: data.detail,
+            repository: {
+                url: testCase.repo.url,
+                host: testCase.repo.host
+            }
+        });
+        var problem = waitFor(dlg, "linkInstallProblem");
+        verify(problem.message.indexOf(data.says) >= 0, problem.message);
+        verify(problem.message.indexOf("Nothing was added or installed.") >= 0);
+        dlg.destroy();
+    }
+
+    function test_how_hidden_installs_ended_in_words() {
+        var dlg = make();
+        var w = dlg.endedWords({ ok: true, repository: "Example Apps", chosen: 1, installed: 1, only: "A", notInstalled: [] });
+        compare(w.title, "Installed A");
+        compare(w.message, "");
+        w = dlg.endedWords({ ok: false, repository: "Example Apps", chosen: 1, installed: 0, only: "A", notInstalled: ["A"] });
+        compare(w.title, "Couldn't install A");
+        compare(w.message, "Not installed: A. Applications says why.");
+        w = dlg.endedWords({ ok: true, repository: "Example Apps", chosen: 3, installed: 3, notInstalled: [] });
+        compare(w.title, "Installed 3 apps from Example Apps");
+        w = dlg.endedWords({ ok: false, repository: "Example Apps", chosen: 3, installed: 1, notInstalled: ["B", "C"] });
+        compare(w.title, "Installed 1 of 3 apps from Example Apps");
+        compare(w.message, "Not installed: B, C. Applications says why.");
+        w = dlg.endedWords({ ok: true, repository: "Example Apps", repositoryOnly: true });
+        compare(w.title, "Example Apps added");
+        w = dlg.endedWords({ ok: false, repository: "Example Apps", repositoryError: "timeout", repositoryErrorDetail: "" });
+        compare(w.title, "Couldn't add Example Apps");
+        compare(w.message, "Nothing was installed. It took too long.");
+        w = dlg.endedWords({ ok: false, repository: "Example Apps", repositoryError: "failed", repositoryErrorDetail: "no route" });
+        compare(w.message, "Nothing was installed. No route.");
+        compare(dlg.refusalWords("address"), "Basecamp can't use the repository address in that link.");
+        compare(dlg.refusalWords("busy"), "Apps from another link are still installing. Open this link again when they're done.");
+        dlg.destroy();
+    }
+
+    // More apps than the dialog lists: it says how many it left out.
+    function test_apps_left_out_of_the_list_are_counted() {
+        var many = Object.assign({}, testCase.repo, {
+            appCount: 3000,
+            unlisted: 2950
+        });
+        var dlg = openWith(readyState([testCase.appA], false, many));
+        var line = waitFor(dlg, "linkInstallUnlisted");
+        verify(line.text.indexOf("2950 more apps") === 0, line.text);
+        dlg.linkState = readyState([testCase.appA], false);
+        tryVerify(function () {
+            return !find(dlg, "linkInstallUnlisted").visible;
+        }, 2000, "none left out, nothing said");
+        dlg.destroy();
+    }
+
+    // ── The repository's verdict comes from what is ticked (#16) ───────────
+
+    function test_the_repository_line_speaks_for_the_ticked_apps() {
+        var signedBy = {
+            status: "trusted",
+            publisher: "Logos"
+        };
+        var a = Object.assign({}, testCase.appA, {
+            trust: signedBy,
+            packages: []
+        });
+        var b = Object.assign({}, testCase.appB, {
+            checked: true,
+            trust: signedBy
+        });
+        var apps = [a, b];
+        for (var i = 0; i < 5; ++i)
+            apps.push({
+                name: "u" + i + "_ui",
+                displayName: "U" + i,
+                version: "1.0.0",
+                status: "available",
+                checked: false,
+                trust: {
+                    status: "unsigned"
+                },
+                packages: []
+            });
+        var dlg = openWith(readyState(apps, false));
+        var line = waitFor(dlg, "linkInstallSourceTrust");
+        // Two signed apps ticked, five unsigned not: the line is theirs.
+        compare(line.text, "Signed by Logos");
+        verify(!find(dlg, "linkInstallAppTrust_a_ui").visible, "a ticked app shares it");
+        verify(waitFor(dlg, "linkInstallAppTrust_u0_ui").visible, "an unticked one that differs says its own");
+        // One unsigned ticked too: most still share the line, that one says its own.
+        waitFor(dlg, "linkInstallAppCheck_u0_ui").clicked();
+        compare(line.text, "Signed by Logos");
+        verify(find(dlg, "linkInstallAppTrust_u0_ui").visible);
+        // Nothing ticked: no line for the repository; each row its own.
+        find(dlg, "linkInstallAppCheck_a_ui").clicked();
+        find(dlg, "linkInstallAppCheck_b_ui").clicked();
+        find(dlg, "linkInstallAppCheck_u0_ui").clicked();
+        compare(dlg.checkedNames, []);
+        tryVerify(function () {
+            return !line.parent.visible;
+        }, 2000, "no repository verdict with nothing ticked");
+        verify(find(dlg, "linkInstallAppTrust_a_ui").visible);
+        dlg.destroy();
+    }
+
+    // Rows are judged a few at a time: one still waiting holds the button
+    // only once it is ticked.
+    function test_a_row_still_judged_holds_the_button_only_when_ticked() {
+        var waiting = Object.assign({}, testCase.appB, {
+            trust: {
+                pending: true
+            }
+        });
+        var dlg = openWith(readyState([testCase.appA, waiting], false));
+        verify(waitFor(dlg, "linkInstallApp_b_ui").visible);
+        verify(button(dlg, "linkInstallConfirm").enabled, "an unticked row still judged holds nothing");
+        find(dlg, "linkInstallAppCheck_b_ui").clicked();
+        verify(!button(dlg, "linkInstallConfirm").enabled, "ticked, it must be judged first");
+        compare(find(dlg, "linkInstallSourceTrust").text, "Checking who signed it…");
+        dlg.destroy();
+    }
+
+    // What changes: the design system's pill, not one of the shell's own.
+    function test_what_changes_rows_use_the_design_systems_pill() {
+        var dlg = openWith(readyState([testCase.appA], true));
+        var pill = waitFor(dlg, "linkInstallChangeAction_a_ui");
+        verify(pill.labelItem !== undefined && pill.backgroundItem !== undefined, "a LogosBadge");
+        compare(pill.text, "Install");
+        compare(pill.color, Theme.palette.success);
+        dlg.destroy();
+    }
+
+    // ── What must be read before "anyway" is in view (#5, G13) ─────────────
+
+    function signedApp(name, display) {
+        return {
+            name: name,
+            displayName: display,
+            version: "12.40.1-rc.3",
+            size: 2048,
+            downloadSize: 2048,
+            status: "available",
+            checked: true,
+            platforms: [],
+            trust: {
+                status: "untrusted",
+                publisher: "Acme"
+            },
+            notice: {
+                needsPrompt: true,
+                blocked: false,
+                packages: [
+                    {
+                        name: name,
+                        version: "12.40.1-rc.3",
+                        status: "untrusted",
+                        fingerprint: "AE21 6C2E F524 7A37"
+                    }
+                ],
+                publishers: [
+                    {
+                        did: "did:key:acme",
+                        fingerprint: "AE21 6C2E F524 7A37",
+                        name: "Acme",
+                        packages: [name]
+                    }
+                ]
+            },
+            packages: []
+        };
+    }
+
+    function longReady() {
+        var longRepoState = Object.assign({}, testCase.repo, {
+            displayName: testCase.longRepo,
+            host: "modules.zaki-bazaar.example.org"
+        });
+        var apps = [signedApp("zaki_bazaar_ledger_and_inventory_ui", "Zaki Bazaar Ledger and Inventory Manager"), signedApp("zaki_bazaar_caravan_routes_ui", "Caravan Routes Across the Lands")];
+        for (var i = 0; i < 4; ++i)
+            apps.push(Object.assign(signedApp("zaki_spare_" + i + "_ui", "Spare Module Number " + i), {
+                checked: false
+            }));
+        return readyState(apps, false, longRepoState);
+    }
+
+    function overflowOf(item, root) {
+        return FitChecks.overflow(item).map(child => FitChecks.describe(child, root)).join("; ");
+    }
+
+    function test_the_warning_is_above_the_list_and_in_view_data() {
+        return [390, 700, 1280].map(w => ({ tag: String(w), width: w }));
+    }
+
+    function test_the_warning_is_above_the_list_and_in_view(data) {
+        testCase.width = data.width;
+        testCase.height = 844;
+        var dlg = openWith(longReady());
+        var warning = waitFor(dlg, "installTrust.warning");
+        var list = find(dlg, "linkInstallApps");
+        waitForRendering(testCase);
+        compare(button(dlg, "linkInstallConfirm").text, "Add and install anyway (2)");
+        var w = warning.mapToItem(list.parent.parent, 0, 0).y;
+        var l = list.mapToItem(list.parent.parent, 0, 0).y;
+        verify(w < l, "the warning (" + w + ") comes before the list (" + l + ")");
+        // In view with the body scrolled to the top: no scrolling to find it.
+        var view = dlg.scrollViewItem;
+        var bottom = warning.mapToItem(view, 0, warning.height).y;
+        verify(bottom <= view.height + 0.5, data.width + ": the warning ends at " + bottom + " in a " + view.height + " px body");
+        compare(overflowOf(dlg.contentItem, dlg.contentItem), "", "the body fits");
+        dlg.destroy();
+        testCase.width = 640;
+        testCase.height = 900;
+    }
+
+    function test_fits_with_real_data_data() {
+        var out = [];
+        [390, 700, 1280].forEach(function (w) {
+            out.push({ tag: "ready-" + w, width: w, phase: "ready" });
+            out.push({ tag: "working-" + w, width: w, phase: "working" });
+        });
+        return out;
+    }
+
+    function test_fits_with_real_data(data) {
+        testCase.width = data.width;
+        testCase.height = 844;
+        var state = longReady();
+        if (data.phase === "working")
+            state = Object.assign({}, state, {
+                phase: "working",
+                progress: {
+                    step: "installing",
+                    hidden: false,
+                    items: [
+                        { name: "zaki_bazaar_ledger_and_inventory_ui", displayName: "Zaki Bazaar Ledger and Inventory Manager", version: "12.40.1-rc.3", state: "installing", received: 734003, total: 104857600 },
+                        { name: "zaki_bazaar_caravan_routes_ui", displayName: "Caravan Routes Across the Lands", version: "12.40.1-rc.3", state: "waiting" }
+                    ]
+                }
+            });
+        var dlg = openWith(state);
+        waitForRendering(testCase);
+        compare(overflowOf(dlg.contentItem, dlg.contentItem), "", "the body fits");
+        compare(overflowOf(dlg.footer, dlg.footer), "", "the buttons fit");
+        dlg.destroy();
+        testCase.width = 640;
+        testCase.height = 900;
     }
 }

@@ -244,9 +244,17 @@ Item {
             shellToasts.showLinkFailed(reason);
         }
 
-        function onLinkInstallNotice(title, message, ok) {
-            linkInstallToast.severity = ok ? LogosNotice.Success : LogosNotice.Warning;
-            linkInstallToast.show(title, message);
+        // The installs a link started ended while its dialog was hidden: the
+        // backend says what happened, the dialog words it.
+        function onLinkInstallEnded(outcome) {
+            const words = linkInstallDialog.endedWords(outcome);
+            linkInstallToast.severity = outcome.ok ? LogosNotice.Success : LogosNotice.Warning;
+            linkInstallToast.show(words.title, words.message);
+        }
+
+        // A link the flow wouldn't open, and why, in the dialog's words.
+        function onLinkInstallRefused(reason) {
+            linkFailedToast.show(undefined, linkInstallDialog.refusalWords(reason));
         }
 
         function onIntentInstallOffered(intent, candidates, details) {

@@ -40,12 +40,13 @@ import Basecamp.Installer
 IntentDialog {
     id: root
 
-    objectName: "linkInstallDialog"
-
     // ── Data in ────────────────────────────────────────────────────────────
     property var linkState: ({
             phase: "idle"
         })
+    readonly property string phase: (linkState && linkState.phase) || "idle"
+    // For tests: the names the button would send.
+    readonly property var checkedNames: d.checkedNames
 
     // ── Signals out ────────────────────────────────────────────────────────
     // The ticked names; [] adds (or turns on) the repository alone.
@@ -56,12 +57,127 @@ IntentDialog {
     signal openRequested(string name)
     signal applicationsRequested
 
-    readonly property string phase: (linkState && linkState.phase) || "idle"
-    // For tests: the names the button would send.
-    readonly property var checkedNames: d.checkedNames
+    // The words for what the backend reports outside the dialog, so they
+    // live with the rest (G11). `outcome` is linkInstallEnded's: {ok,
+    // repository, repositoryOnly, repositoryError, repositoryErrorDetail,
+    // chosen, installed, notInstalled, only}. Returns {title, message}.
+    function endedWords(outcome) {
+        const o = outcome || {};
+        const repo = o.repository || "";
+        if (o.repositoryError)
+            return {
+                title: qsTr("Couldn't add %1").arg(repo),
+                message: qsTr("Nothing was installed.") + d.sentence(o.repositoryErrorDetail || (o.repositoryError === "timeout" ? qsTr("it took too long") : ""))
+            };
+        if (o.repositoryOnly)
+            return {
+                title: qsTr("%1 added").arg(repo),
+                message: ""
+            };
+        const chosen = o.chosen || 0;
+        const installed = o.installed || 0;
+        let title;
+        if (chosen === 1)
+            title = o.ok ? qsTr("Installed %1").arg(o.only || "") : qsTr("Couldn't install %1").arg(o.only || "");
+        else
+            title = o.ok ? qsTr("Installed %n apps from %1", "", chosen).arg(repo) : d.fill(qsTr("Installed %1 of %n apps from %2", "", chosen), [installed, repo]);
+        const missing = o.notInstalled || [];
+        return {
+            title: title,
+            message: o.ok || missing.length === 0 ? "" : qsTr("Not installed: %1. Applications says why.").arg(missing.join(", "))
+        };
+    }
 
+    // Why a link wasn't opened (linkInstallRefused's reason), for a toast.
+    function refusalWords(reason) {
+        switch (reason) {
+        case "address":
+            return qsTr("Basecamp can't use the repository address in that link.");
+        case "busy":
+            return qsTr("Apps from another link are still installing. Open this link again when they're done.");
+        }
+        return qsTr("The link could not be opened.");
+    }
+
+    objectName: "linkInstallDialog"
+    title: d.titleText()
     // Wide enough for three footer buttons side by side.
     preferredWidth: 560
+
+    // ── Footer ─────────────────────────────────────────────────────────────
+    // One row of buttons whose set follows the state; the main one last.
+    rightActions: [
+        LogosButton {
+            objectName: "linkInstallCancel"
+            text: root.phase === "invalid" ? qsTr("Close") : qsTr("Cancel")
+            visible: root.phase === "loading" || root.phase === "unreachable" || root.phase === "invalid" || (root.phase === "ready" && !d.allInstalled)
+            onClicked: root.close()
+        },
+        LogosButton {
+            objectName: "linkInstallRetry"
+            text: qsTr("Try again")
+            visible: root.phase === "unreachable"
+            onClicked: root.retryRequested()
+        },
+        LogosButton {
+            objectName: "linkInstallOpenApplications"
+            text: qsTr("Open Applications")
+            visible: root.phase === "results" && !!d.progress.repositoryOnly && !d.progress.repositoryError
+            onClicked: root.applicationsRequested()
+        },
+        LogosButton {
+            objectName: "linkInstallOpenApp"
+            readonly property var app: d.installedApps.length > 0 ? d.installedApps[0] : ({})
+            text: qsTr("Open %1").arg(app.displayName || app.name || "")
+            visible: root.phase === "ready" && d.allInstalled
+            onClicked: root.openRequested(app.name)
+        },
+        LogosButton {
+            objectName: "linkInstallRepositoryOnly"
+            text: qsTr("Add repository only")
+            visible: root.phase === "ready" && !d.added && (d.count > 0 || d.allInstalled)
+            enabled: !d.judging
+            onClicked: root.confirmed([])
+        },
+        LogosButton {
+            objectName: "linkInstallHide"
+            text: qsTr("Hide")
+            visible: root.phase === "working"
+            onClicked: d.finish()
+        },
+        LogosButton {
+            objectName: "linkInstallDone"
+            text: qsTr("Done")
+            variant: d.openOnResults ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary
+            visible: root.phase === "results" || (root.phase === "ready" && d.allInstalled)
+            onClicked: d.finish()
+        },
+        LogosButton {
+            objectName: "linkInstallResultOpen"
+            text: qsTr("Open %1").arg(d.openOnResults ? (d.items[0].displayName || d.items[0].name) : "")
+            variant: LogosButton.Variant.Primary
+            visible: d.openOnResults
+            onClicked: root.openRequested(d.items[0].name)
+        },
+        LogosButton {
+            objectName: "linkInstallConfirm"
+            text: d.primaryText
+            variant: LogosButton.Variant.Primary
+            visible: root.phase === "ready" && !d.allInstalled
+            enabled: d.canConfirm
+            onClicked: root.confirmed(d.checkedNames)
+        }
+    ]
+
+    // ── Body: the list, and the drills that slide over it ──────────────────
+    body: LogosStackView {
+        id: stack
+
+        objectName: "linkInstallStack"
+        implicitHeight: currentItem ? currentItem.implicitHeight : 0
+        clip: true
+        initialItem: mainPage
+    }
 
     onPhaseChanged: {
         if (root.phase === "idle") {
@@ -87,10 +203,14 @@ IntentDialog {
         d.backToList();
     }
 
-    title: d.title
-
     QtObject {
         id: d
+
+        // Fills %1, %2… in one pass: a repository name that reads "%2"
+        // stays as it is.
+        function fill(template, values) {
+            return template.replace(/%([1-9])/g, (match, n) => n <= values.length ? values[n - 1] : match);
+        }
 
         readonly property var repository: (root.linkState && root.linkState.repository) || ({})
         readonly property var apps: (root.linkState && root.linkState.apps) || []
@@ -121,19 +241,17 @@ IntentDialog {
         }
         readonly property int count: d.checkedNames.length
 
-        // Basecamp's check hasn't answered for something on offer: nothing
-        // that installs can be clicked (G2).
-        readonly property bool judging: {
-            if (root.linkState && root.linkState.judging)
-                return true;
-            for (let i = 0; i < d.apps.length; ++i)
-                if (d.apps[i].trust && d.apps[i].trust.pending)
-                    return true;
-            return false;
-        }
-
         readonly property var installedApps: d.apps.filter(a => a.status === "installed")
         readonly property var checkedApps: d.apps.filter(a => a.status === "available" && d.checks[a.name] === true)
+        // Basecamp's check hasn't answered for something ticked: nothing that
+        // installs can be clicked (G2). Rows are judged a few at a time, so
+        // one not ticked may still be waiting; it holds nothing up.
+        readonly property bool judging: d.checkedApps.some(a => !a.trust || a.trust.pending === true)
+        // The verdict the ticked apps share, said once on the repository's
+        // row; a row that differs says its own. Nothing ticked, or one still
+        // judged: none.
+        readonly property var sharedVerdict: d.verdictOfTicked()
+        readonly property string sharedKey: d.sharedVerdict ? d.verdictKey(d.sharedVerdict) : ""
 
         // The install dialog's "Dependency changes", for everything ticked:
         // each app, then each package it brings that installs, once.
@@ -176,7 +294,9 @@ IntentDialog {
 
         // The install dialog's warning (InstallTrustNotice) for everything
         // ticked, from each app's `notice`. A link never offers to trust.
-        readonly property var notice: {
+        readonly property var notice: d.noticeOfTicked()
+
+        function noticeOfTicked() {
             if (d.count === 0)
                 return {};
             if (d.judging)
@@ -256,9 +376,9 @@ IntentDialog {
             else if (!d.turnedOn)
                 parts.push(qsTr("turns on 1 repository"));
             if (d.count > 0) {
-                let what = d.count === 1 ? qsTr("installs 1 app") : qsTr("installs %1 apps").arg(d.count);
+                let what = d.count === 1 ? qsTr("installs 1 app") : qsTr("installs %n apps", "", d.count);
                 if (d.download.packages > 0)
-                    what += " + " + (d.download.packages === 1 ? qsTr("1 package") : qsTr("%1 packages").arg(d.download.packages));
+                    what += " + " + (d.download.packages === 1 ? qsTr("1 package") : qsTr("%n packages", "", d.download.packages));
                 parts.push(what);
                 if (d.download.size > 0)
                     parts.push(Downloads.bytes(d.download.size));
@@ -282,7 +402,7 @@ IntentDialog {
         readonly property var chosen: d.items.filter(i => i.state !== "skipped" || i.reason === "cancelled")
         readonly property int installedCount: d.chosen.filter(i => i.state === "installed").length
 
-        readonly property string title: {
+        function titleText() {
             switch (root.phase) {
             case "loading":
                 return qsTr("Opening a link");
@@ -293,7 +413,7 @@ IntentDialog {
             case "working":
                 if (d.progress.repositoryOnly)
                     return d.progress.added ? qsTr("Adding %1").arg(d.repoName) : qsTr("Turning on %1").arg(d.repoName);
-                return d.chosen.length === 1 ? qsTr("Installing %1").arg(d.chosen[0].displayName || d.chosen[0].name) : qsTr("Installing %1 apps").arg(d.chosen.length);
+                return d.chosen.length === 1 ? qsTr("Installing %1").arg(d.chosen[0].displayName || d.chosen[0].name) : qsTr("Installing %n apps", "", d.chosen.length);
             case "results":
                 if (d.progress.repositoryError)
                     return qsTr("Couldn't add %1").arg(d.repoName);
@@ -301,7 +421,7 @@ IntentDialog {
                     return d.progress.added ? qsTr("%1 added").arg(d.repoName) : qsTr("%1 turned on").arg(d.repoName);
                 if (d.chosen.length === 1)
                     return d.installedCount === 1 ? qsTr("Installed %1").arg(d.chosen[0].displayName || d.chosen[0].name) : qsTr("Couldn't install %1").arg(d.chosen[0].displayName || d.chosen[0].name);
-                return d.installedCount === d.chosen.length ? qsTr("Installed %1 apps").arg(d.chosen.length) : Stages.fill(qsTr("Installed %1 of %2"), d.installedCount, d.chosen.length);
+                return d.installedCount === d.chosen.length ? qsTr("Installed %n apps", "", d.chosen.length) : qsTr("Installed %1 of %n", "", d.chosen.length).arg(d.installedCount);
             }
             if (d.drill === "source")
                 return d.repoName;
@@ -314,7 +434,7 @@ IntentDialog {
             if (d.count === 1)
                 return qsTr("Install %1?").arg(d.appByName(d.checkedNames[0]).displayName || d.checkedNames[0]);
             if (d.count > 1)
-                return Stages.fill(qsTr("Install %1 apps from %2?"), d.count, d.repoName);
+                return qsTr("Install %n apps from %1?", "", d.count).arg(d.repoName);
             if (!d.added)
                 return qsTr("Add %1?").arg(d.repoName);
             if (!d.turnedOn)
@@ -324,17 +444,106 @@ IntentDialog {
 
         readonly property string headline: {
             if (d.progress.repositoryError)
-                return qsTr("Basecamp couldn't add the repository:") + d.sentence(d.progress.repositoryError) + " " + qsTr("Nothing was installed.");
+                return [qsTr("Basecamp couldn't add the repository."), d.repositoryErrorText(), qsTr("Nothing was installed.")].filter(t => t !== "").join(" ");
             if (d.progress.repositoryOnly) {
                 const n = d.repository.appCount || 0;
                 const what = d.progress.added ? qsTr("%1 added.").arg(d.repoName) : qsTr("%1 turned on.").arg(d.repoName);
-                return what + " " + (n === 1 ? qsTr("1 app available in Applications.") : qsTr("%1 apps available in Applications.").arg(n));
+                return what + " " + (n === 1 ? qsTr("1 app available in Applications.") : qsTr("%n apps available in Applications.", "", n));
             }
             if (d.progress.added)
                 return qsTr("%1 was added to your repositories.").arg(d.repoName);
             if (d.progress.enabled)
                 return qsTr("%1 was turned on.").arg(d.repoName);
             return "";
+        }
+
+        // The verdict most of the ticked apps share (all of them, usually);
+        // none while one of them is still judged, or with nothing ticked.
+        function verdictOfTicked() {
+            if (d.judging || d.checkedApps.length === 0)
+                return null;
+            const counts = {};
+            let best = "";
+            for (let i = 0; i < d.checkedApps.length; ++i) {
+                const k = d.verdictKey(d.checkedApps[i].trust);
+                counts[k] = (counts[k] || 0) + 1;
+                if (best === "" || counts[k] > counts[best])
+                    best = k;
+            }
+            return JSON.parse(best);
+        }
+
+        // A row says its own verdict once judged, when it isn't the one the
+        // repository's row says, or when it is why the row is blocked.
+        function showsOwnTrust(app) {
+            const v = app.trust;
+            if (!v || v.pending)
+                return false;
+            return app.status === "blocked" || d.verdictKey(v) !== d.sharedKey;
+        }
+
+        // The same verdict is the same words: compared with its keys in
+        // order, as a row's copy (through the model) and the list's own
+        // may hold them in different orders.
+        function verdictKey(v) {
+            if (v === null || typeof v !== "object")
+                return JSON.stringify(v);
+            if (Array.isArray(v))
+                return "[" + v.map(d.verdictKey).join(",") + "]";
+            return "{" + Object.keys(v).sort().map(k => JSON.stringify(k) + ":" + d.verdictKey(v[k])).join(",") + "}";
+        }
+
+        // Why the repository couldn't be read, from the backend's reason.
+        function problemText() {
+            const reason = (root.linkState && root.linkState.reason) || "";
+            const detail = (root.linkState && root.linkState.detail) || "";
+            const url = d.repository.url || "";
+            let what = root.phase === "unreachable" ? qsTr("Basecamp couldn't reach %1.").arg(url) : qsTr("%1 isn't a Basecamp repository.").arg(url);
+            let why = "";
+            switch (reason) {
+            case "timeout":
+                why = qsTr("It took too long to answer.");
+                break;
+            case "too_large":
+                why = qsTr("Its answer was larger than a repository's can be.");
+                break;
+            case "http":
+                why = detail !== "" ? qsTr("It answered with HTTP status %1.").arg(detail) : qsTr("It answered with an HTTP error.");
+                break;
+            case "redirect":
+                why = qsTr("It sent Basecamp somewhere that isn't a secure (https) address.");
+                break;
+            case "network":
+                why = qsTr("The connection failed.") + d.sentence(detail);
+                break;
+            case "not_https":
+                why = qsTr("Basecamp reads repositories only over https.");
+                break;
+            case "not_repository":
+                why = qsTr("It didn't answer with a repository description.");
+                break;
+            case "index_missing":
+                why = qsTr("Its description names no list of packages.");
+                break;
+            case "index_address":
+                why = qsTr("Its list of packages isn't at a secure (https) address Basecamp can use.");
+                break;
+            case "not_index":
+                why = qsTr("Its list of packages isn't one Basecamp can read.");
+                break;
+            case "includes":
+                why = qsTr("It includes other repositories, which a link can't add yet. Add it in Settings, Repositories.");
+                break;
+            }
+            return [what, why, qsTr("Nothing was added or installed.")].filter(t => t !== "").join(" ");
+        }
+
+        // Why the repository wasn't added, from the backend's reason.
+        function repositoryErrorText() {
+            const detail = d.progress.repositoryErrorDetail || "";
+            if (detail === "" && d.progress.repositoryError === "timeout")
+                return qsTr("It took too long.");
+            return d.sentence(detail).trim();
         }
 
         function appByName(name) {
@@ -549,95 +758,29 @@ IntentDialog {
         }
     }
 
-    // ── Footer ─────────────────────────────────────────────────────────────
-    // One row of buttons whose set follows the state; the main one last.
-    rightActions: [
-        LogosButton {
-            objectName: "linkInstallCancel"
-            text: root.phase === "invalid" ? qsTr("Close") : qsTr("Cancel")
-            visible: root.phase === "loading" || root.phase === "unreachable" || root.phase === "invalid" || (root.phase === "ready" && !d.allInstalled)
-            onClicked: root.close()
-        },
-        LogosButton {
-            objectName: "linkInstallRetry"
-            text: qsTr("Try again")
-            visible: root.phase === "unreachable"
-            onClicked: root.retryRequested()
-        },
-        LogosButton {
-            objectName: "linkInstallOpenApplications"
-            text: qsTr("Open Applications")
-            visible: root.phase === "results" && !!d.progress.repositoryOnly && !d.progress.repositoryError
-            onClicked: root.applicationsRequested()
-        },
-        LogosButton {
-            objectName: "linkInstallOpenApp"
-            readonly property var app: d.installedApps.length > 0 ? d.installedApps[0] : ({})
-            text: qsTr("Open %1").arg(app.displayName || app.name || "")
-            visible: root.phase === "ready" && d.allInstalled
-            onClicked: root.openRequested(app.name)
-        },
-        LogosButton {
-            objectName: "linkInstallRepositoryOnly"
-            text: qsTr("Add repository only")
-            visible: root.phase === "ready" && !d.added && (d.count > 0 || d.allInstalled)
-            enabled: !d.judging
-            onClicked: root.confirmed([])
-        },
-        LogosButton {
-            objectName: "linkInstallHide"
-            text: qsTr("Hide")
-            visible: root.phase === "working"
-            onClicked: d.finish()
-        },
-        LogosButton {
-            objectName: "linkInstallDone"
-            text: qsTr("Done")
-            variant: d.openOnResults ? LogosButton.Variant.Secondary : LogosButton.Variant.Primary
-            visible: root.phase === "results" || (root.phase === "ready" && d.allInstalled)
-            onClicked: d.finish()
-        },
-        LogosButton {
-            objectName: "linkInstallResultOpen"
-            text: qsTr("Open %1").arg(d.openOnResults ? (d.items[0].displayName || d.items[0].name) : "")
-            variant: LogosButton.Variant.Primary
-            visible: d.openOnResults
-            onClicked: root.openRequested(d.items[0].name)
-        },
-        LogosButton {
-            objectName: "linkInstallConfirm"
-            text: d.primaryText
-            variant: LogosButton.Variant.Primary
-            visible: root.phase === "ready" && !d.allInstalled
-            enabled: d.canConfirm
-            onClicked: root.confirmed(d.checkedNames)
-        }
-    ]
-
-    // ── Body: the list, and the drills that slide over it ──────────────────
-    body: LogosStackView {
-        id: stack
-
-        objectName: "linkInstallStack"
-        implicitHeight: currentItem ? currentItem.implicitHeight : 0
-        clip: true
-        initialItem: mainPage
-    }
-
     Component {
         id: mainPage
 
         ColumnLayout {
             spacing: Theme.spacing.medium
 
-            // A second link arrived while this one installs: it wasn't
-            // opened (G2), and the person is told why, here where they look.
+            // A second link arrived while this one is up: it wasn't opened,
+            // so the button under the pointer still means this repository
+            // (G10), and the person is told why, here where they look.
             LogosNotice {
                 objectName: "linkInstallAnotherLink"
                 Layout.fillWidth: true
-                shown: !!root.linkState.anotherLink && (root.phase === "working" || root.phase === "results")
+                shown: !!root.linkState.anotherLink && root.phase !== "unreachable" && root.phase !== "invalid"
                 severity: LogosNotice.Warning
-                message: root.phase === "results" ? qsTr("Another link was opened while this was installing. Open it again now.") : qsTr("Another link was opened. Open it again once this install is done.")
+                message: {
+                    switch (root.phase) {
+                    case "results":
+                        return qsTr("Another link was opened while this was installing. Open it again now.");
+                    case "working":
+                        return qsTr("Another link was opened. Open it again once this install is done.");
+                    }
+                    return qsTr("Another link was opened. Open it again once you've answered this one.");
+                }
             }
 
             // Where it came from (G1): all there is to say about a link's author.
@@ -677,7 +820,7 @@ IntentDialog {
                 Layout.fillWidth: true
                 shown: root.phase === "unreachable" || root.phase === "invalid"
                 severity: LogosNotice.Error
-                message: (root.phase === "unreachable" ? qsTr("Basecamp couldn't reach %1.") : qsTr("%1 isn't a Basecamp repository.")).arg(d.repository.url || "") + d.sentence(root.linkState ? root.linkState.message : "") + " " + qsTr("Nothing was added or installed.")
+                message: d.problemText()
             }
 
             // ── The source ─────────────────────────────────────────────────
@@ -686,9 +829,14 @@ IntentDialog {
                 visible: root.phase === "ready"
                 spacing: Theme.spacing.tiny
 
-                SectionTitle {
+                LogosText {
                     objectName: "linkInstallRepositoryTitle"
+                    Layout.fillWidth: true
                     text: qsTr("Repository")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightMedium
+                    color: Theme.palette.textSecondary
+                    elide: Text.ElideRight
                 }
 
                 Item {
@@ -727,10 +875,13 @@ IntentDialog {
                                     Layout.fillWidth: true
                                     spacing: Theme.spacing.small
 
+                                    // Elides before it pushes the badge out: the
+                                    // layout may shrink it below its text, never
+                                    // stretch it past.
                                     LogosText {
                                         objectName: "linkInstallSourceName"
-                                        Layout.fillWidth: implicitWidth > width
-                                        Layout.maximumWidth: implicitWidth
+                                        Layout.fillWidth: true
+                                        Layout.maximumWidth: Math.ceil(implicitWidth)
                                         text: d.repoName
                                         font.pixelSize: Theme.typography.primaryText
                                         font.weight: Theme.typography.weightBold
@@ -738,12 +889,14 @@ IntentDialog {
                                         elide: Text.ElideRight
                                     }
                                     // Whether you have it: never added, switched
-                                    // off, or one of yours (the chip of the
-                                    // "What changes" rows).
-                                    ChangeChip {
+                                    // off, or one of yours, as the dialog's other
+                                    // pills say a state.
+                                    LogosBadge {
                                         objectName: "linkInstallSourceState"
-                                        label: !d.added ? qsTr("New repository") : !d.turnedOn ? qsTr("Switched off") : qsTr("In your repositories")
-                                        tone: !d.added ? "warning" : !d.turnedOn ? "info" : "neutral"
+                                        Layout.alignment: Qt.AlignVCenter
+                                        text: !d.added ? qsTr("New repository") : !d.turnedOn ? qsTr("Switched off") : qsTr("In your repositories")
+                                        color: !d.added ? Theme.palette.warning : !d.turnedOn ? Theme.palette.info : Theme.palette.textTertiary
+                                        radius: Theme.spacing.radiusLarge
                                     }
                                     Item {
                                         Layout.fillWidth: true
@@ -760,8 +913,8 @@ IntentDialog {
                                     elide: Text.ElideMiddle
                                 }
 
-                                // Basecamp's verdict, when every app shares it; none
-                                // when there is nothing it judged.
+                                // Basecamp's verdict for the ticked apps, said
+                                // once; none with nothing ticked.
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: Theme.spacing.tiny
@@ -769,7 +922,7 @@ IntentDialog {
 
                                     InstallTrustMark {
                                         Layout.alignment: Qt.AlignTop
-                                        verdict: d.judging ? undefined : d.repository.trust
+                                        verdict: d.judging ? undefined : (d.sharedVerdict || undefined)
                                         showsTooltip: false
                                     }
                                     LogosText {
@@ -777,7 +930,7 @@ IntentDialog {
 
                                         objectName: "linkInstallSourceTrust"
                                         Layout.fillWidth: true
-                                        text: d.judging ? d.trustWords(null) : d.repository.trust && d.repository.trust.status ? d.trustWords(d.repository.trust) : ""
+                                        text: d.judging ? d.trustWords(null) : d.sharedVerdict && d.sharedVerdict.status ? d.trustWords(d.sharedVerdict) : ""
                                         font.pixelSize: Theme.typography.secondaryText
                                         color: d.onRow(source, Theme.palette.textSecondary)
                                         wrapMode: Text.Wrap
@@ -809,15 +962,47 @@ IntentDialog {
                 message: qsTr("Another repository you added is also called %1. Check the address before you add this one.").arg(d.repository.sameNameAs || "")
             }
 
+            // What the person must read before an "anyway" button: above
+            // the list, so it is in view without scrolling, at 390 too (G13).
+            // The install dialog's warning, in its words, for what is ticked.
+            InstallTrustNotice {
+                objectName: "linkInstallTrustNotice"
+                Layout.fillWidth: true
+                trust: root.phase === "ready" ? d.notice : ({})
+            }
+
+            // Packages from elsewhere: the install dialog asks about them
+            // after the click, and this says so before it.
+            LogosNotice {
+                objectName: "linkInstallOutside"
+                Layout.fillWidth: true
+                shown: root.phase === "ready" && d.outside.length > 0
+                severity: LogosNotice.Warning
+                message: Stages.fill(qsTr("This needs %1, which its repository doesn't provide. Basecamp asks before it installs anything from another repository."), d.outside.join(", "))
+            }
+
+            LogosNotice {
+                objectName: "linkInstallTooMany"
+                Layout.fillWidth: true
+                shown: root.phase === "ready" && d.count > d.maxApps
+                severity: LogosNotice.Error
+                message: qsTr("Up to %1 apps at a time.").arg(d.maxApps)
+            }
+
             // ── The apps ───────────────────────────────────────────────────
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: root.phase === "ready" && d.apps.length > 0
                 spacing: Theme.spacing.tiny
 
-                SectionTitle {
+                LogosText {
                     objectName: "linkInstallAppsTitle"
+                    Layout.fillWidth: true
                     text: d.appsTitle(d.apps.length)
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightMedium
+                    color: Theme.palette.textSecondary
+                    elide: Text.ElideRight
                 }
 
                 LogosListView {
@@ -856,16 +1041,37 @@ IntentDialog {
                             readonly property bool canCheck: row.modelData.status === "available"
                             readonly property bool hasDetails: row.modelData.status !== "not_found" && row.modelData.status !== "not_app"
                             readonly property var verdict: row.modelData.trust
-                            // Its own words only when they differ from the source's,
-                            // or when they are why it is blocked.
-                            readonly property bool showsTrust: !!row.verdict && !row.verdict.pending && (row.modelData.ownTrust === true || row.modelData.status === "blocked")
+                            // Its own words only when they differ from what the
+                            // repository's row says for the ticked apps, or when
+                            // they are why it is blocked.
+                            readonly property bool showsTrust: d.showsOwnTrust(row.modelData)
+                            // A row a click does something with: a tick, or details.
+                            readonly property bool acts: row.canCheck || row.hasDetails
 
                             objectName: "linkInstallApp_" + row.appName
                             anchors.fill: parent
                             implicitHeight: Math.max(d.rowHeight, rowContent.implicitHeight + row.topPadding + row.bottomPadding)
                             radius: Theme.spacing.radiusSmall
                             highlighted: row.canCheck && d.checks[row.appName] === true
+                            // One tab stop per row: the row is the checkbox.
+                            Accessible.role: row.canCheck ? Accessible.CheckBox : Accessible.ListItem
                             Accessible.name: row.modelData.displayName || row.appName
+                            Accessible.checkable: row.canCheck
+                            Accessible.checked: row.canCheck && d.checks[row.appName] === true
+                            // A row that does nothing takes no focus and shows no hover.
+                            Binding on hoverEnabled {
+                                when: !row.acts
+                                value: false
+                            }
+                            Binding on focusPolicy {
+                                when: !row.acts
+                                value: Qt.NoFocus
+                            }
+                            Binding on activeFocusOnTab {
+                                when: !row.acts
+                                value: false
+                            }
+
                             onClicked: {
                                 if (row.canCheck)
                                     d.toggle(row.appName);
@@ -893,7 +1099,10 @@ IntentDialog {
                                         objectName: "linkInstallAppCheck_" + row.appName
                                         anchors.fill: parent
                                         visible: row.canCheck
-                                        Accessible.name: row.modelData.displayName || row.appName
+                                        // The row is the tab stop and says its
+                                        // state; this is the same tick drawn.
+                                        focusPolicy: Qt.NoFocus
+                                        Accessible.ignored: true
                                         checked: d.checks[row.appName] === true
                                         onClicked: {
                                             d.toggle(row.appName);
@@ -1008,12 +1217,16 @@ IntentDialog {
                 }
             }
 
-            LogosNotice {
-                objectName: "linkInstallTooMany"
+            // A repository with more apps than the dialog lists: says so,
+            // rather than leaving the rest out in silence.
+            LogosText {
+                objectName: "linkInstallUnlisted"
                 Layout.fillWidth: true
-                shown: root.phase === "ready" && d.count > d.maxApps
-                severity: LogosNotice.Error
-                message: qsTr("Up to %1 apps at a time.").arg(d.maxApps)
+                visible: root.phase === "ready" && (d.repository.unlisted || 0) > 0
+                text: (d.repository.unlisted || 0) === 1 ? qsTr("1 more app in this repository isn't listed here. Once it's added, Applications shows it.") : qsTr("%n more apps in this repository aren't listed here. Once it's added, Applications shows them all.", "", d.repository.unlisted || 0)
+                font.pixelSize: Theme.typography.secondaryText
+                color: Theme.palette.textSecondary
+                wrapMode: Text.Wrap
             }
 
             // What the click installs, as the install dialog lists its
@@ -1025,8 +1238,13 @@ IntentDialog {
                 visible: root.phase === "ready" && d.changes.length > 0
                 spacing: Theme.spacing.tiny
 
-                SectionTitle {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("What changes")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightMedium
+                    color: Theme.palette.textSecondary
+                    elide: Text.ElideRight
                 }
 
                 Rectangle {
@@ -1050,26 +1268,10 @@ IntentDialog {
 
                         delegate: ChangeRow {
                             width: ListView.view ? ListView.view.width : 0
+                            repoName: d.repoName
                         }
                     }
                 }
-            }
-
-            // The install dialog's warning, in its words, for what is ticked.
-            InstallTrustNotice {
-                objectName: "linkInstallTrustNotice"
-                Layout.fillWidth: true
-                trust: root.phase === "ready" ? d.notice : ({})
-            }
-
-            // Packages from elsewhere: the install dialog asks about them
-            // after the click, and this says so before it.
-            LogosNotice {
-                objectName: "linkInstallOutside"
-                Layout.fillWidth: true
-                shown: root.phase === "ready" && d.outside.length > 0
-                severity: LogosNotice.Warning
-                message: Stages.fill(qsTr("This needs %1, which its repository doesn't provide. Basecamp asks before it installs anything from another repository."), d.outside.join(", "))
             }
 
             // What the click does, in one line.
@@ -1089,10 +1291,15 @@ IntentDialog {
                 visible: (root.phase === "results" && d.headline !== "") || (root.phase === "working" && d.progress.step === "adding")
                 spacing: Theme.spacing.tiny
 
-                SectionTitle {
+                LogosText {
                     objectName: "linkInstallResultRepositoryTitle"
+                    Layout.fillWidth: true
                     visible: d.resultsTitled
                     text: qsTr("Repository")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightMedium
+                    color: Theme.palette.textSecondary
+                    elide: Text.ElideRight
                 }
 
                 LogosText {
@@ -1110,10 +1317,15 @@ IntentDialog {
                 visible: (root.phase === "working" || root.phase === "results") && d.items.length > 0
                 spacing: Theme.spacing.tiny
 
-                SectionTitle {
+                LogosText {
                     objectName: "linkInstallResultAppsTitle"
+                    Layout.fillWidth: true
                     visible: d.resultsTitled
                     text: d.appsTitle(d.items.length)
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightMedium
+                    color: Theme.palette.textSecondary
+                    elide: Text.ElideRight
                 }
 
                 Repeater {
@@ -1273,13 +1485,6 @@ IntentDialog {
     }
 
     // ── The drills: Applications' Details sections, inside the dialog ──────
-    component DetailsLabel: LogosText {
-        Layout.fillWidth: true
-        font.pixelSize: Theme.typography.secondaryText
-        font.weight: Theme.typography.weightBold
-        color: Theme.palette.textSecondary
-    }
-
     component BackRow: RowLayout {
         id: backRow
 
@@ -1326,8 +1531,12 @@ IntentDialog {
         Layout.fillWidth: true
         spacing: Theme.spacing.tiny
 
-        DetailsLabel {
+        LogosText {
+            Layout.fillWidth: true
             text: qsTr("Repository address")
+            font.pixelSize: Theme.typography.secondaryText
+            font.weight: Theme.typography.weightBold
+            color: Theme.palette.textSecondary
         }
         RowLayout {
             Layout.fillWidth: true
@@ -1368,8 +1577,9 @@ IntentDialog {
                 spacing: Theme.spacing.small
 
                 LogosText {
-                    Layout.fillWidth: implicitWidth > width
-                    Layout.maximumWidth: implicitWidth
+                    objectName: "linkInstallDetailsSourceName"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth)
                     text: d.repoName
                     font.pixelSize: Theme.typography.primaryText
                     font.weight: Theme.typography.weightBold
@@ -1377,6 +1587,8 @@ IntentDialog {
                     elide: Text.ElideRight
                 }
                 LogosBadge {
+                    objectName: "linkInstallDetailsSourceNew"
+                    Layout.alignment: Qt.AlignVCenter
                     visible: !d.added
                     text: qsTr("New")
                 }
@@ -1387,7 +1599,8 @@ IntentDialog {
 
             InstallTrustLine {
                 Layout.fillWidth: true
-                verdict: d.judging ? undefined : d.repository.trust
+                visible: d.judging || !!d.sharedVerdict
+                verdict: d.judging ? undefined : (d.sharedVerdict || undefined)
             }
 
             LogosText {
@@ -1408,8 +1621,12 @@ IntentDialog {
                 spacing: Theme.spacing.tiny
                 visible: (d.repository.homepage || "") !== ""
 
-                DetailsLabel {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("Homepage")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosSelectableText {
                     objectName: "linkInstallDetailsHomepage"
@@ -1425,8 +1642,12 @@ IntentDialog {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.tiny
 
-                DetailsLabel {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("In your repositories")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosText {
                     Layout.fillWidth: true
@@ -1441,12 +1662,16 @@ IntentDialog {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.tiny
 
-                DetailsLabel {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("Apps")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosText {
                     Layout.fillWidth: true
-                    text: (d.repository.appCount || 0) === 1 ? qsTr("1 app in this repository") : qsTr("%1 apps in this repository").arg(d.repository.appCount || 0)
+                    text: (d.repository.appCount || 0) === 1 ? qsTr("1 app in this repository") : qsTr("%n apps in this repository", "", d.repository.appCount || 0)
                     font.pixelSize: Theme.typography.secondaryText
                     color: Theme.palette.text
                 }
@@ -1556,8 +1781,12 @@ IntentDialog {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.tiny
 
-                DetailsLabel {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("Version")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosText {
                     Layout.fillWidth: true
@@ -1572,8 +1801,12 @@ IntentDialog {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.tiny
 
-                DetailsLabel {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("Runs on")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosText {
                     objectName: "linkInstallDetailsPlatforms"
@@ -1591,9 +1824,13 @@ IntentDialog {
                 spacing: Theme.spacing.tiny
                 visible: page.packages.length > 0
 
-                DetailsLabel {
-                    text: qsTr("Will install")
+                LogosText {
+                    Layout.fillWidth: true
                     visible: willInstall.count > 0
+                    text: qsTr("Will install")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 Repeater {
                     id: willInstall
@@ -1604,11 +1841,16 @@ IntentDialog {
                         }, p))
                     delegate: ChangeRow {
                         Layout.fillWidth: true
+                        repoName: d.repoName
                     }
                 }
-                DetailsLabel {
-                    text: qsTr("Already have")
+                LogosText {
+                    Layout.fillWidth: true
                     visible: have.count > 0
+                    text: qsTr("Already have")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 Repeater {
                     id: have
@@ -1617,9 +1859,13 @@ IntentDialog {
                     model: page.packages.filter(p => p.state === "have")
                     delegate: PackageLine {}
                 }
-                DetailsLabel {
-                    text: qsTr("From another repository")
+                LogosText {
+                    Layout.fillWidth: true
                     visible: outside.count > 0
+                    text: qsTr("From another repository")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosText {
                     Layout.fillWidth: true
@@ -1643,8 +1889,12 @@ IntentDialog {
                 spacing: Theme.spacing.tiny
                 visible: (page.app.homepage || "") !== ""
 
-                DetailsLabel {
+                LogosText {
+                    Layout.fillWidth: true
                     text: qsTr("Homepage")
+                    font.pixelSize: Theme.typography.secondaryText
+                    font.weight: Theme.typography.weightBold
+                    color: Theme.palette.textSecondary
                 }
                 LogosSelectableText {
                     objectName: "linkInstallDetailsHomepage"
@@ -1668,17 +1918,25 @@ IntentDialog {
         id: change
 
         required property var modelData
+        // The repository it comes from, by the name the dialog shows.
+        property string repoName: ""
 
         spacing: Theme.spacing.small
 
-        ChangeChip {
-            action: change.modelData.action
+        // Every change a link makes is an install: the pill the dialog's
+        // other states use, in the install colour.
+        LogosBadge {
+            objectName: "linkInstallChangeAction_" + change.modelData.name
+            Layout.alignment: Qt.AlignVCenter
+            text: qsTr("Install")
+            color: Theme.palette.success
+            radius: Theme.spacing.radiusLarge
         }
         LogosText {
             objectName: "linkInstallChange_" + change.modelData.name
             Layout.fillWidth: true
             Layout.maximumWidth: Math.ceil(implicitWidth)
-            text: change.modelData.name + " (" + d.repoName + ")" + (change.modelData.version ? "  v" + change.modelData.version : "")
+            text: change.modelData.name + " (" + change.repoName + ")" + (change.modelData.version ? "  v" + change.modelData.version : "")
             font.pixelSize: Theme.typography.primaryText
             color: Theme.palette.text
             elide: Text.ElideMiddle
@@ -1699,15 +1957,6 @@ IntentDialog {
         text: [modelData.name, modelData.version || "", modelData.size > 0 ? Downloads.bytes(modelData.size) : ""].filter(s => s !== "").join(" · ")
         font.pixelSize: Theme.typography.secondaryText
         color: Theme.palette.text
-        elide: Text.ElideRight
-    }
-
-    // The shell's small section title (New tab's SectionLabel).
-    component SectionTitle: LogosText {
-        Layout.fillWidth: true
-        font.pixelSize: Theme.typography.secondaryText
-        font.weight: Theme.typography.weightMedium
-        color: Theme.palette.textSecondary
         elide: Text.ElideRight
     }
 }
