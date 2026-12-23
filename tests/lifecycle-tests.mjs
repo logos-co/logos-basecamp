@@ -2093,7 +2093,8 @@ results.push(await runTest("install: manifest with invalid/missing version or na
           if (!body.startsWith("Install '")) {
             throw new Error(`${INSTALL_GATE} body does not read "Install '<name>'…": ${JSON.stringify(body)}`);
           }
-          if (body.includes("''") || /(?<![A-Za-z0-9])v\./.test(body)) {
+          assertEq(await app.evalOn(gate, "upgradeTargetVersion"), "", `${INSTALL_GATE} target version`);
+          if (body.includes("''") || /^Install '[^']*'\s+v/.test(body)) {
             throw new Error(`${INSTALL_GATE} renders an empty name or an empty version: ${JSON.stringify(body)}`);
           }
           await app.click(`${INSTALL_GATE}.cancel`);
