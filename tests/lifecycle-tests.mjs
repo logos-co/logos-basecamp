@@ -2314,6 +2314,9 @@ results.push(await runTest("install: ui_qml package with no view file fails to l
     note(`Couldn't Load App notice: title=${JSON.stringify(title)} body=${JSON.stringify(body)} ` +
          `errorMessage=${JSON.stringify(errorMessage)}`);
     assertEq(title, "Couldn't Load App", `${LOAD_FAILED} title`);
+    if (!/No View App|no_view_app/.test(body)) {
+      throw new Error(`${LOAD_FAILED} body does not name the app: ${JSON.stringify(body)}`);
+    }
     const details = await app.requireObject(`${LOAD_FAILED}.error`);
     assertEq(await app.evalOn(details, "visible"), true, `${LOAD_FAILED}.error visible`);
     const shown = await app.evalOn(details, "text");
