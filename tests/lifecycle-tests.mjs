@@ -52,7 +52,7 @@ import {
   waitForExit,
   waitForPort,
 } from "./fixtures/harness.mjs";
-import { makeBadManifestLgx, makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
+import { makeBadManifestLgx, makeLgx, makeLifecycleFixtures, makeNoManifestLgx, makeNoViewLgx, makeSigningKey, makeTruncatedLgx, seedRelease, signLgx, writeInstalledPlugin } from "./fixtures/lgx.mjs";
 import { serveRepository } from "./fixtures/https-repo.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -98,6 +98,9 @@ const EMPTY_VERSION_LGX = makeBadManifestLgx(fixtureDir, {
   fileName: "empty_version.lgx", edit: (manifest) => { manifest.version = ""; } });
 const NO_NAME_LGX = makeBadManifestLgx(fixtureDir, {
   fileName: "no_name.lgx", edit: (manifest) => { delete manifest.name; } });
+// no_view_app.lgx: a ui_qml package that names Main.qml as its view and
+// ships none (test L19). It says which way it was built.
+const NO_VIEW_LGX = makeNoViewLgx(fixtureDir);
 
 // ---------------------------------------------------------------------------
 // The app as a test body sees it: a thin layer over the inspector protocol.
@@ -250,7 +253,10 @@ async function passOnboarding(app) {
 // ---------------------------------------------------------------------------
 // Runner. Body-return protocol: throw = FAIL; return skipTest(reason) = SKIP;
 // else PASS. opts: { xfail } — loud on unexpected pass; { skip } — not run;
-// { env } — for the app; { keepOnboarding } — onboarding left open.
+// { env } — for the app; { keepOnboarding } — onboarding left open;
+// { expectedQmlError } — a predicate over one line of the app's output: a
+// line it accepts is left out of G-ERR, for a test whose subject is a load
+// that fails. Every other line is still scanned.
 // ---------------------------------------------------------------------------
 class SkipTest {
   constructor(reason) { this.reason = reason; }
@@ -305,7 +311,8 @@ async function runTest(name, body, opts = {}) {
       skipReason = ret.reason;
     } else {
       // G-ERR over the whole run: lifecycle tests act after startup.
-      const qmlErrors = scanForQmlErrors(log());
+      const qmlErrors = scanForQmlErrors(log())
+        .filter((line) => !(opts.expectedQmlError && opts.expectedQmlError(line)));
       if (qmlErrors.length > 0) {
         throw new Error(`G-ERR: QML error(s):\n  ${qmlErrors.join("\n  ")}`);
       }
@@ -2113,6 +2120,242 @@ results.push(await runTest("install: manifest with invalid/missing version or na
     await installViaPmu(app, FIXTURES.A_0_1_1, { confirm: true });
     await app.requireObject("sidebar.app.test_qml_only", 60000);
   }));
+
+// L19. A ui_qml package whose manifest is sound and names Main.qml as its
+// view, and whose payload ships no Main.qml. Expected: it installs through
+// the gate like any unsigned package, and opening it says so: the Couldn't
+// Load App notice names the app and carries the loader's error, no dock
+// opens, OK closes the notice, and the shell still navigates. What the
+// product does with the file is known only from a run, so the test reads the
+// open gate (title, body, every text, Install's text and state, the trust
+// verdict) and asserts the answer the product gave, each of the others noted
+// as a finding against the plan:
+//  - Install enables within 30 s: the expected path above;
+//  - Install stays disabled and the trust check has ended with "blocked" and
+//    words that say why: held at the gate. Cancelled, nothing installed;
+//  - the Install Failed notice, instead of the gate or after Install: refused
+//    with a reason, nothing installed.
+// Anything else fails: a gate that never lets Install through and doesn't say
+// why, an install that completes with no tile, a dock, no notice, a crash.
+// Navigation is checked as B24 opens Settings: the section button, then
+// Package Repositories and its Refresh button.
+const NO_VIEW_APP = "no_view_app";
+results.push(await runTest("install: ui_qml package with no view file fails to load visibly",
+  async ({ app, userDir, log, note }) => {
+    const TILE = `sidebar.app.${NO_VIEW_APP}`;
+    note(`${NO_VIEW_LGX.file} was built with ${NO_VIEW_LGX.built}` +
+         (NO_VIEW_LGX.why ? ` (lgx add: ${NO_VIEW_LGX.why})` : ""));
+    const settingsOpens = async () => {
+      await app.click("Settings", sidebarSection);
+      await app.requireObject("settingsPage.view", 10000);
+      await app.waitFor(async () => { await app.click("Package Repositories", { exact: true, type: "LogosItemDelegate" }); },
+        { timeout: 10000, interval: 500, description: "the Settings sections" });
+      await app.requireObject("repositories.refreshButton", 10000);
+    };
+    const nothingInstalled = async () => {
+      await expectAbsent(app, TILE, 2000);
+      const pluginsDir = join(userDir, "plugins");
+      const left = existsSync(pluginsDir)
+        ? readdirSync(pluginsDir).filter((entry) => entry.startsWith(NO_VIEW_APP)) : [];
+      if (left.length > 0) throw new Error(`${pluginsDir} has ${JSON.stringify(left)} though nothing was installed`);
+    };
+    // The lines G-ERR left out for this test (runTest's expectedQmlError).
+    const noteExemptLines = () => {
+      const exempt = scanForQmlErrors(log()).filter((line) => line.includes(NO_VIEW_APP));
+      note(exempt.length > 0 ? `G-ERR left out ${exempt.length} line(s) naming ${NO_VIEW_APP}: ${JSON.stringify(exempt)}`
+                             : `the app printed no QML error naming ${NO_VIEW_APP}`);
+    };
+
+    await openPackageManager(app);
+    const store = await app.requireObject("pmui.BackendStore");
+    const gate = await app.requireObject(INSTALL_GATE);
+    const installError = await app.requireObject(INSTALL_ERROR);
+    assertEq(await app.evalOn(gate, "visible"), false, `${INSTALL_GATE} visible before the request`);
+    assertEq(await app.evalOn(installError, "visible"), false, `${INSTALL_ERROR} visible before the request`);
+
+    // The raw request, then whichever opens first.
+    const requested = await installLocalPackage(app, store, NO_VIEW_LGX.file);
+    for (;;) {
+      if ((await app.evalOn(gate, "visible")) === true) break;
+      if ((await app.evalOn(installError, "visible")) === true) {
+        // Refused before any gate. The shape of that refusal is
+        // expectLocalInstallRejected's to assert, on a request of its own.
+        const message = await app.evalOn(installError, "errorMessage");
+        note(`FINDING: ${NO_VIEW_APP}.lgx was refused with the Install Failed notice and no install gate: ` +
+             JSON.stringify(message));
+        await dismissInstallError(app);
+        await expectLocalInstallRejected(app, NO_VIEW_LGX.file, [`${NO_VIEW_APP}.lgx`, NO_VIEW_APP],
+                                         { userDir, log, note, absent: [NO_VIEW_APP] });
+        await settingsOpens();
+        return;
+      }
+      if (Date.now() - requested >= 30000) {
+        const report = await pmuiErrorReport(app, log);
+        throw new Error(`neither ${INSTALL_GATE} nor ${INSTALL_ERROR} opened within 30 s of installLocalPackage (` +
+                        (report && report.text ? `reported via ${report.via}: ${report.text}` : "nothing was reported") + ")");
+      }
+      await sleep(200);
+    }
+    note(`gate opened ${Date.now() - requested} ms after installLocalPackage`);
+
+    // What the open gate says: read while it is open, as a closed instance
+    // keeps stale text. `trust` is what PackageCoordinator::installTrustUpdated
+    // handed it: {pending} while checking, then the verdict (blocked,
+    // needsPrompt, packages); Install is off while it is pending or blocked.
+    const confirm = await app.requireObject(`${INSTALL_GATE}.confirm`);
+    const gateState = async () => {
+      const { title, body, texts } = await gateTexts(app, gate);
+      const more = JSON.parse(await app.evalOn(gate, `JSON.stringify({
+        trust: typeof trust === "object" && trust ? trust : null,
+        resolutionPending: typeof resolutionPending === "boolean" ? resolutionPending : null,
+        depChangesResolved: typeof depChangesResolved === "boolean" ? depChangesResolved : null,
+        changeErrors: (typeof depChanges === "object" && depChanges ? Array.from(depChanges) : [])
+          .filter((c) => c && c.error).map((c) => String(c.name) + ": " + String(c.error)),
+      })`));
+      return {
+        title, body, texts,
+        confirmText: await app.evalOn(confirm, "text"),
+        confirmEnabled: await app.evalOn(confirm, "enabled"),
+        ...more,
+      };
+    };
+    let state = await gateState();
+    note(`gate on opening: ${JSON.stringify(state)}`);
+    const checkDeadline = Date.now() + 30000;
+    while (state.confirmEnabled !== true && Date.now() < checkDeadline) {
+      await sleep(300);
+      state = await gateState();
+    }
+    note(`gate after the trust check (${state.confirmEnabled === true ? "Install enabled" : "Install still disabled after 30 s"}): ` +
+         JSON.stringify(state));
+    assertEq(state.title, "Install Package?", `${INSTALL_GATE} title`);
+    if (!state.body.startsWith(`Install '`) || !/no_view_app|No View App/.test(state.body)) {
+      throw new Error(`${INSTALL_GATE} body does not name the package: ${JSON.stringify(state.body)}`);
+    }
+
+    if (state.confirmEnabled !== true) {
+      // Held at the gate only if the check ended, the verdict is "blocked",
+      // and the gate's words say why. A check that never ends, or an Install
+      // that is off for a reason the gate does not give, is a failure.
+      const words = state.texts.filter((t) => t && t !== state.title).join(" | ");
+      const SAYS_WHY = /damaged|wrongly signed|signature doesn't hold|can't be installed|cannot be installed|couldn't be checked|couldn't check|comes with Basecamp|Logos package|Logos's catalogue|Logos key|already has|no longer valid/i;
+      const blocked = state.trust !== null && state.trust.pending !== true && state.trust.blocked === true;
+      if (!blocked || !SAYS_WHY.test(words)) {
+        throw new Error(`${INSTALL_GATE}.confirm stayed disabled for 30 s and the gate gives no reason the package ` +
+                        `cannot be installed (${blocked ? "blocked" : "not blocked"}): ${JSON.stringify(state)}`);
+      }
+      if (state.body.trim().length === 0) throw new Error(`${INSTALL_GATE} body is empty`);
+      note(`FINDING: ${NO_VIEW_APP}.lgx is held at the install gate: ${words}`);
+      await app.click(`${INSTALL_GATE}.cancel`);
+      await waitGateHidden(app, 5000);
+      await nothingInstalled();
+      await settingsOpens();
+      return;
+    }
+
+    // Install, and the installed app's tile; an Install Failed notice
+    // meanwhile is the package manager refusing the file after all.
+    await app.send("callMethod", { objectId: confirm.id, method: "clicked" });
+    await waitGateHidden(app, 5000);
+    const confirmed = Date.now();
+    for (;;) {
+      if (await app.findByObjectName(TILE)) break;
+      const failure = await installFailureWitness(app, log);
+      if (failure) {
+        if (failure.via !== INSTALL_ERROR) {
+          // The log line comes with the notice; give the notice its 10 s.
+          await app.waitFor(async () => {
+            assertEq(await app.evalOn(installError, "visible"), true, `${INSTALL_ERROR} visible`);
+          }, { timeout: 10000, interval: 200,
+               description: `the Install Failed notice for a failure only the log reports (${failure.text})` });
+        }
+        const message = await app.evalOn(installError, "errorMessage");
+        if (typeof message !== "string" || message.trim().length === 0 ||
+            message.trim() === UNSPECIFIED_INSTALL_FAILURE) {
+          throw new Error(`${INSTALL_ERROR} has no package-manager refusal reason: ${JSON.stringify(message)}`);
+        }
+        note(`FINDING: ${NO_VIEW_APP}.lgx passed the install gate and was then refused with the Install Failed notice: ` +
+             JSON.stringify(message));
+        await dismissInstallError(app);
+        await nothingInstalled();
+        await settingsOpens();
+        return;
+      }
+      if (Date.now() - confirmed >= 60000) {
+        throw new Error(`${TILE} did not appear within 60 s of Install, and no failure was reported`);
+      }
+      await sleep(300);
+    }
+    note(`${TILE} present ${Date.now() - confirmed} ms after Install`);
+
+    // Open it: the notice, and no dock.
+    const workspace = await app.requireObject("workspace");
+    const dockCount = () => app.evalOn(workspace, "dockCount");
+    const before = await dockCount();
+    assertEq(before, 0, "workspace.dockCount before opening the app");
+    const loadFailed = await app.requireObject(LOAD_FAILED);
+    assertEq(await app.evalOn(loadFailed, "visible"), false, `${LOAD_FAILED} visible before the click`);
+    await app.click(TILE);
+    const clicked = Date.now();
+    for (;;) {
+      if ((await app.evalOn(loadFailed, "visible")) === true) break;
+      assertEq(await dockCount(), before, `workspace.dockCount after clicking ${TILE}`);
+      if (Date.now() - clicked >= 15000) {
+        throw new Error(`${LOAD_FAILED} did not open within 15 s of clicking ${TILE}`);
+      }
+      await sleep(200);
+    }
+    const opened = Date.now();
+    note(`${LOAD_FAILED} opened ${opened - clicked} ms after the click`);
+
+    // Read while open.
+    assertEq(await app.evalOn(loadFailed, "moduleName"), NO_VIEW_APP, `${LOAD_FAILED} moduleName`);
+    const errorMessage = await app.evalOn(loadFailed, "errorMessage");
+    if (typeof errorMessage !== "string" || errorMessage.trim().length === 0) {
+      throw new Error(`${LOAD_FAILED} errorMessage is empty: ${JSON.stringify(errorMessage)}`);
+    }
+    const { title, body } = await gateTexts(app, loadFailed);
+    note(`Couldn't Load App notice: title=${JSON.stringify(title)} body=${JSON.stringify(body)} ` +
+         `errorMessage=${JSON.stringify(errorMessage)}`);
+    assertEq(title, "Couldn't Load App", `${LOAD_FAILED} title`);
+    if (!/No View App|no_view_app/.test(body)) {
+      throw new Error(`${LOAD_FAILED} body does not name the app: ${JSON.stringify(body)}`);
+    }
+    const details = await app.requireObject(`${LOAD_FAILED}.error`);
+    assertEq(await app.evalOn(details, "visible"), true, `${LOAD_FAILED}.error visible`);
+    const shown = await app.evalOn(details, "text");
+    if (typeof shown !== "string" || !shown.includes(errorMessage.trim())) {
+      throw new Error(`${LOAD_FAILED}.error shows ${JSON.stringify(shown)}, not the error ${JSON.stringify(errorMessage)}`);
+    }
+    if (!/Main\.qml|view|mainFilePath/i.test(errorMessage)) {
+      note(`FINDING: the load error does not name the missing entry point (Main.qml, view or mainFilePath): ` +
+           JSON.stringify(errorMessage));
+    }
+    // One way out: OK, no Cancel (tests/qml/tst_LoadFailedDialog.qml).
+    const ok = await app.requireObject(`${LOAD_FAILED}.confirm`);
+    assertEq(await app.evalOn(ok, "visible"), true, `${LOAD_FAILED}.confirm visible`);
+    assertEq(await app.evalOn(`${LOAD_FAILED}.cancel`, "visible"), false, `${LOAD_FAILED}.cancel visible`);
+
+    // No dock for it, for 3 s after the notice opened.
+    do {
+      assertEq(await dockCount(), before, "workspace.dockCount with the notice open");
+      await sleep(200);
+    } while (Date.now() - opened < 3000);
+    assertEq(await dockCount(), before, "workspace.dockCount 3 s after the notice opened");
+
+    await app.send("callMethod", { objectId: ok.id, method: "clicked" });
+    await app.waitFor(async () => {
+      assertEq(await app.evalOn(loadFailed, "visible"), false, `${LOAD_FAILED} visible`);
+    }, { timeout: 5000, interval: 100, description: "the Couldn't Load App notice to close" });
+    assertEq(await dockCount(), before, "workspace.dockCount after OK");
+
+    await settingsOpens();
+    noteExemptLines();
+  },
+  // The failed load is this test's subject: a QML error the app prints about
+  // no_view_app or its view (its path has the package's name) is expected.
+  // Lines that name neither are scanned as in every other test.
+  { expectedQmlError: (line) => line.includes(NO_VIEW_APP) }));
 
 // B3. An app App Manager removes takes with it what only it needed: Basecamp
 // plans both, says so, and its answer names both, which the backend removes.
