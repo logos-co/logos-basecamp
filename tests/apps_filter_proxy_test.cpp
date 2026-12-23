@@ -309,15 +309,77 @@ private slots:
         QCOMPARE(names(), (QStringList{ "group_ui", "chat_relay_ui" }));
     }
 
-    void ranking_nameBeforeDescription_descriptionBeforeMidWord()
+    // Any match in the title or name beats any match in the description: a
+    // word start before a match inside a word, in each.
+    void ranking_titleOrNameBeforeDescription()
     {
         m_model->replaceCatalog({
+            app("misc_ui",     "Misc", "Internet tools"),
             app("planet_ui",   "Planet"),
             app("node_ui",     "Blockchain", "Network node"),
             app("netstat_ui",  "Net Status"),
         });
         m_proxy->setSearchText("net");
-        QCOMPARE(names(), (QStringList{ "netstat_ui", "node_ui", "planet_ui" }));
+        QCOMPARE(names(), (QStringList{ "netstat_ui", "planet_ui", "node_ui", "misc_ui" }));
+    }
+
+    void ranking_titleInsideAWordBeforeDescriptionWordStart()
+    {
+        m_model->replaceCatalog({
+            app("rpc_ui",   "RPC", "A wallet endpoint"),
+            app("multi_ui", "Multiwallet"),
+        });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "multi_ui", "rpc_ui" }));
+    }
+
+    // Running apps first, then installed ones, then the rest of the catalog,
+    // each by how well it matches. Without a query, the model's order.
+    void ranking_runningThenInstalledThenCatalog()
+    {
+        m_model->replaceCatalog({
+            app("wallet_ui", "Wallet"),
+            app("inst_ui",   "Old Wallet"),
+            app("run_ui",    "Notes", "Keeps a wallet list"),
+        });
+        m_model->markInstalled("inst_ui", "1.0", "H-inst_ui");
+        m_model->markInstalled("run_ui", "1.0", "H-run_ui");
+        m_proxy->setRunningNames({ "run_ui" });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "run_ui", "inst_ui", "wallet_ui" }));
+        m_proxy->setSearchText("");
+        QCOMPARE(names(), (QStringList{ "wallet_ui", "inst_ui", "run_ui" }));
+    }
+
+    // Results are redrawn on the next input, never under the user's eyes: an
+    // app starting while results are shown moves on the next keystroke.
+    void ranking_runningChangeAppliesOnTheNextInput()
+    {
+        m_model->replaceCatalog({
+            app("a_ui", "Wallet A"),
+            app("b_ui", "Wallet B"),
+        });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "a_ui", "b_ui" }));
+        m_proxy->setRunningNames({ "b_ui" });
+        QCOMPARE(names(), (QStringList{ "a_ui", "b_ui" }));
+        m_proxy->setSearchText("walle");
+        QCOMPARE(names(), (QStringList{ "b_ui", "a_ui" }));
+    }
+
+    // The same for an install finishing while results are shown.
+    void ranking_installChangeAppliesOnTheNextInput()
+    {
+        m_model->replaceCatalog({
+            app("a_ui", "Wallet A"),
+            app("b_ui", "Wallet B"),
+        });
+        m_proxy->setSearchText("wallet");
+        QCOMPARE(names(), (QStringList{ "a_ui", "b_ui" }));
+        m_model->markInstalled("b_ui", "1.0", "H-b_ui");
+        QCOMPARE(names(), (QStringList{ "a_ui", "b_ui" }));
+        m_proxy->setSearchText("walle");
+        QCOMPARE(names(), (QStringList{ "b_ui", "a_ui" }));
     }
 
     void ranking_tiesByTitleCaseInsensitiveThenName()

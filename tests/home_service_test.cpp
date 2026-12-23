@@ -186,6 +186,19 @@ private slots:
         QCOMPARE(m_home->search("wal", "ui_qml"), nullptr);
     }
 
+    // The best match first: a running app, then an installed one, then the
+    // catalog's, as they are when the search is made.
+    void searchRanksRunningThenInstalled()
+    {
+        m_catalog.appendRow(row("wallet_two_ui", "ui_qml", "Wallet Two"));
+        m_catalog.appendRow(row("wallet_three_ui", "ui_qml", "Wallet Three"));
+        m_catalog.item(6)->setData(true, AppsModelRoles::IsInstalledRole);
+        m_host->installed = {QVariantMap{{"name", "wallet_ui"}, {"isLoaded", false}},
+                             QVariantMap{{"name", "wallet_three_ui"}, {"isLoaded", true}}};
+        std::unique_ptr<QAbstractItemModel> apps(m_home->search("wallet", "app"));
+        QCOMPARE(names(apps.get()), (QStringList{"wallet_three_ui", "wallet_two_ui", "wallet_ui"}));
+    }
+
     // Each search is its own: two screens can search at once.
     void eachSearchIsItsOwn()
     {
