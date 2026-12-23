@@ -132,13 +132,13 @@ void IntentChoices::load()
 
 void IntentChoices::changed()
 {
-    save();
+    m_saveFailed = !save();
     if (m_onChanged) m_onChanged();
 }
 
-void IntentChoices::save() const
+bool IntentChoices::save() const
 {
-    if (m_path.isEmpty()) return;
+    if (m_path.isEmpty()) return true;
     QJsonArray rules;
     for (const Rule& rule : m_rules) {
         rules.append(QJsonObject{{QStringLiteral("intent"), rule.intent},
@@ -153,6 +153,9 @@ void IntentChoices::save() const
     if (!file.open(QIODevice::WriteOnly)
         || file.write(QJsonDocument(QJsonObject{{QStringLiteral("rules"), rules}})
                           .toJson(QJsonDocument::Compact)) < 0
-        || !file.commit())
+        || !file.commit()) {
         qWarning() << "IntentChoices: failed to write" << m_path;
+        return false;
+    }
+    return true;
 }

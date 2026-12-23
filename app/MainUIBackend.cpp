@@ -234,6 +234,7 @@ public:
         }
         return rows;
     }
+    bool intentChoicesSaveFailed() const override { return m_intentChoices->lastSaveFailed(); }
     bool revokeIntentChoice(const QString& intent, const QString& requester) override
     { return m_intentChoices->revoke(intent, requester); }
     bool revokeAllIntentChoices() override { return m_intentChoices->revokeAll(); }

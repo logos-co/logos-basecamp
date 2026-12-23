@@ -42,6 +42,9 @@ module basecamp_api_settings {
   ; requester ("*" for any app), requesterName, provider, providerName,
   ; createdAt} rows.
   method intentChoices() -> tstr
+  ; The last change to them didn't reach the profile: it lasts until Basecamp
+  ; quits. Read after intentChoicesChanged; false again once a save works.
+  method intentChoicesSaveFailed() -> bool
 
   method openUserDirectory() -> bool
   method loadApp(name: tstr) -> bool

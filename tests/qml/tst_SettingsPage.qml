@@ -65,6 +65,7 @@ TestCase {
         property var intentChoices: [{ intent: "test.echo", requester: "*", requesterName: "",
                                        provider: "intent_provider_b", providerName: "Provider B",
                                        createdAt: "2026-12-23T10:00:00Z" }]
+        property bool intentChoicesSaveFailed: false
 
         signal downloadSourceAnswered()
         signal repositoryAnswered()
@@ -218,6 +219,8 @@ TestCase {
         service.intentChoices = []
         tryVerify(() => !findChild(page, "intents.choice.test.echo.*"))
         compare(findChild(page, "intentsView").choices.length, 0)
+        service.intentChoicesSaveFailed = true
+        verify(findChild(page, "intentsView").saveFailed, "the service's save state reaches the screen")
     }
 
     function test_each_request_reaches_the_service() {

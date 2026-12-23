@@ -87,17 +87,23 @@ public:
 
     const QList<Rule>& rules() const { return m_rules; }
 
+    // The last change didn't reach the file: it holds until Basecamp quits.
+    // False again once a save works.
+    bool lastSaveFailed() const { return m_saveFailed; }
+
     // Called after the rules changed, whatever changed them: Settings lists
     // them as they are.
     void setOnChanged(std::function<void()> onChanged) { m_onChanged = std::move(onChanged); }
 
 private:
     void load();
-    void save() const;
+    // Whether the file took it; an empty path keeps nothing to fail.
+    bool save() const;
     // Saves, then says so.
     void changed();
 
     QString m_path;
     QList<Rule> m_rules;
     std::function<void()> m_onChanged;
+    bool m_saveFailed = false;
 };
