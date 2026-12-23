@@ -61,7 +61,7 @@ bool IntentChoices::remember(const QString& intent, const QString& requester, co
     if (providerId.isEmpty() || (requester != kAnyApp && requesterId.isEmpty())) return false;
     m_rules.prepend({intent, requester, requesterId, provider, providerId,
                      QDateTime::currentDateTimeUtc()});
-    save();
+    changed();
     return true;
 }
 
@@ -72,7 +72,15 @@ bool IntentChoices::revoke(const QString& intent, const QString& requester)
         return rule.intent == intent && rule.requester == requester;
     });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
+    return true;
+}
+
+bool IntentChoices::revokeAll()
+{
+    if (m_rules.isEmpty()) return false;
+    m_rules.clear();
+    changed();
     return true;
 }
 
@@ -82,7 +90,7 @@ bool IntentChoices::forget(const QString& app)
     const qsizetype before = m_rules.size();
     m_rules.removeIf([&](const Rule& rule) { return rule.requester == app || rule.provider == app; });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
     return true;
 }
 
@@ -94,7 +102,7 @@ bool IntentChoices::dropUndeclared(const DeclaredBy& declaredBy)
         return declared && !declared->contains(rule.intent);
     });
     if (m_rules.size() == before) return false;
-    save();
+    changed();
     return true;
 }
 
@@ -122,9 +130,15 @@ void IntentChoices::load()
     }
 }
 
-void IntentChoices::save() const
+void IntentChoices::changed()
 {
-    if (m_path.isEmpty()) return;
+    m_saveFailed = !save();
+    if (m_onChanged) m_onChanged();
+}
+
+bool IntentChoices::save() const
+{
+    if (m_path.isEmpty()) return true;
     QJsonArray rules;
     for (const Rule& rule : m_rules) {
         rules.append(QJsonObject{{QStringLiteral("intent"), rule.intent},
@@ -139,6 +153,9 @@ void IntentChoices::save() const
     if (!file.open(QIODevice::WriteOnly)
         || file.write(QJsonDocument(QJsonObject{{QStringLiteral("rules"), rules}})
                           .toJson(QJsonDocument::Compact)) < 0
-        || !file.commit())
+        || !file.commit()) {
         qWarning() << "IntentChoices: failed to write" << m_path;
+        return false;
+    }
+    return true;
 }

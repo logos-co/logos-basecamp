@@ -210,6 +210,19 @@ bool SettingsService::chooseShell(const QString& id)
     return true;
 }
 
+QVariantList SettingsService::intentChoices() const { return m_host->intentChoices(); }
+bool SettingsService::intentChoicesSaveFailed() const { return m_host->intentChoicesSaveFailed(); }
+
+bool SettingsService::revokeIntentChoice(const QString& intent, const QString& requester)
+{
+    if (intent.isEmpty() || requester.isEmpty()) return false;
+    return m_host->revokeIntentChoice(intent, requester);
+}
+
+bool SettingsService::revokeAllIntentChoices() { return m_host->revokeAllIntentChoices(); }
+
+void SettingsService::onIntentChoicesChanged() { emit intentChoicesChanged(); }
+
 bool SettingsService::managesRepositories(const char* action) const
 {
     if (m_facts.repositoryManagement) return true;

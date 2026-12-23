@@ -76,8 +76,24 @@ public:
         return true;
     }
 
+    QVariantList intentChoices() const override { return choiceRows; }
+    bool intentChoicesSaveFailed() const override { return saveFailed; }
+    bool revokeIntentChoice(const QString& intent, const QString& requester) override
+    {
+        calls << QStringLiteral("revokeIntentChoice %1 %2").arg(intent, requester);
+        return revokes;
+    }
+    bool revokeAllIntentChoices() override
+    {
+        calls << QStringLiteral("revokeAllIntentChoices");
+        return revokes;
+    }
+
     QString shell = QStringLiteral("legacy");
     bool saves = true;
+    QVariantList choiceRows;
+    bool revokes = true;
+    bool saveFailed = false;
 };
 
 QVariantMap row(const char* name)
@@ -318,6 +334,44 @@ private slots:
         QVERIFY(!s.settings.setRepositoryEnabled(QStringLiteral("https://r/"), false));
         QVERIFY(!s.settings.refreshTrustedPublishers());
         QVERIFY(!s.settings.removeTrustedPublisher(QStringLiteral("k")));
+        QCOMPARE(s.host->calls, QStringList());
+    }
+
+    // Remembered intent choices: Basecamp's rows as they are, told when they
+    // change, and taken back by Basecamp, which says whether anything went.
+    // Not tied to repositories: standalone mode has the chooser too.
+    void intentChoicesGoToBasecamp()
+    {
+        Service s;
+        s.host->choiceRows = {QVariantMap{{QStringLiteral("intent"), QStringLiteral("test.echo")},
+                                          {QStringLiteral("requester"), QStringLiteral("*")}}};
+        QCOMPARE(s.settings.intentChoices(), s.host->choiceRows);
+
+        QSignalSpy changed(&s.settings, &SettingsService::intentChoicesChanged);
+        s.settings.onIntentChoicesChanged();
+        QCOMPARE(changed.count(), 1);
+        // Whether the last change reached the file, read after the event.
+        QVERIFY(!s.settings.intentChoicesSaveFailed());
+        s.host->saveFailed = true;
+        QVERIFY(s.settings.intentChoicesSaveFailed());
+
+        QVERIFY(s.settings.revokeIntentChoice(QStringLiteral("test.echo"), QStringLiteral("*")));
+        QVERIFY(s.settings.revokeAllIntentChoices());
+        s.host->revokes = false;
+        QVERIFY(!s.settings.revokeIntentChoice(QStringLiteral("test.echo"), QStringLiteral("chat_ui")));
+        QVERIFY(!s.settings.revokeAllIntentChoices());
+        QCOMPARE(s.host->calls, (QStringList{"revokeIntentChoice test.echo *", "revokeAllIntentChoices",
+                                             "revokeIntentChoice test.echo chat_ui",
+                                             "revokeAllIntentChoices"}));
+    }
+
+    // A revoke that names no intent or no requester would match nothing, or
+    // read as "all": refused before Basecamp hears of it.
+    void anIncompleteRevokeIsRefused()
+    {
+        Service s;
+        QVERIFY(!s.settings.revokeIntentChoice(QString(), QStringLiteral("*")));
+        QVERIFY(!s.settings.revokeIntentChoice(QStringLiteral("test.echo"), QString()));
         QCOMPARE(s.host->calls, QStringList());
     }
 

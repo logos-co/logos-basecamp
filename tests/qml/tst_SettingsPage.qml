@@ -62,6 +62,10 @@ TestCase {
                                            displayName: "Other publisher", fingerprint: "AE21 6C2E",
                                            builtIn: false, addedAt: "2026-11-02T10:00:00Z" }]
         property string trustedPublisherChangeError: ""
+        property var intentChoices: [{ intent: "test.echo", requester: "*", requesterName: "",
+                                       provider: "intent_provider_b", providerName: "Provider B",
+                                       createdAt: "2026-12-23T10:00:00Z" }]
+        property bool intentChoicesSaveFailed: false
 
         signal downloadSourceAnswered()
         signal repositoryAnswered()
@@ -83,6 +87,8 @@ TestCase {
         function setRepositoryEnabled(url, enabled) { return record("setRepositoryEnabled " + url + " " + enabled) }
         function refreshTrustedPublishers() { return record("refreshTrustedPublishers") }
         function removeTrustedPublisher(keyName) { return record("removeTrustedPublisher " + keyName) }
+        function revokeIntentChoice(intent, requester) { return record("revokeIntentChoice " + intent + " " + requester) }
+        function revokeAllIntentChoices() { return record("revokeAllIntentChoices") }
         function installedFromPublisher(did) {
             record("installedFromPublisher " + did)
             return did === "did:jwk:other" ? ["wallet_ui"] : []
@@ -177,9 +183,9 @@ TestCase {
     // Where Basecamp manages no repositories (standalone), neither their
     // section nor Trusted Publishers is offered.
     function test_with_no_repositories_managed_their_sections_are_gone() {
-        compare(sections(makePage()).listItem.count, 6)
+        compare(sections(makePage()).listItem.count, 7)
         service.repositoryManagement = false
-        compare(sections(makePage()).listItem.count, 4)
+        compare(sections(makePage()).listItem.count, 5)
     }
 
     function test_the_screens_show_what_the_service_holds() {
@@ -200,6 +206,23 @@ TestCase {
         tryVerify(() => !!findChild(page, "repositories.remove.https://added/"))
     }
 
+    // Settings > Intents lists the service's remembered choices as they
+    // change: one remembered or revoked anywhere shows at once.
+    function test_intents_follow_the_service() {
+        const page = makePage()
+        const v = view(page)
+        compare(v.intentChoices, service.intentChoices)
+        sections(page).currentIndex = 4
+        tryVerify(() => !!findChild(page, "intents.choice.test.echo.*"))
+        findChild(page, "intents.revoke.test.echo.*").clicked()
+        compare(service.calls, ["revokeIntentChoice test.echo *"])
+        service.intentChoices = []
+        tryVerify(() => !findChild(page, "intents.choice.test.echo.*"))
+        compare(findChild(page, "intentsView").choices.length, 0)
+        service.intentChoicesSaveFailed = true
+        verify(findChild(page, "intentsView").saveFailed, "the service's save state reaches the screen")
+    }
+
     function test_each_request_reaches_the_service() {
         const page = makePage()
         const v = view(page)
@@ -216,12 +239,15 @@ TestCase {
         v.moduleLoadRequested("storage_module")
         v.moduleUnloadRequested("storage_module")
         v.openUserDirectoryRequested()
+        v.intentChoiceRevokeRequested("test.echo", "*")
+        v.allIntentChoicesRevokeRequested()
         compare(service.calls, ["addRepository https://added/", "removeRepository https://added/",
                                 "setRepositoryEnabled https://default/ false", "refreshCatalogs",
                                 "setDownloadSource http", "removeTrustedPublisher publisher-1",
                                 "refreshApps", "loadApp wallet_ui", "unloadApp wallet_ui",
                                 "refreshModules", "loadModule storage_module", "unloadModule storage_module",
-                                "openUserDirectory"])
+                                "openUserDirectory", "revokeIntentChoice test.echo *",
+                                "revokeAllIntentChoices"])
 
         // A section that shows asks for its lists a turn later.
         service.calls = []
@@ -381,7 +407,7 @@ TestCase {
     // asks, and the page answers from the service.
     function test_the_publisher_dialog_asks_the_service() {
         const page = makePage()
-        sections(page).currentIndex = 5
+        sections(page).currentIndex = 6
         // Its rows are made once the section is laid out.
         tryVerify(() => !!findChild(page, "trustedPublishers.remove.publisher-1"))
         // The section's own refresh, a turn later, isn't this test's.

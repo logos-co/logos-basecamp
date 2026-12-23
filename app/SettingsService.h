@@ -55,6 +55,14 @@ public:
     // The shell the next start loads (ShellStart), and saving another.
     virtual QString chosenShell() const = 0;
     virtual bool chooseShell(const QString& id) = 0;
+    // The intent chooser's remembered choices (#612), and taking them back:
+    // each answers whether a rule went. A change comes back as
+    // SettingsService::onIntentChoicesChanged().
+    virtual QVariantList intentChoices() const = 0;
+    // The last change to them didn't reach the file: it holds until Basecamp quits.
+    virtual bool intentChoicesSaveFailed() const = 0;
+    virtual bool revokeIntentChoice(const QString& intent, const QString& requester) = 0;
+    virtual bool revokeAllIntentChoices() = 0;
 };
 
 // Settings' part of Basecamp's API: what only Basecamp holds for the Settings
@@ -106,6 +114,13 @@ class SettingsService : public QObject {
     // { id, reason: "unfinished" | "failed", error } when this start
     // loaded Legacy instead of the chosen shell (ShellStart); empty otherwise.
     Q_PROPERTY(QVariantMap shellSetAside READ shellSetAside CONSTANT)
+    // What the intent chooser was told to remember (#612), newest first:
+    // { intent, requester ("*" for any app), requesterName, provider,
+    // providerName, createdAt }, the names as the person knows the apps.
+    Q_PROPERTY(QVariantList intentChoices READ intentChoices NOTIFY intentChoicesChanged)
+    // The last change to them didn't reach the profile, so it lasts only
+    // until Basecamp quits; false again once a save works.
+    Q_PROPERTY(bool intentChoicesSaveFailed READ intentChoicesSaveFailed NOTIFY intentChoicesChanged)
 
 public:
     struct Facts {
@@ -150,6 +165,8 @@ public:
     QString runningShell() const { return m_facts.runningShell; }
     QString chosenShell() const;
     QVariantMap shellSetAside() const { return m_facts.shellSetAside; }
+    QVariantList intentChoices() const;
+    bool intentChoicesSaveFailed() const;
 
     // Each action answers whether Basecamp took it.
     // Shows the user directory in the system file manager.
@@ -181,6 +198,11 @@ public:
                                          const QString& parametersJson, const QString& argsJson);
     // Refused for a shell this Basecamp doesn't ship.
     Q_INVOKABLE bool chooseShell(const QString& id);
+    // The chooser asks again for this intent and requester ("*": any app).
+    // Refused when nothing was remembered for them.
+    Q_INVOKABLE bool revokeIntentChoice(const QString& intent, const QString& requester);
+    // The chooser asks again for everything. Refused when nothing was remembered.
+    Q_INVOKABLE bool revokeAllIntentChoices();
 
     // Basecamp tells it what changed. Not slots: nothing in QML may call them.
     void onAppsChanged();
@@ -189,6 +211,7 @@ public:
     void onRepositoryAnswered(const QString& operation, const QString& url, bool accepted,
                               const QString& error);
     void onTrustedPublisherChangeFailed(const QString& error);
+    void onIntentChoicesChanged();
 
 signals:
     void appsChanged();
@@ -203,6 +226,7 @@ signals:
     void trustedPublishersChanged();
     void trustedPublisherChangeFailed();
     void chosenShellChanged();
+    void intentChoicesChanged();
 
 private:
     bool mayLoadOrUnload(const QString& name) const;

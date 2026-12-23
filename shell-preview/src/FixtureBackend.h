@@ -34,6 +34,8 @@ class FixtureSettings : public QObject {
     Q_PROPERTY(QVariantList trustedPublishers READ trustedPublishers NOTIFY trustedPublishersChanged)
     Q_PROPERTY(QString trustedPublisherChangeError READ trustedPublisherChangeError
                    NOTIFY trustedPublisherChangeFailed)
+    Q_PROPERTY(QVariantList intentChoices READ intentChoices NOTIFY intentChoicesChanged)
+    Q_PROPERTY(bool intentChoicesSaveFailed READ intentChoicesSaveFailed NOTIFY intentChoicesChanged)
 
 public:
     explicit FixtureSettings(const QJsonObject& fixture, QObject* parent = nullptr);
@@ -60,6 +62,8 @@ public:
     QString repositoryError() const { return {}; }
     QVariantList trustedPublishers() const;
     QString trustedPublisherChangeError() const { return {}; }
+    QVariantList intentChoices() const;
+    bool intentChoicesSaveFailed() const { return false; }
 
     Q_INVOKABLE bool openUserDirectory();
     Q_INVOKABLE bool loadApp(const QString& name);
@@ -82,6 +86,8 @@ public:
     Q_INVOKABLE QString moduleEvents(const QString& name);
     Q_INVOKABLE QString callModuleMethod(const QString& name, const QString& method,
                                          const QString& parametersJson, const QString& argsJson);
+    Q_INVOKABLE bool revokeIntentChoice(const QString& intent, const QString& requester);
+    Q_INVOKABLE bool revokeAllIntentChoices();
 
 signals:
     void appsChanged();
@@ -94,6 +100,7 @@ signals:
     void repositoryAnswered();
     void trustedPublishersChanged();
     void trustedPublisherChangeFailed();
+    void intentChoicesChanged();
 
 private:
     static bool noEffect(const char* action, const QString& argument = {});

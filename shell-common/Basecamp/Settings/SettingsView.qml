@@ -40,6 +40,10 @@ LogosSurface {
     property string savedTheme:          "dark"
     // Added themes used before, which switch at once (AppearanceView).
     property var    usedThemes:          []
+    // What the intent chooser was told to remember (IntentsView).
+    property var    intentChoices:       []
+    // The last change to them didn't reach the profile.
+    property bool   intentChoicesSaveFailed: false
 
     signal repositoryRefreshRequested()
     signal repositoryAddRequested(string url)
@@ -75,6 +79,9 @@ LogosSurface {
     signal themeUsedRequested(string themeId, bool used)
     signal densityRequested(string density)
 
+    signal intentChoiceRevokeRequested(string intent, string requester)
+    signal allIntentChoicesRevokeRequested()
+
     function reportRepositoryResult(operation, url, success, error) {
         repositoriesView.reportOperationResult(operation, url, success, error)
     }
@@ -102,16 +109,18 @@ LogosSurface {
         readonly property int sectionAppsInspector:   1
         readonly property int sectionModuleInspector: 2
         readonly property int sectionAppearance:      3
-        readonly property int sectionRepositories:    4
+        readonly property int sectionIntents:         4
+        readonly property int sectionRepositories:    5
 
         readonly property var sections: [
             { title: qsTr("Dashboard") },
             { title: qsTr("Apps Inspector") },
             { title: qsTr("Module Inspector") },
             { title: qsTr("Appearance") },
+            { title: qsTr("Intents") },
             { title: qsTr("Package Repositories") },
             { title: qsTr("Trusted Publishers") }
-        ].slice(0, root.repositoriesAvailable ? 6 : 4)   // Repositories and Trusted Publishers must stay last
+        ].slice(0, root.repositoriesAvailable ? 7 : 5)   // Repositories and Trusted Publishers must stay last
 
         readonly property int selectedIndex: settingsSections.currentIndex
 
@@ -225,7 +234,15 @@ LogosSurface {
                 onDensityRequested: density => root.densityRequested(density)
             }
 
-            // 4 — Package Repositories.
+            // 4 — Intents: the chooser's remembered choices.
+            IntentsView {
+                choices: root.intentChoices || []
+                saveFailed: root.intentChoicesSaveFailed
+                onRevokeRequested: (intent, requester) => root.intentChoiceRevokeRequested(intent, requester)
+                onRevokeAllRequested: root.allIntentChoicesRevokeRequested()
+            }
+
+            // 5 — Package Repositories.
             RepositoriesView {
                 id: repositoriesView
 
@@ -243,7 +260,7 @@ LogosSurface {
                                            root.repositoriesBecameVisible()
             }
 
-            // 5 — Trusted Publishers.
+            // 6 — Trusted Publishers.
             TrustedPublishersView {
                 id: trustedPublishersView
                 publishers:    root.trustedPublishers || []

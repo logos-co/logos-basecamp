@@ -38,6 +38,13 @@ module basecamp_api_settings {
   ; {id, reason: "unfinished" or "failed", error} when this start
   ; loaded Legacy instead of the chosen shell; empty otherwise.
   method shellSetAside() -> tstr
+  ; What the intent chooser was told to remember, newest first: {intent,
+  ; requester ("*" for any app), requesterName, provider, providerName,
+  ; createdAt} rows.
+  method intentChoices() -> tstr
+  ; The last change to them didn't reach the profile: it lasts until Basecamp
+  ; quits. Read after intentChoicesChanged; false again once a save works.
+  method intentChoicesSaveFailed() -> bool
 
   method openUserDirectory() -> bool
   method loadApp(name: tstr) -> bool
@@ -66,6 +73,10 @@ module basecamp_api_settings {
   method callModuleMethod(name: tstr, method: tstr, parametersJson: tstr, argsJson: tstr) -> tstr
   ; Refused for a shell this Basecamp doesn't ship.
   method chooseShell(id: tstr) -> bool
+  ; The chooser asks again: for one intent and requester ("*" for any app), or
+  ; for everything. Refused when nothing was remembered for them.
+  method revokeIntentChoice(intent: tstr, requester: tstr) -> bool
+  method revokeAllIntentChoices() -> bool
 
   event appsChanged()
   event modulesChanged()
@@ -78,4 +89,5 @@ module basecamp_api_settings {
   event trustedPublishersChanged()
   event trustedPublisherChangeFailed()
   event chosenShellChanged()
+  event intentChoicesChanged()
 }

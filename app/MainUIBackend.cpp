@@ -145,8 +145,9 @@ private:
 // Settings' service on Basecamp's managers.
 class ManagerSettingsHost final : public SettingsHost {
 public:
-    ManagerSettingsHost(CoreModuleManager* core, UIPluginManager* ui, PackageCoordinator* packages)
-        : m_core(core), m_ui(ui), m_packages(packages) {}
+    ManagerSettingsHost(CoreModuleManager* core, UIPluginManager* ui, PackageCoordinator* packages,
+                        IntentChoices* intentChoices)
+        : m_core(core), m_ui(ui), m_packages(packages), m_intentChoices(intentChoices) {}
 
     QVariantList apps() const override { return m_ui->uiModules(); }
     bool isAppBackend(const QString& name) const override { return m_ui->isAppBackend(name); }
@@ -215,10 +216,34 @@ public:
     bool chooseShell(const QString& id) override
     { return ShellStart::choose(LogosBasecampPaths::baseDirectory(), id); }
 
+    // Each app by the name the person knows it by; "any app" is the
+    // shell's to word.
+    QVariantList intentChoices() const override
+    {
+        QVariantList rows;
+        for (const IntentChoices::Rule& rule : m_intentChoices->rules()) {
+            const bool anyApp = rule.requester == IntentChoices::kAnyApp;
+            rows.append(QVariantMap{
+                {QStringLiteral("intent"), rule.intent},
+                {QStringLiteral("requester"), rule.requester},
+                {QStringLiteral("requesterName"),
+                 anyApp ? QString() : m_packages->displayNameFor(rule.requester)},
+                {QStringLiteral("provider"), rule.provider},
+                {QStringLiteral("providerName"), m_packages->displayNameFor(rule.provider)},
+                {QStringLiteral("createdAt"), rule.createdAt.toString(Qt::ISODate)}});
+        }
+        return rows;
+    }
+    bool intentChoicesSaveFailed() const override { return m_intentChoices->lastSaveFailed(); }
+    bool revokeIntentChoice(const QString& intent, const QString& requester) override
+    { return m_intentChoices->revoke(intent, requester); }
+    bool revokeAllIntentChoices() override { return m_intentChoices->revokeAll(); }
+
 private:
     CoreModuleManager* m_core;
     UIPluginManager* m_ui;
     PackageCoordinator* m_packages;
+    IntentChoices* m_intentChoices;
 };
 
 } // namespace
@@ -372,8 +397,13 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     m_settings = new SettingsService(
         std::move(facts),
         std::make_unique<ManagerSettingsHost>(m_coreModuleManager, m_uiPluginManager,
-                                              m_packageCoordinator),
+                                              m_packageCoordinator, m_intentChoices.get()),
         this);
+    // Whatever changed them: a choice remembered or revoked, an app
+    // uninstalled, a provider that stopped declaring the intent.
+    m_intentChoices->setOnChanged([settings = QPointer<SettingsService>(m_settings)]() {
+        if (settings) settings->onIntentChoicesChanged();
+    });
     connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
             m_settings, &SettingsService::onAppsChanged);
     // Both managers can change the core modules; Qt coalesces the repaints.
