@@ -4,7 +4,7 @@ The presentation profile Logos Basecamp selects, and how Basecamp integrates it 
 deployment owes for "any selected presentation profile and its platform integration"
 (BOOTSTRAP-COMPOSITION-PROFILES (BCP) §5.4, l.378).
 
-- Specs at `logos-lips` `6cac8335`; `l.N` is a line of the named spec there. Labels: `[SPEC X l.N]` mandated, `[Gn]`
+- Specs at `logos-lips` `513c8faa` (historical line references `l.N` from `6cac8335`). Labels: `[SPEC X l.N]` mandated, `[Gn]`
   a recorded decision (`logos-core-nim` `docs/DECISIONS.md`; this document's is G1179), `[IMPL]` our default.
 - For the full system topology, process supervision, "UI as a module" packaging, and QML/View/Backend interfaces, see
   [ARCHITECTURE.md](../ARCHITECTURE.md).

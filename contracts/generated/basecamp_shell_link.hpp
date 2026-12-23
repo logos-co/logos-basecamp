@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-#if !defined(LOGOS_C_MAPPING_REVISION) || LOGOS_C_MAPPING_REVISION != 4u
+#if !defined(LOGOS_C_MAPPING_REVISION) || LOGOS_C_MAPPING_REVISION != 7u
 #error "Incompatible Logos C mapping"
 #endif
 

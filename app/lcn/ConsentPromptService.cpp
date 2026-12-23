@@ -297,7 +297,7 @@ std::uint64_t ConsentPromptService::submitPrompt(const ConsentCallerIdentity& ca
     if (m_localRuntimeId.empty()) {
         return failImmediate("unavailable", "local Runtime identity not yet resolved");
     }
-    if (caller.isSystemService || caller.instanceId.empty() ||
+    if (caller.isSystemService || caller.isAdmission || caller.instanceId.empty() ||
         caller.runtimeId.empty() || caller.runtimeId != m_localRuntimeId) {
         return failImmediate("not-local", "caller is not local to this Runtime");
     }

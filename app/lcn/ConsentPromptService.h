@@ -44,9 +44,10 @@ namespace logos::lcn {
 
 struct ConsentCallerIdentity {
     std::string runtimeId;
-    std::string instanceId;  // empty -> system service (refused with not-local)
+    std::string instanceId;  // empty -> system service or admission caller (refused with not-local)
     std::string moduleName;
     bool isSystemService = false;
+    bool isAdmission = false;
 };
 
 struct ConsentCallerApp {

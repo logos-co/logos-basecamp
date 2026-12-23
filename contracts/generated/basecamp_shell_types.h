@@ -3,7 +3,7 @@
  * binding, its provider functions and module symbols. Do not edit. */
 
 #include "logos_types.h"
-#if !defined(LOGOS_C_MAPPING_REVISION) || LOGOS_C_MAPPING_REVISION != 4u
+#if !defined(LOGOS_C_MAPPING_REVISION) || LOGOS_C_MAPPING_REVISION != 7u
 #error "Incompatible Logos C mapping"
 #endif
 #if !defined(LOGOS_C_CONTEXT_MODEL_6c6f676f732e636f6d6d69746d656e742d6d6f64656c2e323032362d3130) || LOGOS_C_CONTEXT_MODEL_6c6f676f732e636f6d6d69746d656e742d6d6f64656c2e323032362d3130 != 1

@@ -1759,15 +1759,22 @@ BasecampShellModule::prompt_secret(logos::sdk::Invocation inv,
         co_return makeFailure(::consent_prompt::Failure_Code::Unavailable, "shell stopping");
     }
 
-    // Extract authenticated caller identity (`SPEC INTERFACE l.2140-2141`, `CONSENT-PROMPT.md` §2.1).
+    // Extract authenticated caller identity (`SPEC INTERFACE §2.6`, `CONSENT-PROMPT.md` §2.1).
+    // `basecamp_shell` sets `accepts_admission_reference == false` in its generated descriptor,
+    // so the Runtime and SDK already reject Open Admission callers; enforce defense-in-depth here.
     auto callerRes = inv.caller();
     if (!callerRes) {
         co_return makeFailure(::consent_prompt::Failure_Code::Not_local, "caller identity unavailable");
+    }
+    if (callerRes->kind == logos::sdk::CallerKind::Admission) {
+        co_return makeFailure(::consent_prompt::Failure_Code::Not_local,
+                              "admission callers are not permitted for consent_prompt");
     }
 
     logos::lcn::ConsentCallerIdentity caller;
     caller.runtimeId = callerRes->runtime_instance;
     caller.isSystemService = (callerRes->kind == logos::sdk::CallerKind::SystemService);
+    caller.isAdmission = (callerRes->kind == logos::sdk::CallerKind::Admission);
     if (callerRes->module_instance.has_value()) {
         caller.instanceId = *callerRes->module_instance;
     }

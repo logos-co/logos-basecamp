@@ -2,7 +2,7 @@
 
 This repository's rows of the decisions ledger. Planning copies them into logos-core-nim's
 `docs/DECISIONS.md`, as for every repository. Labels:
-- `[SPEC X l.n]`: the spec mandates the choice (logos-lips `6cac8335`, cited by line);
+- `[SPEC X l.n]`: the spec mandates the choice (logos-lips `513c8faa`; earlier rows cite `6cac8335` by line);
 - `[Gn]`: a recorded decision;
 - `IMPL`: this repository's default.
 
@@ -271,3 +271,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
       3. Added canonical claimed-view app ID tracking across `FormASurfaceHost` and `FormBSurfaceHost` in `shell/BasecampShellModule.cpp` so `ConsentPromptService` foreground matching and tab-switch `setActiveView` align with `MainUIBackend::currentVisibleApp()`.
     - **Verification (`nix/b2-form-b-e2e-test.nix`):** Live 5-stage Linux Form B E2E verified all 8 Q5 apps (2 built-ins + 6 user apps) running in-process inside ONE `lcn-qt-host --group ui` PID with zero `lcn-qt-view-host`, zero `WAYLAND_DISPLAY`, sandboxed backends (`NoNewPrivs=1`, `Seccomp=2`), both runtime negative controls (FormBSurfaceHost refusing unadmitted `logos-lez-wallet-ui` on `open_link`, and `logosd` refusing `module start` before `--relaunch-ui-group`), live `LogosBasecamp --relaunch-ui-group`, live `G327` + `O4` `consent_prompt` (`dialog_shown=true`) on both `lez_wallet_ui_backend` and `delivery_demo_backend`, and clean LIFO uninstall with zero orphans.
 - **Status:** built & verified (full `nix flake check` on `x86_64-linux` and `aarch64-darwin`, plus `x86_64-windows` derivation eval).
+
+### G1332: Logos Core `513c8faa` Spec Upgrade (C ABI Rev 7 / RC v5 / IC v2, Admission Caller Rejection & PQ TLS Docs)
+- **Kind:** decision & evidence (`tier5-plans/spec-upgrade-513c8faa-plan.md`, Phase 7).
+- **Decision:**
+  - Regenerated `contracts/generated/*` via `scripts/regen-contracts.sh` against `logos-sdk-common@76743146`, `logos-sdk-cpp@332b0df9`, and `logos-ui-contracts@f9d99ae5` (`LOGOS_C_MAPPING_REVISION = 7u`, `LOGOS_RUNTIME_CONTROL_VTABLE_ABI_VERSION = 5u` with `expected_rc_schema_root` check in `_MODULE_init()`, `LOGOS_INVOCATION_CONTEXT_ABI_VERSION = 2u` with union `logos_caller_view_t` and `accepts_admission_reference = false`, plus `logos_value_commitment_t`).
+  - Added defense-in-depth rejection of `logos::sdk::CallerKind::Admission` in `shell/BasecampShellModule.cpp` (`prompt_secret`) and `app/lcn/ConsentPromptService.{h,cpp}` (`ConsentCallerIdentity::isAdmission` rejected with `not-local`), verified by `tests/b1/tst_consent_prompt.cpp` and a planted negative control (removing `caller.isAdmission` aborts `tst_consent_prompt` on line 165).
+  - Updated `ARCHITECTURE.md` and `docs/presentation-profile.md` for post-quantum TLS 1.3 (`X25519MLKEM768` + `ML-DSA-65`) remote transport and the `513c8faa` spec pin.
+  - Kept `flake.nix` and `flake.lock` clean of local paths until upstream `513c8faa` commits are pushed to GitHub; verified via `--override-input --no-write-lock-file` across all 19 upstream repositories (keeping `logos-view-module-runtime` at its locked `4db03cdabb` commit with overridden `logos-sdk-cpp@332b0df9`).
+- **Verification:**
+  - `x86_64-linux`: full `nix flake check` passed (**39/39** checks, including Form A & Form B `b2-*-e2e-test` across all 8 Q5 apps, `no-wayland-gate-form-b`, `direct-static-modules`, `glibc-gate*`, `host-sonames-gate*`, `bin-appimage*`).
+  - `x86_64-windows` cross-build: **5/5** gates & outputs passed (`ucrt-gate` 155 PE binaries, `symbol-gate`, `symbol-gate-negative`, `win-tests`, `bin-installer` 58 MB).
+  - `aarch64-darwin` (local Mac): full `nix flake check` passed (**21/21** checks, including `bin-macos-app`, `unit-tests` 70/70, `b1-unit-tests` 6/6, `live-daemon-test`, `phase5-e2e-test`), plus live macOS Form B `scripts/run-full-stack.sh --apps-only` smoke test (all 6 user Q5 apps verified, installed, admitted to group `ui`, relaunched via `--relaunch-ui-group`, and stopped cleanly).
+- **Status:** built & verified (ready for pre-merge code review and upstream GitHub lock update after push).

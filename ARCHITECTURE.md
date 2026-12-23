@@ -16,7 +16,7 @@ flowchart TB
     subgraph DaemonDomain["Daemon Domain (logosd-nim)"]
         LOGOSD["logosd (Logos Core Runtime, Orchestrator, Capability Authority, Runtime Control)"]
         KEYH["logos_keyholder (isolated runtime key custody)"]
-        REMOTE["logos_remote (mTLS remote transport)"]
+        REMOTE["logos_remote (PQ TLS 1.3 remote transport)"]
         CTL["logosctl (admin socket: logosctl.sock)"]
         CALL["lcn_call (CLI invocation socket: lcn_call.sock)"]
         LOGOSD --- KEYH
@@ -79,7 +79,7 @@ flowchart TB
 |---|---|---|---|
 | **`LogosBasecamp`** (`bin/LogosBasecamp`) | User, desktop `.desktop` / LaunchServices / `HKCU` handler, or shell (`--relaunch-ui-group`) | Lightweight zero-Qt launcher; exits once window is ready | Verifies built-in format-1 view stubs (`liblcn_stubcheck`), writes `daemon-config.cbor` & `trust.cbor` in Managed mode, starts `logosd` / `basecamp_shell`, waits on `wait_window`, delivers `basecamp://` links via stdin (`url=@-`), and exits. |
 | **`logosd`** (`bin/logosd`) | Managed mode: `LogosBasecamp`; External mode: external supervisor (`lcn-node`); Remote mode: remote host | `0700` session dir, `0600` config & Unix domain sockets | Owns Runtime Control, Capability Authority, Package Manager orchestration, Module Loader, `logosctl.sock`, and `lcn_call.sock`. |
-| **`logos_keyholder`** & **`logos_remote`** | `logosd` | Dedicated child helper processes | Isolated runtime key custody and mTLS remote transport (`--node-mode remote`). |
+| **`logos_keyholder`** & **`logos_remote`** | `logosd` | Dedicated child helper processes | Isolated runtime key custody and post-quantum TLS 1.3 (`X25519MLKEM768` + `ML-DSA-65`) remote transport (`--node-mode remote`). |
 | **`lcn-qt-host`** (`bin/lcn-qt-host`) | `logosd` Module Loader (`host_programs["qt-host"]`) | `placement: "process"` (solo on Linux Form A; `--group ui` on Form B) | Hosts `libbasecamp_shell` (verified via beside-program `trusted-native.list` + `embedder-module`). Owns the single static image of `LcnQt::guard_widgets`, `Logos::DesignSystem`, and `Logos.ViewKit`. |
 | **`lcn-qt-view-host`** (`bin/lcn-qt-view-host`, Linux Form A only) | `logosd` Module Loader (`host_programs["qt-view-host"]`) | `placement: "sandbox"` (Landlock + seccomp, `NoNewPrivs=1`, `Seccomp=2`, zero `Qt6::Widgets`) | Hosts one Q5 `<app>_view` module per process. Renders via `QQuickRenderControl` (`QT_QPA_PLATFORM=offscreen`) over an embedded Wayland `socketpair` fd delivered on the `C2` `"surface"` channel. |
 | **`logos-module-host`** (`libexec/logos-core/logos-module-host`) | `logosd` Module Loader (`host_programs["plain"]` / sandbox) | UI backends: `sandbox` on Linux & macOS, `process` on Windows; protocol modules: `process` | Runs Qt-free C++20 / Rust / Nim modules (`<app>_backend`, companion modules, protocol modules) isolated from Qt and from each other. |
@@ -509,7 +509,7 @@ sequenceDiagram
 
 - **Managed mode (default):** `LogosBasecamp` initializes a session directory (`~/.local/state/logos-basecamp/session` on Linux/macOS, shortened automatically when near `SUN_LEN`; `%LOCALAPPDATA%\lcn-bc\s` on Windows), generates `daemon-config.cbor`, starts `logosd` and `"shell"`, and exits once `wait_window` returns. On Quit, `ShellRuntimeAdapter::requestQuit()` stops all open non-bootstrap views and calls `shutdown_runtime` directly on `logosctl.sock` so `logosd` and all module hosts terminate with zero orphans.
 - **External Local mode (`--session-dir`):** Attaches to an externally supervised `logosd` (for example `lcn-node`). On Quit, stops open views and calls `stop-group("ui")` (Form B) or `stop_module("basecamp_shell", "shell")` (Form A), leaving `logosd` and background protocol nodes running.
-- **Remote mode (`--node-mode remote`):** Connects over mTLS via `logos_remote`. Local-only operations (`consent_prompt`, local-only policy classes) are refused fail-closed.
+- **Remote mode (`--node-mode remote`):** Connects over post-quantum TLS 1.3 (`X25519MLKEM768` + `ML-DSA-65`) via `logos_remote`. Local-only operations (`consent_prompt`, local-only policy classes) are refused fail-closed.
 
 ---
 

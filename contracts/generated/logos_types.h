@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define LOGOS_C_MAPPING_REVISION 4u
+#define LOGOS_C_MAPPING_REVISION 7u
 
 #define LOGOS_C_CONTEXT_MODEL_6c6f676f732e636f6d6d69746d656e742d6d6f64656c2e323032362d3130 1
 #define LOGOS_C_CONTEXT_PROFILE_6c6f676f732e686173682d70726f66696c652e323032362d30382e63686f6963652d696e646578 1
@@ -104,6 +104,11 @@ typedef struct logos_map_schema_commitment {
     uint8_t schema_root[32];
 } logos_schema_commitment_t;
 
+typedef struct logos_map_value_commitment {
+    uint8_t schema_subtree_root[32];
+    uint8_t value_root[32];
+} logos_value_commitment_t;
+
 /* -- Result type -- */
 
 #define LOGOS_ERROR_MESSAGE_MAX_LEN 512u
@@ -147,9 +152,10 @@ typedef struct logos_route_vtable logos_route_vtable_t;
 
 #define LOGOS_ASYNC_CALL_ABI_VERSION 1u
 #define LOGOS_ASYNC_PROVIDER_ABI_VERSION 1u
-#define LOGOS_INVOCATION_CONTEXT_ABI_VERSION 1u
+#define LOGOS_INVOCATION_CONTEXT_ABI_VERSION 2u
 #define LOGOS_CALLER_MODULE 1u
 #define LOGOS_CALLER_SYSTEM_SERVICE 2u
+#define LOGOS_CALLER_ADMISSION 3u
 
 typedef struct logos_async_call logos_async_call_t;
 typedef struct logos_async_call_vtable logos_async_call_vtable_t;
@@ -164,8 +170,17 @@ typedef struct {
 
 typedef struct {
     uint32_t kind;
-    logos_utf8_view_t runtime_instance_id;
-    logos_utf8_view_t module_instance_id;
+    union {
+        struct {
+            logos_utf8_view_t runtime_instance_id;
+            logos_utf8_view_t module_instance_id;
+        } module;
+        logos_utf8_view_t system_service;
+        struct {
+            logos_utf8_view_t target_runtime;
+            uint8_t admission_id[32];
+        } admission;
+    } value;
 } logos_caller_view_t;
 
 struct logos_invocation_context {
@@ -282,7 +297,7 @@ typedef struct {
 
 /* -- Runtime Control binding and route handle -- */
 
-#define LOGOS_RUNTIME_CONTROL_VTABLE_ABI_VERSION 3u
+#define LOGOS_RUNTIME_CONTROL_VTABLE_ABI_VERSION 5u
 #define LOGOS_ROUTE_VTABLE_ABI_VERSION 3u
 
 typedef uint64_t logos_subscription_id_t;
@@ -318,6 +333,7 @@ struct logos_route_handle {
 struct logos_runtime_control_vtable {
     uint32_t abi_version;
     size_t   struct_size;
+    uint8_t  schema_root[32];
 
     logos_result_t (*call)(
         const logos_runtime_control_binding_t* binding,
@@ -361,7 +377,8 @@ struct logos_runtime_control_vtable {
         const uint8_t*                         endpoint_cbor,
         size_t                                 endpoint_cbor_len,
         const uint8_t                          expected_contract_root[32],
-        logos_runtime_control_binding_t*       out_binding
+        logos_runtime_control_binding_t*       out_binding,
+        uint64_t*                              out_admission_valid_until
     );
 
     void (*release)(

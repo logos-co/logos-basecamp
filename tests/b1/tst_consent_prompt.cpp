@@ -147,8 +147,18 @@ void testLocalityAndRemoteRefusal() {
 
     // 3. System service caller (`lcn_call` etc.) refused with `not-local`.
     got = false;
-    logos::lcn::ConsentCallerIdentity sysCaller{"rt-local-1", "lcn_call", "lcn_call", true};
+    logos::lcn::ConsentCallerIdentity sysCaller{"rt-local-1", "lcn_call", "lcn_call", true, false};
     svc.submitPrompt(sysCaller, req, [&](logos::lcn::ConsentPromptOutcome&& o) {
+        got = true;
+        out = std::move(o);
+    });
+    assert(got && !out.hasSecret && out.failureCode == "not-local");
+
+    // 3b. [513c8faa] Open Admission caller (`CallerKind::Admission`) refused with `not-local`
+    //     even if runtimeId matches localRuntimeId and an instanceId were populated.
+    got = false;
+    logos::lcn::ConsentCallerIdentity admissionCaller{"rt-local-1", "wallet_backend", "wallet_backend", false, true};
+    svc.submitPrompt(admissionCaller, req, [&](logos::lcn::ConsentPromptOutcome&& o) {
         got = true;
         out = std::move(o);
     });
