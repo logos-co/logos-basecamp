@@ -542,13 +542,16 @@ async function expectLocalInstallRejected(app, lgxPath, labels, { userDir, log, 
 
   const requested = await installLocalPackage(app, store, lgxPath);
   for (;;) {
-    if (ifGate && (await app.evalOn(gate, "visible")) === true) {
-      note(`${INSTALL_GATE} opened ${Date.now() - requested} ms after the request`);
-      await ifGate(gate);
-      await nothingInstalled();
-      return null;
+    if (ifGate) {
+      if ((await app.evalOn(gate, "visible")) === true) {
+        note(`${INSTALL_GATE} opened ${Date.now() - requested} ms after the request`);
+        await ifGate(gate);
+        await nothingInstalled();
+        return null;
+      }
+    } else {
+      await gateStaysShut("for a file that cannot be installed");
     }
-    await gateStaysShut("for a file that cannot be installed");
     if ((await app.evalOn(notice, "visible")) === true) break;
     if (Date.now() - requested >= 10000) {
       const report = await pmuiErrorReport(app, log);
