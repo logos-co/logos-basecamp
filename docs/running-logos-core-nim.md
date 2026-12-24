@@ -141,7 +141,7 @@ nix run github:logos-co/logos-node-nim#pack-all -- --key ./dev.key --kid dev --o
 
 User Q5 apps are installed as signed multi-module `.lgx` packages through `logos_package_manager` and `logosctl` (or interactively via the built-in **Package Manager** / **App Manager** apps):
 
-1. Publish the signed Q5 `.lgx` archives into `lcn_local_store` (`lcn-pkg repo-sync`) and load the catalog (`logosctl reload-package-catalog --storage local --object hex:<digest> --digest <digest>`), with the publisher key trusted (`logosctl trust anchor add --development ...` for dev-signed builds).
+1. Publish the signed Q5 `.lgx` archives into `lcn_local_store` (`lcn-pkg repo-sync`) and load the catalog (`logosctl catalog reload --storage local --file <catalog.cbor>`), with the publisher key trusted (`logosctl trust anchor add --development ...` for dev-signed builds).
 2. Install via Basecamp's **Package Manager** or **App Manager**:
    - `ViewPackageVerifier` validates the format-1 view stub digest (`liblcn_stubcheck`), `view.cbor`, and QML resources (`O_NOFOLLOW`) before installation commits.
    - `StoreOrder` installs the package, pins `<app>_backend` (`sandbox` on Linux/macOS, `process` on Windows) and `<app>_view` (`sandbox` on Linux Form A, `process` on Form B), creates both module instances, applies `D1` `configure-module-install` on `<app>_view` (protected `resource_folder` + `"surface"` channel in Form A, zero `host_channels` in Form B), and issues the `Option A2` `grant-provider-access` route grant from `<app>_view` to `<app>_backend`.

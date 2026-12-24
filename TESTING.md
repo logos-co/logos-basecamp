@@ -41,23 +41,26 @@ step by step by hand — plus how to run the automated verification suites.
 
 1. Builds Basecamp (`.#app` on macOS and Linux Form A; `.#app-form-b` with `--form-b` on Linux).
 2. Unpacks the 6 user Q5 `.lgx` archives staged in `share/logos-basecamp/preinstalled/`, verifies every format-1 view
-   stub digest (`lcn-viewstub digest`) and QML tree (`logos-qml-check --view-dir`), signs them with an ephemeral
-   local key (`lcn-pkg sign` + `lcn-pkg lgx pack` + `lcn-pkg verify`), and indexes them into a local catalog
+   stub byte-for-byte (`lcn-viewstub emit` + `cmp`) and QML tree (`logos-qml-check --view-dir`), signs them with an
+   ephemeral local key (`lcn-pkg sign` + `lcn-pkg lgx pack` + `lcn-pkg verify`), and indexes them into a local catalog
    (`lcn-pkg repo-sync`).
 3. Generates Basecamp's `--config-only` `daemon-config.cbor` in an isolated `--work-dir` (`$WORK_DIR/s` session dir,
    `$WORK_DIR/u` user dir — kept short for macOS's 104-byte Unix socket limit).
 4. Unless `--apps-only` is set, builds `lcn-node`, `chat-module`, `lez-core-module`, and `lez-indexer-module` from
-   `--node-flake` (default `github:logos-co/logos-node-nim`), merges the live protocol modules and `lcn_call` grant
-   scopes via [`scripts/merge-node-config.py`](scripts/merge-node-config.py), initializes the session, and validates
-   with `logosctl daemon config check`.
-5. Registers the ephemeral dev key offline (`logosctl trust anchor add ... --development ...`), copies catalog objects
+   `--node-flake` (default `github:logos-co/logos-node-nim`), merges the live protocol modules, runtime settings,
+   `storage` config patch, extra modules, and `lcn_call` `issue` rule widening via first-class `logosctl` config
+   builders (`daemon config merge`, `daemon config set-runtime`, `daemon config module-config --patch-json`,
+   `daemon config add-module`, and `policy add-rule --file --merge-into-existing`), initializes the session, and
+   validates with `logosctl daemon config check`.
+5. Registers the ephemeral dev key (`logosctl trust anchor add ... --development ...`), copies catalog objects
    into `<session>/state/local-store/` (`0600`), starts `logosd` + `basecamp_shell`, and loads the catalog
-   (`logosctl reload-package-catalog`).
+   (`logosctl catalog reload --storage local --file ...`, auto-computing the BLAKE3 digest).
 6. Unless `--no-install` is set, installs all 6 user Q5 apps via `logosctl` (`package install`, split `--placement`
    `module create`, `D1` `module configure-install`, `Option A2` `module grant-provider <view> <backend>`), issues
-   least-privilege `<app>_backend -> <protocol>` / `consent_prompt` / narrowed `intents_module` grants online via
-   `logosctl grant issue`, and on Form B (macOS & Linux `--form-b`) admits all 6 views to group `"ui"`
-   (`logosctl group admit ui`) and performs one clean `--relaunch-ui-group` + `group stop ui` cycle.
+   least-privilege `<app>_backend -> <protocol>` / `consent_prompt` / narrowed `intents_module` / 5 read-only
+   `blockchain` method grants online via `logosctl grant issue --contract @file.lcnbd --method ...`, and on Form B
+   (macOS & Linux `--form-b`) admits all 6 views to group `"ui"` (`logosctl group admit ui`) and performs one clean
+   `--relaunch-ui-group` + `group stop ui` cycle.
 
 ### Script options
 
@@ -146,12 +149,11 @@ and `app_manager_ui`), and shuts `logosd` down cleanly when you quit.
      --objects-dir:/tmp/lcn-bc/objects \
      --out:/tmp/lcn-bc/catalog.cbor \
      --json > /tmp/lcn-bc/catalog.json
-   CAT_HEX=$(b3sum --no-names /tmp/lcn-bc/catalog.cbor)
    ```
 
-### Step 4: Initialize Offline Trust, Stage Objects, Launch, and Reload Catalog
+### Step 4: Initialize Trust, Stage Objects, Launch, and Reload Catalog
 
-`logosctl trust anchor add` is an **offline** command (it must run before `logosd` locks the session):
+`logosctl trust anchor add` works both **offline** (before `logosd` starts) and **auto-online** while `logosd` runs:
 
 ```bash
 SESS=/tmp/lcn-bc/s
@@ -165,7 +167,7 @@ rm -rf "$SESS"
 ./out-basecamp/bin/logosctl --session-dir "$SESS" init \
   --config "@/tmp/lcn-bc/basecamp-config.cbor" --development
 
-# 2. Register trust anchor offline & stage local-store objects
+# 2. Register trust anchor & stage local-store objects
 mkdir -p "$SESS/state/local-store"
 ./out-basecamp/bin/logosctl --session-dir "$SESS" trust anchor add \
   --kid local-dev-key --key "$PUB_HEX" --development \
@@ -173,10 +175,10 @@ mkdir -p "$SESS/state/local-store"
 cp -L /tmp/lcn-bc/objects/* "$SESS/state/local-store/"
 chmod 0600 "$SESS/state/local-store/"*
 
-# 3. Start logosd + basecamp_shell and load the local catalog
+# 3. Start logosd + basecamp_shell and load the local catalog (auto-computes BLAKE3 digest)
 ./out-basecamp/bin/logosctl --session-dir "$SESS" daemon start --wait-ready
-./out-basecamp/bin/logosctl --session-dir "$SESS" reload-package-catalog \
-  --storage local --object "hex:$CAT_HEX" --digest "$CAT_HEX"
+./out-basecamp/bin/logosctl --session-dir "$SESS" catalog reload \
+  --storage local --file /tmp/lcn-bc/catalog.cbor
 ```
 
 ### Step 5: Install & Open Apps
@@ -187,13 +189,42 @@ chmod 0600 "$SESS/state/local-store/"*
 - **On Form B (macOS, Windows, Linux `.#app-form-b`):** Clicking a newly installed third-party app opens
   **`TrustedWindowShareDialog`**. Approving admits `<app>_view` to group `"ui"` (`D2` `admit-group-member`) and
   restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group`, keeping `logosd` and running backends alive.
-- **Inspect live state:**
+- **Inspect & modify live state without restarting `logosd`:**
   ```bash
   ./out-basecamp/bin/logosctl --session-dir "$SESS" status
   ./out-basecamp/bin/logosctl --session-dir "$SESS" module ls
   ./out-basecamp/bin/logosctl --session-dir "$SESS" route ls
   ./out-basecamp/bin/logosctl --session-dir "$SESS" group ls ui   # Form B only
+
+  # Live policy, grant, trust, remote-trust, module config, and permission administration:
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" policy show
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" policy revision
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" grant ls
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" trust show
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" remote trust show
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" config stage <instance> --json '{"key":"value"}'
+  ./out-basecamp/bin/logosctl --session-dir "$SESS" permissions set <instance> --fs-read /path/to/dir
   ```
+
+### Offline Config Builder Workflow (`logosctl` Track B)
+
+All offline daemon-config, policy, permission, and trust operations use `logosctl` directly (validated through `checkDaemonConfig` / `prepareDaemon` / CDDL schemas before atomic `0600` write):
+
+```bash
+# Merge a Basecamp config with an lcn-node config, patch storage roots, and add extra modules:
+logosctl daemon config merge --base @basecamp-config.cbor --overlay @node-config.cbor \
+  --modules storage,lez_rln,rln,membership_alloc,delivery,blockchain,openmetrics \
+  --host-program plain --module-host /path/to/logos-module-host --startup-deadline-ms 300000 \
+  --exclude-policy-subjects lcn_call,logosctl --auto-start --widen-issuer lcn_call --out merged.cbor
+logosctl daemon config set-runtime --file merged.cbor --startup-deadline-ms 300000 \
+  --module-host /path/to/logos-module-host --add-host-program "plain=/path/to/logos-module-host:HOME,SSL_CERT_DIR,SSL_CERT_FILE,TMPDIR"
+logosctl daemon config module-config --file merged.cbor storage --patch-json '{"files":{"import_roots":["/tmp/files"],"export_roots":["/tmp/files"]}}'
+logosctl daemon config add-module --file merged.cbor --instance chat --module chat_module --lib /path/to/libchat_module.so \
+  --contract @chat_module.lcnbd --config-decl @configuration-declaration.cbor --config-json '{"log_level":"info"}' \
+  --state-assignment chat --placement process --host-program plain --auto-start --after delivery --permission logos-core-nim.host-ambient
+logosctl policy add-rule --file merged.cbor --merge-into-existing --kind issue --subject-instance lcn_call \
+  --contract @chat_module.lcnbd --provider chat --action discover --action establish-route --action renew-route --action call --action subscribe-event
+```
 
 ---
 

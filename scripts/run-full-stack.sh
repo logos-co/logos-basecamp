@@ -2,6 +2,10 @@
 # scripts/run-full-stack.sh — Build and launch Logos Basecamp with all 8 Q5 UI apps
 # and (optionally) all live protocol modules from `logos-node-nim` (`lcn-node`).
 #
+# Builds the merged daemon configuration and wires all least-privilege grants
+# exclusively via first-class `logosctl` commands (no external Python CBOR
+# scripts, no `b3sum` shelling, no `roots.json` scraping).
+#
 # Uses an ephemeral local development signing key inside `--work-dir` (for local
 # testing and development only; never touches default user profiles).
 set -euo pipefail
@@ -35,7 +39,7 @@ Modes:
 Actions:
   --grant-installed     Discover already-installed <app>_backend instances and wire
                         their protocol + consent_prompt + intents_module grants online
-  --status              Show logosctl status, modules, routes, and Form B group ui
+  --status              Show logosctl status, policy revision, modules, routes, and Form B group ui
   --stop                Stop the running logosd session under --work-dir
 
 Paths & Flakes:
@@ -43,6 +47,10 @@ Paths & Flakes:
   --node-flake REF      logos-node-nim flake ref (default: github:logos-co/logos-node-nim)
   --basecamp-flake REF  logos-basecamp flake ref (default: this repo checkout)
   -h, --help            Show this help
+
+Optional Prebuilt Path Env Overrides (for local --override-input builds):
+  BASECAMP_OUT, LCN_NODE_OUT, CHAT_MOD_OUT, LEZ_CORE_OUT, LEZ_IDX_OUT,
+  LCN_PKG, LCN_VIEWSTUB, QML_CHECK, JQ
 
 Examples:
   ./scripts/run-full-stack.sh --apps-only
@@ -104,8 +112,8 @@ USER_DIR="$WORK_DIR/u"
 NODE_DIR="$WORK_DIR/n"
 FILES_DIR="$WORK_DIR/files"
 CAT_DIR="$WORK_DIR/cat"
-ROOTS_JSON="$WORK_DIR/roots.json"
 BUNDLE_LINK="$WORK_DIR/basecamp-out"
+BLOCKCHAIN_LCNBD="$WORK_DIR/blockchain_module.lcnbd"
 
 find_logosctl() {
   if [ -x "$BUNDLE_LINK/bin/logosctl" ]; then
@@ -116,9 +124,30 @@ find_logosctl() {
   exit 1
 }
 
+find_module_lib() {
+  local pkg_dir="$1" stem="$2"
+  local ext="so"
+  if [ "$OS" = "Darwin" ]; then ext="dylib"; fi
+  if [ -f "$pkg_dir/lib/lib${stem}.${ext}" ]; then
+    echo "$pkg_dir/lib/lib${stem}.${ext}"
+  elif [ -f "$pkg_dir/lib/${stem}.${ext}" ]; then
+    echo "$pkg_dir/lib/${stem}.${ext}"
+  else
+    echo "Error: library ${stem}.${ext} not found under ${pkg_dir}/lib" >&2
+    exit 1
+  fi
+}
+
+extract_wrapper_var() {
+  local wrapper="$1" var="$2"
+  sed -n "s/^export ${var}=['\"]\{0,1\}\([^'\"]*\)['\"]\{0,1\}$/\1/p" "$wrapper" | head -n 1
+}
+
 if [ "$ACTION" = "status" ]; then
   CTL="$(find_logosctl)"
   "$CTL" --session-dir "$SESS" status || true
+  echo "--- policy ---"
+  "$CTL" --session-dir "$SESS" policy revision || true
   echo "--- modules ---"
   "$CTL" --session-dir "$SESS" module ls || true
   echo "--- routes ---"
@@ -139,8 +168,15 @@ if [ "$ACTION" = "stop" ]; then
   exit 0
 fi
 
-# Resolve Nix helper binaries (`lcn-pkg`, `lcn-viewstub`, `logos-qml-check`, `b3sum`, `jq`, `python3`+`cbor2`).
+# Resolve Nix helper binaries (`lcn-pkg`, `lcn-viewstub`, `logos-qml-check`, `jq`).
 resolve_tools() {
+  if [ -n "${LCN_PKG:-}" ] && [ -x "${LCN_PKG}" ] \
+    && [ -n "${LCN_VIEWSTUB:-}" ] && [ -x "${LCN_VIEWSTUB}" ] \
+    && [ -n "${QML_CHECK:-}" ] && [ -x "${QML_CHECK}" ] \
+    && [ -n "${JQ:-}" ] && [ -x "${JQ}" ]; then
+    return
+  fi
+
   local nix_arch="$ARCH"
   if [ "$nix_arch" = "arm64" ]; then nix_arch="aarch64"; fi
   local sys
@@ -151,13 +187,11 @@ resolve_tools() {
   fi
   echo "== Resolving Nix tool packages ($sys) =="
   TOOLS_DIR=$(nix build --no-link --print-out-paths --impure --expr \
-    "let f = builtins.getFlake \"${BASECAMP_FLAKE}\"; pkgs = f.inputs.logos-qt-host.lib.hostPkgsFor \"${sys}\"; in pkgs.symlinkJoin { name = \"bc-stack-tools\"; paths = [ f.inputs.logos-core-nim.packages.\"${sys}\".lcn-pkg f.inputs.logos-qt-host.packages.\"${sys}\".default f.inputs.logos-qt-host.packages.\"${sys}\".lcn-view-kit (pkgs.python3.withPackages (ps: [ ps.cbor2 ])) pkgs.b3sum pkgs.jq ]; }")
+    "let f = builtins.getFlake \"${BASECAMP_FLAKE}\"; pkgs = f.inputs.logos-qt-host.lib.hostPkgsFor \"${sys}\"; in pkgs.symlinkJoin { name = \"bc-stack-tools\"; paths = [ f.inputs.logos-core-nim.packages.\"${sys}\".lcn-pkg f.inputs.logos-qt-host.packages.\"${sys}\".default f.inputs.logos-qt-host.packages.\"${sys}\".lcn-view-kit pkgs.jq ]; }")
 
   LCN_PKG="$TOOLS_DIR/bin/lcn-pkg"
   LCN_VIEWSTUB="$TOOLS_DIR/bin/lcn-viewstub"
   QML_CHECK="$TOOLS_DIR/bin/logos-qml-check"
-  PY3="$TOOLS_DIR/bin/python3"
-  B3SUM="$TOOLS_DIR/bin/b3sum"
   JQ="$TOOLS_DIR/bin/jq"
 }
 
@@ -189,39 +223,46 @@ issue_call_grant() {
 }
 
 # Wire least-privilege protocol + consent_prompt + intents_module grants for all installed backends.
+# Resolves live protocol contract roots from `logosctl --json module ls` and narrowed method
+# subtree roots directly via `logosctl grant issue --contract @file.lcnbd --method <name>`.
 wire_backend_grants() {
   local ctl="$1"
-  [ -f "$ROOTS_JSON" ] || { echo "Error: missing $ROOTS_JSON; run full setup first" >&2; exit 1; }
-
   local mods_json
   mods_json=$("$ctl" --session-dir "$SESS" --json module ls)
 
   find_inst() {
-    "$JQ" -r --arg m "$1" '(.result.modules // .modules // .)[] | select(.module == $m) | .instance' <<< "$mods_json" | head -n 1
+    "$JQ" -r --arg m "$1" '(.result.modules // .modules // .)[] | select(.module == $m) | .instance // empty' <<< "$mods_json" | head -n 1
   }
-  root_of() {
-    "$JQ" -r --arg k "$1" '.[$k] // empty' "$ROOTS_JSON"
+  inst_primary_root() {
+    "$JQ" -r --arg i "$1" '(.result.modules // .modules // .)[] | select(.instance == $i) | .primary_contract.schema_root // empty' <<< "$mods_json" | head -n 1
+  }
+  inst_extends_roots() {
+    "$JQ" -r --arg i "$1" '(.result.modules // .modules // .)[] | select(.instance == $i) | .extends[]?.schema_root // empty' <<< "$mods_json"
   }
 
   local r_storage r_delivery r_rln r_lez_rln r_mac r_blockchain r_openmetrics r_chat r_lez_core r_lez_indexer
-  local r_consent r_intents
-  r_storage="$(root_of storage)"
-  r_delivery="$(root_of delivery)"
-  r_rln="$(root_of rln)"
-  r_lez_rln="$(root_of lez_rln)"
-  r_mac="$(root_of membership_alloc)"
-  r_blockchain="$(root_of blockchain)"
-  r_openmetrics="$(root_of openmetrics)"
-  r_chat="$(root_of chat)"
-  r_lez_core="$(root_of lez_core)"
-  r_lez_indexer="$(root_of lez_indexer)"
-  r_consent="$(root_of consent_prompt)"
-  r_intents="$(root_of intents_module)"
+  local r_consent intents_lcnbd
+  r_storage="$(inst_primary_root storage)"
+  r_delivery="$(inst_primary_root delivery)"
+  r_rln="$(inst_primary_root rln)"
+  r_lez_rln="$(inst_primary_root lez_rln)"
+  r_mac="$(inst_primary_root membership_alloc)"
+  r_blockchain="$(inst_primary_root blockchain)"
+  r_openmetrics="$(inst_primary_root openmetrics)"
+  r_chat="$(inst_primary_root chat)"
+  r_lez_core="$(inst_primary_root lez_core)"
+  r_lez_indexer="$(inst_primary_root lez_indexer)"
 
-  local -a intent_method_args=()
-  while IFS= read -r mhex; do
-    [ -n "$mhex" ] && intent_method_args+=(--method "$mhex")
-  done < <("$JQ" -r '.intents_app_methods[]? // empty' "$ROOTS_JSON")
+  r_consent=""
+  if [ -f "$BUNDLE_LINK/share/logos-basecamp/contracts/consent_prompt.root" ]; then
+    r_consent="$(tr -d '\r\n' < "$BUNDLE_LINK/share/logos-basecamp/contracts/consent_prompt.root")"
+  fi
+  intents_lcnbd="$BUNDLE_LINK/lib/logos-core/logos_intents_module.lcnbd"
+  local -a intents_method_args=(
+    --method invoke_intent
+    --method get_intent_result
+    --method cancel_intent
+  )
 
   local inst
   # 1. storage_ui_backend -> storage
@@ -245,17 +286,17 @@ wire_backend_grants() {
     echo "  [GRANT] $inst (openmetrics_ui_backend) -> openmetrics"
   fi
 
-  # 4. blockchain_ui_backend -> blockchain (+ extended operator contracts) + narrowed intents_module
+  # 4. blockchain_ui_backend -> blockchain (+ extended v2/v1 contracts) + narrowed intents_module
   inst="$(find_inst blockchain_ui_backend)"
   if [ -n "$inst" ]; then
     if [ -n "$r_blockchain" ]; then
       issue_full_grant "$ctl" "$inst" "$r_blockchain" "blockchain"
       while IFS= read -r ext_r; do
         [ -n "$ext_r" ] && [ "$ext_r" != "$r_blockchain" ] && issue_full_grant "$ctl" "$inst" "$ext_r" "blockchain"
-      done < <("$JQ" -r '.blockchain_ext_contracts[]? // empty' "$ROOTS_JSON")
+      done < <(inst_extends_roots blockchain)
     fi
-    if [ -n "$r_intents" ] && [ "${#intent_method_args[@]}" -gt 0 ]; then
-      issue_call_grant "$ctl" "$inst" "$r_intents" "intents" "${intent_method_args[@]}"
+    if [ -f "$intents_lcnbd" ] && [ -n "$(inst_primary_root intents)" ]; then
+      issue_call_grant "$ctl" "$inst" "@$intents_lcnbd" "intents" "${intents_method_args[@]}"
     fi
     echo "  [GRANT] $inst (blockchain_ui_backend) -> blockchain + intents"
   fi
@@ -271,26 +312,27 @@ wire_backend_grants() {
     echo "  [GRANT] $inst (delivery_demo_backend) -> delivery, rln, lez_rln, membership_alloc + consent_prompt"
   fi
 
-  # 6. lez_wallet_ui_backend -> lez_core, lez_indexer, read-only blockchain (5 narrowed methods),
-  #    narrowed intents_module + consent_prompt
+  # 6. lez_wallet_ui_backend -> lez_core, lez_indexer, read-only blockchain (exact 5 narrowed
+  #    v3 methods resolved directly from blockchain_module.lcnbd — MRG-F2), narrowed intents_module,
+  #    and consent_prompt (shell)
   inst="$(find_inst lez_wallet_ui_backend)"
   if [ -n "$inst" ]; then
     [ -n "$r_lez_core" ]    && issue_full_grant "$ctl" "$inst" "$r_lez_core" "lez_core"
     [ -n "$r_lez_indexer" ] && issue_full_grant "$ctl" "$inst" "$r_lez_indexer" "lez_indexer"
     if [ -n "$r_blockchain" ]; then
-      local -a bc_ro_method_args=()
-      while IFS= read -r mhex; do
-        [ -n "$mhex" ] && bc_ro_method_args+=(--method "$mhex")
-      done < <("$JQ" -r '.blockchain_wallet_ro_methods[]? // empty' "$ROOTS_JSON")
-      if [ "${#bc_ro_method_args[@]}" -eq 10 ]; then
-        issue_call_grant "$ctl" "$inst" "$r_blockchain" "blockchain" "${bc_ro_method_args[@]}"
-      else
-        echo "Error: expected 5 read-only blockchain method roots (10 args) in $ROOTS_JSON, got ${#bc_ro_method_args[@]}" >&2
+      if [ ! -f "$BLOCKCHAIN_LCNBD" ]; then
+        echo "Error: missing $BLOCKCHAIN_LCNBD; cannot narrow lez_wallet_ui_backend to 5 read-only blockchain methods (MRG-F2)" >&2
         exit 1
       fi
+      issue_call_grant "$ctl" "$inst" "@$BLOCKCHAIN_LCNBD" "blockchain" \
+        --method blockchain.balance \
+        --method blockchain.cryptarchia_info \
+        --method blockchain.known_addresses \
+        --method blockchain.network_info \
+        --method blockchain.node_info
     fi
-    if [ -n "$r_intents" ] && [ "${#intent_method_args[@]}" -gt 0 ]; then
-      issue_call_grant "$ctl" "$inst" "$r_intents" "intents" "${intent_method_args[@]}"
+    if [ -f "$intents_lcnbd" ] && [ -n "$(inst_primary_root intents)" ]; then
+      issue_call_grant "$ctl" "$inst" "@$intents_lcnbd" "intents" "${intents_method_args[@]}"
     fi
     [ -n "$r_consent" ] && issue_call_grant "$ctl" "$inst" "$r_consent" "shell"
     echo "  [GRANT] $inst (lez_wallet_ui_backend) -> lez_core, lez_indexer, blockchain(5 ro methods), intents + consent_prompt"
@@ -319,7 +361,9 @@ mkdir -p "$WORK_DIR" "$USER_DIR" "$FILES_DIR" "$CAT_DIR/repo" "$CAT_DIR/objects"
 resolve_tools
 
 echo "== 1. Building Basecamp (.#${BASECAMP_ATTR}) =="
-BASECAMP_OUT=$(nix build --no-link --print-out-paths "${BASECAMP_FLAKE}#${BASECAMP_ATTR}")
+if [ -z "${BASECAMP_OUT:-}" ]; then
+  BASECAMP_OUT=$(nix build --no-link --print-out-paths "${BASECAMP_FLAKE}#${BASECAMP_ATTR}")
+fi
 ln -sfn "$BASECAMP_OUT" "$BUNDLE_LINK"
 LAUNCHER="$BASECAMP_OUT/bin/LogosBasecamp"
 CTL="$BASECAMP_OUT/bin/logosctl"
@@ -352,12 +396,12 @@ for spec in "${USER_APPS[@]}"; do
   mkdir -p "$u"
   tar -xzf "$src_lgx" -C "$u"
 
-  # Verify untouched format-1 stub digest + logos-qml-check (TEST-C3).
+  # Verify untouched format-1 stub byte-for-byte + logos-qml-check (TEST-C3).
   stub=$(find "$u/variants" -type f -name "lib${viewMod}.view.*" | head -n 1)
   [ -f "$stub" ] || { echo "Error: missing stub for $viewMod in $src_lgx" >&2; exit 1; }
-  live_d=$("$B3SUM" --no-names "$stub")
-  exp_d=$("$LCN_VIEWSTUB" digest --format 1 --platform "$STUB_PLATFORM" "$viewMod")
-  [ "$live_d" = "$exp_d" ] || { echo "Error: stub digest mismatch for $viewMod ($live_d != $exp_d)" >&2; exit 1; }
+  "$LCN_VIEWSTUB" emit --format 1 --platform "$STUB_PLATFORM" "$viewMod" -o "$u/expected.stub"
+  cmp -s "$stub" "$u/expected.stub" || { echo "Error: format-1 stub mismatch for $viewMod" >&2; exit 1; }
+  rm -f "$u/expected.stub"
   vdir=$(find "$u/variants" -maxdepth 2 -type d -name "$viewMod" | head -n 1)
   [ -d "$vdir" ] || { echo "Error: missing view dir $viewMod in $src_lgx" >&2; exit 1; }
   "$QML_CHECK" --view-dir "$vdir"
@@ -379,7 +423,6 @@ done
   --objects-dir:"$CAT_DIR/objects" \
   --out:"$CAT_DIR/catalog.cbor" \
   --json > "$CAT_DIR/catalog.json"
-CAT_HEX=$("$B3SUM" --no-names "$CAT_DIR/catalog.cbor")
 
 echo "== 3. Generating Basecamp session config (--config-only) =="
 "$LAUNCHER" \
@@ -394,10 +437,28 @@ cp "$SESS/daemon-config.cbor" "$WORK_DIR/basecamp-config.cbor"
 
 if [ "$MODE" = "with-node" ]; then
   echo "== 4. Building lcn-node + protocol modules ($NODE_FLAKE, network: $NETWORK) =="
-  LCN_NODE_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#lcn-node")
-  CHAT_MOD_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#chat-module")
-  LEZ_CORE_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#lez-core-module")
-  LEZ_IDX_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#lez-indexer-module")
+  if [ -z "${LCN_NODE_OUT:-}" ]; then
+    LCN_NODE_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#lcn-node")
+  fi
+  if [ -z "${CHAT_MOD_OUT:-}" ]; then
+    CHAT_MOD_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#chat-module")
+  fi
+  if [ -z "${LEZ_CORE_OUT:-}" ]; then
+    LEZ_CORE_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#lez-core-module")
+  fi
+  if [ -z "${LEZ_IDX_OUT:-}" ]; then
+    LEZ_IDX_OUT=$(nix build --no-link --print-out-paths "${NODE_FLAKE}#lez-indexer-module")
+  fi
+
+  DELIVERY_MOD_DIR="$(extract_wrapper_var "$LCN_NODE_OUT/bin/lcn-node" LCN_NODE_DELIVERY_MODULE)"
+  BLOCKCHAIN_MOD_DIR="$(extract_wrapper_var "$LCN_NODE_OUT/bin/lcn-node" LCN_NODE_BLOCKCHAIN_MODULE)"
+  METRICS_CDDL="$(extract_wrapper_var "$LCN_NODE_OUT/bin/lcn-node" LCN_NODE_METRICS_SOURCE_CDDL)"
+  [ -d "$DELIVERY_MOD_DIR" ] || { echo "Error: failed to resolve LCN_NODE_DELIVERY_MODULE from $LCN_NODE_OUT/bin/lcn-node" >&2; exit 1; }
+  [ -f "$METRICS_CDDL" ] || { echo "Error: failed to resolve LCN_NODE_METRICS_SOURCE_CDDL from $LCN_NODE_OUT/bin/lcn-node" >&2; exit 1; }
+  [ -f "$BLOCKCHAIN_MOD_DIR/share/logos-blockchain-module/blockchain_module.lcnbd" ] || {
+    echo "Error: missing blockchain_module.lcnbd under $BLOCKCHAIN_MOD_DIR" >&2; exit 1
+  }
+  ln -sfn "$BLOCKCHAIN_MOD_DIR/share/logos-blockchain-module/blockchain_module.lcnbd" "$BLOCKCHAIN_LCNBD"
 
   mkdir -p "$NODE_DIR"
   echo "  Generating lcn-node ($NETWORK) daemon-config.cbor..."
@@ -418,17 +479,165 @@ if [ "$MODE" = "with-node" ]; then
   kill -INT "$NODE_PID" 2>/dev/null || true
   wait "$NODE_PID" 2>/dev/null || true
 
-  "$PY3" "$SCRIPT_DIR/merge-node-config.py" \
-    --basecamp-config "$WORK_DIR/basecamp-config.cbor" \
-    --node-config "$NODE_DIR/session/daemon-config.cbor" \
+  echo "  Merging Basecamp + lcn-node + extra protocol modules via logosctl builders..."
+  "$CTL" daemon config merge \
+    --base "@$WORK_DIR/basecamp-config.cbor" \
+    --overlay "@$NODE_DIR/session/daemon-config.cbor" \
+    --modules storage,lez_rln,rln,membership_alloc,delivery,blockchain,openmetrics \
+    --host-program plain \
     --module-host "$MODULE_HOST" \
-    --b3sum "$B3SUM" \
-    --chat-module-dir "$CHAT_MOD_OUT" \
-    --lez-core-module-dir "$LEZ_CORE_OUT" \
-    --lez-indexer-module-dir "$LEZ_IDX_OUT" \
-    --files-dir "$FILES_DIR" \
-    --out "$WORK_DIR/merged-config.cbor" \
-    --roots-out "$ROOTS_JSON"
+    --startup-deadline-ms 300000 \
+    --exclude-policy-subjects lcn_call,logosctl \
+    --auto-start \
+    --widen-issuer lcn_call \
+    --out "$WORK_DIR/merged-config.cbor" >/dev/null
+
+  "$CTL" daemon config set-runtime \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --startup-deadline-ms 300000 \
+    --module-host "$MODULE_HOST" \
+    --add-host-program "plain=${MODULE_HOST}:HOME,SSL_CERT_DIR,SSL_CERT_FILE,TMPDIR" >/dev/null
+
+  # Configure storage import/export roots for writable Powerbox tests (schema-validated).
+  STORAGE_PATCH=$("$JQ" -nc --arg d "$FILES_DIR" '{files:{import_roots:[$d],export_roots:[$d]}}')
+  "$CTL" daemon config module-config \
+    --file "$WORK_DIR/merged-config.cbor" \
+    storage \
+    --patch-json "$STORAGE_PATCH" >/dev/null
+
+  # Add extra protocol modules (`chat`, `lez_core`, `lez_indexer`) and least-privilege rules.
+  CHAT_LIB="$(find_module_lib "$CHAT_MOD_OUT" "chat_module")"
+  "$CTL" daemon config add-module \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --instance chat \
+    --module chat_module \
+    --lib "$CHAT_LIB" \
+    --contract "@$CHAT_MOD_OUT/chat_module.lcnbd" \
+    --config-decl "@$CHAT_MOD_OUT/configuration-declaration.cbor" \
+    --config-json '{"log_level":"info"}' \
+    --state-assignment chat \
+    --placement process \
+    --host-program plain \
+    --auto-start \
+    --after delivery \
+    --permission logos-core-nim.host-ambient >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind allow \
+    --subject-instance chat \
+    --contract "@$DELIVERY_MOD_DIR/delivery_module.cddl" \
+    --interface "$METRICS_CDDL" \
+    --provider delivery \
+    --action discover \
+    --action establish-route \
+    --action renew-route \
+    --action call \
+    --action subscribe-event >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind allow \
+    --subject-instance chat \
+    --contract "@$CHAT_MOD_OUT/chat_module.lcnbd" \
+    --action publish-event >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind issue \
+    --subject-instance lcn_call \
+    --contract "@$CHAT_MOD_OUT/chat_module.lcnbd" \
+    --provider chat \
+    --action discover \
+    --action establish-route \
+    --action renew-route \
+    --action call \
+    --action subscribe-event >/dev/null
+
+  LEZ_CORE_LIB="$(find_module_lib "$LEZ_CORE_OUT" "lez_core")"
+  "$CTL" daemon config add-module \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --instance lez_core \
+    --module lez_core \
+    --lib "$LEZ_CORE_LIB" \
+    --contract "@$LEZ_CORE_OUT/lez_core.lcnbd" \
+    --state-assignment lez_core \
+    --placement process \
+    --host-program plain \
+    --auto-start \
+    --permission logos-core-nim.host-ambient >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind allow \
+    --subject-instance lez_core \
+    --contract "@$LEZ_CORE_OUT/lez_core.lcnbd" \
+    --action publish-event >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind issue \
+    --subject-instance lcn_call \
+    --contract "@$LEZ_CORE_OUT/lez_core.lcnbd" \
+    --provider lez_core \
+    --action discover \
+    --action establish-route \
+    --action renew-route \
+    --action call \
+    --action subscribe-event >/dev/null
+
+  LEZ_IDX_LIB="$(find_module_lib "$LEZ_IDX_OUT" "logos_lez_indexer_module")"
+  "$CTL" daemon config add-module \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --instance lez_indexer \
+    --module lez_indexer_module \
+    --lib "$LEZ_IDX_LIB" \
+    --contract "@$LEZ_IDX_OUT/lez_indexer_module.lcnbd" \
+    --state-assignment lez_indexer \
+    --placement process \
+    --host-program plain \
+    --auto-start \
+    --after lez_core \
+    --permission logos-core-nim.host-ambient >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind allow \
+    --subject-instance lez_indexer \
+    --contract "@$LEZ_IDX_OUT/lez_indexer_module.lcnbd" \
+    --action publish-event >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind allow \
+    --subject-instance lez_indexer \
+    --contract "@$LEZ_CORE_OUT/lez_core.lcnbd" \
+    --provider lez_core \
+    --action discover \
+    --action establish-route \
+    --action renew-route \
+    --action call \
+    --action subscribe-event >/dev/null
+
+  "$CTL" policy add-rule \
+    --file "$WORK_DIR/merged-config.cbor" \
+    --merge-into-existing \
+    --kind issue \
+    --subject-instance lcn_call \
+    --contract "@$LEZ_IDX_OUT/lez_indexer_module.lcnbd" \
+    --provider lez_indexer \
+    --action discover \
+    --action establish-route \
+    --action renew-route \
+    --action call \
+    --action subscribe-event >/dev/null
 
   rm -rf "$SESS"
   "$CTL" --session-dir "$SESS" init --config "@$WORK_DIR/merged-config.cbor" --development
@@ -440,15 +649,11 @@ if [ "$MODE" = "with-node" ]; then
   fi
   "$CTL" --session-dir "$SESS" daemon config check "@$SESS/daemon-config.cbor"
 else
-  "$PY3" "$SCRIPT_DIR/merge-node-config.py" \
-    --extract-roots-only \
-    --basecamp-config "$WORK_DIR/basecamp-config.cbor" \
-    --roots-out "$ROOTS_JSON"
   rm -rf "$SESS"
   "$CTL" --session-dir "$SESS" init --config "@$WORK_DIR/basecamp-config.cbor" --development
 fi
 
-echo "== 5. Registering offline dev trust anchor & staging local-store objects =="
+echo "== 5. Registering dev trust anchor & staging local-store objects =="
 chmod 0700 "$SESS"
 mkdir -p "$SESS/state/modules" "$SESS/state/local-store"
 chmod 0700 "$SESS/state/modules"
@@ -463,8 +668,8 @@ echo "== 6. Starting logosd & basecamp_shell =="
 "$CTL" --session-dir "$SESS" --timeout 90s module wait basecamp_shell --instance shell --state ready >/dev/null
 "$CTL" --session-dir "$SESS" --json call basecamp_shell wait_window \
   --instance shell --contract "$LINK_ROOT" timeout_ms=30000 >/dev/null
-"$CTL" --session-dir "$SESS" reload-package-catalog \
-  --storage local --object "hex:$CAT_HEX" --digest "$CAT_HEX"
+"$CTL" --session-dir "$SESS" catalog reload \
+  --storage local --file "$CAT_DIR/catalog.cbor"
 
 if [ "$NO_INSTALL" = "1" ]; then
   echo ""
