@@ -51,7 +51,8 @@ step by step by hand — plus how to run the automated verification suites.
    `storage` config patch, extra modules, and `lcn_call` `issue` rule widening via first-class `logosctl` config
    builders (`daemon config merge`, `daemon config set-runtime`, `daemon config module-config --patch-json`,
    `daemon config add-module`, and `policy add-rule --file --merge-into-existing`), initializes the session, and
-   validates with `logosctl daemon config check`.
+   validates with `logosctl daemon config check`. The lines `[MERGE]` name what the merge leaves out of
+   `lcn-node`'s configuration.
 5. Registers the ephemeral dev key (`logosctl trust anchor add ... --development ...`), copies catalog objects
    into `<session>/state/local-store/` (`0600`), starts `logosd` + `basecamp_shell`, and loads the catalog
    (`logosctl catalog reload --storage local --file ...`, auto-computing the BLAKE3 digest).
@@ -60,7 +61,11 @@ step by step by hand — plus how to run the automated verification suites.
    least-privilege `<app>_backend -> <protocol>` / `consent_prompt` / narrowed `intents_module` / 5 read-only
    `blockchain` method grants online via `logosctl grant issue --contract @file.lcnbd --method ...`, and on Form B
    (macOS & Linux `--form-b`) admits all 6 views to group `"ui"` (`logosctl group admit ui`) and performs one clean
-   `--relaunch-ui-group` + `group stop ui` cycle.
+   `--relaunch-ui-group` + `group stop ui` cycle. Each `[GRANT]` line names the grants that were made. In a session
+   with a node a contract that is missing ends the script; with `--apps-only` the line names what the session lacks.
+
+The script stops what it started when it does not get to its end (an error, Ctrl+C): `lcn-node`, and `logosd` with the
+session. After a complete run `logosd` stays, until `--stop`.
 
 ### Script options
 
@@ -223,7 +228,7 @@ logosctl daemon config add-module --file merged.cbor --instance chat --module ch
   --contract @chat_module.lcnbd --config-decl @configuration-declaration.cbor --config-json '{"log_level":"info"}' \
   --state-assignment chat --placement process --host-program plain --auto-start --after delivery --permission logos-core-nim.host-ambient
 logosctl policy add-rule --file merged.cbor --merge-into-existing --kind issue --subject-instance lcn_call \
-  --contract @chat_module.lcnbd --provider chat --action discover --action establish-route --action renew-route --action call --action subscribe-event
+  --recipient-any --ttl any --contract @chat_module.lcnbd --provider chat --action discover --action establish-route --action renew-route --action call --action subscribe-event
 ```
 
 ---
