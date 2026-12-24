@@ -76,7 +76,7 @@ session. After a complete run `logosd` stays, until `--stop`.
 | `--form-b` | off | Linux only: build and run non-Wayland Form B (`.#app-form-b`) |
 | `--no-install` | off | Load the local catalog into Package Manager / App Manager without pre-installing apps |
 | `--grant-installed` | — | Discover installed `<app>_backend` instances in the running session and issue their protocol grants online |
-| `--work-dir DIR` | `/tmp/lcn-bc` | Isolated working/session root (keep short on macOS) |
+| `--work-dir DIR` | `/tmp/lcn-bc` | Isolated working/session root (keep short on macOS). An existing one must be your own directory and no link: the script runs programs from it, and stops otherwise |
 | `--node-flake REF` | `github:logos-co/logos-node-nim` | Flake ref for `lcn-node` and protocol modules (pass a local repo path to test local module changes) |
 | `--basecamp-flake REF` | this repo | Flake ref for Basecamp |
 | `--status` / `--stop` | — | Inspect or stop the session under `--work-dir` |

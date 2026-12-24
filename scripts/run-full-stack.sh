@@ -107,6 +107,16 @@ else
   exit 1
 fi
 
+# Programs are run from the work directory, also by --status, --stop and --grant-installed, and the
+# default one is where every user of the machine can make a directory. So one that is there already must
+# be this user's own, and no link to another place.
+while [ "$WORK_DIR" != "/" ] && [ "${WORK_DIR%/}" != "$WORK_DIR" ]; do WORK_DIR="${WORK_DIR%/}"; done
+if [ -L "$WORK_DIR" ] || { [ -e "$WORK_DIR" ] && { [ ! -d "$WORK_DIR" ] || [ ! -O "$WORK_DIR" ]; }; }; then
+  echo "Error: $WORK_DIR is not a directory of this user (a link, or somebody else's): nothing in it is run." >&2
+  echo "Remove it, or give another one with --work-dir." >&2
+  exit 1
+fi
+
 SESS="$WORK_DIR/s"
 USER_DIR="$WORK_DIR/u"
 NODE_DIR="$WORK_DIR/n"
@@ -408,14 +418,29 @@ NODE_PID=""
 RELAUNCH_PID=""
 LOGOSD_STARTED=0
 COMPLETE=0
+# lcn-node's own steps: the first INT is its clean stop, the second ends its logosd, the third kills it.
+# Then the node itself is killed, so that this script always ends.
+end_node() {
+  local n
+  for n in 1 2 3; do
+    kill -INT "$NODE_PID" 2>/dev/null || break
+    for _ in $(seq 1 20); do
+      kill -0 "$NODE_PID" 2>/dev/null || break 2
+      sleep 0.25
+    done
+    echo "  lcn-node (pid $NODE_PID) still runs $((n * 5)) s after the first signal" >&2
+  done
+  if kill -KILL "$NODE_PID" 2>/dev/null; then
+    echo "  lcn-node did not end and was killed. If its logosd still runs, stop it with:" >&2
+    echo "    '$CTL' --session-dir '$NODE_DIR/session' daemon stop --wait" >&2
+  fi
+  wait "$NODE_PID" 2>/dev/null || true
+}
 cleanup() {
   local rc=$?
   trap - EXIT
   trap '' HUP INT TERM
-  if [ -n "$NODE_PID" ]; then
-    kill -INT "$NODE_PID" 2>/dev/null || true
-    wait "$NODE_PID" 2>/dev/null || true
-  fi
+  if [ -n "$NODE_PID" ]; then end_node; fi
   if [ "$COMPLETE" = "0" ]; then
     if [ -n "$RELAUNCH_PID" ]; then
       kill "$RELAUNCH_PID" 2>/dev/null || true
