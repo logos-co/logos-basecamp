@@ -129,6 +129,7 @@ CAT_DIR="$WORK_DIR/cat"
 BUNDLE_LINK="$WORK_DIR/basecamp-out"
 BLOCKCHAIN_LCNBD="$WORK_DIR/blockchain_module.lcnbd"
 MODE_FILE="$WORK_DIR/mode"
+NETWORK_FILE="$WORK_DIR/network"
 
 find_logosctl() {
   if [ -x "$BUNDLE_LINK/bin/logosctl" ]; then
@@ -187,12 +188,19 @@ if [ "$ACTION" = "status" ]; then
 fi
 
 if [ "$ACTION" = "stop" ]; then
-  CTL="$(find_logosctl)"
-  if [ -d "$SESS" ]; then
-    "$CTL" --session-dir "$SESS" daemon stop --wait || true
+  if [ ! -d "$SESS" ]; then
+    echo "No session at $SESS: nothing to stop"
+    exit 0
   fi
-  echo "Stopped session at $SESS"
-  exit 0
+  CTL="$(find_logosctl)"
+  rc=0
+  "$CTL" --session-dir "$SESS" daemon stop --wait || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "Stopped session at $SESS"
+  else
+    echo "Error: daemon stop did not confirm that the session at $SESS ended (status $rc, its reason is above)" >&2
+  fi
+  exit "$rc"
 fi
 
 # Resolve Nix helper binaries (`lcn-pkg`, `lcn-viewstub`, `logos-qml-check`, `jq`).
@@ -417,7 +425,7 @@ fi
 # An app that reads from the node: opens the blockchain app through the shell, as a link does, and
 # compares what its backend shows with the node's own answer.
 check_node_app() {
-  local ctl="$1" mods link_root back view answer before after tip state first
+  local ctl="$1" mods link_root back view answer before after tip state first limit until
   ask() { ctl_out "$ctl" --session-dir "$SESS" --timeout 30s --json call "$@" | "$JQ" -ec '.result'; }
   node() { ask blockchain_module "$1" --instance blockchain; }
   app() { ask blockchain_ui_backend "$1" --instance "$back"; }
@@ -435,16 +443,26 @@ check_node_app() {
   ctl_out "$ctl" --session-dir "$SESS" --timeout 60s module wait blockchain_ui_view --instance "$view" --state ready >/dev/null
   echo "  [OK] the shell opened the app: backend $back, view $view"
 
-  # Twice: the app's tip lies between two answers of the node, and it rises.
+  # Twice: the app's tip lies between two answers of the node, and it rises. The second time comes with
+  # the node's next block: the devnet makes one a second, a live network takes longer.
+  limit=5
+  if [ "$NETWORK" != "devnet" ]; then limit=60; fi
   first=""
   for _ in 1 2; do
     before=$(node cryptarchia_info)
+    until=$((SECONDS + limit))
+    while [ -n "$first" ] && "$JQ" -e --argjson f "$first" '.height <= $f' <<< "$before" >/dev/null; do
+      [ "$SECONDS" -lt "$until" ] || bad "the node's own height did not rise above $first in $limit s ($NETWORK): $before"
+      sleep 1
+      before=$(node cryptarchia_info)
+    done
     app refresh_overview >/dev/null
     state=$(app get_view_state)
     after=$(node cryptarchia_info)
     tip=$("$JQ" -r '.tip_height' <<< "$state")
     "$JQ" -ne --argjson b "$before" --argjson s "$state" --argjson a "$after" --argjson n "$(node node_info)" \
-      '$s.sync_mode == "online" and $s.peer_id == $n.peer_id and $s.chain_id == $n.chain_id
+      '$s.sync_mode == "online" and $n.peer_id != null and $n.chain_id != null
+       and $s.peer_id == $n.peer_id and $s.chain_id == $n.chain_id
        and ($s.tip_height | tonumber) >= $b.height and ($s.tip_height | tonumber) <= $a.height' >/dev/null \
       || bad "the app does not show the node: node $before, app $state, node $after"
     echo "  [OK] the app shows the node's tip: height $tip, node $("$JQ" -r '.height' <<< "$before") to $("$JQ" -r '.height' <<< "$after")"
@@ -452,7 +470,6 @@ check_node_app() {
       [ "$tip" -gt "$first" ] || bad "the app's tip did not rise: $first, then $tip"
     fi
     first="$tip"
-    sleep 5
   done
 
   # The other way round: without the node the app must not go on as if nothing had happened.
@@ -479,6 +496,7 @@ check_node_app() {
 
 if [ "$ACTION" = "check-node-app" ]; then
   if [ -f "$MODE_FILE" ]; then MODE="$(cat "$MODE_FILE")"; fi
+  if [ -f "$NETWORK_FILE" ]; then NETWORK="$(cat "$NETWORK_FILE")"; fi
   [ "$MODE" = "with-node" ] || { echo "Error: this session has no node (--apps-only)" >&2; exit 2; }
   resolve_tools
   echo "== An app that reads from the node =="
@@ -547,6 +565,7 @@ rm -rf "$WORK_DIR"
 mkdir -p "$(dirname -- "$WORK_DIR")"
 mkdir -m 0700 "$WORK_DIR"
 echo "$MODE" > "$MODE_FILE"
+echo "$NETWORK" > "$NETWORK_FILE"
 mkdir -p "$USER_DIR" "$FILES_DIR" "$CAT_DIR/repo" "$CAT_DIR/objects" "$CAT_DIR/unpack"
 
 resolve_tools

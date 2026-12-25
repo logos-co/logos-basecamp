@@ -90,8 +90,8 @@ session. After a complete run `logosd` stays, until `--stop`.
 | `--work-dir DIR` | `/tmp/lcn-bc` | Isolated working/session root (keep short on macOS). An existing one must be your own directory and no link: the script runs programs from it, and stops otherwise |
 | `--node-flake REF` | `github:logos-co/logos-node-nim` | Flake ref for `lcn-node` and protocol modules (pass a local repo path to test local module changes) |
 | `--basecamp-flake REF` | this repo | Flake ref for Basecamp |
-| `--check-node-app` | — | In a running session with a node: open the blockchain app through the shell and compare what it shows with the node's own answer, twice, then once more with the blockchain module stopped (it is started again) |
-| `--status` / `--stop` | — | Inspect or stop the session under `--work-dir` |
+| `--check-node-app` | — | In a running session with a node: open the blockchain app through the shell and compare what it shows with the node's own answer, twice (the second time after the node's next block, for which it waits up to 5 s on `devnet` and 60 s on `testnet-0.4`), then once more with the blockchain module stopped (it is started again) |
+| `--status` / `--stop` | — | Inspect or stop the session under `--work-dir`; `--stop` ends with the status of `daemon stop` |
 
 ---
 

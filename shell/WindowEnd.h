@@ -62,6 +62,9 @@ void freeIfUntaken(QPointer<Part>& part)
 }
 
 // Frees a part that the window uses but does not own: now, or as soon as a late window is gone.
+// A late window frees it at its `destroyed`: after the window's own destructor, but before Qt deletes
+// the window's children and what the window's end posted for deletion. So no destructor of those may
+// call the part (the runtime client).
 template <class Part>
 void freeAfterWindow(QWidget* lateWindow, std::unique_ptr<Part> part)
 {
