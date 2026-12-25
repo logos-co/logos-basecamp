@@ -2,7 +2,7 @@
   description = "Logos Basecamp — Qt6 desktop host shell on logos-core-nim";
 
   inputs = {
-    logos-sdk-common.url = "github:logos-co/logos-sdk-common/fab4259a29eb64770e0b562e265af905c6b4cf82";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common/cef76dbea36646ac9cb585e67a00b587f967b336";
 
     # [G1142, G1159; G1210-G1219; Q4] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
     # Form A & Form B embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
@@ -10,29 +10,29 @@
     # Root nixpkgs follows it, never the reverse; its `logos-core-nim` follows ours so `logosd` and
     # `lcn-qt-host` share the exact post-C3 `carrier.cddl` digest (`b1a-shell-module-code-review.md`).
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/90caf50a1526248078025b2bc08cf440cdd4fbfb";
+      url = "github:logos-co/logos-qt-host/0f2154c3e4a3186156941c0dca3f2f3bcbd90f45";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
 
     # [G1170-G1173] Interface contracts for deployment UI (`consent_prompt`).
     logos-ui-contracts = {
-      url = "github:logos-co/logos-ui-contracts/f36ff00cc5049f8ed65f99fc8505e54f51530d0b";
+      url = "github:logos-co/logos-ui-contracts/35063335c2cb70c1ec2056fcc5390f11fc4b8b1c";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
     logos-sdk-cpp = {
-      url = "github:logos-co/logos-sdk-cpp/f25f36c736d559301ffb434e6a4be3fcc2d01f4e";
+      url = "github:logos-co/logos-sdk-cpp/226ea98ef0c185d613a346f07e22329008a4c0f3";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
     # Logos Core (C1 + C2 + C3 + G1248 + WS6-1 direct_static + Stage R-A view-host-sandbox removal).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/76962c383d7555be708ea2fc34e9b285145c024d";
+      url = "github:logos-co/logos-core-nim/f1f4a70028a7437799f957b1b5720422062f7bb6";
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/f926a1a6c50918a42d60f7c9e3d3b105ee5df502";
+      url = "github:logos-co/logosd-nim/2857cba2e570580e6b38a216ec0b5c4e5448f9bf";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
