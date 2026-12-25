@@ -594,7 +594,6 @@ if [ "$MODE" = "with-node" ]; then
   NODE_PID=""
 
   echo "  Merging Basecamp + lcn-node + extra protocol modules via logosctl builders..."
-  # What the merge leaves out of lcn-node's configuration is printed.
   ctl_out "$CTL" --json daemon config merge \
     --base "@$WORK_DIR/basecamp-config.cbor" \
     --overlay "@$NODE_DIR/session/daemon-config.cbor" \
@@ -605,11 +604,31 @@ if [ "$MODE" = "with-node" ]; then
     --exclude-policy-subjects lcn_call,logosctl \
     --auto-start \
     --widen-issuer lcn_call \
-    --out "$WORK_DIR/merged-config.cbor" | "$JQ" -r '.result.notes[]? | "  [MERGE] " + .'
+    --out "$WORK_DIR/merged-config.cbor" > "$WORK_DIR/merge.json"
+
+  # The session has to stop as lcn-node alone does: the preparations (storage, delivery and openmetrics
+  # end their work before the shutdown) and the time limits. The merge leaves these four out and names
+  # their values. The limits go in here, the preparations below, once the session is there.
+  left_out() {
+    "$JQ" -er --arg key "not taken: $1 " \
+      '[.result.notes[]? | select(startswith($key)) | ltrimstr($key)][0]' "$WORK_DIR/merge.json" || {
+      echo "Error: the merge does not name lcn-node's $1; without it the session stops otherwise than lcn-node" >&2
+      return 1
+    }
+  }
+  NODE_PREPARATIONS=$(left_out orchestration.preparations)
+  NODE_PREPARE_GRACE_MS=$(left_out orchestration.prepare_grace_ms)
+  NODE_STOP_DEADLINE_MS=$(left_out runtime.stop_deadline_ms)
+  NODE_SHUTDOWN_GRACE_MS=$(left_out runtime.shutdown_grace_ms)
+  # Everything else that the merge leaves out of lcn-node's configuration is printed.
+  "$JQ" -r '.result.notes[]? | select(test("^not taken: (orchestration\\.prepar|runtime\\.(stop_deadline|shutdown_grace)_ms )") | not)
+    | "  [MERGE] " + .' "$WORK_DIR/merge.json"
 
   ctl_out "$CTL" daemon config set-runtime \
     --file "$WORK_DIR/merged-config.cbor" \
     --startup-deadline-ms 300000 \
+    --stop-deadline-ms "$NODE_STOP_DEADLINE_MS" \
+    --shutdown-grace-ms "$NODE_SHUTDOWN_GRACE_MS" \
     --module-host "$MODULE_HOST" \
     --add-host-program "plain=${MODULE_HOST}:HOME,SSL_CERT_DIR,SSL_CERT_FILE,TMPDIR" >/dev/null
 
@@ -762,6 +781,13 @@ if [ "$MODE" = "with-node" ]; then
 
   rm -rf "$SESS"
   "$CTL" --session-dir "$SESS" init --config "@$WORK_DIR/merged-config.cbor" --development
+  # logosctl has no option for the preparations: they are written into the configuration's text form.
+  ctl_out "$CTL" --session-dir "$SESS" daemon config get --format diag --out "$WORK_DIR/session.diag" >/dev/null
+  "$JQ" -Rrse --arg prep "\"preparations\": $NODE_PREPARATIONS, \"prepare_grace_ms\": $NODE_PREPARE_GRACE_MS, " \
+    'split("\"orchestration\": {") | if length == 2 then join("\"orchestration\": {" + $prep) else error("no single orchestration section") end' \
+    "$WORK_DIR/session.diag" > "$WORK_DIR/session-prepared.diag"
+  ctl_out "$CTL" --session-dir "$SESS" daemon config set "@$WORK_DIR/session-prepared.diag" >/dev/null
+  echo "  [NODE] the stop is lcn-node's: preparations $NODE_PREPARATIONS"
   if [ -f "$NODE_DIR/session/state/modules/blockchain/keystore.yaml" ]; then
     mkdir -p "$SESS/state/modules/blockchain"
     chmod 0700 "$SESS/state/modules" "$SESS/state/modules/blockchain"

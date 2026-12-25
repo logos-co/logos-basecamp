@@ -51,8 +51,9 @@ step by step by hand — plus how to run the automated verification suites.
    `storage` config patch, extra modules, and `lcn_call` `issue` rule widening via first-class `logosctl` config
    builders (`daemon config merge`, `daemon config set-runtime`, `daemon config module-config --patch-json`,
    `daemon config add-module`, and `policy add-rule --file --merge-into-existing`), initializes the session, and
-   validates with `logosctl daemon config check`. The lines `[MERGE]` name what the merge leaves out of
-   `lcn-node`'s configuration.
+   validates with `logosctl daemon config check`. The session stops as `lcn-node` alone does: the script also takes
+   its stop limits and `orchestration.preparations`, so that `storage`, `delivery` and `openmetrics` end their work
+   before the shutdown. The lines `[MERGE]` name what the merge leaves out of `lcn-node`'s configuration.
 5. Registers the ephemeral dev key (`logosctl trust anchor add ... --development ...`), copies catalog objects
    into `<session>/state/local-store/` (`0600`), starts `logosd` + `basecamp_shell`, and loads the catalog
    (`logosctl catalog reload --storage local --file ...`, auto-computing the BLAKE3 digest).
