@@ -1,0 +1,77 @@
+#pragma once
+// The end of the shell's window, and of the parts the window was given.
+//
+// The window and its backend keep plain pointers to parts that the shell made. In Form B the Qt host
+// deletes the window, and it does so later while a nested event loop is open ([G1109]). So a part
+// that the window uses has to live until the window is gone, and must not be deleted twice.
+#include "../app/lcn/WorkerThreads.h"
+#include "../app/views/FormBViewManager.h"
+
+#include <QAccessible>
+#include <QCoreApplication>
+#include <QEvent>
+#include <QObject>
+#include <QPointer>
+#include <QWidget>
+
+#include <memory>
+#include <utility>
+
+namespace logos::shell {
+
+// How long the shell waits for its own threads before the parts they call go.
+inline constexpr int kWorkersWaitMs = 1500;
+
+// Hides the window and ends it: by the Qt host in Form B, here in Form A. Null when it is gone,
+// otherwise the window that the Qt host deletes later.
+template <class Window>
+QPointer<Window> endWindow(std::unique_ptr<Window>& window, logos::views::FormBViewManager* formB)
+{
+    const auto runDeferredDeletes = [] {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::processEvents();
+    };
+    QPointer<Window> late(window.get());
+    if (window) {
+        window->hide();
+        runDeferredDeletes();
+    }
+    const bool byQtHost = formB && formB->isRunning();
+    if (!byQtHost && formB) formB->shutdown();
+    if (byQtHost || window) {
+        auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent*) {});
+        if (byQtHost) {
+            // The Qt host owns the window from here on.
+            formB->teardownWindow(window.release(), nullptr);
+        } else {
+            window.reset();
+        }
+        runDeferredDeletes();
+        QAccessible::installUpdateHandler(previousHandler);
+    }
+    return late;
+}
+
+// The window's backend takes the intents host as its child and deletes it. The shell deletes it only
+// when nobody took it: a start that ended before there was a window.
+template <class Part>
+void freeIfUntaken(QPointer<Part>& part)
+{
+    if (part && !part->parent()) delete part.data();
+    part.clear();
+}
+
+// Frees a part that the window uses but does not own: now, or as soon as a late window is gone.
+template <class Part>
+void freeAfterWindow(QWidget* lateWindow, std::unique_ptr<Part> part)
+{
+    if (!lateWindow || !part) return;
+    QObject::connect(lateWindow, &QObject::destroyed,
+                     [kept = std::shared_ptr<Part>(std::move(part))]() mutable {
+                         // The window's end may have started a thread that still calls the part.
+                         (void)logos::lcn::workers::waitAll(kWorkersWaitMs);
+                         kept.reset();
+                     });
+}
+
+}  // namespace logos::shell

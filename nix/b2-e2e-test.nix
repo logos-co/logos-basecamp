@@ -268,6 +268,15 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   }
   trap cleanup EXIT
 
+  # A stop ends every Module Host by itself. logosd.log starts anew with each logosd.
+  assert_no_host_crash() {
+    [ -s "$SESS/logs/logosd.log" ] || { echo "FAIL: no logosd.log after: $1"; exit 1; }
+    if grep -a 'ended unexpectedly' "$SESS/logs/logosd.log"; then
+      echo "FAIL: a Module Host crashed by the end of: $1"
+      exit 1
+    fi
+  }
+
   find_pids_by_exe() {
     local want
     want=$(readlink -f "$1")
@@ -438,6 +447,7 @@ PY
     if ! pgrep -f "$SESS" >/dev/null 2>&1; then break; fi
     sleep 0.25
   done
+  assert_no_host_crash "the first stop"
   sleep 0.25
 
   PUBKEY_HEX=$(tr -d '\r\n' < "${appsCatalog}/pubkey.hex")
@@ -678,6 +688,7 @@ PY
     ps -ef || true
     exit 1
   fi
+  assert_no_host_crash "the last stop"
 
   echo "=== B2 WAVE 3 ALL-8-APPS LINUX FORM A E2E TEST: ALL 5 STAGES PASSED! ==="
   mkdir -p "$out"

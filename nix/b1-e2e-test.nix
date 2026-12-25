@@ -397,6 +397,15 @@ pkgs.runCommand "logos-basecamp-b1-e2e-test" {
   }
   trap cleanup EXIT
 
+  # A stop ends every Module Host by itself. logosd.log starts anew with each logosd.
+  assert_no_host_crash() {
+    [ -s "$SESS/logs/logosd.log" ] || { echo "FAIL: no logosd.log after: $1"; exit 1; }
+    if grep -a 'ended unexpectedly' "$SESS/logs/logosd.log"; then
+      echo "FAIL: a Module Host crashed by the end of: $1"
+      exit 1
+    fi
+  }
+
   find_pid_by_exe() {
     local want
     want=$(readlink -f "$1")
@@ -487,6 +496,7 @@ pkgs.runCommand "logos-basecamp-b1-e2e-test" {
     if ! pgrep -f "$BUNDLE/bin/logosd" >/dev/null 2>&1; then break; fi
     sleep 0.25
   done
+  assert_no_host_crash "the first stop"
   PUBKEY_HEX=$(tr -d '\r\n' < "${probeFixture}/pubkey.hex")
   CAT_HEX=$(tr -d '\r\n' < "${probeFixture}/catalog.hex")
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" trust anchor add \
@@ -658,6 +668,7 @@ PY
     ps -ef || true
     exit 1
   fi
+  assert_no_host_crash "the last stop"
 
   echo "=== B1-A LIVE LINUX FORM A E2E TEST: ALL 5 STAGES PASSED! ==="
   mkdir -p "$out"

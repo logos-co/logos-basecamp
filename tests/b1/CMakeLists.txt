@@ -194,3 +194,27 @@ if(WIN32)
     target_link_libraries(tst_form_b_trusted_dialog PRIVATE ws2_32 advapi32 bcrypt)
 endif()
 add_test(NAME tst_form_b_trusted_dialog COMMAND tst_form_b_trusted_dialog)
+
+# 7. tst_window_end (the end of the shell's window: what the window was given is freed once, and only
+#    after the window; Form A, Form B, Form B while a nested event loop is open, and no window)
+add_executable(tst_window_end
+    tst_window_end.cpp
+    ../../shell/WindowEnd.h
+    ../../app/views/FormBViewManager.h
+    ../../app/views/FormBViewManager.cpp
+    ../../app/lcn/WorkerThreads.h
+    ../../app/lcn/WorkerThreads.cpp
+)
+target_include_directories(tst_window_end PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../shell"
+    "${LCN_QT_HOST_INCLUDE_DIR}"
+)
+target_link_libraries(tst_window_end PRIVATE
+    LcnQt::guard_headers
+    LcnQt::embed
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Widgets
+)
+add_test(NAME tst_window_end COMMAND tst_window_end)

@@ -85,6 +85,7 @@ add_library(basecamp_shell SHARED
     BasecampShellModule.cpp
     ShellRuntimeAdapter.h
     ShellRuntimeAdapter.cpp
+    WindowEnd.h
 
     ../app/window.h
     ../app/window.cpp

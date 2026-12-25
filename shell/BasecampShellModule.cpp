@@ -1,5 +1,6 @@
 #include "BasecampShellModule.h"
 #include "ShellRuntimeAdapter.h"
+#include "WindowEnd.h"
 
 #include "../app/MainUIBackend.h"
 #include "../app/PluginLoader.h"
@@ -961,39 +962,17 @@ public:
         m_consent.reset();
 
         // 4. Hide and destroy the shell Window. Under Form B (`[G1109]`),
-        //    `FormBSurfaceRegistry::teardown_embedder` takes ownership of `m_window` (deleting it
-        //    immediately or deferring until any nested QEventLoop unwinds), so release `m_window`
-        //    into `teardownWindow` rather than touching or resetting it afterwards (UAF / double-free).
-        if (m_window) {
-            m_window->hide();
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-            QCoreApplication::processEvents();
-        }
-        if (m_formB && m_formB->isRunning()) {
-            auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent*) {});
-            m_formB->teardownWindow(m_window.release(), nullptr);
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-            QCoreApplication::processEvents();
-            QAccessible::installUpdateHandler(previousHandler);
-        } else {
-            if (m_formB) {
-                m_formB->shutdown();
-            }
-            if (m_window) {
-                auto previousHandler = QAccessible::installUpdateHandler([](QAccessibleEvent*) {});
-                m_window.reset();
-                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-                QCoreApplication::processEvents();
-                QAccessible::installUpdateHandler(previousHandler);
-            }
-        }
-        (void)logos::lcn::workers::waitAll(1500);
-        m_intentsHost.reset();
+        //    `FormBSurfaceRegistry::teardown_embedder` takes ownership of `m_window` and deletes it
+        //    immediately, or later when a nested QEventLoop is open. What the window uses lives
+        //    until then (WindowEnd.h).
+        const QPointer<Window> lateWindow = logos::shell::endWindow(m_window, m_formB.get());
+        (void)logos::lcn::workers::waitAll(logos::shell::kWorkersWaitMs);
+        logos::shell::freeIfUntaken(m_intentsHost);
         m_formB.reset();
 #if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
         m_formA.reset();
 #endif
-        m_core.reset();
+        logos::shell::freeAfterWindow(lateWindow, std::move(m_core));
         m_runtime.reset();
         logos::dialogs::setDefaultTrustDialogHook({});
     }
@@ -1146,7 +1125,7 @@ private:
         const QString intentsRootPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.root"));
         if (QFileInfo::exists(intentsDescPath) && QFileInfo::exists(intentsRootPath) && m_runtime) {
             QPointer<ShellRuntimeAdapter> rt(m_runtime.get());
-            m_intentsHost = std::make_unique<IntentsModuleHost>(
+            m_intentsHost = new IntentsModuleHost(
                 [rt](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
                     auto finishJson = [&reply](const QVariantMap& map) {
                         reply(QString::fromUtf8(
@@ -1334,13 +1313,15 @@ private:
         }
         hostProfile.intentsModule = (m_intentsHost != nullptr);
 
+        // A late window (Form B, WindowEnd.h) may outlive this controller.
+        QPointer<ShellWindowController> shell(this);
         m_window = std::make_unique<Window>(
             m_core.get(),
             hostProfile,
-            m_intentsHost.get(),
+            m_intentsHost.data(),
             /*parent=*/nullptr,
             m_hostTable,
-            [this]() { triggerQuit(); });
+            [shell]() { if (shell) shell->triggerQuit(); });
         m_window->installEventFilter(this);
 
         const int launchW = static_cast<int>(m_config.window_width.value_or(0u));
@@ -1349,8 +1330,8 @@ private:
             m_window->setLaunchSize(launchW, launchH);
         }
 
-        m_window->setLinkRaiseHandler([this]() {
-            if (m_window) m_window->restoreWindow();
+        m_window->setLinkRaiseHandler([shell]() {
+            if (shell && shell->m_window) shell->m_window->restoreWindow();
         });
 
         // 5. Wire `ConsentPromptService` (`CONSENT-PROMPT.md` §2) parented to the real Window,
@@ -1575,7 +1556,7 @@ private:
 
     std::unique_ptr<ShellRuntimeAdapter> m_runtime;
     std::unique_ptr<logos::lcn::LcnCoreRuntime> m_core;
-    std::unique_ptr<IntentsModuleHost> m_intentsHost;
+    QPointer<IntentsModuleHost> m_intentsHost;  // the window's backend owns it once there is a window
     std::unique_ptr<Window> m_window;
     std::unique_ptr<logos::lcn::ConsentPromptService> m_consent;
     std::unique_ptr<logos::views::FormBViewManager> m_formB;
