@@ -73,6 +73,11 @@ step by step by hand — plus how to run the automated verification suites.
 The script stops what it started when it does not get to its end (an error, Ctrl+C): `lcn-node`, and `logosd` with the
 session. After a complete run `logosd` stays, until `--stop`.
 
+> [!NOTE]
+> **What `devnet` is here:** a chain of one node on this machine, with no real peers: the blockchain module makes every
+> block itself, storage has no bootstrap node, and nothing answers at the address of the LEZ sequencer. A run shows that
+> the modules and apps work together, not that they work with a network; for that take `--network testnet-0.4`.
+
 ### Script options
 
 | Flag | Default | Description |
@@ -243,7 +248,7 @@ logosctl policy add-rule --file merged.cbor --merge-into-existing --kind issue -
 ## 3. Automated Test Suites & CI Gates
 
 ```bash
-# Full verification suite for the current host platform (64 checks on x86_64-linux, 31 on aarch64-darwin)
+# Full verification suite for the current host platform (39 checks on x86_64-linux, 21 on aarch64-darwin)
 nix flake check --no-update-lock-file
 
 # Unit, QML, mock, and QML guard checks
