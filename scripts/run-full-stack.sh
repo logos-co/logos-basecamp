@@ -17,7 +17,7 @@ MODE="with-node"           # with-node | apps-only
 NETWORK="devnet"           # devnet | testnet-0.4
 FORM_B_LINUX=0             # 1 = build/run Linux .#app-form-b (zero Wayland)
 NO_INSTALL=0               # 1 = load catalog only, let user click Install in UI
-ACTION="run"               # run | grant-installed | status | stop
+ACTION="run"               # run | grant-installed | check-node-app | status | stop
 WORK_DIR="/tmp/lcn-bc"
 NODE_FLAKE="github:logos-co/logos-node-nim"
 BASECAMP_FLAKE="$REPO_ROOT"
@@ -39,6 +39,8 @@ Modes:
 Actions:
   --grant-installed     Discover already-installed <app>_backend instances and wire
                         their protocol + consent_prompt + intents_module grants online
+  --check-node-app      Open the blockchain app in a running session with a node, and check that
+                        what it shows comes from the node (stops and starts the blockchain module)
   --status              Show logosctl status, policy revision, modules, routes, and Form B group ui
   --stop                Stop the running logosd session under --work-dir
 
@@ -57,6 +59,7 @@ Examples:
   ./scripts/run-full-stack.sh --network devnet
   ./scripts/run-full-stack.sh --network testnet-0.4 --form-b
   ./scripts/run-full-stack.sh --no-install && ./scripts/run-full-stack.sh --grant-installed
+  ./scripts/run-full-stack.sh --check-node-app
   ./scripts/run-full-stack.sh --status
   ./scripts/run-full-stack.sh --stop
 EOF
@@ -70,6 +73,7 @@ while [ $# -gt 0 ]; do
     --form-b)          FORM_B_LINUX=1; shift ;;
     --no-install)      NO_INSTALL=1; shift ;;
     --grant-installed) ACTION="grant-installed"; shift ;;
+    --check-node-app)  ACTION="check-node-app"; shift ;;
     --status)          ACTION="status"; shift ;;
     --stop)            ACTION="stop"; shift ;;
     --work-dir)        WORK_DIR="${2:?missing value for --work-dir}"; shift 2 ;;
@@ -410,6 +414,79 @@ if [ "$ACTION" = "grant-installed" ]; then
   exit 0
 fi
 
+# An app that reads from the node: opens the blockchain app through the shell, as a link does, and
+# compares what its backend shows with the node's own answer.
+check_node_app() {
+  local ctl="$1" mods link_root back view answer before after tip state first
+  ask() { ctl_out "$ctl" --session-dir "$SESS" --timeout 30s --json call "$@" | "$JQ" -ec '.result'; }
+  node() { ask blockchain_module "$1" --instance blockchain; }
+  app() { ask blockchain_ui_backend "$1" --instance "$back"; }
+  bad() { echo "FAIL: $*" >&2; exit 1; }
+
+  mods=$(ctl_out "$ctl" --session-dir "$SESS" --json module ls)
+  back=$("$JQ" -r '.result.modules[] | select(.module == "blockchain_ui_backend") | .instance' <<< "$mods")
+  view=$("$JQ" -r '.result.modules[] | select(.module == "blockchain_ui_view") | .instance' <<< "$mods")
+  [ -n "$back" ] && [ -n "$view" ] || bad "the blockchain app is not installed in this session"
+
+  link_root="$(tr -d '\r\n' < "$BUNDLE_LINK/share/logos-basecamp/contracts/basecamp_shell_link.root")"
+  answer=$(ask basecamp_shell open_link --instance shell --contract "$link_root" url=basecamp://app/logos-blockchain-ui)
+  "$JQ" -e '.accepted == true' <<< "$answer" >/dev/null || bad "the shell did not open the app: $answer"
+  ctl_out "$ctl" --session-dir "$SESS" --timeout 60s module wait blockchain_ui_backend --instance "$back" --state ready >/dev/null
+  ctl_out "$ctl" --session-dir "$SESS" --timeout 60s module wait blockchain_ui_view --instance "$view" --state ready >/dev/null
+  echo "  [OK] the shell opened the app: backend $back, view $view"
+
+  # Twice: the app's tip lies between two answers of the node, and it rises.
+  first=""
+  for _ in 1 2; do
+    before=$(node cryptarchia_info)
+    app refresh_overview >/dev/null
+    state=$(app get_view_state)
+    after=$(node cryptarchia_info)
+    tip=$("$JQ" -r '.tip_height' <<< "$state")
+    "$JQ" -ne --argjson b "$before" --argjson s "$state" --argjson a "$after" --argjson n "$(node node_info)" \
+      '$s.sync_mode == "online" and $s.peer_id == $n.peer_id and $s.chain_id == $n.chain_id
+       and ($s.tip_height | tonumber) >= $b.height and ($s.tip_height | tonumber) <= $a.height' >/dev/null \
+      || bad "the app does not show the node: node $before, app $state, node $after"
+    echo "  [OK] the app shows the node's tip: height $tip, node $("$JQ" -r '.height' <<< "$before") to $("$JQ" -r '.height' <<< "$after")"
+    if [ -n "$first" ]; then
+      [ "$tip" -gt "$first" ] || bad "the app's tip did not rise: $first, then $tip"
+    fi
+    first="$tip"
+    sleep 5
+  done
+
+  # The other way round: without the node the app must not go on as if nothing had happened.
+  ctl_out "$ctl" --session-dir "$SESS" module stop blockchain_module --instance blockchain >/dev/null
+  answer=$(app refresh_overview) || answer=null
+  state=$(app get_view_state) || state=null
+  ctl_out "$ctl" --session-dir "$SESS" module start blockchain_module --instance blockchain >/dev/null
+  ctl_out "$ctl" --session-dir "$SESS" --timeout 90s module wait blockchain_module --instance blockchain --state ready >/dev/null
+  "$JQ" -ne --argjson r "$answer" --argjson s "$state" '$r.failure != null and $s.sync_mode == "offline"' >/dev/null \
+    || bad "the blockchain module was stopped and the app did not show it: $answer, $state"
+  echo "  [OK] with the blockchain module stopped the app says offline: $("$JQ" -c '.failure' <<< "$answer")"
+
+  # The module runs again, and the app has to find it by itself.
+  for _ in $(seq 1 30); do
+    answer=$(app refresh_overview) || answer=null
+    if "$JQ" -e '.sync_mode == "online"' <<< "$answer" >/dev/null; then
+      echo "  [OK] the module runs again and the app shows height $("$JQ" -r '.tip_height' <<< "$answer")"
+      return 0
+    fi
+    sleep 1
+  done
+  bad "the blockchain module runs again and the app does not show it after 30 s: $answer"
+}
+
+if [ "$ACTION" = "check-node-app" ]; then
+  if [ -f "$MODE_FILE" ]; then MODE="$(cat "$MODE_FILE")"; fi
+  [ "$MODE" = "with-node" ] || { echo "Error: this session has no node (--apps-only)" >&2; exit 2; }
+  resolve_tools
+  echo "== An app that reads from the node =="
+  check_node_app "$(find_logosctl)"
+  echo "Done."
+  exit 0
+fi
+
 # ── Main run flow ──────────────────────────────────────────────────────────
 # What this run started, stopped again when it does not get to its end (an error, Ctrl+C):
 # lcn-node, which runs only until its configuration is written, and logosd, which stays only
@@ -601,7 +678,7 @@ if [ "$MODE" = "with-node" ]; then
     --host-program plain \
     --module-host "$MODULE_HOST" \
     --startup-deadline-ms 300000 \
-    --exclude-policy-subjects lcn_call,logosctl \
+    --exclude-policy-subjects logosctl \
     --auto-start \
     --widen-issuer lcn_call \
     --out "$WORK_DIR/merged-config.cbor" > "$WORK_DIR/merge.json"

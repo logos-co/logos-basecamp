@@ -32,6 +32,9 @@ step by step by hand — plus how to run the automated verification suites.
 # After installing apps in the UI, wire their backend -> protocol / consent / intents grants:
 ./scripts/run-full-stack.sh --grant-installed
 
+# Check in the running session that an app shows what the node says
+./scripts/run-full-stack.sh --check-node-app
+
 # Inspect or stop the running session
 ./scripts/run-full-stack.sh --status
 ./scripts/run-full-stack.sh --stop
@@ -54,6 +57,8 @@ step by step by hand — plus how to run the automated verification suites.
    validates with `logosctl daemon config check`. The session stops as `lcn-node` alone does: the script also takes
    its stop limits and `orchestration.preparations`, so that `storage`, `delivery` and `openmetrics` end their work
    before the shutdown. The lines `[MERGE]` name what the merge leaves out of `lcn-node`'s configuration.
+   `logosctl call` keeps the rights that it has with `lcn-node`: in this session the command line can also spend and
+   use the node's keys. It still can never open Basecamp's prompt for a secret (`consent_prompt`).
 5. Registers the ephemeral dev key (`logosctl trust anchor add ... --development ...`), copies catalog objects
    into `<session>/state/local-store/` (`0600`), starts `logosd` + `basecamp_shell`, and loads the catalog
    (`logosctl catalog reload --storage local --file ...`, auto-computing the BLAKE3 digest).
@@ -80,6 +85,7 @@ session. After a complete run `logosd` stays, until `--stop`.
 | `--work-dir DIR` | `/tmp/lcn-bc` | Isolated working/session root (keep short on macOS). An existing one must be your own directory and no link: the script runs programs from it, and stops otherwise |
 | `--node-flake REF` | `github:logos-co/logos-node-nim` | Flake ref for `lcn-node` and protocol modules (pass a local repo path to test local module changes) |
 | `--basecamp-flake REF` | this repo | Flake ref for Basecamp |
+| `--check-node-app` | — | In a running session with a node: open the blockchain app through the shell and compare what it shows with the node's own answer, twice, then once more with the blockchain module stopped (it is started again) |
 | `--status` / `--stop` | — | Inspect or stop the session under `--work-dir` |
 
 ---
@@ -221,7 +227,7 @@ All offline daemon-config, policy, permission, and trust operations use `logosct
 logosctl daemon config merge --base @basecamp-config.cbor --overlay @node-config.cbor \
   --modules storage,lez_rln,rln,membership_alloc,delivery,blockchain,openmetrics \
   --host-program plain --module-host /path/to/logos-module-host --startup-deadline-ms 300000 \
-  --exclude-policy-subjects lcn_call,logosctl --auto-start --widen-issuer lcn_call --out merged.cbor
+  --exclude-policy-subjects logosctl --auto-start --widen-issuer lcn_call --out merged.cbor
 logosctl daemon config set-runtime --file merged.cbor --startup-deadline-ms 300000 \
   --module-host /path/to/logos-module-host --add-host-program "plain=/path/to/logos-module-host:HOME,SSL_CERT_DIR,SSL_CERT_FILE,TMPDIR"
 logosctl daemon config module-config --file merged.cbor storage --patch-json '{"files":{"import_roots":["/tmp/files"],"export_roots":["/tmp/files"]}}'
