@@ -1,7 +1,7 @@
 .pragma library
 
-// The values of include/logos/installer/Types.h, for code that has no
-// generated enums at hand. tests/cpp/tst_types.cpp keeps the two equal.
+// Enum values matching include/logos/installer/core/Types.hpp.
+// Append only; never renumber.
 
 var InstallStatus = {
     NotInstalled: 0,
@@ -50,4 +50,21 @@ var DownloadSource = {
     GitHub: 2,
     Storage: 3,
     LocalFile: 4
+}
+
+var ErrorType = {
+    NoError: 0,
+    NoPackagesSelected: 3,
+    PackageManagerNotConnected: 4,
+    UninstallFailed: 5,
+    PackageNotUninstallable: 6,
+    LocalPackageInvalid: 7
+}
+
+var ProgressType = {
+    IdleState: 0,
+    Started: 2,
+    InProgress: 3,
+    Completed: 4,
+    ProgressFailed: 5
 }
