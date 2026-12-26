@@ -83,10 +83,13 @@ inline QString shellErrorOf(const QString& code) {
 }
 
 // `invoke_intent`'s parameters for one of the shell's own requests: the intent and its params as
-// `params_cbor` (deterministic CBOR; none when there are none). Nullopt when the params do not
-// encode. Never a link: it has no `from_link` (Fable's F1, K3). A link goes by invokeLinkParams.
-inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, const QVariantMap& params) {
+// `params_cbor` (deterministic CBOR; none when there are none), and the module it is for as
+// `target_provider`, when there is one. Nullopt when the params do not encode. Never a link: it has
+// no `from_link` (Fable's F1, K3). A link goes by invokeLinkParams.
+inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, const QVariantMap& params,
+                                                     const QString& targetProvider = {}) {
     QVariantMap p{{QStringLiteral("intent"), intent}};
+    if (!targetProvider.isEmpty()) p.insert(QStringLiteral("target_provider"), targetProvider);
     if (!params.isEmpty()) {
         const auto enc = logos::qt::CborVariantCodec::encodeFromVariant(params);
         if (!enc) return std::nullopt;

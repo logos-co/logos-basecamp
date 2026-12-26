@@ -37,6 +37,9 @@ public:
     // Thin wrappers over ICoreRuntime.
     QStringList knownModules() const;
     QStringList loadedModules() const;
+    // Whether an instance of `module` runs. loadedModules() has the instances' names, which need
+    // not be their modules'.
+    bool moduleRuns(const QString& module) const;
     bool loadModule(const QString& name);
     void loadModuleInBackground(const QString& name, std::function<void(bool)> done);
     logos::integrity::Preflight lastRefusal(const QString& name) const;

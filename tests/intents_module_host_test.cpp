@@ -160,6 +160,49 @@ private:
     }
 };
 
+// basecamp_shell's way to the module: a route that ends with the instance it was opened to. A call
+// without one fails.
+class FakeRoute {
+public:
+    explicit FakeRoute(FakeModule& m) : m_module(m) {}
+
+    bool moduleRuns = true;
+    bool open = false;
+    int asked = 0;           // how often the host asked for a route
+    int withoutRoute = 0;    // calls that had none
+
+    IntentsModuleHost::Connect connect()
+    {
+        return [this](std::function<void(bool)> done) {
+            ++asked;
+            open = moduleRuns;
+            done(open);
+        };
+    }
+
+    IntentsModuleHost::Call call()
+    {
+        return [this, call = m_module.call()](const QString& method, const QVariantList& args,
+                                              IntentsModuleHost::Reply done) {
+            if (open) {
+                call(method, args, std::move(done));
+                return;
+            }
+            ++withoutRoute;
+            done(QStringLiteral("{\"ok\":false,\"error\":\"failed\"}"));
+        };
+    }
+
+    void moduleStops()
+    {
+        m_module.restart();
+        moduleRuns = open = false;
+    }
+
+private:
+    FakeModule& m_module;
+};
+
 class FakePresenter : public IntentPresenter {
 public:
     QSet<QString> loaded;
@@ -416,6 +459,12 @@ private slots:
     void aFailedReloadLeavesNothingToAsk();
     void aFailedReloadSaysWhetherItIsTriedAgain();
     void aModuleThatCantBeClaimedAgainIsGivenUp();
+
+    void aHostWithARouteDeclaresBeforeItHasTheRole();
+    void aStartThatTakesLongUsesNoReload();
+    void aReloadOpensItsRouteBeforeItAsks();
+    void aClaimWithoutARouteIsNotALostRole();
+    void basecampsOwnRequestNamesItsProvider();
 
     void nothingWaitsForTheModule();
     void onePullAtATime();
@@ -1910,6 +1959,147 @@ void TestIntentsModuleHost::aFailedReloadSaysWhetherItIsTriedAgain()
     }
     QVERIFY(log.sentWhenLogged(QStringLiteral("off for this session")) >= 0);
     QVERIFY(!host.takeReload(false));
+}
+
+// The window tells the host what it is while the route is still being opened; the module hears it
+// after the claim, and the request that waited there is shown.
+void TestIntentsModuleHost::aHostWithARouteDeclaresBeforeItHasTheRole()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    QSignalSpy shown(&host, &IntentsModuleHost::chooserRequested);
+    std::function<void(bool)> opened;
+    host.setConnect([&](std::function<void(bool)> done) { opened = std::move(done); });
+    host.connectAndClaim();
+    host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
+    host.setInstalled(QJsonArray());
+    host.pullWork();
+    QCOMPARE(route.withoutRoute, 0);
+    QVERIFY(m.sent.isEmpty());
+
+    m.work.append(item("choose", "w1"));
+    route.open = true;
+    opened(true);
+    QCOMPARE(m.methods(), (QStringList{QStringLiteral("claim"), QStringLiteral("declare_shell"),
+                                       QStringLiteral("set_installed"), QStringLiteral("next_work")}));
+    QVERIFY(host.isReady());
+    QCOMPARE(shown.count(), 1);
+}
+
+// The list of what runs is looked at every 2 s. A start that takes longer than three of those
+// looks is no stop, and all three reloads are left when one comes.
+void TestIntentsModuleHost::aStartThatTakesLongUsesNoReload()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    route.moduleRuns = false;
+    IntentsModuleHost host(route.call());
+    host.setConnect(route.connect());
+    host.setSyncRetryMs(1, 4);
+    host.connectAndClaim();
+    for (int look = 0; look < 5; ++look) QVERIFY(!host.takeReload(/*moduleRunning=*/false));
+    QTRY_VERIFY(route.asked >= 5);
+    QVERIFY(!host.isClaimed());
+
+    route.moduleRuns = true;
+    QTRY_VERIFY(host.isClaimed());
+    QCOMPARE(m.claims, 1);
+    for (int stop = 0; stop < 3; ++stop) {
+        QVERIFY(host.takeReload(false));
+        route.moduleStops();
+        route.moduleRuns = true;
+        host.reloadFinished(true);
+        QVERIFY(host.isClaimed());
+    }
+    QVERIFY(!host.takeReload(false));
+    // Off for the session: it is not asked for a route any more either.
+    const int asked = route.asked;
+    QTest::qWait(20);
+    QCOMPARE(route.asked, asked);
+}
+
+void TestIntentsModuleHost::aReloadOpensItsRouteBeforeItAsks()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
+    host.setConnect(route.connect());
+    host.connectAndClaim();
+    host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
+    host.setInstalled(QJsonArray());
+    QVERIFY(host.isReady());
+
+    QVERIFY(host.takeReload(false));
+    route.moduleStops();
+    route.moduleRuns = true;
+    m.sent.clear();
+    host.reloadFinished(true);
+    QCOMPARE(route.withoutRoute, 0);
+    QCOMPARE(route.asked, 2);
+    QCOMPARE(m.methods(), (QStringList{QStringLiteral("next_work"), QStringLiteral("claim"),
+                                       QStringLiteral("declare_shell"), QStringLiteral("set_installed"),
+                                       QStringLiteral("next_work")}));
+    QVERIFY(host.isReady());
+    QCOMPARE(lost.count(), 0);
+}
+
+// The module's configuration names the shell as its presenter: with no route there is only nobody
+// to ask yet. What was open closes meanwhile.
+void TestIntentsModuleHost::aClaimWithoutARouteIsNotALostRole()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
+    QSignalSpy dismissed(&host, &IntentsModuleHost::chooserDismissed);
+    host.setConnect(route.connect());
+    host.setSyncRetryMs(1, 4);
+    host.connectAndClaim();
+    host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
+    host.setInstalled(QJsonArray());
+    m.work.append(item("choose", "w1"));
+    host.pullWork();
+    QVERIFY(host.ownsChoice(QStringLiteral("w1")));
+
+    QVERIFY(host.takeReload(false));
+    route.moduleStops();
+    host.reloadFinished(true);   // started, and not ready for a route yet
+    QVERIFY(!host.isClaimed());
+    QCOMPARE(dismissed.count(), 1);
+    QTRY_VERIFY(route.asked >= 4);
+    route.moduleRuns = true;
+    QTRY_VERIFY(host.isReady());
+    QCOMPARE(m.claims, 2);
+    QCOMPARE(lost.count(), 0);
+    QCOMPARE(route.withoutRoute, 0);
+}
+
+// A request that nobody provides would wait in the module until it expires. A link names nobody:
+// it is not the shell's own.
+void TestIntentsModuleHost::basecampsOwnRequestNamesItsProvider()
+{
+    FakeModule m;
+    IntentsModuleHost host(m.call());
+    host.setDefaultProvider([](const QString& intent) {
+        return intent == QStringLiteral("apps.install") ? QStringLiteral("app_manager_ui_backend") : QString();
+    });
+    makeReady(host);
+    QVERIFY(asks(host, QStringLiteral("apps.install"), {{QStringLiteral("name"), QStringLiteral("wallet")}}));
+    QVERIFY(asks(host, QStringLiteral("apps.search"), {}));
+    const QList<Sent> sent = m.calls(QStringLiteral("shell_request"));
+    QCOMPARE(sent.size(), 2);
+    QCOMPARE(sent[0].args.value(3).toString(), QStringLiteral("app_manager_ui_backend"));
+    QCOMPARE(sent[1].args.size(), 3);
+
+    const auto named = logos::intents::invokeIntentParams(QStringLiteral("apps.install"), {},
+                                                          QStringLiteral("app_manager_ui_backend"));
+    QVERIFY(named);
+    QCOMPARE(named->value(QStringLiteral("target_provider")).toString(), QStringLiteral("app_manager_ui_backend"));
+    const auto open = logos::intents::invokeIntentParams(QStringLiteral("apps.search"), {});
+    QVERIFY(open);
+    QVERIFY(!open->contains(QStringLiteral("target_provider")));
 }
 
 // Basecamp's own requests need the module to know the shell and what is

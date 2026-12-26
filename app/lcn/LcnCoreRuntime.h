@@ -136,6 +136,8 @@ public:
     void start() override;
     QStringList knownModules() const override;
     QStringList loadedModules() const override;
+    // Whether an instance of `module` runs, whatever the instance is called.
+    bool moduleRuns(const QString& module) const;
     bool loadModule(const QString& name, LoadPolicy policy = LoadPolicy::RequiredDeps) override;
     bool unloadModule(const QString& name, bool withDependents = false) override;
     QString registerModuleFile(const QString& path) override;

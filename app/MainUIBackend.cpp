@@ -920,9 +920,10 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     return receivers;
 }
 
+// Once, as the window is built, so that no connection doubles. The claim may come later, and again
+// after each restart of the module: the host then sends what it was told here.
 void MainUIBackend::wireIntentsModule()
 {
-    if (!m_intentsHost->isClaimed()) return;
 #ifdef ENABLE_QML_INSPECTOR
     m_intentsHost->setAcceptSynthesizedInput(true);
 #endif
@@ -986,7 +987,9 @@ void MainUIBackend::wireIntentsModule()
     // as the fallback.
     {
         auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
-        logos::lcn::ShellClient* shell = lcn ? lcn->shellClient() : nullptr;
+        // Only a node with a `ui_views` section has that connection. basecamp_shell itself hears the
+        // events on its own route; asking for the connection there would hold this thread for 10 s.
+        logos::lcn::ShellClient* shell = lcn && lcn->uiViews().present ? lcn->shellClient() : nullptr;
         IntentsEventFeed::Subscribe subscribe;
         IntentsEventFeed::Unsubscribe unsubscribe;
         IntentsEventFeed::Generation generation;
@@ -1053,9 +1056,7 @@ void MainUIBackend::wireIntentsModule()
 
 void MainUIBackend::keepIntentsModuleRunning()
 {
-    if (!m_intentsHost->takeReload(
-            m_coreModuleManager->loadedModules().contains(QStringLiteral("intents_module"))))
-        return;
+    if (!m_intentsHost->takeReload(m_coreModuleManager->moduleRuns(QStringLiteral("intents_module")))) return;
     qWarning() << "intents_module stopped; loading it again";
     QPointer<IntentsModuleHost> host(m_intentsHost);
     m_coreModuleManager->loadModuleInBackground(QStringLiteral("intents_module"), [host](bool loaded) {

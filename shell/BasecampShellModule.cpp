@@ -1182,7 +1182,7 @@ private:
                             ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object().toVariantMap()
                             : QVariantMap{};
                         const auto p = logos::intents::invokeIntentParams(
-                            args.size() > 1 ? args.at(1).toString() : QString(), asked);
+                            args.size() > 1 ? args.at(1).toString() : QString(), asked, args.value(3).toString());
                         if (!p) {
                             finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("bad_request")}});
                             return;
@@ -1248,6 +1248,10 @@ private:
                                 return;
                             }
                             if (!ok || res.contains(QStringLiteral("failure"))) {
+                                const QString why = ok
+                                    ? res.value(QStringLiteral("failure")).toMap().value(QStringLiteral("message")).toString()
+                                    : QString::fromStdString(err);
+                                qWarning().noquote() << "intents_module:" << rpcMethod << "refused:" << why;
                                 reply(QString());
                                 return;
                             }
@@ -1285,21 +1289,19 @@ private:
                             m_intentsHost->checkShellRequests();
                         }
                     });
-            QPointer<ShellWindowController> self(this);
-            m_runtime->openIntentsRouteAsync(
-                intentsDescPath, intentsRootPath,
-                [self](bool ok, const QString& err) {
-                    if (!self || !self->m_intentsHost) return;
-                    if (!ok) {
-                        qWarning().noquote() << "basecamp_shell: intents_module S1 route unavailable:" << err;
-                        return;
-                    }
-                    self->m_intentsHost->claim([](bool claimed) {
-                        if (!claimed) {
-                            qWarning() << "basecamp_shell: intents_module presenter claim refused";
-                        }
-                    });
+            // The route ends with the module, so a new one comes before each claim. The window does
+            // not wait for either: `wireIntentsModule()` below declares to a host that has neither yet.
+            m_intentsHost->setConnect([rt, intentsDescPath, intentsRootPath](std::function<void(bool)> done) {
+                if (!rt) {
+                    done(false);
+                    return;
+                }
+                rt->openIntentsRouteAsync(intentsDescPath, intentsRootPath, [done](bool ok, const QString& err) {
+                    if (!ok) qWarning().noquote() << "basecamp_shell: intents_module S1 route unavailable:" << err;
+                    done(ok);
                 });
+            });
+            m_intentsHost->connectAndClaim();
         }
 
         // 4. Construct REAL Basecamp `Window` -> `plugins/main_ui/main_ui.so` (`mainUIPluginShell` ->

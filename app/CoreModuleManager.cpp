@@ -121,6 +121,12 @@ QStringList CoreModuleManager::loadedModules() const
     return m_core->loadedModules();
 }
 
+bool CoreModuleManager::moduleRuns(const QString& module) const
+{
+    auto* lcn = lcnRuntime();
+    return lcn ? lcn->moduleRuns(module) : m_core->loadedModules().contains(module);
+}
+
 bool CoreModuleManager::loadModule(const QString& name)
 {
     return loadPreflighted(name, logos::integrity::preflight(*m_core, name, m_installedModulesRoot));

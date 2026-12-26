@@ -78,9 +78,12 @@ QStringList manifestRevisions(const QJsonArray& packages)
 IntentsModuleHost::IntentsModuleHost(Call call, QObject* parent)
     : QObject(parent)
     , m_call(std::move(call))
+    , m_claimTimer(new QTimer(this))
     , m_syncTimer(new QTimer(this))
 {
     m_clock.start();
+    m_claimTimer->setSingleShot(true);
+    connect(m_claimTimer, &QTimer::timeout, this, &IntentsModuleHost::connectAndClaim);
     m_syncTimer->setSingleShot(true);
     connect(m_syncTimer, &QTimer::timeout, this, &IntentsModuleHost::sync);
 }
@@ -112,10 +115,46 @@ void IntentsModuleHost::claim(std::function<void(bool)> done)
         m_presenterId = m_secret.isEmpty() ? QString() : r.value(QStringLiteral("presenter_id")).toString();
         if (m_secret.isEmpty()) qWarning() << "intents_module: could not claim the presenter role";
         if (done) done(isClaimed());
+        if (!isClaimed()) return;
+        m_claimedOnce = true;
+        m_claimDelayMs = m_syncRetryMs;
+        // The window declares what it is without waiting for the claim: that goes now, and then the
+        // requests made before anyone presented them are pulled.
+        if (m_shellDeclared) m_workWaiting = true;
+        sync();
     });
 }
 
+void IntentsModuleHost::connectAndClaim()
+{
+    if (!m_connect || m_shuttingDown) return;
+    m_claimTimer->stop();
+    const quint64 attempt = ++m_connects;
+    QPointer<IntentsModuleHost> self(this);
+    m_connect([self, attempt](bool connected) {
+        if (!self || self->m_shuttingDown || attempt != self->m_connects) return;
+        if (connected) self->checkClaim();
+        else self->claimLater();
+    });
+}
+
+// Nothing is asked of a module that can't be reached meanwhile.
+void IntentsModuleHost::claimLater()
+{
+    forgetInstance();
+    qWarning() << "intents_module: not connected as its presenter; trying again in" << m_claimDelayMs << "ms";
+    m_claimTimer->start(m_claimDelayMs);
+    m_claimDelayMs = std::min(m_claimDelayMs * 2, m_syncRetryCapMs);
+}
+
+// The connection went with the instance it was to, so a new one comes before any question.
 void IntentsModuleHost::restarted()
+{
+    if (m_connect) connectAndClaim();
+    else checkClaim();
+}
+
+void IntentsModuleHost::checkClaim()
 {
     if (!isClaimed()) {
         reclaim();
@@ -131,16 +170,19 @@ void IntentsModuleHost::restarted()
 void IntentsModuleHost::reclaim()
 {
     forgetInstance();
-    claim([this](bool claimed) {
+    claim([this, again = m_claimedOnce](bool claimed) {
+        if (!claimed && m_connect) {
+            claimLater();
+            return;
+        }
         if (!claimed) {
             m_gaveUp = true;
             emit presenterRoleLost();
             return;
         }
         // Said, and its work pulled, once it knows what the old instance did.
-        m_reclaimed = true;
+        m_reclaimed = again;
         m_workWaiting = true;
-        sync();
     });
 }
 
@@ -149,6 +191,8 @@ void IntentsModuleHost::reclaim()
 void IntentsModuleHost::forgetInstance()
 {
     ++m_generation;
+    ++m_connects;
+    m_claimTimer->stop();
     for (const std::function<void()>& dropped : std::exchange(m_inFlight, {}))
         if (dropped) dropped();
     m_syncing = false;
@@ -197,8 +241,9 @@ void IntentsModuleHost::sync()
         return;
     }
     if (m_installedSent && !m_installedAcked) {
-        syncStep(QStringLiteral("set_installed"), compact(m_installed), m_installedVersion, &m_installedVersion,
-                 &m_installedAcked);
+        syncStep(QStringLiteral("set_installed"), compact(m_installed), [this, version = m_installedVersion]() {
+            if (m_installedVersion == version) m_installedAcked = true;
+        });
         return;
     }
     m_syncDelayMs = m_syncRetryMs;
@@ -213,13 +258,12 @@ void IntentsModuleHost::sync()
     if (m_workWaiting) pullWork();
 }
 
-// Taken only while still the latest: a newer declaration or list, set while
-// this one was on its way, goes next.
-void IntentsModuleHost::syncStep(const QString& method, const QString& payload, quint64 version,
-                                 const quint64* current, bool* acked)
+// `taken` counts it only while still the latest: a newer declaration or list,
+// set while this one was on its way, goes next.
+void IntentsModuleHost::syncStep(const QString& method, const QString& payload, std::function<void()> taken)
 {
     m_syncing = true;
-    callJson(method, {m_secret, payload}, [this, method, version, current, acked](const QJsonObject& r) {
+    callJson(method, {m_secret, payload}, [this, method, taken = std::move(taken)](const QJsonObject& r) {
         m_syncing = false;
         if (!r.value(QStringLiteral("ok")).toBool()) {
             qWarning().noquote() << "intents_module:" << method << "not taken; sending it again in"
@@ -229,7 +273,7 @@ void IntentsModuleHost::syncStep(const QString& method, const QString& payload, 
             failWaitingRequests();
             return;
         }
-        if (*current == version) *acked = true;
+        taken();
         sync();
     });
 }
@@ -237,6 +281,7 @@ void IntentsModuleHost::syncStep(const QString& method, const QString& payload, 
 bool IntentsModuleHost::takeReload(bool moduleRunning)
 {
     if (moduleRunning || m_reloading || m_shuttingDown || m_gaveUp) return false;
+    if (m_connect && !m_claimedOnce) return false;
     if (m_reloads >= kMaxReloads) {
         // Off for the session: nothing is asked of a module that isn't there.
         if (isClaimed()) qWarning() << "intents_module stopped again; it is off for this session";
@@ -287,6 +332,7 @@ void IntentsModuleHost::setInstalled(const QJsonArray& packages)
 void IntentsModuleHost::shutdown()
 {
     m_shuttingDown = true;
+    m_claimTimer->stop();
     // By handle and receipt, as get_intent_result: a requester's call, no secret. Their results are
     // heard by nobody now; what waits for them is going too.
     const QHash<QString, QString> receipts = std::exchange(m_shellReceipts, {});
@@ -331,10 +377,13 @@ void IntentsModuleHost::sendShellRequest(const QString& intent, const QVariantMa
     const auto failed = [done]() {
         if (done) done(failedEnvelope());
     };
+    QVariantList args{m_secret, intent, compact(QJsonObject::fromVariantMap(params))};
+    // Without its provider named, a request nobody provides stays pending until it expires.
+    const QString target = !link && m_defaultProvider ? m_defaultProvider(intent) : QString();
+    if (!target.isEmpty()) args.append(target);
     // Two methods, so the call that sets `from_link` (main.cpp: invokeLinkParams) is never the
     // shell's own one (invokeIntentParams), whatever the params hold.
-    callJson(link ? QStringLiteral("link_request") : QStringLiteral("shell_request"),
-             {m_secret, intent, compact(QJsonObject::fromVariantMap(params))},
+    callJson(link ? QStringLiteral("link_request") : QStringLiteral("shell_request"), args,
              [this, intent, done, failed](const QJsonObject& r) {
                  const QString handle = r.value(QStringLiteral("handle")).toString();
                  if (!r.value(QStringLiteral("ok")).toBool() || handle.isEmpty()) {

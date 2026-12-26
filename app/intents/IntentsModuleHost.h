@@ -52,7 +52,8 @@ public:
     // Whether the package `module` comes from shipped with Basecamp.
     using RequesterBundled = std::function<bool(const QString& module)>;
     // The module Basecamp's own request for `intent` goes to, with no chooser,
-    // when it is one of those offered; "" for none.
+    // when it is one of those offered; "" for none. The request names it, so
+    // intents_module refuses at once (`unavailable`) when it provides nothing.
     using DefaultProvider = std::function<QString(const QString& intent)>;
 
     explicit IntentsModuleHost(Call call, QObject* parent = nullptr);
@@ -64,6 +65,18 @@ public:
     void setAppOfModule(AppOfModule appOf) { m_appOfModule = std::move(appOf); }
     void setRequesterBundled(RequesterBundled bundled) { m_requesterBundled = std::move(bundled); }
     void setDefaultProvider(DefaultProvider provider) { m_defaultProvider = std::move(provider); }
+
+    // Makes a new connection to intents_module; `done` says whether there is one. For a presenter
+    // whose connection ends with the module (basecamp_shell's own route), which is also the one the
+    // module's configuration names (G985): nobody else can hold the role. So a claim that fails is
+    // tried again, with a new connection, after 1 s, then twice as long each time, up to a minute,
+    // and presenterRoleLost() never comes. Not set: every call brings its own connection, and a
+    // claim that fails after a restart is a lost role.
+    using Connect = std::function<void(std::function<void(bool connected)> done)>;
+    void setConnect(Connect connect) { m_connect = std::move(connect); }
+    // Connects, then claims, until it has both. What was declared before goes to the module then,
+    // and the work that waited there is pulled. Only with setConnect().
+    void connectAndClaim();
 
     // Basecamp's own request through intents_module, as the shell: only for what the person did in the
     // shell (Fable's condition on the shell's own intents). A link never comes here: `invoke_intent`
@@ -107,7 +120,7 @@ public:
     bool isReady() const;
     void setSyncRetryMs(int firstMs, int capMs = 60 * 1000)
     {
-        m_syncRetryMs = m_syncDelayMs = firstMs;
+        m_syncRetryMs = m_syncDelayMs = m_claimDelayMs = firstMs;
         m_syncRetryCapMs = capMs;
     }
     // intents_module was loaded again after it stopped. A new instance is
@@ -117,10 +130,12 @@ public:
 
     // Whether intents_module, seen not running, should be loaded again: not
     // while a reload is under way, not once shutdown began, at most 3 times
-    // a session. True takes the reload; reloadFinished() ends it. One that
-    // fails leaves no module to ask until the next, on the next change to
-    // what runs, and counts towards the 3; past the last, intents through
-    // the module are off for the session.
+    // a session. With setConnect(), not before the first claim either: until
+    // then the module is still starting, and connectAndClaim() waits for it.
+    // True takes the reload; reloadFinished() ends it. One that fails leaves
+    // no module to ask until the next, on the next change to what runs, and
+    // counts towards the 3; past the last, intents through the module are off
+    // for the session.
     bool takeReload(bool moduleRunning);
     void reloadFinished(bool loaded);
     // Basecamp is quitting: nothing restarts the module, and the shell's own requests still pending
@@ -224,18 +239,24 @@ private:
     void noteListed(const QJsonArray& items);
     void finishShellRequest(const QString& handle, const QVariantMap& envelope);
     void forgetInstance();
+    void checkClaim();
+    void claimLater();
     void reclaim();
     void sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done, bool link);
     void request(const QString& intent, const QVariantMap& params, ResultFn done, bool link);
     void failWaitingRequests();
     void sync();
-    void syncStep(const QString& method, const QString& payload, quint64 version, const quint64* current,
-                  bool* acked);
+    void syncStep(const QString& method, const QString& payload, std::function<void()> taken);
     void maybeReturn(const QJsonObject& completed);
     bool mayReturn(const QString& requester, const QString& provider) const;
     void noteReturn();
 
     Call m_call;
+    Connect m_connect;
+    QTimer* m_claimTimer = nullptr;
+    int m_claimDelayMs = 1000;          // before the next connectAndClaim(), if this one fails
+    quint64 m_connects = 0;             // which attempt, so an older one's answer doesn't count
+    bool m_claimedOnce = false;
     QString m_attention = QStringLiteral("bundled");
     QString m_secret;
     QString m_presenterId;

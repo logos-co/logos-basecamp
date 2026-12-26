@@ -1137,6 +1137,12 @@ QStringList LcnCoreRuntime::loadedModules() const {
     return out;
 }
 
+bool LcnCoreRuntime::moduleRuns(const QString& module) const {
+    refreshCacheInternal();
+    return std::any_of(m_cachedModules.cbegin(), m_cachedModules.cend(),
+                       [&module](const ModuleRecordInfo& m) { return m.running && m.module == module; });
+}
+
 QString LcnCoreRuntime::resolveModuleNameFor(const QString& instanceOrModule) const {
     for (const auto& m : m_cachedModules) {
         if (m.instance == instanceOrModule || m.module == instanceOrModule) {
