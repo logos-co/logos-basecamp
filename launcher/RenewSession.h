@@ -48,7 +48,7 @@ public:
         std::uint32_t leftOut = 0;       // what the person had set and no longer holds
         logos::builtin::InstanceNames names;
     };
-    // With the lock, and while no logosd runs. `package.held`, `.mark` and `.states` are filled in here.
+    // With the lock, and while no logosd runs. `package.held`, `.mark` and what it asks logosctl are filled in here.
     Outcome renew(RenewalInput package);
 
     // The start's logosd ended before it answered: puts the configuration before back where that is possible.
@@ -60,7 +60,9 @@ public:
 private:
     std::optional<SessionMark> markOf(const Bytes& held, bool* readable) const;
     std::optional<std::vector<StateEntry>> states(std::string* why);
-    bool setConfiguration(const Bytes& config, std::string* why);
+    std::optional<std::vector<InstanceState>> shown(const std::string& instance, std::string* why);
+    // `verb`: "check", or "set" to take its place.
+    bool giveConfiguration(const std::string& verb, const Bytes& config, std::string* why);
 
     std::filesystem::path session_;
     std::string logosctl_;

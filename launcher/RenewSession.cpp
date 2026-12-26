@@ -117,15 +117,24 @@ std::optional<std::vector<StateEntry>> RenewSession::states(std::string* why) {
     return all;
 }
 
-bool RenewSession::setConfiguration(const Bytes& config, std::string* why) {
+std::optional<std::vector<InstanceState>> RenewSession::shown(const std::string& instance, std::string* why) {
+    ProcessCommand c{logosctl_, {"--session-dir", session_.string(), "--json", "state", "show"}, "", false};
+    if (!instance.empty()) c.args.push_back(instance);
+    const ProcessResult r = run_(c);
+    auto all = r.exitCode == 0 ? parseStateShow(r.stdOut) : std::nullopt;
+    if (!all) *why = r.exitCode == 0 ? "logosctl's answer has another form than this Logos Basecamp knows" : saidBy(r);
+    return all;
+}
+
+bool RenewSession::giveConfiguration(const std::string& verb, const Bytes& config, std::string* why) {
     const fs::path file = session_ / kNextConfig;
     if (!files_.write(file, config)) {
         *why = "cannot write " + file.string();
         return false;
     }
-    // Not to be ended in the middle: the mark has to follow.
+    // `set` is not to be ended in the middle: the mark has to follow.
     const ProcessResult r =
-        run_({logosctl_, {"--session-dir", session_.string(), "daemon", "config", "set", "@" + file.string()}, "", true});
+        run_({logosctl_, {"--session-dir", session_.string(), "daemon", "config", verb, "@" + file.string()}, "", verb == "set"});
     drop(file);
     if (r.exitCode != 0) *why = saidBy(r);
     return r.exitCode == 0;
@@ -152,6 +161,11 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
     drop(session_ / kNextMark);
     drop(session_ / kNextConfig);
     in.states = [this](std::string* why) { return states(why); };
+    in.shown = [this](const std::string& instance, std::string* why) { return shown(instance, why); };
+    in.fits = [this](const Bytes& config) {
+        std::string why;
+        return giveConfiguration("check", config, &why);
+    };
 
     const Renewal plan = planRenewal(in);
     if (!plan.refused.empty()) return refuse(plan.refused);
@@ -173,7 +187,7 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
     }
     std::string why;
     if (!files_.write(session_ / kNextMark, mark)) return refuse("cannot write " + (session_ / kNextMark).string());
-    if (!setConfiguration(plan.mark.held, &why)) {
+    if (!giveConfiguration("set", plan.mark.held, &why)) {
         drop(session_ / kNextMark);
         if (!kept.empty()) drop(kept);
         return refuse("logosd does not take this package's configuration: " + why);
@@ -189,7 +203,16 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
         out.said.push_back(line);
     }
     out.parts = static_cast<std::uint32_t>(plan.renewed.size());
-    out.leftOut = static_cast<std::uint32_t>(plan.rulesByHand);
+    const auto listed = [](const std::vector<PersonsSetting>& all) {
+        std::string s;
+        for (const PersonsSetting& one : all) s += (s.empty() ? "" : ", ") + describe(one);
+        return s;
+    };
+    if (!plan.renewed.empty() && !plan.kept.empty()) out.said.push_back("Kept as it was set: " + listed(plan.kept));
+    if (!plan.leftOut.empty())
+        out.said.push_back("Left out, since this version does not take what was set: " + listed(plan.leftOut) +
+                           ". A setting is the version's own now, and a permission is denied.");
+    out.leftOut = static_cast<std::uint32_t>(plan.rulesByHand + plan.leftOut.size());
     if (!kept.empty()) out.said.push_back("The configuration that this session had is kept in " + kept);
     if (plan.rulesByHand > 0u)
         out.said.push_back(std::to_string(plan.rulesByHand) + " access rule" + (plan.rulesByHand == 1u ? "" : "s") +
@@ -205,7 +228,7 @@ std::string RenewSession::goBack(std::string_view why) {
     if (!all) return "\nThe session keeps the new configuration, since its stored states cannot be read: " + failed;
     if (!canGoBack(*m, *all))
         return "\nThe session keeps the new configuration, since stored states have moved to it already. Start Logos Basecamp again.";
-    if (!setConfiguration(m->before->held, &failed)) return "\nThe former configuration could not be put back: " + failed;
+    if (!giveConfiguration("set", m->before->held, &failed)) return "\nThe former configuration could not be put back: " + failed;
     if (m->before->mark.empty()) drop(session_ / kMark);
     else (void)files_.write(session_ / kMark, m->before->mark);
     // The core's N-1: a state that an update moved cannot move again before what has it now has run once.

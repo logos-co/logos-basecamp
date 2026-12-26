@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -79,6 +80,16 @@ struct Session {
     std::optional<SessionMark> mark;
     std::vector<StateEntry> states;
     int asked = 0;
+    // What the Runtime keeps of an instance, and what a person changes there.
+    struct Kept {
+        std::map<std::string, Bytes> permissions;
+        bool permissionsChanged = false;
+        Bytes value, given;   // now, and what the file gave last
+    };
+    std::map<std::string, Kept> kept;
+    std::string unusable, unread;               // the reader's answers that stop a start
+    std::set<std::string> refused = {};         // settings that logosd does not take, by name
+    int read = 0, checked = 0;
 
     explicit Session(const Package& p, bool marked = true) {
         DaemonConfigSpec spec = p.spec();
@@ -117,7 +128,71 @@ struct Session {
             if (m.find("state_assignment") && name.find("https") == std::string::npos && !state(name))
                 states.push_back({name, name, true, false});
         }
+        const Value* permissions = c.find("permissions");
+        const Value* initial = permissions ? permissions->find("initial") : nullptr;
+        for (const Value& m : c.find("modules")->items()) {
+            const std::string name(m.find("instance")->text_view());
+            const Value* given = m.find("provisioned_configuration");
+            const Bytes value = given ? Bytes(given->data().begin(), given->data().end()) : Bytes();
+            if (kept.count(name) == 0u) {   // its first permissions come from the file, or are logosd's own
+                Kept k{{{"logos-core-nim.host-ambient", {0xA0}}}, false, value, value};
+                if (initial)
+                    for (const Value& e : initial->items())
+                        if (e.find("instance")->text_view() == name) k.permissions = listed(e);
+                kept[name] = k;
+            } else if (kept[name].given != value) {
+                kept[name].value = kept[name].given = value;
+            }
+        }
+        if (const Value* transfers = c.find("state_transfers"))
+            for (const Value& t : transfers->items()) kept.erase(std::string(t.find("from")->text_view()));
         if (mark) mark->before.reset();
+    }
+    static std::map<std::string, Bytes> listed(const Value& entry) {
+        std::map<std::string, Bytes> out;
+        for (const Value& p : entry.find("permissions")->items())
+            out[std::string(p.find("permission")->text_view())] =
+                Bytes(p.find("constraints")->data().begin(), p.find("constraints")->data().end());
+        return out;
+    }
+    // A person, while logosd runs.
+    void put(const std::string& instance, const std::string& key, std::optional<Value> value) {
+        Value all = *logos::sdk::cbor::decode(kept.at(instance).value);
+        std::erase_if(all.entries(), [&key](const Entry& e) { return e.key.text_view() == key; });
+        if (value) all.entries().push_back(Entry{Value::text(key), *value});
+        kept.at(instance).value = logos::sdk::cbor::encode(all);
+    }
+    void permit(const std::string& instance, const std::string& permission, std::optional<Bytes> constraints) {
+        Kept& k = kept.at(instance);
+        k.permissionsChanged = true;
+        if (constraints) k.permissions[permission] = *constraints;
+        else k.permissions.erase(permission);
+    }
+    // What a new instance gets from the file.
+    std::string value(const std::string& instance) const {
+        const Value c = config();
+        for (const Value& m : c.find("modules")->items()) {
+            if (m.find("instance")->text_view() != instance) continue;
+            std::string out;
+            const Value v = *logos::sdk::cbor::decode(m.find("provisioned_configuration")->data());
+            for (const Entry& e : v.entries())
+                out += std::string(e.key.text_view()) + "=" +
+                       (e.value.is(Kind::Text) ? std::string(e.value.text_view()) : std::to_string(e.value.arg())) + " ";
+            return out;
+        }
+        return "none";
+    }
+    std::string permissions(const std::string& instance) const {
+        const Value c = config();
+        const Value* initial = c.find("permissions")->find("initial");
+        if (initial)
+            for (const Value& e : initial->items())
+                if (e.find("instance")->text_view() == instance) {
+                    std::string out;
+                    for (const auto& [name, constraints] : listed(e)) out += name.substr(15) + ":" + std::to_string(constraints.size()) + " ";
+                    return "[" + out + "]";
+                }
+        return "logosd's";
     }
     Renewal plan(const Package& p, const std::string& version = "2", std::set<std::string> fresh = {}) {
         const DaemonConfigSpec spec = p.spec();
@@ -132,6 +207,38 @@ struct Session {
         in.states = [this](std::string*) {
             ++asked;
             return std::optional(states);
+        };
+        in.shown = [this](const std::string& named, std::string* why) -> std::optional<std::vector<InstanceState>> {
+            ++read;
+            const Value file = config();
+            if (!unread.empty()) {
+                *why = unread;
+                return std::nullopt;
+            }
+            std::vector<InstanceState> all;
+            for (const auto& [name, k] : kept) {
+                if (!named.empty() && name != named) continue;
+                InstanceState i;
+                i.instance = name;
+                i.providers = {{filled(9), "p-" + name}};
+                i.permissions = k.permissions;
+                i.permissionsChanged = k.permissionsChanged;
+                Bytes provided;
+                for (const Value& m : file.find("modules")->items())
+                    if (m.find("instance")->text_view() == name && m.find("provisioned_configuration"))
+                        provided = Bytes(m.find("provisioned_configuration")->data().begin(),
+                                         m.find("provisioned_configuration")->data().end());
+                i.configurationChanged = k.value != k.given && provided == k.given;
+                i.unusable = name == unusable;
+                if (!named.empty()) i.value = k.value;
+                all.push_back(i);
+            }
+            return all;
+        };
+        in.fits = [this](const Bytes& bytes) {
+            ++checked;
+            const std::string text(bytes.begin(), bytes.end());
+            return std::none_of(refused.begin(), refused.end(), [&text](const std::string& r) { return text.find(r) != text.npos; });
         };
         return planRenewal(in);
     }
@@ -355,6 +462,194 @@ void whatIsThePersonsStays() {
 }
 
 // A session from before the marks: its package's parts are renewed too, and what no package wrote stays.
+const std::string kDisplay = "logos-core-nim.display", kAmbient = "logos-core-nim.host-ambient";
+
+void whatAPersonSetOnABuiltIn() {
+    Session s{Package{}};
+    EQ(s.value("intents"), std::string("me=intents "));
+    // Nothing is read as long as nothing is written.
+    s.start(Package{});
+    EQ(s.read + s.checked, 0);
+    // Nobody has changed anything: one look, and no value is asked for.
+    s.start(Package{.build = 2});
+    EQ(s.read, 1);
+    EQ(s.checked, 0);
+    EQ(s.value("intents_g2") + s.permissions("intents_g2"), std::string("me=intents_g2 logosd's"));
+
+    s.put("intents_g2", "limit", Value::uint(7u));
+    s.put("intents_g2", "other", Value::text("local_store_g2"));   // an instance, by the name that it has now
+    s.permit("intents_g2", kDisplay, Bytes{0xA1, 1, 2});
+    s.permit("local_store_g2", kAmbient, std::nullopt);
+    // The same package from another place takes nothing back.
+    s.start(Package{.at = "/mnt/two", .build = 2});
+    EQ(s.value("intents_g2"), std::string("me=intents_g2 limit=7 other=local_store_g2 "));
+    assert(s.kept.at("intents_g2").value == s.kept.at("intents_g2").given);
+    // An update, and one more: the instances are new each time.
+    for (const std::string g : {"_g3", "_g4"}) {
+        const Renewal r = s.start(Package{.build = static_cast<std::uint8_t>(g[2] - '0')});
+        EQ(s.value("intents" + g), "me=intents" + g + " limit=7 other=local_store" + g + " ");
+        EQ(s.permissions("intents" + g), std::string("[display:3 host-ambient:1 ]"));
+        EQ(s.permissions("local_store" + g), std::string("[]"));
+        EQ(s.permissions("https_fetch" + g), std::string("logosd's"));
+        assert(r.kept.size() == 4u && r.leftOut.empty());
+        // Nothing is written by a start that has nothing new.
+        assert(!s.plan(Package{.build = static_cast<std::uint8_t>(g[2] - '0')}).write);
+    }
+    // Set back to the package's own, and taken away: neither is a difference any more.
+    s.put("intents_g4", "limit", std::nullopt);
+    s.permit("local_store_g4", kAmbient, Bytes{0xA0});
+    s.start(Package{.build = 5});
+    EQ(s.value("intents_g5"), std::string("me=intents_g5 other=local_store_g5 "));
+    EQ(s.permissions("local_store_g5"), std::string("logosd's"));
+    // The person's stands also where the package has a value of its own, and where the person took the package's away.
+    s.put("intents_g5", "me", Value::text("mine"));
+    s.put("local_store_g5", "me", std::nullopt);
+    s.start(Package{.build = 6});
+    EQ(s.value("intents_g6"), std::string("me=mine other=local_store_g6 "));
+    EQ(s.value("local_store_g6"), std::string());
+
+    // An update that no logosd took: what the file says of the person stands, whatever the older value is.
+    s.set(Package{.build = 7});
+    s.start(Package{.build = 8});
+    EQ(s.value("intents_g7"), std::string("me=mine other=local_store_g7 "));
+    EQ(s.permissions("intents_g7"), std::string("[display:3 host-ambient:1 ]"));
+
+    // A built-in that a package does not have keeps them for a later one.
+    const Renewal without = s.start(Package{.build = 9, .without = {"intents"}});
+    assert(without.leftOut.empty() && s.mark->leftOut.size() == 3u);
+    s.start(Package{.build = 10});
+    EQ(s.value("intents_g8"), std::string("me=mine other=local_store_g9 "));
+    EQ(s.permissions("intents_g8"), std::string("[display:3 host-ambient:1 ]"));
+    assert(s.mark->leftOut.empty());
+
+    // From before the marks.
+    Session old{Package{}, false};
+    old.put("intents", "limit", Value::uint(7u));
+    old.permit("local_store", kAmbient, std::nullopt);
+    old.start(Package{.build = 2});
+    EQ(old.value("intents_g2") + old.permissions("local_store_g2"), std::string("me=intents_g2 limit=7 []"));
+}
+
+void whatNoLongerFits() {
+    Session s{Package{}};
+    s.put("intents", "limit", Value::uint(7u));
+    s.put("intents", "gone", Value::uint(1u));
+    s.permit("intents", kDisplay, Bytes{0xA1, 1, 2});
+    s.permit("intents", kAmbient, Bytes{0xA1, 'o', 'l', 'd'});
+    // Each is left out alone and named. The package's own holds for a setting; a permission is denied.
+    s.refused = {"gone", "old"};
+    const Renewal r = s.start(Package{.build = 2});
+    EQ(s.value("intents_g2") + s.permissions("intents_g2"), std::string("me=intents_g2 limit=7 [display:3 ]"));
+    assert(r.kept.size() == 2u && r.leftOut.size() == 2u);
+    EQ(describe(r.leftOut[0]) + ", " + describe(r.leftOut[1]),
+       std::string("the setting gone of intents, the permission logos-core-nim.host-ambient of intents"));
+    // The next package does not take them either, and the one after it does.
+    assert(s.start(Package{.build = 3}).leftOut == r.leftOut);
+    EQ(s.permissions("intents_g3"), std::string("[display:3 ]"));
+    s.refused = {};
+    assert(s.start(Package{.build = 4}).leftOut.empty() && s.mark->leftOut.empty());
+    EQ(s.value("intents_g4") + s.permissions("intents_g4"),
+       std::string("me=intents_g4 gone=1 limit=7 [display:3 host-ambient:4 ]"));
+    // Not when the person has decided on the permissions since: then what they left denied stays denied.
+    s.refused = {"old"};
+    s.start(Package{.build = 5});
+    s.permit("intents_g5", kDisplay, std::nullopt);
+    s.refused = {};
+    s.start(Package{.build = 6});
+    EQ(s.permissions("intents_g6"), std::string("[]"));
+    assert(s.mark->leftOut.empty());
+
+    // A package whose own configuration logosd refuses: nothing is left out for that.
+    s.refused = {"modules"};
+    assert(s.plan(Package{.build = 7}).leftOut.empty());
+}
+
+void whatAnInstanceWasMadeWith() {
+    // An older package gave `intents` a permission more. The instance stays as it is with one that does not.
+    Session s{Package{}};
+    const auto more = [](Bytes& bytes) {
+        Value v = *logos::sdk::cbor::decode(bytes);
+        const auto one = [](const std::string& p) {
+            return Value::map({Entry{Value::text("constraints"), Value::bytes({0xA0u})}, Entry{Value::text("permission"), Value::text(p)}});
+        };
+        v.find_mut("permissions")->entries().push_back(
+            Entry{Value::text("initial"),
+                  Value::array({Value::map({Entry{Value::text("instance"), Value::text("intents")},
+                                            Entry{Value::text("module"), Value::text("intents_module")},
+                                            Entry{Value::text("permissions"), Value::array({one(kDisplay), one(kAmbient)})}})})});
+        bytes = logos::sdk::cbor::encode(v);
+    };
+    more(s.held);
+    more(s.mark->held);
+    more(s.mark->packaged);
+    s.kept.at("intents").permissions[kDisplay] = {0xA0};
+    s.start(Package{.at = "/mnt/two"});
+    EQ(s.permissions("intents"), std::string("logosd's"));
+    s.start(Package{.at = "/mnt/three"});
+    assert(s.mark->made.size() == 1u && s.mark->made.count("intents") == 1u);
+    // The person takes the other one away. The first was never the person's: a new instance does not get it.
+    s.permit("intents", kAmbient, std::nullopt);
+    s.start(Package{.build = 2});
+    EQ(s.permissions("intents_g2"), std::string("[]"));
+    assert(s.mark->made.empty());
+}
+
+void whenTheSettingsCannotBeRead() {
+    Session s{Package{}};
+    s.unread = "no such command";
+    const Renewal r = s.plan(Package{.build = 2});
+    assert(!r.write && r.refused.find("no such command. Nothing was changed.") != std::string::npos);
+    assert(s.plan(Package{}).refused.empty());   // nothing to write, nothing to read
+    s.unread.clear();
+    s.unusable = "local_store";
+    assert(s.plan(Package{.build = 2}).refused.find("The settings of local_store cannot be read") == 0u);
+}
+
+void theProvidersOfFormerInstances() {
+    Session s{Package{}};
+    s.start(Package{.build = 2});
+    s.start(Package{.build = 3});
+    for (const auto& n : s.mark->names.all()) {
+        assert(n.former.size() == 2u);
+        for (const auto& f : n.former) assert(f.providers.size() == 1u && f.providers[0].id == "p-" + f.instance);
+    }
+}
+
+void whatTheReaderSays() {
+    const std::string root(64, 'a'), other(64, 'b');
+    const auto instance = [&](const std::string& selected, const std::string& last, const std::string& given,
+                              const std::string& by, const std::string& value, const std::string& revision) {
+        return R"({"command":"state show","deployment":"production","result":{"instances":[{"configuration":{"current":{"bytes":3,"eligible":true,"provenance":")" +
+               by + R"(","schema_root":"00","schema_subtree_root":"00","value":)" + value + R"(,"value_revision":2,"value_root":")" + root +
+               R"("},"last_provisioned":)" + last + R"(,"root":"x","schema_root":"00","schema_subtree_root":"00","selected":")" + selected +
+               R"(","staged":null,"state_revision":3},"in_file":null,"instance":"intents","module":"intents_module","package":null,)" +
+               R"("permission_settings":{"application":"applied","failure":null,"permissions":[{"constraints":"a0","permission":"p"}],"revision":)" +
+               revision + R"(},"provided":{"status":"accepted","value_root":)" + given +
+               R"(},"providers":[{"extends":[],"implements":[")" + other + R"("],"primary":null,"provider":"p-1"}],"source":"host","state_assignment":"intents"}]},"status":"ok"})";
+    };
+    const std::string r = "\"" + root + "\"", o = "\"" + other + "\"", person = "runtime-control-update";
+    const auto one = [](const std::string& json) {
+        const auto all = parseStateShow(json);
+        assert(all && all->size() == 1u);
+        return all->front();
+    };
+    const InstanceState s = one(instance("current", o, o, person, "\"a10203\"", "1"));
+    assert(s.instance == "intents" && s.configurationChanged && !s.permissionsChanged && !s.unusable);
+    assert(s.value == Bytes({0xA1, 2, 3}) && s.permissions->at("p") == Bytes{0xA0});
+    assert(s.providers.size() == 1u && s.providers[0].id == "p-1" && s.providers[0].contract == filled(0xBB));
+    assert(!one(instance("current", o, o, person, "null", "2")).value && one(instance("current", o, o, person, "null", "2")).permissionsChanged);
+    assert(one(instance("current", o, o, person, "null", R"("9007199254740993")")).permissionsChanged);
+    assert(!one(instance("current", r, r, person, "null", "1")).configurationChanged);   // set back to what the file gave
+    assert(!one(instance("current", o, r, person, "null", "1")).configurationChanged);   // the file was never taken
+    assert(!one(instance("current", o, o, "protected-provisioning", "null", "1")).configurationChanged);
+    assert(one(instance("ineligible", o, o, person, "null", "1")).unusable);
+    const InstanceState bare = one(R"({"result":{"instances":[{"instance":"a","providers":null,"permission_settings":null,"configuration":null}]}})");
+    assert(!bare.permissions && !bare.configurationChanged && bare.providers.empty());
+    for (const std::string& bad : {std::string("{}"), std::string(R"({"result":{"instances":[{"instance":"a"}]}})"),
+                                   instance("staged", o, o, person, "null", "1"), instance("current", o, o, person, "\"a1x\"", "1")})
+        assert(!parseStateShow(bad));
+}
+
 void aSessionWithoutAMark() {
     Session s(Package{}, false);
     s.edit([](Value& c) {
@@ -486,6 +781,7 @@ struct OnDisk {
     std::string states = R"({"result":{"entries":[
         {"name":"intents","instance":"intents","present":true,"origin":""},
         {"name":"local_store","instance":"local_store","present":true,"origin":""}]}})";
+    std::string shown = R"({"result":{"instances":[]}})";
     std::string refuses;   // what logosctl says to every command
     int step = 0, end = -1;
 
@@ -522,9 +818,10 @@ struct OnDisk {
                                 r.stdErr = refuses;
                                 if (!refuses.empty()) return r;
                                 if (c.args[3] == "state") {
-                                    r.stdOut = states;
+                                    r.stdOut = c.args[4] == "list" ? states : shown;
                                     return r;
                                 }
+                                if (c.args[4] == "check") return r;
                                 assert(c.args[2] == "daemon" && c.args[4] == "set" && c.finish);
                                 fs::copy_file(c.args[5].substr(1), dir / "daemon-config.cbor", fs::copy_options::overwrite_existing);
                                 if (step++ == end) throw End{};
@@ -653,6 +950,12 @@ int main() {
     whenTheDirectoriesDoNotFit();
     aBuiltInThatIsMissingForAWhile();
     whatIsThePersonsStays();
+    whatAPersonSetOnABuiltIn();
+    whatNoLongerFits();
+    whatAnInstanceWasMadeWith();
+    whenTheSettingsCannotBeRead();
+    theProvidersOfFormerInstances();
+    whatTheReaderSays();
     aSessionWithoutAMark();
     whatIsRefused();
     theWayBack();

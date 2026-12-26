@@ -298,6 +298,10 @@ Matches `launcher/main.cpp`:
   - The session directory is non-empty without `state/store/runtime-state.cbor`. Basecamp never deletes unknown files; move the directory aside or pass a fresh `--session-dir`.
 - **"This session was last used by a newer Logos Basecamp":**
   - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
+- **"Left out, since this version does not take what was set", after an update:**
+  - What a person set on a built-in part (`logosctl config stage`, `permissions set`, or in Settings) goes over to the updated one, one key or permission at a time. This version does not know the named one, or takes other values for it. For a setting the version's own value holds now, and a permission is denied. Set it again if you need it. A later version that takes the former value has it back.
+- **"The settings of … cannot be read":**
+  - An update reads them before it changes anything, so that no restriction is lost. The message has `logosctl`'s reason; `logosctl --session-dir <dir> state show` gives the same answer.
 - **"logosd ended", after an update:**
   - The session has its former configuration again, unless stored state had moved to the new one; the message says which. The former package still starts then. `logs/logosd-starting.log` has `logosd`'s reason.
 - **Blockchain warm restart takes longer than default startup timeout:**

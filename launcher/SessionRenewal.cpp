@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <tuple>
 #include <utility>
 
 namespace logos::launcher {
@@ -75,7 +76,7 @@ std::optional<InstanceNames> namesFrom(const Value* v) {
     return InstanceNames(std::move(all));
 }
 
-// JSON as logosctl writes it, read into the same values. Numbers are not needed and read as 0.
+// JSON as logosctl writes it, read into the same values. A number that is not a plain count is not needed and reads as 0.
 class Json {
 public:
     explicit Json(std::string_view text) : m_text(text) {}
@@ -162,7 +163,12 @@ private:
         const std::size_t begin = m_at;
         while (m_at < m_text.size() && std::string_view("+-.eE0123456789").find(m_text[m_at]) != std::string_view::npos)
             ++m_at;
-        return m_at > begin ? std::optional(Value::uint(0u)) : std::nullopt;
+        std::uint64_t n = 0u;
+        for (const char d : m_text.substr(begin, m_at - begin)) {
+            if (d < '0' || d > '9' || n > UINT64_MAX / 100u) return Value::uint(0u);
+            n = n * 10u + static_cast<std::uint64_t>(d - '0');
+        }
+        return m_at > begin ? std::optional(Value::uint(n)) : std::nullopt;
     }
 
     std::string_view m_text;
@@ -173,6 +179,119 @@ const Value* moduleOf(const Value& config, std::string_view instance) {
     for (const Value& m : itemsOf(config.find("modules")))
         if (textOf(m.find("instance")) == instance) return &m;
     return nullptr;
+}
+
+Value* moduleIn(Value& config, std::string_view instance) {
+    Value* modules = config.find_mut("modules");
+    if (modules)
+        for (Value& m : modules->items())
+            if (textOf(m.find("instance")) == instance) return &m;
+    return nullptr;
+}
+
+std::optional<Bytes> fromHex(std::string_view hex) {
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    if (hex.size() % 2u != 0u) return std::nullopt;
+    Bytes out;
+    for (std::size_t i = 0; i < hex.size(); i += 2u) {
+        const int high = digit(hex[i]), low = digit(hex[i + 1u]);
+        if (high < 0 || low < 0) return std::nullopt;
+        out.push_back(static_cast<std::uint8_t>(high * 16 + low));
+    }
+    return out;
+}
+
+// What a person can set on a built-in, one by one: the keys of its configuration, or its permissions.
+using Settings = std::map<std::string, Bytes>;
+
+Settings keysOf(const Bytes& configuration) {
+    Settings out;
+    const auto v = logos::sdk::cbor::decode(configuration);
+    if (v && v->is(Kind::Map))
+        for (const Entry& e : v->entries()) out[textOf(&e.key)] = logos::sdk::cbor::encode(e.value);
+    return out;
+}
+Settings configurationIn(const Value& config, std::string_view instance) {
+    const Value* m = moduleOf(config, instance);
+    return m ? keysOf(bytesOf(m->find("provisioned_configuration"))) : Settings{};
+}
+// With logosd's own rule for a module that the file does not name (its `permissionsOf`).
+Settings permissionsIn(const Value& config, std::string_view instance) {
+    const Value* m = moduleOf(config, instance);
+    if (!m) return {};
+    const Value *permissions = config.find("permissions"), *ofModule = nullptr, *own = nullptr;
+    for (const Value& e : itemsOf(permissions ? permissions->find("initial") : nullptr)) {
+        if (textOf(e.find("module")) != textOf(m->find("module"))) continue;
+        if (!e.find("instance")) ofModule = &e;
+        else if (textOf(e.find("instance")) == instance) own = &e;
+    }
+    Settings out;
+    if (const Value* entry = own ? own : ofModule) {
+        for (const Value& p : itemsOf(entry->find("permissions"))) out[textOf(p.find("permission"))] = bytesOf(p.find("constraints"));
+    } else {
+        const Value* implementation = m->find("implementation");
+        if (!implementation || textOf(implementation->find("placement")) != "sandbox") out["logos-core-nim.host-ambient"] = {0xA0u};
+    }
+    return out;
+}
+
+void addDifference(std::vector<PersonsSetting>& out, const std::string& builtIn, bool permission, const Settings& now,
+                   const Settings& package) {
+    for (const auto& [name, value] : now)
+        if (const auto it = package.find(name); it == package.end() || it->second != value)
+            out.push_back({builtIn, permission, name, value});
+    for (const auto& [name, value] : package)
+        if (now.count(name) == 0u) out.push_back({builtIn, permission, name, std::nullopt});
+}
+
+// A value names the built-ins as they were called when it was set.
+void renameBuiltIns(Value& v, const std::map<std::string, std::string>& now) {
+    if (v.is(Kind::Text))
+        if (const auto it = now.find(std::string(v.text_view())); it != now.end()) v = Value::text(it->second);
+    for (Value& item : v.items()) renameBuiltIns(item, now);
+    for (Entry& e : v.entries()) renameBuiltIns(e.value, now);
+}
+
+// False: this package has nothing that it could be set on.
+bool apply(Value& config, const InstanceNames& names, const PersonsSetting& s) {
+    const std::string instance = names.present(s.builtIn);
+    Value* m = moduleIn(config, instance);
+    if (!m || (!s.permission && !m->find("configuration"))) return false;
+    Settings all = s.permission ? permissionsIn(config, instance) : configurationIn(config, instance);
+    const Settings before = all;
+    if (s.value) all[s.name] = *s.value;
+    else all.erase(s.name);
+    if (!s.permission && s.value) {
+        std::map<std::string, std::string> now;
+        for (const auto& n : names.all())
+            for (const auto& f : n.former)
+                if (!n.present.empty()) now[f.instance] = n.present;
+        auto value = logos::sdk::cbor::decode(*s.value);
+        if (!value) return false;
+        renameBuiltIns(*value, now);
+        all[s.name] = logos::sdk::cbor::encode(*value);
+    }
+    if (all == before) return true;
+    if (!s.permission) {
+        std::vector<Entry> entries;
+        for (const auto& [key, value] : all) entries.push_back(Entry{Value::text(key), *logos::sdk::cbor::decode(value)});
+        set(*m, "provisioned_configuration", Value::bytes(logos::sdk::cbor::encode(Value::map(std::move(entries)))));
+        return true;
+    }
+    std::vector<Value> list;
+    for (const auto& [permission, constraints] : all)
+        list.push_back(Value::map({Entry{Value::text("constraints"), Value::bytes(constraints)},
+                                   Entry{Value::text("permission"), Value::text(permission)}}));
+    Value entry = Value::map({Entry{Value::text("instance"), Value::text(instance)},
+                              Entry{Value::text("module"), Value::text(textOf(m->find("module")))},
+                              Entry{Value::text("permissions"), Value::array(std::move(list))}});
+    if (!config.find("permissions")) set(config, "permissions", Value::map({}));
+    Value& permissions = *config.find_mut("permissions");
+    if (!permissions.find("initial")) set(permissions, "initial", Value::array({}));
+    std::vector<Value>& initial = permissions.find_mut("initial")->items();
+    std::erase_if(initial, [&instance](const Value& e) { return textOf(e.find("instance")) == instance; });
+    initial.push_back(std::move(entry));
+    return true;
 }
 
 // What the Runtime keeps of a declaration and compares: all of it but where the file lies, what it is provisioned with
@@ -252,7 +371,22 @@ void carryPersons(Value& package, const Value& held, const Value& base, const st
     }
 }
 
+Value settingsValue(const Settings& all) {
+    std::vector<Entry> entries;
+    for (const auto& [name, value] : all) entries.push_back(Entry{Value::text(name), Value::bytes(value)});
+    return Value::map(std::move(entries));
+}
+Settings settingsFrom(const Value& v) {
+    Settings out;
+    for (const Entry& e : v.entries()) out[textOf(&e.key)] = bytesOf(&e.value);
+    return out;
+}
+
 }  // namespace
+
+std::string describe(const PersonsSetting& s) {
+    return std::string(s.permission ? "the permission " : "the setting ") + s.name + " of " + s.builtIn;
+}
 
 Bytes encodeMark(const SessionMark& m) {
     Value v = Value::map({
@@ -269,6 +403,17 @@ Bytes encodeMark(const SessionMark& m) {
         set(v, "before", Value::map({Entry{Value::text("held"), Value::bytes(m.before->held)},
                                      Entry{Value::text("mark"), Value::bytes(m.before->mark)}}));
     }
+    if (!m.leftOut.empty()) {
+        std::vector<Value> all;
+        for (const PersonsSetting& s : m.leftOut) {
+            all.push_back(Value::map({Entry{Value::text("built_in"), Value::text(s.builtIn)},
+                                      Entry{Value::text("name"), Value::text(s.name)},
+                                      Entry{Value::text("permission"), Value::boolean(s.permission)},
+                                      Entry{Value::text("value"), Value::bytes(s.value.value_or(Bytes{}))}}));
+        }
+        set(v, "left_out", Value::array(std::move(all)));
+    }
+    if (!m.made.empty()) set(v, "made", settingsValue(m.made));
     return logos::sdk::cbor::encode(v);
 }
 
@@ -293,6 +438,13 @@ std::optional<SessionMark> decodeMark(std::span<const std::uint8_t> bytes) {
         m.before = SessionMark::Before{bytesOf(before->find("held")), bytesOf(before->find("mark"))};
         if (m.before->held.empty()) return std::nullopt;
     }
+    for (const Value& s : itemsOf(v->find("left_out"))) {
+        const Value* permission = s.find("permission");
+        m.leftOut.push_back({textOf(s.find("built_in")), permission && permission->is(Kind::Bool) && permission->as_bool(),
+                             textOf(s.find("name")), std::nullopt});
+        if (Bytes value = bytesOf(s.find("value")); !value.empty()) m.leftOut.back().value = std::move(value);
+    }
+    if (const Value* made = v->find("made")) m.made = settingsFrom(*made);
     return m;
 }
 
@@ -311,6 +463,67 @@ std::optional<std::vector<StateEntry>> parseStateList(std::string_view json) {
             return std::nullopt;
         s.present = present->as_bool();
         s.taken = !origin->text_view().empty();
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+std::optional<std::vector<InstanceState>> parseStateShow(std::string_view json) {
+    const auto v = Json(json).whole();
+    const Value* result = v ? v->find("result") : nullptr;
+    const Value* instances = result ? result->find("instances") : nullptr;
+    if (!instances || !instances->is(Kind::Array)) return std::nullopt;
+    std::vector<InstanceState> out;
+    for (const Value& i : instances->items()) {
+        InstanceState s;
+        s.instance = textOf(i.find("instance"));
+        const Value *providers = i.find("providers"), *permissions = i.find("permission_settings"),
+                    *configuration = i.find("configuration");
+        if (s.instance.empty() || !providers || !permissions || !configuration) return std::nullopt;
+        for (const Value& p : itemsOf(providers)) {
+            std::vector<std::string> contracts{textOf(p.find("primary"))};
+            for (const char* more : {"implements", "extends"})
+                for (const Value& root : itemsOf(p.find(more))) contracts.push_back(textOf(&root));
+            for (const std::string& hex : contracts) {
+                InstanceNames::Provider provider{{}, textOf(p.find("provider"))};
+                const auto root = fromHex(hex);
+                if (hex.empty()) continue;   // a module of interfaces only has no primary one
+                if (!root || root->size() != provider.contract.size() || provider.id.empty()) return std::nullopt;
+                std::copy(root->begin(), root->end(), provider.contract.begin());
+                s.providers.push_back(std::move(provider));
+            }
+        }
+        if (permissions->is(Kind::Map)) {
+            const Value *revision = permissions->find("revision"), *all = permissions->find("permissions");
+            if (!revision || !all || !all->is(Kind::Array)) return std::nullopt;
+            s.permissionsChanged = !(*revision == Value::uint(1u));
+            s.permissions.emplace();
+            for (const Value& p : all->items()) {
+                const auto constraints = fromHex(textOf(p.find("constraints")));
+                if (!constraints || textOf(p.find("permission")).empty()) return std::nullopt;
+                (*s.permissions)[textOf(p.find("permission"))] = *constraints;
+            }
+        }
+        if (configuration->is(Kind::Map)) {
+            const std::string selected = textOf(configuration->find("selected"));
+            const Value *last = configuration->find("last_provisioned"), *provided = i.find("provided");
+            if (selected.empty() || !last || !provided) return std::nullopt;
+            s.unusable = selected == "ineligible";
+            if (selected == "staged" || selected == "current") {
+                const Value* record = configuration->find(selected);
+                const Value* value = record ? record->find("value") : nullptr;
+                if (!value || textOf(record->find("value_root")).empty()) return std::nullopt;
+                // Where the session's configuration has another value than the one that it gave last, no logosd has run
+                // with it. So nobody has changed anything since it was written, and it says what the person set.
+                s.configurationChanged = textOf(record->find("provenance")) == "runtime-control-update" &&
+                                         textOf(record->find("value_root")) != textOf(last) &&
+                                         textOf(provided->find("value_root")) == textOf(last);
+                if (!textOf(value).empty()) {
+                    s.value = fromHex(textOf(value));
+                    if (!s.value) return std::nullopt;
+                }
+            }
+        }
         out.push_back(std::move(s));
     }
     return out;
@@ -406,6 +619,9 @@ Renewal planRenewal(const RenewalInput& in) {
     std::set<std::string> known;
     if (in.mark)
         for (const auto& n : in.mark->names.all()) known.insert(n.first);
+    std::map<std::string, std::string> heldAs;   // the held file's name of each built-in that it has
+    for (const auto& n : names)
+        if (!n.present.empty() && moduleOf(*held, n.present)) heldAs[n.first] = n.present;
     // One that this package does not have any more is a former instance altogether.
     for (auto& n : names) {
         if (builtIns.count(n.first) != 0u || n.present.empty()) continue;
@@ -485,11 +701,20 @@ Renewal planRenewal(const RenewalInput& in) {
         out.renewed.push_back(n.first);
     }
 
-    const auto finish = [&] {
+    // What the held file says of the built-ins beside what the package before alone wanted is the person's.
+    const Value& packagedBefore = in.mark ? base : *held;   // nothing was carried into a file from before the marks
+    std::vector<PersonsSetting> settings;
+    for (const auto& [builtIn, instance] : heldAs) {
+        addDifference(settings, builtIn, false, configurationIn(*held, instance), configurationIn(packagedBefore, instance));
+        addDifference(settings, builtIn, true, permissionsIn(*held, instance), permissionsIn(packagedBefore, instance));
+    }
+
+    const auto finish = [&](const std::vector<PersonsSetting>& persons) {
         Value config = configFor(InstanceNames(names));
         out.mark.packaged = logos::sdk::cbor::encode(config);
         Value own = *held;
         erase(own, "state_transfers");
+        if (Value* permissions = own.find_mut("permissions")) erase(*permissions, "initial");
         // The one thing that both write: a person may point the Package Manager at another catalog.
         std::optional<Value> catalog;
         if (in.mark) {
@@ -503,6 +728,7 @@ Renewal planRenewal(const RenewalInput& in) {
         carryPersons(config, own, base, renamed);
         if (catalog) set(*config.find_mut("package_manager"), "catalog", std::move(*catalog));
         if (!transfers.empty()) set(config, "state_transfers", Value::array(transfers));
+        for (const PersonsSetting& s : persons) (void)apply(config, InstanceNames(names), s);
         return logos::sdk::cbor::encode(config);
     };
 
@@ -510,10 +736,14 @@ Renewal planRenewal(const RenewalInput& in) {
     out.mark.linkRoot = in.linkRoot;
     out.mark.packageManagerRoot = in.packageManagerRoot;
     out.mark.names = InstanceNames(names);
-    out.mark.held = finish();
+    out.mark.held = finish(settings);
     out.write = out.mark.held != in.held;
     if (!out.write) {
-        if (in.mark) out.mark.before = in.mark->before;
+        if (in.mark) {
+            out.mark.before = in.mark->before;
+            out.mark.leftOut = in.mark->leftOut;
+            out.mark.made = in.mark->made;
+        }
         return out;
     }
 
@@ -546,11 +776,100 @@ Renewal planRenewal(const RenewalInput& in) {
             open.push_back(t);
         }
         transfers = std::move(open);
-        out.mark.names = InstanceNames(names);
-        out.mark.held = finish();
-        out.write = out.mark.held != in.held;
-        if (!out.write) return out;
     }
+
+    // What the person set since. A moved instance's settings go in logosd's next start, so they are read before.
+    const auto unread = [&](const std::string& what) {
+        return refuse("The settings of " + what + " cannot be read: " + why + ". Nothing was changed.");
+    };
+    const auto shown = in.shown ? in.shown("", &why) : std::nullopt;
+    if (!shown) return unread("the session's built-in parts");
+    const auto shownOf = [&shown](const std::string& instance) -> const InstanceState* {
+        for (const InstanceState& s : *shown)
+            if (s.instance == instance) return &s;
+        return nullptr;
+    };
+    for (auto& n : names)
+        for (auto& f : n.former)
+            if (const InstanceState* s = shownOf(f.instance); s && f.providers.empty()) f.providers = s->providers;
+    out.mark.names = InstanceNames(names);
+    const Value wanted = configFor(out.mark.names);
+    settings.clear();
+    for (const auto& [builtIn, instance] : heldAs) {
+        const InstanceState* s = shownOf(instance);
+        Settings configuration = configurationIn(*held, instance), permissions = permissionsIn(*held, instance);
+        const Settings packaged = permissionsIn(packagedBefore, instance);
+        Settings made = packaged;
+        if (s) {   // else no logosd has made it, and what the held file says stands
+            if (s->unusable) {
+                why = "its configuration is under another declaration";
+                return unread(instance);
+            }
+            if (s->configurationChanged) {
+                const auto named = in.shown(instance, &why);
+                if (!named || named->size() != 1u || !named->front().value) return unread(instance);
+                configuration = keysOf(*named->front().value);
+            }
+            if (in.mark && in.mark->made.count(instance) != 0u) {
+                const auto v = logos::sdk::cbor::decode(in.mark->made.at(instance));
+                made = v ? settingsFrom(*v) : Settings{};
+            }
+            if (moduleOf(wanted, instance) && made != permissionsIn(wanted, instance))
+                out.mark.made[instance] = logos::sdk::cbor::encode(settingsValue(made));
+        }
+        const bool changed = s && s->permissions && s->permissionsChanged;
+        addDifference(settings, builtIn, false, configuration, configurationIn(packagedBefore, instance));
+        addDifference(settings, builtIn, true, changed ? *s->permissions : permissions, changed ? made : packaged);
+        // What an earlier package did not take, this one may. A permission was denied for that reason alone, unless the
+        // person has decided on this built-in's permissions since.
+        if (!in.mark) continue;
+        for (const PersonsSetting& l : in.mark->leftOut) {
+            if (l.builtIn != builtIn || (l.permission && changed)) continue;
+            const auto same = std::find_if(settings.begin(), settings.end(), [&l](const PersonsSetting& x) {
+                return x.builtIn == l.builtIn && x.permission == l.permission && x.name == l.name;
+            });
+            if (same == settings.end()) settings.push_back(l);
+            else if (l.permission && !same->value) *same = l;
+        }
+    }
+    if (in.mark)
+        for (const PersonsSetting& l : in.mark->leftOut)
+            if (heldAs.count(l.builtIn) == 0u) settings.push_back(l);
+    // Always in the same order, so that the next start makes the same file.
+    std::sort(settings.begin(), settings.end(), [](const PersonsSetting& a, const PersonsSetting& b) {
+        return std::tie(a.builtIn, a.permission, a.name) < std::tie(b.builtIn, b.permission, b.name);
+    });
+
+    const auto takes = [&](const std::vector<PersonsSetting>& persons) { return !in.fits || in.fits(finish(persons)); };
+    std::erase_if(settings, [&](const PersonsSetting& s) {
+        Value config = wanted;
+        if (apply(config, out.mark.names, s)) return false;
+        out.mark.leftOut.push_back(s);
+        return true;
+    });
+    // If the package's own configuration does not fit either, it is not for what the person set: logosd says why.
+    if (!settings.empty() && !takes(settings) && takes({})) {
+        std::vector<PersonsSetting> taken;
+        for (const PersonsSetting& s : settings) {
+            taken.push_back(s);
+            if (takes(taken)) continue;
+            taken.pop_back();
+            out.mark.leftOut.push_back(s);
+            // The package's own may allow more than the person did, so it does not take that place.
+            if (s.permission) taken.push_back({s.builtIn, true, s.name, std::nullopt});
+        }
+        settings = std::move(taken);
+    }
+    for (const PersonsSetting& s : settings)
+        if (std::none_of(out.mark.leftOut.begin(), out.mark.leftOut.end(), [&s](const PersonsSetting& l) {
+                return l.builtIn == s.builtIn && l.permission == s.permission && l.name == s.name;
+            }))
+            out.kept.push_back(s);
+    for (const PersonsSetting& l : out.mark.leftOut)
+        if (builtIns.count(l.builtIn) != 0u) out.leftOut.push_back(l);   // one that is not there needs no word
+    out.mark.held = finish(settings);
+    out.write = out.mark.held != in.held;
+    if (!out.write) return out;
 
     // Back to the configuration that a logosd last ran with, if the held one never came so far and moved nothing.
     out.mark.before = SessionMark::Before{in.held, in.mark ? encodeMark([&] {

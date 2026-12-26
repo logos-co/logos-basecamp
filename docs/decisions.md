@@ -297,5 +297,6 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     and `scripts/regen-contracts.sh` refuses a contract in which they differ;
   - the meaning of a key in the settings declaration of a built-in: a person's value is carried over by its key. A new
     meaning gets a new key.
-- **Beside it, for the step that carries a person's permissions over (not built yet):** one whose constraints no longer fit
-  the new package's declaration is left out and named. It is never replaced by the package's own value.
+- **Beside it, for what a person set on a built-in:** a key or a permission that the new package does not take is left out
+  and named. The package's own value holds for a key. A permission is denied, and never replaced by the package's own. The
+  session's mark keeps both for a later package that takes them.

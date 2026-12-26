@@ -214,11 +214,12 @@ def test():
             second = modules(session)["shell_g2"]["provider"]["provider"]
             until(30, "the grant goes over", lambda: status() == {first: "revoked", second: "active"}, every=0.5)
             # The former parts go; only then may the next step be judged.
-            until(30, "the former local_store goes", lambda: "local_store" not in modules(session), every=0.5)
+            until(30, "the former shell and local_store go", lambda: not {"shell", "local_store"} & set(modules(session)), every=0.5)
             assert not {"https_fetch", "app_manager_ui_backend"} & set(modules(session)), modules(session).keys()
             session.ctl("grant", "revoke", grants()[second][1])
         with running(session, package(3)):
-            until(30, "the former local_store goes", lambda: "local_store_g2" not in modules(session), every=0.5)
+            until(30, "the former shell and local_store go",
+                  lambda: not {"shell_g2", "local_store_g2"} & set(modules(session)), every=0.5)
             assert status() == {first: "revoked", second: "revoked"}, status()
 
     def before_set(session):
@@ -230,6 +231,65 @@ def test():
         with session.start(AFTER="set") as s:
             s.held()
             session.killed(s)
+
+    @step("what the person set on a built-in part goes over, and what a package does not take is left out")
+    def _(session):
+        def value(instance, key="confirm_requesters"):
+            of = next(m for m in configuration(session)["modules"] if m["instance"] == instance)
+            return decoded(of["provisioned_configuration"])[0].get(key)
+
+        def permissions(instance):
+            """The first ones that the file gives; None: logosd's own."""
+            return next(([p["permission"] for p in e["permissions"]] for e in configuration(session)["permissions"]["initial"]
+                         if e.get("instance") == instance), None)
+
+        def left_out():
+            path = session.dir + "/basecamp-mark-next.cbor"
+            with open(path if os.path.exists(path) else session.dir + "/basecamp-mark.cbor", "rb") as f:
+                return [(x["built_in"], x["name"]) for x in decoded(f.read())[0].get("left_out", [])]
+
+        mine = "the_backend_of_an_app_that_the_person_trusts"
+        # While logosd runs, and in the file: nobody changes `intents` online (G1459).
+        with running(session, APP):
+            assert value("shell", "window_width") is None
+            session.ctl("config", "stage", "shell", "--patch-json", '{"window_width": 1111}')
+            session.ctl("permissions", "set", "https_fetch", "--clear")
+        own = value("intents")
+        assert "app_manager_ui_backend" in own, own
+        session.ctl("daemon", "config", "module-config", "intents",
+                    "--patch-json", json.dumps({"confirm_requesters": sorted([*own, mine])}))
+        for n in (2, 3):
+            starts(session, package(n), n)
+            assert sorted(value(f"intents_g{n}")) == sorted([f"{b}_g{n}" for b in own] + [mine]), value(f"intents_g{n}")
+            assert permissions(f"https_fetch_g{n}") == [], permissions(f"https_fetch_g{n}")
+            assert value(f"shell_g{n}", "window_width") == 1111, value(f"shell_g{n}", "window_width")
+            assert any("Kept as it was set: the permission logos-core-nim.host-ambient of https_fetch, the setting "
+                       "confirm_requesters of intents, the setting window_width of shell" in line
+                       for line in logged(session)[-4:]), logged(session)
+        with running(session, package(3)):   # and that is what the Runtime has
+            assert '"permissions":[]' in session.ctl_out("--json", "permissions", "get", "https_fetch_g3").replace(" ", ""), session.told
+            now = decoded(bytes.fromhex(result(session, "config", "get", "shell_g3")["state"]["current"]["value"]))[0]
+            assert now["window_width"] == 1111, now
+        # A package that takes shorter names only. Its module would not start with that, so the start ends before.
+        session.app = package(4)
+        cddl = os.path.join(WORK, "shorter.cddl")
+        with open(cddl, "w") as f:
+            f.write("intents_config.config = {\n  presenter: tstr .size (1..128),\n  confirm_requesters: [* tstr .size (1..32)],\n"
+                    "  ? restricted_intents: [* intents_config.restriction],\n}\n"
+                    "intents_config.restriction = {\n  intent: tstr .size (1..128),\n  requesters: [* tstr .size (1..128)],\n}\n")
+        declaration = session.app + "/lib/logos-core/logos_intents_module.configuration-declaration.cbor"
+        os.remove(declaration)
+        session.ctl("schema", "config-decl", "--cddl", cddl, "--root", "intents_config.config", "--out", declaration)
+        after_set(session)
+        until(10, "nothing runs", lambda: not session.daemons())
+        assert sorted(value("intents_g4")) == sorted(f"{b}_g4" for b in own), value("intents_g4")
+        assert permissions("https_fetch_g4") == [] and left_out() == [("intents", "confirm_requesters")], left_out()
+        # The next one takes them again. No state has moved yet, so what has one keeps the name that waits for it.
+        with running(session, package(5)):
+            listed = modules(session)
+            assert all(listed[i]["state"] == "ready" for i in ("shell_g5", "intents_g4", "local_store_g4")), listed
+        assert states(session) == ["intents_g4", "local_store_g4"], states(session)
+        assert mine in value("intents_g4") and left_out() == [], (value("intents_g4"), left_out())
 
     def as_logosd_starts(session):   # no state has moved
         with session.start() as s:
