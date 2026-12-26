@@ -61,7 +61,7 @@ struct Package {
             m.autoStart = true;
             m.configDeclaration = {0xA0};
             m.provisioned = [name = std::string(name)](const InstanceNames& n) {
-                return Value::map({Entry{Value::text("me"), Value::text(n.present(name))}});
+                return Value::map({Entry{Value::text("presenter"), Value::text(n.present(name))}});
             };
             s.extraModules.push_back(m);
         }
@@ -147,7 +147,10 @@ struct Session {
         }
         if (const Value* transfers = c.find("state_transfers"))
             for (const Value& t : transfers->items()) kept.erase(std::string(t.find("from")->text_view()));
-        if (mark) mark->before.reset();
+        if (mark) {
+            mark->before.reset();
+            mark->answered = true;
+        }
     }
     static std::map<std::string, Bytes> listed(const Value& entry) {
         std::map<std::string, Bytes> out;
@@ -176,9 +179,12 @@ struct Session {
             if (m.find("instance")->text_view() != instance) continue;
             std::string out;
             const Value v = *logos::sdk::cbor::decode(m.find("provisioned_configuration")->data());
-            for (const Entry& e : v.entries())
-                out += std::string(e.key.text_view()) + "=" +
-                       (e.value.is(Kind::Text) ? std::string(e.value.text_view()) : std::to_string(e.value.arg())) + " ";
+            for (const Entry& e : v.entries()) {
+                const std::string is = e.value.is(Kind::Text) ? std::string(e.value.text_view()) : std::to_string(e.value.arg());
+                // The package's own key, first: it names the instance itself.
+                if (e.key.text_view() == "presenter") out = "me=" + is + " " + out;
+                else out += std::string(e.key.text_view()) + "=" + is + " ";
+            }
             return out;
         }
         return "none";
@@ -479,17 +485,17 @@ void whatAPersonSetOnABuiltIn() {
     EQ(s.value("intents_g2") + s.permissions("intents_g2"), std::string("me=intents_g2 logosd's"));
 
     s.put("intents_g2", "limit", Value::uint(7u));
-    s.put("intents_g2", "other", Value::text("local_store_g2"));   // an instance, by the name that it has now
+    s.put("intents_g2", "provider", Value::text("local_store_g2"));   // an instance, by the name that it has now
     s.permit("intents_g2", kDisplay, Bytes{0xA1, 1, 2});
     s.permit("local_store_g2", kAmbient, std::nullopt);
     // The same package from another place takes nothing back.
     s.start(Package{.at = "/mnt/two", .build = 2});
-    EQ(s.value("intents_g2"), std::string("me=intents_g2 limit=7 other=local_store_g2 "));
+    EQ(s.value("intents_g2"), std::string("me=intents_g2 limit=7 provider=local_store_g2 "));
     assert(s.kept.at("intents_g2").value == s.kept.at("intents_g2").given);
     // An update, and one more: the instances are new each time.
     for (const std::string g : {"_g3", "_g4"}) {
         const Renewal r = s.start(Package{.build = static_cast<std::uint8_t>(g[2] - '0')});
-        EQ(s.value("intents" + g), "me=intents" + g + " limit=7 other=local_store" + g + " ");
+        EQ(s.value("intents" + g), "me=intents" + g + " limit=7 provider=local_store" + g + " ");
         EQ(s.permissions("intents" + g), std::string("[display:3 host-ambient:1 ]"));
         EQ(s.permissions("local_store" + g), std::string("[]"));
         EQ(s.permissions("https_fetch" + g), std::string("logosd's"));
@@ -501,26 +507,26 @@ void whatAPersonSetOnABuiltIn() {
     s.put("intents_g4", "limit", std::nullopt);
     s.permit("local_store_g4", kAmbient, Bytes{0xA0});
     s.start(Package{.build = 5});
-    EQ(s.value("intents_g5"), std::string("me=intents_g5 other=local_store_g5 "));
+    EQ(s.value("intents_g5"), std::string("me=intents_g5 provider=local_store_g5 "));
     EQ(s.permissions("local_store_g5"), std::string("logosd's"));
     // The person's stands also where the package has a value of its own, and where the person took the package's away.
-    s.put("intents_g5", "me", Value::text("mine"));
-    s.put("local_store_g5", "me", std::nullopt);
+    s.put("intents_g5", "presenter", Value::text("mine"));
+    s.put("local_store_g5", "presenter", std::nullopt);
     s.start(Package{.build = 6});
-    EQ(s.value("intents_g6"), std::string("me=mine other=local_store_g6 "));
+    EQ(s.value("intents_g6"), std::string("me=mine provider=local_store_g6 "));
     EQ(s.value("local_store_g6"), std::string());
 
     // An update that no logosd took: what the file says of the person stands, whatever the older value is.
     s.set(Package{.build = 7});
     s.start(Package{.build = 8});
-    EQ(s.value("intents_g7"), std::string("me=mine other=local_store_g7 "));
+    EQ(s.value("intents_g7"), std::string("me=mine provider=local_store_g7 "));
     EQ(s.permissions("intents_g7"), std::string("[display:3 host-ambient:1 ]"));
 
     // A built-in that a package does not have keeps them for a later one.
     const Renewal without = s.start(Package{.build = 9, .without = {"intents"}});
     assert(without.leftOut.empty() && s.mark->leftOut.size() == 3u);
     s.start(Package{.build = 10});
-    EQ(s.value("intents_g8"), std::string("me=mine other=local_store_g9 "));
+    EQ(s.value("intents_g8"), std::string("me=mine provider=local_store_g9 "));
     EQ(s.permissions("intents_g8"), std::string("[display:3 host-ambient:1 ]"));
     assert(s.mark->leftOut.empty());
 
@@ -607,6 +613,29 @@ void whenTheSettingsCannotBeRead() {
     assert(s.plan(Package{.build = 2}).refused.find("The settings of local_store cannot be read") == 0u);
 }
 
+// A value may have the text of a former name. It is a name only under a key that takes an instance.
+void namesInAValue() {
+    const auto shell = [](const char* now) {
+        return Value::map({Entry{Value::text("intent"), Value::text("shell")},
+                           Entry{Value::text("requesters"), Value::array({Value::text(now), Value::text("logosctl")})}});
+    };
+    Session s{Package{}};
+    s.put("intents", "presenter", Value::text("shell"));
+    s.put("intents", "restricted_intents", Value::array({shell("shell")}));
+    s.put("intents", "word", Value::text("shell"));
+    s.start(Package{.build = 2});
+    const Value c = s.config();
+    for (const Value& m : c.find("modules")->items()) {
+        if (m.find("instance")->text_view() != "intents_g2") continue;
+        const Value v = *logos::sdk::cbor::decode(m.find("provisioned_configuration")->data());
+        EQ(std::string(v.find("presenter")->text_view()), std::string("shell_g2"));
+        EQ(std::string(v.find("word")->text_view()), std::string("shell"));
+        assert(v.find("restricted_intents")->items()[0] == *logos::sdk::cbor::decode(logos::sdk::cbor::encode(shell("shell_g2"))));
+        return;
+    }
+    assert(false);
+}
+
 void aValueThatNoStartTakes() {
     const auto five = Value::uint(5u);
     const auto inTheFile = [&five](Session& s) {   // past logosctl, which would refuse it
@@ -614,7 +643,7 @@ void aValueThatNoStartTakes() {
             for (Value& m : c.find_mut("modules")->items())
                 if (m.find("instance")->text_view() == "intents")
                     *m.find_mut("provisioned_configuration") = Value::bytes(logos::sdk::cbor::encode(
-                        Value::map({Entry{Value::text("bad"), Value::uint(1u)}, Entry{Value::text("me"), Value::text("intents")},
+                        Value::map({Entry{Value::text("bad"), Value::uint(1u)}, Entry{Value::text("presenter"), Value::text("intents")},
                                     Entry{Value::text("same"), five}})));
         });
         s.untaken = "intents";
@@ -782,6 +811,17 @@ void theWayBack() {
     half.set(Package{.build = 2});
     half.states.push_back({"local_store_g2", "local_store_g2", true, true});
     assert(half.mark->before && !canGoBack(*half.mark, half.states));
+    // Also one that the update before had left over. That one ended in the middle, and the next one moved the rest.
+    Session left(Package{});
+    left.set(Package{.build = 2});
+    left.state("intents")->present = false;
+    left.states.push_back({"intents_g2", "intents_g2", true, true});
+    const Bytes second = left.held;
+    left.set(Package{.build = 3});
+    assert(left.mark->before->held == second && canGoBack(*left.mark, left.states));
+    assert(left.transfers().find("local_store>local_store_g2") != std::string::npos);
+    left.states.push_back({"local_store_g2", "local_store_g2", true, true});
+    assert(!canGoBack(*left.mark, left.states));
 }
 
 void whosePackageItIs() {
@@ -977,10 +1017,18 @@ void theWayBackOnDisk() {
     d.states = R"({"result":{"entries":[{"name":"intents_g2","instance":"intents_g2","present":true,"origin":"from intents"},
                                        {"name":"local_store_g2","instance":"local_store_g2","present":true,"origin":"from local_store"}]}})";
     assert(d.renew(three).refused.empty());
-    const std::string last = d.session().mark()->before ? "(2) once more" : "";
-    assert(d.session().goBack("NOT_READY: the transfer source is hosted and its restart lock is missing").find(last) !=
-           std::string::npos);
-    assert(!last.empty());
+    const char* const why = "NOT_READY: the transfer source is hosted and its restart lock is missing";
+    // A version that never came up itself does not help, and is not named: also not at the next try.
+    for (int i = 0; i < 2; ++i) {
+        const std::string said = d.session().goBack(why);
+        assert(said.find("did not finish") != std::string::npos && said.find("once more") == std::string::npos);
+        assert(d.get("daemon-config.cbor") == renewed);
+        assert(d.renew(three).refused.empty());
+    }
+    d.session().goBack("");
+    d.session().answered();
+    assert(d.renew(three).refused.empty());
+    assert(d.session().goBack(why).find("(2) once more") != std::string::npos);
     assert(d.get("daemon-config.cbor") == renewed);
 }
 
@@ -1022,6 +1070,7 @@ int main() {
     whatNoLongerFits();
     whatAnInstanceWasMadeWith();
     whenTheSettingsCannotBeRead();
+    namesInAValue();
     aValueThatNoStartTakes();
     theProvidersOfFormerInstances();
     whatTheReaderSays();

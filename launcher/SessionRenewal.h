@@ -46,6 +46,7 @@ struct SessionMark {
     std::string linkRoot;                 // hex: what the session's shell answers to
     std::string packageManagerRoot;       // hex; empty when the package has none
     Bytes held;                           // the configuration as it was set
+    bool answered = false;                // a logosd has answered with it
     Bytes packaged;                       // the same as the package alone wanted it
     logos::builtin::InstanceNames names;  // every built-in that the session has had
     std::vector<PersonsSetting> leftOut;  // what a package did not take; a later one may

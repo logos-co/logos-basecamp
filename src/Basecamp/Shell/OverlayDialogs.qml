@@ -109,9 +109,12 @@ Item {
         }
 
         function onSessionRenewed(version, parts, leftOut) {
-            launcherToast.title = qsTr("Updated to %1").arg(version);
-            launcherToast.show(undefined, (parts === 1 ? qsTr("1 built-in part was renewed.") : qsTr("%1 built-in parts were renewed.").arg(parts))
-                + (leftOut > 0 ? " " + qsTr("Something that you had set no longer holds: logs/launcher.log in the session's folder names it.") : ""));
+            // Without a renewed part it was no update: only something that the person set has gone.
+            launcherToast.title = (parts > 0 ? qsTr("Updated to %1") : qsTr("Logos Basecamp %1")).arg(version);
+            launcherToast.show(undefined, [
+                parts > 1 ? qsTr("%1 built-in parts were renewed.").arg(parts) : parts === 1 ? qsTr("1 built-in part was renewed.") : "",
+                leftOut > 0 ? qsTr("Something that you had set no longer holds: logs/launcher.log in the session's folder names it.") : ""
+            ].filter(line => line !== "").join(" "));
         }
     }
 }

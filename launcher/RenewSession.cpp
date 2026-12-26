@@ -232,17 +232,21 @@ std::string RenewSession::goBack(std::string_view why) {
     if (m->before->mark.empty()) drop(session_ / kMark);
     else (void)files_.write(session_ / kMark, m->before->mark);
     // The core's N-1: a state that an update moved cannot move again before what has it now has run once.
+    // That helps only where the version before came up itself.
     const auto before = decodeMark(m->before->mark);
-    const bool unrun = why.find("restart lock is missing") != std::string_view::npos && before;
-    return "\nThe session has its former configuration again. Nothing was lost." +
-           (unrun ? "\nWhat helps: start the version that it was last used with (" + before->version + ") once more, then this one."
-                  : std::string());
+    std::string helps;
+    if (before && why.find("restart lock is missing") != std::string_view::npos)
+        helps = before->answered
+                    ? "\nWhat helps: start the version that it was last used with (" + before->version + ") once more, then this one."
+                    : "\nThe update before this one did not finish, and this version cannot go on from there. Keep the session's folder.";
+    return "\nThe session has its former configuration again. Nothing was lost." + helps;
 }
 
 void RenewSession::answered() {
     auto m = mark();
-    if (!m || !m->before) return;
+    if (!m || (m->answered && !m->before)) return;
     m->before.reset();
+    m->answered = true;
     if (files_.write(session_ / kMark, encodeMark(*m))) drop(session_ / kNextMark);
 }
 

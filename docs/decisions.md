@@ -296,7 +296,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     session that runs. A changed one is a new method with a new name. `contracts/kept/` has the two as they were first,
     and `scripts/regen-contracts.sh` refuses a contract in which they differ;
   - the meaning of a key in the settings declaration of a built-in: a person's value is carried over by its key. A new
-    meaning gets a new key.
+    meaning gets a new key. Under a key that takes an instance (`takesInstance` in `launcher/SessionRenewal.cpp`) a former
+    name becomes the present one. A new key of that kind goes into that list.
 - **Beside it, for what a person set on a built-in:** a key or a permission that the new package does not take is left out
   and named. The package's own value holds for a key. A permission is denied, and never replaced by the package's own. The
   session's mark keeps both for a later package that takes them.

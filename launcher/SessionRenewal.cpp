@@ -244,12 +244,18 @@ void addDifference(std::vector<PersonsSetting>& out, const std::string& builtIn,
         if (now.count(name) == 0u) out.push_back({builtIn, permission, name, std::nullopt});
 }
 
-// A value names the built-ins as they were called when it was set.
-void renameBuiltIns(Value& v, const std::map<std::string, std::string>& now) {
-    if (v.is(Kind::Text))
+// The keys of the built-ins' configurations that take an instance (intents_config, app_ui_config and pm_ui_config).
+bool takesInstance(std::string_view key) {
+    return key == "presenter" || key == "confirm_requesters" || key == "requesters" || key == "intents" ||
+           key == "package_manager" || key == "provider";
+}
+
+// A value names the built-ins as they were called when it was set. The same text under any other key is no name.
+void renameBuiltIns(Value& v, const std::map<std::string, std::string>& now, bool instance) {
+    if (instance && v.is(Kind::Text))
         if (const auto it = now.find(std::string(v.text_view())); it != now.end()) v = Value::text(it->second);
-    for (Value& item : v.items()) renameBuiltIns(item, now);
-    for (Entry& e : v.entries()) renameBuiltIns(e.value, now);
+    for (Value& item : v.items()) renameBuiltIns(item, now, instance);
+    for (Entry& e : v.entries()) renameBuiltIns(e.value, now, e.key.is(Kind::Text) && takesInstance(e.key.text_view()));
 }
 
 // False: this package has nothing that it could be set on.
@@ -268,7 +274,7 @@ bool apply(Value& config, const InstanceNames& names, const PersonsSetting& s) {
                 if (!n.present.empty()) now[f.instance] = n.present;
         auto value = logos::sdk::cbor::decode(*s.value);
         if (!value) return false;
-        renameBuiltIns(*value, now);
+        renameBuiltIns(*value, now, takesInstance(s.name));
         all[s.name] = logos::sdk::cbor::encode(*value);
     }
     if (all == before) return true;
@@ -390,6 +396,7 @@ std::string describe(const PersonsSetting& s) {
 
 Bytes encodeMark(const SessionMark& m) {
     Value v = Value::map({
+        Entry{Value::text("answered"), Value::boolean(m.answered)},
         Entry{Value::text("format"), Value::text(kMarkFormat)},
         Entry{Value::text("held"), Value::bytes(m.held)},
         Entry{Value::text("link_root"), Value::text(m.linkRoot)},
@@ -431,6 +438,7 @@ std::optional<SessionMark> decodeMark(std::span<const std::uint8_t> bytes) {
     m.packageManagerRoot = textOf(v->find("package_manager_root"));
     m.held = bytesOf(v->find("held"));
     m.packaged = bytesOf(v->find("packaged"));
+    if (const Value* answered = v->find("answered")) m.answered = answered->is(Kind::Bool) && answered->as_bool();
     auto names = namesFrom(v->find("names"));
     if (!names || m.held.empty() || m.packaged.empty()) return std::nullopt;
     m.names = std::move(*names);
@@ -555,13 +563,10 @@ bool anotherPackages(const SessionMark& mark, const DaemonConfigSpec& package, c
 bool canGoBack(const SessionMark& mark, const std::vector<StateEntry>& states) {
     if (!mark.before) return false;
     const auto held = logos::sdk::cbor::decode(mark.held);
-    const auto before = logos::sdk::cbor::decode(mark.before->held);
-    if (!held || !before) return false;
+    if (!held) return false;
     for (const Value& t : itemsOf(held->find("state_transfers"))) {
+        // Also one that the configuration before had: none is written that was applied.
         const std::string to = textOf(t.find("to"));
-        // One that the configuration before had already is no work of this one.
-        const auto& earlier = itemsOf(before->find("state_transfers"));
-        if (std::any_of(earlier.begin(), earlier.end(), [&to](const Value& e) { return textOf(e.find("to")) == to; })) continue;
         if (std::any_of(states.begin(), states.end(),
                         [&to](const StateEntry& s) { return s.assignment == to && s.taken; }))
             return false;
@@ -745,6 +750,7 @@ Renewal planRenewal(const RenewalInput& in) {
     if (!out.write) {
         if (in.mark) {
             out.mark.before = in.mark->before;
+            out.mark.answered = in.mark->answered && in.mark->held == in.held;
             out.mark.leftOut = in.mark->leftOut;
             out.mark.made = in.mark->made;
         }
@@ -813,7 +819,7 @@ Renewal planRenewal(const RenewalInput& in) {
             }
             // A launcher's file that no logosd has run with has all that the person had set, also where no start takes it.
             const bool own = in.mark && in.mark->held == in.held;
-            if (s->configurationChanged && !(s->refused && own && in.mark->before)) {
+            if (s->configurationChanged && !(s->refused && own && !in.mark->answered)) {
                 const auto named = in.shown(instance, &why);
                 if (!named || named->size() != 1u || !named->front().value) return unread(instance);
                 const Settings stored = keysOf(*named->front().value);
