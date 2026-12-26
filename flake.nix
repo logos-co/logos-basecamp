@@ -893,6 +893,10 @@ PY
           intentsE2ETest = intentsE2ETestOf { appPkg = app; };
           intentsFormBE2ETest = intentsE2ETestOf { appPkg = appFormB; name = "intents-form-b-e2e-test"; };
 
+          launcherEndTest = import ./nix/launcher-end-test.nix { inherit pkgs src; appPkg = app; };
+          launcherEndFormBTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = appFormB; name = "launcher-end-form-b-test"; };
+
           b2E2ETest = import ./nix/b2-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
@@ -1109,6 +1113,8 @@ PY
           b2-e2e-test = b2E2ETest;
           intents-e2e-test = intentsE2ETest;
           intents-form-b-e2e-test = intentsFormBE2ETest;
+          launcher-end-test = launcherEndTest;
+          launcher-end-form-b-test = launcherEndFormBTest;
           direct-static-modules = directStaticModules;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
@@ -1469,6 +1475,8 @@ PY
         b2-e2e-test = self.packages.${system}.b2-e2e-test;
         intents-e2e-test = self.packages.${system}.intents-e2e-test;
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
+        launcher-end-test = self.packages.${system}.launcher-end-test;
+        launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check

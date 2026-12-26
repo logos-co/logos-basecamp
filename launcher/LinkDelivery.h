@@ -17,6 +17,7 @@ struct ProcessCommand {
     std::string program;
     std::vector<std::string> args;
     std::string stdinBytes;
+    bool finish = false;   // goes on to its end also when the launcher is asked to stop (OwnDaemon.h)
 };
 
 struct ProcessResult {
@@ -32,13 +33,15 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd);
 
 // Spawns a detached daemon (`logosd`) in its own session (`setsid`), redirecting stdin to
 // `/dev/null` and stdout/stderr to `logPath` (0600), forwarding ONLY `envAllowlist` variables
-// currently present in this process's environment.
+// currently present in this process's environment. `process` gets what names it: on POSIX the pid of a
+// child of this process, on Windows a handle that the caller closes.
 bool spawnDetachedDaemon(const std::string& program,
                          const std::vector<std::string>& args,
                          const std::string& workDir,
                          const std::string& logPath,
                          const std::vector<std::string>& envAllowlist,
-                         std::string* errorOut = nullptr);
+                         std::string* errorOut,
+                         std::intptr_t* process);
 
 // Builds the exact `logosctl call` command for `basecamp_shell_link.open_link`.
 // Guarantees `url=@-` in `args` and places `url` strictly in `stdinBytes`.

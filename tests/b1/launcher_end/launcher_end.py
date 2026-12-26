@@ -1,0 +1,343 @@
+"""How a start of Basecamp ends, by Ctrl+C or by a failure: the logosd that it began goes with it, and only
+that one. Run by nix/launcher-end-test.nix; on macOS by hand, since its build sandbox has no `ps`.
+
+    python3 -I launcher_end.py <Basecamp package> <work directory>
+
+Every step is tried, also after one that failed; the exit code is 1 when any did."""
+
+import contextlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+PACKAGE, WORK = (os.path.abspath(a) for a in sys.argv[1:3])
+APP, USER = (os.path.join(WORK, d) for d in ("app", "user"))
+LAUNCHER, CTL, SHELL_HOST = (f"{APP}/bin/{p}" for p in ("LogosBasecamp", "logosctl", "lcn-qt-host"))
+HELD = os.path.join(WORK, "held")   # there once a held command waits
+LAUNCHER_LOG = os.path.join(WORK, "launcher.log")
+
+env = {k: v for k, v in os.environ.items()
+       if k not in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORMTHEME", "DISPLAY", "WAYLAND_DISPLAY", "APPIMAGE")}
+env.update(HOME=os.path.join(WORK, "home"), QT_QPA_PLATFORM="offscreen", LOGOS_NO_SCHEME_REGISTER="1",
+           XDG_RUNTIME_DIR=os.path.join(WORK, "run"))
+results = []
+
+# logosctl, as the launcher runs it: a command that has the word of HOLD waits HOLD_S first, one that has
+# the word of REFUSE fails. One process, as the real one is.
+WRAPPER = """#!{python} -IS
+import os, sys, time
+if os.environ.get("HOLD") in sys.argv:
+    open({held!r}, "w").close()
+    time.sleep(float(os.environ["HOLD_S"]))
+if os.environ.get("REFUSE") in sys.argv:
+    sys.exit("refused by the test")
+os.execv({real!r}, [{real!r}] + sys.argv[1:])
+"""
+
+
+def processes():
+    """{pid: (parent, command)} of what runs; what has ended and waits for its parent is left out."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,stat=,command="], capture_output=True, text=True, check=True).stdout
+    rows = (line.split(None, 3) for line in out.splitlines())
+    return {int(r[0]): (int(r[1]), r[3]) for r in rows if len(r) == 4 and not r[2].startswith("Z")}
+
+
+def tree(of, ps):
+    found = [of]
+    for pid in found:
+        found += [p for p, (parent, _) in ps.items() if parent == pid]
+    return found
+
+
+def until(seconds, what, look, every=0.05):
+    end = time.monotonic() + seconds
+    while not (got := look()):
+        assert time.monotonic() < end, f"not in {seconds:g} s: {what}"
+        time.sleep(every)
+    return got
+
+
+class Session:
+    def __init__(self, name):
+        self.dir = os.path.join(WORK, name)
+        self.seen = {}
+
+    def ctl(self, *args, check=True):
+        r = subprocess.run([CTL + ".real", "--session-dir", self.dir, *args], env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0 or not check, f"logosctl {args}: {r.returncode}: {(r.stdout + r.stderr)[:500]}"
+        return r.returncode
+
+    def daemons(self):
+        """This session's logosd processes; what they started is remembered for `nothing_left`."""
+        ps = processes()
+        found = [p for p, (_, c) in ps.items() if "/logosd " in c
+                 and re.search(r"--session-dir[ =](\S+)", c + " ")[1] == self.dir]
+        for d in found:
+            self.seen.update((p, ps[p][1]) for p in tree(d, ps))
+        return found
+
+    def daemon(self):
+        """The one logosd, once it writes its log."""
+        until(20, "logosd starts", lambda: self.daemons() and os.path.getsize(self.dir + "/logs/logosd.log"), every=0.01)
+        return self.daemons()[0]
+
+    def nothing_left(self):
+        def left():
+            ps = processes()
+            return {p: c for p, (_, c) in ps.items() if self.seen.get(p) == c or (self.dir + " ") in c + " "}
+        try:
+            until(5, "", lambda: not left())
+        except AssertionError:
+            raise AssertionError(f"left over: {left()}") from None
+        assert self.ctl("status", check=False) != 0, "a logosd answers"
+
+    def start(self, **more):
+        return Start(self, more)
+
+    def starts(self):
+        """A whole start, then a stop: the session is usable."""
+        with self.start() as s:
+            assert s.exit(90) == 0, s.said()
+            assert len(self.daemons()) == 1
+        self.ctl("daemon", "stop", "--wait")
+        self.nothing_left()
+
+
+class Start:
+    """The launcher in a process group of its own, as a terminal's job."""
+
+    def __init__(self, session, more, *args):
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(HELD)
+        self.log = open(LAUNCHER_LOG, "w+")
+
+        def as_from_a_terminal():
+            for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
+                signal.signal(s, signal.SIG_DFL)
+        self.process = subprocess.Popen(
+            [LAUNCHER, "--session-dir", session.dir, "--user-dir", USER, "--development-trust", *args],
+            env={**env, **{k: str(v) for k, v in more.items()}}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
+            start_new_session=True, preexec_fn=as_from_a_terminal)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait()
+
+    def ctrl_c(self):
+        os.killpg(self.process.pid, signal.SIGINT)
+
+    def held(self):
+        until(60, "the held command", lambda: os.path.exists(HELD))
+
+    def exit(self, seconds):
+        start = time.monotonic()
+        try:
+            code = self.process.wait(seconds)
+        except subprocess.TimeoutExpired:
+            raise AssertionError(f"the launcher still runs after {seconds} s: {self.said()}") from None
+        print(f"   exit {code} after {time.monotonic() - start:.2f} s: {self.said()[-300:]}")
+        return code
+
+    def said(self):
+        return open(LAUNCHER_LOG).read().strip().replace("\n", " | ")
+
+
+def step(name):
+    def wrap(f):
+        print(f"== {name}", flush=True)
+        session = Session(f"s{len(results)}")
+        try:
+            f(session)
+            ok = True
+        except (AssertionError, subprocess.SubprocessError, OSError, IndexError) as e:
+            ok = False
+            print(f"   {type(e).__name__}: {e}")
+        for pid in session.daemons():   # of a step that failed
+            os.kill(pid, signal.SIGKILL)
+        results.append((name, ok))
+        print("   ok" if ok else "   FAILED", flush=True)
+    return wrap
+
+
+@contextlib.contextmanager
+def no_shell_host():
+    os.rename(SHELL_HOST, SHELL_HOST + ".away")
+    with open(SHELL_HOST, "w") as f:
+        f.write("#!/bin/sh\nexit 127\n")
+    os.chmod(SHELL_HOST, 0o755)
+    try:
+        yield
+    finally:
+        os.replace(SHELL_HOST + ".away", SHELL_HOST)
+
+
+def test():
+    @step("Ctrl+C while logosd starts, once and twice; then the session starts")
+    def _(session):
+        for wait, times in ((0, 1), (0.05, 2), (0.15, 1), (0.3, 2)):   # it takes about a second
+            with session.start() as s:
+                pid = session.daemon()
+                time.sleep(wait)
+                for _ in range(times):
+                    s.ctrl_c()
+                    time.sleep(0.02)
+                assert s.exit(30) == 130, s.said()
+                assert pid not in processes()
+            session.nothing_left()
+        session.starts()
+
+    @step("Ctrl+C while the session is made: it is made whole, and starts the next time")
+    def _(session):
+        with session.start(HOLD="init", HOLD_S=2) as s:
+            s.held()
+            s.ctrl_c()
+            assert s.exit(30) == 130, s.said()
+        assert not session.daemons()
+        session.starts()
+
+    for name, number in (("Ctrl+C", signal.SIGINT), ("SIGTERM", signal.SIGTERM), ("a closed terminal", signal.SIGHUP)):
+        @step(f"{name} while the window is waited for")
+        def _(session, number=number):
+            with session.start(HOLD="wait_window", HOLD_S=60) as s:
+                s.held()
+                session.daemon()
+                os.kill(s.process.pid, number)
+                assert s.exit(30) == 128 + number, s.said()
+            session.nothing_left()
+
+    @step("a shell that cannot start")
+    def _(session):
+        with no_shell_host(), session.start() as s:
+            session.daemon()
+            assert s.exit(60) == 1 and "error state" in s.said(), s.said()
+        session.nothing_left()
+
+    @step("a window that does not come")
+    def _(session):
+        with session.start(REFUSE="wait_window") as s:
+            session.daemon()
+            assert s.exit(60) == 1 and "refused by the test" in s.said(), s.said()
+        session.nothing_left()
+
+    @step("a logosd that ends at once: its last words come soon")
+    def _(session):
+        session.starts()
+        with open(session.dir + "/daemon-config.cbor", "wb") as f:
+            f.write(b"\xa0")
+        with session.start() as s:
+            assert s.exit(15) == 1 and "logosd ended (exit status" in s.said() and "error" in s.said(), s.said()
+        session.nothing_left()
+
+    @step("a link that cannot be delivered takes no window away")
+    def _(session):
+        with Start(session, {"REFUSE": "open_link"}, "--uri", "basecamp://app/package_manager_ui") as s:
+            assert s.exit(90) == 1 and "failed to deliver" in s.said(), s.said()
+        assert len(session.daemons()) == 1
+        session.ctl("daemon", "stop", "--wait")
+
+    @step("a logosd that ran before stays")
+    def _(session):
+        session.starts()
+        session.ctl("daemon", "start", "--wait-ready")
+        pids = session.daemons()
+        with session.start(HOLD="wait_window", HOLD_S=60) as s:
+            s.held()
+            s.ctrl_c()
+            assert s.exit(30) == 130, s.said()
+        with session.start(REFUSE="wait_window") as s:
+            assert s.exit(60) == 1, s.said()
+        assert session.daemons() == pids and len(pids) == 1, (pids, session.daemons())
+        session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
+
+    @step("two starts at once: the one whose logosd was refused ends, and the other's stays")
+    def _(session):
+        with session.start(APPIMAGE="stay", HOLD="wait_window", HOLD_S=6) as first:
+            pid = session.daemon()
+            first.held()
+            for held, code in ((60, 130), (0, 0)):   # REFUSE: it takes nobody for running, and begins its own
+                with session.start(REFUSE="status", APPIMAGE="stay", HOLD="wait_window", HOLD_S=held) as second:
+                    second.held()
+                    if held:
+                        second.ctrl_c()
+                    assert second.exit(60) == code, second.said()
+                assert session.daemons() == [pid], (pid, session.daemons())
+            assert first.process.poll() is None
+            time.sleep(6)
+            first.ctrl_c()
+            assert first.exit(30) == 0
+        session.nothing_left()
+
+    @step("an AppImage stays while its session runs, and Ctrl+C ends both")
+    def _(session):
+        with session.start(APPIMAGE="stay") as s:
+            session.daemon()
+            until(60, "the window", lambda: session.ctl("module", "wait", "basecamp_shell", "--instance", "shell",
+                                                        "--state", "ready", check=False) == 0)
+            time.sleep(2)
+            session.daemons()
+            assert s.process.poll() is None, s.said()
+            s.ctrl_c()
+            assert s.exit(30) == 0, s.said()
+        session.nothing_left()
+
+    @step("Ctrl+C again and again while a stop is slow")
+    def _(session):
+        with session.start(APPIMAGE="stay") as s:
+            pid = session.daemon()
+            until(60, "the window", lambda: session.ctl("module", "wait", "basecamp_shell", "--instance", "shell",
+                                                        "--state", "ready", check=False) == 0)
+            time.sleep(2)
+            session.daemons()
+            host = next(p for p, c in session.seen.items() if p != pid and "host" in c)
+            os.kill(host, signal.SIGSTOP)
+            try:
+                for _ in range(4):
+                    s.ctrl_c()
+                    time.sleep(0.3)
+                assert s.process.poll() is None and pid in processes(), "the stop was not slow: " + s.said()
+            finally:
+                os.kill(host, signal.SIGCONT)
+            assert s.exit(60) == 0, s.said()
+        session.nothing_left()
+
+    @step("an AppImage ends when its session is stopped by command")
+    def _(session):
+        with session.start(APPIMAGE="stay") as s:
+            session.daemon()
+            until(60, "the window", lambda: session.ctl("module", "wait", "basecamp_shell", "--instance", "shell",
+                                                        "--state", "ready", check=False) == 0)
+            time.sleep(2)
+            session.ctl("daemon", "stop", "--wait")
+            assert s.exit(10) == 0, s.said()
+        session.nothing_left()
+
+
+def main():
+    for d in (WORK, env["HOME"], env["XDG_RUNTIME_DIR"]):
+        os.makedirs(d, mode=0o700, exist_ok=True)
+    shutil.copytree(PACKAGE, APP, symlinks=True)
+    subprocess.run(["chmod", "-R", "u+w", APP], check=True)
+    os.rename(CTL, CTL + ".real")
+    with open(CTL, "w") as f:
+        f.write(WRAPPER.format(python=sys.executable, held=HELD, real=CTL + ".real"))
+    os.chmod(CTL, 0o755)
+    test()
+    failed = [name for name, ok in results if not ok]
+    print(f"{len(results) - len(failed)} of {len(results)} steps passed")
+    for name in failed:
+        print("FAILED:", name)
+    return 1 if failed or not results else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

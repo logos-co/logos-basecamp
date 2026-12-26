@@ -21,6 +21,8 @@ add_library(basecamp_launcher_core STATIC
     DaemonConfigBuilder.cpp
     LinkDelivery.h
     LinkDelivery.cpp
+    OwnDaemon.h
+    OwnDaemon.cpp
     ../app/lcn/DaemonCtlClient.h
     ../app/lcn/DaemonCtlClient.cpp
 )

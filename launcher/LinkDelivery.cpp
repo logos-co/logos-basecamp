@@ -1,5 +1,7 @@
 #include "LinkDelivery.h"
 
+#include "OwnDaemon.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -307,6 +309,9 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     ::CloseHandle(inWrite);
     inWrite = nullptr;
 
+    while (!cmd.finish && ::WaitForSingleObject(pi.hProcess, 200) == WAIT_TIMEOUT) {
+        if (stopRequest().times > 0) ::TerminateProcess(pi.hProcess, 130);
+    }
     outThread.join();
     errThread.join();
     ::CloseHandle(outRead);
@@ -351,6 +356,9 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     }
 
     if (pid == 0) {
+        // A terminal's Ctrl+C goes to its whole process group: whether it ends this command is the
+        // launcher's to say.
+        if (stopRequest().watched) ::setpgid(0, 0);
         ::dup2(inPipe[0], STDIN_FILENO);
         ::dup2(outPipe[1], STDOUT_FILENO);
         ::dup2(errPipe[1], STDERR_FILENO);
@@ -403,7 +411,9 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
             fds[nfds++] = {errPipe[0], POLLIN, 0};
         }
 
-        const int pr = ::poll(fds, static_cast<nfds_t>(nfds), 5000);
+        // Each time: one that comes before the command's exec is only noted there.
+        if (!cmd.finish && stopRequest().times > 0) ::kill(pid, SIGTERM);
+        const int pr = ::poll(fds, static_cast<nfds_t>(nfds), stopRequest().watched ? 200 : 5000);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;
@@ -471,7 +481,8 @@ bool spawnDetachedDaemon(const std::string& program,
                          const std::string& workDir,
                          const std::string& logPath,
                          const std::vector<std::string>& envAllowlist,
-                         std::string* errorOut) {
+                         std::string* errorOut,
+                         std::intptr_t* process) {
 #if defined(_WIN32)
     // Build allowlisted Unicode environment block (sorted case-insensitively per Win32 spec).
     std::vector<std::pair<std::wstring, std::wstring>> envPairs;
@@ -587,7 +598,7 @@ bool spawnDetachedDaemon(const std::string& program,
         return false;
     }
     ::CloseHandle(pi.hThread);
-    ::CloseHandle(pi.hProcess);
+    *process = reinterpret_cast<std::intptr_t>(pi.hProcess);
     return true;
 #else
     // Build filtered environment before fork (strictly allowlisted vars, no ambient leakage).
@@ -608,25 +619,16 @@ bool spawnDetachedDaemon(const std::string& program,
     setCloseOnExec(errPipe[0]);
     setCloseOnExec(errPipe[1]);
 
-    const pid_t mid = ::fork();
-    if (mid < 0) {
+    const pid_t child = ::fork();
+    if (child < 0) {
         if (errorOut) *errorOut = std::string("fork() failed: ") + std::strerror(errno);
         ::close(errPipe[0]);
         ::close(errPipe[1]);
         return false;
     }
-    if (mid == 0) {
+    if (child == 0) {
         ::close(errPipe[0]);
         (void)::setsid();
-        const pid_t grand = ::fork();
-        if (grand < 0) {
-            const int e = errno;
-            if (::write(errPipe[1], &e, sizeof(e)) < 0) {}
-            _exit(127);
-        }
-        if (grand > 0) {
-            _exit(0);
-        }
         // Detached daemon process:
         ::umask(0077);
         if (!workDir.empty()) {
@@ -665,18 +667,20 @@ bool spawnDetachedDaemon(const std::string& program,
     }
 
     ::close(errPipe[1]);
-    int midStatus = 0;
-    while (::waitpid(mid, &midStatus, 0) < 0 && errno == EINTR) {}
-
     int childErr = 0;
-    const ssize_t n = ::read(errPipe[0], &childErr, sizeof(childErr));
+    ssize_t n;
+    do {
+        n = ::read(errPipe[0], &childErr, sizeof(childErr));
+    } while (n < 0 && errno == EINTR);
     ::close(errPipe[0]);
     if (n > 0 && childErr != 0) {
+        while (::waitpid(child, nullptr, 0) < 0 && errno == EINTR) {}
         if (errorOut) {
             *errorOut = "failed to exec " + program + ": " + std::strerror(childErr);
         }
         return false;
     }
+    *process = child;
     return true;
 #endif
 }

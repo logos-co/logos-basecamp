@@ -13,6 +13,7 @@
 
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
+#include "OwnDaemon.h"
 #include "lcn/DaemonCtlClient.h"
 
 #include <lcn/stubcheck.h>
@@ -30,7 +31,6 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <array>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -65,12 +65,6 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 namespace fs = std::filesystem;
 
 namespace {
-
-volatile std::sig_atomic_t gStopRequested = 0;
-
-void handleTermSignal(int) {
-    gStopRequested = 1;
-}
 
 #if defined(_WIN32)
 std::wstring utf8ToWide(const std::string& s) {
@@ -510,6 +504,19 @@ void printUsage() {
         << "  --config-only               Write daemon-config.cbor & trust.cbor and exit 0\n"
         << "  --relaunch-ui-group         Wait for group \"ui\" stop, start shell, wait_window, open link\n"
         << "  --help, -h                  Show this help\n";
+}
+
+// The log's last line, for a message.
+std::string lastLine(const fs::path& log) {
+    std::ifstream in(log);
+    std::string line, last;
+    while (std::getline(in, line)) {
+        line.erase(std::remove_if(line.begin(), line.end(),
+                                  [](unsigned char c) { return c < 0x20u || c == 0x7fu; }),
+                   line.end());
+        if (!line.empty()) last = line.substr(0, 400);
+    }
+    return last;
 }
 
 }  // namespace
@@ -1283,6 +1290,29 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    // From here on Ctrl+C, SIGTERM and a closed terminal end the start in order, and so does each failure:
+    // the logosd that this start began ends with it. One that ran before, or that another start began at
+    // the same moment, stays.
+    logos::launcher::watchStopRequests();
+    logos::launcher::OwnDaemon ownDaemon;
+    const auto endOwnDaemon = [&]() {
+        if (!ownDaemon.running()) return;
+        std::cerr << "LogosBasecamp: stopping logosd\n";
+        if (!ownDaemon.stop(logosctlPath.string(), sessPath.string()))
+            std::cerr << "LogosBasecamp: logosd has not ended in time; it goes on stopping by itself\n";
+    };
+    const auto stopped = [] { return logos::launcher::stopRequest().times > 0; };
+    const auto endStopped = [&]() {
+        endOwnDaemon();
+        return 128 + static_cast<int>(logos::launcher::stopRequest().signal);
+    };
+    const auto endFailed = [&](const std::string& msg) {
+        if (stopped()) return endStopped();   // what failed was ended by the same request
+        endOwnDaemon();
+        logFailure(sessionDir, msg);
+        return 1;
+    };
+
     // Initialize brand-new session via `logosctl init` (creates runtime-state.cbor,
     // evidence key + binding, trust.cbor + mark, and daemon-config.cbor).
     // Never delete a non-empty uninitialized session directory, and never clobber an
@@ -1326,6 +1356,7 @@ int main(int argc, char** argv) {
         if (devTrust) {
             initCmd.args.push_back("--development");
         }
+        initCmd.finish = true;   // half a session could not be started again
         const auto initRes = logos::launcher::runPosixProcess(initCmd);
         fs::remove(tmpCfg, ec);
         if (initRes.exitCode != 0) {
@@ -1356,7 +1387,8 @@ int main(int argc, char** argv) {
     statusCmd.args = {"--session-dir", sessPath.string(), "status"};
     const auto statusRes = logos::launcher::runPosixProcess(statusCmd);
 
-    bool startedDaemon = false;
+    if (stopped()) return endStopped();
+
     if (statusRes.exitCode != 0) {
         if (nodeMode != "managed") {
             logFailure(sessionDir, "daemon is not running in " + nodeMode + " mode: " + statusRes.stdErr);
@@ -1441,24 +1473,25 @@ int main(int argc, char** argv) {
 #endif
 #endif
         std::string spawnErr;
-        if (!logos::launcher::spawnDetachedDaemon(
+        if (!ownDaemon.start(
                 logosdPath.string(),
                 {"--session-dir", sessPath.string()},
                 sessPath.string(),
                 (logsDir / "logosd.log").string(),
                 daemonEnvAllow,
                 &spawnErr)) {
-            logFailure(sessionDir, "failed to start logosd: " + spawnErr);
-            return 1;
+            return endFailed("failed to start logosd: " + spawnErr);
         }
-        startedDaemon = true;
 
         // Wait until logosd answers `status` / `module list` and `"shell"` is ready (or fails).
         const auto deadline =
             std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
         bool shellReady = false;
         std::string lastStatusOut;
+        // Where another start was quicker, this start's logosd ends at once, and the other's answers soon.
+        std::optional<std::chrono::steady_clock::time_point> ownEnded;
         while (std::chrono::steady_clock::now() < deadline) {
+            if (stopped()) return endStopped();
             logos::launcher::ProcessCommand stCmd;
             stCmd.program = logosctlPath.string();
             stCmd.args = {"--session-dir", sessPath.string(), "--json", "module", "list"};
@@ -1492,17 +1525,21 @@ int main(int argc, char** argv) {
                         break;
                     }
                     if (slice.find("\"state\":\"error\"") != std::string::npos) {
-                        logFailure(sessionDir, "shell module entered error state: " + slice);
-                        return 1;
+                        return endFailed("shell module entered error state: " + slice);
                     }
+                }
+            } else if (!ownDaemon.running()) {
+                const auto now = std::chrono::steady_clock::now();
+                if (!ownEnded) ownEnded = now;
+                if (now - *ownEnded > std::chrono::seconds(5)) {
+                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " +
+                                     lastLine(logsDir / "logosd.log"));
                 }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (!shellReady) {
-            logFailure(sessionDir,
-                       "timed out waiting for logosd + shell readiness; last status=" + lastStatusOut);
-            return 1;
+            return endFailed("timed out waiting for logosd + shell readiness; last status=" + lastStatusOut);
         }
     } else {
         // Daemon already running: ensure `"shell"` (`basecamp_shell`) is started if it was stopped.
@@ -1516,17 +1553,20 @@ int main(int argc, char** argv) {
         std::string waitErr;
         if (!logos::launcher::waitShellWindow(
                 logosctlPath.string(), sessPath.string(), *linkRootHex, timeoutMs, &waitErr)) {
-            logFailure(sessionDir, "shell window did not become ready: " + waitErr);
-            return 1;
+            return endFailed("shell window did not become ready: " + waitErr);
         }
     }
+    if (stopped()) return endStopped();
 
+    // The window is there: a link that cannot be delivered is told, and takes nothing away.
+    int result = 0;
     if (!linkUrl.empty()) {
         std::string linkErr;
         if (!logos::launcher::deliverOpenLink(
                 logosctlPath.string(), sessPath.string(), *linkRootHex, linkUrl, &linkErr)) {
+            if (stopped()) return endStopped();
             logFailure(sessionDir, "failed to deliver basecamp:// link: " + linkErr);
-            return 1;
+            result = 1;
         }
     }
 
@@ -1534,26 +1574,16 @@ int main(int argc, char** argv) {
     // `$APPDIR` as soon as `AppRun` / `LogosBasecamp` exits. Keep this process alive while the
     // managed `logosd` it started is running so `$APPDIR` stays mounted for `logosd` and `lcn-qt-host`.
     const char* appImageEnv = std::getenv("APPIMAGE");
-    if (startedDaemon && appImageEnv != nullptr && appImageEnv[0] != '\0') {
-        std::signal(SIGTERM, handleTermSignal);
-        std::signal(SIGINT, handleTermSignal);
-        while (!gStopRequested) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
-            if (gStopRequested) break;
-            logos::launcher::ProcessCommand pingCmd;
-            pingCmd.program = logosctlPath.string();
-            pingCmd.args = {"--session-dir", sessPath.string(), "status"};
-            if (logos::launcher::runPosixProcess(pingCmd).exitCode != 0) break;
+    if (ownDaemon.running() && appImageEnv != nullptr && appImageEnv[0] != '\0') {
+        logos::launcher::leaveHangupAlone();
+        while (!stopped() && ownDaemon.running()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
-        if (gStopRequested) {
-            logos::launcher::ProcessCommand stopCmd;
-            stopCmd.program = logosctlPath.string();
-            stopCmd.args = {"--session-dir", sessPath.string(), "daemon", "stop"};
-            (void)logos::launcher::runPosixProcess(stopCmd);
-        }
-        return 0;
+        endOwnDaemon();
+        return result;
     }
+    if (stopped()) return endStopped();
 
     // Outside FUSE AppImage, launcher exits immediately; logosd + lcn-qt-host + basecamp_shell stay alive!
-    return 0;
+    return result;
 }

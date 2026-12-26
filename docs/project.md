@@ -192,5 +192,6 @@ Run the full verification suite for the current platform with `nix flake check`,
 | `glibc-gate*`, `glibc-repoint-test` (Linux) | Linux portable bundles stay within the Ubuntu 26.04 glibc symbol floor |
 | `host-sonames-gate*`, `no-wayland-gate-form-b` (Linux) | Host shared-library closures match `nix/host-libraries.txt` (Form A) and `nix/host-libraries-form-b.txt` (Form B), with zero Wayland libraries or `lcn-qt-view-host` in Form B |
 | `b1-e2e-test`, `b2-e2e-test`, `b2-form-b-e2e-test` (Linux) | Live end-to-end tests launching `LogosBasecamp`, `logosd`, `basecamp_shell`, and all 8 Q5 apps in Form A and Form B |
+| `launcher-end-test`, `launcher-end-form-b-test` (Linux) | How a start ends, by Ctrl+C or by a failure: the `logosd` that it began goes with it, and only that one |
 | `direct-static-modules` (Linux) | Multi-module C++20 `direct_static` co-link verification |
 | `packages.x86_64-windows.*` | Windows UCRT cross-build (`ucrt-gate`, `symbol-gate`, `symbol-gate-negative`, `bin-bundle-dir`, `bin-installer`, `win-tests`) plus native Windows 11 E2E (`tests/windows/run-basecamp-win-e2e.ps1`) |

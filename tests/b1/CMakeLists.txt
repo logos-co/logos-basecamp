@@ -43,6 +43,7 @@ add_executable(tst_link_activation
     ../../launcher/DaemonConfigBuilder.cpp
     ../../launcher/LinkDelivery.h
     ../../launcher/LinkDelivery.cpp
+    ../../launcher/OwnDaemon.cpp
     ../../app/lcn/DaemonCtlClient.h
     ../../app/lcn/DaemonCtlClient.cpp
 )
