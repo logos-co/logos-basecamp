@@ -109,6 +109,17 @@ void whichStartIsHeldBack() {
     none.install("logos-chat-ui", "chat");
     const auto unsure = logos::lcn::guardOf(none.apps(), kNames)(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {});
     assert(unsure && unsure->byName() == QLatin1String("Basecamp cannot see whether one of your rules is for logos-chat-ui. Restart Basecamp to open it."));
+
+    // Nor where what is installed cannot be read, and then the module's name has to do. No part of Basecamp waits for that.
+    put(none.pm + QStringLiteral("/install/index"), {1});
+    const auto blind = logos::lcn::guardOf(none.apps(), kNames);
+    assert(blind(QStringLiteral("mail-1"), QStringLiteral("mail"), {}, {})->byName() ==
+           QLatin1String("Basecamp cannot see whether one of your rules is for mail. Restart Basecamp to open it."));
+    assert(!blind(QStringLiteral("intents_g2"), QStringLiteral("intents_module"), {}, {}));
+    put(s.pm + QStringLiteral("/install/index"), {1});
+    const auto unlisted = logos::lcn::guardOf(s.apps(), kNames)(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {});
+    assert(unlisted && unlisted->ofTheOpened() == QLatin1String("One of your rules is for this app, but Basecamp cannot read which version of it is "
+                                                                "installed. Try again, or restart Basecamp."));
 }
 
 void whyAnAppIsNotSetUp() {

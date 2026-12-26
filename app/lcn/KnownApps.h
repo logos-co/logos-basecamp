@@ -47,11 +47,12 @@ public:
         No,
         Rule,       // a rule of the person's is for a contract of it, and was made without this version
         Contract,   // the same, but the last start saw this version and could not read its contract
-        Facts,      // it was installed in this run, and what the rules cover cannot be read
+        Facts,      // what the rules cover cannot be read, and it was installed in this run, or nobody can say when
+        List,       // a rule is for a contract of that name, and what is installed cannot be read
     };
     struct Answer {
         Held held = Held::No;
-        std::string package;   // the app that it is about
+        std::string package;   // the app that it is about, else its module
     };
     // Whether this app is not to be started. `module` where the instance names no package.
     Answer held(const std::string& package, const std::string& version, const std::string& module);

@@ -89,6 +89,9 @@ StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceName
                                                      "It does not open while the rule is there.")};
             case KnownApps::Held::Facts:
                 return StartHeld{app, QStringLiteral("Basecamp cannot see whether one of your rules is for %1. Restart Basecamp to open it.")};
+            case KnownApps::Held::List:
+                return StartHeld{app, QStringLiteral("One of your rules is for %1, but Basecamp cannot read which version of it is installed. "
+                                                     "Try again, or restart Basecamp.")};
         }
         return std::nullopt;
     };

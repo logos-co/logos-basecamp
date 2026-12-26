@@ -243,12 +243,12 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
     if (!m_kept || (m_facts && m_facts->denied.empty())) return {};   // no rule is about a contract of an app
     lookLocked();
     Answer out;
-    bool found = false;
+    std::string found;
     for (const Installed& one : m_installed) {
         const bool meant = package.empty() ? std::find(one.app.modules.begin(), one.app.modules.end(), module) != one.app.modules.end()
                                            : one.app.package == package && one.app.version == version;
         if (!meant) continue;
-        found = true;
+        found = one.app.package;
         const bool inThisRun = one.atMs >= m_runSinceMs;
         if (!m_facts) {
             if (inThisRun) return {Held::Facts, one.app.package};
@@ -261,8 +261,11 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
             out = {Held::Contract, one.app.package};
         }
     }
-    // An app that nobody can say anything about.
-    return !found && !m_readable && !package.empty() ? Answer{Held::Facts, package} : out;
+    if (m_readable || out.held != Held::No || (!found.empty() && !package.empty())) return out;
+    // What is installed is not known now. Under this module another version can have come since, or another app.
+    const std::string app = !found.empty() ? found : !package.empty() ? package : module;
+    if (!m_facts) return {Held::Facts, app};
+    return !package.empty() || m_facts->denied.count(module) != 0u ? Answer{Held::List, app} : out;
 }
 
 std::optional<State> KnownApps::facts() const { return m_facts; }

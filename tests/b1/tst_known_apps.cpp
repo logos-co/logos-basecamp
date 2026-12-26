@@ -265,13 +265,23 @@ void whichAppIsHeld() {
     Session::put(s.dir / kState, {1});
     assert(s.apps(start).held("logos-chat-ui", "2.0.0", "chat").held == Held::Facts);
     // The Package Manager's records cannot be read: an app that was not seen before waits, one that was does not.
+    s.records.erase(s.records.begin() + 2);
+    s.index();
     s.rules({{"chat", {root(8)}}});
-    KnownApps seen = s.apps(start);
-    assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No);
+    KnownApps seen = s.apps(start), late = s.apps(start);
+    assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No && seen.held("", "", "chat").held == Held::No);
     Session::put(s.pm / "install" / "index", {1});
-    assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No && seen.held("chess", "1.0.0", "chess").held == Held::Facts);
-    assert(s.apps(start).held("logos-chat-ui", "1.0.0", "chat").held == Held::Facts);
+    assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No && seen.held("chess", "1.0.0", "chess").held == Held::List);
+    // The shell asks by the module. A rule's contract has the name of the module that provides it, so that is enough, and what
+    // was seen before says nothing of now.
+    for (KnownApps* k : {&seen, &late}) assert(k->held("", "", "chat").held == Held::List && k->held("", "", "mail").held == Held::No);
+    assert(seen.held("", "", "chat").package == "logos-chat-ui" && late.held("", "", "chat").package == "chat");
     assert(seen.held("", "", "storage_module").held == Held::No);   // a part of Basecamp's has no package
+    // Without the launcher's facts as well, nobody can tell an app of this run from any other.
+    fs::remove(s.dir / kState);
+    KnownApps neither = s.apps(start);
+    assert(neither.held("", "", "chat").held == Held::Facts && neither.held("", "", "mail").held == Held::Facts);
+    assert(neither.held("", "", "mail").package == "mail");
 
     // A session that Basecamp's launcher does not keep: nothing is held, and nothing is written into it.
     Session other;
