@@ -233,6 +233,9 @@ void ShellRuntimeAdapter::startSubscriptions() {
                                  << "failed:" << QString::fromStdString(sub.error().message.value_or("unknown"));
         }
     }
+    // Always written, so that a test which looks for the line above knows that it would see it.
+    qInfo().noquote() << "basecamp_shell: subscribed to" << m_subscriptions.size() << "of" << events.size()
+                      << "Runtime Control events";
 }
 
 void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborBytes) {

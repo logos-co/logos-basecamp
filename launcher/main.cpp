@@ -1376,7 +1376,9 @@ int main(int argc, char** argv) {
         // `logosd` in turn filters every child host strictly to its declared `env`
         // (`qt-view-host` has no `env` key -> zero forwarded vars, never `LD_LIBRARY_PATH`).
         // [B1A-R5] Never forward plugin-hijack / view-widening vars (`QT_QPA_PLATFORMTHEME`,
-        // `QT_PLUGIN_PATH`, `LCN_QT_QML_DIR`, `LCN_QT_PLUGINS_DIR`).
+        // `QT_PLUGIN_PATH`, `LCN_QT_QML_DIR`, `LCN_QT_PLUGINS_DIR`). `QT_FORCE_STDERR_LOGGING` may
+        // pass: it chooses where Qt writes its messages, so that they come into the session's log, and
+        // loads nothing.
 #if defined(_WIN32)
         std::vector<std::string> daemonEnvAllow = {
             "SYSTEMROOT",
@@ -1390,6 +1392,7 @@ int main(int argc, char** argv) {
             "QT_SCALE_FACTOR",
             "QT_AUTO_SCREEN_SCALE_FACTOR",
             "QT_SCREEN_SCALE_FACTORS",
+            "QT_FORCE_STDERR_LOGGING",
             "SSL_CERT_FILE",
             "SSL_CERT_DIR",
             "HOME",
@@ -1403,6 +1406,7 @@ int main(int argc, char** argv) {
             "QT_SCALE_FACTOR",
             "QT_AUTO_SCREEN_SCALE_FACTOR",
             "QT_SCREEN_SCALE_FACTORS",
+            "QT_FORCE_STDERR_LOGGING",
             "XAUTHORITY",
             "DBUS_SESSION_BUS_ADDRESS",
             "SSL_CERT_FILE",

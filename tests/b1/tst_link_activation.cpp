@@ -124,6 +124,7 @@ void testDaemonConfigPolicy() {
             sawQtHost = true;
             assert(env && env->is(Kind::Array));
             assert(arrayHasText(*env, "LD_LIBRARY_PATH"));
+            assert(arrayHasText(*env, "QT_FORCE_STDERR_LOGGING"));
             // [B1A-R5] Never forward plugin-hijack / view-widening vars.
             assert(!arrayHasText(*env, "QT_QPA_PLATFORMTHEME"));
             assert(!arrayHasText(*env, "QT_PLUGIN_PATH"));
@@ -688,6 +689,7 @@ void testFormBMacOSDaemonConfigAndD2HostGroup() {
     assert(hp->items()[0].find("name")->text_view() == "qt-host");
     assert(hp->items()[0].find("disclaim_responsibility")->as_bool() == true);
     assert(!arrayHasText(*hp->items()[0].find("env"), "LD_LIBRARY_PATH"));
+    assert(arrayHasText(*hp->items()[0].find("env"), "QT_FORCE_STDERR_LOGGING"));
 
     // 2. `host_groups` emits group `"ui"` with `bootstrap_member: "shell"`, `allow_solo_fallback: false`,
     //    `allow_runtime_admission: true`, `controls: [host-ambient]`, `recovery.mode: "bootstrap-only"`,
@@ -1002,6 +1004,7 @@ void testWindowsFormBDaemonConfig() {
             sawQt = true;
             const Value* env = hp.find("env");
             assert(env && arrayHasText(*env, "SYSTEMROOT") && arrayHasText(*env, "LOCALAPPDATA"));
+            assert(arrayHasText(*env, "QT_FORCE_STDERR_LOGGING"));
             assert(!arrayHasText(*env, "LD_LIBRARY_PATH"));
             assert(!arrayHasText(*env, "DISPLAY"));
         } else if (nm == "plain") {
@@ -1125,6 +1128,7 @@ void testLinuxFormBDaemonConfig() {
     assert(env && arrayHasText(*env, "DISPLAY"));
     assert(arrayHasText(*env, "LD_LIBRARY_PATH"));
     assert(!arrayHasText(*env, "WAYLAND_DISPLAY"));
+    assert(arrayHasText(*env, "QT_FORCE_STDERR_LOGGING"));
 
     // 2. Shared host group `"ui"` matches macOS Form B (`process`, `qt-host`, `allow_solo_fallback: false`).
     const Value* hg = dec->find("host_groups");

@@ -246,6 +246,8 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   export HOME="$WORK/home"
   mkdir -p "$HOME"
   export QT_QPA_PLATFORM=offscreen
+  # The shell's own messages come into the session's logs, not into a journal that is not there.
+  export QT_FORCE_STDERR_LOGGING=1
   export QML_IMPORT_PATH=""
   export QML2_IMPORT_PATH=""
   export LOGOS_NO_SCHEME_REGISTER=1
@@ -657,9 +659,18 @@ PY
     echo "FAIL (G1285): basecamp.sensitive.prompt appeared in session logs!"
     exit 1
   fi
-  if grep -riE "subscribe_rc.*failed|G1167|Popup\.Window" "$SESS/logs/" >/dev/null 2>&1; then
-    echo "FAIL: subscribe_rc failure or G1167 Popup.Window refusal in session logs!"
-    grep -riE "subscribe_rc.*failed|G1167|Popup\.Window" "$SESS/logs/"
+  # First the line that the shell always writes beside a failure: without it the search sees nothing.
+  # A view's refused window (G1167, Popup.Window) is not looked for here: a view's host gets no
+  # environment, so its Qt messages do not come into these logs. The search returns, with a line of its own
+  # to prove it sees, when qt-host sends them to stderr by itself; view_windows_test covers the refusal.
+  grep -r "basecamp_shell: subscribed to 3 of 3 Runtime Control events" "$SESS/logs/" || {
+    echo "FAIL: the shell's messages are not in the session's logs, or an event is not subscribed!"
+    grep -r "basecamp_shell:" "$SESS/logs/" || true
+    exit 1
+  }
+  if grep -riE "subscribe_rc.*failed" "$SESS/logs/" >/dev/null 2>&1; then
+    echo "FAIL: subscribe_rc failure in session logs!"
+    grep -riE "subscribe_rc.*failed" "$SESS/logs/"
     exit 1
   fi
 

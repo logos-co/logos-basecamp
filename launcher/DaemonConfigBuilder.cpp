@@ -182,6 +182,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
                 "QT_SCALE_FACTOR",
                 "QT_AUTO_SCREEN_SCALE_FACTOR",
                 "QT_SCREEN_SCALE_FACTORS",
+                "QT_FORCE_STDERR_LOGGING",   // where Qt writes, no more
                 "SSL_CERT_FILE",
                 "SSL_CERT_DIR",
                 "HOME",
@@ -195,6 +196,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
                 "QT_SCALE_FACTOR",
                 "QT_AUTO_SCREEN_SCALE_FACTOR",
                 "QT_SCREEN_SCALE_FACTORS",
+                "QT_FORCE_STDERR_LOGGING",   // where Qt writes, no more
                 "XAUTHORITY",
                 "DBUS_SESSION_BUS_ADDRESS",
                 "SSL_CERT_FILE",
