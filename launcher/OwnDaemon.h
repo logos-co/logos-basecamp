@@ -11,8 +11,9 @@
 
 namespace logos::launcher {
 
-// What asked this process to end: the last signal, and how often one came. `runPosixProcess` ends its
-// command when one comes, unless the command has `finish`.
+// What asked this process to end: the last signal, and how often one came. A closed terminal is one
+// request and never a further one, since it can send two hangups. `runPosixProcess` ends its command when
+// a request comes, unless the command has `finish`.
 struct StopRequest {
     volatile std::sig_atomic_t signal = 0;
     volatile std::sig_atomic_t times = 0;
@@ -32,8 +33,8 @@ public:
     OwnDaemon(const OwnDaemon&) = delete;
     OwnDaemon& operator=(const OwnDaemon&) = delete;
 
-    // As `spawnDetachedDaemon`. The process stays this launcher's child, so its number names no other
-    // process until its end was seen here.
+    // As `spawnDetachedDaemon`, and again after one that has ended. The process stays this launcher's child,
+    // so its number names no other process until its end was seen here.
     bool start(const std::string& program,
                const std::vector<std::string>& args,
                const std::string& workDir,
@@ -43,12 +44,15 @@ public:
 
     // Whether this start began one, and it has not ended.
     bool running();
+    // Whether it is the one that answers in the session.
+    bool answers(const std::string& sessionDir);
     // How it ended ("exit status 1"); empty while it runs, or when none was started.
     const std::string& ended() const { return ended_; }
 
     // Ends it as a person's Ctrl+C would, and waits until it has ended, at most `limitMs`. A stop
     // request that comes meanwhile is passed on: logosd then waits no longer for its modules'
-    // preparations. False when it still runs.
+    // preparations. On Windows no request reaches the launcher, so this runs after a failure alone:
+    // `logosctl` asks logosd, and one that has not answered for 15 s is ended. False when it still runs.
     bool stop(const std::string& logosctlPath, const std::string& sessionDir, std::uint32_t limitMs = 180000u);
 
 private:

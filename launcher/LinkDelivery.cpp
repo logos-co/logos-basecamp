@@ -137,6 +137,26 @@ struct WinSelfOnlyDacl {
     }
 };
 #else
+// For exec. Made before the fork: a child of a process with more than one thread may not ask for memory.
+std::vector<char*> execArguments(const std::string& program, const std::vector<std::string>& args) {
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 2);
+    argv.push_back(const_cast<char*>(program.c_str()));
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+    return argv;
+}
+
+// In a child, before its exec: the default action for each signal and an empty mask, whatever this process
+// inherited. An ignored signal would stay ignored: logosd would wait for one that never comes, and with SIGCHLD
+// it would never learn how its Module Hosts ended.
+void resetSignals() {
+    for (int s = 1; s < NSIG; ++s) std::signal(s, SIG_DFL);
+    sigset_t none;
+    ::sigemptyset(&none);
+    ::sigprocmask(SIG_SETMASK, &none, nullptr);
+}
+
 void setCloseOnExec(int fd) {
     int flags = ::fcntl(fd, F_GETFD, 0);
     if (flags >= 0) ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
@@ -348,6 +368,7 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     setCloseOnExec(outPipe[0]);
     setCloseOnExec(errPipe[0]);
 
+    std::vector<char*> argv = execArguments(cmd.program, cmd.args);
     const pid_t pid = ::fork();
     if (pid < 0) {
         res.stdErr = std::string("fork() failed: ") + std::strerror(errno);
@@ -363,15 +384,7 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
         ::dup2(outPipe[1], STDOUT_FILENO);
         ::dup2(errPipe[1], STDERR_FILENO);
         closePipes();
-
-        std::vector<char*> argv;
-        argv.reserve(cmd.args.size() + 2);
-        argv.push_back(const_cast<char*>(cmd.program.c_str()));
-        for (const auto& a : cmd.args) {
-            argv.push_back(const_cast<char*>(a.c_str()));
-        }
-        argv.push_back(nullptr);
-
+        resetSignals();
         ::execv(cmd.program.c_str(), argv.data());
         _exit(127);
     }
@@ -529,7 +542,8 @@ bool spawnDetachedDaemon(const std::string& program,
         return false;
     }
     const std::wstring logPathW = utf8ToWideWin(logPath);
-    HANDLE hLog = ::CreateFileW(logPathW.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    HANDLE hLog = ::CreateFileW(logPathW.c_str(), GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,  // it is renamed while open
                                 &logDacl.sa, CREATE_ALWAYS,
                                 FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     if (hLog == INVALID_HANDLE_VALUE) {
@@ -619,6 +633,15 @@ bool spawnDetachedDaemon(const std::string& program,
     setCloseOnExec(errPipe[0]);
     setCloseOnExec(errPipe[1]);
 
+    std::vector<char*> argv = execArguments(program, args);
+    std::vector<char*> envp;
+    envp.reserve(envStrings.size() + 1);
+    for (auto& kv : envStrings) envp.push_back(kv.data());
+    envp.push_back(nullptr);
+
+    // logosd has to inherit what this process holds open: in an AppImage the mount lasts until nobody holds the
+    // runtime's pipe any more, and logosd runs from it. So nothing is closed here, unlike in `logosctl daemon start`,
+    // and a file that logosd must not have needs FD_CLOEXEC, a lock above all.
     const pid_t child = ::fork();
     if (child < 0) {
         if (errorOut) *errorOut = std::string("fork() failed: ") + std::strerror(errno);
@@ -648,18 +671,7 @@ bool spawnDetachedDaemon(const std::string& program,
         ::dup2(logFd, STDOUT_FILENO);
         ::dup2(logFd, STDERR_FILENO);
         if (logFd > STDERR_FILENO) ::close(logFd);
-
-        std::vector<char*> argv;
-        argv.reserve(args.size() + 2);
-        argv.push_back(const_cast<char*>(program.c_str()));
-        for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-        argv.push_back(nullptr);
-
-        std::vector<char*> envp;
-        envp.reserve(envStrings.size() + 1);
-        for (const auto& kv : envStrings) envp.push_back(const_cast<char*>(kv.c_str()));
-        envp.push_back(nullptr);
-
+        resetSignals();
         ::execve(program.c_str(), argv.data(), envp.data());
         const int e = errno;
         if (::write(errPipe[1], &e, sizeof(e)) < 0) {}

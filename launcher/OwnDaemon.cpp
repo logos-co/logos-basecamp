@@ -32,6 +32,9 @@ namespace {
 StopRequest& kRequest = stopRequest();   // made before a handler can run
 
 void note(int signal) {
+#if !defined(_WIN32)
+    if (signal == SIGHUP && kRequest.times > 0) return;
+#endif
     kRequest.signal = signal;
     kRequest.times = kRequest.times + 1;
 }
@@ -65,7 +68,23 @@ bool OwnDaemon::start(const std::string& program,
                       const std::string& logPath,
                       const std::vector<std::string>& envAllowlist,
                       std::string* errorOut) {
+#if defined(_WIN32)
+    if (process_ != 0) ::CloseHandle(reinterpret_cast<HANDLE>(process_));
+#endif
+    process_ = 0;
+    ended_.clear();
     return spawnDetachedDaemon(program, args, workDir, logPath, envAllowlist, errorOut, &process_);
+}
+
+bool OwnDaemon::answers(const std::string& sessionDir) {
+    if (!running()) return false;
+#if defined(_WIN32)
+    const std::uint64_t pid = ::GetProcessId(reinterpret_cast<HANDLE>(process_));
+#else
+    const std::uint64_t pid = static_cast<std::uint64_t>(process_);
+#endif
+    const auto stats = logos::lcn::DaemonCtlClient(sessionDir + "/run/logosctl.sock").hostStats();
+    return stats && stats->daemon_pid == pid;
 }
 
 bool OwnDaemon::running() {
@@ -96,28 +115,26 @@ bool OwnDaemon::stop(const std::string& logosctlPath, const std::string& session
     // Windows has no signal for a process without a console: logosctl stops it, once it is this one
     // that answers in the session. One that never answers can only be ended.
     const HANDLE process = reinterpret_cast<HANDLE>(process_);
-    const auto answers = steady_clock::now() + milliseconds(15000);
-    logos::lcn::DaemonCtlClient ctl(sessionDir + "/run/logosctl.sock");
+    const auto force = steady_clock::now() + milliseconds(15000);
     bool asked = false;
     while (running() && steady_clock::now() < deadline) {
         if (!asked) {
-            const auto stats = ctl.hostStats();
-            if (stats && stats->daemon_pid == ::GetProcessId(process)) {
+            if (answers(sessionDir)) {
                 ProcessCommand cmd;
                 cmd.program = logosctlPath;
                 cmd.args = {"--session-dir", sessionDir, "daemon", "stop"};
                 cmd.finish = true;
                 asked = runPosixProcess(cmd).exitCode == 0;
             }
-            if (!asked && steady_clock::now() > answers) ::TerminateProcess(process, 1);
+            if (!asked && steady_clock::now() > force) ::TerminateProcess(process, 1);
         }
         ::WaitForSingleObject(process, 100);
     }
 #else
     (void)logosctlPath;
     (void)sessionDir;
+    int told = stopRequest().times;   // what came before is why it stops, not a further request
     if (running()) ::kill(static_cast<pid_t>(process_), SIGTERM);
-    int told = stopRequest().times > 0 ? 1 : 0;
     while (running() && steady_clock::now() < deadline) {
         if (stopRequest().times > told) {
             told = stopRequest().times;

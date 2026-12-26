@@ -91,7 +91,7 @@ Basecamp ships **2 built-in system Q5 apps** (verified via `liblcn_stubcheck` at
 ## Node Connection Modes & CLI Options
 
 `LogosBasecamp` is a lightweight zero-Qt launcher (`launcher/main.cpp`) that prepares or attaches to `logosd`, waits for `basecamp_shell.wait_window`, delivers any `basecamp://` deep link over stdin (`url=@-`), and exits.
-A start that fails, or that a person ends with Ctrl+C, stops the `logosd` that it began, and never one that ran before. The launcher of an AppImage stays while its session runs, since the image is mounted only that long: Ctrl+C there stops the session.
+A start that fails, or that a person ends with Ctrl+C, stops the `logosd` that it began, and never one that ran before. The launcher of an AppImage stays while its session runs, so that Ctrl+C in its terminal stops the session; a closed terminal ends the launcher alone.
 
 - **Managed mode (default):** Basecamp owns a local `logosd` session, writes `daemon-config.cbor` and `trust.cbor`, starts `basecamp_shell`, and shuts `logosd` down cleanly when you quit.
 - **External Local mode (`--session-dir <dir>`):** Attaches to an already-running local `logosd` (for example a live `lcn-node` session); quitting Basecamp stops only the UI and leaves `logosd` running.

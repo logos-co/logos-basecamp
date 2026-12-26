@@ -6,6 +6,8 @@ that one. Run by nix/launcher-end-test.nix; on macOS by hand, since its build sa
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
 import contextlib
+import fcntl
+import glob
 import os
 import re
 import select
@@ -84,8 +86,16 @@ class Session:
 
     def daemon(self):
         """The one logosd, once it writes its log."""
-        until(20, "logosd starts", lambda: self.daemons() and os.path.getsize(self.dir + "/logs/logosd.log"), every=0.01)
+        until(20, "logosd starts", lambda: self.daemons() and any(map(os.path.getsize, self.logs())), every=0.01)
         return self.daemons()[0]
+
+    def logs(self):
+        """What logosd wrote: `logosd.log` once it answers, and before that a file of the start's own."""
+        return sorted(glob.glob(self.dir + "/logs/logosd*.log"))
+
+    def log(self):
+        with open(self.dir + "/logs/logosd.log", errors="replace") as f:
+            return f.read()
 
     def nothing_left(self):
         def left():
@@ -112,7 +122,7 @@ class Session:
 class Start:
     """The launcher in a process group of its own, as a terminal's job."""
 
-    def __init__(self, session, more, *args, pass_fds=()):
+    def __init__(self, session, more, *args, pass_fds=(), ignored=()):
         with contextlib.suppress(FileNotFoundError):
             os.remove(HELD)
         self.log = open(LAUNCHER_LOG, "w+")
@@ -120,6 +130,8 @@ class Start:
         def as_from_a_terminal():
             for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
                 signal.signal(s, signal.SIG_DFL)
+            for s in ignored:
+                signal.signal(s, signal.SIG_IGN)
         self.process = subprocess.Popen(
             [LAUNCHER, "--session-dir", session.dir, "--user-dir", USER, "--development-trust", *args],
             env={**env, **{k: str(v) for k, v in more.items()}}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
@@ -212,8 +224,43 @@ def test():
                 s.held()
                 session.daemon()
                 os.kill(s.process.pid, number)
+                if number == signal.SIGHUP:   # one from the shell for its jobs, one from the system as the shell ends
+                    time.sleep(0.02)
+                    os.kill(s.process.pid, number)
                 assert s.exit(30) == 128 + number, s.said()
+            told = [line for line in session.log().splitlines() if "SIGTERM" in line]
+            assert len(told) == 1, told   # a second one would cut the modules' preparation short
             session.nothing_left()
+
+    @step("started with SIGCHLD ignored, as some programs leave it")
+    def _(session):
+        with Start(session, {}, ignored=(signal.SIGCHLD,)) as s:
+            assert s.exit(90) == 0, s.said()
+        assert len(session.daemons()) == 1, "it says that it started, and nothing runs"
+        pid = session.daemons()[0]
+        with contextlib.suppress(FileNotFoundError):   # Linux alone tells it
+            ignores = int(re.search(r"SigIgn:\s*(\w+)", open(f"/proc/{pid}/status").read())[1], 16)
+            assert not ignores >> (signal.SIGCHLD - 1) & 1, f"logosd ignores SIGCHLD: {ignores:x}"
+        session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
+
+    @step("a session in use, by a logosd that is just starting or ending: the start waits, up to its limit")
+    def _(session):
+        session.starts()
+        before = session.log()
+        with open(session.dir + "/lock", "r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with Start(session, {}, "--timeout-ms", "3000") as s:
+                assert s.exit(15) == 1 and "the session is in use" in s.said(), s.said()
+            assert session.log() == before, "the log of the one that runs is gone"
+            with session.start() as s:
+                time.sleep(7)
+                assert s.process.poll() is None, s.said()
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                assert s.exit(60) == 0, s.said()
+        assert len(session.daemons()) == 1
+        session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
 
     @step("a shell that cannot start")
     def _(session):
@@ -236,6 +283,7 @@ def test():
             f.write(b"\xa0")
         with session.start() as s:
             assert s.exit(15) == 1 and "logosd ended (exit status" in s.said() and "error" in s.said(), s.said()
+            assert "/logs/logosd-starting.log" in s.said() and os.path.getsize(session.dir + "/logs/logosd-starting.log")
         session.nothing_left()
 
     @step("a link that cannot be delivered takes no window away")
@@ -265,6 +313,7 @@ def test():
         with session.start(APPIMAGE="stay", HOLD="wait_window", HOLD_S=6) as first:
             pid = session.daemon()
             first.held()
+            log = session.log()
             for held, code in ((60, 130), (0, 0)):   # REFUSE: it takes nobody for running, and begins its own
                 with session.start(REFUSE="status", APPIMAGE="stay", HOLD="wait_window", HOLD_S=held) as second:
                     second.held()
@@ -272,6 +321,8 @@ def test():
                         second.ctrl_c()
                     assert second.exit(60) == code, second.said()
                 assert session.daemons() == [pid], (pid, session.daemons())
+                assert session.log().startswith(log), "the second start emptied the log"
+                assert session.logs() == [session.dir + "/logs/logosd.log"], session.logs()
             assert first.process.poll() is None
             time.sleep(6)
             first.ctrl_c()

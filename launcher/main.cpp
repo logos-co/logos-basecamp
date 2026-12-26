@@ -6,8 +6,9 @@
 //      `share/logos-basecamp/shell-digest.json`, `share/logos-basecamp/contracts/*`).
 //   2. Verify `libbasecamp_shell.{so,dylib}` BLAKE3-256 digest matches `shell-digest.json` (fail-closed).
 //   3. In Managed mode, initialize `<session_dir>` (owner-only 0700) and start `logosd` if not already
-//      running (`logosctl --session-dir <dir> daemon start --wait-ready`), with `dc.ui_views` omitted,
-//      instance `"shell"`, explicit `package_manager.readers`, and explicit `"shell"` / `lcn_call` CA rules.
+//      running: by itself and not by `logosctl daemon start`, so that it knows the logosd it began
+//      (`OwnDaemon`), and that one keeps an AppImage's mount. With `dc.ui_views` omitted, instance `"shell"`,
+//      explicit `package_manager.readers`, and explicit `"shell"` / `lcn_call` CA rules.
 //   4. Wait for `"shell"` window readiness (`wait_window`), deliver any cold-start `basecamp://` link
 //      strictly over stdin (`logosctl call ... open_link url=@-`, NEVER `argv`), and exit 0 immediately!
 
@@ -522,6 +523,9 @@ std::string lastLine(const fs::path& log) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if !defined(_WIN32)
+    std::signal(SIGCHLD, SIG_DFL);   // ignored, as some programs leave it: no command's end could be read
+#endif
 #if defined(_WIN32)
     const std::string localAppData = envOr("LOCALAPPDATA", envOr("USERPROFILE", envOr("TEMP", "C:\\Temp")));
     const std::string stateBase = localAppData + "\\lcn-bc";
@@ -1301,14 +1305,24 @@ int main(int argc, char** argv) {
         if (!ownDaemon.stop(logosctlPath.string(), sessPath.string()))
             std::cerr << "LogosBasecamp: logosd has not ended in time; it goes on stopping by itself\n";
     };
+    // Until its logosd answers, it writes to a file of this start's own: the log of a session that runs stays.
+    const fs::path logsDir = sessPath / "logs";
+    const fs::path startLog = logsDir / ("logosd-starting-" + std::to_string(currentPid()) + ".log");
+    const auto keepStartLog = [&](const char* name) {
+        std::error_code ec;
+        fs::rename(startLog, logsDir / name, ec);
+        return !ec;
+    };
     const auto stopped = [] { return logos::launcher::stopRequest().times > 0; };
     const auto endStopped = [&]() {
         endOwnDaemon();
+        keepStartLog("logosd-starting.log");
         return 128 + static_cast<int>(logos::launcher::stopRequest().signal);
     };
-    const auto endFailed = [&](const std::string& msg) {
+    const auto endFailed = [&](std::string msg) {
         if (stopped()) return endStopped();   // what failed was ended by the same request
         endOwnDaemon();
+        if (keepStartLog("logosd-starting.log")) msg += "\nlogosd's log: " + (logsDir / "logosd-starting.log").string();
         logFailure(sessionDir, msg);
         return 1;
     };
@@ -1398,7 +1412,6 @@ int main(int argc, char** argv) {
             logFailure(sessionDir, "logosd executable not found at " + logosdPath.string());
             return 1;
         }
-        const fs::path logsDir = sessPath / "logs";
         if (!ensureDir0700(logsDir)) {
             logFailure(sessionDir, "failed to create owner-only logs directory " + logsDir.string());
             return 1;
@@ -1473,23 +1486,20 @@ int main(int argc, char** argv) {
 #endif
 #endif
         std::string spawnErr;
-        if (!ownDaemon.start(
-                logosdPath.string(),
-                {"--session-dir", sessPath.string()},
-                sessPath.string(),
-                (logsDir / "logosd.log").string(),
-                daemonEnvAllow,
-                &spawnErr)) {
-            return endFailed("failed to start logosd: " + spawnErr);
-        }
+        const auto begin = [&] {
+            return ownDaemon.start(logosdPath.string(), {"--session-dir", sessPath.string()}, sessPath.string(),
+                                   startLog.string(), daemonEnvAllow, &spawnErr);
+        };
+        if (stopped()) return endStopped();
+        if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
 
         // Wait until logosd answers `status` / `module list` and `"shell"` is ready (or fails).
-        const auto deadline =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        const std::chrono::milliseconds limit(timeoutMs);
+        auto begun = std::chrono::steady_clock::now();
+        const auto heldUntil = begun + limit;
+        auto deadline = begun + limit;
         bool shellReady = false;
         std::string lastStatusOut;
-        // Where another start was quicker, this start's logosd ends at once, and the other's answers soon.
-        std::optional<std::chrono::steady_clock::time_point> ownEnded;
         while (std::chrono::steady_clock::now() < deadline) {
             if (stopped()) return endStopped();
             logos::launcher::ProcessCommand stCmd;
@@ -1529,17 +1539,35 @@ int main(int argc, char** argv) {
                     }
                 }
             } else if (!ownDaemon.running()) {
+                // Another logosd holds the session: that of a start which was quicker, and it answers soon, or one that
+                // is just ending. Then this start's takes its place.
+                const std::string why = lastLine(startLog);
+                if (why.find("holds this session") == std::string::npos) {
+                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why);
+                }
                 const auto now = std::chrono::steady_clock::now();
-                if (!ownEnded) ownEnded = now;
-                if (now - *ownEnded > std::chrono::seconds(5)) {
-                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " +
-                                     lastLine(logsDir / "logosd.log"));
+                if (now > heldUntil) {
+                    return endFailed("the session is in use, and what uses it neither answers nor ends");
+                }
+                if (now - begun > std::chrono::seconds(1)) {
+                    begun = now;
+                    deadline = now + limit;
+                    if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
                 }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (!shellReady) {
             return endFailed("timed out waiting for logosd + shell readiness; last status=" + lastStatusOut);
+        }
+        // Which of two logosd answers: this start's may be about to find the session held.
+        while (ownDaemon.running() && !ownDaemon.answers(sessPath.string()) && !stopped() &&
+               std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (!ownDaemon.running() || !keepStartLog("logosd.log")) {
+            std::error_code ec;
+            fs::remove(startLog, ec);
         }
     } else {
         // Daemon already running: ensure `"shell"` (`basecamp_shell`) is started if it was stopped.
