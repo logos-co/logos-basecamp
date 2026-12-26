@@ -39,6 +39,14 @@
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
+    # One program of it, `own-rules-reader`, which reads the person's own access rules (`own-changes`) for the launcher.
+    # Its source is there, since lcn-node reads the same file. It is built against the logosd above, and the build ends
+    # when that logosd's `logosctl` has an option of a rule that the reader does not know.
+    lcn-node = {
+      url = "github:logos-co/logos-node-nim/e83902f441775273d6d410f3299c45a4926bf294";
+      flake = false;
+    };
+
     # Headers and a contract only (view_cbor): nothing compiled enters Basecamp's process, so it stays
     # on logos-sdk-common's nixpkgs, and the six UI apps that follow it are unchanged.
     logos-view-module = {
@@ -241,6 +249,7 @@
     , logos-sdk-cpp
     , logos-core-nim
     , logosd-nim
+    , lcn-node
     , logos-view-module
     , logos-view-module-runtime
     , logos-qt-host
@@ -280,6 +289,7 @@
           { name = "logos-sdk-cpp"; commit = revOf logos-sdk-cpp; }
           { name = "logos-core-nim"; commit = revOf logos-core-nim; }
           { name = "logosd-nim"; commit = revOf logosd-nim; }
+          { name = "lcn-node"; commit = revOf lcn-node; }
           { name = "logos-view-module"; commit = revOf logos-view-module; }
           { name = "logos-view-module-runtime"; commit = revOf logos-view-module-runtime; }
           { name = "basecamp-installer-common"; commit = revOf basecamp-installer-common; }
@@ -334,7 +344,7 @@
                 ${pkgs.lib.optionalString pkgs.stdenv.isLinux ''
                   # Unwrap B1-A executables so `logosd` execs native ELFs directly (`lcn-qt-view-host`
                   # runs with empty `env`, zero `/bin/sh` wrapper, zero `QT_QPA_PLATFORMTHEME`).
-                  for binName in LogosBasecamp lcn-qt-host lcn-qt-view-host logosd logosctl; do
+                  for binName in LogosBasecamp lcn-qt-host lcn-qt-view-host logosd logosctl own-rules-reader; do
                     if [ -f "$out/bin/.$binName.elf" ]; then
                       mv -f "$out/bin/.$binName.elf" "$out/bin/$binName"
                       chmod 0755 "$out/bin/$binName"
@@ -394,6 +404,7 @@
           uiContractsPkg = logos-ui-contracts.packages.${system}.default;
           logosdPkg = logosd-nim.packages.${system}.logosd;
           logosctlPkg = logosd-nim.packages.${system}.logosctl;
+          ownRulesReader = import "${lcn-node}/nix/own-rules-reader.nix" { inherit system logosd-nim; };
           lcnPkg = logos-core-nim.packages.${system}.lcn-pkg;
           httpsFetchModule = https-fetch-module.packages.${system}.default;
           intentsModule = logos-intents-module.packages.${system}.default;
@@ -441,6 +452,7 @@
         , uiContractsPkg
         , logosdPkg
         , logosctlPkg
+        , ownRulesReader
         , lcnPkg
         , httpsFetchModule
         , intentsModule
@@ -744,7 +756,7 @@ PY
           # apps, while keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) until Stage R-B.
           app = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg shellModule launcherPkg mainUIPluginShell
-                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
           };
 
@@ -768,14 +780,14 @@ PY
 
           appDistributed = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg launcherPkg mainUIPluginShell
-                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
             shellModule = shellModulePortable;
           };
 
           appFormB = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg mainUIPluginShell
-                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
             shellModule = shellModuleFormB;
             launcherPkg = launcherPkgFormB;
@@ -784,7 +796,7 @@ PY
 
           appDistributedFormB = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg mainUIPluginShell
-                    logosdPkg logosctlPkg httpsFetchModule intentsModule
+                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
                     installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
             shellModule = shellModuleFormBPortable;
             launcherPkg = launcherPkgFormB;
@@ -1354,6 +1366,7 @@ PY
               ! test -e "$appDir/MacOS/lcn-qt-view-host"
               test -x "$appDir/MacOS/logosd"
               test -x "$appDir/MacOS/logosctl"
+              test -x "$appDir/MacOS/own-rules-reader"
               test -f "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"
               test -x "$appDir/libexec/logos-core/logos-module-host"
               test -x "$appDir/libexec/logos-core/logos_keyholder"
@@ -1437,7 +1450,9 @@ PY
         };
       });
 
-      checks = forAllSystems ({ pkgs, system, ... }: {
+      checks = forAllSystems ({ pkgs, system, ownRulesReader, ... }: {
+        # The cases of the reader of `own-changes`, each command of a line run with the logosctl that is locked here.
+        own-rules-reader = ownRulesReader.check;
         theme-literals = pkgs.runCommand "logos-basecamp-theme-literals" {
           nativeBuildInputs = [ pkgs.python3 ];
         } ''

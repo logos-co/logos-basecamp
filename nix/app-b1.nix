@@ -3,6 +3,7 @@
 #   - `bin/lcn-qt-host` + `bin/lcn-qt-view-host` + `libexec/lcn-qt-host/liblcn_qml_adapter.so`
 #   - `lib/logos-core/libbasecamp_shell.so` (real `Window` + `MainUIBackend` + `FormAViewManager` + `ConsentPromptService` + `ViewPackageVerifier`)
 #   - `plugins/main_ui/main_ui.so` = `mainUIPluginShell` (ZERO duplicate `Logos::DesignSystem`, `[B2-C2]`)
+#   - `bin/own-rules-reader`, which reads the person's own access rules for the launcher
 #   - `bin/logosd`, `bin/logosctl`, `libexec/logos-core/*`, `lib/logos-core/*`, `share/logos-basecamp/contracts/*`
 #   - Single-source shell digest (`bin/trusted-native.list` + `share/logos-basecamp/shell-digest.json`, `[G1270]`).
 { pkgs
@@ -14,6 +15,7 @@
 , mainUIPluginShell
 , logosdPkg
 , logosctlPkg
+, ownRulesReader
 , httpsFetchModule ? null
 , intentsModule ? null
 , installerClientHeaders ? null
@@ -96,7 +98,8 @@ stdenv.mkDerivation {
     # 5. Stage `logosd`, `logosctl`, `libexec/logos-core/*`, `lib/logos-core/*`, `share/logos-core/*`.
     cp -L "${logosdPkg}/bin/logosd" "$out/bin/logosd"
     cp -L "${logosctlPkg}/bin/logosctl" "$out/bin/logosctl"
-    chmod 0755 "$out/bin/logosd" "$out/bin/logosctl"
+    cp -L "${ownRulesReader}/bin/own-rules-reader" "$out/bin/own-rules-reader"
+    chmod 0755 "$out/bin/logosd" "$out/bin/logosctl" "$out/bin/own-rules-reader"
     if [ -d "${logosdPkg}/libexec/logos-core" ]; then
       cp -aL "${logosdPkg}/libexec/logos-core/." "$out/libexec/logos-core/"
       chmod -R u+w "$out/libexec/logos-core"

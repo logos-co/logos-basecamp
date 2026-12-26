@@ -122,6 +122,23 @@
         "type": "github"
       }
     },
+    "lcn-node": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1798314086,
+        "narHash": "sha256-zaUjbyKMTj6EdPHRjl9R4rR98wNpF6MIMuZLzp+sUwo=",
+        "owner": "logos-co",
+        "repo": "logos-node-nim",
+        "rev": "e83902f441775273d6d410f3299c45a4926bf294",
+        "type": "github"
+      },
+      "original": {
+        "owner": "logos-co",
+        "repo": "logos-node-nim",
+        "rev": "e83902f441775273d6d410f3299c45a4926bf294",
+        "type": "github"
+      }
+    },
     "logos-app-manager-ui": {
       "inputs": {
         "basecamp-installer-common": [
@@ -3654,6 +3671,7 @@
         "basecamp-installer-common": "basecamp-installer-common",
         "basecamp-installer-common-qt": "basecamp-installer-common-qt",
         "https-fetch-module": "https-fetch-module",
+        "lcn-node": "lcn-node",
         "logos-app-manager-ui": "logos-app-manager-ui",
         "logos-blockchain-ui": "logos-blockchain-ui",
         "logos-chat-ui": "logos-chat-ui",
