@@ -153,7 +153,7 @@ std::vector<char*> execArguments(const std::string& program, const std::vector<s
 void resetSignals() {
     for (int s = 1; s < NSIG; ++s) std::signal(s, SIG_DFL);
     sigset_t none;
-    ::sigemptyset(&none);
+    sigemptyset(&none);   // a macro on macOS
     ::sigprocmask(SIG_SETMASK, &none, nullptr);
 }
 
