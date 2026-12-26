@@ -1570,9 +1570,9 @@ int main(int argc, char** argv) {
         }
     }
 
-    // When launched from a FUSE-mounted AppImage (`APPIMAGE` set), the AppImage runtime unmounts
-    // `$APPDIR` as soon as `AppRun` / `LogosBasecamp` exits. Keep this process alive while the
-    // managed `logosd` it started is running so `$APPDIR` stays mounted for `logosd` and `lcn-qt-host`.
+    // In an AppImage the launcher stays in its terminal while the logosd that it began runs, so that Ctrl+C there
+    // ends the session. The mount does not need it: the AppImage's runtime unmounts once nobody holds its pipe any
+    // more, and logosd inherits that pipe. So a closed terminal ends the launcher alone, and the session goes on.
     const char* appImageEnv = std::getenv("APPIMAGE");
     if (ownDaemon.running() && appImageEnv != nullptr && appImageEnv[0] != '\0') {
         logos::launcher::leaveHangupAlone();

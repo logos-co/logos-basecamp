@@ -8,6 +8,7 @@ Every step is tried, also after one that failed; the exit code is 1 when any did
 import contextlib
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -111,7 +112,7 @@ class Session:
 class Start:
     """The launcher in a process group of its own, as a terminal's job."""
 
-    def __init__(self, session, more, *args):
+    def __init__(self, session, more, *args, pass_fds=()):
         with contextlib.suppress(FileNotFoundError):
             os.remove(HELD)
         self.log = open(LAUNCHER_LOG, "w+")
@@ -122,7 +123,7 @@ class Start:
         self.process = subprocess.Popen(
             [LAUNCHER, "--session-dir", session.dir, "--user-dir", USER, "--development-trust", *args],
             env={**env, **{k: str(v) for k, v in more.items()}}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
-            start_new_session=True, preexec_fn=as_from_a_terminal)
+            start_new_session=True, preexec_fn=as_from_a_terminal, pass_fds=pass_fds)
 
     def __enter__(self):
         return self
@@ -289,6 +290,28 @@ def test():
             s.ctrl_c()
             assert s.exit(30) == 0, s.said()
         session.nothing_left()
+
+    @step("a closed terminal ends an AppImage's launcher alone: the session goes on, and its files stay mounted")
+    def _(session):
+        # The AppImage's runtime gives its program the end of a pipe, and unmounts once nobody holds it any more.
+        runtime, held = os.pipe()
+        try:
+            with Start(session, {"APPIMAGE": "stay"}, pass_fds=(held,)) as s:
+                os.close(held)
+                pid = session.daemon()
+                until(60, "the window", lambda: session.ctl("module", "wait", "basecamp_shell", "--instance", "shell",
+                                                            "--state", "ready", check=False) == 0)
+                time.sleep(2)
+                os.killpg(s.process.pid, signal.SIGHUP)
+                assert s.exit(10) == -signal.SIGHUP, s.said()
+            assert session.daemons() == [pid], session.daemons()
+            assert not select.select([runtime], [], [], 1)[0], "the mount would be gone while logosd runs"
+            session.ctl("module", "start", "package_manager_ui_view", "--instance", "package_manager_ui_view")
+            session.ctl("daemon", "stop", "--wait")
+            session.nothing_left()
+            assert select.select([runtime], [], [], 5)[0] and os.read(runtime, 1) == b"", "the mount would stay"
+        finally:
+            os.close(runtime)
 
     @step("Ctrl+C again and again while a stop is slow")
     def _(session):
