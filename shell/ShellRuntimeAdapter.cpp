@@ -736,7 +736,7 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
     }
 
     QPointer<ShellRuntimeAdapter> self(this);
-    logos::lcn::workers::start([self, req = std::move(req), onGui = std::move(onGui)]() mutable {
+    logos::lcn::workers::start([self, nsPrefix, req = std::move(req), onGui = std::move(onGui)]() mutable {
         if (!self || self->m_shuttingDown.load(std::memory_order_acquire)) return;
         auto opened = self->m_routes.open_route(req);
         if (!opened || opened->routes.empty()) {
@@ -766,8 +766,9 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
         std::vector<logos::sdk::Subscription> subs;
         for (const char* evName : {"intent_requested_event", "intent_resolved_event"}) {
             const QString qEv = QString::fromLatin1(evName);
+            // An event goes by its whole name, unlike a method.
             auto sub = route->subscribe_raw(
-                evName,
+                nsPrefix + evName,
                 logos::sdk::EventCallback([self, qEv](std::vector<std::uint8_t>) {
                     if (!self) return;
                     QMetaObject::invokeMethod(
@@ -781,6 +782,9 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
                 }));
             if (sub) {
                 subs.push_back(std::move(*sub));
+            } else {
+                qWarning().noquote() << "basecamp_shell: intents_module's" << qEv << "not subscribed; it is seen late:"
+                                     << QString::fromStdString(sub.error().message.value_or("subscribe failed"));
             }
         }
         QMetaObject::invokeMethod(
