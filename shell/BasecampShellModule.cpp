@@ -54,6 +54,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QSet>
+#include <QSettings>
 #include <QStyleHints>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -1445,6 +1446,38 @@ private:
         for (auto& w : waiters) {
             if (w) w(true);
         }
+
+        // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).
+        m_core->settleBuiltInsOffThread(this, [this](const auto& news) { tellAppReach(news); });
+    }
+
+    // What an app can no longer ask is said once for each new instance of the built-in: the app keeps its former grant,
+    // so that every start finds it again.
+    void tellAppReach(const std::vector<logos::lcn::GrantNews>& news) {
+        if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return;
+        using What = logos::lcn::GrantNews::What;
+        QSettings store(QDir(QString::fromStdString(m_config.user_dir)).filePath(QStringLiteral("built-in-parts.ini")),
+                        QSettings::IniFormat);
+        const QString key = QStringLiteral("grants/told");
+        const QStringList before = store.value(key).toStringList();
+        QStringList told;
+        QVariantList lines;
+        for (const auto& n : news) {
+            const QString target = QString::fromStdString(n.target);
+            if (n.what == What::Gone) {
+                told << QString::fromStdString(m_names.present(n.kind)) + QLatin1Char(' ') + target;
+                if (before.contains(told.last())) continue;
+            }
+            const auto rec = m_runtime ? m_runtime->findByInstance(target) : std::nullopt;
+            lines << QVariantMap{{QStringLiteral("app"), rec ? canonicalAppId(rec->module, target, rec->packageName) : target},
+                                 {QStringLiteral("kind"), QString::fromStdString(n.kind)},
+                                 {QStringLiteral("gone"), n.what == What::Gone}};
+        }
+        if (told != before) {
+            if (told.isEmpty()) store.remove(key);
+            else store.setValue(key, told);
+        }
+        if (!lines.isEmpty()) emit m_window->backend()->appReachChanged(lines);
     }
 
     void recordClaimedView(const QString& appName,

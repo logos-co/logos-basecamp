@@ -39,6 +39,7 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/lcn/StoreOrder.cpp
     ${BASECAMP_APP}/lcn/StoreOrderRunner.cpp
     ${BASECAMP_APP}/lcn/ModuleList.cpp
+    ${BASECAMP_APP}/lcn/BuiltInGrants.cpp
     ${BASECAMP_APP}/lcn/UninstallOrder.cpp
     ${BASECAMP_APP}/lcn/WorkerThreads.cpp
     ${BASECAMP_APP}/lcn/GrantBuilder.cpp
@@ -154,6 +155,7 @@ set(VIEW_OWNER_SOURCES
     ${BASECAMP_APP}/lcn/ShortSocketDir.cpp
     ${BASECAMP_APP}/lcn/StoreOrder.cpp
     ${BASECAMP_APP}/lcn/StoreOrderRunner.cpp
+    ${BASECAMP_APP}/lcn/BuiltInGrants.cpp
     ${BASECAMP_APP}/lcn/UninstallOrder.cpp
     ${BASECAMP_APP}/lcn/ViewConnection.cpp
     ${BASECAMP_APP}/lcn/ViewPackageVerifier.cpp

@@ -86,6 +86,7 @@ add_executable(b1_store_driver
     ''${CMAKE_SOURCE_DIR}/../app/lcn/BuiltInPairs.cpp
     ''${CMAKE_SOURCE_DIR}/../app/lcn/StoreOrder.cpp
     ''${CMAKE_SOURCE_DIR}/../app/lcn/ModuleList.cpp
+    ''${CMAKE_SOURCE_DIR}/../app/lcn/BuiltInGrants.cpp
     ''${CMAKE_SOURCE_DIR}/../app/lcn/UninstallOrder.cpp
     ''${CMAKE_SOURCE_DIR}/../app/lcn/WorkerThreads.cpp
     ''${CMAKE_SOURCE_DIR}/../app/lcn/GrantBuilder.cpp

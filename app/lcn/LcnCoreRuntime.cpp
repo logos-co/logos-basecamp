@@ -1063,7 +1063,7 @@ void LcnCoreRuntime::refreshCacheInternal() const {
         m_cachedModules = std::move(*rows);
 }
 
-std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows() const {
+std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows(bool formerToo) const {
     if (!m_ctl || m_ctl->socketPath().empty()) return std::nullopt;
     // Every page (Fable's F4): uninstall picks the instances to stop from this list.
     const auto records = logos::lcn::allModuleRecords(modulePagesOf(m_ctl.get(), 5000), QString(), nullptr);
@@ -1100,7 +1100,7 @@ std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows() co
         r.remote = !r.runtimeId.isEmpty() && !m_runtimeInstanceId.isEmpty() &&
                    r.runtimeId != m_runtimeInstanceId;
         // What a built-in was before an update is never the one that is meant.
-        if (!r.remote && m_config.names.isFormer(r.instance.toStdString())) continue;
+        if (!formerToo && !r.remote && m_config.names.isFormer(r.instance.toStdString())) continue;
         rows.push_back(std::move(r));
     }
     return rows;
@@ -1360,6 +1360,9 @@ bool LcnCoreRuntime::updatePermissionSettings(const QString& instance,
     return rep.ok;
 }
 
+// More than the authority keeps; one that goes on past them does not end.
+static constexpr int kMaxGrantPages = 1024;
+
 QVariantList LcnCoreRuntime::listGrants(const QString& targetInstance, QString* errorOut) const {
     if (!m_cli || m_runtimeInstanceId.isEmpty()) return {};
     // [G967 on] lcn_call asks the Capability Authority as itself (its consumer address); what it
@@ -1374,15 +1377,25 @@ QVariantList LcnCoreRuntime::listGrants(const QString& targetInstance, QString* 
                        QJsonObject{{QStringLiteral("module_instance_id"), targetInstance},
                                    {QStringLiteral("runtime_instance_id"), m_runtimeInstanceId}});
     }
-    const LcnCallResult r = m_cli->run(
-        cliCallCommand(QStringLiteral("logos_capability_authority"), QStringLiteral("authority"),
-                       QStringLiteral("list_grants"), request),
-        20000);
-    if (!r.ok()) {
-        if (errorOut) *errorOut = r.failureText();
-        return {};
+    // Page by page: the authority keeps revoked grants too, and the shell asks which ones there ever were.
+    QVariantList grants;
+    for (int page = 0; page < kMaxGrantPages; ++page) {
+        const LcnCallResult r = m_cli->run(
+            cliCallCommand(QStringLiteral("logos_capability_authority"), QStringLiteral("authority"),
+                           QStringLiteral("list_grants"), request),
+            20000);
+        if (!r.ok()) {
+            if (errorOut) *errorOut = r.failureText();
+            return {};
+        }
+        const QJsonObject answer = r.result().toObject();
+        grants += answer.value(QStringLiteral("grants")).toArray().toVariantList();
+        const QJsonValue next = answer.value(QStringLiteral("next_cursor"));
+        if (next.toString().isEmpty()) return grants;
+        request.insert(QStringLiteral("cursor"), next);
     }
-    return r.result().toObject().value(QStringLiteral("grants")).toArray().toVariantList();
+    if (errorOut) *errorOut = QStringLiteral("the authority's list of grants does not end");
+    return {};
 }
 
 bool LcnCoreRuntime::revokeGrant(const QString& grantId, const QString& /*reason*/, QString* errorOut) {
@@ -1864,6 +1877,10 @@ std::optional<UninstallJob> LcnCoreRuntime::beginUninstall(const std::vector<log
 }
 
 bool LcnCoreRuntime::runUninstallJob(const UninstallJob& job, QString* errorOut) const {
+    return logos::lcn::runUninstall(job.instances, job.package, job.version, uninstallOps(), errorOut);
+}
+
+logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
     // Any thread: the ops use logosctl.sock and lcn_call only, never the module cache or the views.
     // UninstallOrder.h has the order and what each step's answer means (Fable's F6).
     logos::lcn::UninstallOps ops;
@@ -2031,8 +2048,7 @@ bool LcnCoreRuntime::runUninstallJob(const UninstallJob& job, QString* errorOut)
         return false;
     };
     ops.wait = [](int ms) { QThread::msleep(static_cast<unsigned long>(ms)); };
-
-    return logos::lcn::runUninstall(job.instances, job.package, job.version, ops, errorOut);
+    return ops;
 }
 
 // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────────
@@ -2049,7 +2065,125 @@ void setErr(QString* errorOut, const QString& text) {
     if (errorOut) *errorOut = text;
 }
 
+// The contracts of this package's shell and intents_module that an app's backend may be granted.
+struct BuiltInContracts {
+    std::optional<ContractRoot> consent;
+    std::optional<ContractRoot> intents;
+    std::vector<ContractRoot> intentsMethods;
+};
+
+// From the files that the package has beside `qt_view.config`'s declaration, never typed by hand.
+BuiltInContracts builtInContracts(const QString& qtViewDeclPath) {
+    BuiltInContracts out;
+    if (qtViewDeclPath.isEmpty()) return out;
+    const QDir contractsDir = QFileInfo(qtViewDeclPath).dir();
+    if (QFile f(contractsDir.filePath(QStringLiteral("consent_prompt.root"))); f.open(QIODevice::ReadOnly)) {
+        const QByteArray raw = QByteArray::fromHex(f.readAll().trimmed());
+        if (raw.size() == 32) std::copy(raw.begin(), raw.end(), out.consent.emplace().begin());
+    }
+    const QDir prefixDir(contractsDir.filePath(QStringLiteral("../../..")));
+    const QDir libCoreDir(prefixDir.filePath(QStringLiteral("lib/logos-core")));
+    QFile description(libCoreDir.filePath(QStringLiteral("logos_intents_module.lcnbd")));
+    QFile root(libCoreDir.filePath(QStringLiteral("logos_intents_module.root")));
+    if (!description.open(QIODevice::ReadOnly) || !root.open(QIODevice::ReadOnly)) return out;
+    const QByteArray bytes = description.readAll();
+    if (const auto desc = readIntentsDescription(
+            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(bytes.constData()),
+                                          static_cast<std::size_t>(bytes.size())),
+            QString::fromLatin1(root.readAll()), nullptr)) {
+        out.intents = desc->contractRoot;
+        for (const char* m : kShellRequesterMethods) {
+            if (const auto it = desc->methods.find(m); it != desc->methods.end()) out.intentsMethods.push_back(it->second);
+        }
+        std::sort(out.intentsMethods.begin(), out.intentsMethods.end());
+    }
+    return out;
+}
+
+// lcn_call's command that lets `target` use a built-in, known by its first name: `shell`, to ask the person for
+// confirmation, or `intents`, to send requests to other apps. Nullopt when the package's files do not say how.
+std::optional<Value> appGrantCommand(std::string_view kind, const QString& target, const BuiltInContracts& contracts,
+                                     const logos::builtin::InstanceNames& names) {
+    const bool shell = kind == "shell";
+    const std::optional<ContractRoot>& contract = shell ? contracts.consent : contracts.intents;
+    if (!contract || (!shell && contracts.intentsMethods.empty())) return std::nullopt;
+    return cliGrantIssueCommand(target, *contract,
+                                {QStringLiteral("discover"), QStringLiteral("establish-route"),
+                                 QStringLiteral("renew-route"), QStringLiteral("call")},
+                                {QString::fromStdString(names.present(kind))},
+                                shell ? std::vector<ContractRoot>{} : contracts.intentsMethods);
+}
+
 }  // namespace
+
+void LcnCoreRuntime::settleBuiltInsOffThread(QObject* context,
+                                             std::function<void(const std::vector<GrantNews>& news)> done) const {
+    const auto& all = m_config.names.all();
+    if (std::all_of(all.begin(), all.end(), [](const auto& n) { return n.former.empty(); })) return;
+    auto news = std::make_shared<std::vector<GrantNews>>();
+    logos::lcn::runOffThread(
+        context,
+        [this, news](QString*) {
+            const BuiltInContracts contracts = builtInContracts(qtViewConfigDeclPath());
+            const QString cliName = QLatin1String(kCliInstance);
+            SettleOps ops;
+            ops.rows = [this](QString* err) -> std::optional<std::vector<SettleRow>> {
+                const auto records = readModuleRows(/*formerToo=*/true);
+                if (!records) {
+                    setErr(err, QStringLiteral("the Runtime's list of modules could not be read"));
+                    return std::nullopt;
+                }
+                std::vector<SettleRow> rows;
+                for (const ModuleRecordInfo& r : *records)
+                    if (!r.remote && !r.instance.isEmpty())
+                        rows.push_back({r.instance.toStdString(), r.module.toStdString(), r.providerId.toStdString()});
+                return rows;
+            };
+            ops.grants = [this, cliName](QString* err) -> std::optional<std::vector<AppGrant>> {
+                QString why;
+                const QVariantList listed = listGrants({}, &why);
+                if (!why.isEmpty()) {
+                    setErr(err, why);
+                    return std::nullopt;
+                }
+                std::vector<AppGrant> grants;
+                for (const QVariant& g : listed)
+                    if (auto grant = appGrantOf(g.toMap(), cliName, m_runtimeInstanceId)) grants.push_back(std::move(*grant));
+                return grants;
+            };
+            ops.issue = [this, &contracts](const std::string& kind, const std::string& target, QString* err) {
+                const std::optional<Value> command =
+                    appGrantCommand(kind, QString::fromStdString(target), contracts, m_config.names);
+                if (!command) {
+                    setErr(err, QStringLiteral("its roots are unavailable"));
+                    return false;
+                }
+                const LcnCallResult r = m_cli->run(*command, 20000);
+                if (!r.ok()) setErr(err, r.failureText());
+                return r.ok();
+            };
+            const UninstallOps uninstall = uninstallOps();
+            ops.revoke = [&uninstall](const std::string& id, QString* err) {
+                return uninstall.revokeGrant(QString::fromStdString(id), err);
+            };
+            ops.retire = [&uninstall](const SettleRow& row, QString* err) {
+                UninstallOps only;
+                only.stop = uninstall.stop;
+                only.stateOf = uninstall.stateOf;
+                only.retire = uninstall.retire;
+                only.wait = uninstall.wait;
+                return logos::lcn::runUninstall({{QString::fromStdString(row.instance), QString::fromStdString(row.module)}},
+                                                {}, {}, only, err);
+            };
+            ops.log = [](const QString& line) { qInfo().noquote() << "LcnCoreRuntime:" << line; };
+            *news = settleBuiltIns(m_config.names, {{"shell", contracts.consent}, {"intents", contracts.intents}}, ops);
+            return true;
+        },
+        [this, news, done = std::move(done)](bool, const QString&) {
+            refreshCacheInternal();
+            if (done) done(*news);
+        });
+}
 
 // lcn_call's `package` command has no `source` (logosd 72533e2): an install from a given storage
 // object cannot go through it, and resolving the name in the catalog instead would install another
@@ -2163,31 +2297,16 @@ StoreOps LcnCoreRuntime::storeOps() const {
     // BEFORE any protected write (`set-package-pin`, `create_module`, `configure-module-install`).
     auto verifiedViews = std::make_shared<std::vector<VerifiedViewModule>>();
     auto verifiedBackends = std::make_shared<std::vector<VerifiedBackendModule>>();
-    auto resolvedConsentRoot = std::make_shared<std::optional<std::array<std::uint8_t, 32>>>();
-    auto resolvedIntentsRoot = std::make_shared<std::optional<std::array<std::uint8_t, 32>>>();
-    auto resolvedIntentsMethods = std::make_shared<std::vector<std::array<std::uint8_t, 32>>>();
-
-    auto readHexRoot32 = [](const QString& path) -> std::optional<std::array<std::uint8_t, 32>> {
-        QFile f(path);
-        if (!f.open(QIODevice::ReadOnly)) return std::nullopt;
-        const QByteArray raw = QByteArray::fromHex(f.readAll().trimmed());
-        if (raw.size() != 32) return std::nullopt;
-        std::array<std::uint8_t, 32> out{};
-        std::memcpy(out.data(), raw.constData(), 32);
-        return out;
-    };
+    auto contracts = std::make_shared<BuiltInContracts>();
 
     const bool enforceB1Verifier = !m_uiViews.present || !qtViewConfigDeclPath().isEmpty();
     if (enforceB1Verifier) {
-        ops.verifyViewPackage = [this, verifiedViews, verifiedBackends, resolvedConsentRoot,
-                                 resolvedIntentsRoot, resolvedIntentsMethods, readHexRoot32](
+        ops.verifyViewPackage = [this, verifiedViews, verifiedBackends, contracts](
                                     const QString& package, const QString& version,
                                     const QByteArray& expectedRoot, QString* err) -> bool {
             verifiedViews->clear();
             verifiedBackends->clear();
-            resolvedConsentRoot->reset();
-            resolvedIntentsRoot->reset();
-            resolvedIntentsMethods->clear();
+            *contracts = {};
 
             const QString pmDir = pmStateDir();
             const QString declPath = qtViewConfigDeclPath();
@@ -2207,38 +2326,9 @@ StoreOps LcnCoreRuntime::storeOps() const {
                                 .arg(QString::fromStdString(rootErr)));
                 return false;
             }
-            // Locate optional staged `consent_prompt.root` and `logos_intents_module.{lcnbd,root}`
-            // beside the installed bundle prefix (never hand-typed!).
-            const QDir contractsDir = QFileInfo(declPath).dir();
-            if (auto cr = readHexRoot32(contractsDir.filePath(QStringLiteral("consent_prompt.root")))) {
-                *resolvedConsentRoot = *cr;
-                vopts.consentPromptRoot = *cr;
-            }
-            const QDir prefixDir(contractsDir.filePath(QStringLiteral("../../..")));
-            const QDir libCoreDir(prefixDir.filePath(QStringLiteral("lib/logos-core")));
-            const QString imDescPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.lcnbd"));
-            const QString imRootPath = libCoreDir.filePath(QStringLiteral("logos_intents_module.root"));
-            if (QFileInfo::exists(imDescPath) && QFileInfo::exists(imRootPath)) {
-                QFile df(imDescPath);
-                QFile rf(imRootPath);
-                if (df.open(QIODevice::ReadOnly) && rf.open(QIODevice::ReadOnly)) {
-                    const QByteArray dBytes = df.readAll();
-                    QString imErr;
-                    if (auto desc = readIntentsDescription(
-                            std::span<const std::uint8_t>(reinterpret_cast<const std::uint8_t*>(dBytes.constData()),
-                                                          static_cast<std::size_t>(dBytes.size())),
-                            QString::fromLatin1(rf.readAll()), &imErr)) {
-                        *resolvedIntentsRoot = desc->contractRoot;
-                        vopts.intentsModuleRoot = desc->contractRoot;
-                        for (const char* m : kShellRequesterMethods) {
-                            if (auto it = desc->methods.find(m); it != desc->methods.end()) {
-                                resolvedIntentsMethods->push_back(it->second);
-                            }
-                        }
-                        std::sort(resolvedIntentsMethods->begin(), resolvedIntentsMethods->end());
-                    }
-                }
-            }
+            *contracts = builtInContracts(declPath);
+            vopts.consentPromptRoot = contracts->consent;
+            vopts.intentsModuleRoot = contracts->intents;
 
             const std::span<const std::uint8_t> rootSpan(
                 reinterpret_cast<const std::uint8_t*>(expectedRoot.constData()),
@@ -2474,8 +2564,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         //      and `<app>_backend -> intents_module` (`invoke_intent`, `get_intent_result`,
         //      `cancel_intent`) via `lcn_call` `grant issue` (revoked by `UninstallOrder`'s
         //      `grantsIssuedByCli`).
-        ops.issueGrants = [ctl, cli, names = m_config.names, verifiedViews, verifiedBackends, resolvedConsentRoot,
-                           resolvedIntentsRoot, resolvedIntentsMethods](
+        ops.issueGrants = [ctl, cli, names = m_config.names, verifiedViews, verifiedBackends, contracts](
                               const QJsonObject&, const QMap<QString, QString>& createdInstances,
                               QString* err) -> bool {
             if (!ctl) {
@@ -2508,42 +2597,19 @@ StoreOps LcnCoreRuntime::storeOps() const {
                 const QString backMod = QString::fromStdString(bm.moduleName);
                 const QString backInst = createdInstances.value(backMod);
                 if (backInst.isEmpty()) continue;
-                if (bm.requiresConsentPrompt) {
-                    if (!cli || !resolvedConsentRoot->has_value()) {
-                        setErr(err, QStringLiteral("cannot grant consent_prompt to %1: consent_prompt root unavailable")
-                                        .arg(backInst));
+                for (const auto& [wanted, kind, what] : {std::tuple(bm.requiresConsentPrompt, "shell", "consent_prompt"),
+                                                         std::tuple(bm.requiresIntentsModule, "intents", "intents_module")}) {
+                    if (!wanted) continue;
+                    const std::optional<Value> command = appGrantCommand(kind, backInst, *contracts, names);
+                    if (!cli || !command) {
+                        setErr(err, QStringLiteral("cannot grant %1 to %2: its roots are unavailable")
+                                        .arg(QLatin1String(what), backInst));
                         return false;
                     }
-                    const LcnCallResult r = cli->run(
-                        cliGrantIssueCommand(
-                            backInst, **resolvedConsentRoot,
-                            {QStringLiteral("discover"), QStringLiteral("establish-route"),
-                             QStringLiteral("renew-route"), QStringLiteral("call")},
-                            {QString::fromStdString(names.present("shell"))}),
-                        20000);
+                    const LcnCallResult r = cli->run(*command, 20000);
                     if (!r.ok()) {
-                        setErr(err, QStringLiteral("consent_prompt grant for %1 failed: %2")
-                                        .arg(backInst, r.failureText()));
-                        return false;
-                    }
-                }
-                if (bm.requiresIntentsModule) {
-                    if (!cli || !resolvedIntentsRoot->has_value() || resolvedIntentsMethods->empty()) {
-                        setErr(err, QStringLiteral("cannot grant intents_module to %1: intents_module roots unavailable")
-                                        .arg(backInst));
-                        return false;
-                    }
-                    const LcnCallResult r = cli->run(
-                        cliGrantIssueCommand(
-                            backInst, **resolvedIntentsRoot,
-                            {QStringLiteral("discover"), QStringLiteral("establish-route"),
-                             QStringLiteral("renew-route"), QStringLiteral("call")},
-                            {QString::fromStdString(names.present("intents"))},
-                            *resolvedIntentsMethods),
-                        20000);
-                    if (!r.ok()) {
-                        setErr(err, QStringLiteral("intents_module grant for %1 failed: %2")
-                                        .arg(backInst, r.failureText()));
+                        setErr(err, QStringLiteral("%1 grant for %2 failed: %3")
+                                        .arg(QLatin1String(what), backInst, r.failureText()));
                         return false;
                     }
                 }

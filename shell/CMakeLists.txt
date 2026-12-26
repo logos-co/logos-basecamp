@@ -121,6 +121,8 @@ add_library(basecamp_shell SHARED
     ../app/lcn/StoreOrder.cpp
     ../app/lcn/ModuleList.h
     ../app/lcn/ModuleList.cpp
+    ../app/lcn/BuiltInGrants.h
+    ../app/lcn/BuiltInGrants.cpp
     ../app/lcn/UninstallOrder.h
     ../app/lcn/UninstallOrder.cpp
     ../app/lcn/WorkerThreads.h

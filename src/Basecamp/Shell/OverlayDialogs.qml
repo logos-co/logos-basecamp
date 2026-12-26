@@ -11,7 +11,7 @@ import Basecamp.Backend 1.0
 // gates, uninstall/unload cascades, intents chooser/install offer, grant approvals,
 // `consent_prompt` secret prompts, and error notices) are rendered as window-modal C++
 // Qt Widgets `QDialog`s (`app/dialogs/`) registered with `lcn_trusted_qt_host_v1()->trust_dialog`.
-// This QML overlay holds ONLY non-interactive toasts (`linkFailedToast`, `launcherToast`) and tooltips (`sidebarTip`).
+// This QML overlay holds ONLY non-interactive toasts (`linkFailedToast`, `launcherToast`, `appReachToast`) and tooltips (`sidebarTip`).
 Item {
     id: root
 
@@ -51,6 +51,27 @@ Item {
         severity: LogosNotice.Info
     }
 
+    // What an app can no longer ask for after an update, or can again.
+    LogosToast {
+        id: appReachToast
+        objectName: "appReachToast"
+        parent: root
+        anchors.horizontalCenter: root.horizontalCenter
+        anchors.bottom: launcherToast.shown ? launcherToast.top : linkFailedToast.shown ? linkFailedToast.top : root.bottom
+        anchors.bottomMargin: Theme.spacing.large
+        width: Math.min(root.width - Theme.spacing.large * 2, 480)
+        duration: 30000
+
+        function line(news) {
+            if (!news.gone)
+                return news.kind === "shell" ? qsTr("%1 can ask you for confirmation again.").arg(news.app)
+                                             : qsTr("%1 can send requests to other apps again.").arg(news.app);
+            return news.kind === "shell"
+                ? qsTr("%1 was made for an older Logos Basecamp. It can no longer ask you for confirmation. Update %1.").arg(news.app)
+                : qsTr("%1 was made for an older Logos Basecamp. It can no longer send requests to other apps. Update %1.").arg(news.app);
+        }
+    }
+
     LogosToolTip {
         id: sidebarTip
         parent: root
@@ -68,6 +89,15 @@ Item {
 
         function onLinkFailed(reason) {
             linkFailedToast.show(undefined, reason);
+        }
+
+        function onAppReachChanged(lines) {
+            const anyGone = lines.some(l => l.gone);
+            appReachToast.severity = anyGone ? LogosNotice.Warning : LogosNotice.Info;
+            appReachToast.title = anyGone ? qsTr("Some apps need an update") : qsTr("After the update");
+            const shown = lines.slice(0, 4).map(l => appReachToast.line(l));
+            if (lines.length > shown.length) shown.push(qsTr("And %1 more.").arg(lines.length - shown.length));
+            appReachToast.show(undefined, shown.join("\n"));
         }
 
         function onOtherVersionStarted(version) {

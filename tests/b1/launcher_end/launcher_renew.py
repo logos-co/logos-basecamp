@@ -3,6 +3,7 @@ nix/launcher-end-test.nix, and by hand where a build sandbox has no `ps`; `b3sum
 
     python3 -I launcher_renew.py <Basecamp package> <work directory>"""
 
+import contextlib
 import glob
 import json
 import os
@@ -103,18 +104,28 @@ def states(session):
     return sorted(n for n in names if any(n == b or n.startswith(b + "_g") for b in BUILT_INS))
 
 
-def starts(session, app, generation):
-    """A whole start of this package: every built-in runs under this generation's name, with its state."""
+def modules(session):
+    return {m["instance"]: m for m in result(session, "module", "list")["modules"]}
+
+
+@contextlib.contextmanager
+def running(session, app):
     session.app = app
     with session.start() as s:
         assert s.exit(90) == 0, s.said()
     assert len(session.daemons()) == 1
-    suffix = "" if generation == 1 else f"_g{generation}"
-    listed = {m["instance"]: m for m in result(session, "module", "list")["modules"]}
-    for b in ("shell", "intents", "local_store"):
-        assert listed[b + suffix]["state"] == "ready", listed
+    yield
     session.ctl("daemon", "stop", "--wait")
     session.nothing_left()
+
+
+def starts(session, app, generation):
+    """A whole start of this package: every built-in runs under this generation's name, with its state."""
+    suffix = "" if generation == 1 else f"_g{generation}"
+    with running(session, app):
+        listed = modules(session)
+        for b in ("shell", "intents", "local_store"):
+            assert listed[b + suffix]["state"] == "ready", listed
     assert instances(session) == {b: b + suffix for b in BUILT_INS}, instances(session)
     assert states(session) == ["intents" + suffix, "local_store" + suffix], states(session)
     assert not os.path.exists(session.dir + "/basecamp-mark-next.cbor")
@@ -161,6 +172,38 @@ def test():
             assert sum("Updated to " in line for line in logged(session)) == n - 1, logged(session)
         assert len(os.listdir(session.dir + "/former-configurations")) == 1
         starts(session, APP, 4)
+
+    @step("an app's grant goes over to the present shell, and what the person revoked stays revoked")
+    def _(session):
+        # lcn_call issues it as it does for an installed app. The holder is one that no update renames.
+        holder = "package_manager"
+        with open(APP + "/share/logos-basecamp/contracts/consent_prompt.root") as f:
+            contract = f.read().strip()
+
+        def grants():
+            """(status, id) by the provider record that the grant names."""
+            listed = result(session, "grant", "list", "--target", holder)["grants"]
+            return {s["providers"][0]["provider"]: (g["status"], g["grant_id"])
+                    for g in listed for s in g["scopes"] if "providers" in s}
+
+        def status():
+            return {p: s for p, (s, _) in grants().items()}
+
+        with running(session, APP):
+            first = modules(session)["shell"]["provider"]["provider"]
+            session.ctl("grant", "issue", "--target", holder, "--contract", contract, "--provider", "shell",
+                        *(a for one in ("establish-route", "renew-route", "call") for a in ("--action", one)))
+            assert status() == {first: "active"}, status()
+        with running(session, package(2)):
+            second = modules(session)["shell_g2"]["provider"]["provider"]
+            until(30, "the grant goes over", lambda: status() == {first: "revoked", second: "active"}, every=0.5)
+            # The former parts go; only then may the next step be judged.
+            until(30, "the former local_store goes", lambda: "local_store" not in modules(session), every=0.5)
+            assert not {"https_fetch", "app_manager_ui_backend"} & set(modules(session)), modules(session).keys()
+            session.ctl("grant", "revoke", grants()[second][1])
+        with running(session, package(3)):
+            until(30, "the former local_store goes", lambda: "local_store_g2" not in modules(session), every=0.5)
+            assert status() == {first: "revoked", second: "revoked"}, status()
 
     def before_set(session):
         with session.start(HOLD="set", HOLD_S=60) as s:

@@ -54,6 +54,7 @@ logos-basecamp/
 │   │   ├── ViewPackageVerifier.{h,cpp} # Pre-write Q5 .lgx stub & QML verifier (refuses qt_view.config defaults)
 │   │   ├── StoreOrder.{h,cpp}          # Atomic inspect -> approve -> install -> verify -> pin -> D1 -> grant
 │   │   ├── UninstallOrder.{h,cpp}      # Ordered instance stop + package removal
+│   │   ├── BuiltInGrants.{h,cpp}       # After an update: apps' grants go over to the present built-ins, the former ones go
 │   │   ├── GrantBuilder.{h,cpp}        # Runtime capability grant generation (Option A2)
 │   │   ├── BuiltInPairs.{h,cpp}        # Bundled Q5 app backend/view pairs
 │   │   └── ShellClient.{h,cpp}         # Client bindings for shell contracts

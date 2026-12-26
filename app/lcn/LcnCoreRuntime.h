@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BuiltInGrants.h"
 #include "BuiltInPairs.h"
 #include "DaemonCtlClient.h"
 #include "GrantBuilder.h"
@@ -272,6 +273,11 @@ public:
     void uninstallPackageOffThread(const QString& package, const QString& version, QObject* context,
                                    std::function<void(bool ok, const QString& error)> done);
 
+    // After an update of Basecamp: the apps' grants go over to the present built-ins, and the former ones are retired
+    // (BuiltInGrants.h). Away from the GUI thread; `done` on `context`'s thread. Nothing where no built-in was renewed.
+    void settleBuiltInsOffThread(QObject* context,
+                                 std::function<void(const std::vector<GrantNews>& news)> done) const;
+
     // ── The shell's store step (Fable's (b); StoreOrder.h) ─────────────────
     // What provider a Package Manager storage binding of this session is, as managed mode writes
     // the bindings: `local` is the local store. No HTTPS binding is written yet (basecamp-fixes'
@@ -316,6 +322,7 @@ private:
                                                QString* errorOut);
     // The rest, on any thread (UninstallOrder.h).
     bool runUninstallJob(const UninstallJob& job, QString* errorOut) const;
+    logos::lcn::UninstallOps uninstallOps() const;
     // The managed node's session directory, derived from the data directory in `sessionDir`
     // (never that directory itself); empty with `errorOut` set when no path fits.
     QString managedSessionDir(QString* errorOut) const;
@@ -330,7 +337,7 @@ private:
     // The cache is the GUI thread's: it reads it without a lock, so only the GUI thread writes it.
     void refreshCacheInternal() const;
     // The module list, read whole now; nullopt when it cannot be. Touches no cache: any thread.
-    std::optional<std::vector<ModuleRecordInfo>> readModuleRows() const;
+    std::optional<std::vector<ModuleRecordInfo>> readModuleRows(bool formerToo = false) const;
     std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
     QString resolveModuleNameFor(const QString& instanceOrModule) const;
     // Basecamp knows a built-in by its first name, the Runtime by its present instance.

@@ -504,6 +504,10 @@ signals:
     void otherVersionStarted(const QString& version);
     // The launcher renewed the session for this package. `leftOut` things that the person had set no longer hold.
     void sessionRenewed(const QString& version, int parts, int leftOut);
+    // After an update, one line for each app of which this holds: `gone` for one that can no longer ask what `kind` names
+    // ("shell": the person for confirmation, "intents": other apps for something), else for one that can again. `app` is
+    // the name of its package, not a title that it gave itself.
+    void appReachChanged(const QVariantList& lines);
 
 public:
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.
