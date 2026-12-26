@@ -110,6 +110,8 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QVariantList availableSections READ availableSections CONSTANT)
     // Section index -> the default app shown as that section, where offered.
     Q_PROPERTY(QVariantMap sectionApps READ sectionApps CONSTANT)
+    // Default apps that did not come with this Basecamp.
+    Q_PROPERTY(QStringList absentApps READ absentApps CONSTANT)
     Q_PROPERTY(bool packageCatalog READ packageCatalog CONSTANT)
     Q_PROPERTY(bool repositoryManagement READ repositoryManagement CONSTANT)
     Q_PROPERTY(bool devHost READ devHost CONSTANT)
@@ -184,6 +186,7 @@ public:
     bool isPortableBuild() const;
     QVariantList availableSections() const;
     QVariantMap sectionApps() const;
+    QStringList absentApps() const;
     bool packageCatalog() const;
     bool repositoryManagement() const;
     bool devHost() const;

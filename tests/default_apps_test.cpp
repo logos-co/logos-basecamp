@@ -172,6 +172,9 @@ private slots:
     {
         const QString apps_ = QStringLiteral("app_manager_ui_backend");
         const QString packages = QStringLiteral("package_manager_ui_backend");
+        QCOMPARE(absentWith({}), QStringList({QStringLiteral("app_manager_ui"), QStringLiteral("package_manager_ui")}));
+        QCOMPARE(absentWith({packages}), QStringList{QStringLiteral("app_manager_ui")});
+        QVERIFY(absentWith({packages, apps_}).isEmpty());
         QVERIFY(handlersFor({}).isEmpty());
         QVERIFY(handlersFor({QStringLiteral("wallet_backend"), QStringLiteral("app_manager_ui")}).isEmpty());
         const QJsonArray one = handlersFor({packages});

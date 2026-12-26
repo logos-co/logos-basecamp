@@ -32,6 +32,10 @@ struct HostProfile {
 
     bool devHost = false;     // labelled as a developer's host
 
+    // Default apps (DefaultApps.h) that did not come with this Basecamp: their
+    // sections say so.
+    QStringList absentApps;
+
     // App backends and core modules ask and provide through intents_module, with
     // Basecamp as its presenter; apps' screens keep the QML path beside it until
     // 0.5. False only when the module failed to load.

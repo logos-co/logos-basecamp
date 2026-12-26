@@ -37,16 +37,31 @@ constexpr int kContentStackIndex  = 1;  // ContentViews.qml (Settings)
 // A section app's page before its widget arrives -- and again after it goes
 // away. Built in two places, so it lives here: the stack keeps every page at
 // all times, because every section switch below indexes into it.
-QWidget* makeSectionPlaceholder(int section, QWidget* parent)
+// Nobody can load an app that did not come with this Basecamp, so its section says what is missing.
+QString absentText(int section)
+{
+#ifdef Q_OS_WIN
+    Q_UNUSED(section);
+    return QStringLiteral("Apps cannot be installed or managed on Windows yet.");
+#else
+    return section == ShellSection::AppManager
+        ? QStringLiteral("This copy of Logos Basecamp has no App Manager.")
+        : QStringLiteral("This copy of Logos Basecamp has no Package Manager.");
+#endif
+}
+
+QWidget* makeSectionPlaceholder(int section, bool absent, QWidget* parent)
 {
     QWidget* ph = new QWidget(parent);
     ph->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     QVBoxLayout* phLayout = new QVBoxLayout(ph);
     phLayout->setAlignment(Qt::AlignCenter);
-    QLabel* loadingLabel = new QLabel(section == ShellSection::AppManager
+    QLabel* loadingLabel = new QLabel(absent ? absentText(section)
+                                      : section == ShellSection::AppManager
                                           ? QStringLiteral("Loading App Manager…")
                                           : QStringLiteral("Loading Package Manager…"),
                                       ph);
+    loadingLabel->setObjectName(absent ? QStringLiteral("sectionAbsent") : QStringLiteral("sectionLoading"));
     loadingLabel->setAlignment(Qt::AlignCenter);
     ThemeColours::bind(loadingLabel, [loadingLabel] {
         loadingLabel->setStyleSheet(QStringLiteral("color: %1; font-size: %2px;")
@@ -267,7 +282,7 @@ void MainContainer::setupUi()
         const auto* app = logos::defaultapps::appInSection(section);
         if (!app) continue;
         m_sectionPages.append({section, m_contentStack->count(), app->app, {}, {}});
-        m_contentStack->addWidget(makeSectionPlaceholder(section, m_contentStack));
+        m_contentStack->addWidget(makeSectionPlaceholder(section, isAbsent(app->app), m_contentStack));
     }
 
     // === OFFLINE TOAST (QML) ===
@@ -492,6 +507,12 @@ bool MainContainer::offersSection(int section) const
     return true;
 }
 
+bool MainContainer::isAbsent(const QString& app) const
+{
+    const QObject* backend = m_host->backendObject();
+    return backend && backend->property("absentApps").toStringList().contains(app);
+}
+
 void MainContainer::onSectionIndexChanged(int index)
 {
     if (!offersSection(index)) {
@@ -516,7 +537,7 @@ void MainContainer::onSectionIndexChanged(int index)
         break;
     default:
         if (SectionPage* page = pageForSection(sectionIndex)) {
-            if (!page->widget) m_host->loadUiModule(page->app);
+            if (!page->widget && !isAbsent(page->app)) m_host->loadUiModule(page->app);
             m_contentStack->setCurrentIndex(page->stackIndex);
         }
         break;
@@ -639,7 +660,7 @@ void MainContainer::onPluginWindowRemoveRequested(QWidget* widget)
         // `setCurrentIndex(page->stackIndex)` then shows the wrong one or
         // indexes past the end: the section is dead for the rest of the session.
         m_contentStack->removeWidget(widget);
-        QWidget* placeholder = makeSectionPlaceholder(page->section, m_contentStack);
+        QWidget* placeholder = makeSectionPlaceholder(page->section, isAbsent(page->app), m_contentStack);
         m_contentStack->insertWidget(page->stackIndex, placeholder);
         if (showing) m_contentStack->setCurrentWidget(placeholder);
         page->widget = nullptr;

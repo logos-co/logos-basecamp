@@ -181,6 +181,15 @@ inline QJsonArray handlersFor(const QStringList& backends, const QList<DefaultAp
     return out;
 }
 
+// The apps whose backend is not one of `backends`: this Basecamp came without them.
+inline QStringList absentWith(const QStringList& backends, const QList<DefaultApp>& rows = table())
+{
+    QStringList out;
+    for (const DefaultApp& row : rows)
+        if (!backends.contains(backendOf(row.app))) out.append(row.app);
+    return out;
+}
+
 inline bool namesLocalFiles(const QString& requester, const QList<DefaultApp>& rows = table())
 {
     const DefaultApp* row = appNamed(requester, rows);

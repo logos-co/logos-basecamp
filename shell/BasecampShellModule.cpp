@@ -1339,6 +1339,13 @@ private:
             if (!warn.isEmpty()) qWarning().noquote() << warn;
         }
         hostProfile.intentsModule = (m_intentsHost != nullptr);
+        // The launcher names the built-in backends that its package has. On Windows there are none yet.
+        if (m_nodeMode == "managed") {
+            QStringList backends;
+            for (const std::string& backend : m_config.built_in_backends.value_or({}))
+                backends.append(QString::fromStdString(backend));
+            hostProfile.absentApps = logos::defaultapps::absentWith(backends);
+        }
 
         // A late window (Form B, WindowEnd.h) may outlive this controller.
         QPointer<ShellWindowController> shell(this);

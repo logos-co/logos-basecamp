@@ -1720,6 +1720,8 @@ bool         MainUIBackend::packageCatalog() const { return m_hostProfile.packag
 bool         MainUIBackend::repositoryManagement() const { return m_hostProfile.repositoryManagement; }
 bool         MainUIBackend::devHost() const { return m_hostProfile.devHost; }
 
+QStringList  MainUIBackend::absentApps() const { return m_hostProfile.absentApps; }
+
 QVariantList MainUIBackend::availableSections() const
 {
     QVariantList sections;

@@ -139,7 +139,7 @@ nix run github:logos-co/logos-node-nim#pack-all -- --key ./dev.key --kid dev --o
 
 ### Step 3: Stage & Install Q5 Apps via `StoreOrder` / `logosctl`
 
-User Q5 apps are installed as signed multi-module `.lgx` packages through `logos_package_manager` and `logosctl` (or interactively via the built-in **Package Manager** / **App Manager** apps):
+User Q5 apps are installed as signed multi-module `.lgx` packages through `logos_package_manager` and `logosctl` (or interactively via the built-in **Package Manager** / **App Manager** apps). Not on Windows yet: its package has neither of the two.
 
 1. Publish the signed Q5 `.lgx` archives into `lcn_local_store` (`lcn-pkg repo-sync`) and load the catalog (`logosctl catalog reload --storage local --file <catalog.cbor>`), with the publisher key trusted (`logosctl trust anchor add --development ...` for dev-signed builds).
 2. Install via Basecamp's **Package Manager** or **App Manager**:
