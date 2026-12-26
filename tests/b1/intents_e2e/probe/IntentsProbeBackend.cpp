@@ -97,6 +97,13 @@ public:
         return out;
     }
 
+#ifdef INTENTS_PROBE_MORE
+    logos::sdk::Result<::intents_probe_backend::More_response> more(
+        logos::sdk::Invocation&, const ::intents_probe_backend::More_request&) override {
+        return ::intents_probe_backend::More_response{};
+    }
+#endif
+
 private:
     void askOnce(const std::string& method, const std::string& intent) {
         const auto root = methodRoots().find(method);

@@ -916,6 +916,17 @@ PY
             inherit pkgs src; appPkg = appFormB; name = "launcher-end-form-b-test"; };
           launcherRenewTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = app; name = "launcher-renew-test"; script = "launcher_renew"; };
+          launcherOwnRulesTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = app; name = "launcher-own-rules-test"; script = "launcher_own_rules"; };
+          ownRulesApps = import ./nix/own-rules-apps.nix {
+            inherit pkgs src lcnPkg;
+            mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
+            intentsClientHeaders = installerClientHeaders;
+            intentsRoot = pkgs.lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
+          };
+          launcherOwnRulesAppsTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = app; name = "launcher-own-rules-apps-test"; script = "launcher_own_rules_apps";
+            args = [ "${ownRulesApps}" "${b1E2ETest.storeDriver}/bin/b1_store_driver" ]; };
           launcherRenewFormBTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = appFormB; name = "launcher-renew-form-b-test"; script = "launcher_renew"; };
 
@@ -992,6 +1003,9 @@ PY
           qml-debugger-test = qmlDebuggerTest;
           unit-tests = unitTests;
           b1-unit-tests = b1UnitTests;
+          # For launcher_own_rules_apps.py by hand on macOS.
+          own-rules-apps = ownRulesApps;
+          b1-store-driver = b1E2ETest.storeDriver;
           qml-tests = qmlTests;
           mock-tests = mockTests;
           sandbox-test = sandboxTest;
@@ -1139,6 +1153,8 @@ PY
           launcher-end-form-b-test = launcherEndFormBTest;
           launcher-renew-test = launcherRenewTest;
           launcher-renew-form-b-test = launcherRenewFormBTest;
+          launcher-own-rules-test = launcherOwnRulesTest;
+          launcher-own-rules-apps-test = launcherOwnRulesAppsTest;
           direct-static-modules = directStaticModules;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
@@ -1514,6 +1530,8 @@ PY
         launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
         launcher-renew-test = self.packages.${system}.launcher-renew-test;
         launcher-renew-form-b-test = self.packages.${system}.launcher-renew-form-b-test;
+        launcher-own-rules-test = self.packages.${system}.launcher-own-rules-test;
+        launcher-own-rules-apps-test = self.packages.${system}.launcher-own-rules-apps-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check

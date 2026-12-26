@@ -6,13 +6,18 @@
 //   install-expect-reject <session_dir> <decl_cbor> <pkg> <ver> <request_key>
 //   install-expect-ok     <session_dir> <decl_cbor> <pkg> <ver> <request_key>
 //   uninstall-expect-ok   <session_dir> <decl_cbor> <pkg> <ver>
+// In a session that was renewed BASECAMP_PRESENT_NAMES has the built-ins' names as the shell has them from its
+// configuration: "intents=intents_g3 shell=shell_g3".
 
 #include "lcn/LcnCoreRuntime.h"
 
 #include <QCoreApplication>
 #include <QString>
+#include <QStringList>
 
 #include <iostream>
+#include <utility>
+#include <vector>
 
 int main(int argc, char* argv[]) {
     QCoreApplication app(argc, argv);
@@ -32,6 +37,10 @@ int main(int argc, char* argv[]) {
     cfg.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
     cfg.sessionDir = sessionDir;
     cfg.qtViewConfigDeclPath = declCbor;
+    std::vector<logos::builtin::InstanceNames::Named> names;
+    for (const QString& one : qEnvironmentVariable("BASECAMP_PRESENT_NAMES").split(QLatin1Char(' '), Qt::SkipEmptyParts))
+        names.push_back({one.section(QLatin1Char('='), 0, 0).toStdString(), one.section(QLatin1Char('='), 1).toStdString(), {}});
+    cfg.names = logos::builtin::InstanceNames(std::move(names));
 
     logos::lcn::LcnCoreRuntime rt(cfg);
     rt.start();

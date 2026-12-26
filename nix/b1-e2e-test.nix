@@ -342,6 +342,7 @@ PY
   };
 in
 pkgs.runCommand "logos-basecamp-b1-e2e-test" {
+  passthru = { inherit storeDriver; };
   nativeBuildInputs = [
     pkgs.bash
     pkgs.b3sum
