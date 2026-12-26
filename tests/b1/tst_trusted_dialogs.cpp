@@ -8,6 +8,7 @@
 #include "dialogs/TrustedInstallDialog.h"
 #include "dialogs/TrustedIntentChooserDialog.h"
 #include "dialogs/TrustedNoticeDialog.h"
+#include "notice/NoticeWindow.h"
 #include "dialogs/TrustedUninstallDialog.h"
 #if defined(__linux__)
 #include "views/FormAViewManager.h"
@@ -346,8 +347,25 @@ void testWindowsO11UnsandboxedNotice() {
 
 }  // namespace
 
+// The launcher's window: what comes from files and other programs is shown as it is, and not without end.
+void testLauncherNotice() {
+    QDialog window;
+    const QString long_text = QStringLiteral("<b>/a/path</b>\n") + QString(5000, QLatin1Char('x'));
+    logos::notice::fill(window, QStringLiteral("<i>Title</i>"), long_text);
+    const auto labels = window.findChildren<QLabel*>();
+    assert(labels.size() == 2);
+    for (const QLabel* label : labels) assert(label->textFormat() == Qt::PlainText);
+    assert(labels[0]->text() == QStringLiteral("<i>Title</i>"));
+    assert(labels[1]->text() == long_text.left(logos::notice::kMaxText) + QChar(0x2026));
+    const auto buttons = window.findChildren<QPushButton*>();
+    assert(buttons.size() == 1);
+    buttons[0]->click();
+    assert(window.result() == QDialog::Accepted);
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    testLauncherNotice();
     testAllTrustedDialogsAndFocusRevocation();
     testWindowsO11UnsandboxedNotice();
     if (!qEnvironmentVariableIsEmpty("BASECAMP_SOURCE_DIR")) {

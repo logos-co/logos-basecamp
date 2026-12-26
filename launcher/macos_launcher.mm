@@ -61,24 +61,19 @@ std::optional<std::string> captureMacColdStartUrl(int pollMs) {
     }
 }
 
-void showMacStartupErrorDialog(const std::string& message) {
-    const char* noAlert = std::getenv("LOGOS_LAUNCHER_NO_ALERT");
-    if (noAlert != nullptr && noAlert[0] != '\0' && std::string(noAlert) != "0") {
-        return;
-    }
-    const char* qpa = std::getenv("QT_QPA_PLATFORM");
-    if (qpa != nullptr && std::string(qpa) == "offscreen") {
-        return;
-    }
+void showMacNotice(const std::string& title, const std::string& text) {
     @autoreleasepool {
         NSApplication* app = [NSApplication sharedApplication];
         [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [app activateIgnoringOtherApps:YES];
 
         NSAlert* alert = [[NSAlert alloc] init];
-        [alert setAlertStyle:NSAlertStyleCritical];
-        [alert setMessageText:@"Logos Basecamp could not start"];
-        NSString* info = [NSString stringWithUTF8String:message.c_str()];
+        [alert setAlertStyle:NSAlertStyleWarning];
+        NSString* head = [NSString stringWithUTF8String:title.c_str()];
+        if (head != nil) {
+            [alert setMessageText:head];
+        }
+        NSString* info = [NSString stringWithUTF8String:text.c_str()];
         if (info != nil) {
             [alert setInformativeText:info];
         }

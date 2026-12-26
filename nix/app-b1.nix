@@ -28,6 +28,7 @@ let
   isLinux = stdenv.hostPlatform.isLinux;
   isLinuxFormB = isLinux && useFormB;
   ext = if stdenv.hostPlatform.isDarwin then "dylib" else "so";
+  notice = import ./notice.nix { inherit pkgs common src; };
 in
 stdenv.mkDerivation {
   pname = "logos-basecamp" + pkgs.lib.optionalString isLinuxFormB "-form-b";
@@ -62,6 +63,9 @@ stdenv.mkDerivation {
     # 1. Cut-over lightweight zero-Qt launcher as `bin/LogosBasecamp` (`G1269`, `B1A-R1`).
     cp -L "${launcherPkg}/bin/LogosBasecamp" "$out/bin/LogosBasecamp"
     chmod 0755 "$out/bin/LogosBasecamp"
+    ${pkgs.lib.optionalString isLinux ''
+      install -m 0755 "${notice}/bin/basecamp-notice" "$out/bin/basecamp-notice"
+    ''}
 
     # 2. `lcn-qt-host`, Linux Form A `lcn-qt-view-host` (omitted in Form B), and `liblcn_qml_adapter`.
     cp -L "${qtHostPkg}/bin/lcn-qt-host" "$out/bin/lcn-qt-host"

@@ -128,6 +128,7 @@ add_executable(tst_trusted_dialogs
 )
 target_include_directories(tst_trusted_dialogs PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
     "${LCN_QT_HOST_INCLUDE_DIR}"
 )
 target_link_libraries(tst_trusted_dialogs PRIVATE

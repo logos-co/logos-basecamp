@@ -26,6 +26,8 @@ logos-basecamp/
 │   ├── DaemonConfigBuilder.{h,cpp}     # Generates daemon-config.cbor & trust.cbor (host groups, Form A/B, grants)
 │   ├── SessionRenewal.{h,cpp}          # What a start makes of a session that exists: names, transfers, the person's settings
 │   ├── RenewSession.{h,cpp}            # The same on the session's files, through logosctl, and the way back
+│   ├── StartupNotice.{h,cpp}           # Shows a message to a person who has no terminal
+│   ├── notice/                         # basecamp-notice: that window on Linux
 │   ├── LinkDelivery.{h,cpp}            # Sends basecamp:// links via logosctl call (url=@- stdin)
 │   └── macos_launcher.{h,mm}           # macOS AppKit cold-start URL & activation handling
 ├── shell/                              # basecamp_shell Logos module (loaded by lcn-qt-host)

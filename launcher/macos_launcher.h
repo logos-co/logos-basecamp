@@ -15,7 +15,7 @@ namespace logos::launcher {
 // `kAEGetURL` (`basecamp://`) URL delivered by LaunchServices on macOS.
 std::optional<std::string> captureMacColdStartUrl(int pollMs = 150);
 
-// Displays a minimal native `NSAlert` describing a launcher startup failure.
-void showMacStartupErrorDialog(const std::string& message);
+// Displays a minimal native `NSAlert` and waits until it is closed.
+void showMacNotice(const std::string& title, const std::string& text);
 
 }  // namespace logos::launcher

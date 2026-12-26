@@ -245,8 +245,20 @@ def test():
             f.write(mark.replace(b"stored_forms\x01", b"stored_forms\x02"))
         before = held(session)
         session.app = package(2)
-        with session.start() as s:
+        shown = os.path.join(WORK, "shown")
+        more = {}
+        if sys.platform == "linux":   # who clicked an icon gets it in a window; macOS and Windows have their own
+            notice = session.app + "/bin/basecamp-notice"
+            os.remove(notice)
+            with open(notice, "w") as f:
+                f.write(f'#!/bin/sh\n{{ echo "$1"; cat; }} > {shown}\n')
+            os.chmod(notice, 0o755)
+            more = {"QT_QPA_PLATFORM": "", "DISPLAY": ":0"}
+        with session.start(**more) as s:
             assert s.exit(30) == 1 and "newer Logos Basecamp" in s.said(), s.said()
+            if more:
+                title, text = open(shown).read().split("\n", 1)
+                assert title == "Logos Basecamp could not start" and text in s.said(), (title, text)
         assert held(session) == before and not session.daemons()
 
     @step("two starts of a new package at once: one renews, and both end well")

@@ -16,6 +16,7 @@
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
 #include "RenewSession.h"
+#include "StartupNotice.h"
 #include "lcn/DaemonCtlClient.h"
 
 #include <lcn/stubcheck.h>
@@ -494,21 +495,20 @@ void removeStartLogs(const fs::path& logsDir) {
     for (const fs::path& p : old) fs::remove(p, ec);
 }
 
-void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGuiAlert = true) {
+// What the person is told in a window at the end: see main().
+logos::launcher::Notice notice;
+
+void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGuiAlert = true,
+                const char* title = "Logos Basecamp could not start") {
     std::cerr << "LogosBasecamp: " << msg << "\n";
-    if (!sessionDir.empty()) {
-        std::error_code ec;
+    // Only into a session that is one: a directory with nothing but a log could not become one any more.
+    std::error_code ec;
+    if (!sessionDir.empty() && fs::exists(sessionDir / "state" / "store" / "runtime-state.cbor", ec)) {
         fs::create_directories(sessionDir / "logs", ec);
         std::ofstream out(sessionDir / "logs" / "launcher-error.log", std::ios::app);
         if (out) out << msg << "\n";
     }
-#if defined(__APPLE__)
-    if (allowGuiAlert) {
-        logos::launcher::showMacStartupErrorDialog(msg);
-    }
-#else
-    (void)allowGuiAlert;
-#endif
+    if (allowGuiAlert) notice = {title, msg};
 }
 
 const char* packageVersion() {
@@ -557,7 +557,7 @@ std::string lastLine(const fs::path& log) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+static int startBasecamp(int argc, char** argv) {
 #if !defined(_WIN32)
     std::signal(SIGCHLD, SIG_DFL);   // ignored, as some programs leave it: no command's end could be read
 #endif
@@ -1400,9 +1400,9 @@ int main(int argc, char** argv) {
         std::error_code ec;
         if (fs::exists(sessPath, ec)) {
             if (!fs::is_directory(sessPath, ec) || !fs::is_empty(sessPath, ec)) {
-                std::cerr << "LogosBasecamp: session directory " << sessPath.string()
-                          << " holds files but no runtime state (state/store/runtime-state.cbor); "
-                             "refusing to delete it.\n";
+                logFailure(sessionDir, "session directory " + sessPath.string() +
+                                           " holds files but no runtime state (state/store/runtime-state.cbor); "
+                                           "refusing to delete it.");
                 return 1;
             }
             if (!ensureDir0700(sessPath)) {
@@ -1414,7 +1414,7 @@ int main(int argc, char** argv) {
         const fs::path tmpCfg =
             fs::path(userDir) / (".lcn-bc-init-" + placeholderRtId.substr(0, 12) + ".cbor");
         if (!writeFileAtomic(tmpCfg, daemonCfgCbor, 0600)) {
-            std::cerr << "LogosBasecamp: failed to write temporary init config " << tmpCfg.string() << "\n";
+            logFailure(sessionDir, "failed to write temporary init config " + tmpCfg.string());
             return 1;
         }
         logos::launcher::ProcessCommand initCmd;
@@ -1433,8 +1433,8 @@ int main(int argc, char** argv) {
         const auto initRes = logos::launcher::runPosixProcess(initCmd);
         fs::remove(tmpCfg, ec);
         if (initRes.exitCode != 0) {
-            std::cerr << "LogosBasecamp: logosctl init failed (exit " << initRes.exitCode
-                      << "): stderr=" << initRes.stdErr << " stdout=" << initRes.stdOut << "\n";
+            logFailure(sessionDir, "logosctl init failed (exit " + std::to_string(initRes.exitCode) + "): stderr=" +
+                                       initRes.stdErr + " stdout=" + initRes.stdOut);
             return 1;
         }
     }
@@ -1749,12 +1749,13 @@ int main(int argc, char** argv) {
         if (!logos::launcher::deliverOpenLink(
                 logosctlPath.string(), sessPath.string(), shell, linkUrl, &linkErr)) {
             if (stopped()) return endStopped();
-            logFailure(sessionDir, "failed to deliver basecamp:// link: " + logos::launcher::messageOf(linkErr));
+            logFailure(sessionDir, "failed to deliver basecamp:// link: " + logos::launcher::messageOf(linkErr), true, "The link could not be opened");
             result = 1;
         }
     }
     if (anothersShell && !logos::launcher::tellOtherVersion(logosctlPath.string(), sessPath.string(), shell, packageVersion())) {
-        logLines(logsDir, {"Another version of Logos Basecamp is running. Quit it there, then start this one."});
+        notice = {"Another version of Logos Basecamp is running", "Quit it there, then start this one."};
+        logLines(logsDir, {notice.title + ". " + notice.text});
     }
 
     // In an AppImage the launcher stays in its terminal while the logosd that it began runs, so that Ctrl+C there
@@ -1763,6 +1764,7 @@ int main(int argc, char** argv) {
     const char* appImageEnv = std::getenv("APPIMAGE");
     if (ownDaemon.running() && appImageEnv != nullptr && appImageEnv[0] != '\0') {
         logos::launcher::leaveHangupAlone();
+        notice = {};   // of a link: the window is there, and at the session's end it would come too late
         while (!stopped() && ownDaemon.running()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
         }
@@ -1773,4 +1775,12 @@ int main(int argc, char** argv) {
 
     // Outside FUSE AppImage, launcher exits immediately; logosd + lcn-qt-host + basecamp_shell stay alive!
     return result;
+}
+
+int main(int argc, char** argv) {
+    const int code = startBasecamp(argc, argv);
+    // Only now, while nothing is held any more: another start need not wait until the person has read it.
+    const auto self = selfExecutablePath();
+    logos::launcher::showNotice(notice, self ? fs::path(*self).parent_path() : fs::path());
+    return code;
 }
