@@ -669,12 +669,43 @@ void aValueThatNoStartTakes() {
     EQ(s.value("https_fetch_g2"), std::string("me=https_fetch_g2 mine=5 "));
     assert(s.mark->leftOut.size() == 1u && s.mark->leftOut[0].name == "bad" && s.mark->leftOut[0].builtIn == "intents");
 
+    // The same key on both sides. What the launcher carried into the file is older than what the person set since.
+    // What somebody changed in the file wins, also where it was taken out there.
+    Session both{Package{}};
+    for (const char* key : {"carried", "changed", "taken"}) both.put("intents", key, five);
+    both.start(Package{.build = 2});
+    EQ(both.value("intents_g2"), std::string("me=intents_g2 taken=5 carried=5 changed=5 "));
+    for (const char* key : {"carried", "changed", "taken"}) both.put("intents_g2", key, Value::uint(6u));
+    both.edit([](Value& c) {
+        for (Value& m : c.find_mut("modules")->items())
+            if (m.find("instance")->text_view() == "intents_g2")
+                *m.find_mut("provisioned_configuration") = Value::bytes(logos::sdk::cbor::encode(Value::map(
+                    {Entry{Value::text("bad"), Value::uint(1u)}, Entry{Value::text("carried"), Value::uint(5u)},
+                     Entry{Value::text("changed"), Value::uint(7u)}, Entry{Value::text("presenter"), Value::text("intents_g2")}})));
+    });
+    both.untaken = "intents_g2";
+    both.refused = {"bad"};
+    both.start(Package{.build = 3});
+    EQ(both.value("intents_g3"), std::string("me=intents_g3 carried=6 changed=7 "));
+
     // A launcher's own file has what the person had set. The store's older value is not read.
     Session own{Package{}};
     own.put("intents", "mine", five);
     own.set(Package{.at = "/mnt/two"});
     own.untaken = "intents";
     const int before = own.read;
+    Session edited = own;   // nor when somebody has changed the file since
+    edited.edit([](Value& c) {
+        for (Value& m : c.find_mut("modules")->items())
+            if (m.find("instance")->text_view() == "intents")
+                *m.find_mut("provisioned_configuration") = Value::bytes(logos::sdk::cbor::encode(
+                    Value::map({Entry{Value::text("bad"), Value::uint(1u)}, Entry{Value::text("mine"), Value::uint(5u)},
+                                Entry{Value::text("presenter"), Value::text("intents")}})));
+    });
+    edited.refused = {"bad"};
+    edited.set(Package{.at = "/mnt/four"});
+    assert(edited.read == before + 1);
+    EQ(edited.value("intents"), std::string("me=intents mine=5 "));
     own.set(Package{.at = "/mnt/three"});
     assert(own.read == before + 1);
     EQ(own.value("intents"), std::string("me=intents mine=5 "));

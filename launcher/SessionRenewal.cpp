@@ -817,15 +817,28 @@ Renewal planRenewal(const RenewalInput& in) {
                 why = "its configuration is under another declaration";
                 return unread(instance);
             }
-            // A launcher's file that no logosd has run with has all that the person had set, also where no start takes it.
-            const bool own = in.mark && in.mark->held == in.held;
-            if (s->configurationChanged && !(s->refused && own && !in.mark->answered)) {
+            // A launcher's file that no logosd has answered with has all that the person had set, also where no start
+            // takes it.
+            if (s->configurationChanged && !(s->refused && in.mark && !in.mark->answered)) {
                 const auto named = in.shown(instance, &why);
                 if (!named || named->size() != 1u || !named->front().value) return unread(instance);
                 const Settings stored = keysOf(*named->front().value);
-                if (!s->refused || own) configuration = stored;
-                // Without a mark nothing says what a package gave, so all of it counts as the person's.
-                else addDifference(underRefused, builtIn, false, stored, in.mark ? given : Settings{});
+                if (s->refused && !in.mark) {
+                    // Nothing says what a package gave, so all of it counts as the person's. What the older package gave
+                    // is then never replaced by a later one's.
+                    addDifference(underRefused, builtIn, false, stored, Settings{});
+                } else {
+                    // The store has the newest, but for what somebody changed in the launcher's file since.
+                    std::vector<PersonsSetting> byHand;
+                    if (s->refused)
+                        if (const auto written = logos::sdk::cbor::decode(in.mark->held))
+                            addDifference(byHand, builtIn, false, configuration, configurationIn(*written, instance));
+                    configuration = stored;
+                    for (const PersonsSetting& h : byHand) {
+                        if (h.value) configuration[h.name] = *h.value;
+                        else configuration.erase(h.name);
+                    }
+                }
             }
             if (in.mark && in.mark->made.count(instance) != 0u) {
                 const auto v = logos::sdk::cbor::decode(in.mark->made.at(instance));
