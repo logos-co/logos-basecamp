@@ -78,7 +78,8 @@ struct InstanceState {
     std::vector<logos::builtin::InstanceNames::Provider> providers;   // one for each contract
     std::optional<std::map<std::string, Bytes>> permissions;          // each with its constraints; none: not known
     bool permissionsChanged = false;    // since the instance was made
-    bool configurationChanged = false;  // since the session's configuration gave it a value
+    bool configurationChanged = false;  // by a person, since the session's configuration gave it a value
+    bool refused = false;               // no start takes the value that the session's configuration gives it now
     bool unusable = false;              // its configuration is under another declaration
     std::optional<Bytes> value;         // what the next start would use; there when the instance was asked for by name
 };

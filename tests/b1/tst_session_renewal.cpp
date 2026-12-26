@@ -88,6 +88,7 @@ struct Session {
     };
     std::map<std::string, Kept> kept;
     std::string unusable, unread;               // the reader's answers that stop a start
+    std::string untaken;                        // the instance whose value in the file no start takes
     std::set<std::string> refused = {};         // settings that logosd does not take, by name
     int read = 0, checked = 0;
 
@@ -228,7 +229,8 @@ struct Session {
                     if (m.find("instance")->text_view() == name && m.find("provisioned_configuration"))
                         provided = Bytes(m.find("provisioned_configuration")->data().begin(),
                                          m.find("provisioned_configuration")->data().end());
-                i.configurationChanged = k.value != k.given && provided == k.given;
+                i.refused = name == untaken;
+                i.configurationChanged = k.value != k.given && (i.refused || provided == k.given);
                 i.unusable = name == unusable;
                 if (!named.empty()) i.value = k.value;
                 all.push_back(i);
@@ -605,6 +607,55 @@ void whenTheSettingsCannotBeRead() {
     assert(s.plan(Package{.build = 2}).refused.find("The settings of local_store cannot be read") == 0u);
 }
 
+void aValueThatNoStartTakes() {
+    const auto five = Value::uint(5u);
+    const auto inTheFile = [&five](Session& s) {   // past logosctl, which would refuse it
+        s.edit([&five](Value& c) {
+            for (Value& m : c.find_mut("modules")->items())
+                if (m.find("instance")->text_view() == "intents")
+                    *m.find_mut("provisioned_configuration") = Value::bytes(logos::sdk::cbor::encode(
+                        Value::map({Entry{Value::text("bad"), Value::uint(1u)}, Entry{Value::text("me"), Value::text("intents")},
+                                    Entry{Value::text("same"), five}})));
+        });
+        s.untaken = "intents";
+    };
+    // A session from before the marks. The file is no value to compare with: what the person set is not lost.
+    Session old{Package{}, false};
+    old.put("intents", "mine", five);
+    old.put("intents", "same", five);
+    old.put("https_fetch", "mine", five);
+    inTheFile(old);
+    old.start(Package{.build = 2});
+    EQ(old.value("intents_g2"), std::string("me=intents_g2 mine=5 same=5 "));
+    EQ(old.value("https_fetch_g2"), std::string("me=https_fetch_g2 mine=5 "));
+
+    // With a mark, what was put into the file is looked at on its own, and what logosd's store has counts beside it.
+    Session s{Package{}};
+    s.put("intents", "mine", five);
+    s.put("https_fetch", "mine", five);
+    inTheFile(s);
+    s.refused = {"bad"};
+    s.start(Package{.build = 2});
+    EQ(s.value("intents_g2"), std::string("me=intents_g2 mine=5 same=5 "));
+    EQ(s.value("https_fetch_g2"), std::string("me=https_fetch_g2 mine=5 "));
+    assert(s.mark->leftOut.size() == 1u && s.mark->leftOut[0].name == "bad" && s.mark->leftOut[0].builtIn == "intents");
+
+    // A launcher's own file has what the person had set. The store's older value is not read.
+    Session own{Package{}};
+    own.put("intents", "mine", five);
+    own.set(Package{.at = "/mnt/two"});
+    own.untaken = "intents";
+    const int before = own.read;
+    own.set(Package{.at = "/mnt/three"});
+    assert(own.read == before + 1);
+    EQ(own.value("intents"), std::string("me=intents mine=5 "));
+    // Unless a logosd has run with that file: then the store's is the newer one.
+    own.run();
+    own.put("intents", "mine", Value::uint(6u));
+    own.start(Package{.build = 2});
+    EQ(own.value("intents_g2"), std::string("me=intents_g2 mine=6 "));
+}
+
 void theProvidersOfFormerInstances() {
     Session s{Package{}};
     s.start(Package{.build = 2});
@@ -627,6 +678,11 @@ void whatTheReaderSays() {
                revision + R"(},"provided":{"status":"accepted","value_root":)" + given +
                R"(},"providers":[{"extends":[],"implements":[")" + other + R"("],"primary":null,"provider":"p-1"}],"source":"host","state_assignment":"intents"}]},"status":"ok"})";
     };
+    const auto with = [](std::string text, const std::string& was, const std::string& now) {
+        const auto at = text.find(was);
+        assert(at != std::string::npos);
+        return text.replace(at, was.size(), now);
+    };
     const std::string r = "\"" + root + "\"", o = "\"" + other + "\"", person = "runtime-control-update";
     const auto one = [](const std::string& json) {
         const auto all = parseStateShow(json);
@@ -643,10 +699,22 @@ void whatTheReaderSays() {
     assert(!one(instance("current", o, r, person, "null", "1")).configurationChanged);   // the file was never taken
     assert(!one(instance("current", o, o, "protected-provisioning", "null", "1")).configurationChanged);
     assert(one(instance("ineligible", o, o, person, "null", "1")).unusable);
+    // Of a value that no start takes there is no root, which is not the same as none that was given.
+    const std::string never = instance("current", "null", "null", person, "null", "1"), given = R"({"status":"accepted","value_root":null)";
+    const InstanceState nothing = one(with(never, given + "}", "null"));
+    assert(nothing.configurationChanged && !nothing.refused);
+    for (const char* status : {"refused", "other-declaration"})
+        for (const std::string& last : {std::string("null"), o}) {
+            const InstanceState x = one(with(instance("current", last, "null", person, "null", "1"), "accepted", status));
+            assert(x.refused && x.configurationChanged);
+        }
+    assert(!one(with(instance("current", r, "null", person, "null", "1"), "accepted", "refused")).configurationChanged);
+    assert(!one(instance("current", o, o, person, "null", "1")).refused);
     const InstanceState bare = one(R"({"result":{"instances":[{"instance":"a","providers":null,"permission_settings":null,"configuration":null}]}})");
     assert(!bare.permissions && !bare.configurationChanged && bare.providers.empty());
     for (const std::string& bad : {std::string("{}"), std::string(R"({"result":{"instances":[{"instance":"a"}]}})"),
-                                   instance("staged", o, o, person, "null", "1"), instance("current", o, o, person, "\"a1x\"", "1")})
+                                   instance("staged", o, o, person, "null", "1"), never,
+                                   with(instance("current", o, o, person, "null", "1"), "accepted", "refused"), instance("current", o, o, person, "\"a1x\"", "1")})
         assert(!parseStateShow(bad));
 }
 
@@ -954,6 +1022,7 @@ int main() {
     whatNoLongerFits();
     whatAnInstanceWasMadeWith();
     whenTheSettingsCannotBeRead();
+    aValueThatNoStartTakes();
     theProvidersOfFormerInstances();
     whatTheReaderSays();
     aSessionWithoutAMark();

@@ -291,6 +291,32 @@ def test():
         assert states(session) == ["intents_g4", "local_store_g4"], states(session)
         assert mine in value("intents_g4") and left_out() == [], (value("intents_g4"), left_out())
 
+    @step("a value that no start takes keeps nothing else out, and nothing that the person set")
+    def _(session):
+        def shells(instance):
+            return decoded(next(m for m in configuration(session)["modules"] if m["instance"] == instance)["provisioned_configuration"])[0]
+
+        with running(session, APP):
+            session.ctl("config", "stage", "shell", "--patch-json", '{"window_width": 1111}')
+            session.ctl("permissions", "set", "https_fetch", "--clear")
+        # logosctl does not write such a value, so it goes into the file past it.
+        session.ctl("daemon", "config", "module-config", "shell", "--patch-json", '{"window_height": 777}')
+        assert held(session).count(b"window_height\x19") == 1
+        with open(session.dir + "/daemon-config.cbor", "r+b") as f:
+            f.seek(held(session).index(b"window_height\x19"))
+            f.write(b"window_heighx")
+        given = {i["instance"]: i["provided"] for i in result(session, "state", "show")["instances"]}
+        assert given["shell"]["status"] == "refused" and given["shell"]["refusal"], given
+        with running(session, package(2)):
+            listed = modules(session)
+            assert all(listed[b + "_g2"]["state"] == "ready" for b in ("shell", "intents", "local_store")), listed
+            assert '"permissions":[]' in session.ctl_out("--json", "permissions", "get", "https_fetch_g2").replace(" ", ""), session.told
+        now = shells("shell_g2")
+        assert now["window_width"] == 1111 and not [k for k in now if k.startswith("window_h")], now
+        said = logged(session)[-6:]
+        assert any("Left out" in line and "the setting window_heighx of shell" in line for line in said), said
+        assert any("Kept as it was set" in line and "the setting window_width of shell" in line and "of https_fetch" in line for line in said), said
+
     def as_logosd_starts(session):   # no state has moved
         with session.start() as s:
             until(20, "logosd starts", session.daemons, every=0.001)

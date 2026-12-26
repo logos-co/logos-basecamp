@@ -509,15 +509,19 @@ std::optional<std::vector<InstanceState>> parseStateShow(std::string_view json) 
             const Value *last = configuration->find("last_provisioned"), *provided = i.find("provided");
             if (selected.empty() || !last || !provided) return std::nullopt;
             s.unusable = selected == "ineligible";
+            const std::string status = textOf(provided->find("status")), given = textOf(provided->find("value_root"));
+            if (provided->is(Kind::Map) && (status.empty() || (status == "accepted") == given.empty())) return std::nullopt;
+            s.refused = status == "refused" || status == "other-declaration";
             if (selected == "staged" || selected == "current") {
                 const Value* record = configuration->find(selected);
                 const Value* value = record ? record->find("value") : nullptr;
                 if (!value || textOf(record->find("value_root")).empty()) return std::nullopt;
                 // Where the session's configuration has another value than the one that it gave last, no logosd has run
-                // with it. So nobody has changed anything since it was written, and it says what the person set.
+                // with it. So nobody has changed anything since it was written, and it says what the person set. One that
+                // no start takes says nothing of the kind, and is no value to compare with either.
                 s.configurationChanged = textOf(record->find("provenance")) == "runtime-control-update" &&
                                          textOf(record->find("value_root")) != textOf(last) &&
-                                         textOf(provided->find("value_root")) == textOf(last);
+                                         (s.refused || given == textOf(last));
                 if (!textOf(value).empty()) {
                     s.value = fromHex(textOf(value));
                     if (!s.value) return std::nullopt;
@@ -800,15 +804,22 @@ Renewal planRenewal(const RenewalInput& in) {
         Settings configuration = configurationIn(*held, instance), permissions = permissionsIn(*held, instance);
         const Settings packaged = permissionsIn(packagedBefore, instance);
         Settings made = packaged;
+        const Settings given = configurationIn(packagedBefore, instance);
+        std::vector<PersonsSetting> underRefused;
         if (s) {   // else no logosd has made it, and what the held file says stands
             if (s->unusable) {
                 why = "its configuration is under another declaration";
                 return unread(instance);
             }
-            if (s->configurationChanged) {
+            // A launcher's file that no logosd has run with has all that the person had set, also where no start takes it.
+            const bool own = in.mark && in.mark->held == in.held;
+            if (s->configurationChanged && !(s->refused && own && in.mark->before)) {
                 const auto named = in.shown(instance, &why);
                 if (!named || named->size() != 1u || !named->front().value) return unread(instance);
-                configuration = keysOf(*named->front().value);
+                const Settings stored = keysOf(*named->front().value);
+                if (!s->refused || own) configuration = stored;
+                // Without a mark nothing says what a package gave, so all of it counts as the person's.
+                else addDifference(underRefused, builtIn, false, stored, in.mark ? given : Settings{});
             }
             if (in.mark && in.mark->made.count(instance) != 0u) {
                 const auto v = logos::sdk::cbor::decode(in.mark->made.at(instance));
@@ -818,7 +829,12 @@ Renewal planRenewal(const RenewalInput& in) {
                 out.mark.made[instance] = logos::sdk::cbor::encode(settingsValue(made));
         }
         const bool changed = s && s->permissions && s->permissionsChanged;
-        addDifference(settings, builtIn, false, configuration, configurationIn(packagedBefore, instance));
+        addDifference(settings, builtIn, false, configuration, given);
+        for (const PersonsSetting& u : underRefused)
+            if (std::none_of(settings.begin(), settings.end(), [&u](const PersonsSetting& x) {
+                    return x.builtIn == u.builtIn && x.permission == u.permission && x.name == u.name;
+                }))
+                settings.push_back(u);
         addDifference(settings, builtIn, true, changed ? *s->permissions : permissions, changed ? made : packaged);
         // What an earlier package did not take, this one may. A permission was denied for that reason alone, unless the
         // person has decided on this built-in's permissions since.
