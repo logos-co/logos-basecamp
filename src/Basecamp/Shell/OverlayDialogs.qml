@@ -4,14 +4,15 @@ import Logos.Theme
 import Logos.Controls
 import Basecamp.Backend 1.0
 
-// Global non-interactive overlay layer hosted in a transparent top-level QQuickWidget
+// Global overlay layer hosted in a transparent top-level QQuickWidget
 // (MainContainer::m_overlayWidget).
 //
 // [G1263, O15, presentation-profile.md §3]: ALL security/decision dialogs (install/upgrade
 // gates, uninstall/unload cascades, intents chooser/install offer, grant approvals,
 // `consent_prompt` secret prompts, and error notices) are rendered as window-modal C++
 // Qt Widgets `QDialog`s (`app/dialogs/`) registered with `lcn_trusted_qt_host_v1()->trust_dialog`.
-// This QML overlay holds ONLY non-interactive toasts (`linkFailedToast`, `launcherToast`, `appReachToast`) and tooltips (`sidebarTip`).
+// This QML overlay holds ONLY toasts (`linkFailedToast`, `launcherToast`, `appReachToast`), which can be closed, and tooltips
+// (`sidebarTip`). It asks for no decision.
 Item {
     id: root
 
