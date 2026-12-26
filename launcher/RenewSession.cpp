@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* kHeld = "daemon-config.cbor";
-constexpr const char* kMark = "basecamp-mark.cbor";
+using ownrules::kMark;
 constexpr const char* kNextMark = "basecamp-mark-next.cbor";
 constexpr const char* kNextConfig = "basecamp-next.cbor";
 constexpr const char* kInUse = "holds this session";   // logosd's own words (session.nim, SessionBusy)

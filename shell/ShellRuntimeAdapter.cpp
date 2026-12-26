@@ -258,6 +258,14 @@ void ShellRuntimeAdapter::refreshModulesAsync(std::function<void(bool ok)> onDon
                  });
 }
 
+std::optional<logos::lcn::StartHeld> ShellRuntimeAdapter::heldBack(const QString& instanceId) const {
+    if (!m_startGuard) return std::nullopt;
+    auto rec = findByInstance(instanceId);
+    if (!rec) rec = findByModule(instanceId);
+    return rec ? m_startGuard(rec->instance, rec->module.isEmpty() ? instanceId : rec->module, rec->packageName, rec->packageVersion)
+               : m_startGuard(QString::fromStdString(m_names.present(instanceId.toStdString())), instanceId, {}, {});
+}
+
 void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
                                            std::function<void(bool ok, const QString& error)> onDone) {
     QString modName = instanceId;
@@ -268,6 +276,13 @@ void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
     } else if (auto byMod = findByModule(instanceId)) {
         if (!byMod->module.isEmpty()) modName = byMod->module;
         if (!byMod->instance.isEmpty()) instId = byMod->instance;
+    }
+    if (const auto held = heldBack(instanceId)) {
+        std::fprintf(stderr, "basecamp_shell: %s (%s) is not started: %s\n", modName.toUtf8().constData(),
+                     instId.toUtf8().constData(), held->byName().toUtf8().constData());
+        std::fflush(stderr);
+        if (onDone) onDone(false, held->byName());
+        return;
     }
     Value params = Value::map({
         Entry{Value::text("instance"), Value::text(instId.toStdString())},
@@ -323,6 +338,10 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
         if (!byMod->module.isEmpty()) modName = byMod->module;
         if (!byMod->instance.isEmpty()) instId = byMod->instance;
         execRev = byMod->executionRevision;
+    }
+    if (const auto held = heldBack(instanceId)) {
+        if (onDone) onDone(false, held->byName());
+        return;
     }
     Value params = Value::map({
         Entry{Value::text("expected_execution_revision"), Value::uint(execRev)},

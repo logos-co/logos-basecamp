@@ -118,6 +118,38 @@ if(WIN32)
 endif()
 add_test(NAME tst_own_rules_reader COMMAND tst_own_rules_reader)
 
+# 1d. tst_known_apps: the apps that the shell knows, and which one it does not start (pure C++)
+add_executable(tst_known_apps tst_known_apps.cpp ../../app/lcn/KnownApps.cpp ../../app/lcn/OwnRulesFiles.cpp)
+target_include_directories(tst_known_apps PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+target_link_libraries(tst_known_apps PRIVATE LogosSdk::sdk)
+if(WIN32)
+    target_link_libraries(tst_known_apps PRIVATE advapi32 bcrypt)
+endif()
+add_test(NAME tst_known_apps COMMAND tst_known_apps)
+
+# 1e. tst_own_rules_news: the same in the shell, with the words, and what the window is told
+add_executable(tst_own_rules_news
+    tst_own_rules_news.cpp
+    ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/KnownApps.cpp
+    ../../app/lcn/OwnRulesFiles.cpp
+    ../../app/lcn/OwnRulesNews.cpp
+    ../../app/lcn/WorkerThreads.cpp
+    ../../shell/ShellRoutes.h
+    ../../shell/ShellRoutes.cpp
+    ../../shell/ShellRuntimeAdapter.h
+    ../../shell/ShellRuntimeAdapter.cpp
+)
+target_include_directories(tst_own_rules_news PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../shell"
+)
+target_link_libraries(tst_own_rules_news PRIVATE Lcn::route_keeper LogosSdk::sdk Qt6::Core)
+if(WIN32)
+    target_link_libraries(tst_own_rules_news PRIVATE ws2_32 advapi32 bcrypt)
+endif()
+add_test(NAME tst_own_rules_news COMMAND tst_own_rules_news)
+
 # 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
 add_executable(tst_consent_prompt
     tst_consent_prompt.cpp

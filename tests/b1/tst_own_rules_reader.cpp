@@ -107,11 +107,19 @@ void whichAppsThereAre() {
     auto r = f.reader();
     EQ(told(*r.apps(kNames, &why)), std::string());
     // Two keys for one version: the one that the shell calls installed. A name of Basecamp's own is no app's.
-    f.list({{"chat", "1", kKey, false, {"chat_ui", "intents_module", "a,b"}, {{"chat_ui", root(8)}, {"intents_module", root(9)}}},
+    f.list({{"a b", "1", kKey, true, {"a_ui"}, {}},
+            {"chat", "1", kKey, false, {"chat_ui", "intents_module", "a,b", "a\xc2\x85"}, {{"chat_ui", root(8)}, {"intents_module", root(9)}}},
             {"chat", "1", kOtherKey, true, {"chat_ui"}, {{"chat_ui", root(8)}}},
             {"mail", "3", kKey, true, {"mail_ui"}, {}}});
     f.instances = {there("m-1-1", "chat_ui", "chat", "1"), there("intents_g2", "intents_module", "", "")};
     EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui chat_ui=08; chat/bb+ chat_ui chat_ui=08; mail/aa- mail_ui; "));
+    // Nor is the name of a contract of Basecamp's that is no module's.
+    OwnNames more = kNames;
+    more.contracts.emplace("mail_ui", root(6));
+    f.list({{"mail", "3", kKey, true, {"mail_ui"}, {{"mail_ui", root(9)}}}});
+    EQ(told(*r.apps(more, &why)), std::string("mail/aa- mail_ui; chat/+ chat_ui; "));
+    f.list({{"chat", "1", kKey, false, {"chat_ui"}, {{"chat_ui", root(8)}}}, {"chat", "1", kOtherKey, true, {"chat_ui"}, {{"chat_ui", root(8)}}},
+            {"mail", "3", kKey, true, {"mail_ui"}, {}}});
     // Another version than the list has: it is there, and nobody says who signed it.
     f.instances = {there("m-1-2", "chat_ui", "chat", "2")};
     EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui chat_ui=08; chat/bb- chat_ui chat_ui=08; mail/aa- mail_ui; chat/+ chat_ui; "));

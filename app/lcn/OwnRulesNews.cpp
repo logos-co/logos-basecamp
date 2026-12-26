@@ -1,0 +1,132 @@
+#include "OwnRulesNews.h"
+
+#include <QDebug>
+#include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <QSettings>
+#include <QVariantList>
+
+#include <algorithm>
+#include <filesystem>
+#include <utility>
+
+namespace logos::lcn {
+
+using logos::ownrules::KnownApps;
+using logos::ownrules::State;
+
+namespace {
+
+std::filesystem::path pathOf(const QString& s) {
+#if defined(Q_OS_WIN)
+    return std::filesystem::path(s.toStdWString());
+#else
+    return std::filesystem::path(QFile::encodeName(s).toStdString());
+#endif
+}
+
+bool writeWhole(const std::filesystem::path& file, const logos::ownrules::Bytes& bytes) {
+#if defined(Q_OS_WIN)
+    const QString name = QString::fromStdWString(file.wstring());
+#else
+    const QString name = QFile::decodeName(QByteArray::fromStdString(file.string()));
+#endif
+    const QString folder = QFileInfo(name).path();
+    if (!QFileInfo::exists(folder) && !QDir().mkdir(folder, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner)) return false;
+    QSaveFile out(name);
+    if (!out.open(QIODevice::WriteOnly)) return false;
+    out.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    const auto size = static_cast<qint64>(bytes.size());
+    return out.write(reinterpret_cast<const char*>(bytes.data()), size) == size && out.commit();
+}
+
+QVariantMap lastingOf(const State& s) {
+    QVariantList apps;
+    for (const auto& [name, a] : s.lasting.apps)
+        apps << QVariantMap{{QStringLiteral("app"), QString::fromStdString(name)},
+                            {QStringLiteral("stay"), a.stay},
+                            {QStringLiteral("oneVersion"), a.oneVersion},
+                            {QStringLiteral("wait"), a.wait},
+                            {QStringLiteral("another"), a.another},
+                            {QStringLiteral("several"), a.several},
+                            {QStringLiteral("unknown"), a.unknown},
+                            {QStringLiteral("former"), a.former}};
+    if (apps.isEmpty() && s.lasting.asBefore == 0u && s.lasting.refused == 0u) return {};
+    return {{QStringLiteral("apps"), apps},
+            {QStringLiteral("asBefore"), s.lasting.asBefore},
+            {QStringLiteral("refused"), s.lasting.refused}};
+}
+
+QVariantMap named(QVariantMap facts, const QString& sessionDir) {
+    if (facts.isEmpty()) return facts;
+    if (!facts.contains(QStringLiteral("readable"))) facts.insert(QStringLiteral("readable"), true);
+    facts.insert(QStringLiteral("folder"), QDir::toNativeSeparators(sessionDir));
+    return facts;
+}
+
+}  // namespace
+
+std::shared_ptr<KnownApps> knownAppsOf(const QString& sessionDir, const QString& pmStateDir, std::uint64_t logosdSinceMs) {
+    return std::make_shared<KnownApps>(pathOf(sessionDir), pathOf(pmStateDir), static_cast<std::int64_t>(logosdSinceMs), &writeWhole,
+                                       [](const std::string& line) { qWarning().noquote() << "own rules:" << QString::fromStdString(line); });
+}
+
+StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceNames names) {
+    return [apps = std::move(apps), names = std::move(names)](const QString& instance, const QString& module, const QString& package,
+                                                              const QString& version) -> std::optional<StartHeld> {
+        const std::string called = instance.toStdString();
+        const auto& all = names.all();
+        if (std::any_of(all.begin(), all.end(), [&called](const auto& n) { return n.present == called || n.first == called; })) return std::nullopt;
+        const auto answer = apps->held(package.toStdString(), version.toStdString(), module.toStdString());
+        const QString app = QString::fromStdString(answer.package);
+        switch (answer.held) {
+            case KnownApps::Held::No: break;
+            case KnownApps::Held::Rule:
+                return StartHeld{app, QStringLiteral("One of your rules is for %1. Restart Basecamp to open it.")};
+            case KnownApps::Held::Contract:
+                return StartHeld{app, QStringLiteral("One of your rules is for %1, but Basecamp cannot read what this version of it offers. "
+                                                     "It does not open while the rule is there.")};
+            case KnownApps::Held::Facts:
+                return StartHeld{app, QStringLiteral("Basecamp cannot see whether one of your rules is for %1. Restart Basecamp to open it.")};
+        }
+        return std::nullopt;
+    };
+}
+
+QVariantMap ownRulesNow(const KnownApps& apps, const QString& sessionDir) {
+    if (!apps.isKept()) return {};
+    const auto facts = apps.facts();
+    return named(facts ? lastingOf(*facts) : QVariantMap{{QStringLiteral("readable"), false}}, sessionDir);
+}
+
+QVariantMap ownRulesNews(const KnownApps& apps, const QString& sessionDir, QSettings& told) {
+    const auto facts = apps.facts();
+    if (!apps.isKept() || !facts) return ownRulesNow(apps, sessionDir);
+    QVariantMap news;
+    // The launcher's own bytes for it say whether it is the same.
+    State lasting;
+    lasting.lasting = facts->lasting;
+    const auto bytes = logos::ownrules::encodeState(lasting);
+    const QByteArray now = QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size())).toHex();
+    const QString kLasting = QStringLiteral("own-rules/told"), kAt = QStringLiteral("own-rules/start");
+    const QVariantMap all = lastingOf(*facts);
+    if (told.value(kLasting).toByteArray() != now) {
+        news = all;
+        if (all.isEmpty()) told.remove(kLasting);
+        else told.setValue(kLasting, now);
+    }
+    // Also after a restart of the shell alone, so once for each start of the launcher.
+    const QString at = QString::fromStdString(facts->at);
+    if (told.value(kAt).toString() != at) {
+        told.setValue(kAt, at);
+        if (facts->taken + facts->gone + facts->backAgain > 0u) {
+            news.insert(QStringLiteral("taken"), facts->taken);
+            news.insert(QStringLiteral("gone"), facts->gone);
+            news.insert(QStringLiteral("backAgain"), facts->backAgain);
+        }
+    }
+    return named(std::move(news), sessionDir);
+}
+
+}  // namespace logos::lcn

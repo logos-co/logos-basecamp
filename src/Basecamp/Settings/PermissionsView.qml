@@ -3,6 +3,7 @@ import QtQuick.Layouts
 
 import Logos.Controls
 import Logos.Theme
+import Basecamp.Common
 
 Item {
     id: root
@@ -14,6 +15,8 @@ Item {
     property var grants: []
     property string statusMessage: ""
     property bool statusError: false
+    // What the person's own rules do in this run that they may not expect; empty most of the time.
+    readonly property var ownRules: OwnRules.lines(api ? api.ownRules : null, 0)
 
     function refresh() {
         if (!api) return
@@ -117,6 +120,28 @@ Item {
             font.pixelSize: Theme.typography.secondaryText
             color: root.statusError ? Theme.palette.error : Theme.palette.success
             wrapMode: Text.WordWrap
+        }
+
+        LogosText {
+            objectName: "permissions.ownRulesTitle"
+            Layout.fillWidth: true
+            visible: root.ownRules.length > 0
+            text: visible ? OwnRules.title(root.api.ownRules) : ""
+            font.pixelSize: Theme.typography.secondaryText
+            font.weight: Theme.typography.weightBold
+            color: Theme.palette.textSecondary
+            wrapMode: Text.WordWrap
+        }
+
+        LogosText {
+            objectName: "permissions.ownRules"
+            Layout.fillWidth: true
+            visible: root.ownRules.length > 0
+            text: root.ownRules.join("\n")
+            textFormat: Text.PlainText
+            font.pixelSize: Theme.typography.secondaryText
+            color: Theme.palette.text
+            wrapMode: Text.Wrap
         }
 
         LogosScrollView {

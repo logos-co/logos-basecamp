@@ -44,9 +44,12 @@ std::vector<std::string> textsIn(const Value* v) {
 
 // Whether a line can hold it. The reader refuses a table with any other name.
 bool isWord(const std::string& s) {
-    return !s.empty() && s[0] != '-' && s[0] != '@' && std::none_of(s.begin(), s.end(), [](unsigned char c) {
-        return c <= 0x20u || c == 0x7fu || c == ',' || c == ':' || c == '=';
-    });
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const auto c = static_cast<unsigned char>(s[i]);
+        if (c <= 0x20u || c == 0x7fu || c == ',' || c == ':' || c == '=') return false;
+        if (c == 0xc2u && i + 1u < s.size() && static_cast<unsigned char>(s[i + 1u]) < 0xa0u) return false;   // U+0080 to U+009F
+    }
+    return !s.empty() && s[0] != '-' && s[0] != '@';
 }
 
 // `--contract chat_ui_backend:3f0a12bc`: one version, so the line does not follow an update.
@@ -101,6 +104,7 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
         else listFault_ = (session_ / ownrules::kKnownApps).string() + " has another form than this Logos Basecamp knows";
     }
 
+    std::erase_if(seen, [](const ownrules::SeenApp& a) { return !isWord(a.package); });   // no line can be about it
     // A name that is Basecamp's own is never an app's.
     const auto isBuiltIn = [&builtIns](const std::string& module) {
         return std::any_of(builtIns.builtIns.begin(), builtIns.builtIns.end(), [&module](const auto& b) { return b.module == module; });
@@ -118,7 +122,7 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
         out.push_back(std::move(app));
     }
     for (const InstanceState& i : *there) {
-        if (i.package.empty() || isBuiltIn(i.module)) continue;
+        if (!isWord(i.package) || isBuiltIn(i.module)) continue;
         // The list may have several keys for one version. The one that it calls installed is meant, or the only one.
         std::vector<std::size_t> fit, installed;
         for (std::size_t a = 0; a < seen.size(); ++a) {

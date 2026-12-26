@@ -24,6 +24,7 @@
 #include "ShellRoutes.h"
 #include "../app/interfaces/InstanceNames.h"
 #include "../app/lcn/DaemonCtlClient.h"
+#include "../app/lcn/StartGuard.h"
 
 #include <logos/sdk/consumer.hpp>
 #include <logos/sdk/provider.hpp>
@@ -93,6 +94,10 @@ public:
     void setUseFormBGroup(bool enabled) noexcept { m_useFormBGroup = enabled; }
     // What the built-ins are called in this session. Before startAsyncDiscovery().
     void setNames(logos::builtin::InstanceNames names) { m_names = std::move(names); }
+    // Before anything is started. A start that it holds back is answered with its words, and logosd is not asked.
+    void setStartGuard(logos::lcn::StartGuard guard) { m_startGuard = std::move(guard); }
+    // Why this one would not be started now.
+    std::optional<logos::lcn::StartHeld> heldBack(const QString& instanceId) const;
     bool useFormBGroup() const noexcept { return m_useFormBGroup; }
 
     ShellRuntimeAdapter(const ShellRuntimeAdapter&) = delete;
@@ -183,6 +188,7 @@ private:
     std::string m_nodeMode;
     bool m_useFormBGroup = false;
     logos::builtin::InstanceNames m_names;
+    logos::lcn::StartGuard m_startGuard;
     std::atomic<bool> m_shuttingDown{false};
     std::atomic<bool> m_quitInProgress{false};
 

@@ -7,6 +7,7 @@
 #include "ICoreRuntime.h"
 #include "LcnCallClient.h"
 #include "ShellClient.h"
+#include "StartGuard.h"
 #include "StoreOrder.h"
 #include "UninstallOrder.h"
 #include "ViewConnection.h"
@@ -157,6 +158,12 @@ public:
     // does not offer; empty once a start of it succeeds. loadModule() runs on the dependency
     // loader's thread, and the shell reads this on its own, so it is kept under a lock.
     QString lastStartError(const QString& name) const;
+    // Whether that start was not even asked of logosd, since a rule of the person's holds the app back.
+    bool wasHeldBack(const QString& name) const;
+    // Before anything is started.
+    void setStartGuard(StartGuard guard) { m_startGuard = std::move(guard); }
+    // When this logosd started, since 1970; 0 while there is none.
+    std::uint64_t startedAtMs() const { return m_cachedDaemonInfo ? m_cachedDaemonInfo->started_at_ms : 0u; }
 
     NodeConnectionMode nodeMode() const { return m_config.mode; }
     QString nodeModeName() const;
@@ -369,7 +376,12 @@ private:
     std::map<QString, std::shared_ptr<ViewConnection>> m_views;
 
     mutable std::mutex m_startErrorsMu;
-    std::map<QString, QString> m_startErrors;
+    struct StartError {
+        QString why;
+        bool held = false;
+    };
+    std::map<QString, StartError> m_startErrors;
+    StartGuard m_startGuard;
 
     mutable std::vector<ModuleRecordInfo> m_cachedModules;
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;

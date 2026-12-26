@@ -1637,6 +1637,13 @@ QVariantMap MainUIBackend::revokeModuleGrant(const QString& grantId, const QStri
     return QVariantMap{{QStringLiteral("ok"), ok}, {QStringLiteral("error"), err}};
 }
 
+void MainUIBackend::setOwnRules(const QVariantMap& facts)
+{
+    if (facts == m_ownRules) return;
+    m_ownRules = facts;
+    emit ownRulesChanged();
+}
+
 QVariantMap MainUIBackend::nodeStatus() const
 {
     return m_coreModuleManager ? m_coreModuleManager->nodeStatus() : QVariantMap{};

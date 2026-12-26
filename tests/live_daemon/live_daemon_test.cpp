@@ -665,6 +665,22 @@ private slots:
             QVERIFY2(!managed.lastStartError(absent).isEmpty(), "a refused start left no message");
             qInfo() << "logosd's refusal:" << managed.lastStartError(absent);
             QVERIFY(managed.lastStartError(pm->backend).isEmpty());
+            QVERIFY(!managed.wasHeldBack(absent));
+
+            // A rule of the person's holds an app back: each of the three starts says so, without a word to logosd.
+            managed.setStartGuard([](const QString&, const QString&, const QString&, const QString&) {
+                return std::optional(StartHeld{QStringLiteral("chess"), QStringLiteral("Not %1.")});
+            });
+            QVERIFY(!managed.loadModule(absent));
+            QCOMPARE(managed.lastStartError(absent), QStringLiteral("Not chess."));
+            QVERIFY(managed.wasHeldBack(absent));
+            QVERIFY(!managed.recoverModule(absent, &err));
+            QCOMPARE(err, QStringLiteral("Not chess."));
+            QVERIFY(!managed.openAppView(pm->app, &err));
+            QVERIFY2(err.contains(QStringLiteral("Not chess.")), qUtf8Printable(err));
+            managed.setStartGuard({});
+            QVERIFY(!managed.loadModule(absent));
+            QVERIFY(!managed.wasHeldBack(absent));
             managed.stop();
         }
 

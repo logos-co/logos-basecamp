@@ -67,6 +67,7 @@ if(LogosDesignSystem_FOUND)
         ${BASECAMP_SHELL}/Basecamp/Common/InstallTrustLine.qml
         ${BASECAMP_SHELL}/Basecamp/Common/InstallTrustMark.qml
         ${BASECAMP_SHELL}/Basecamp/Common/LoadingOverlay.qml
+        ${BASECAMP_SHELL}/Basecamp/Common/OwnRules.js
     )
     foreach(qml_file IN LISTS COMMON_QML_FILES)
         get_filename_component(qml_name "${qml_file}" NAME)

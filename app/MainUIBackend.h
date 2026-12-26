@@ -156,6 +156,9 @@ class MainUIBackend : public QObject {
     // Node Connection Modes (Managed Local / External Local / Remote Facades)
     Q_PROPERTY(QVariantMap nodeStatus READ nodeStatus NOTIFY nodeStatusChanged)
     Q_PROPERTY(QString nodeMode READ nodeMode NOTIFY nodeStatusChanged)
+    // What the person's own access rules do in this run (ownRulesNow in lcn/OwnRulesNews.h); empty where there is nothing
+    // to say.
+    Q_PROPERTY(QVariantMap ownRules READ ownRules NOTIFY ownRulesChanged)
     Q_PROPERTY(bool isRemoteReadOnly READ isRemoteReadOnly NOTIFY nodeStatusChanged)
 
 public:
@@ -511,8 +514,15 @@ signals:
     // ("shell": the person for confirmation, "intents": other apps for something), else for one that can again. `app` is
     // the name of its package, not a title that it gave itself.
     void appReachChanged(const QVariantList& lines);
+    void ownRulesChanged();
+    // The part of `ownRules` that the person was not told yet, with what happened at this start.
+    void ownRulesTold(const QVariantMap& facts);
+    // `app`, by the name of its package, runs in a version that a rule of the person's does not cover before the next start.
+    void appRunsUncovered(const QString& app);
 
 public:
+    QVariantMap ownRules() const { return m_ownRules; }
+    void setOwnRules(const QVariantMap& facts);
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.
     void setLinkRaiseHandler(std::function<void()> raise);
 
@@ -651,6 +661,7 @@ private:
     AppsModel*         m_appsModel;
     CoreModuleManager* m_coreModuleManager;
     UIPluginManager*   m_uiPluginManager;
+    QVariantMap m_ownRules;
     PackageCoordinator*    m_packageCoordinator;
     ModuleInstanceModel* m_uiModulesModel;
     ModuleInstanceModel* m_coreModulesModel;

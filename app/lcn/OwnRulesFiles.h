@@ -23,6 +23,8 @@ namespace logos::ownrules {
 
 using Bytes = std::vector<std::uint8_t>;
 
+// Beside them, and only in a session that Basecamp's launcher keeps (launcher/SessionRenewal.h).
+inline constexpr const char* kMark = "basecamp-mark.cbor";
 inline constexpr const char* kOwnChanges = "own-changes";
 inline constexpr const char* kKnownApps = "known-apps.cbor";
 inline constexpr const char* kState = "own-changes-state.cbor";

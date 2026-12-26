@@ -14,6 +14,7 @@
 #include "../app/lcn/ConsentPromptService.h"
 #include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/StoreOrder.h"
+#include "../app/lcn/OwnRulesNews.h"
 #include "../app/lcn/WorkerThreads.h"
 #include "../app/links/LinkUrl.h"
 #include "../app/links/LinkUrlInbox.h"
@@ -144,6 +145,18 @@ using ClaimedViewFn = std::function<void(const QString& appName,
                                          const QString& backendMod,
                                          const QString& backendInst)>;
 
+// A rule of the person's holds an app back in this run: it is said before anything is asked or started.
+bool failIfHeldBack(logos::views::IViewSurfaceHost* surface, const ShellRuntimeAdapter* runtime, const QString& app,
+                    const QStringList& instances) {
+    for (const QString& instance : instances) {
+        const auto held = instance.isEmpty() ? std::nullopt : runtime->heldBack(instance);
+        if (!held) continue;
+        emit surface->surfaceFailed(app, held->ofTheOpened());
+        return true;
+    }
+    return false;
+}
+
 #if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
 // `IViewSurfaceHost` adapter mounting a sandboxed Q5 Form A view inside `MainShellView`
 // (`B1A-R1`, `G1265`) without linking Stage-2 `InProcessQmlSurface` or `WaylandProcessQmlSurface`.
@@ -205,7 +218,7 @@ public:
     }
 
     bool reload() override {
-        if (!m_runtime || m_viewInstance.isEmpty()) return false;
+        if (!m_runtime || m_viewInstance.isEmpty() || m_runtime->heldBack(m_viewInstance)) return false;
         m_runtime->stopModuleAsync(m_viewInstance);
         m_runtime->startModuleAsync(m_viewInstance);
         return true;
@@ -263,6 +276,7 @@ private:
                 QStringLiteral("%1 has no installed Q5 Form A view module in this session").arg(m_appName));
             return;
         }
+        if (failIfHeldBack(this, m_runtime, m_appName, {viewInst, backendInst})) return;
         m_viewModule = viewMod;
         m_viewInstance = viewInst;
         if (m_onClaimed) m_onClaimed(m_appName, viewMod, viewInst, m_backendModule, backendInst);
@@ -424,7 +438,7 @@ public:
     }
 
     bool reload() override {
-        if (!m_runtime || m_viewInstance.isEmpty()) return false;
+        if (!m_runtime || m_viewInstance.isEmpty() || m_runtime->heldBack(m_viewInstance)) return false;
         m_runtime->stopModuleAsync(m_viewInstance);
         m_runtime->startModuleAsync(m_viewInstance);
         return true;
@@ -486,6 +500,7 @@ private:
                 QStringLiteral("%1 has no installed Q5 Form B view module in this session").arg(m_appName));
             return;
         }
+        if (failIfHeldBack(this, m_runtime, m_appName, {viewInst, backendInst})) return;
         m_viewModule = viewMod;
         m_viewInstance = viewInst;
         m_backendInstance = backendInst;
@@ -1087,6 +1102,14 @@ private:
         nodeCfg.names = m_names;
         m_core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(nodeCfg));
         m_core->start();
+        // Before any app can be started: the person's own rules may hold one back in this run (KnownApps.h).
+        m_ownRules = logos::lcn::knownAppsOf(QString::fromStdString(m_config.session_dir),
+                                             QString::fromStdString(m_config.pm_state_dir), m_core->startedAtMs());
+        if (m_ownRules->isKept()) {
+            m_startGuard = logos::lcn::guardOf(m_ownRules, m_names);
+            m_core->setStartGuard(m_startGuard);
+            if (m_runtime) m_runtime->setStartGuard(m_startGuard);
+        }
 
         // 3. Wire Form B (`m_formB`, registered synchronously in ctor per `Q4-C1`) or Linux Form A
         //    compositor & C2 `"surface"` channel host BEFORE showing window.
@@ -1436,6 +1459,7 @@ private:
                             m_lastKnownInstances = names;
                             m_window->backend()->refreshUiModules();
                         }
+                        lookAtApps();
                     });
             m_runtime->startAsyncDiscovery();
         }
@@ -1462,6 +1486,65 @@ private:
 
         // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).
         m_core->settleBuiltInsOffThread(this, [this](const auto& news) { tellAppReach(news); });
+
+        // 9. What the person's own rules do that the person may not expect.
+        lookAtApps();
+        tellOwnRules();
+    }
+
+    void tellOwnRules() {
+        if (!m_ownRules || !m_window || !m_window->backend()) return;
+        const QString session = QString::fromStdString(m_config.session_dir);
+        m_window->backend()->setOwnRules(logos::lcn::ownRulesNow(*m_ownRules, session));
+        QSettings told(QDir(QString::fromStdString(m_config.user_dir)).filePath(QStringLiteral("own-rules.ini")), QSettings::IniFormat);
+        const QVariantMap news = logos::lcn::ownRulesNews(*m_ownRules, session, told);
+        if (!news.isEmpty()) emit m_window->backend()->ownRulesTold(news);
+    }
+
+    // Keeps the list of the apps that the launcher reads. And logosd can run an app that the shell would hold back: it is
+    // not stopped, since the person may have started it by hand, but it is said.
+    void lookAtApps() {
+        if (!m_ownRules || !m_ownRules->isKept() || !m_runtime) return;
+        if (m_looksAtApps) {
+            m_lookAgain = true;
+            return;
+        }
+        m_looksAtApps = true;
+        struct Running { QString instance, module; };
+        auto running = std::make_shared<std::vector<Running>>();
+        for (const auto& m : m_runtime->cachedModules())
+            if (m.running) running->push_back({m.instance, m.module});
+        logos::lcn::runOffThread(
+            this,
+            [rules = m_ownRules, guard = m_startGuard, running](QString*) {
+                rules->look();
+                std::erase_if(*running, [&guard](const Running& r) { return !guard(r.instance, r.module, {}, {}); });
+                return true;
+            },
+            [this, running](bool, const QString&) {
+                m_looksAtApps = false;
+                if (m_stopping.load(std::memory_order_acquire) || isQuitting()) return;
+                for (const Running& r : *running) askWhichRuns(r.instance, r.module);
+                if (std::exchange(m_lookAgain, false)) lookAtApps();
+            });
+    }
+
+    // By its module alone nobody can say which version runs: the former one, which the rule covers, may still do.
+    void askWhichRuns(const QString& instance, const QString& module) {
+        QPointer<ShellWindowController> self(this);
+        m_runtime->getExecutionSummaryPackageAsync(
+            instance, [self, instance, module](bool ok, const QString& package, const QString& version, const QString&) {
+                if (!self || !ok || package.isEmpty()) return;
+                QMetaObject::invokeMethod(self, [self, instance, module, package, version]() {
+                    if (!self || self->m_stopping.load(std::memory_order_acquire) || self->isQuitting() || !self->m_window || !self->m_window->backend())
+                        return;
+                    const auto held = self->m_startGuard(instance, module, package, version);
+                    if (!held || self->m_toldUncovered.contains(held->app)) return;
+                    self->m_toldUncovered.insert(held->app);
+                    qWarning().noquote() << "own rules:" << held->app << version << "runs, but no rule of this start covers it";
+                    emit self->m_window->backend()->appRunsUncovered(held->app);
+                }, Qt::QueuedConnection);
+            });
     }
 
     // What an app can no longer ask is said once for each new instance of the built-in: the app keeps its former grant,
@@ -1611,6 +1694,10 @@ private:
 
     ::basecamp_shell_config::Config m_config;
     logos::builtin::InstanceNames m_names;
+    std::shared_ptr<logos::ownrules::KnownApps> m_ownRules;
+    logos::lcn::StartGuard m_startGuard;   // only with rules that this session keeps
+    bool m_looksAtApps = false, m_lookAgain = false;
+    QSet<QString> m_toldUncovered;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     const lcn_form_b_host_v1_t* m_formBHost = nullptr;
     bool m_useFormB = false;

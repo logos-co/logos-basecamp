@@ -121,6 +121,7 @@ set(LCN_RUNTIME_SOURCES
     lcn/ModuleList.cpp
     lcn/BuiltInGrants.h
     lcn/BuiltInGrants.cpp
+    lcn/StartGuard.h
     lcn/UninstallOrder.h
     lcn/UninstallOrder.cpp
     lcn/WorkerThreads.h

@@ -1,0 +1,180 @@
+// The person's own access rules in the shell (app/lcn/OwnRulesNews.h): which start they hold back and in which words, and
+// what the window is told and when. The rules' facts are written here as the launcher writes them.
+
+#undef NDEBUG
+#include "ShellRuntimeAdapter.h"
+#include "lcn/OwnRulesNews.h"
+
+#include <logos/sdk/cbor.hpp>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QSettings>
+#include <QTemporaryDir>
+
+#include <cassert>
+#include <iostream>
+#include <utility>
+
+using logos::lcn::ownRulesNews;
+using logos::lcn::ownRulesNow;
+using logos::ownrules::State;
+using logos::sdk::cbor::Entry;
+using logos::sdk::cbor::Value;
+
+namespace {
+
+void put(const QString& file, const std::vector<std::uint8_t>& bytes) {
+    assert(QDir().mkpath(QFileInfo(file).path()));
+    QFile f(file);
+    assert(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    assert(f.write(reinterpret_cast<const char*>(bytes.data()), qsizetype(bytes.size())) == qsizetype(bytes.size()));
+    f.close();
+    assert(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner));
+}
+
+struct Session {
+    QTemporaryDir tmp;
+    const QString dir = tmp.path() + QStringLiteral("/s"), pm = tmp.path() + QStringLiteral("/pm");
+    Session() {
+        assert(QDir().mkpath(dir));
+        assert(QFile::setPermissions(dir, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        put(dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kMark), {1});
+    }
+    void facts(const State& s) const { put(dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kState), encodeState(s)); }
+    // One app, installed now, with the contract `chat` whose root is 0808…
+    void install(const char* package, const char* module) const {
+        const auto field = [](const char* name, Value v) { return Entry{Value::text(name), std::move(v)}; };
+        const auto primary = field("primary_contract", Value::map({field("schema_root", Value::bytes(std::vector<std::uint8_t>(32u, 8u)))}));
+        const std::string rid(32u, '1');
+        const auto record = encode(Value::map({
+            field("artifacts", Value::array({})),
+            field("identity", Value::map({field("package", Value::text(package)), field("version", Value::text("1.0.0"))})),
+            field("modules", Value::array({Value::map({field("module", Value::text(module)), primary})})),
+        }));
+        const QString at = pm + QStringLiteral("/install/r/") + QString::fromStdString(rid) + QStringLiteral("/m/");
+        put(at + QStringLiteral("record.1"), encode(Value::map({field("format", Value::uint(1u)), field("generation", Value::uint(1u)),
+                                                                field("record", Value::bytes(record))})));
+        put(at + QStringLiteral("manifest.cbor"), {1});
+        put(pm + QStringLiteral("/install/index"),
+            encode(Value::map({field("format", Value::uint(1u)),
+                               field("records", Value::array({Value::map({field("generation", Value::uint(1u)), field("package", Value::text(package)),
+                                                                          field("rid", Value::text(rid)), field("version", Value::text("1.0.0"))})})),
+                               field("sequence", Value::uint(1u))})));
+    }
+    std::shared_ptr<logos::ownrules::KnownApps> apps(std::uint64_t since = 1) const { return logos::lcn::knownAppsOf(dir, pm, since); }
+};
+
+const logos::builtin::InstanceNames kNames({{"intents", "intents_g2", {}}, {"shell", "shell", {}}});
+
+void whichStartIsHeldBack() {
+    Session s;
+    State rules;
+    rules.at = "today";
+    rules.denied = {{"chat", {std::string(64u, '7')}}};
+    s.facts(rules);
+    s.install("logos-chat-ui", "chat");
+    const auto guard = logos::lcn::guardOf(s.apps(), kNames);
+
+    const auto held = guard(QStringLiteral("chat-1"), QStringLiteral("chat"), QStringLiteral("logos-chat-ui"), QStringLiteral("1.0.0"));
+    assert(held && held->app == QLatin1String("logos-chat-ui"));
+    assert(held->ofTheOpened() == QLatin1String("One of your rules is for this app. Restart Basecamp to open it."));
+    assert(held->byName() == QLatin1String("One of your rules is for logos-chat-ui. Restart Basecamp to open it."));
+    // The Runtime's list of modules has no package.
+    assert(guard(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {}));
+    assert(!guard(QStringLiteral("mail-1"), QStringLiteral("mail"), {}, {}));
+    // An app that calls its module as a part of Basecamp is called does not stop that part, by its former or present name.
+    assert(!guard(QStringLiteral("intents_g2"), QStringLiteral("chat"), {}, {}));
+    assert(!guard(QStringLiteral("intents"), QStringLiteral("chat"), {}, {}));
+
+    // The shell's own starts are answered with it, and nothing is asked of logosd.
+    logos::shell::ShellRuntimeAdapter adapter({}, s.dir.toStdString() + "/none.sock", "external");
+    adapter.setStartGuard(guard);
+    int answers = 0;
+    QString words;
+    const auto answer = [&](bool ok, const QString& why) {
+        assert(!ok);
+        ++answers;
+        words = why;
+    };
+    adapter.startModuleAsync(QStringLiteral("chat"), answer);
+    assert(answers == 1 && words == held->byName());
+    adapter.recoverModuleAsync(QStringLiteral("chat"), answer);
+    assert(answers == 2 && words == held->byName());
+    assert(adapter.heldBack(QStringLiteral("chat")) && !adapter.heldBack(QStringLiteral("mail")));
+
+    // Without the launcher's facts nobody can say, and what came in this run waits.
+    Session none;
+    none.install("logos-chat-ui", "chat");
+    const auto unsure = logos::lcn::guardOf(none.apps(), kNames)(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {});
+    assert(unsure && unsure->byName() == QLatin1String("Basecamp cannot see whether one of your rules is for logos-chat-ui. Restart Basecamp to open it."));
+}
+
+void whatTheWindowIsToldAndWhen() {
+    Session s;
+    QSettings told(s.tmp.path() + QStringLiteral("/own-rules.ini"), QSettings::IniFormat);
+    State facts;
+    facts.at = "one";
+    s.facts(facts);
+    assert(ownRulesNow(*s.apps(), s.dir).isEmpty() && ownRulesNews(*s.apps(), s.dir, told).isEmpty());
+
+    // At the first start where it is so, and not at the next one.
+    facts.at = "two";
+    facts.lasting.apps["logos-chat-ui"] = {.stay = 2, .oneVersion = 1};
+    facts.taken = 1;
+    s.facts(facts);
+    QVariantMap news = ownRulesNews(*s.apps(), s.dir, told);
+    assert(news.value(QStringLiteral("apps")).toList().size() == 1 && news.value(QStringLiteral("taken")).toInt() == 1);
+    assert(news.value(QStringLiteral("folder")).toString() == QDir::toNativeSeparators(s.dir));
+    const QVariantMap app = news.value(QStringLiteral("apps")).toList().at(0).toMap();
+    assert(app.value(QStringLiteral("app")) == QLatin1String("logos-chat-ui") && app.value(QStringLiteral("stay")).toInt() == 2 &&
+           app.value(QStringLiteral("oneVersion")).toInt() == 1 && app.value(QStringLiteral("wait")).toInt() == 0);
+    assert(ownRulesNews(*s.apps(), s.dir, told).isEmpty());   // the shell alone started again
+    facts.at = "three";
+    facts.taken = 0;
+    s.facts(facts);
+    assert(ownRulesNews(*s.apps(), s.dir, told).isEmpty());
+    // The page has it all the time, without what happened at one start.
+    const QVariantMap now = ownRulesNow(*s.apps(), s.dir);
+    assert(now.value(QStringLiteral("apps")).toList().size() == 1 && !now.contains(QStringLiteral("taken")));
+
+    // It changed: all of it again. What happened at this start alone comes without the list.
+    facts.at = "four";
+    facts.lasting.refused = 1;
+    s.facts(facts);
+    news = ownRulesNews(*s.apps(), s.dir, told);
+    assert(news.value(QStringLiteral("refused")).toInt() == 1 && news.value(QStringLiteral("apps")).toList().size() == 1);
+    facts.at = "five";
+    facts.backAgain = 1;
+    s.facts(facts);
+    news = ownRulesNews(*s.apps(), s.dir, told);
+    assert(news.value(QStringLiteral("backAgain")).toInt() == 1 && !news.contains(QStringLiteral("apps")));
+
+    // It ended, and came again later: that is new.
+    State clean;
+    clean.at = "six";
+    s.facts(clean);
+    assert(ownRulesNews(*s.apps(), s.dir, told).isEmpty() && ownRulesNow(*s.apps(), s.dir).isEmpty());
+    facts.at = "seven";
+    facts.backAgain = 0;
+    s.facts(facts);
+    assert(ownRulesNews(*s.apps(), s.dir, told).value(QStringLiteral("refused")).toInt() == 1);
+
+    // Without facts it is said each time, since the hold is there each time. A session of nobody's launcher has no rules.
+    assert(QFile::remove(s.dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kState)));
+    assert(ownRulesNews(*s.apps(), s.dir, told).value(QStringLiteral("readable")) == QVariant(false));
+    assert(ownRulesNow(*s.apps(), s.dir).value(QStringLiteral("readable")) == QVariant(false));
+    assert(QFile::remove(s.dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kMark)));
+    assert(ownRulesNews(*s.apps(), s.dir, told).isEmpty() && ownRulesNow(*s.apps(), s.dir).isEmpty());
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    QCoreApplication app(argc, argv);
+    whichStartIsHeldBack();
+    whatTheWindowIsToldAndWhen();
+    std::cout << "tst_own_rules_news: ALL PASSED\n";
+    return 0;
+}

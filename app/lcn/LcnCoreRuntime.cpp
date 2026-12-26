@@ -1193,13 +1193,20 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     refreshCacheInternal();
     QString modName = name;
     QString instId = presentName(name);
+    ModuleRecordInfo asked;
     for (const auto& m : m_cachedModules) {
         if (isCalled(m, name)) {
             if (m.running) return true;
             if (!m.module.isEmpty()) modName = m.module;
             if (!m.instance.isEmpty()) instId = m.instance;
+            asked = m;
             break;
         }
+    }
+    if (const auto held = m_startGuard ? m_startGuard(instId, modName, asked.packageName, asked.packageVersion) : std::nullopt) {
+        std::lock_guard<std::mutex> lock(m_startErrorsMu);
+        m_startErrors[name] = {held->byName(), true};
+        return false;
     }
     // `start_module_request` requires `module` + optional `instance` ([P2-C1]).
     std::vector<Entry> entries;
@@ -1220,7 +1227,7 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
             QString why = QString::fromStdString(rep.error_message);
             if (why.isEmpty()) why = QString::fromStdString(rep.error_reason);
             if (why.isEmpty()) why = QStringLiteral("logosd gave no reason");
-            m_startErrors[name] = why;
+            m_startErrors[name] = {why, false};
         }
     }
     refreshCacheInternal();
@@ -1230,7 +1237,13 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
 QString LcnCoreRuntime::lastStartError(const QString& name) const {
     std::lock_guard<std::mutex> lock(m_startErrorsMu);
     const auto it = m_startErrors.find(name);
-    return it == m_startErrors.end() ? QString() : it->second;
+    return it == m_startErrors.end() ? QString() : it->second.why;
+}
+
+bool LcnCoreRuntime::wasHeldBack(const QString& name) const {
+    std::lock_guard<std::mutex> lock(m_startErrorsMu);
+    const auto it = m_startErrors.find(name);
+    return it != m_startErrors.end() && it->second.held;
 }
 
 bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) {
@@ -1313,6 +1326,10 @@ bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
     if (!m_ctl) return false;
     refreshCacheInternal();
     const QString modName = resolveModuleNameFor(instance);
+    if (const auto held = m_startGuard ? m_startGuard(instance, modName, {}, {}) : std::nullopt) {
+        if (errorOut) *errorOut = held->byName();
+        return false;
+    }
     const std::uint64_t execRev = queryExecutionRevision(instance).value_or(0);
     // `recover_module_request` requires `module`, `instance`, and `expected_execution_revision` ([P2-C1]).
     const CtlReply rep = m_ctl->rcCallValue(
@@ -1682,6 +1699,10 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
             QThread::msleep(static_cast<unsigned long>(backoffMs));
             backoffMs = std::min(backoffMs * 2, 500);
             continue;
+        }
+        if (const auto held = m_startGuard ? m_startGuard(instance, module, {}, {}) : std::nullopt) {
+            if (errorOut) *errorOut = held->byName();
+            return false;
         }
         CtlReply rep;
         bool acted = false;

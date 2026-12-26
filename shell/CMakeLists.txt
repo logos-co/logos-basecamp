@@ -123,6 +123,13 @@ add_library(basecamp_shell SHARED
     ../app/lcn/ModuleList.cpp
     ../app/lcn/BuiltInGrants.h
     ../app/lcn/BuiltInGrants.cpp
+    ../app/lcn/KnownApps.h
+    ../app/lcn/KnownApps.cpp
+    ../app/lcn/OwnRulesFiles.h
+    ../app/lcn/OwnRulesFiles.cpp
+    ../app/lcn/OwnRulesNews.h
+    ../app/lcn/OwnRulesNews.cpp
+    ../app/lcn/StartGuard.h
     ../app/lcn/UninstallOrder.h
     ../app/lcn/UninstallOrder.cpp
     ../app/lcn/WorkerThreads.h

@@ -311,7 +311,9 @@ void PluginLoader::loadCoreDependencies(const PluginLoadRequest& request)
             // does not offer, say), as an unusable pair's `reason` is shown.
             auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
             const QString why = (refused.refusal.isEmpty() && lcn) ? lcn->lastStartError(failedDependency) : QString();
-            if (!why.isEmpty())
+            if (!why.isEmpty() && lcn->wasHeldBack(failedDependency))
+                message = why;
+            else if (!why.isEmpty())
                 message = QStringLiteral("%1 cannot open: %2 did not start: %3").arg(request.name, failedDependency, why);
 #endif
             emit pluginLoadFailed(request.name, message);

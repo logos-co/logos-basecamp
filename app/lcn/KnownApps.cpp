@@ -1,0 +1,270 @@
+#include "KnownApps.h"
+
+#include <logos/sdk/cbor.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <iterator>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace logos::ownrules {
+
+namespace fs = std::filesystem;
+using logos::sdk::cbor::Kind;
+using logos::sdk::cbor::Value;
+
+namespace {
+
+constexpr std::size_t kMostRecord = 16u << 20u;   // of one file of the Package Manager's, and of a description
+
+std::string textOf(const Value* v) { return v && v->is(Kind::Text) ? std::string(v->text_view()) : std::string(); }
+const std::vector<Value>& itemsOf(const Value* v) {
+    static const std::vector<Value> none;
+    return v && v->is(Kind::Array) ? v->items() : none;
+}
+std::string hexOf(const Value* v, std::size_t size) {
+    std::string out;
+    if (!v || !v->is(Kind::Bytes) || v->data().size() != size) return out;
+    for (const std::uint8_t b : v->data()) (out += "0123456789abcdef"[b >> 4u]) += "0123456789abcdef"[b & 15u];
+    return out;
+}
+
+// The Package Manager's files are its own, below a folder of this account alone.
+std::optional<Bytes> read(const fs::path& p, std::string& why) {
+    std::error_code ec;
+    const auto status = fs::symlink_status(p, ec);
+    std::ifstream in;
+    if (status.type() == fs::file_type::regular && fs::file_size(p, ec) <= kMostRecord && !ec) in.open(p, std::ios::binary);
+    if (!in.is_open()) {
+        why = p.string() + (status.type() == fs::file_type::not_found ? " is not there" : " cannot be read");
+        return std::nullopt;
+    }
+    return Bytes(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+std::optional<Value> readMap(const fs::path& p, std::string& why) {
+    const auto bytes = read(p, why);
+    if (!bytes) return std::nullopt;
+    auto v = logos::sdk::cbor::decode(*bytes);
+    if (v && v->is(Kind::Map)) return std::move(*v);
+    why = p.string() + " has another form than this Logos Basecamp knows";
+    return std::nullopt;
+}
+
+bool isThere(const fs::path& p) {
+    std::error_code ec;
+    return fs::exists(p, ec);
+}
+fs::path indexOf(const fs::path& pmState) { return pmState / "install" / "index"; }
+
+std::int64_t millisecondsOf(fs::file_time_type t) {
+    using std::chrono::milliseconds;
+    const auto ago = fs::file_time_type::clock::now() - t;   // the two clocks count from different days
+    return std::chrono::duration_cast<milliseconds>((std::chrono::system_clock::now() - std::chrono::duration_cast<milliseconds>(ago)).time_since_epoch()).count();
+}
+
+// `rid` is a folder of its own, and `local` a path below it.
+bool isRid(const std::string& rid) {
+    return rid.size() == 32u && rid.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+bool staysBelow(const fs::path& local) {
+    return !local.empty() && local.is_relative() && !local.has_root_name() &&
+           std::none_of(local.begin(), local.end(), [](const fs::path& part) { return part == ".."; });
+}
+
+}  // namespace
+
+std::optional<std::uint64_t> installedSequence(const fs::path& pmState, std::string& why) {
+    std::error_code ec;
+    if (fs::symlink_status(indexOf(pmState), ec).type() == fs::file_type::not_found) return 0u;
+    const auto index = readMap(indexOf(pmState), why);
+    if (!index) return std::nullopt;
+    const Value* sequence = index->find("sequence");
+    if (sequence && sequence->is(Kind::Uint)) return sequence->arg();
+    why = indexOf(pmState).string() + " has another form than this Logos Basecamp knows";
+    return std::nullopt;
+}
+
+std::optional<std::vector<Installed>> readInstalled(const fs::path& pmState, std::string& why) {
+    std::error_code ec;
+    if (fs::symlink_status(indexOf(pmState), ec).type() == fs::file_type::not_found) return std::vector<Installed>{};
+    const auto index = readMap(indexOf(pmState), why);
+    if (!index) return std::nullopt;
+    const auto unknown = [&why](const fs::path& p) {
+        why = p.string() + " has another form than this Logos Basecamp knows";
+        return std::nullopt;
+    };
+    const Value* records = index->find("records");
+    if (!records || !records->is(Kind::Array)) return unknown(indexOf(pmState));
+
+    std::vector<Installed> out;
+    for (const Value& entry : records->items()) {
+        const std::string rid = textOf(entry.find("rid"));
+        const Value* generation = entry.find("generation");
+        if (!isRid(rid) || !generation || !generation->is(Kind::Uint)) return unknown(indexOf(pmState));
+        const fs::path folder = pmState / "install" / "r" / rid;
+        const fs::path file = folder / "m" / ("record." + std::to_string(generation->arg()));
+        const auto outer = readMap(file, why);
+        if (!outer) return std::nullopt;
+        const Value* bytes = outer->find("record");
+        std::optional<Value> record;
+        if (bytes && bytes->is(Kind::Bytes))
+            if (auto v = logos::sdk::cbor::decode(bytes->data())) record = std::move(*v);
+        if (!record || !record->is(Kind::Map)) return unknown(file);
+        const Value *identity = record->find("identity"), *signer = record->find("signer");
+        Installed one;
+        one.app.installed = true;
+        one.app.package = textOf(identity ? identity->find("package") : nullptr);
+        one.app.version = textOf(identity ? identity->find("version") : nullptr);
+        one.app.signer = hexOf(signer ? signer->find("public_key") : nullptr, 48u);
+        if (one.app.package.empty() || one.app.version.empty()) return unknown(file);
+        for (const Value& m : itemsOf(record->find("modules"))) {
+            const std::string name = textOf(m.find("module"));
+            if (name.empty()) return unknown(file);
+            one.app.modules.push_back(name);
+            const Value* contract = m.find("primary_contract");
+            if (!contract) continue;
+            const std::string root = hexOf(contract->find("schema_root"), 32u);
+            if (root.empty()) return unknown(file);
+            one.app.contracts[name] = root;
+        }
+        // The descriptions that the package has, by what each says it is of. The reader of the rules checks that.
+        for (const Value& a : itemsOf(record->find("artifacts"))) {
+            const fs::path local = textOf(a.find("local_path"));
+            if (local.extension() != ".lcnbd" || !staysBelow(local)) continue;
+            std::string ignored;
+            const auto description = read(folder / "a" / local, ignored);
+            const auto root = description ? primaryRoot(*description) : std::nullopt;
+            if (root) one.descriptions.emplace(*root, folder / "a" / local);
+        }
+        const auto written = fs::last_write_time(folder / "m" / "manifest.cbor", ec);
+        one.atMs = ec ? INT64_MAX : millisecondsOf(written);
+        out.push_back(std::move(one));
+    }
+    return out;
+}
+
+std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now) {
+    std::vector<SeenApp> before = known;
+    for (SeenApp& a : known) a.installed = false;
+    for (const Installed& one : now) {
+        const auto same = [&one](const SeenApp& a) {
+            return a.package == one.app.package && a.version == one.app.version && a.signer == one.app.signer;
+        };
+        const auto there = std::find_if(known.begin(), known.end(), same);
+        const auto was = std::find_if(before.begin(), before.end(), same);
+        if (there != known.end() && was->installed) {
+            *there = one.app;
+            continue;
+        }
+        if (there != known.end()) known.erase(there);
+        known.push_back(one.app);
+    }
+    while (encodeApps(known).size() > kMostBytes) {
+        const auto gone = std::find_if(known.begin(), known.end(), [](const SeenApp& a) { return !a.installed; });
+        if (gone == known.end()) break;
+        known.erase(gone);
+    }
+    return known;
+}
+
+KnownApps::KnownApps(fs::path session, fs::path pmState, std::int64_t runSinceMs, Write write, Log log)
+    : m_session(std::move(session)), m_pmState(std::move(pmState)), m_runSinceMs(runSinceMs), m_kept(isThere(m_session / kMark)),
+      m_write(std::move(write)), m_log(std::move(log)) {
+    if (!m_kept) return;
+    Bytes bytes;
+    std::string why;
+    const Found found = readPrivate(m_session / kState, bytes, why);
+    if (found == Found::Yes) m_facts = decodeState(bytes);
+    if (m_facts) return;
+    if (found == Found::No) why = (m_session / kState).string() + " is not there";
+    if (found == Found::Yes) why = (m_session / kState).string() + " has another form than this Logos Basecamp knows";
+    m_log(why + ". An app that is installed now opens after the next start of Logos Basecamp");
+}
+
+void KnownApps::look() {
+    if (!m_kept) return;
+    std::lock_guard<std::mutex> lock(m_mu);
+    lookLocked();
+}
+
+void KnownApps::lookLocked() {
+    const auto fault = [this](std::string why) {
+        if (why != m_fault && !why.empty()) m_log(why);
+        m_fault = std::move(why);
+    };
+    std::string why;
+    const auto sequence = installedSequence(m_pmState, why);
+    m_readable = sequence.has_value();
+    if (!sequence) {
+        m_sequence.reset();
+        return fault("The apps of this session cannot be listed: " + why);
+    }
+    if (m_sequence == sequence) return;
+    auto now = readInstalled(m_pmState, why);
+    // The Package Manager may have changed them meanwhile: then the next look is a whole one again.
+    if (!now || installedSequence(m_pmState, why) != sequence) {
+        m_sequence.reset();
+        m_readable = false;
+        return fault(now ? std::string() : "The apps of this session cannot be listed: " + why);
+    }
+    m_installed = std::move(*now);
+
+    Bytes bytes;
+    std::vector<SeenApp> known;
+    const fs::path file = m_session / kKnownApps;
+    const Found found = readPrivate(file, bytes, why);
+    if (found == Found::Yes) {
+        if (auto all = decodeApps(bytes)) known = std::move(*all);
+        else m_log(file.string() + " has another form than this Logos Basecamp knows. It is made anew");
+    } else if (found == Found::Unfit) {
+        m_log(why + ". The list of the apps of this session is made anew");
+    }
+    std::string unwritten;
+    for (const Installed& one : m_installed)
+        for (const auto& [name, root] : one.app.contracts) {
+            const auto description = one.descriptions.find(root);
+            if (description == one.descriptions.end() || isThere(contractFile(m_session, root))) continue;
+            const auto content = read(description->second, why);
+            if (!content || !m_write(contractFile(m_session, root), *content)) unwritten = contractFile(m_session, root).string();
+        }
+    const Bytes list = encodeApps(withInstalled(std::move(known), m_installed));
+    if ((found != Found::Yes || list != bytes) && !m_write(file, list)) unwritten = file.string();
+    // Not written: the next look tries again.
+    if (unwritten.empty()) m_sequence = sequence;
+    else m_sequence.reset();
+    fault(unwritten.empty() ? std::string() : "cannot write " + unwritten);
+}
+
+KnownApps::Answer KnownApps::held(const std::string& package, const std::string& version, const std::string& module) {
+    std::lock_guard<std::mutex> lock(m_mu);
+    if (!m_kept || (m_facts && m_facts->denied.empty())) return {};   // no rule is about a contract of an app
+    lookLocked();
+    Answer out;
+    bool found = false;
+    for (const Installed& one : m_installed) {
+        const bool meant = package.empty() ? std::find(one.app.modules.begin(), one.app.modules.end(), module) != one.app.modules.end()
+                                           : one.app.package == package && one.app.version == version;
+        if (!meant) continue;
+        found = true;
+        const bool inThisRun = one.atMs >= m_runSinceMs;
+        if (!m_facts) {
+            if (inThisRun) return {Held::Facts, one.app.package};
+            continue;
+        }
+        for (const auto& [name, root] : one.app.contracts) {
+            const auto covered = m_facts->denied.find(name);
+            if (covered == m_facts->denied.end() || covered->second.count(root) != 0u) continue;
+            if (inThisRun) return {Held::Rule, one.app.package};
+            out = {Held::Contract, one.app.package};
+        }
+    }
+    // An app that nobody can say anything about.
+    return !found && !m_readable && !package.empty() ? Answer{Held::Facts, package} : out;
+}
+
+std::optional<State> KnownApps::facts() const { return m_facts; }
+
+}  // namespace logos::ownrules
