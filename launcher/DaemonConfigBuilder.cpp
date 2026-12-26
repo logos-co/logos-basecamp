@@ -496,6 +496,27 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         Entry{Value::text("subject"), instanceSubject("logosctl")},
     }));
 
+    // 4a'. [G985, G1459] `intents_module`'s configuration names who presents and who may ask for the
+    // confirmations. No online command changes it: `logosd` lets `logosctl` configure any module, and
+    // its own rule against this (S21) comes only with `ui_views.intents`, which is not set here.
+    // A deny on Runtime Control names modules: one that names the instance matches no request.
+    if (spec.intentsPolicy.has_value()) {
+        rules.push_back(Value::map({
+            Entry{Value::text("code"), Value::text("target-denied")},
+            Entry{Value::text("kind"), Value::text("deny")},
+            Entry{Value::text("scopes"),
+                  Value::array(sortCanonicalSet({Value::map({
+                      Entry{Value::text("kind"), Value::text("runtime-control")},
+                      Entry{Value::text("methods"),
+                            textSet({"apply_configuration", "update_configuration", "update_permission_settings"})},
+                      Entry{Value::text("targets"),
+                            Value::map({Entry{Value::text("modules"),
+                                              Value::array({Value::text(spec.intentsPolicy->module)})}})},
+                  })}))},
+            Entry{Value::text("subject"), instanceSubject("logosctl")},
+        }));
+    }
+
     // 4b. `lcn_call`: inspect + revoke(issued) + narrow offline `issue` (`B1A-R9`, `GPA-C2`) +
     //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`).
     //     NEVER `call`/`establish-route`/`renew-route` on `consent_prompt` (`B1-C3`, `G1263`)!

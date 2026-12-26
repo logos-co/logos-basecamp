@@ -78,6 +78,7 @@ struct CompanionModuleSpec {
 
 struct IntentsPolicySpec {
     std::string instance = "intents";
+    std::string module = "intents_module";
     std::array<std::uint8_t, 32> contractRoot{};
     std::vector<std::array<std::uint8_t, 32>> presenterMethods;
     std::vector<std::array<std::uint8_t, 32>> presenterEvents;

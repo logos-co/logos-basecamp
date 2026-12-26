@@ -534,6 +534,91 @@ void testBuiltInQ5AppsAndS22Policy() {
     std::cout << "[PASS] testBuiltInQ5AppsAndS22Policy\n";
 }
 
+// Who may do what with `intents_module` (G985, G1459).
+void testIntentsModulePolicy() {
+    const std::array<std::uint8_t, 32> contract = fakeRoot(0x80);
+    const std::array<std::uint8_t, 32> registerHandler = fakeRoot(0x81);
+    const std::array<std::uint8_t, 32> shellRequest = fakeRoot(0x82);
+    const std::array<std::uint8_t, 32> confirm = fakeRoot(0x83);
+    const std::array<std::uint8_t, 32> invoke = fakeRoot(0x84);
+
+    logos::launcher::DaemonConfigSpec spec;
+    spec.runtimeInstanceId = "rt-intents-test";
+    spec.shell.configDeclaration = {0xA0};
+    const auto rulesOf = [](const Value& doc) -> const std::vector<Value>& {
+        return doc.find("policy")->find("rules")->items();
+    };
+    // The deny of `logosctl`'s three configuration methods, by module name.
+    const auto configurationDenies = [&](const Value& doc) {
+        int found = 0;
+        for (const auto& rule : rulesOf(doc)) {
+            if (rule.find("kind")->text_view() != "deny") continue;
+            const Value* insts = rule.find("subject")->find("instances");
+            if (!insts || !arrayHasText(*insts, "logosctl")) continue;
+            for (const auto& sc : rule.find("scopes")->items()) {
+                const Value* targets = sc.find("targets");
+                if (sc.find("kind")->text_view() != "runtime-control" || !targets) continue;
+                const Value* modules = targets->find("modules");
+                if (!modules || !arrayHasText(*modules, "intents_module")) continue;
+                // A subject that names anything but modules matches no Runtime Control request.
+                assert(targets->entries().size() == 1);
+                const Value* ms = sc.find("methods");
+                assert(ms && ms->items().size() == 3);
+                assert(arrayHasText(*ms, "update_configuration"));
+                assert(arrayHasText(*ms, "apply_configuration"));
+                assert(arrayHasText(*ms, "update_permission_settings"));
+                ++found;
+            }
+        }
+        return found;
+    };
+
+    auto without = logos::sdk::cbor::decode(logos::launcher::DaemonConfigBuilder::buildCbor(spec));
+    assert(without.has_value());
+    assert(configurationDenies(*without) == 0);
+
+    logos::launcher::IntentsPolicySpec ip;
+    ip.contractRoot = contract;
+    ip.presenterMethods = {registerHandler};
+    ip.shellRequesterMethods = {shellRequest};
+    ip.backendRequesterMethods = {confirm};
+    ip.invokeIntentMethodRoot = invoke;
+    ip.invokeIntentCallers = {"app_manager_ui_backend", "package_manager_ui_backend"};
+    spec.intentsPolicy = ip;
+    auto with = logos::sdk::cbor::decode(logos::launcher::DaemonConfigBuilder::buildCbor(spec));
+    assert(with.has_value());
+    assert(configurationDenies(*with) == 1);
+
+    // `register_handler` is the shell's alone: no manager has it, and `lcn_call` can issue it to nobody.
+    int shellRules = 0;
+    int managerRules = 0;
+    int issueRules = 0;
+    for (const auto& rule : rulesOf(*with)) {
+        const std::string_view kind = rule.find("kind")->text_view();
+        const Value* scopes = rule.find("scopes");
+        if ((kind != "allow" && kind != "issue") || !scopes) continue;
+        const Value* insts = rule.find("subject")->find("instances");
+        for (const auto& sc : scopes->items()) {
+            const Value* sr = sc.find("contract") ? sc.find("contract")->find("schema_root") : nullptr;
+            if (!sr || !bytesEq(*sr, contract) || !arrayHasText(*sc.find("actions"), "call")) continue;
+            // A scope with no list of methods would hold them all.
+            const Value* methods = sc.find("access") ? sc.find("access")->find("methods") : nullptr;
+            assert(methods && insts && insts->items().size() == 1);
+            bool registers = false;
+            for (const auto& m : methods->items()) registers = registers || bytesEq(m, registerHandler);
+            const bool shell = arrayHasText(*insts, "shell");
+            assert(registers == shell);
+            if (kind == "issue") ++issueRules;
+            else if (shell) ++shellRules;
+            else ++managerRules;
+        }
+    }
+    assert(shellRules == 1);
+    assert(managerRules == 2);
+    assert(issueRules == 1);
+    std::cout << "[PASS] testIntentsModulePolicy\n";
+}
+
 void testFormBMacOSDaemonConfigAndD2HostGroup() {
     logos::launcher::DaemonConfigSpec spec;
     spec.runtimeInstanceId = "rt-b1b-macos-test";
@@ -1140,6 +1225,7 @@ int main(int argc, char** argv) {
     (void)argv;
     testDaemonConfigPolicy();
     testBuiltInQ5AppsAndS22Policy();
+    testIntentsModulePolicy();
     testFormBMacOSDaemonConfigAndD2HostGroup();
     testWindowsFormBDaemonConfig();
     testLinuxFormBDaemonConfig();
