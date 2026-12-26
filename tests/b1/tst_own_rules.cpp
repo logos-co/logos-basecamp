@@ -254,7 +254,8 @@ void startAndStop() {
                       control = "allow i:logosctl > runtime-control on m:chat\n";
     OwnRules both = b.start(in("module-execution") + in("runtime-control"));
     EQ(shown(both), execution + control);
-    assert((controlledModules(both.given) == std::set<std::string>{"chat"}));
+    using Controlled = std::map<std::string, bool>;
+    assert((controlledModules(both.given) == Controlled{{"chat", true}}));
     both.given[1].record.leftOut = true;
     assert(controlledModules(both.given).empty());
     std::string deny = in("runtime-control");
@@ -272,6 +273,15 @@ void startAndStop() {
     EQ(shown(b.start(in("module-execution") + in("runtime-control"))), execution);
     b.reader.apps = {kChat};
     EQ(shown(b.start(in("module-execution") + in("runtime-control"))), execution + control);
+    // The app is gone and in no list: what the lines gave last holds, and no start takes it out.
+    b.reader.apps.clear();
+    r = b.start(in("module-execution") + in("runtime-control"));
+    EQ(shown(r), execution + control);
+    assert(r.asBefore == 2u && (controlledModules(r.given) == Controlled{{"chat", false}}));
+    // Beside one that can be read, for the same name.
+    r.given.push_back(both.given[1]);
+    r.given.back().record.leftOut = false;
+    assert((controlledModules(r.given) == Controlled{{"chat", false}}));
 }
 
 void aDenyIsForTheName() {

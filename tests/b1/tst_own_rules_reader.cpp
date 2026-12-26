@@ -240,7 +240,7 @@ void theFiles() {
     s.gone = 11;
     s.backAgain = 12;
     s.denied["chat_ui"] = {root(8), root(9)};
-    s.controlled = {"chat_ui", "mail"};
+    s.controlled = {{"chat_ui", true}, {"mail", false}};
     assert(logos::ownrules::decodeState(logos::ownrules::encodeState(s)) == s);
     // Another form, a field more, one less, another kind, and what is no root or key.
     const auto edited = [](const Bytes& b, const std::function<void(Value&)>& by) {
@@ -266,7 +266,8 @@ void theFiles() {
     assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [](Value& v) {
         *v.find_mut("denied") = Value::map({Entry{Value::text("chat_ui"), Value::array({Value::text("08")})}});
     })));
-    assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [](Value& v) { *v.find_mut("controlled") = Value::array({Value::uint(1u)}); })));
+    for (const Entry& bad : {Entry{Value::text("mail"), Value::uint(1u)}, Entry{Value::text(""), Value::boolean(true)}})
+        assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [&bad](Value& v) { *v.find_mut("controlled") = Value::map({bad}); })));
 
     Folder f;
     Bytes out;

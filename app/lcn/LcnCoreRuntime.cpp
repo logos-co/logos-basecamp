@@ -2439,9 +2439,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         const CtlReply rep = ctl->setPackagePin(module.toStdString(), package.toStdString(),
                                                 version.toStdString(), rootSpan, placement);
         if (!rep.ok) {
-            const auto words = whyNot ? whyNot(module) : std::nullopt;
-            if (words) qWarning().noquote() << "own rules:" << module << "is not set up:" << ctlReason(rep);
-            setErr(err, words.value_or(ctlReason(rep)));
+            setErr(err, whyNot ? whyNot(module, ctlReason(rep)) : ctlReason(rep));
             return false;
         }
         return true;

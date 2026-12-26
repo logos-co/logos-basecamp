@@ -97,11 +97,15 @@ StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceName
     };
 }
 
-std::optional<QString> whyNotSetUp(const KnownApps& apps, const QString& module) {
+QString whyNotSetUp(const KnownApps& apps, const QString& module, const QString& reason) {
     const auto facts = apps.facts();
-    if (!facts || facts->controlled.count(module.toStdString()) == 0u) return std::nullopt;
-    return QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name. "
-                          "Restart Basecamp, then install it again.");
+    const std::string name = module.toStdString();
+    if (!facts || facts->controlled.count(name) == 0u) return reason;
+    return QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name%1 logosd says: %2")
+        .arg(facts->controlled.at(name) ? QStringLiteral(". Restart Basecamp, then install it again.")
+                                        : QStringLiteral(", and Basecamp cannot read that rule any more. Put # before its line in "
+                                                         "own-changes, restart Basecamp, then install it again."),
+             reason);
 }
 
 QVariantMap ownRulesNow(const KnownApps& apps, const QString& sessionDir) {

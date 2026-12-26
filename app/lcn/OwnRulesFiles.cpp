@@ -124,18 +124,19 @@ std::optional<std::vector<SeenApp>> decodeApps(std::span<const std::uint8_t> byt
 }
 
 Bytes encodeState(const State& s) {
-    std::vector<Entry> apps, denied;
+    std::vector<Entry> apps, controlled, denied;
     for (const auto& [name, a] : s.lasting.apps)
         apps.push_back(entry(name, Value::map({entry("another", Value::uint(a.another)), entry("former", Value::uint(a.former)),
                                                entry("one_version", Value::uint(a.oneVersion)), entry("several", Value::uint(a.several)), entry("stay", Value::uint(a.stay)),
                                                entry("unknown", Value::uint(a.unknown)), entry("wait", Value::uint(a.wait))})));
+    for (const auto& [name, restartHelps] : s.controlled) controlled.push_back(entry(name, Value::boolean(restartHelps)));
     for (const auto& [name, roots] : s.denied) denied.push_back(entry(name, texts(roots)));
     return logos::sdk::cbor::encode(Value::map({
         entry("apps", Value::map(std::move(apps))),
         entry("as_before", Value::uint(s.lasting.asBefore)),
         entry("at", Value::text(s.at)),
         entry("back_again", Value::uint(s.backAgain)),
-        entry("controlled", texts(s.controlled)),
+        entry("controlled", Value::map(std::move(controlled))),
         entry("denied", Value::map(std::move(denied))),
         entry("form", Value::uint(kForm)),
         entry("gone", Value::uint(s.gone)),
@@ -171,9 +172,9 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
             roots.emplace(root.text_view());
         }
     }
-    for (const Value& m : file.items("controlled")) {
-        if (!m.is(Kind::Text) || m.text_view().empty()) return std::nullopt;
-        s.controlled.emplace(m.text_view());
+    for (const Entry& e : file.entries("controlled")) {
+        if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Bool)) return std::nullopt;
+        s.controlled.emplace(e.key.text_view(), e.value.as_bool());
     }
     return file.ok() ? std::optional(std::move(s)) : std::nullopt;
 }

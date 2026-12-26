@@ -107,6 +107,7 @@ struct OwnRules {
         bool first = false;   // it has never applied, and the person wrote it: what is wrong with it stops the start
         OwnRecord record;     // what it gives now, and what the mark keeps
         std::set<std::string> contracts;   // that it names, also one that nothing here knows any more
+        bool asBefore = false;   // it cannot be read any more, and gives what it gave last
     };
     using News = logos::ownrules::State::ForApp;
     std::vector<std::string> faults;   // the start stops for these
@@ -124,8 +125,9 @@ OwnRules ownRules(const OwnRulesInput& in);
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
                                                              const std::vector<KnownApp>& apps);
 
-// The modules that a rule lets something control, by the name alone (G295).
-std::set<std::string> controlledModules(const std::vector<OwnRules::Given>& given);
+// The modules that a rule lets something control, by the name alone (G295). True: the next start takes the rule out where
+// the app is gone.
+std::map<std::string, bool> controlledModules(const std::vector<OwnRules::Given>& given);
 
 // Rules with one scope each: a rule with several says the same as one for each of them. Not so for an allow of a start,
 // which has to hold the start and its permissions together: that one stays whole.

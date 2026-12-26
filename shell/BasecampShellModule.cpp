@@ -1109,7 +1109,9 @@ private:
         if (m_ownRules->isKept()) {
             m_startGuard = logos::lcn::guardOf(m_ownRules, m_names);
             m_core->setStartGuard(m_startGuard);
-            m_core->setWhyNotSetUp([rules = m_ownRules](const QString& module) { return logos::lcn::whyNotSetUp(*rules, module); });
+            m_core->setWhyNotSetUp([rules = m_ownRules](const QString& module, const QString& reason) {
+                return logos::lcn::whyNotSetUp(*rules, module, reason);
+            });
             if (m_runtime) m_runtime->setStartGuard(m_startGuard);
         }
 

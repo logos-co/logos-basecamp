@@ -126,14 +126,21 @@ void whyAnAppIsNotSetUp() {
     Session s;
     State rules;
     rules.at = "today";
-    rules.controlled = {"chat"};
+    rules.controlled = {{"chat", true}, {"notes", false}};
     s.facts(rules);
     const auto apps = s.apps();
-    assert(logos::lcn::whyNotSetUp(*apps, QStringLiteral("chat")) ==
-           QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name. Restart Basecamp, then install it again."));
-    assert(!logos::lcn::whyNotSetUp(*apps, QStringLiteral("mail")));
+    const QString reason = QStringLiteral("policy.rules[4] names %1 already");   // with logosd's own words, whatever they are
+    const auto said = [&reason](const auto& from, const char* module) { return logos::lcn::whyNotSetUp(*from, QString::fromLatin1(module), reason); };
+    assert(said(apps, "chat") ==
+           QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name. Restart Basecamp, then install it "
+                          "again. logosd says: ") + reason);
+    // A line that the launcher cannot read any more: every start sets what it gave last, so a restart alone does not help.
+    assert(said(apps, "notes") ==
+           QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name, and Basecamp cannot read that rule "
+                          "any more. Put # before its line in own-changes, restart Basecamp, then install it again. logosd says: ") + reason);
+    assert(said(apps, "mail") == reason);
     Session none;
-    assert(!logos::lcn::whyNotSetUp(*none.apps(), QStringLiteral("chat")));
+    assert(said(none.apps(), "chat") == reason);
 }
 
 void whatTheWindowIsToldAndWhen() {

@@ -337,6 +337,7 @@ OwnRules ownRules(const OwnRulesInput& in) {
             out.said.push_back(at + faults.front() + ". " + (record ? "What it gave last still holds" : "It does nothing now") + ": " +
                                line.shown);
             if (!record) continue;
+            now.asBefore = true;
             now.record.rules = std::move(last);
         } else if (line.kind == "deny") {
             // For whoever has the name, and for every version of a contract that it was ever for: the present one can
@@ -403,15 +404,18 @@ std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<O
     return out;
 }
 
-std::set<std::string> controlledModules(const std::vector<OwnRules::Given>& given) {
-    std::set<std::string> out;
+std::map<std::string, bool> controlledModules(const std::vector<OwnRules::Given>& given) {
+    std::map<std::string, bool> out;
     for (const OwnRules::Given& g : given)
         for (const Bytes& bytes : g.record.rules) {
             auto rule = logos::sdk::cbor::decode(bytes);
             if (g.record.leftOut || !rule || textOf(rule->find("kind")) == "deny") continue;
             for (const auto& [selector, bindable] : selectorsOf(*rule))
                 if (!bindable)
-                    for (const Value& m : itemsOf(selector->find("modules"))) out.insert(textOf(&m));
+                    for (const Value& m : itemsOf(selector->find("modules"))) {
+                        bool& restartHelps = out.emplace(textOf(&m), true).first->second;
+                        restartHelps = restartHelps && !g.asBefore;
+                    }
         }
     return out;
 }

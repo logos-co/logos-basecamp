@@ -1393,7 +1393,7 @@ void theRulesOnDisk() {
     assert(d.renew(Package{.build = 3, .contract = 8}).said.empty() && d.told().controlled.empty());
     const std::string control = "policy add-rule --kind=allow --subject-instance=logosctl --scope=runtime-control --action=x --target-module=intents_module\n";
     d.put("own-changes", Bytes(control.begin(), control.end()));
-    assert(d.renew(Package{.build = 3, .contract = 8}).refused.empty() && d.told().controlled == std::set<std::string>{"intents_module"});
+    assert(d.renew(Package{.build = 3, .contract = 8}).refused.empty() && d.told().controlled == (std::map<std::string, bool>{{"intents_module", true}}));
     d.put("own-changes", Bytes(byName.begin(), byName.end()));
     assert(d.renew(Package{.build = 3, .contract = 8}).refused.empty());
 
