@@ -162,7 +162,7 @@ void whatTheTableHas() {
     // One for a version of an app's contract does not follow.
     f.put("own-changes", "policy add-rule --kind=deny --contract=" + root(8) + " --subject-module=chat_ui\n");
     lines = own.lines(kNames, {}, &why);
-    assert(lines && lines->front().oneVersion);
+    assert(lines && lines->front().oneVersion && lines->front().notes.size() == 1u);
 
     // A description that the program does not take is left out, and the others stay.
     f.program.unreadable = {root(9)};

@@ -70,6 +70,7 @@ struct OwnLine {
     std::optional<Bytes> kept;   // `kept-rule`: the rule itself
     bool oneVersion = false;     // it has a contract by its root, or one version of it: it does not follow an update
     std::vector<Named> names;
+    std::vector<std::string> notes;   // what the reader says about a line that it takes
     std::vector<Fault> faults;
 };
 
@@ -113,6 +114,7 @@ struct OwnRules {
     std::map<std::string, News> news;   // by the app's package, else its module
     std::uint32_t asBefore = 0;        // lines that this version cannot read any more; what they gave last holds
     std::vector<std::string> said;     // the lines themselves, for the log
+    std::vector<std::string> notes;    // about lines that the person has just written, for the log
 };
 
 OwnRules ownRules(const OwnRulesInput& in);

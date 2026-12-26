@@ -334,6 +334,8 @@ OwnRules ownRules(const OwnRulesInput& in) {
                 if (m.state != State::Several && (!m.origin.signer.empty() || name.rfind(kContract, 0) == 0))
                     now.record.boundTo[name] = m.origin;
         }
+        if (now.first)
+            for (const std::string& note : line.notes) out.notes.push_back(at + note + ":\n  " + line.shown);
         out.given.push_back(std::move(now));
         tell(line, at, in.apps, meant, out.given.back().record.rules, out);
     }

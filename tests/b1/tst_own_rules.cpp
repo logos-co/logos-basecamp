@@ -93,6 +93,20 @@ std::string news(const OwnRules& r) {
 const std::string kDeny = "policy add-rule --kind=deny --subject-module=chat --contract=intents_module --action=call\n";
 const std::string kAllow = "policy add-rule --kind=allow --subject-module=chat --contract=intents_module --action=call\n";
 
+void aNoteIsSaidOnce() {
+    Bench b;
+    const std::string line = "policy add-rule --kind=deny --subject-instance=m-1-1 --contract=intents_module --action=call\n";
+    OwnRules r = b.start(kDeny + line);
+    assert(r.faults.empty() && r.given.size() == 2u);
+    EQ(r.notes.size(), std::size_t(1));
+    EQ(r.notes[0], "own-changes, line 2: the name m-1-1 is for this installation alone:\n  " + line.substr(0, line.size() - 1u));
+    assert(b.start(kDeny + line).notes.empty());
+    // Not of one that the launcher wrote, and not of one that cannot be used.
+    assert(Bench().start("# taken over by Logos Basecamp\n" + line).notes.empty());
+    r = Bench().start("policy add-rule --kind=deny --subject-instance=m-1-1 --contract=nobody --action=call\n");
+    assert(r.faults.size() == 1u && r.notes.empty());
+}
+
 void anAllowIsForOneApp() {
     Bench b;
     const std::string bound = "allow m:chat&p:logos-chat-ui&s:aa > 7\n";
@@ -307,7 +321,7 @@ void onlyALineThatNeverAppliedStopsAStart() {
     r = c.start(refused);
     assert(r.faults.size() == 1u && r.faults[0].find("logosctl does not take it") != std::string::npos);
     // The name of an app's instance is gone with the next installation.
-    r = c.start("policy add-rule --kind=deny --subject-instance=m-1f-7 --contract=chat\n");
+    r = c.start("policy add-rule --kind=allow --subject-instance=m-1f-7 --contract=chat\n");
     assert(r.faults.size() == 1u && r.faults[0].find("write the module's name") != std::string::npos);
     // A setting has a value that may be secret: the line is not in the message.
     r = c.start("daemon config module-config intents --set password=hunter2\n");
@@ -370,6 +384,7 @@ void whatNobodyWroteInTheFile() {
 }  // namespace
 
 int main() {
+    aNoteIsSaidOnce();
     anAllowIsForOneApp();
     severalAppsInOneLine();
     theNameOfAnAppsContract();

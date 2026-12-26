@@ -185,6 +185,7 @@ bool RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& s
                        "To forbid what it allows, put this into own-changes:\n  " + line);
     said.insert(said.end(), plan.byName.begin(), plan.byName.end());
     said.insert(said.end(), plan.uncovered.begin(), plan.uncovered.end());
+    said.insert(said.end(), plan.own.notes.begin(), plan.own.notes.end());
     if (before && before->lasting == state.lasting) return true;   // it was said when it became so
     for (const std::string& line : plan.refusedOwn) said.push_back("logosd does not take this rule, so it does not hold:\n  " + line);
     said.insert(said.end(), plan.own.said.begin(), plan.own.said.end());

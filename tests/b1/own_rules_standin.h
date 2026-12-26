@@ -135,12 +135,14 @@ struct Reader {
                 l.names.push_back({at, {}, {}, value, {}});
             } else if (what == "instance") {
                 const std::string first = value.substr(0, value.find("_g"));
-                if (value.rfind("m-", 0) == 0) l.faults.push_back({"instance", value, "write the module's name, not " + value});
+                if (value.rfind("m-", 0) == 0 && l.kind == "deny") l.notes.push_back("the name " + value + " is for this installation alone");
+                else if (value.rfind("m-", 0) == 0) l.faults.push_back({"instance", value, "write the module's name, not " + value});
                 else if (builtIns.count(first) == 0u && value != "logosctl") unknown(value, "instance");
                 else words[i] = words[i].substr(0, eq + 1u) + (value == "logosctl" ? value : names.present(first));
             } else if (name == "contract") {
                 if (isAppsContract(value)) l.names.push_back({"contract", {}, {}, {}, value});
                 l.oneVersion = value.size() == 64u;
+                if (l.oneVersion && l.kind == "deny") l.notes.push_back("it is for one version of a contract");
                 versions = value.size() == 64u && l.kind == "deny" ? std::vector<std::string>{value} : std::vector<std::string>{};
                 if (const auto it = contracts.find(value); it != contracts.end())
                     for (const std::uint8_t b : it->second) versions.push_back(root(b));
@@ -357,7 +359,7 @@ struct Program {
                            Entry{Value::text("kind"), orNull(l.kind)}, Entry{Value::text("commands"), Value::array(std::move(commands))},
                            Entry{Value::text("kept"), l.kept ? Value::bytes(*l.kept) : jsonNull()}, Entry{Value::text("names"), Value::array(std::move(names))},
                            Entry{Value::text("fixed"), l.oneVersion ? list({"contract"}) : list(std::vector<std::string>{})},
-                           Entry{Value::text("faults"), Value::array(std::move(faults))}});
+                           Entry{Value::text("notes"), list(l.notes)}, Entry{Value::text("faults"), Value::array(std::move(faults))}});
     }
     Value answer(const std::string& call, const Value& in) {
         const Entry form{Value::text("form"), Value::uint(1u)};

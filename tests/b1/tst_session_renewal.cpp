@@ -1383,6 +1383,13 @@ void theRulesOnDisk() {
     assert(r.refused.empty() && r.said.size() == 1u && r.said[0].find("Updated to") == 0u);
     EQ(d.told().lasting.apps.at("chat").stay, 1u);
 
+    // What the reader notes about a new line is said once.
+    const std::string byName = "policy add-rule --kind=deny --subject-instance=m-1-1 --action=call --contract=intents_module\n";
+    d.put("own-changes", Bytes(byName.begin(), byName.end()));
+    r = d.renew(Package{.build = 3, .contract = 8});
+    assert(r.refused.empty() && r.said.size() == 1u && r.said[0].find("own-changes, line 1: the name m-1-1 is for this installation alone:\n  policy") == 0u);
+    assert(d.renew(Package{.build = 3, .contract = 8}).said.empty());
+
     // Without a reader the file is not read, and that is said. A rule that somebody gave the session goes on as it stands.
     d.byHand("deny", "shell_g3", 8);
     d.reader.reset();

@@ -272,6 +272,7 @@ std::optional<std::vector<OwnLine>> OwnRulesReader::lines(const OwnNames& names,
                 continue;
             line.names.push_back(std::move(named));
         }
+        line.notes = textsIn(l.find("notes"));
         for (const Value& f : itemsOf(l.find("faults"))) {
             OwnLine::Fault fault{textOf(f.find("class")), textOf(f.find("what")), textOf(f.find("text"))};
             if (fault.kind == "unknown" && !listFault_.empty()) fault.text += " (and the list of the apps that were here is not used: " + listFault_ + ")";
