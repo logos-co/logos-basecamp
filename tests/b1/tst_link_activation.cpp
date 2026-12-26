@@ -410,6 +410,11 @@ void testLinkDeliveryStdinOnly() {
     answer = {1, "", "basecamp_shell has no method other_version_started"};
     assert(!logos::launcher::tellOtherVersion("/usr/bin/logosctl", "/tmp/sess", renewed, "0.8.0", answers));
 
+    answer = {0, "{\"shown\": true}\n", ""};
+    assert(logos::launcher::tellRenewed("/usr/bin/logosctl", "/tmp/sess", renewed, "0.8.0", 4u, 1u, answers));
+    const std::vector<std::string> last(captured.args.end() - 4, captured.args.end());
+    assert((last == std::vector<std::string>{"session_renewed", "version=0.8.0", "parts=4", "left_out=1"}));
+
     std::cout << "[PASS] testLinkDeliveryStdinOnly\n";
 }
 

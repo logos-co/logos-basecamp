@@ -23,18 +23,18 @@
 
 // primary document basecamp_shell_link
 #ifdef LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED
-#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 != 0x7ec2e7e7257fac71ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xace15864c4a21b35ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x35d2343be9452c21ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 != 0x419ec07a25969effULL
+#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 != 0x74bc8f9cf179a599ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xa04709f961540bd8ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x2cc4e73c3e06c785ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 != 0x4e21c9d938946c34ULL
 #error "Conflicting Logos schema document basecamp_shell_link"
 #endif
 #else
 #define LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED 1
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 0x7ec2e7e7257fac71ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 0xace15864c4a21b35ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 0x35d2343be9452c21ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 0x419ec07a25969effULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 0x74bc8f9cf179a599ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 0xa04709f961540bd8ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 0x2cc4e73c3e06c785ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 0x4e21c9d938946c34ULL
 
 namespace basecamp_shell_link LOGOS_SDK_HIDDEN {
 
@@ -42,6 +42,8 @@ struct Open_link_request;
 struct Open_link_response;
 struct Other_version_started_request;
 struct Other_version_started_response;
+struct Session_renewed_request;
+struct Session_renewed_response;
 struct Wait_window_request;
 struct Wait_window_response;
 
@@ -66,6 +68,18 @@ struct Other_version_started_response {
     friend bool operator==(const Other_version_started_response&, const Other_version_started_response&) = default;
 };
 
+struct Session_renewed_request {
+    std::optional<std::uint32_t> left_out;
+    std::uint32_t parts{};
+    std::string version;
+    friend bool operator==(const Session_renewed_request&, const Session_renewed_request&) = default;
+};
+
+struct Session_renewed_response {
+    bool shown{};
+    friend bool operator==(const Session_renewed_response&, const Session_renewed_response&) = default;
+};
+
 struct Wait_window_request {
     std::optional<std::uint32_t> timeout_ms;
     friend bool operator==(const Wait_window_request&, const Wait_window_request&) = default;
@@ -80,7 +94,7 @@ struct Wait_window_response {
 
 namespace logos::sdk::gen::doc_basecamp_shell_link {
 
-inline constexpr std::array<::logos::sdk::schema::Node, 13> nodes{{
+inline constexpr std::array<::logos::sdk::schema::Node, 19> nodes{{
     {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 0, .count = 1, .order = 0},  // 0
     {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 1
     {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 1, .count = 2, .order = 1},  // 2
@@ -90,24 +104,38 @@ inline constexpr std::array<::logos::sdk::schema::Node, 13> nodes{{
     {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 64u},  // 6
     {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 4, .count = 1, .order = 4},  // 7
     {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 8
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 5, .count = 1, .order = 5},  // 9
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 5, .count = 3, .order = 5},  // 9
     {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 10
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 6, .count = 1, .order = 6},  // 11
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 12
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 11
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 64u},  // 12
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 8, .count = 1, .order = 8},  // 13
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 14
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 9, .count = 1, .order = 9},  // 15
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 16
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 10, .count = 1, .order = 10},  // 17
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 18
 }};
-inline constexpr std::array<::logos::sdk::schema::Field, 7> fields{{
+inline constexpr std::array<::logos::sdk::schema::Field, 11> fields{{
     {.name = "url", .optional = false, .node = 1},
     {.name = "accepted", .optional = false, .node = 3},
     {.name = "reason", .optional = true, .node = 4},
     {.name = "version", .optional = false, .node = 6},
     {.name = "shown", .optional = false, .node = 8},
-    {.name = "timeout_ms", .optional = true, .node = 10},
-    {.name = "ready", .optional = false, .node = 12},
+    {.name = "left_out", .optional = true, .node = 10},
+    {.name = "parts", .optional = false, .node = 11},
+    {.name = "version", .optional = false, .node = 12},
+    {.name = "shown", .optional = false, .node = 14},
+    {.name = "timeout_ms", .optional = true, .node = 16},
+    {.name = "ready", .optional = false, .node = 18},
 }};
-inline constexpr std::array<std::uint32_t, 7> indices{{
+inline constexpr std::array<std::uint32_t, 11> indices{{
     0,
     1,
     0,
+    0,
+    0,
+    1,
+    2,
     0,
     0,
     0,
@@ -115,21 +143,24 @@ inline constexpr std::array<std::uint32_t, 7> indices{{
 }};
 inline constexpr std::array<::logos::sdk::schema::Plan, 0> plans{};
 inline constexpr std::array<::logos::sdk::schema::Branch, 0> branches{};
-inline constexpr std::array<::logos::sdk::schema::Decl, 9> decls{{
+inline constexpr std::array<::logos::sdk::schema::Decl, 12> decls{{
     {.name = "basecamp_shell_link.open_link", .body = ::logos::sdk::schema::kNone},
     {.name = "basecamp_shell_link.open_link_request", .body = 0},
     {.name = "basecamp_shell_link.open_link_response", .body = 2},
     {.name = "basecamp_shell_link.other_version_started", .body = ::logos::sdk::schema::kNone},
     {.name = "basecamp_shell_link.other_version_started_request", .body = 5},
     {.name = "basecamp_shell_link.other_version_started_response", .body = 7},
+    {.name = "basecamp_shell_link.session_renewed", .body = ::logos::sdk::schema::kNone},
+    {.name = "basecamp_shell_link.session_renewed_request", .body = 9},
+    {.name = "basecamp_shell_link.session_renewed_response", .body = 13},
     {.name = "basecamp_shell_link.wait_window", .body = ::logos::sdk::schema::kNone},
-    {.name = "basecamp_shell_link.wait_window_request", .body = 9},
-    {.name = "basecamp_shell_link.wait_window_response", .body = 11},
+    {.name = "basecamp_shell_link.wait_window_request", .body = 15},
+    {.name = "basecamp_shell_link.wait_window_response", .body = 17},
 }};
 inline constexpr std::array<const ::logos::sdk::schema::Document*, 0> imports{};
 inline constexpr ::logos::sdk::schema::Document document{
     .name_space = "basecamp_shell_link",
-    .root = {0x7e, 0xc2, 0xe7, 0xe7, 0x25, 0x7f, 0xac, 0x71, 0xac, 0xe1, 0x58, 0x64, 0xc4, 0xa2, 0x1b, 0x35, 0x35, 0xd2, 0x34, 0x3b, 0xe9, 0x45, 0x2c, 0x21, 0x41, 0x9e, 0xc0, 0x7a, 0x25, 0x96, 0x9e, 0xff},
+    .root = {0x74, 0xbc, 0x8f, 0x9c, 0xf1, 0x79, 0xa5, 0x99, 0xa0, 0x47, 0x09, 0xf9, 0x61, 0x54, 0x0b, 0xd8, 0x2c, 0xc4, 0xe7, 0x3c, 0x3e, 0x06, 0xc7, 0x85, 0x4e, 0x21, 0xc9, 0xd9, 0x38, 0x94, 0x6c, 0x34},
     .nodes = nodes,
     .fields = fields,
     .indices = indices,
@@ -145,6 +176,8 @@ using Open_link_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Open_lin
 using Open_link_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Open_link_response>;
 using Other_version_started_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Other_version_started_request>;
 using Other_version_started_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Other_version_started_response>;
+using Session_renewed_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Session_renewed_request>;
+using Session_renewed_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Session_renewed_response>;
 using Wait_window_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Wait_window_request>;
 using Wait_window_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Wait_window_response>;
 }  // namespace coder
@@ -157,8 +190,10 @@ void for_each_declaration(F&& f) {
     f.template operator()<coder::Open_link_response>(2u);
     f.template operator()<coder::Other_version_started_request>(4u);
     f.template operator()<coder::Other_version_started_response>(5u);
-    f.template operator()<coder::Wait_window_request>(7u);
-    f.template operator()<coder::Wait_window_response>(8u);
+    f.template operator()<coder::Session_renewed_request>(7u);
+    f.template operator()<coder::Session_renewed_response>(8u);
+    f.template operator()<coder::Wait_window_request>(10u);
+    f.template operator()<coder::Wait_window_response>(11u);
 }
 
 }  // namespace logos::sdk::gen::doc_basecamp_shell_link
@@ -198,9 +233,25 @@ struct Codec<::basecamp_shell_link::Other_version_started_response> {
 };
 
 template <>
-struct Codec<::basecamp_shell_link::Wait_window_request> {
+struct Codec<::basecamp_shell_link::Session_renewed_request> {
     static constexpr bool scalar = false;
     static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 9}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Session_renewed_request& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Session_renewed_request& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Session_renewed_response> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 13}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Session_renewed_response& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Session_renewed_response& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Wait_window_request> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 15}; }
     static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_request& x);
     static void write(EncWork& w, const ::basecamp_shell_link::Wait_window_request& x);
 };
@@ -208,7 +259,7 @@ struct Codec<::basecamp_shell_link::Wait_window_request> {
 template <>
 struct Codec<::basecamp_shell_link::Wait_window_response> {
     static constexpr bool scalar = false;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 11}; }
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 17}; }
     static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_response& x);
     static void write(EncWork& w, const ::basecamp_shell_link::Wait_window_response& x);
 };
@@ -251,6 +302,31 @@ inline void Codec<::basecamp_shell_link::Other_version_started_response>::read(D
 }
 
 inline void Codec<::basecamp_shell_link::Other_version_started_response>::write(EncWork& w, const ::basecamp_shell_link::Other_version_started_response& x) {
+    std::uint64_t n = 1;
+    w.w.map(n);
+    write_field<::logos::sdk::gen::Bool>(w, "shown", x.shown);
+}
+
+inline void Codec<::basecamp_shell_link::Session_renewed_request>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Session_renewed_request& x) {
+    if (const ::logos::sdk::cbor::Value* f = field(v, "left_out")) read_member<::logos::sdk::gen::Uint<std::uint32_t>>(w, *f, x.left_out.emplace());
+    read_member<::logos::sdk::gen::Uint<std::uint32_t>>(w, *field(v, "parts"), x.parts);
+    read_member<::logos::sdk::gen::Tstr>(w, *field(v, "version"), x.version);
+}
+
+inline void Codec<::basecamp_shell_link::Session_renewed_request>::write(EncWork& w, const ::basecamp_shell_link::Session_renewed_request& x) {
+    std::uint64_t n = 2;
+    if (x.left_out) ++n;
+    w.w.map(n);
+    if (x.left_out) write_field<::logos::sdk::gen::Uint<std::uint32_t>>(w, "left_out", *x.left_out);
+    write_field<::logos::sdk::gen::Tstr>(w, "version", x.version);
+    write_field<::logos::sdk::gen::Uint<std::uint32_t>>(w, "parts", x.parts);
+}
+
+inline void Codec<::basecamp_shell_link::Session_renewed_response>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Session_renewed_response& x) {
+    read_member<::logos::sdk::gen::Bool>(w, *field(v, "shown"), x.shown);
+}
+
+inline void Codec<::basecamp_shell_link::Session_renewed_response>::write(EncWork& w, const ::basecamp_shell_link::Session_renewed_response& x) {
     std::uint64_t n = 1;
     w.w.map(n);
     write_field<::logos::sdk::gen::Bool>(w, "shown", x.shown);

@@ -43,6 +43,8 @@ public:
         std::string refused;             // empty: the session is ready for logosd
         bool busy = false;               // refused only because something else uses the session: ask again
         std::vector<std::string> said;   // what a person should know of it
+        std::uint32_t parts = 0;         // built-in parts that go on under a new name
+        std::uint32_t leftOut = 0;       // what the person had set and no longer holds
         logos::builtin::InstanceNames names;
     };
     // With the lock, and while no logosd runs. `package.held`, `.mark` and `.states` are filled in here.

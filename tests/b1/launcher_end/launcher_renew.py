@@ -13,7 +13,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, WORK, main, step, until   # noqa: E402
+from launcher_end import APP, HELD, WORK, main, step, until   # noqa: E402
 
 LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
@@ -292,12 +292,15 @@ def test():
         root = json.load(open(APP + LINK_META))["contract_root"]
         assert result(session, "call", "basecamp_shell", "--instance", "shell", "--contract", root, "other_version_started",
                       "version=0.8.0") == {"shown": True}
+        assert result(session, "call", "basecamp_shell", "--instance", "shell", "--contract", root, "session_renewed",
+                      "version=0.8.0", "parts=4") == {"shown": True}
 
     @step("another package right after the person quit: it waits for the end, and renews")
     def _(session):
         for n, app in ((1, APP), (2, package(2)), (3, package(3))):
-            runs(session, app)
+            runs(session, app, HOLD="session_renewed", HOLD_S=0)
             assert instances(session)["shell"] == ("shell" if n == 1 else f"shell_g{n}")
+            assert os.path.exists(HELD) == (n > 1)   # its window says what was renewed
             session.ctl("daemon", "stop")
         until(20, "nothing runs", lambda: not session.daemons())
 

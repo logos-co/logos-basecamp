@@ -186,7 +186,7 @@ def methods_of(doc):
             if decl.get("kind") == "method" and isinstance(decl.get("subtree"), bytes)}
 
 methods = methods_of(link_primary)
-if sorted(methods.keys()) != ["open_link", "other_version_started", "wait_window"]:
+if sorted(methods.keys()) != ["open_link", "other_version_started", "session_renewed", "wait_window"]:
     sys.exit(f"unexpected basecamp_shell_link methods: {methods}")
 
 # A launcher of another package calls these two by the root that the running shell has: their shape stays.

@@ -502,6 +502,8 @@ signals:
     void linkFailed(const QString& reason);
     // Another package's launcher found this session running. `version` comes from outside: plain text only.
     void otherVersionStarted(const QString& version);
+    // The launcher renewed the session for this package. `leftOut` things that the person had set no longer hold.
+    void sessionRenewed(const QString& version, int parts, int leftOut);
 
 public:
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.

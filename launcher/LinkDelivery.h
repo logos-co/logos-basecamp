@@ -89,6 +89,15 @@ bool tellOtherVersion(const std::string& logosctlPath,
                       const std::string& version,
                       const CommandRunner& runner = {});
 
+// Tells this package's own shell that the session was renewed for it, via `basecamp_shell_link.session_renewed`.
+bool tellRenewed(const std::string& logosctlPath,
+                 const std::string& sessionDir,
+                 const ShellAddress& shell,
+                 const std::string& version,
+                 std::uint32_t parts,
+                 std::uint32_t leftOut,
+                 const CommandRunner& runner = {});
+
 // [B1B-R4] Callback checking whether host group `"ui"` still has a live host process.
 // Returns `true` if the host is still alive (keep polling), `false` once `!host_alive`
 // (or error/gone), setting `*queryOk = false` if the daemon control socket was unreachable.

@@ -15,7 +15,7 @@
 //   - Explicit CA policy rules (`capability-authority`), every set-valued array sorted strictly ascending
 //     by deterministic-CBOR bytes (`[G377]`):
 //       * `lcn_call` gets `call`/`establish-route`/`renew-route` ONLY on `basecamp_shell_link`
-//         (`methods: [open_link, wait_window, other_version_started]`) at `providers: { instances: ["shell"] }`, NEVER on
+//         (all four methods) at `providers: { instances: ["shell"] }`, NEVER on
 //         `consent_prompt`! (Read-only `discover` on `basecamp_shell`'s served contracts is included so
 //         `lcn_call`'s `describe_provider` passes `SPEC CA l.249-256`.)
 //       * `"shell"` gets explicit `runtime-control`, `module-execution` + `permission` (`host-ambient`,
@@ -46,6 +46,7 @@ struct ShellArtifactSpec {
     std::array<std::uint8_t, 32> openLinkRoot{};   // basecamp_shell_link.open_link method root
     std::array<std::uint8_t, 32> waitWindowRoot{}; // basecamp_shell_link.wait_window method root
     std::array<std::uint8_t, 32> otherVersionRoot{};  // basecamp_shell_link.other_version_started method root
+    std::array<std::uint8_t, 32> renewedRoot{};       // basecamp_shell_link.session_renewed method root
     std::vector<std::uint8_t> configDeclaration;   // basecamp_shell.configuration-declaration.cbor
 };
 

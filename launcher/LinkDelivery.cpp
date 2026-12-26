@@ -752,11 +752,14 @@ bool waitShellWindow(const std::string& logosctlPath,
     return true;
 }
 
-bool tellOtherVersion(const std::string& logosctlPath,
-                      const std::string& sessionDir,
-                      const ShellAddress& shell,
-                      const std::string& version,
-                      const CommandRunner& runner) {
+// Calls a method of `basecamp_shell_link` that shows the version in the window. True when it did.
+static bool showInWindow(const std::string& logosctlPath,
+                         const std::string& sessionDir,
+                         const ShellAddress& shell,
+                         const char* method,
+                         const std::string& version,
+                         const std::vector<std::string>& more,
+                         const CommandRunner& runner) {
     if (!isHex64(shell.linkRootHex)) return false;
     std::string text = version.substr(0, 64u);
     if (text.size() < version.size()) {   // not in the middle of a character
@@ -765,9 +768,29 @@ bool tellOtherVersion(const std::string& logosctlPath,
     ProcessCommand cmd;
     cmd.program = logosctlPath;
     cmd.args = {"--session-dir", sessionDir, "call", "basecamp_shell", "--instance", shell.instance,
-                "--contract", shell.linkRootHex, "other_version_started", "version=" + text};
+                "--contract", shell.linkRootHex, method, "version=" + text};
+    cmd.args.insert(cmd.args.end(), more.begin(), more.end());
     const ProcessResult res = (runner ? runner : CommandRunner(&runPosixProcess))(cmd);
     return res.exitCode == 0 && res.stdOut.find("true") != std::string::npos;   // {"shown": true}
+}
+
+bool tellOtherVersion(const std::string& logosctlPath,
+                      const std::string& sessionDir,
+                      const ShellAddress& shell,
+                      const std::string& version,
+                      const CommandRunner& runner) {
+    return showInWindow(logosctlPath, sessionDir, shell, "other_version_started", version, {}, runner);
+}
+
+bool tellRenewed(const std::string& logosctlPath,
+                 const std::string& sessionDir,
+                 const ShellAddress& shell,
+                 const std::string& version,
+                 std::uint32_t parts,
+                 std::uint32_t leftOut,
+                 const CommandRunner& runner) {
+    return showInWindow(logosctlPath, sessionDir, shell, "session_renewed", version,
+                        {"parts=" + std::to_string(parts), "left_out=" + std::to_string(leftOut)}, runner);
 }
 
 bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,

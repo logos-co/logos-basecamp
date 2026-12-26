@@ -1,4 +1,4 @@
-£fschemayØ; -- metadata --
+£fschemay»; -- metadata --
 _interface = "basecamp_shell_link"
 
 ; Link-activation interface contract for Logos Basecamp's shell module (`G1260`, `G1269`).
@@ -38,6 +38,20 @@ basecamp_shell_link.other_version_started_request = {
 }
 
 basecamp_shell_link.other_version_started_response = {
+  shown: bool,
+}
+
+; The launcher renewed this session for its package: the window says so once, since the
+; person may not have meant to start that package. `parts` built-in modules go on under a
+; new instance name; `left_out` things that the person had set no longer hold, and
+; `logs/launcher.log` names them.
+basecamp_shell_link.session_renewed_request = {
+  version: tstr .size (1..64),
+  parts: uint32,
+  ? left_out: uint32,
+}
+
+basecamp_shell_link.session_renewed_response = {
   shown: bool,
 }
 qinterface_schemas€rsupporting_schemas€

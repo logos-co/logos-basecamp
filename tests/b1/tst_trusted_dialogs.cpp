@@ -234,7 +234,7 @@ void testOverlayDialogsQmlHasZeroDecisionDialogs() {
         assert(!src.contains(id));
     }
     assert(src.contains(QStringLiteral("linkFailedToast")));
-    assert(src.contains(QStringLiteral("otherVersionToast")));
+    assert(src.contains(QStringLiteral("launcherToast")));
     assert(src.contains(QStringLiteral("sidebarTip")));
     std::cout << "[PASS] testOverlayDialogsQmlHasZeroDecisionDialogs\n";
 }

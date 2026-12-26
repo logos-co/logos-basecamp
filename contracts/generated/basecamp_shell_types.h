@@ -123,18 +123,18 @@ typedef logos_result_t (*logos_consent_prompt_Prompt_secret_FN_t)(
 
 /* interface document basecamp_shell_link */
 #ifdef LOGOS_DOCUMENT_basecamp_shell_link_DEFINED
-#if !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 != 0x7ec2e7e7257fac71ULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xace15864c4a21b35ULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x35d2343be9452c21ULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 != 0x419ec07a25969effULL
+#if !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 != 0x74bc8f9cf179a599ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xa04709f961540bd8ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x2cc4e73c3e06c785ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 != 0x4e21c9d938946c34ULL
 #error "Conflicting Logos schema document basecamp_shell_link"
 #endif
 #else
 #define LOGOS_DOCUMENT_basecamp_shell_link_DEFINED 1
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 0x7ec2e7e7257fac71ULL
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 0xace15864c4a21b35ULL
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 0x35d2343be9452c21ULL
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 0x419ec07a25969effULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 0x74bc8f9cf179a599ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 0xa04709f961540bd8ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 0x2cc4e73c3e06c785ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 0x4e21c9d938946c34ULL
 
 #define LOGOS_INTERFACE_NAMESPACE_basecamp_shell_link "basecamp_shell_link"
 
@@ -154,6 +154,16 @@ typedef logos_result_t (*logos_basecamp_shell_link_Other_version_started_FN_t)(
     bool* out_shown
 );
 
+typedef logos_result_t (*logos_basecamp_shell_link_Session_renewed_FN_t)(
+    logos_module_context_t* module,
+    logos_response_owner_t* response_owner,
+    bool in_has_left_out,
+    uint32_t in_left_out,
+    uint32_t in_parts,
+    logos_tstr_size_1_64_t in_version,
+    bool* out_shown
+);
+
 typedef logos_result_t (*logos_basecamp_shell_link_Wait_window_FN_t)(
     logos_module_context_t* module,
     logos_response_owner_t* response_owner,
@@ -165,18 +175,18 @@ typedef logos_result_t (*logos_basecamp_shell_link_Wait_window_FN_t)(
 
 /* module document basecamp_shell */
 #ifdef LOGOS_DOCUMENT_basecamp_shell_DEFINED
-#if !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_0) || LOGOS_DOCUMENT_basecamp_shell_ROOT_0 != 0x64355e4aed94e8a5ULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_1) || LOGOS_DOCUMENT_basecamp_shell_ROOT_1 != 0xbbdfab28d1d23faeULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_2) || LOGOS_DOCUMENT_basecamp_shell_ROOT_2 != 0x206bc1e42ea080e7ULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_3) || LOGOS_DOCUMENT_basecamp_shell_ROOT_3 != 0xd9d552efddd6e7a0ULL
+#if !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_0) || LOGOS_DOCUMENT_basecamp_shell_ROOT_0 != 0x51c791b2b1a70260ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_1) || LOGOS_DOCUMENT_basecamp_shell_ROOT_1 != 0xc6ad6e9d6582b2c4ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_2) || LOGOS_DOCUMENT_basecamp_shell_ROOT_2 != 0x482ca3c384a0d61eULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_ROOT_3) || LOGOS_DOCUMENT_basecamp_shell_ROOT_3 != 0xe2ee64f527b601c5ULL
 #error "Conflicting Logos schema document basecamp_shell"
 #endif
 #else
 #define LOGOS_DOCUMENT_basecamp_shell_DEFINED 1
-#define LOGOS_DOCUMENT_basecamp_shell_ROOT_0 0x64355e4aed94e8a5ULL
-#define LOGOS_DOCUMENT_basecamp_shell_ROOT_1 0xbbdfab28d1d23faeULL
-#define LOGOS_DOCUMENT_basecamp_shell_ROOT_2 0x206bc1e42ea080e7ULL
-#define LOGOS_DOCUMENT_basecamp_shell_ROOT_3 0xd9d552efddd6e7a0ULL
+#define LOGOS_DOCUMENT_basecamp_shell_ROOT_0 0x51c791b2b1a70260ULL
+#define LOGOS_DOCUMENT_basecamp_shell_ROOT_1 0xc6ad6e9d6582b2c4ULL
+#define LOGOS_DOCUMENT_basecamp_shell_ROOT_2 0x482ca3c384a0d61eULL
+#define LOGOS_DOCUMENT_basecamp_shell_ROOT_3 0xe2ee64f527b601c5ULL
 
 #define LOGOS_LITERAL_basecamp_shell_Shell_status_response_Mode_AR_External "external"
 
@@ -225,6 +235,16 @@ logos_result_t logos_basecamp_shell_CALL_basecamp_shell_link_Open_link(
 logos_result_t logos_basecamp_shell_CALL_basecamp_shell_link_Other_version_started(
     logos_module_context_t* module,
     logos_response_owner_t* response_owner,
+    logos_tstr_size_1_64_t in_version,
+    bool* out_shown
+);
+
+logos_result_t logos_basecamp_shell_CALL_basecamp_shell_link_Session_renewed(
+    logos_module_context_t* module,
+    logos_response_owner_t* response_owner,
+    bool in_has_left_out,
+    uint32_t in_left_out,
+    uint32_t in_parts,
     logos_tstr_size_1_64_t in_version,
     bool* out_shown
 );

@@ -830,15 +830,17 @@ static int startBasecamp(int argc, char** argv) {
     const auto openLinkHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "open_link") : std::nullopt;
     const auto waitWindowHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "wait_window") : std::nullopt;
     const auto otherVersionHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "other_version_started") : std::nullopt;
+    const auto renewedHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "session_renewed") : std::nullopt;
     const auto unmarkedRootHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "unmarked_root") : std::nullopt;
 
     const auto linkRoot = linkRootHex ? parseHex32(*linkRootHex) : std::nullopt;
     const auto openLinkRoot = openLinkHex ? parseHex32(*openLinkHex) : std::nullopt;
     const auto waitWindowRoot = waitWindowHex ? parseHex32(*waitWindowHex) : std::nullopt;
     const auto otherVersionRoot = otherVersionHex ? parseHex32(*otherVersionHex) : std::nullopt;
+    const auto renewedRoot = renewedHex ? parseHex32(*renewedHex) : std::nullopt;
 
     if (!primaryRoot || !consentRoot || !linkRoot || !openLinkRoot || !waitWindowRoot || !otherVersionRoot ||
-        !unmarkedRootHex || !configDeclBytes || configDeclBytes->empty()) {
+        !renewedRoot || !unmarkedRootHex || !configDeclBytes || configDeclBytes->empty()) {
         logFailure(sessionDir, "failed to parse basecamp_shell contract metadata in share/logos-basecamp/contracts/");
         return 1;
     }
@@ -1311,6 +1313,7 @@ static int startBasecamp(int argc, char** argv) {
     spec.shell.openLinkRoot = *openLinkRoot;
     spec.shell.waitWindowRoot = *waitWindowRoot;
     spec.shell.otherVersionRoot = *otherVersionRoot;
+    spec.shell.renewedRoot = *renewedRoot;
     spec.shell.configDeclaration = *configDeclBytes;
 
     spec.shellConfig.ctlSocket = (runDir / "logosctl.sock").string();
@@ -1480,6 +1483,8 @@ static int startBasecamp(int argc, char** argv) {
     const auto until = std::chrono::steady_clock::now() + limit;
     bool attached = false;        // to a logosd that this start did not begin
     bool anothersShell = false;   // and another package did
+    std::uint32_t parts = 0;      // what this start renewed
+    std::uint32_t leftOut = 0;    // and what of the person's did not come along
     while (!attached) {
         if (statusRes.exitCode == 0) {
             // A session that runs, of whichever package: its window comes up, and nothing is written.
@@ -1551,6 +1556,8 @@ static int startBasecamp(int argc, char** argv) {
         }
         if (!renewed.busy) {
             logLines(logsDir, renewed.said);
+            parts = renewed.parts;
+            leftOut = renewed.leftOut;
             (void)findShell();
             break;
         }
@@ -1741,6 +1748,9 @@ static int startBasecamp(int argc, char** argv) {
         }
     }
     if (stopped()) return endStopped();
+
+    if (parts + leftOut > 0u && !noWaitWindow)   // the log has it too
+        (void)logos::launcher::tellRenewed(logosctlPath.string(), sessPath.string(), shell, packageVersion(), parts, leftOut);
 
     // The window is there: a link that cannot be delivered is told, and takes nothing away.
     int result = 0;

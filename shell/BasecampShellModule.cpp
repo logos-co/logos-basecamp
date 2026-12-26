@@ -914,9 +914,17 @@ public:
     bool showOtherVersion(const std::string& version) {
         if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return false;
         m_window->restoreWindow();
-        emit m_window->backend()->otherVersionStarted(QString::fromUtf8(version.data(), qsizetype(version.size())).simplified());
+        emit m_window->backend()->otherVersionStarted(plain(version));
         return true;
     }
+
+    bool showRenewed(const std::string& version, std::uint32_t parts, std::uint32_t leftOut) {
+        if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return false;
+        emit m_window->backend()->sessionRenewed(plain(version), int(std::min(parts, 99u)), int(std::min(leftOut, 99u)));
+        return true;
+    }
+
+    static QString plain(const std::string& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())).simplified(); }
 
     logos::lcn::ConsentPromptService* consentService() const noexcept { return m_consent.get(); }
     ShellRuntimeAdapter* runtimeAdapter() const noexcept { return m_runtime.get(); }
@@ -1741,22 +1749,37 @@ BasecampShellModule::open_link(logos::sdk::Invocation /*inv*/,
 logos::sdk::Task<logos::sdk::Result<::basecamp_shell_link::Other_version_started_response>>
 BasecampShellModule::other_version_started(logos::sdk::Invocation /*inv*/,
                                            ::basecamp_shell_link::Other_version_started_request req) {
+    std::function<bool(ShellWindowController&)> show =
+        [version = std::move(req.version)](ShellWindowController& c) { return c.showOtherVersion(version); };
     ::basecamp_shell_link::Other_version_started_response out;
-    out.shown = false;
+    out.shown = co_await inWindow(std::move(show));
+    co_return out;
+}
+
+logos::sdk::Task<logos::sdk::Result<::basecamp_shell_link::Session_renewed_response>>
+BasecampShellModule::session_renewed(logos::sdk::Invocation /*inv*/, ::basecamp_shell_link::Session_renewed_request req) {
+    std::function<bool(ShellWindowController&)> show = [req = std::move(req)](ShellWindowController& c) {
+        return c.showRenewed(req.version, req.parts, req.left_out.value_or(0u));
+    };
+    ::basecamp_shell_link::Session_renewed_response out;
+    out.shown = co_await inWindow(std::move(show));
+    co_return out;
+}
+
+// Runs `show` in the window's thread. False where there is no window any more.
+logos::sdk::Task<bool> BasecampShellModule::inWindow(std::function<bool(ShellWindowController&)> show) {
     logos::sdk::Executor* ex = m_controller && m_services.core_ptr()
         ? m_services.core_ptr()->resume_executor_ensure_started()
         : nullptr;
-    if (!ex) co_return out;
-
+    if (!ex) co_return false;
     auto cell = std::make_shared<logos::sdk::CompletionCell<bool>>(*ex);
     QMetaObject::invokeMethod(
         m_controller.get(),
-        [ctrl = QPointer<ShellWindowController>(m_controller.get()), cell, version = std::move(req.version)]() {
-            cell->complete(ctrl && ctrl->showOtherVersion(version));
+        [ctrl = QPointer<ShellWindowController>(m_controller.get()), cell, show = std::move(show)]() {
+            cell->complete(ctrl && show(*ctrl));
         },
         Qt::QueuedConnection);
-    out.shown = co_await *cell;
-    co_return out;
+    co_return co_await *cell;
 }
 
 logos::sdk::Task<logos::sdk::Result<::consent_prompt::Prompt_secret_response>>

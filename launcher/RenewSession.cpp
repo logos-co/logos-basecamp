@@ -188,6 +188,8 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
             line += (i == 0u ? ": " : ", ") + plan.renewed[i] + " is now " + plan.mark.names.present(plan.renewed[i]);
         out.said.push_back(line);
     }
+    out.parts = static_cast<std::uint32_t>(plan.renewed.size());
+    out.leftOut = static_cast<std::uint32_t>(plan.rulesByHand);
     if (!kept.empty()) out.said.push_back("The configuration that this session had is kept in " + kept);
     if (plan.rulesByHand > 0u)
         out.said.push_back(std::to_string(plan.rulesByHand) + " access rule" + (plan.rulesByHand == 1u ? "" : "s") +

@@ -1,7 +1,7 @@
 ; -- metadata --
 _module = "basecamp_shell"
 _implements = [
-  h'7ec2e7e7257fac71ace15864c4a21b3535d2343be9452c21419ec07a25969eff',
+  h'74bc8f9cf179a599a04709f961540bd82cc4e73c3e06c7854e21c9d938946c34',
   h'eb0d586ad29d538834a27098bfd0fb2a45f784e5ed83e242597376daf4010c8c',
 ]
 

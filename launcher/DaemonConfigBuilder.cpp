@@ -588,7 +588,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     }
 
     // 4b. `lcn_call`: inspect + revoke(issued) + narrow offline `issue` (`B1A-R9`, `GPA-C2`) +
-    //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`, `other_version_started`).
+    //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`, `other_version_started`, `session_renewed`).
     //     NEVER `call`/`establish-route`/`renew-route` on `consent_prompt` (`B1-C3`, `G1263`)!
     const Value cliSubj = instanceSubject(kCliInstance);
     const Value shellSubj = instanceSubject(spec.shell.instance);
@@ -701,7 +701,8 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Entry{Value::text("access"),
                   Value::map({
                       Entry{Value::text("methods"),
-                            rootSet({spec.shell.openLinkRoot, spec.shell.waitWindowRoot, spec.shell.otherVersionRoot})},
+                            rootSet({spec.shell.openLinkRoot, spec.shell.waitWindowRoot, spec.shell.otherVersionRoot,
+                                     spec.shell.renewedRoot})},
                   })},
             Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
             Entry{Value::text("contract"), makeSchemaCommitment(spec.shell.linkRoot)},
