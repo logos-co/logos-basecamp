@@ -22,10 +22,13 @@
 //         `display`), `inspect`, `revoke`, and optional `intents` / `package_manager` rules.
 //       * `call_audit` / `commitment` NEVER sets `retain-root` on `consent_prompt` rules (`B1-C3`).
 
+#include "../app/interfaces/InstanceNames.h"
+
 #include <logos/sdk/cbor.hpp>
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -34,6 +37,7 @@
 namespace logos::launcher {
 
 struct ShellArtifactSpec {
+    std::string instance = "shell";
     std::string libPath;                           // absolute path to libbasecamp_shell.{so,dylib}
     std::array<std::uint8_t, 32> blake3Hash{};     // verified BLAKE3-256 digest
     std::array<std::uint8_t, 32> primaryRoot{};    // basecamp_shell.root
@@ -55,7 +59,9 @@ struct ShellConfigSpec {
     std::optional<std::string> remoteNodeName;
     std::optional<std::string> remoteRuntimeId;
     std::optional<std::string> intentsAttention;   // "bundled" | "interactive" | "immediate"
-    std::vector<std::string> builtInBackends;      // the built-in apps' backends found for this session (G1459)
+    // The built-in apps' backends found for this session (G1459), by the names that they had first.
+    std::vector<std::string> builtInBackends;
+    logos::builtin::InstanceNames builtInInstances;
     std::optional<bool> developmentTrust;
     std::optional<std::uint32_t> windowWidth;
     std::optional<std::uint32_t> windowHeight;
@@ -72,7 +78,8 @@ struct CompanionModuleSpec {
     std::optional<std::array<std::uint8_t, 32>> primaryContract;
     std::vector<std::array<std::uint8_t, 32>> implements;
     std::vector<std::uint8_t> configDeclaration;
-    std::vector<std::uint8_t> provisionedConfig;
+    // The value that it is provisioned with, if any. It may name other built-ins, by the names they have now.
+    std::function<logos::sdk::cbor::Value(const logos::builtin::InstanceNames&)> provisioned;
     bool pmReader = false;                         // include in `package_manager.readers`
     bool allowConsentPrompt = false;               // backend declares `requires: consent_prompt`
 };
@@ -158,12 +165,16 @@ struct DaemonConfigSpec {
     std::optional<IntentsPolicySpec> intentsPolicy;
     std::optional<PmReadPolicySpec> pmReadPolicy;
     std::optional<StorageFetchReadPolicySpec> storageFetchReadPolicy;
+
+    logos::builtin::InstanceNames names;           // put in by useNames()
 };
+
+// A spec is made with the names that the built-ins had first. This puts in the ones that they have in this session.
+void useNames(DaemonConfigSpec& spec, logos::builtin::InstanceNames names);
 
 class DaemonConfigBuilder {
 public:
     static constexpr const char* kShellModule = "basecamp_shell";
-    static constexpr const char* kShellInstance = "shell";
     static constexpr const char* kQtHostProgram = "qt-host";
     static constexpr const char* kQtViewHostProgram = "qt-view-host";
     static constexpr const char* kPlainHostProgram = "plain";

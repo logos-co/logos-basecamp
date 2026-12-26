@@ -172,7 +172,7 @@ void setNonBlocking(int fd) {
 
 ProcessCommand buildOpenLinkCommand(const std::string& logosctlPath,
                                     const std::string& sessionDir,
-                                    const std::string& linkContractRootHex,
+                                    const ShellAddress& shell,
                                     const std::string& url) {
     ProcessCommand cmd;
     cmd.program = logosctlPath;
@@ -182,9 +182,9 @@ ProcessCommand buildOpenLinkCommand(const std::string& logosctlPath,
         "call",
         "basecamp_shell",
         "--instance",
-        "shell",
+        shell.instance,
         "--contract",
-        linkContractRootHex,
+        shell.linkRootHex,
         "open_link",
         "url=@-",
     };
@@ -194,7 +194,7 @@ ProcessCommand buildOpenLinkCommand(const std::string& logosctlPath,
 
 ProcessCommand buildWaitWindowCommand(const std::string& logosctlPath,
                                       const std::string& sessionDir,
-                                      const std::string& linkContractRootHex,
+                                      const ShellAddress& shell,
                                       std::uint32_t timeoutMs) {
     ProcessCommand cmd;
     cmd.program = logosctlPath;
@@ -204,9 +204,9 @@ ProcessCommand buildWaitWindowCommand(const std::string& logosctlPath,
         "call",
         "basecamp_shell",
         "--instance",
-        "shell",
+        shell.instance,
         "--contract",
-        linkContractRootHex,
+        shell.linkRootHex,
         "wait_window",
         "timeout_ms=" + std::to_string(timeoutMs),
     };
@@ -699,7 +699,7 @@ bool spawnDetachedDaemon(const std::string& program,
 
 bool deliverOpenLink(const std::string& logosctlPath,
                      const std::string& sessionDir,
-                     const std::string& linkContractRootHex,
+                     const ShellAddress& shell,
                      const std::string& url,
                      std::string* errorOut,
                      const CommandRunner& runner) {
@@ -707,11 +707,11 @@ bool deliverOpenLink(const std::string& logosctlPath,
         if (errorOut) *errorOut = "invalid basecamp:// URL";
         return false;
     }
-    if (!isHex64(linkContractRootHex)) {
+    if (!isHex64(shell.linkRootHex)) {
         if (errorOut) *errorOut = "invalid basecamp_shell_link contract root";
         return false;
     }
-    const ProcessCommand cmd = buildOpenLinkCommand(logosctlPath, sessionDir, linkContractRootHex, url);
+    const ProcessCommand cmd = buildOpenLinkCommand(logosctlPath, sessionDir, shell, url);
     const CommandRunner fn = runner ? runner : CommandRunner(&runPosixProcess);
     const ProcessResult res = fn(cmd);
     if (res.exitCode != 0) {
@@ -727,15 +727,15 @@ bool deliverOpenLink(const std::string& logosctlPath,
 
 bool waitShellWindow(const std::string& logosctlPath,
                      const std::string& sessionDir,
-                     const std::string& linkContractRootHex,
+                     const ShellAddress& shell,
                      std::uint32_t timeoutMs,
                      std::string* errorOut,
                      const CommandRunner& runner) {
-    if (!isHex64(linkContractRootHex)) {
+    if (!isHex64(shell.linkRootHex)) {
         if (errorOut) *errorOut = "invalid basecamp_shell_link contract root";
         return false;
     }
-    const ProcessCommand cmd = buildWaitWindowCommand(logosctlPath, sessionDir, linkContractRootHex, timeoutMs);
+    const ProcessCommand cmd = buildWaitWindowCommand(logosctlPath, sessionDir, shell, timeoutMs);
     const CommandRunner fn = runner ? runner : CommandRunner(&runPosixProcess);
     const ProcessResult res = fn(cmd);
     if (res.exitCode != 0) {
@@ -757,7 +757,7 @@ bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
         if (errorOut) *errorOut = "missing ui group status probe";
         return false;
     }
-    if (!isHex64(spec.linkContractRootHex)) {
+    if (!isHex64(spec.shell.linkRootHex)) {
         if (errorOut) *errorOut = "invalid basecamp_shell_link contract root";
         return false;
     }
@@ -790,24 +790,26 @@ bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
 
     ProcessCommand startCmd;
     startCmd.program = spec.logosctlPath;
-    startCmd.args = {"--session-dir", spec.sessionDir, "module", "start", "basecamp_shell", "--instance", "shell"};
+    startCmd.args = {"--session-dir", spec.sessionDir, "module", "start", "basecamp_shell", "--instance",
+                     spec.shell.instance};
     const ProcessResult startRes = fn(startCmd);
     if (startRes.exitCode != 0) {
         if (errorOut) {
             *errorOut = startRes.stdErr.empty()
-                ? ("logosctl module start basecamp_shell --instance shell failed with exit " + std::to_string(startRes.exitCode))
+                ? ("logosctl module start basecamp_shell --instance " + spec.shell.instance + " failed with exit " +
+                   std::to_string(startRes.exitCode))
                 : startRes.stdErr;
         }
         return false;
     }
 
-    if (!waitShellWindow(spec.logosctlPath, spec.sessionDir, spec.linkContractRootHex,
+    if (!waitShellWindow(spec.logosctlPath, spec.sessionDir, spec.shell,
                          spec.waitWindowTimeoutMs, errorOut, fn)) {
         return false;
     }
 
     if (!spec.linkUrl.empty()) {
-        if (!deliverOpenLink(spec.logosctlPath, spec.sessionDir, spec.linkContractRootHex,
+        if (!deliverOpenLink(spec.logosctlPath, spec.sessionDir, spec.shell,
                              spec.linkUrl, errorOut, fn)) {
             return false;
         }

@@ -22,6 +22,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <iostream>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -346,7 +347,7 @@ void testLinkDeliveryStdinOnly() {
     const std::string secretUrl = "basecamp://intent/wallet.pay?p=eyJ0b2tlbiI6InNlY3JldC1wYXlsb2FkLTEyMyJ9";
     std::string err;
     const bool ok = logos::launcher::deliverOpenLink(
-        "/usr/bin/logosctl", "/tmp/sess", rootHex, secretUrl, &err, spy);
+        "/usr/bin/logosctl", "/tmp/sess", {rootHex}, secretUrl, &err, spy);
     assert(ok);
     assert(calls == 1);
 
@@ -366,10 +367,23 @@ void testLinkDeliveryStdinOnly() {
     assert(captured.stdinBytes == secretUrl);
 
     // Control characters / empty URL must be rejected before invoking runner.
-    assert(!logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", rootHex, "", &err, spy));
-    assert(!logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", rootHex,
+    assert(!logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", {rootHex}, "", &err, spy));
+    assert(!logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", {rootHex},
                                              "basecamp://app/foo\nbar", &err, spy));
     assert(calls == 1);
+
+    // After an update of Basecamp the shell is another instance: both calls go to that one.
+    const auto instanceOf = [&captured] {
+        const auto at = std::find(captured.args.begin(), captured.args.end(), "--instance");
+        return at == captured.args.end() || at + 1 == captured.args.end() ? std::string() : *(at + 1);
+    };
+    assert(instanceOf() == "shell");
+    const logos::launcher::ShellAddress renewed{rootHex, "shell_g2"};
+    assert(logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", renewed, secretUrl, &err, spy));
+    assert(instanceOf() == "shell_g2");
+    captured = {};
+    assert(logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, spy));
+    assert(instanceOf() == "shell_g2");
 
     std::cout << "[PASS] testLinkDeliveryStdinOnly\n";
 }
@@ -636,6 +650,157 @@ void testIntentsModulePolicy() {
     std::cout << "[PASS] testIntentsModulePolicy\n";
 }
 
+// The names that stand where an instance is meant: every text of `v` that is in `names`, but not as a module's name.
+void collectInstanceNames(const Value& v, const std::set<std::string>& names, const std::string& at,
+                          std::vector<std::string>& found) {
+    if (v.is(Kind::Text)) {
+        const std::string text(v.text_view());
+        if (names.count(text) != 0u) found.push_back(at + " = " + text);
+        return;
+    }
+    if (v.is(Kind::Array)) {
+        for (const auto& item : v.items()) collectInstanceNames(item, names, at, found);
+        return;
+    }
+    if (!v.is(Kind::Map)) return;
+    for (const auto& e : v.entries()) {
+        const std::string key(e.key.is(Kind::Text) ? e.key.text_view() : std::string_view("?"));
+        if (key == "module" || key == "modules" || key == "target_module") continue;
+        collectInstanceNames(e.value, names, at + "/" + key, found);
+    }
+}
+
+// An update of Basecamp gives the changed built-ins new instances. Whatever names one of them must name the new one: a
+// place that kept the first name would send a permission, a rule or a start to the instance that was.
+void testNamesOfAnUpdatedSession() {
+    using logos::builtin::InstanceNames;
+    const std::vector<std::string> builtIns = {"shell",       "intents",
+                                               "local_store", "https_fetch",
+                                               "app_manager_ui_backend", "package_manager_ui_backend",
+                                               "package_manager_ui_view"};
+    const std::set<std::string> firstNames(builtIns.begin(), builtIns.end());
+
+    std::vector<InstanceNames::Named> all;
+    for (const auto& b : builtIns)
+        all.push_back({b, b + "_g3", {{b, {{fakeRoot(0x21), "p-" + b}}}, {b + "_g2", {{fakeRoot(0x22), "p-2"}}}}});
+    const InstanceNames names(all);
+    assert(names.present("intents") == "intents_g3");
+    assert(names.first("intents_g3") == "intents");
+    assert(names.isFormer("intents") && names.isFormer("intents_g2") && !names.isFormer("intents_g3"));
+    // A former instance is not taken for the built-in, and what is no built-in keeps its name.
+    assert(names.first("intents_g2") == "intents_g2");
+    assert(names.present("some_app") == "some_app" && names.first("some_app") == "some_app" && !names.isFormer("some_app"));
+
+    const auto makeSpec = [](bool formB) {
+        logos::launcher::DaemonConfigSpec spec;
+        spec.runtimeInstanceId = "rt-names-test";
+        spec.isLinux = !formB;
+        spec.useFormBGroup = formB;
+        spec.shell.configDeclaration = {0xA0};
+        spec.shellConfig.builtInBackends = {"app_manager_ui_backend", "package_manager_ui_backend"};
+        for (const char* instance : {"local_store", "https_fetch", "app_manager_ui_backend", "package_manager_ui_backend"}) {
+            logos::launcher::CompanionModuleSpec m;
+            m.instance = instance;
+            m.module = instance;
+            m.stateAssignment = instance;
+            m.autoStart = true;
+            m.pmReader = std::string(instance).find("_backend") != std::string::npos;
+            spec.extraModules.push_back(m);
+        }
+        logos::launcher::CompanionModuleSpec intents;
+        intents.instance = "intents";
+        intents.module = "intents_module";
+        intents.stateAssignment = "intents";
+        intents.configDeclaration = {0xA0};
+        intents.provisioned = [](const InstanceNames& n) {
+            return Value::map({logos::sdk::cbor::Entry{Value::text("presenter"), Value::text(n.present("shell"))}});
+        };
+        spec.extraModules.push_back(intents);
+
+        logos::launcher::BuiltInQ5ViewSpec view;
+        view.appId = "package_manager_ui";
+        view.backendInstance = "package_manager_ui_backend";
+        view.viewModule = "package_manager_ui_view";
+        view.viewInstance = "package_manager_ui_view";
+        view.qtViewConfigDecl = {0xA0};
+        spec.builtInQ5Views.push_back(view);
+
+        logos::launcher::PmReadPolicySpec pmRead;
+        pmRead.contractRoot = fakeRoot(0x31);
+        pmRead.readMethods = {fakeRoot(0x32)};
+        pmRead.readers = {"package_manager_ui_backend"};
+        spec.pmReadPolicy = pmRead;
+        logos::launcher::StorageFetchReadPolicySpec fetch;
+        fetch.contractRoot = fakeRoot(0x33);
+        fetch.readMethods = {fakeRoot(0x34)};
+        fetch.providers = {"local_store", "https_fetch"};
+        fetch.readers = {"package_manager_ui_backend"};
+        spec.storageFetchReadPolicy = fetch;
+        logos::launcher::IntentsPolicySpec ip;
+        ip.contractRoot = fakeRoot(0x35);
+        ip.presenterMethods = {fakeRoot(0x36)};
+        ip.shellRequesterMethods = {fakeRoot(0x37)};
+        ip.backendRequesterMethods = {fakeRoot(0x38)};
+        ip.invokeIntentMethodRoot = fakeRoot(0x39);
+        ip.invokeIntentCallers = {"app_manager_ui_backend", "package_manager_ui_backend"};
+        spec.intentsPolicy = ip;
+        logos::launcher::PackageManagerSpec pm;
+        pm.storageName = "local";
+        pm.storageInstance = "local_store";
+        pm.extraStorageBindings = {{"https", "https_fetch"}};
+        pm.extraReaders = {"package_manager_ui_backend"};
+        spec.packageManager = pm;
+        return spec;
+    };
+
+    for (const bool formB : {false, true}) {
+        // No update: the same bytes as ever, so that a session that is not renewed is not changed either.
+        auto same = makeSpec(formB);
+        logos::launcher::useNames(same, InstanceNames());
+        const auto before = logos::launcher::DaemonConfigBuilder::buildCbor(makeSpec(formB));
+        assert(logos::launcher::DaemonConfigBuilder::buildCbor(same) == before);
+
+        std::vector<std::string> found;
+        collectInstanceNames(*logos::sdk::cbor::decode(before), firstNames, "", found);
+        assert(found.size() > 20u);   // it sees the names
+
+        auto spec = makeSpec(formB);
+        logos::launcher::useNames(spec, names);
+        const auto doc = logos::sdk::cbor::decode(logos::launcher::DaemonConfigBuilder::buildCbor(spec));
+        assert(doc.has_value());
+        found.clear();
+        collectInstanceNames(*doc, firstNames, "", found);
+        for (const auto& f : found) std::cerr << "still the first name: " << f << "\n";
+        assert(found.empty());
+
+        // What the modules are provisioned with names the present instances too, and the shell gets the whole list.
+        const auto provisioned = [&](const std::string& instance) {
+            for (const auto& m : doc->find("modules")->items()) {
+                if (m.find("instance")->text_view() != instance) continue;
+                const auto value = logos::sdk::cbor::decode(m.find("provisioned_configuration")->data());
+                assert(value.has_value());
+                return *value;
+            }
+            assert(false);
+            return Value();
+        };
+        assert(provisioned("intents_g3").find("presenter")->text_view() == "shell_g3");
+        const Value shell = provisioned("shell_g3");
+        assert(arrayHasText(*shell.find("built_in_backends"), "package_manager_ui_backend"));
+        const Value* listed = shell.find("built_in_instances");
+        assert(listed && listed->items().size() == builtIns.size());
+        const Value& one = listed->items()[1];
+        assert(one.find("first")->text_view() == "intents" && one.find("present")->text_view() == "intents_g3");
+        const auto& former = one.find("former")->items();
+        assert(former.size() == 2 && former[0].find("instance")->text_view() == "intents");
+        assert(former[1].find("instance")->text_view() == "intents_g2");
+        const Value& record = former[0].find("providers")->items()[0];
+        assert(record.find("provider")->text_view() == "p-intents");
+        assert(bytesEq(*record.find("contract"), fakeRoot(0x21)));
+    }
+    std::cout << "[PASS] testNamesOfAnUpdatedSession\n";
+}
+
 void testFormBMacOSDaemonConfigAndD2HostGroup() {
     logos::launcher::DaemonConfigSpec spec;
     spec.runtimeInstanceId = "rt-b1b-macos-test";
@@ -885,7 +1050,7 @@ void testRelaunchUiGroupFlow() {
     logos::launcher::RelaunchUiGroupSpec spec;
     spec.logosctlPath = "/opt/basecamp/bin/logosctl";
     spec.sessionDir = "/tmp/b1b-relaunch-sess";
-    spec.linkContractRootHex = linkRoot;
+    spec.shell.linkRootHex = linkRoot;
     spec.linkUrl = "basecamp://app/logos-storage-ui";
     spec.stopWaitMs = 2000u;
     spec.pollIntervalMs = 5u;
@@ -923,6 +1088,14 @@ void testRelaunchUiGroupFlow() {
         assert(a.find("logos-storage-ui") == std::string::npos);
     }
     assert(recorded[2].stdinBytes == "basecamp://app/logos-storage-ui");
+
+    // The shell of a session that an update went over.
+    recorded.clear();
+    polls = 0;
+    spec.shell.instance = "shell_g2";
+    assert(logos::launcher::relaunchUiGroup(spec, probe, &err, runner));
+    assert(recorded.size() == 3 && recorded[0].args.back() == "shell_g2");
+    for (const auto& cmd : recorded) assert(std::find(cmd.args.begin(), cmd.args.end(), "shell") == cmd.args.end());
 
     // Negative control: if `host_alive` never drops before `stopWaitMs`, relaunch MUST fail closed
     // without starting `"shell"`!
@@ -1253,6 +1426,7 @@ int main(int argc, char** argv) {
     testBuiltInQ5AppsAndS22Policy();
     testIntentsModulePolicy();
     testBuiltInBackendsReachTheShell();
+    testNamesOfAnUpdatedSession();
     testFormBMacOSDaemonConfigAndD2HostGroup();
     testWindowsFormBDaemonConfig();
     testLinuxFormBDaemonConfig();

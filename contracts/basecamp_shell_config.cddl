@@ -14,7 +14,27 @@ basecamp_shell_config.config = {
   ? remote_runtime_id: tstr .size (1..128),
   ? intents_attention: "bundled" / "interactive" / "immediate",
   ? built_in_backends: [* tstr .size (1..64)],
+  ? built_in_instances: [* basecamp_shell_config.built_in_instance],
   ? development_trust: bool,
   ? window_width: uint32,
   ? window_height: uint32,
+}
+
+; An update of Basecamp gives a changed built-in a new instance. The deployment names the present one, and those that it
+; made before, the oldest first. One without a present name is no part of this Basecamp. A built-in that is not listed has
+; the name that it had first. `built_in_backends` has the first names.
+basecamp_shell_config.built_in_instance = {
+  first: tstr .size (1..128),
+  ? present: tstr .size (1..128),
+  former: [* basecamp_shell_config.former_instance],
+}
+
+; The provider records that it had: a grant names such a record, and the Runtime gives none to something else.
+basecamp_shell_config.former_instance = {
+  instance: tstr .size (1..128),
+  providers: [* basecamp_shell_config.former_provider],
+}
+basecamp_shell_config.former_provider = {
+  contract: bstr .size 32,
+  provider: tstr .size (1..128),
 }

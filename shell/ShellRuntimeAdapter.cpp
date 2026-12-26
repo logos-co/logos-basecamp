@@ -217,6 +217,8 @@ void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborByt
         if (!item.is(Kind::Map)) continue;
         ShellModuleRecord r;
         r.instance = QString::fromStdString(textField(item, "instance"));
+        // What a built-in was before an update of Basecamp is never the one that is meant.
+        if (m_names.isFormer(r.instance.toStdString())) continue;
         r.module = QString::fromStdString(textField(item, "module"));
         r.state = QString::fromStdString(textField(item, "state"));
         r.placement = QString::fromStdString(textField(item, "placement"));
@@ -259,7 +261,7 @@ void ShellRuntimeAdapter::refreshModulesAsync(std::function<void(bool ok)> onDon
 void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
                                            std::function<void(bool ok, const QString& error)> onDone) {
     QString modName = instanceId;
-    QString instId = instanceId;
+    QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     if (auto rec = findByInstance(instanceId)) {
         if (!rec->module.isEmpty()) modName = rec->module;
         if (!rec->instance.isEmpty()) instId = rec->instance;
@@ -285,7 +287,7 @@ void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
 void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
                                           std::function<void(bool ok, const QString& error)> onDone) {
     QString modName = instanceId;
-    QString instId = instanceId;
+    QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     if (auto rec = findByInstance(instanceId)) {
         if (!rec->module.isEmpty()) modName = rec->module;
         if (!rec->instance.isEmpty()) instId = rec->instance;
@@ -311,7 +313,7 @@ void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
 void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
                                              std::function<void(bool ok, const QString& error)> onDone) {
     QString modName = instanceId;
-    QString instId = instanceId;
+    QString instId = QString::fromStdString(m_names.present(instanceId.toStdString()));
     std::uint64_t execRev = 0;
     if (auto rec = findByInstance(instanceId)) {
         if (!rec->module.isEmpty()) modName = rec->module;
@@ -409,10 +411,11 @@ std::vector<ShellModuleRecord> ShellRuntimeAdapter::cachedModules() const {
     return m_modules;
 }
 
-std::optional<ShellModuleRecord> ShellRuntimeAdapter::findByInstance(const QString& instanceId) const {
+std::optional<ShellModuleRecord> ShellRuntimeAdapter::findByInstance(const QString& name) const {
+    const QString instance = QString::fromStdString(m_names.present(name.toStdString()));
     std::lock_guard<std::mutex> lock(m_mu);
     for (const auto& r : m_modules) {
-        if (r.instance == instanceId) return r;
+        if (r.instance == instance) return r;
     }
     return std::nullopt;
 }
@@ -425,7 +428,7 @@ std::optional<ShellModuleRecord> ShellRuntimeAdapter::findByModule(const QString
     return std::nullopt;
 }
 
-bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl) {
+bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, const std::string& shellInstance) {
     switch (action) {
         case QuitAction::ShutdownRuntime:
             // [B1-C5, B1B-R1] Managed mode (both Form A and Form B): call `shutdown_runtime`
@@ -456,7 +459,7 @@ bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl) {
             // [B1-C5, B1-C1] External/Remote Form A: leave `logosd` running and stop only our
             // non-reserved `"shell"` instance.
             const Value params = Value::map({
-                Entry{Value::text("instance"), Value::text(ShellRuntimeAdapter::kShellInstanceId)},
+                Entry{Value::text("instance"), Value::text(shellInstance)},
                 Entry{Value::text("module"), Value::text("basecamp_shell")},
             });
             return ctl.rcCallValue("stop_module", params, std::nullopt, 15000).ok;
@@ -489,9 +492,9 @@ void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
 void ShellRuntimeAdapter::finishQuitOffThread() {
     const std::string sock = m_ctl.socketPath();
     const QuitAction action = selectQuitAction(isManagedMode(), m_useFormBGroup);
-    logos::lcn::workers::start([sock, action]() {
+    logos::lcn::workers::start([sock, action, shell = m_names.present("shell")]() {
         logos::lcn::DaemonCtlClient ctl(sock);
-        (void)executeQuitAction(action, ctl);
+        (void)executeQuitAction(action, ctl, shell);
     });
 }
 

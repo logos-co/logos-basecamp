@@ -22,6 +22,7 @@
 //         over `logosctl.sock` (`B1-C1` non-reserved instance ID `"shell"`).
 
 #include "ShellRoutes.h"
+#include "../app/interfaces/InstanceNames.h"
 #include "../app/lcn/DaemonCtlClient.h"
 
 #include <logos/sdk/consumer.hpp>
@@ -55,7 +56,8 @@ enum class QuitAction {
 }
 
 // Executes the selected Quit wire action on `ctl` (`B1-C5`, `B1B-R1`).
-bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl);
+bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl,
+                       const std::string& shellInstance = "shell");
 
 struct ShellModuleRecord {
     QString instance;
@@ -73,8 +75,6 @@ class ShellRuntimeAdapter final : public QObject {
     Q_OBJECT
 
 public:
-    // Non-reserved shell instance ID in `daemon-config.cbor` (`B1-C1`).
-    static constexpr const char* kShellInstanceId = "shell";
     static constexpr const char* kUiHostGroup = "ui";
 
     ShellRuntimeAdapter(const logos::sdk::Services& services,
@@ -91,6 +91,8 @@ public:
     ~ShellRuntimeAdapter() override;
 
     void setUseFormBGroup(bool enabled) noexcept { m_useFormBGroup = enabled; }
+    // What the built-ins are called in this session. Before startAsyncDiscovery().
+    void setNames(logos::builtin::InstanceNames names) { m_names = std::move(names); }
     bool useFormBGroup() const noexcept { return m_useFormBGroup; }
 
     ShellRuntimeAdapter(const ShellRuntimeAdapter&) = delete;
@@ -180,6 +182,7 @@ private:
     logos::lcn::DaemonCtlClient m_ctl;
     std::string m_nodeMode;
     bool m_useFormBGroup = false;
+    logos::builtin::InstanceNames m_names;
     std::atomic<bool> m_shuttingDown{false};
     std::atomic<bool> m_quitInProgress{false};
 

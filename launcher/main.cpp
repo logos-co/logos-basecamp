@@ -708,7 +708,7 @@ int main(int argc, char** argv) {
         logos::launcher::RelaunchUiGroupSpec rSpec;
         rSpec.logosctlPath = logosctlPath.string();
         rSpec.sessionDir = sessionDir;
-        rSpec.linkContractRootHex = *linkRootHex;
+        rSpec.shell.linkRootHex = *linkRootHex;
         rSpec.linkUrl = linkUrl;
         rSpec.stopWaitMs = 15000u;
         rSpec.waitWindowTimeoutMs = timeoutMs;
@@ -934,10 +934,12 @@ int main(int argc, char** argv) {
                         ls.primaryContract = *lsPrimary;
                         ls.implements = std::move(lsImpls);
                         ls.configDeclaration = std::move(*lsDecl);
-                        ls.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map({
-                            logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("root"),
-                                                    logos::sdk::cbor::Value::text(localStoreDir.string())},
-                        }));
+                        ls.provisioned = [root = localStoreDir.string()](const logos::builtin::InstanceNames&) {
+                            return logos::sdk::cbor::Value::map({
+                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("root"),
+                                                        logos::sdk::cbor::Value::text(root)},
+                            });
+                        };
                         spec.extraModules.push_back(std::move(ls));
                         wiredLocalStore = true;
 
@@ -1059,10 +1061,12 @@ int main(int argc, char** argv) {
                 if (fs::exists(backDeclPath)) {
                     if (auto declBytes = readFileBytes(backDeclPath); declBytes && !declBytes->empty()) {
                         bm.configDeclaration = std::move(*declBytes);
-                        bm.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map({
-                            logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("intents"),
-                                                    logos::sdk::cbor::Value::text("intents")},
-                        }));
+                        bm.provisioned = [](const logos::builtin::InstanceNames& names) {
+                            return logos::sdk::cbor::Value::map({
+                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("intents"),
+                                                        logos::sdk::cbor::Value::text(names.present("intents"))},
+                            });
+                        };
                     }
                 }
                 spec.extraModules.push_back(std::move(bm));
@@ -1203,33 +1207,38 @@ int main(int argc, char** argv) {
                     im.primaryContract = imDesc->root;
                     im.configDeclaration = std::move(*imDecl);
 
-                    std::vector<logos::sdk::cbor::Value> reqArr;
-                    for (const auto& r : builtInConfirmRequesters) {
-                        reqArr.push_back(logos::sdk::cbor::Value::text(r));
-                    }
-                    std::vector<logos::sdk::cbor::Entry> cfgEntries;
-                    cfgEntries.push_back(logos::sdk::cbor::Entry{
-                        logos::sdk::cbor::Value::text("confirm_requesters"),
-                        logos::sdk::cbor::Value::array(std::move(reqArr)),
-                    });
-                    cfgEntries.push_back(logos::sdk::cbor::Entry{
-                        logos::sdk::cbor::Value::text("presenter"),
-                        logos::sdk::cbor::Value::text(logos::launcher::DaemonConfigBuilder::kShellInstance),
-                    });
-                    if (hasBuiltInAppManager) {
+                    im.provisioned = [requesters = builtInConfirmRequesters,
+                                      hasBuiltInAppManager](const logos::builtin::InstanceNames& names) {
+                        std::vector<std::string> present;
+                        for (const auto& r : requesters) present.push_back(names.present(r));
+                        std::sort(present.begin(), present.end());
+                        std::vector<logos::sdk::cbor::Value> reqArr;
+                        for (const auto& r : present) reqArr.push_back(logos::sdk::cbor::Value::text(r));
+                        std::vector<logos::sdk::cbor::Entry> cfgEntries;
                         cfgEntries.push_back(logos::sdk::cbor::Entry{
-                            logos::sdk::cbor::Value::text("restricted_intents"),
-                            logos::sdk::cbor::Value::array({logos::sdk::cbor::Value::map({
-                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("intent"),
-                                                        logos::sdk::cbor::Value::text("basecamp.apps.launch")},
-                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("requesters"),
-                                                        logos::sdk::cbor::Value::array({
-                                                            logos::sdk::cbor::Value::text("app_manager_ui_backend"),
-                                                        })},
-                            })}),
+                            logos::sdk::cbor::Value::text("confirm_requesters"),
+                            logos::sdk::cbor::Value::array(std::move(reqArr)),
                         });
-                    }
-                    im.provisionedConfig = logos::sdk::cbor::encode(logos::sdk::cbor::Value::map(std::move(cfgEntries)));
+                        cfgEntries.push_back(logos::sdk::cbor::Entry{
+                            logos::sdk::cbor::Value::text("presenter"),
+                            logos::sdk::cbor::Value::text(names.present("shell")),
+                        });
+                        if (hasBuiltInAppManager) {
+                            cfgEntries.push_back(logos::sdk::cbor::Entry{
+                                logos::sdk::cbor::Value::text("restricted_intents"),
+                                logos::sdk::cbor::Value::array({logos::sdk::cbor::Value::map({
+                                    logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("intent"),
+                                                            logos::sdk::cbor::Value::text("basecamp.apps.launch")},
+                                    logos::sdk::cbor::Entry{
+                                        logos::sdk::cbor::Value::text("requesters"),
+                                        logos::sdk::cbor::Value::array({
+                                            logos::sdk::cbor::Value::text(names.present("app_manager_ui_backend")),
+                                        })},
+                                })}),
+                            });
+                        }
+                        return logos::sdk::cbor::Value::map(std::move(cfgEntries));
+                    };
                     spec.extraModules.push_back(std::move(im));
 
                     logos::launcher::IntentsPolicySpec ip;
@@ -1274,6 +1283,7 @@ int main(int argc, char** argv) {
     if (devTrust) spec.shellConfig.developmentTrust = true;
 
     const auto daemonCfgCbor = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
+    const logos::launcher::ShellAddress shell{*linkRootHex, spec.shell.instance};
 
     if (configOnly) {
         if (!ensureDir0700(sessPath) || !ensureDir0700(runDir) || !ensureDir0700(stateDir)) {
@@ -1508,7 +1518,7 @@ int main(int argc, char** argv) {
             const auto stRes = logos::launcher::runPosixProcess(stCmd);
             if (stRes.exitCode == 0) {
                 lastStatusOut = stRes.stdOut;
-                const std::size_t pos = stRes.stdOut.find("\"instance\":\"shell\"");
+                const std::size_t pos = stRes.stdOut.find("\"instance\":\"" + shell.instance + "\"");
                 if (pos != std::string::npos) {
                     // Scan forward with brace depth tracking from inside the module object.
                     int depth = 1;
@@ -1576,14 +1586,15 @@ int main(int argc, char** argv) {
         // Daemon already running: ensure `"shell"` (`basecamp_shell`) is started if it was stopped.
         logos::launcher::ProcessCommand startShellCmd;
         startShellCmd.program = logosctlPath.string();
-        startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance", "shell"};
+        startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance",
+                              shell.instance};
         (void)logos::launcher::runPosixProcess(startShellCmd);
     }
 
     if (!noWaitWindow) {
         std::string waitErr;
         if (!logos::launcher::waitShellWindow(
-                logosctlPath.string(), sessPath.string(), *linkRootHex, timeoutMs, &waitErr)) {
+                logosctlPath.string(), sessPath.string(), shell, timeoutMs, &waitErr)) {
             return endFailed("shell window did not become ready: " + waitErr);
         }
     }
@@ -1594,7 +1605,7 @@ int main(int argc, char** argv) {
     if (!linkUrl.empty()) {
         std::string linkErr;
         if (!logos::launcher::deliverOpenLink(
-                logosctlPath.string(), sessPath.string(), *linkRootHex, linkUrl, &linkErr)) {
+                logosctlPath.string(), sessPath.string(), shell, linkUrl, &linkErr)) {
             if (stopped()) return endStopped();
             logFailure(sessionDir, "failed to deliver basecamp:// link: " + linkErr);
             result = 1;

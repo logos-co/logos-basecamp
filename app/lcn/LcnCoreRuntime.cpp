@@ -1099,6 +1099,8 @@ std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows() co
                      r.state == QLatin1String("started"));
         r.remote = !r.runtimeId.isEmpty() && !m_runtimeInstanceId.isEmpty() &&
                    r.runtimeId != m_runtimeInstanceId;
+        // What a built-in was before an update is never the one that is meant.
+        if (!r.remote && m_config.names.isFormer(r.instance.toStdString())) continue;
         rows.push_back(std::move(r));
     }
     return rows;
@@ -1120,7 +1122,7 @@ QStringList LcnCoreRuntime::knownModules() const {
     refreshCacheInternal();
     QStringList out;
     for (const auto& m : m_cachedModules) {
-        const QString key = m.instance.isEmpty() ? m.module : m.instance;
+        const QString key = shownName(m);
         if (!key.isEmpty() && !out.contains(key)) out.append(key);
     }
     return out;
@@ -1131,7 +1133,7 @@ QStringList LcnCoreRuntime::loadedModules() const {
     QStringList out;
     for (const auto& m : m_cachedModules) {
         if (!m.running) continue;
-        const QString key = m.instance.isEmpty() ? m.module : m.instance;
+        const QString key = shownName(m);
         if (!key.isEmpty() && !out.contains(key)) out.append(key);
     }
     return out;
@@ -1143,9 +1145,21 @@ bool LcnCoreRuntime::moduleRuns(const QString& module) const {
                        [&module](const ModuleRecordInfo& m) { return m.running && m.module == module; });
 }
 
+QString LcnCoreRuntime::presentName(const QString& name) const {
+    return QString::fromStdString(m_config.names.present(name.toStdString()));
+}
+
+QString LcnCoreRuntime::shownName(const ModuleRecordInfo& m) const {
+    return m.instance.isEmpty() ? m.module : QString::fromStdString(m_config.names.first(m.instance.toStdString()));
+}
+
+bool LcnCoreRuntime::isCalled(const ModuleRecordInfo& m, const QString& name) const {
+    return m.instance == presentName(name) || m.module == name;
+}
+
 QString LcnCoreRuntime::resolveModuleNameFor(const QString& instanceOrModule) const {
     for (const auto& m : m_cachedModules) {
-        if (m.instance == instanceOrModule || m.module == instanceOrModule) {
+        if (isCalled(m, instanceOrModule)) {
             if (!m.module.isEmpty()) return m.module;
         }
     }
@@ -1178,9 +1192,9 @@ bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     // Check if already running (idempotent per ICoreRuntime contract).
     refreshCacheInternal();
     QString modName = name;
-    QString instId = name;
+    QString instId = presentName(name);
     for (const auto& m : m_cachedModules) {
-        if (m.instance == name || m.module == name) {
+        if (isCalled(m, name)) {
             if (m.running) return true;
             if (!m.module.isEmpty()) modName = m.module;
             if (!m.instance.isEmpty()) instId = m.instance;
@@ -1223,9 +1237,9 @@ bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) 
     if (!m_ctl || m_ctl->socketPath().empty()) return false;
     refreshCacheInternal();
     QString modName = name;
-    QString instId = name;
+    QString instId = presentName(name);
     for (const auto& m : m_cachedModules) {
-        if (m.instance == name || m.module == name) {
+        if (isCalled(m, name)) {
             if (!m.module.isEmpty()) modName = m.module;
             if (!m.instance.isEmpty()) instId = m.instance;
             break;
@@ -1257,7 +1271,7 @@ QString LcnCoreRuntime::modulesInfoJson() const {
     QJsonArray arr;
     for (const auto& m : m_cachedModules) {
         QJsonObject obj;
-        obj[QStringLiteral("name")] = m.instance.isEmpty() ? m.module : m.instance;
+        obj[QStringLiteral("name")] = shownName(m);
         obj[QStringLiteral("module")] = m.module;
         obj[QStringLiteral("state")] = m.state;
         obj[QStringLiteral("placement")] = m.placement;
@@ -1281,7 +1295,7 @@ QVariantList LcnCoreRuntime::allStats() const {
     for (const auto& h : stats->hosts) {
         QVariantMap row;
         const QString name =
-            !h.instance.empty() ? QString::fromStdString(h.instance) : QString::fromStdString(h.module);
+            QString::fromStdString(h.instance.empty() ? h.module : m_config.names.first(h.instance));
         row[QStringLiteral("name")] = name;
         row[QStringLiteral("module")] = QString::fromStdString(h.module);
         row[QStringLiteral("pid")] = static_cast<qulonglong>(h.pid);
@@ -1294,7 +1308,8 @@ QVariantList LcnCoreRuntime::allStats() const {
     return out;
 }
 
-bool LcnCoreRuntime::recoverModule(const QString& instance, QString* errorOut) {
+bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
+    const QString instance = presentName(name);
     if (!m_ctl) return false;
     refreshCacheInternal();
     const QString modName = resolveModuleNameFor(instance);
@@ -1318,7 +1333,7 @@ QVariantMap LcnCoreRuntime::getPermissionSettings(const QString& instance, QStri
     if (!m_ctl || m_runtimeInstanceId.isEmpty()) return {};
     // `get_permission_settings_request` uses `target: { runtime_instance_id, module_instance_id }` ([P2-C1]).
     const Value req = GrantBuilder::buildGetPermissionSettingsRequest(
-        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), instance.toStdString()});
+        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), presentName(instance).toStdString()});
     const CtlReply rep = m_ctl->rcCallValue(
         "get_permission_settings",
         req,
@@ -1338,7 +1353,7 @@ bool LcnCoreRuntime::updatePermissionSettings(const QString& instance,
     if (!m_ctl || m_runtimeInstanceId.isEmpty()) return false;
     // `update_permission_settings_request` uses `target: { runtime_instance_id, module_instance_id }` ([P2-C1]).
     const Value req = GrantBuilder::buildUpdatePermissionSettingsRequest(
-        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), instance.toStdString()},
+        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), presentName(instance).toStdString()},
         expectedRevision, permissions);
     const CtlReply rep = m_ctl->rcCallValue("update_permission_settings", req, std::nullopt, 15000);
     if (!rep.ok && errorOut) *errorOut = QString::fromStdString(rep.error_message);
@@ -1381,7 +1396,7 @@ bool LcnCoreRuntime::revokeGrant(const QString& grantId, const QString& /*reason
 
 std::pair<QString, QString> LcnCoreRuntime::cliProviderFor(const QString& moduleOrInstance) const {
     for (const auto& m : m_cachedModules) {
-        if (m.instance == moduleOrInstance || m.module == moduleOrInstance) {
+        if (isCalled(m, moduleOrInstance)) {
             return {m.module.isEmpty() ? moduleOrInstance : m.module, m.instance};
         }
     }
@@ -1609,8 +1624,9 @@ void LcnCoreRuntime::closeAppView(const QString& app) {
     if (const auto pair = viewPairFor(app)) (void)unloadModule(pair->view);
 }
 
-bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString& instance, int timeoutMs,
+bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString& name, int timeoutMs,
                                            QString* errorOut, bool actOnce) {
+    const QString instance = presentName(name);
     if (!m_ctl || m_ctl->socketPath().empty()) {
         if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
         return false;
@@ -2458,7 +2474,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         //      and `<app>_backend -> intents_module` (`invoke_intent`, `get_intent_result`,
         //      `cancel_intent`) via `lcn_call` `grant issue` (revoked by `UninstallOrder`'s
         //      `grantsIssuedByCli`).
-        ops.issueGrants = [ctl, cli, verifiedViews, verifiedBackends, resolvedConsentRoot,
+        ops.issueGrants = [ctl, cli, names = m_config.names, verifiedViews, verifiedBackends, resolvedConsentRoot,
                            resolvedIntentsRoot, resolvedIntentsMethods](
                               const QJsonObject&, const QMap<QString, QString>& createdInstances,
                               QString* err) -> bool {
@@ -2503,7 +2519,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
                             backInst, **resolvedConsentRoot,
                             {QStringLiteral("discover"), QStringLiteral("establish-route"),
                              QStringLiteral("renew-route"), QStringLiteral("call")},
-                            {QStringLiteral("shell")}),
+                            {QString::fromStdString(names.present("shell"))}),
                         20000);
                     if (!r.ok()) {
                         setErr(err, QStringLiteral("consent_prompt grant for %1 failed: %2")
@@ -2522,7 +2538,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
                             backInst, **resolvedIntentsRoot,
                             {QStringLiteral("discover"), QStringLiteral("establish-route"),
                              QStringLiteral("renew-route"), QStringLiteral("call")},
-                            {QStringLiteral("intents")},
+                            {QString::fromStdString(names.present("intents"))},
                             *resolvedIntentsMethods),
                         20000);
                     if (!r.ok()) {

@@ -43,24 +43,30 @@ bool spawnDetachedDaemon(const std::string& program,
                          std::string* errorOut,
                          std::intptr_t* process);
 
+// Where the shell of a session is: its instance's name and the root of its `basecamp_shell_link`.
+struct ShellAddress {
+    std::string linkRootHex;
+    std::string instance = "shell";
+};
+
 // Builds the exact `logosctl call` command for `basecamp_shell_link.open_link`.
 // Guarantees `url=@-` in `args` and places `url` strictly in `stdinBytes`.
 ProcessCommand buildOpenLinkCommand(const std::string& logosctlPath,
                                     const std::string& sessionDir,
-                                    const std::string& linkContractRootHex,
+                                    const ShellAddress& shell,
                                     const std::string& url);
 
 // Builds the exact `logosctl call` command for `basecamp_shell_link.wait_window`.
 ProcessCommand buildWaitWindowCommand(const std::string& logosctlPath,
                                       const std::string& sessionDir,
-                                      const std::string& linkContractRootHex,
+                                      const ShellAddress& shell,
                                       std::uint32_t timeoutMs = 30000u);
 
 // Delivers a `basecamp://` link to `"shell"` via `logosctl call ... open_link url=@-`.
 // Refuses empty URLs or URLs containing NUL/control characters before spawning.
 bool deliverOpenLink(const std::string& logosctlPath,
                      const std::string& sessionDir,
-                     const std::string& linkContractRootHex,
+                     const ShellAddress& shell,
                      const std::string& url,
                      std::string* errorOut = nullptr,
                      const CommandRunner& runner = {});
@@ -68,7 +74,7 @@ bool deliverOpenLink(const std::string& logosctlPath,
 // Waits for `"shell"` to report its window visible via `basecamp_shell_link.wait_window`.
 bool waitShellWindow(const std::string& logosctlPath,
                      const std::string& sessionDir,
-                     const std::string& linkContractRootHex,
+                     const ShellAddress& shell,
                      std::uint32_t timeoutMs = 30000u,
                      std::string* errorOut = nullptr,
                      const CommandRunner& runner = {});
@@ -81,7 +87,7 @@ using UiGroupHostAliveProbe = std::function<bool(bool* queryOk, std::string* err
 struct RelaunchUiGroupSpec {
     std::string logosctlPath;
     std::string sessionDir;
-    std::string linkContractRootHex;
+    ShellAddress shell;
     std::string linkUrl;  // optional `basecamp://app/<pkg>` delivered after relaunch
     std::uint32_t stopWaitMs = 15000u;
     std::uint32_t pollIntervalMs = 50u;

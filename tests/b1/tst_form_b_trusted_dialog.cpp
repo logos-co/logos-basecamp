@@ -362,11 +362,12 @@ void testFormBManagedVsExternalQuitWire() {
         std::string op;
         std::string rcMethod;
         std::string group;
+        std::string instance;
         bool force = false;
     };
     std::vector<RecordedCmd> recorded;
     std::atomic<bool> failFirstStopGroup{false};
-    std::atomic<int> expectedConns{4};
+    std::atomic<int> expectedConns{5};
 
 #if defined(_WIN32)
     WSADATA wsa{};
@@ -430,6 +431,10 @@ void testFormBManagedVsExternalQuitWire() {
             if (const Value* m = cmd->find("method"); m && m->is(Kind::Text)) {
                 rc.rcMethod = std::string(m->text_view());
             }
+            if (const Value* p = cmd->find("params"); p && p->is(Kind::Bytes)) {
+                if (const auto params = logos::sdk::cbor::decode(p->data()); params && params->find("instance"))
+                    rc.instance = std::string(params->find("instance")->text_view());
+            }
             if (const Value* g = cmd->find("group"); g && g->is(Kind::Text)) {
                 rc.group = std::string(g->text_view());
             }
@@ -485,8 +490,12 @@ void testFormBManagedVsExternalQuitWire() {
     // 3. External Form A quit: MUST send `stop_module` (1 call, ZERO `stop-group` / `shutdown_runtime`)
     assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(false, false), ctl));
 
+    // 4. The same after an update of Basecamp: the shell is another instance.
+    assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(false, false), ctl, "shell_g2"));
+
     server.join();
-    assert(recorded.size() == 4);
+    assert(recorded.size() == 5);
+    assert(recorded[3].instance == "shell" && recorded[4].rcMethod == "stop_module" && recorded[4].instance == "shell_g2");
     assert(recorded[0].op == "rc" && recorded[0].rcMethod == "shutdown_runtime");
     assert(recorded[1].op == "stop-group" && recorded[1].group == "ui" && !recorded[1].force);
     assert(recorded[2].op == "stop-group" && recorded[2].group == "ui" && recorded[2].force);

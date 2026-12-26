@@ -9,6 +9,8 @@
 //  - the shell's own requests: `invoke_intent`'s parameters and `get_intent_result`'s answer as the
 //    host's result envelope {ok, data, error}.
 
+#include "../interfaces/InstanceNames.h"
+
 #include <logos/qt/cbor_variant.hpp>
 
 #include <QByteArray>
@@ -112,10 +114,12 @@ inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, cons
 }
 
 // `register_handler`'s parameters for one of IntentsModuleHost::registerHandlers()'s, by the
-// presenter: what the module `name` uses. It provides nothing.
-inline QVariantMap registerHandlerParams(const QString& secret, const QJsonObject& handler) {
+// presenter: what the module `name` uses. It provides nothing. The module knows a built-in by its present instance.
+inline QVariantMap registerHandlerParams(const QString& secret, const QJsonObject& handler,
+                                         const builtin::InstanceNames& names = {}) {
     return {{QStringLiteral("secret"), secret},
-            {QStringLiteral("module_name"), handler.value(QStringLiteral("name")).toString()},
+            {QStringLiteral("module_name"),
+             QString::fromStdString(names.present(handler.value(QStringLiteral("name")).toString().toStdString()))},
             {QStringLiteral("display_name"), handler.value(QStringLiteral("displayName")).toString()},
             {QStringLiteral("provides"), QVariantList{}},
             {QStringLiteral("uses"), handler.value(QStringLiteral("uses")).toArray().toVariantList()}};
@@ -188,9 +192,17 @@ inline QJsonObject pendingItemJson(const QVariantMap& item) {
     return QJsonObject::fromVariantMap(m);
 }
 
-inline QJsonArray pendingItemsJson(const QVariantList& items) {
+// The module names whoever asks, and a provider, by its instance. The host knows a built-in by its first name.
+inline QJsonArray pendingItemsJson(const QVariantList& items, const builtin::InstanceNames& names = {}) {
     QJsonArray out;
-    for (const QVariant& v : items) out.append(pendingItemJson(v.toMap()));
+    for (const QVariant& v : items) {
+        QJsonObject item = pendingItemJson(v.toMap());
+        for (const QString& key : {QStringLiteral("requester"), QStringLiteral("provider")}) {
+            if (item.contains(key))
+                item.insert(key, QString::fromStdString(names.first(item.value(key).toString().toStdString())));
+        }
+        out.append(item);
+    }
     return out;
 }
 

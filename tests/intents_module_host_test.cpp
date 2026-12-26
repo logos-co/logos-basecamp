@@ -1604,6 +1604,23 @@ void TestIntentsModuleHost::pendingRecordsAndOutcomesCrossTheWire()
     QVERIFY(pendingItemJson(rec).value(QStringLiteral("params_invalid")).toBool());
     rec.insert(QStringLiteral("params_cbor"), QByteArray("\xff", 1));
     QVERIFY(pendingItemJson(rec).value(QStringLiteral("params_invalid")).toBool());
+    // The module names a built-in by its present instance, the host by the first name. A former instance is not taken
+    // for the built-in, and an app's name stays.
+    const logos::builtin::InstanceNames names(
+        {{"app_manager_ui_backend", "app_manager_ui_backend_g2", {{"app_manager_ui_backend", {}}}}});
+    const QJsonArray rows = pendingItemsJson(
+        {QVariantMap{{QStringLiteral("requester"), QStringLiteral("app_manager_ui_backend_g2")},
+                     {QStringLiteral("provider"), QStringLiteral("wallet_backend")}},
+         QVariantMap{{QStringLiteral("requester"), QStringLiteral("wallet_backend")}}}, names);
+    QCOMPARE(rows.at(0).toObject().value(QStringLiteral("requester")).toString(), QStringLiteral("app_manager_ui_backend"));
+    QCOMPARE(rows.at(0).toObject().value(QStringLiteral("provider")).toString(), QStringLiteral("wallet_backend"));
+    QCOMPARE(rows.at(1).toObject().value(QStringLiteral("requester")).toString(), QStringLiteral("wallet_backend"));
+    QVERIFY(!rows.at(1).toObject().contains(QStringLiteral("provider")));
+    const QJsonObject handler{{QStringLiteral("name"), QStringLiteral("app_manager_ui_backend")}};
+    QCOMPARE(registerHandlerParams(QStringLiteral("s"), handler, names).value(QStringLiteral("module_name")).toString(),
+             QStringLiteral("app_manager_ui_backend_g2"));
+    QCOMPARE(registerHandlerParams(QStringLiteral("s"), handler).value(QStringLiteral("module_name")).toString(),
+             QStringLiteral("app_manager_ui_backend"));
 
     // invoke_intent: the params as CBOR, none when there are none.
     auto p = invokeIntentParams(QStringLiteral("apps.open"), {});

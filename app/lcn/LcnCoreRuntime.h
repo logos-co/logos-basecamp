@@ -10,6 +10,7 @@
 #include "UninstallOrder.h"
 #include "ViewConnection.h"
 #include "ViewPairs.h"
+#include "../interfaces/InstanceNames.h"
 
 #include <QObject>
 #include <QProcess>
@@ -93,6 +94,8 @@ struct NodeConnectionConfig {
     // configuration declaration CBOR path for pre-write `ViewPackageVerifier` checks.
     QString pmStateDir;
     QString qtViewConfigDeclPath;
+    // What the built-ins are called in this session, where an update gave one another instance.
+    logos::builtin::InstanceNames names;
 };
 
 struct ModuleRecordInfo {
@@ -330,6 +333,10 @@ private:
     std::optional<std::vector<ModuleRecordInfo>> readModuleRows() const;
     std::optional<std::uint64_t> queryExecutionRevision(const QString& instance) const;
     QString resolveModuleNameFor(const QString& instanceOrModule) const;
+    // Basecamp knows a built-in by its first name, the Runtime by its present instance.
+    QString presentName(const QString& name) const;
+    QString shownName(const ModuleRecordInfo& m) const;
+    bool isCalled(const ModuleRecordInfo& m, const QString& name) const;
     QString resolveBinary(const QString& overridePath, const QString& name) const;
     QString resolveCompanionLib(const QString& overridePath, const QString& libBaseName) const;
 

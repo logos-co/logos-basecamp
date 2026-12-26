@@ -69,6 +69,39 @@ Value makeProviderDiscoverScope(const std::array<std::uint8_t, 32>& contractRoot
 
 }  // namespace
 
+void useNames(DaemonConfigSpec& spec, logos::builtin::InstanceNames names) {
+    const auto now = [&names](std::string& name) { name = names.present(name); };
+    const auto allNow = [&now](std::vector<std::string>& list) {
+        for (std::string& name : list) now(name);
+        std::sort(list.begin(), list.end());
+    };
+    now(spec.shell.instance);
+    for (CompanionModuleSpec& m : spec.extraModules) {
+        now(m.instance);
+        if (m.stateAssignment) now(*m.stateAssignment);
+    }
+    for (BuiltInQ5ViewSpec& v : spec.builtInQ5Views) {
+        now(v.viewInstance);
+        now(v.backendInstance);
+    }
+    if (spec.packageManager) {
+        now(spec.packageManager->storageInstance);
+        for (auto& [binding, instance] : spec.packageManager->extraStorageBindings) now(instance);
+        allNow(spec.packageManager->extraReaders);
+    }
+    if (spec.intentsPolicy) {
+        now(spec.intentsPolicy->instance);
+        allNow(spec.intentsPolicy->invokeIntentCallers);
+    }
+    if (spec.pmReadPolicy) allNow(spec.pmReadPolicy->readers);
+    if (spec.storageFetchReadPolicy) {
+        allNow(spec.storageFetchReadPolicy->providers);
+        allNow(spec.storageFetchReadPolicy->readers);
+    }
+    spec.shellConfig.builtInInstances = names;
+    spec.names = std::move(names);
+}
+
 std::vector<Value> DaemonConfigBuilder::sortCanonicalSet(std::vector<Value> items) {
     struct EncItem {
         std::vector<std::uint8_t> bytes;
@@ -98,6 +131,33 @@ std::vector<std::uint8_t> DaemonConfigBuilder::encodeShellConfig(const ShellConf
         std::vector<Value> backends;
         for (const auto& backend : cfg.builtInBackends) backends.push_back(Value::text(backend));
         entries.push_back(Entry{Value::text("built_in_backends"), Value::array(std::move(backends))});
+    }
+    if (!cfg.builtInInstances.all().empty()) {
+        std::vector<Value> named;
+        for (const auto& n : cfg.builtInInstances.all()) {
+            std::vector<Value> former;
+            for (const auto& f : n.former) {
+                std::vector<Value> providers;
+                for (const auto& p : f.providers) {
+                    providers.push_back(Value::map({
+                        Entry{Value::text("contract"),
+                              Value::bytes(std::vector<std::uint8_t>(p.contract.begin(), p.contract.end()))},
+                        Entry{Value::text("provider"), Value::text(p.id)},
+                    }));
+                }
+                former.push_back(Value::map({
+                    Entry{Value::text("instance"), Value::text(f.instance)},
+                    Entry{Value::text("providers"), Value::array(std::move(providers))},
+                }));
+            }
+            std::vector<Entry> one = {
+                Entry{Value::text("first"), Value::text(n.first)},
+                Entry{Value::text("former"), Value::array(std::move(former))},
+            };
+            if (!n.present.empty()) one.push_back(Entry{Value::text("present"), Value::text(n.present)});
+            named.push_back(Value::map(std::move(one)));
+        }
+        entries.push_back(Entry{Value::text("built_in_instances"), Value::array(std::move(named))});
     }
     entries.push_back(Entry{Value::text("cli_socket"), Value::text(cfg.cliSocket)});
     entries.push_back(Entry{Value::text("ctl_socket"), Value::text(cfg.ctlSocket)});
@@ -265,7 +325,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     std::vector<Value> uiGroupMembers;
     if (!spec.qtHostPath.empty()) {
         hostAssignments.push_back(Value::map({
-            Entry{Value::text("instance"), Value::text(kShellInstance)},
+            Entry{Value::text("instance"), Value::text(spec.shell.instance)},
             Entry{Value::text("module"), Value::text(kShellModule)},
             Entry{Value::text("program"), Value::text(kQtHostProgram)},
         }));
@@ -300,7 +360,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
         impls.push_back(makeSchemaCommitment(spec.shell.consentRoot));
         impls.push_back(makeSchemaCommitment(spec.shell.linkRoot));
         shellMod.push_back(Entry{Value::text("implements"), Value::array(std::move(impls))});
-        shellMod.push_back(Entry{Value::text("instance"), Value::text(kShellInstance)});
+        shellMod.push_back(Entry{Value::text("instance"), Value::text(spec.shell.instance)});
         shellMod.push_back(Entry{Value::text("module"), Value::text(kShellModule)});
         shellMod.push_back(Entry{Value::text("primary_contract"), makeSchemaCommitment(spec.shell.primaryRoot)});
         shellMod.push_back(Entry{
@@ -308,13 +368,13 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Value::bytes(encodeShellConfig(spec.shellConfig)),
         });
         modules.push_back(Value::map(std::move(shellMod)));
-        startInstances.push_back(Value::text(kShellInstance));
+        startInstances.push_back(Value::text(spec.shell.instance));
     }
 
     // 3b. Companion / extra modules (`local_store`, `https_fetch`, `intents`, built-in backends, etc.).
     std::set<std::string> pmReaderSet;
     pmReaderSet.insert(kCliInstance);
-    pmReaderSet.insert(kShellInstance);
+    pmReaderSet.insert(spec.shell.instance);
 
     std::vector<std::string> consentCallers;
 
@@ -343,9 +403,9 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             modEntries.push_back(Entry{Value::text("primary_contract"),
                                        makeSchemaCommitment(*cm.primaryContract)});
         }
-        if (!cm.provisionedConfig.empty()) {
+        if (cm.provisioned) {
             modEntries.push_back(Entry{Value::text("provisioned_configuration"),
-                                       Value::bytes(cm.provisionedConfig)});
+                                       Value::bytes(logos::sdk::cbor::encode(cm.provisioned(spec.names)))});
         }
         if (cm.stateAssignment.has_value()) {
             modEntries.push_back(Entry{Value::text("state_assignment"), Value::text(*cm.stateAssignment)});
@@ -464,7 +524,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             grpEntries.push_back(Entry{Value::text("allow_runtime_admission"), Value::boolean(true)});
         }
         grpEntries.push_back(Entry{Value::text("allow_solo_fallback"), Value::boolean(false)});
-        grpEntries.push_back(Entry{Value::text("bootstrap_member"), Value::text(kShellInstance)});
+        grpEntries.push_back(Entry{Value::text("bootstrap_member"), Value::text(spec.shell.instance)});
         grpEntries.push_back(Entry{
             Value::text("controls"),
             Value::array({Value::map({
@@ -528,7 +588,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`).
     //     NEVER `call`/`establish-route`/`renew-route` on `consent_prompt` (`B1-C3`, `G1263`)!
     const Value cliSubj = instanceSubject(kCliInstance);
-    const Value shellSubj = instanceSubject(kShellInstance);
+    const Value shellSubj = instanceSubject(spec.shell.instance);
     rules.push_back(Value::map({
         Entry{Value::text("grants"), Value::map({})},
         Entry{Value::text("kind"), Value::text("inspect")},
@@ -544,9 +604,10 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     // were mistakenly targeted at them.
     {
         std::vector<Value> deniedInstances;
-        for (const char* inst : {"authority", "lcn_call", "logosctl", "orchestrator", "package_manager", "shell"}) {
+        for (const char* inst : {"authority", "lcn_call", "logosctl", "orchestrator", "package_manager"}) {
             deniedInstances.push_back(Value::text(inst));
         }
+        deniedInstances.push_back(Value::text(spec.shell.instance));
         rules.push_back(Value::map({
             Entry{Value::text("code"), Value::text("consumer-denied")},
             Entry{Value::text("kind"), Value::text("deny")},
@@ -642,7 +703,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
             Entry{Value::text("contract"), makeSchemaCommitment(spec.shell.linkRoot)},
             Entry{Value::text("kind"), Value::text("provider-access")},
-            Entry{Value::text("providers"), instanceSubject(kShellInstance)},
+            Entry{Value::text("providers"), instanceSubject(spec.shell.instance)},
         }));
         rules.push_back(Value::map({
             Entry{Value::text("kind"), Value::text("allow")},
@@ -739,7 +800,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     // 4d. Optional explicit `consent_prompt` caller rules for configured companion backends
     //     (NEVER `lcn_call`, and NEVER setting `commitment`!).
     for (const auto& callerInst : consentCallers) {
-        if (callerInst == kCliInstance || callerInst == kShellInstance) continue;
+        if (callerInst == kCliInstance || callerInst == spec.shell.instance) continue;
         std::vector<Value> cScopes;
         cScopes.push_back(makeProviderDiscoverScope(spec.shell.consentRoot));
         cScopes.push_back(Value::map({

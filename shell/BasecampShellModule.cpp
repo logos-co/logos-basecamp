@@ -750,6 +750,21 @@ private:
 
 }  // namespace
 
+// What the launcher says that the built-ins are called in this session.
+logos::builtin::InstanceNames namesOf(const ::basecamp_shell_config::Config& config) {
+    std::vector<logos::builtin::InstanceNames::Named> all;
+    for (const auto& b : config.built_in_instances.value_or({})) {
+        logos::builtin::InstanceNames::Named named{b.first, b.present.value_or(""), {}};
+        for (const auto& f : b.former) {
+            logos::builtin::InstanceNames::Former former{f.instance, {}};
+            for (const auto& p : f.providers) former.providers.push_back({p.contract, p.provider});
+            named.former.push_back(std::move(former));
+        }
+        all.push_back(std::move(named));
+    }
+    return logos::builtin::InstanceNames(std::move(all));
+}
+
 class ShellWindowController final : public QObject {
     Q_OBJECT
 
@@ -759,12 +774,14 @@ public:
                           const lcn_trusted_qt_host_v1_t* hostTable)
         : QObject(nullptr),
           m_config(config),
+          m_names(namesOf(config)),
           m_hostTable(hostTable),
           m_formBHost(resolveFormBHostTable()),
           m_useFormB(shouldUseFormBGroup(m_formBHost)),
           m_nodeMode(nodeModeString(config.node_mode)) {
         m_runtime = std::make_unique<ShellRuntimeAdapter>(
             services, config.ctl_socket, m_nodeMode, this, m_useFormB);
+        m_runtime->setNames(m_names);
 
         // [Q4-C1, G1266] Under Form B shared host group `"ui"`, `FormBEmbedder::start()` MUST
         // register synchronously inside `_basecamp_shell_init` (on the Qt GUI thread) so
@@ -1040,6 +1057,7 @@ private:
         nodeCfg.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
         nodeCfg.sessionDir = QString::fromStdString(m_config.session_dir);
         nodeCfg.pmStateDir = QString::fromStdString(m_config.pm_state_dir);
+        nodeCfg.names = m_names;
         m_core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(nodeCfg));
         m_core->start();
 
@@ -1105,7 +1123,7 @@ private:
         if (QFileInfo::exists(intentsDescPath) && QFileInfo::exists(intentsRootPath) && m_runtime) {
             QPointer<ShellRuntimeAdapter> rt(m_runtime.get());
             m_intentsHost = new IntentsModuleHost(
-                [rt](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
+                [rt, names = m_names](const QString& method, const QVariantList& args, IntentsModuleHost::Reply reply) {
                     auto finishJson = [&reply](const QVariantMap& map) {
                         reply(QString::fromUtf8(
                             QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
@@ -1144,7 +1162,7 @@ private:
                     } else if (method == QLatin1String("register_handler")) {
                         params = logos::intents::registerHandlerParams(
                             args.value(0).toString(),
-                            QJsonDocument::fromJson(args.value(1).toString().toUtf8()).object());
+                            QJsonDocument::fromJson(args.value(1).toString().toUtf8()).object(), names);
                     } else if (method == QLatin1String("next_work")) {
                         rpcMethod = QStringLiteral("list_pending_intents");
                         if (!args.isEmpty()) params.insert(QStringLiteral("secret"), args.at(0).toString());
@@ -1162,7 +1180,8 @@ private:
                             ? QJsonDocument::fromJson(args.at(2).toString().toUtf8()).object().toVariantMap()
                             : QVariantMap{};
                         const auto p = logos::intents::invokeIntentParams(
-                            args.size() > 1 ? args.at(1).toString() : QString(), asked, args.value(3).toString());
+                            args.size() > 1 ? args.at(1).toString() : QString(), asked,
+                            QString::fromStdString(names.present(args.value(3).toString().toStdString())));
                         if (!p) {
                             finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("bad_request")}});
                             return;
@@ -1199,7 +1218,7 @@ private:
                         || method == QLatin1String("request_result");
                     rt->callIntentsAsync(
                         rpcMethod.toStdString(), std::move(*enc),
-                        [method, rpcMethod, asking, reply = std::move(reply)](
+                        [method, rpcMethod, asking, names, reply = std::move(reply)](
                             bool ok, std::vector<std::uint8_t> respCbor, std::string err) {
                             auto finish = [&reply](const QVariantMap& map) {
                                 reply(QString::fromUtf8(
@@ -1232,7 +1251,7 @@ private:
                             if (method == QLatin1String("next_work")) {
                                 QJsonObject out{{QStringLiteral("ok"), true},
                                                 {QStringLiteral("items"),
-                                                 logos::intents::pendingItemsJson(res.value(QStringLiteral("items")).toList())}};
+                                                 logos::intents::pendingItemsJson(res.value(QStringLiteral("items")).toList(), names)}};
                                 reply(QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact)));
                                 return;
                             }
@@ -1525,6 +1544,7 @@ private:
     }
 
     ::basecamp_shell_config::Config m_config;
+    logos::builtin::InstanceNames m_names;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     const lcn_form_b_host_v1_t* m_formBHost = nullptr;
     bool m_useFormB = false;
