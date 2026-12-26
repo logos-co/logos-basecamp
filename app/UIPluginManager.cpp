@@ -389,10 +389,7 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     logos::views::IViewSurfaceHost* surface = m_surfaces.take(moduleName);
 
     if (widget) emit pluginWindowRemoveRequested(widget);
-    if (surface) {
-        surface->unload();
-        surface->deleteLater();
-    }
+    if (surface) letGo(surface);
     if (widget) widget->deleteLater();
 
     unloadModuleBackendOf(moduleName);
@@ -414,6 +411,15 @@ void UIPluginManager::unloadUiModuleImpl(const QString& moduleName)
     }
 }
 
+// The loader names an app, not a surface, when it says that a view ended: what an old surface still reports until it
+// is deleted would close the view that took its place.
+void UIPluginManager::letGo(logos::views::IViewSurfaceHost* surface)
+{
+    surface->disconnect(m_pluginLoader);
+    surface->unload();
+    surface->deleteLater();
+}
+
 void UIPluginManager::teardownUiPluginWidget(const QString& moduleName)
 {
     if (!m_surfaces.contains(moduleName) && !m_uiModuleWidgets.contains(moduleName))
@@ -423,10 +429,7 @@ void UIPluginManager::teardownUiPluginWidget(const QString& moduleName)
     logos::views::IViewSurfaceHost* surface = m_surfaces.take(moduleName);
 
     if (widget) emit pluginWindowRemoveRequested(widget);
-    if (surface) {
-        surface->unload();
-        surface->deleteLater();
-    }
+    if (surface) letGo(surface);
     if (widget) widget->deleteLater();
 
     unloadModuleBackendOf(moduleName);

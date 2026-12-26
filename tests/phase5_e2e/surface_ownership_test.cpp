@@ -24,6 +24,7 @@ struct Record {
     int stops = 0;
     bool destroyed = false;
     bool destroyedOpen = false;  // destroyed by someone who had not unloaded it first
+    bool deletedLate = false;    // deleteLater() waits, as it does while a nested event loop runs
 };
 
 class FakeSurface final : public logos::views::IViewSurfaceHost {
@@ -59,6 +60,10 @@ public:
     }
     void fail(const QString& why) { emit surfaceFailed(m_app, why); }
     void crash() { emit surfaceCrashed(m_app, 0); }
+
+    bool event(QEvent* e) override {
+        return (e->type() == QEvent::DeferredDelete && m_record->deletedLate) || IViewSurfaceHost::event(e);
+    }
 
 private:
     std::shared_ptr<Record> m_record;
@@ -191,6 +196,42 @@ private slots:
         QCOMPARE(old->unloads, 1);
         QVERIFY(m_manager->stoppedApps().isEmpty());
         QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
+    }
+
+    void anOldViewTakesNothingFromTheOneAfterIt_data() {
+        QTest::addColumn<bool>("uninstalled");
+        QTest::addColumn<bool>("crashes");
+        for (const bool uninstalled : {false, true})
+            for (const bool crashes : {false, true})
+                QTest::addRow("%s, then it %s", uninstalled ? "uninstalled" : "closed", crashes ? "ends" : "fails")
+                    << uninstalled << crashes;
+    }
+
+    // The old view still says something once a new one of the same name is held.
+    void anOldViewTakesNothingFromTheOneAfterIt() {
+        QFETCH(bool, uninstalled);
+        QFETCH(bool, crashes);
+        m_surface->becomeReady();
+        const auto oldRecord = m_record;
+        const QPointer<FakeSurface> old = m_surface;
+        oldRecord->deletedLate = true;
+        if (uninstalled) m_manager->teardownUiPluginWidget(kApp);
+        else m_manager->unloadUiModule(kApp);
+        QCOMPARE(oldRecord->unloads, 1);
+        startLoading();
+        QVERIFY(m_surface != old);
+        m_surface->becomeReady();
+
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        QSignalSpy stopped(m_manager.get(), &UIPluginManager::appBackendStopped);
+        QVERIFY(old);
+        if (crashes) old->crash();
+        else old->fail(QStringLiteral("too late"));
+        letTheLoopRun();
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
+        QCOMPARE(m_record->unloads + m_record->stops, 0);
+        QCOMPARE(notice.count() + stopped.count(), 0);
+        QVERIFY(m_manager->stoppedApps().isEmpty());
     }
 
     void anAppOpensAgainAfterItsViewFailed() {

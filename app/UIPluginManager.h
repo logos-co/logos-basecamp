@@ -128,6 +128,7 @@ private:
     QString resolveQmlViewPath(const QVariantMap& meta) const;
     QString backendModuleOf(const QVariantMap& meta) const;
     void openStartupApps();
+    void letGo(logos::views::IViewSurfaceHost* surface);
     bool hasBackendPlugin(const QString& name) const;
     QStringList loadedCoreModules() const;
     QStringList loadedDependentsOf(const QString& name) const;
