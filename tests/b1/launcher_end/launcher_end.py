@@ -295,6 +295,18 @@ def test():
         session.ctl("daemon", "stop", "--wait")
         session.nothing_left()
 
+    @step("stopped as soon as the window is there, six times: it still opens")
+    def _(session):
+        # Where the views share one process, logosd may not take such an end for a crash of the shell (G1462): after five
+        # it would not start it again. It does not see each of them as one, so its count is looked at too.
+        groups = session.dir + "/state/host-groups.cbor"
+        for number in range(1, 8):
+            session.starts()
+            if os.path.exists(groups):
+                with open(groups, "rb") as f:
+                    counted = f.read().partition(b"bootstrap_crashes")[2][:1]
+                assert counted == b"\0", f"after stop {number} the count of crashes is {counted.hex() or 'not there'}"
+
     @step("a shell that cannot start")
     def _(session):
         with no_shell_host(), session.start() as s:
