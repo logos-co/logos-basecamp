@@ -47,7 +47,7 @@ struct KnownApp {
     std::vector<std::string> modules;
     std::map<std::string, std::string> contracts;   // by name: the root, in hex
     bool there = false;
-    std::set<std::string> undescribed;   // of those roots: no line can be read for them, since the description is missing
+    std::set<std::string> undescribed;   // of those roots: the reader does not have them, so no line gives a rule for one
 };
 
 // One line of the file, as the reader tells of it.

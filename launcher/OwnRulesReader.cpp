@@ -115,10 +115,7 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
         for (const std::string& m : a.modules)
             if (isWord(m) && !isBuiltIn(m)) app.modules.push_back(m);
         for (const auto& [name, root] : a.contracts)
-            if (isWord(name) && !isBuiltIn(name) && builtIns.contracts.count(name) == 0u) {
-                app.contracts.emplace(name, root);
-                if (!isDescribed(root)) app.undescribed.insert(root);
-            }
+            if (isWord(name) && !isBuiltIn(name) && builtIns.contracts.count(name) == 0u) app.contracts.emplace(name, root);
         out.push_back(std::move(app));
     }
     for (const InstanceState& i : *there) {
@@ -136,6 +133,11 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
         else if (fit.size() == 1u) out[fit.front()].there = true;
         else if (isWord(i.module)) out.push_back({{i.package, {}}, {i.module}, {}, true, {}});   // nobody says who signed it
     }
+    std::set<std::string> inTable;
+    for (const NamedContract& c : contracts(builtIns, out)) inTable.insert(c.root);
+    for (KnownApp& a : out)
+        for (const auto& [name, root] : a.contracts)
+            if (inTable.count(root) == 0u) a.undescribed.insert(root);
     return out;
 }
 

@@ -186,6 +186,32 @@ void whatTheTableHas() {
     assert(!own.lines(kNames, {}, &why) && why.find("another form") != std::string::npos);
 }
 
+// The reader takes 256 contracts. A version past them gets no rule, so it is none that the rules cover.
+void moreVersionsThanTheReaderTakes() {
+    Folder f;
+    const auto rootOf = [](std::size_t n) {
+        std::string out;
+        for (int i = 0; i < 16; ++i) out += {"0123456789abcdef"[n >> 8u], "0123456789abcdef"[(n >> 4u) & 15u], "0123456789abcdef"[n & 15u], 'f'};
+        return out;
+    };
+    std::vector<SeenApp> versions;
+    for (std::size_t n = 0; n < 300u; ++n) {
+        versions.push_back({"chat", std::to_string(n), kKey, n == 0u, {"chat_ui"}, {{"chat_ui", rootOf(n)}}});
+        f.put("known-contracts/" + rootOf(n) + ".lcnbd", "x");
+    }
+    f.list(versions);
+    f.instances = {there("m-1-1", "chat_ui", "chat", "0")};
+    std::string why;
+    auto r = f.reader();
+    const auto apps = r.apps(kNames, &why);
+    assert(apps && apps->size() == 300u);
+    // One is Basecamp's. Of the app's 255 are left: the installed one, and of the others the newest.
+    for (std::size_t n = 0; n < 300u; ++n) assert(((*apps)[n].undescribed == std::set<std::string>{rootOf(n)}) == (n > 0u && n < 46u));
+    f.put("own-changes", "policy add-rule --kind=deny --subject-module=chat_ui --action=call --contract=intents_module\n");
+    assert(r.functions().lines(kNames, {}, &why));
+    EQ(f.program.lastTable.find("contracts")->items().size(), std::size_t(256));
+}
+
 void wordsAndRules() {
     Folder f;
     std::string why;
@@ -314,6 +340,7 @@ void theFiles() {
 int main() {
     whichAppsThereAre();
     whatTheTableHas();
+    moreVersionsThanTheReaderTakes();
     wordsAndRules();
     whatIsAdded();
     theFiles();
