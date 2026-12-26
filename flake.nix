@@ -1468,6 +1468,14 @@ PY
             echo "the two instances of basecamp-installer-common are at different revisions"; exit 1; }
           echo "$apps" > $out
         '';
+        # The launcher tells the last logosd's crash from this one's by the Runtime's own sentence: a relock of the core
+        # that changes the words goes red here.
+        crash-words = pkgs.runCommand "logos-basecamp-crash-words" { } ''
+          words='the Runtime ended without completing shutdown'
+          grep -F "$words" ${./launcher/main.cpp}
+          grep -rF "\"$words\"" ${logos-core-nim}/src/logos_core/runtime > $out
+          cat $out
+        '';
       } // lib.optionalAttrs pkgs.stdenv.isLinux {
         glibc-gate = self.packages.${system}.glibc-gate;
         glibc-gate-negative = self.packages.${system}.glibc-gate-negative;

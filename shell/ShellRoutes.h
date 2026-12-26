@@ -110,7 +110,7 @@ private:
         std::uint64_t number = 0;  // of the subscription, so that a late end changes nothing
     };
     bool take(std::size_t i);
-    void again(std::size_t i, const logos::sdk::Failure& why);
+    void again(std::size_t i, const logos::sdk::Failure& why, ::lcn::route_keeper::Pauses::After after);
 
     const logos::sdk::RouteSet& m_set;
     Pause m_pause;

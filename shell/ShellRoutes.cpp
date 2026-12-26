@@ -122,22 +122,25 @@ bool RuntimeEvents::take(std::size_t i)
         },
         [here = m_here, i, number](ErrorCode code) {
             here->post([i, number, code](RuntimeEvents& all) {
-                if (!all.m_all.empty() && all.m_all[i].number == number) all.again(i, Failure(code, "it ended"));
+                if (!all.m_all.empty() && all.m_all[i].number == number) {
+                    all.again(i, Failure(code, "it ended"), Pauses::use_failed(code));
+                }
             });
         });
     if (!sub) {
-        again(i, sub.error());
+        again(i, sub.error(), Pauses::open_refused(sub.error().code));
         return false;
     }
     one.sub = std::move(*sub);
     return true;
 }
 
-void RuntimeEvents::again(std::size_t i, const Failure& why)
+// An end is another word than a refusal: the Runtime and the SDK end a subscription with MODULE_ERROR when more events
+// wait than they keep, and expect that it is made again and the state read.
+void RuntimeEvents::again(std::size_t i, const Failure& why, Pauses::After after)
 {
     One& one = m_all[i];
     one.sub = {};
-    const auto after = Pauses::open_refused(why.code);
     const std::uint64_t ms = after == Pauses::After::Later ? Pauses::later(one.tries) : Pauses::denied(one.tries);
     qWarning().noquote() << "basecamp_shell: subscribe_rc" << QString::fromStdString(one.event)
                          << "failed:" << text(why)

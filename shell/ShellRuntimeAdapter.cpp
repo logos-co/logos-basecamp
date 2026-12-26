@@ -699,7 +699,8 @@ void ShellRuntimeAdapter::keepIntentsRoute(const QString& lcnbdPath, const QStri
 void ShellRuntimeAdapter::openIntentsRoute() {
     if (!m_intentsRequest || m_shuttingDown.load(std::memory_order_acquire)) return;
     std::optional<logos::sdk::RouteProviderAddress> wanted = m_intentsRequest->provider;
-    if (auto rec = findByInstance(QStringLiteral("intents")); rec && !rec->providerId.isEmpty()) {
+    const auto rec = findByInstance(QStringLiteral("intents"));
+    if (rec && !rec->providerId.isEmpty()) {
         const std::string id = rec->providerId.toStdString();
         if (!wanted || wanted->provider != id) {
             wanted.emplace();
@@ -708,7 +709,11 @@ void ShellRuntimeAdapter::openIntentsRoute() {
             m_intents.reset();
         }
     }
-    if (m_intents) return;
+    if (m_intents) {
+        // It runs, perhaps started again by somebody else: without this it would be found at the keeper's next pause.
+        if (rec && rec->running) m_intents->askAgain();
+        return;
+    }
     m_intentsRequest->provider = std::move(wanted);
     KeptRoute::Options options;
     options.always = true;

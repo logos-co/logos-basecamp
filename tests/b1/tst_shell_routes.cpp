@@ -99,7 +99,7 @@ struct ControlEvents {
         }
         for (const Sub& s : to) s.handler(event.c_str(), payload.data(), payload.size(), s.ud);
     }
-    void ends(const std::string& event)
+    void ends(const std::string& event, logos_error_code_t why = LOGOS_ERR_TRANSPORT)
     {
         std::vector<logos_subscription_id_t> ids;
         {
@@ -107,7 +107,7 @@ struct ControlEvents {
             for (const auto& [id, s] : subs) if (s.event == event) ids.push_back(id);
             for (const auto id : ids) subs.erase(id);
         }
-        for (const auto id : ids) end(id, LOGOS_ERR_TRANSPORT, endUd);
+        for (const auto id : ids) end(id, why, endUd);
     }
 };
 
@@ -293,6 +293,13 @@ void testRuntimeEventsAreSubscribedAgain()
     s.control.send("two", {0xa0});
     assert(comes([&] { return heard == 3; }));
 
+    // The Runtime ends one so when more events wait than it keeps, and expects the state to be read again.
+    pauses.clear();
+    s.control.ends("one", LOGOS_ERR_MODULE);
+    assert(comes([&] { return missed == 4; }));
+    assert(s.control.count("one") == 1 && s.control.count("two") == 1);
+    assert((pauses == std::vector<std::uint64_t>{1000}));
+
     // A contract that has no such event does not get one by asking again.
     pauses.clear();
     s.control.refuse = 1;
@@ -300,7 +307,7 @@ void testRuntimeEventsAreSubscribedAgain()
     s.control.ends("one");
     assert(comes([&] { return pauses.size() == 1; }));
     runFor(20);
-    assert(pauses.size() == 1 && missed == 3 && s.control.count("one") == 0);
+    assert(pauses.size() == 1 && missed == 4 && s.control.count("one") == 0);
 }
 
 }  // namespace
