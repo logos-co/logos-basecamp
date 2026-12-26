@@ -52,11 +52,7 @@ protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
-    // Called from QML when the combined visibility of the three overlay
-    // dialogs flips. Toggles mouse-event passthrough on the overlay
-    // QQuickWidget: transparent when no dialog is open, so the sidebar and
-    // content still receive clicks, intercepting when one is.
-    void onOverlayActiveChanged(bool active);
+    void updateOverlay();
     void onSidebarTooltipRequested(const QString& text, qreal y);
     void onOnboardingFinished();
     void onOnlineChanged();
@@ -107,12 +103,8 @@ private:
     // Content views (QML for Settings)
     QQuickWidget* m_contentWidget;
 
-    // Full-window overlay for the dependency-aware dialogs
-    // (missing-deps popup, cascade-unload/uninstall confirmations).
-    // Lives outside the content stack so it's visible regardless of
-    // which stack page is current — previously the dialogs were
-    // anchored inside m_contentWidget and never rendered while the
-    // Apps/MDI screen was active.
+    // Full-window overlay for the toasts and the sidebar's tooltip. Lives outside the content stack, so it is visible
+    // regardless of which stack page is current.
     QQuickWidget* m_overlayWidget;
 
     // First-run onboarding, over the whole window until it finishes; null

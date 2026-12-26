@@ -320,19 +320,16 @@ void MainContainer::setupUi()
     m_overlayWidget->setAttribute(Qt::WA_AlwaysStackOnTop);
     m_overlayWidget->setAttribute(Qt::WA_TranslucentBackground);
     m_overlayWidget->setClearColor(Qt::transparent);
-    // Start transparent-to-input so the user can interact with the
-    // normal UI; flipped off in onOverlayActiveChanged while a dialog
-    // is visible so the dialog itself can receive clicks.
-    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_overlayWidget->setObjectName(QStringLiteral("basecamp.overlay"));
     m_overlayWidget->rootContext()->setContextProperty("backend", m_host->backendObject());
     ShellDevQml::load(m_overlayWidget,
         QUrl(QStringLiteral("qrc:/qt/qml/Basecamp/Shell/Basecamp/Shell/OverlayDialogs.qml")),
         [this](QObject* root) {
             Logos::ThemeManager::followViewWidth(qobject_cast<QQuickItem*>(root));
-            connect(root, SIGNAL(overlayActiveChanged(bool)),
-                    this, SLOT(onOverlayActiveChanged(bool)));
+            connect(root, SIGNAL(overlayActiveChanged()), this, SLOT(updateOverlay()));
+            connect(root, SIGNAL(toastsRectChanged()), this, SLOT(updateOverlay()));
         });
-    m_overlayWidget->setVisible(false);
+    updateOverlay();
 
     // === FIRST-RUN ONBOARDING (QML) ===
     // Until the user has chosen how apps download, the backend holds back the
@@ -440,16 +437,20 @@ void MainContainer::onOnboardingFinished()
     m_onboardingWidget->deleteLater();
 }
 
-void MainContainer::onOverlayActiveChanged(bool active)
+// It shows while it has something to show. A tooltip takes no clicks; of a toast only its own area does, so the sidebar
+// and the content stay usable.
+void MainContainer::updateOverlay()
 {
     if (!m_overlayWidget) return;
-    // When a dialog is open, the overlay must catch the click on the
-    // Cancel/Continue buttons — so make it opaque to input. When no
-    // dialog is showing, pass every click through to the sidebar /
-    // content behind it.
-    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, !active);
-    m_overlayWidget->setVisible(active);
-    if (active) m_overlayWidget->raise();
+    const QObject* root = m_overlayWidget->rootObject();
+    const bool tooltip = root && !root->property("sidebarTooltipText").toString().isEmpty();
+    const bool toast = root && root->property("overlayActive").toBool();
+    const QRect area = toast && !tooltip ? root->property("toastsRect").toRectF().toAlignedRect() : QRect();
+    m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, area.isEmpty());
+    if (area.isEmpty()) m_overlayWidget->clearMask();
+    else m_overlayWidget->setMask(QRegion(area));
+    m_overlayWidget->setVisible(tooltip || toast);
+    if (tooltip || toast) m_overlayWidget->raise();
 }
 
 void MainContainer::onSidebarTooltipRequested(const QString& text, qreal y)
@@ -459,10 +460,7 @@ void MainContainer::onSidebarTooltipRequested(const QString& text, qreal y)
     if (!overlayRoot) return;
     overlayRoot->setProperty("sidebarTooltipText", text);
     overlayRoot->setProperty("sidebarTooltipY", y);
-    if (!m_overlayWidget->isVisible()) {
-        m_overlayWidget->setVisible(true);
-        m_overlayWidget->raise();
-    }
+    updateOverlay();
 }
 
 bool MainContainer::eventFilter(QObject* watched, QEvent* event)
@@ -476,8 +474,7 @@ bool MainContainer::eventFilter(QObject* watched, QEvent* event)
             QObject* overlayRoot = m_overlayWidget->rootObject();
             if (overlayRoot) {
                 overlayRoot->setProperty("sidebarTooltipText", QString());
-                const bool dialogUp = overlayRoot->property("anyDialogOpen").toBool();
-                if (!dialogUp) m_overlayWidget->setVisible(false);
+                updateOverlay();
             }
         }
     }

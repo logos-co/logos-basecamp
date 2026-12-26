@@ -17,12 +17,14 @@ Item {
 
     objectName: "overlayDialogs"
 
-    // Always false for QML popups: trusted decisions live in C++ Qt Widgets (`app/dialogs/`).
-    property bool anyDialogOpen: false
     property string sidebarTooltipText: ""
     property real   sidebarTooltipY:    0
 
-    signal overlayActiveChanged(bool active)
+    // MainContainer shows this layer while there is a toast or a tooltip, and lets only the toast take clicks.
+    readonly property bool overlayActive: linkFailedToast.shown
+    readonly property rect toastsRect: overlayActive
+        ? Qt.rect(linkFailedToast.x, linkFailedToast.y, linkFailedToast.width, linkFailedToast.height)
+        : Qt.rect(0, 0, 0, 0)
 
     LogosToast {
         id: linkFailedToast
