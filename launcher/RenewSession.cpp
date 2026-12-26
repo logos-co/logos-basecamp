@@ -169,6 +169,7 @@ bool RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& s
     state.gone = static_cast<std::uint32_t>(plan.rulesByHand);
     state.backAgain = static_cast<std::uint32_t>(plan.backAgain.size());
     state.denied = plan.denied;
+    state.controlled = controlledModules(plan.own.given);
     Bytes bytes;
     std::string ignored;
     const auto before = ownrules::readPrivate(file, bytes, ignored) == ownrules::Found::Yes ? ownrules::decodeState(bytes) : std::nullopt;

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 class QSettings;
 
@@ -20,6 +21,10 @@ std::shared_ptr<logos::ownrules::KnownApps> knownAppsOf(const QString& sessionDi
 
 // Holds no part of Basecamp back, whatever an app calls its modules.
 StartGuard guardOf(std::shared_ptr<logos::ownrules::KnownApps> apps, logos::builtin::InstanceNames names);
+
+// Why logosd sets up no app of this module now, where one of the person's rules is the cause: what follows "It cannot be
+// set up:". Any thread.
+std::optional<QString> whyNotSetUp(const logos::ownrules::KnownApps& apps, const QString& module);
 
 // What the rules do in this run: `readable`, `folder`, `apps` with their counts, `asBefore`, `refused`. Empty where there
 // is nothing to say.

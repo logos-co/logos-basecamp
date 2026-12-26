@@ -209,11 +209,21 @@ void startAndStop() {
     const auto in = [&line](const std::string& scope) { return std::string(line).replace(line.find("SCOPE"), 5u, scope); };
     const std::string execution = "allow i:logosctl > module-execution on m:chat&p:logos-chat-ui&s:aa\n",
                       control = "allow i:logosctl > runtime-control on m:chat\n";
-    EQ(shown(b.start(in("module-execution") + in("runtime-control"))), execution + control);
+    OwnRules both = b.start(in("module-execution") + in("runtime-control"));
+    EQ(shown(both), execution + control);
+    assert((controlledModules(both.given) == std::set<std::string>{"chat"}));
+    both.given[1].record.leftOut = true;
+    assert(controlledModules(both.given).empty());
+    std::string deny = in("runtime-control");
+    deny.replace(deny.find("allow"), 5u, "deny");
+    assert(controlledModules(b.start(deny).given).empty());
+    b.records.clear();
+    b.start(in("module-execution") + in("runtime-control"));
     // Runtime Control knows a target by its module alone (G295): that half goes while another one could have the name.
     b.reader.apps[0].there = false;
     OwnRules r = b.start(in("module-execution") + in("runtime-control"));
     EQ(shown(r), execution);
+    assert(controlledModules(r.given).empty());
     EQ(news(r), std::string("logos-chat-ui stay=0 wait=2 another=0 several=0 unknown=0\n"));
     b.reader.apps.push_back(app("logos-chat-ui", kOther, "chat", 8));
     EQ(shown(b.start(in("module-execution") + in("runtime-control"))), execution);

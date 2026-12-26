@@ -71,6 +71,9 @@ struct State {
     // The contracts of apps that a rule of the person's forbids something about, by name, with every version that the
     // launcher knew when it made the rules. One with another root came later, and no rule covers it yet.
     std::map<std::string, std::set<std::string>> denied;
+    // Modules that a rule of the person's lets something control. Such a rule has the name alone, and logosd sets up no
+    // new app of that name while it holds.
+    std::set<std::string> controlled;
     bool operator==(const State&) const = default;
 };
 Bytes encodeState(const State& state);

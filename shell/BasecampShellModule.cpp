@@ -151,6 +151,7 @@ bool failIfHeldBack(logos::views::IViewSurfaceHost* surface, const ShellRuntimeA
     for (const QString& instance : instances) {
         const auto held = instance.isEmpty() ? std::nullopt : runtime->heldBack(instance);
         if (!held) continue;
+        qWarning().noquote() << "own rules:" << held->byName();
         emit surface->surfaceFailed(app, held->ofTheOpened());
         return true;
     }
@@ -1108,6 +1109,7 @@ private:
         if (m_ownRules->isKept()) {
             m_startGuard = logos::lcn::guardOf(m_ownRules, m_names);
             m_core->setStartGuard(m_startGuard);
+            m_core->setWhyNotSetUp([rules = m_ownRules](const QString& module) { return logos::lcn::whyNotSetUp(*rules, module); });
             if (m_runtime) m_runtime->setStartGuard(m_startGuard);
         }
 

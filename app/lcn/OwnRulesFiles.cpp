@@ -135,6 +135,7 @@ Bytes encodeState(const State& s) {
         entry("as_before", Value::uint(s.lasting.asBefore)),
         entry("at", Value::text(s.at)),
         entry("back_again", Value::uint(s.backAgain)),
+        entry("controlled", texts(s.controlled)),
         entry("denied", Value::map(std::move(denied))),
         entry("form", Value::uint(kForm)),
         entry("gone", Value::uint(s.gone)),
@@ -146,7 +147,7 @@ Bytes encodeState(const State& s) {
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     const auto v = logos::sdk::cbor::decode(bytes);
     if (!v) return std::nullopt;
-    Fields file(*v, {"apps", "as_before", "at", "back_again", "denied", "form", "gone", "refused", "taken"});
+    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "form", "gone", "refused", "taken"});
     file.require(file.count("form") == kForm);
     State s;
     s.at = file.text("at");
@@ -169,6 +170,10 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
             if (!root.is(Kind::Text) || !isHex(root.text_view(), 64u)) return std::nullopt;
             roots.emplace(root.text_view());
         }
+    }
+    for (const Value& m : file.items("controlled")) {
+        if (!m.is(Kind::Text) || m.text_view().empty()) return std::nullopt;
+        s.controlled.emplace(m.text_view());
     }
     return file.ok() ? std::optional(std::move(s)) : std::nullopt;
 }

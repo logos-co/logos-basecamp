@@ -124,6 +124,9 @@ OwnRules ownRules(const OwnRulesInput& in);
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
                                                              const std::vector<KnownApp>& apps);
 
+// The modules that a rule lets something control, by the name alone (G295).
+std::set<std::string> controlledModules(const std::vector<OwnRules::Given>& given);
+
 // Rules with one scope each: a rule with several says the same as one for each of them. Not so for an allow of a start,
 // which has to hold the start and its permissions together: that one stays whole.
 std::vector<logos::sdk::cbor::Value> apart(const std::vector<logos::sdk::cbor::Value>& rules);

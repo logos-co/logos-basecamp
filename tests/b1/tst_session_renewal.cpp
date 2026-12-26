@@ -1388,7 +1388,12 @@ void theRulesOnDisk() {
     d.put("own-changes", Bytes(byName.begin(), byName.end()));
     r = d.renew(Package{.build = 3, .contract = 8});
     assert(r.refused.empty() && r.said.size() == 1u && r.said[0].find("own-changes, line 1: the name m-1-1 is for this installation alone:\n  policy") == 0u);
-    assert(d.renew(Package{.build = 3, .contract = 8}).said.empty());
+    assert(d.renew(Package{.build = 3, .contract = 8}).said.empty() && d.told().controlled.empty());
+    const std::string control = "policy add-rule --kind=allow --subject-instance=logosctl --scope=runtime-control --action=x --target-module=intents_module\n";
+    d.put("own-changes", Bytes(control.begin(), control.end()));
+    assert(d.renew(Package{.build = 3, .contract = 8}).refused.empty() && d.told().controlled == std::set<std::string>{"intents_module"});
+    d.put("own-changes", Bytes(byName.begin(), byName.end()));
+    assert(d.renew(Package{.build = 3, .contract = 8}).refused.empty());
 
     // Without a reader the file is not read, and that is said. A rule that somebody gave the session goes on as it stands.
     d.byHand("deny", "shell_g3", 8);

@@ -2409,7 +2409,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
             return out;
         };
     }
-    ops.setPin = [ctl, verifiedViews, b1Mode = !m_uiViews.present](
+    ops.setPin = [ctl, verifiedViews, b1Mode = !m_uiViews.present, whyNot = m_whyNotSetUp](
                      const QString& module, const QString& package, const QString& version,
                      const QByteArray& root, QString* err) {
         if (!ctl) {
@@ -2439,7 +2439,9 @@ StoreOps LcnCoreRuntime::storeOps() const {
         const CtlReply rep = ctl->setPackagePin(module.toStdString(), package.toStdString(),
                                                 version.toStdString(), rootSpan, placement);
         if (!rep.ok) {
-            setErr(err, ctlReason(rep));
+            const auto words = whyNot ? whyNot(module) : std::nullopt;
+            if (words) qWarning().noquote() << "own rules:" << module << "is not set up:" << ctlReason(rep);
+            setErr(err, words.value_or(ctlReason(rep)));
             return false;
         }
         return true;

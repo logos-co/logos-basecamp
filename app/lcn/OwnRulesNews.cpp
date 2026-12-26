@@ -94,6 +94,13 @@ StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceName
     };
 }
 
+std::optional<QString> whyNotSetUp(const KnownApps& apps, const QString& module) {
+    const auto facts = apps.facts();
+    if (!facts || facts->controlled.count(module.toStdString()) == 0u) return std::nullopt;
+    return QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name. "
+                          "Restart Basecamp, then install it again.");
+}
+
 QVariantMap ownRulesNow(const KnownApps& apps, const QString& sessionDir) {
     if (!apps.isKept()) return {};
     const auto facts = apps.facts();

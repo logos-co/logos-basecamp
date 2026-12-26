@@ -19,4 +19,8 @@ struct StartHeld {
 using StartGuard =
     std::function<std::optional<StartHeld>(const QString& instance, const QString& module, const QString& package, const QString& version)>;
 
+// Asked once logosd has refused to set up an app of this module: the words for the person, where a rule of theirs is the
+// cause. Any thread.
+using WhyNotSetUp = std::function<std::optional<QString>(const QString& module)>;
+
 }  // namespace logos::lcn

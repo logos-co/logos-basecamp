@@ -162,6 +162,7 @@ public:
     bool wasHeldBack(const QString& name) const;
     // Before anything is started.
     void setStartGuard(StartGuard guard) { m_startGuard = std::move(guard); }
+    void setWhyNotSetUp(WhyNotSetUp why) { m_whyNotSetUp = std::move(why); }
     // When this logosd started, since 1970; 0 while there is none.
     std::uint64_t startedAtMs() const { return m_cachedDaemonInfo ? m_cachedDaemonInfo->started_at_ms : 0u; }
 
@@ -382,6 +383,7 @@ private:
     };
     std::map<QString, StartError> m_startErrors;
     StartGuard m_startGuard;
+    WhyNotSetUp m_whyNotSetUp;
 
     mutable std::vector<ModuleRecordInfo> m_cachedModules;
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;

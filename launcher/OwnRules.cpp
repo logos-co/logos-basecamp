@@ -368,6 +368,19 @@ std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<O
     return out;
 }
 
+std::set<std::string> controlledModules(const std::vector<OwnRules::Given>& given) {
+    std::set<std::string> out;
+    for (const OwnRules::Given& g : given)
+        for (const Bytes& bytes : g.record.rules) {
+            auto rule = logos::sdk::cbor::decode(bytes);
+            if (g.record.leftOut || !rule || textOf(rule->find("kind")) == "deny") continue;
+            for (const auto& [selector, bindable] : selectorsOf(*rule))
+                if (!bindable)
+                    for (const Value& m : itemsOf(selector->find("modules"))) out.insert(textOf(&m));
+        }
+    return out;
+}
+
 std::vector<Value> apart(const std::vector<Value>& rules) {
     std::vector<Value> out;
     for (const Value& r : rules) {

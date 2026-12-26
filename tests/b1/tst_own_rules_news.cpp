@@ -111,6 +111,20 @@ void whichStartIsHeldBack() {
     assert(unsure && unsure->byName() == QLatin1String("Basecamp cannot see whether one of your rules is for logos-chat-ui. Restart Basecamp to open it."));
 }
 
+void whyAnAppIsNotSetUp() {
+    Session s;
+    State rules;
+    rules.at = "today";
+    rules.controlled = {"chat"};
+    s.facts(rules);
+    const auto apps = s.apps();
+    assert(logos::lcn::whyNotSetUp(*apps, QStringLiteral("chat")) ==
+           QStringLiteral("one of your own rules lets something start, stop or watch the app that had this name. Restart Basecamp, then install it again."));
+    assert(!logos::lcn::whyNotSetUp(*apps, QStringLiteral("mail")));
+    Session none;
+    assert(!logos::lcn::whyNotSetUp(*none.apps(), QStringLiteral("chat")));
+}
+
 void whatTheWindowIsToldAndWhen() {
     Session s;
     QSettings told(s.tmp.path() + QStringLiteral("/own-rules.ini"), QSettings::IniFormat);
@@ -174,6 +188,7 @@ void whatTheWindowIsToldAndWhen() {
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     whichStartIsHeldBack();
+    whyAnAppIsNotSetUp();
     whatTheWindowIsToldAndWhen();
     std::cout << "tst_own_rules_news: ALL PASSED\n";
     return 0;
