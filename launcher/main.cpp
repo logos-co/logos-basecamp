@@ -1534,7 +1534,10 @@ int main(int argc, char** argv) {
                         shellReady = true;
                         break;
                     }
-                    if (slice.find("\"state\":\"error\"") != std::string::npos) {
+                    // After a crash or a power cut the shell's record says so until the orchestrator has started it
+                    // again: that error is the last logosd's, not this one's.
+                    if (slice.find("\"state\":\"error\"") != std::string::npos &&
+                        slice.find("the Runtime ended without completing shutdown") == std::string::npos) {
                         return endFailed("shell module entered error state: " + slice);
                     }
                 }

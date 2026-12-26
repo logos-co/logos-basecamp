@@ -9,6 +9,7 @@ import contextlib
 import fcntl
 import glob
 import os
+import random
 import re
 import select
 import shutil
@@ -107,6 +108,13 @@ class Session:
             raise AssertionError(f"left over: {left()}") from None
         assert self.ctl("status", check=False) != 0, "a logosd answers"
 
+    def killed(self, start):
+        """The launcher and all that it started end at once, as a crash or a power cut does it."""
+        for pid in [start.process.pid] + [p for p, (_, c) in processes().items() if self.dir + " " in c + " "]:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+        until(10, "nothing runs", lambda: not self.daemons())
+
     def start(self, **more):
         return Start(self, more)
 
@@ -194,6 +202,18 @@ def no_shell_host():
 
 
 def test():
+    @step("logosd and its programs killed at some moment, then a start: ten times")
+    def _(session):
+        for _ in range(10):
+            with session.start() as s:
+                until(20, "logosd starts", session.daemons, every=0.01)
+                time.sleep(random.uniform(0, 3))
+                session.killed(s)
+            with session.start() as s:
+                assert s.exit(90) == 0, s.said()
+            session.killed(s)
+        session.starts()
+
     @step("Ctrl+C while logosd starts, once and twice; then the session starts")
     def _(session):
         for wait, times in ((0, 1), (0.05, 2), (0.15, 1), (0.3, 2)):   # it takes about a second
