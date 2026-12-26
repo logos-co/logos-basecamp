@@ -232,7 +232,8 @@ private slots:
         const QPointer<FakeSurface> old = m_surface;
         oldRecord->deletedLate = true;
         if (uninstalled) m_manager->teardownUiPluginWidget(kApp);
-        else m_manager->unloadUiModule(kApp);
+        else m_manager->unloadUiModule(kApp);   // in the event loop
+        letTheLoopRun();
         QCOMPARE(oldRecord->unloads, 1);
         startLoading();
         QVERIFY(m_surface != old);
