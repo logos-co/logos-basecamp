@@ -659,10 +659,7 @@ PY
     echo "FAIL (G1285): basecamp.sensitive.prompt appeared in session logs!"
     exit 1
   fi
-  # First the line that the shell always writes beside a failure: without it the search sees nothing.
-  # A view's refused window (G1167, Popup.Window) is not looked for here: a view's host gets no
-  # environment, so its Qt messages do not come into these logs. The search returns, with a line of its own
-  # to prove it sees, when qt-host sends them to stderr by itself; view_windows_test covers the refusal.
+  # Before each search a line that is there in any case: without it the search sees nothing.
   grep -r "basecamp_shell: subscribed to 3 of 3 Runtime Control events" "$SESS/logs/" || {
     echo "FAIL: the shell's messages are not in the session's logs, or an event is not subscribed!"
     grep -r "basecamp_shell:" "$SESS/logs/" || true
@@ -671,6 +668,15 @@ PY
   if grep -riE "subscribe_rc.*failed" "$SESS/logs/" >/dev/null 2>&1; then
     echo "FAIL: subscribe_rc failure in session logs!"
     grep -riE "subscribe_rc.*failed" "$SESS/logs/"
+    exit 1
+  fi
+  # No view of these apps opens a window of its own (G1167); view_windows_test has the refusal itself.
+  grep -rq "Sandbox configured for plugin=" "$SESS/logs/" || {
+    echo "FAIL: the messages of the views' hosts are not in the session's logs!"
+    exit 1
+  }
+  if grep -r "Refused a window" "$SESS/logs/"; then
+    echo "FAIL (G1167): a view opened a window of its own!"
     exit 1
   fi
 
