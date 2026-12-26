@@ -89,19 +89,8 @@ void ShellRuntimeAdapter::startAsyncDiscovery() {
 void ShellRuntimeAdapter::shutdown() {
     if (m_shuttingDown.exchange(true, std::memory_order_acq_rel)) return;
 
-    for (auto& sub : m_intentsSubs) {
-        (void)sub.unsubscribe();
-    }
-    m_intentsSubs.clear();
-    {
-        std::lock_guard<std::mutex> lock(m_mu);
-        m_intentsRoute.reset();
-    }
-
-    for (auto& sub : m_subscriptions) {
-        (void)sub.unsubscribe();
-    }
-    m_subscriptions.clear();
+    m_intents.reset();
+    m_events.reset();
 
     {
         std::lock_guard<std::mutex> lock(m_callsMu);
@@ -196,46 +185,24 @@ void ShellRuntimeAdapter::submitRcCall(
 }
 
 void ShellRuntimeAdapter::startSubscriptions() {
-    const std::array<const char*, 3> events = {
+    const std::vector<std::string> events = {
         "logos.runtime_control.module_state_changed_event",
         "logos.runtime_control.inventory_changed_event",
         "logos.runtime_control.execution_state_changed_event",
     };
-
-    QPointer<ShellRuntimeAdapter> self(this);
-    for (const char* evName : events) {
-        std::string evStr(evName);
-        auto sub = m_routes.subscribe_rc_raw(
-            evStr,
-            logos::sdk::EventCallback([self, evStr](std::vector<std::uint8_t> payload) {
-                if (!self) return;
-                QString inst;
-                QString state;
-                if (auto dec = logos::sdk::cbor::decode(payload); dec && dec->is(Kind::Map)) {
-                    inst = QString::fromStdString(textField(*dec, "instance"));
-                    state = QString::fromStdString(textField(*dec, "state"));
-                }
-                QMetaObject::invokeMethod(
-                    self.data(),
-                    [self, inst, state]() {
-                        if (!self || self->m_shuttingDown.load(std::memory_order_acquire)) return;
-                        if (!inst.isEmpty() && !state.isEmpty()) {
-                            emit self->moduleStateEvent(inst, state);
-                        }
-                        self->refreshModulesAsync();
-                    },
-                    Qt::QueuedConnection);
-            }));
-        if (sub) {
-            m_subscriptions.push_back(std::move(*sub));
-        } else {
-            qWarning().noquote() << "basecamp_shell: subscribe_rc" << QLatin1String(evName)
-                                 << "failed:" << QString::fromStdString(sub.error().message.value_or("unknown"));
+    m_events = std::make_unique<RuntimeEvents>(m_routes);
+    connect(m_events.get(), &RuntimeEvents::received, this, [this](const std::vector<std::uint8_t>& payload) {
+        if (auto dec = logos::sdk::cbor::decode(payload); dec && dec->is(Kind::Map)) {
+            const QString inst = QString::fromStdString(textField(*dec, "instance"));
+            const QString state = QString::fromStdString(textField(*dec, "state"));
+            if (!inst.isEmpty() && !state.isEmpty()) emit moduleStateEvent(inst, state);
         }
-    }
-    // Always written, so that a test which looks for the line above knows that it would see it.
-    qInfo().noquote() << "basecamp_shell: subscribed to" << m_subscriptions.size() << "of" << events.size()
-                      << "Runtime Control events";
+        refreshModulesAsync();
+    });
+    connect(m_events.get(), &RuntimeEvents::missed, this, [this]() { refreshModulesAsync(); });
+    const std::size_t taken = m_events->subscribe(events);
+    // Always written, so that a test which looks for a refusal's line knows that it would see it.
+    qInfo().noquote() << "basecamp_shell: subscribed to" << taken << "of" << events.size() << "Runtime Control events";
 }
 
 void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborBytes) {
@@ -612,30 +579,20 @@ void ShellRuntimeAdapter::stopUiGroupAsync(
     });
 }
 
-bool ShellRuntimeAdapter::hasIntentsRoute() const {
-    std::lock_guard<std::mutex> lock(m_mu);
-    return m_intentsRoute != nullptr;
-}
-
-void ShellRuntimeAdapter::openIntentsRouteAsync(
-    const QString& lcnbdPath,
-    const QString& rootPath,
-    std::function<void(bool ok, const QString& error)> onGui) {
-    if (m_shuttingDown.load(std::memory_order_acquire)) {
-        if (onGui) onGui(false, QStringLiteral("shell adapter shutting down"));
-        return;
-    }
-
+void ShellRuntimeAdapter::keepIntentsRoute(const QString& lcnbdPath, const QString& rootPath) {
+    const auto unusable = [](const QString& why) {
+        qWarning().noquote() << "basecamp_shell: no route to intents_module:" << why;
+    };
     QFile descFile(lcnbdPath);
     QFile rootFile(rootPath);
     if (!descFile.open(QIODevice::ReadOnly) || !rootFile.open(QIODevice::ReadOnly)) {
-        if (onGui) onGui(false, QStringLiteral("intents_module description or root file missing"));
+        unusable(QStringLiteral("intents_module description or root file missing"));
         return;
     }
     const QByteArray descRaw = descFile.readAll();
     const QByteArray expectedRootBytes = QByteArray::fromHex(rootFile.readAll().trimmed());
     if (expectedRootBytes.size() != 32) {
-        if (onGui) onGui(false, QStringLiteral("intents_module root file is not 32 bytes"));
+        unusable(QStringLiteral("intents_module root file is not 32 bytes"));
         return;
     }
 
@@ -643,7 +600,7 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
         reinterpret_cast<const std::uint8_t*>(descRaw.constData()),
         static_cast<std::size_t>(descRaw.size())));
     if (!decoded || !decoded->is(Kind::Map)) {
-        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd is not valid CBOR"));
+        unusable(QStringLiteral("intents_module.lcnbd is not valid CBOR"));
         return;
     }
     const Value* primary = nullptr;
@@ -656,7 +613,7 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
         }
     }
     if (!primary) {
-        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd has no primary document"));
+        unusable(QStringLiteral("intents_module.lcnbd has no primary document"));
         return;
     }
     const Value* rootV = primary->find("root");
@@ -667,11 +624,11 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
         !sourceV || !sourceV->is(Kind::Text) ||
         !nsV || !nsV->is(Kind::Text) ||
         !declsV || !declsV->is(Kind::Array)) {
-        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd primary document incomplete"));
+        unusable(QStringLiteral("intents_module.lcnbd primary document incomplete"));
         return;
     }
     if (std::memcmp(rootV->data().data(), expectedRootBytes.constData(), 32) != 0) {
-        if (onGui) onGui(false, QStringLiteral("intents_module.lcnbd root mismatch"));
+        unusable(QStringLiteral("intents_module.lcnbd root mismatch"));
         return;
     }
 
@@ -698,21 +655,23 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
                           "invoke_intent", "get_intent_result", "cancel_intent"}) {
         auto it = methods.find(m);
         if (it == methods.end()) {
-            if (onGui) onGui(false, QStringLiteral("intents_module missing method %1").arg(QLatin1String(m)));
+            unusable(QStringLiteral("intents_module missing method %1").arg(QLatin1String(m)));
             return;
         }
         wantMethods.push_back(it->second);
     }
     std::sort(wantMethods.begin(), wantMethods.end());
 
+    m_intentsEvents.clear();
     std::vector<std::array<std::uint8_t, 32>> wantEvents;
     for (const char* e : {"intent_requested_event", "intent_resolved_event"}) {
         auto it = events.find(e);
         if (it == events.end()) {
-            if (onGui) onGui(false, QStringLiteral("intents_module missing event %1").arg(QLatin1String(e)));
+            unusable(QStringLiteral("intents_module missing event %1").arg(QLatin1String(e)));
             return;
         }
         wantEvents.push_back(it->second);
+        m_intentsEvents.push_back(nsPrefix + e);  // an event goes by its whole name, unlike a method
     }
     std::sort(wantEvents.begin(), wantEvents.end());
 
@@ -729,83 +688,37 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
     req.access.methods = std::move(wantMethods);
     req.access.subscribe_events = std::move(wantEvents);
 
-    // Optional provider pin from cached `intents` record if already known.
-    if (auto rec = findByInstance(QStringLiteral("intents")); rec && !rec->providerId.isEmpty()) {
-        logos::sdk::RouteProviderAddress prov;
-        prov.provider = rec->providerId.toStdString();
-        const std::string rtId = localRuntimeId();
-        if (!rtId.empty()) prov.runtime_instance_id = rtId;
-        req.provider = std::move(prov);
-    }
+    m_intentsRequest = std::move(req);
+    // With the modules listed the route names the instance that it is for, not just any that offers the contract.
+    connect(this, &ShellRuntimeAdapter::modulesUpdated, this, &ShellRuntimeAdapter::openIntentsRoute);
+    refreshModulesAsync([this](bool) { openIntentsRoute(); });
+}
 
-    QPointer<ShellRuntimeAdapter> self(this);
-    logos::lcn::workers::start([self, nsPrefix, req = std::move(req), onGui = std::move(onGui)]() mutable {
-        if (!self || self->m_shuttingDown.load(std::memory_order_acquire)) return;
-        auto opened = self->m_routes.open_route(req);
-        if (!opened || opened->routes.empty()) {
-            const QString err = opened
-                ? QStringLiteral("establish_route returned no routes for intents_module")
-                : QString::fromStdString(opened.error().message.value_or("open_route failed"));
-            QMetaObject::invokeMethod(
-                self.data(),
-                [onGui = std::move(onGui), err]() {
-                    if (onGui) onGui(false, err);
-                },
-                Qt::QueuedConnection);
-            return;
+// The provider's id stays when the instance starts again, and is a new one when the instance was made again: a route
+// that names the old one would never open.
+void ShellRuntimeAdapter::openIntentsRoute() {
+    if (!m_intentsRequest || m_shuttingDown.load(std::memory_order_acquire)) return;
+    std::optional<logos::sdk::RouteProviderAddress> wanted = m_intentsRequest->provider;
+    if (auto rec = findByInstance(QStringLiteral("intents")); rec && !rec->providerId.isEmpty()) {
+        const std::string id = rec->providerId.toStdString();
+        if (!wanted || wanted->provider != id) {
+            wanted.emplace();
+            wanted->provider = id;
+            if (const std::string rtId = localRuntimeId(); !rtId.empty()) wanted->runtime_instance_id = rtId;
+            m_intents.reset();
         }
-        if (!opened->routes.front().route) {
-            const QString err = QString::fromStdString(
-                opened->routes.front().route.error().message.value_or("materialize route failed"));
-            QMetaObject::invokeMethod(
-                self.data(),
-                [onGui = std::move(onGui), err]() {
-                    if (onGui) onGui(false, err);
-                },
-                Qt::QueuedConnection);
-            return;
-        }
-        auto route = std::make_shared<logos::sdk::Route>(std::move(*opened->routes.front().route));
-        std::vector<logos::sdk::Subscription> subs;
-        for (const char* evName : {"intent_requested_event", "intent_resolved_event"}) {
-            const QString qEv = QString::fromLatin1(evName);
-            // An event goes by its whole name, unlike a method.
-            auto sub = route->subscribe_raw(
-                nsPrefix + evName,
-                logos::sdk::EventCallback([self, qEv](std::vector<std::uint8_t>) {
-                    if (!self) return;
-                    QMetaObject::invokeMethod(
-                        self.data(),
-                        [self, qEv]() {
-                            if (self && !self->m_shuttingDown.load(std::memory_order_acquire)) {
-                                emit self->intentsEventReceived(qEv);
-                            }
-                        },
-                        Qt::QueuedConnection);
-                }));
-            if (sub) {
-                subs.push_back(std::move(*sub));
-            } else {
-                qWarning().noquote() << "basecamp_shell: intents_module's" << qEv << "not subscribed; it is seen late:"
-                                     << QString::fromStdString(sub.error().message.value_or("subscribe failed"));
-            }
-        }
-        QMetaObject::invokeMethod(
-            self.data(),
-            [self, route = std::move(route), subs = std::move(subs), onGui = std::move(onGui)]() mutable {
-                if (!self || self->m_shuttingDown.load(std::memory_order_acquire)) {
-                    for (auto& s : subs) (void)s.unsubscribe();
-                    return;
-                }
-                {
-                    std::lock_guard<std::mutex> lock(self->m_mu);
-                    self->m_intentsRoute = std::move(route);
-                }
-                for (auto& s : self->m_intentsSubs) (void)s.unsubscribe();
-                self->m_intentsSubs = std::move(subs);
-                if (onGui) onGui(true, {});
-            },
-            Qt::QueuedConnection);
+    }
+    if (m_intents) return;
+    m_intentsRequest->provider = std::move(wanted);
+    KeptRoute::Options options;
+    options.always = true;
+    m_intents = std::make_unique<KeptRoute>(m_routes, *m_intentsRequest, m_intentsEvents, std::move(options));
+    connect(m_intents.get(), &KeptRoute::opened, this, &ShellRuntimeAdapter::intentsRouteOpened);
+    connect(m_intents.get(), &KeptRoute::received, this, [this](const QString& event) {
+        emit intentsEventReceived(event.section(QLatin1Char('.'), -1));
+    });
+    connect(m_intents.get(), &KeptRoute::down, this, [](const QString& why) {
+        qWarning().noquote() << "basecamp_shell: intents_module cannot be reached:" << why;
     });
 }
 
@@ -817,12 +730,7 @@ void ShellRuntimeAdapter::callIntentsAsync(
         if (onGui) onGui(false, {}, "shell adapter shutting down");
         return;
     }
-    std::shared_ptr<logos::sdk::Route> route;
-    {
-        std::lock_guard<std::mutex> lock(m_mu);
-        route = m_intentsRoute;
-    }
-    if (!route) {
+    if (!hasIntentsRoute()) {
         if (onGui) onGui(false, {}, "intents_module route is not open");
         return;
     }
@@ -852,7 +760,7 @@ void ShellRuntimeAdapter::callIntentsAsync(
                 },
                 Qt::QueuedConnection);
         });
-    auto prepared = route->prepare_raw(method, reqCbor, std::uint64_t{30000}, std::move(cb), false);
+    auto prepared = m_intents->route().prepare_raw(method, reqCbor, std::uint64_t{30000}, std::move(cb), false);
     if (!prepared) {
         if (onGui) onGui(false, {}, prepared.error().message.value_or("prepare_raw failed"));
         return;

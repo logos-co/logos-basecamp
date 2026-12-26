@@ -9,6 +9,7 @@ Every step is tried, also after one that failed; the exit code is 1 when any did
 import gzip
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -566,8 +567,10 @@ def test():
     @step("the shell heard intents_module's events")
     def _():
         log = shell_log()
-        assert "basecamp_shell: intents_module S1 route unavailable" in log, "the shell's own messages are not in the log"
-        bad = [line for line in log.splitlines() if "not subscribed" in line or "subscribe_rc" in line and "failed" in line]
+        taken = re.search(r"basecamp_shell: subscribed to (\d+) of (\d+) Runtime Control events", log)
+        assert taken, "the shell's own messages are not in the log"
+        assert taken[1] == taken[2], taken[0]
+        bad = [line for line in log.splitlines() if "subscribe_rc" in line or "no route to intents_module" in line]
         assert not bad, bad[:3]
 
     @step("everything ends, and nothing crashed")

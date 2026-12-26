@@ -7,6 +7,8 @@
 , logosViewModule
 , basecampInstallerCommon
 , lcnQtGuard
+, lcnRouteKeeper
+, routeKeeperTests  # qt-host's mock of the Runtime
 , lcnQtHost
 , lcnViewKit
 , lcnPkg
@@ -79,6 +81,7 @@ stdenv.mkDerivation {
     logosViewModule
     basecampInstallerCommon
     lcnQtGuard
+    lcnRouteKeeper
     lcnQtHost
     lcnViewKit
     lcnQtEmbed
@@ -96,10 +99,11 @@ stdenv.mkDerivation {
     export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests/b1 -B build-b1-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg};${lcnQtEmbed}" \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${lcnQtGuard};${lcnRouteKeeper};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}" \
-      -DLCN_QT_HOST_INCLUDE_DIR="${qtHostPkg}/include"
+      -DLCN_QT_HOST_INCLUDE_DIR="${qtHostPkg}/include" \
+      -DLCN_ROUTE_KEEPER_TESTS="${routeKeeperTests}"
     cmake --build build-b1-tests
     runHook postBuild
   '';

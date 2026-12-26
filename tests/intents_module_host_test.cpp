@@ -166,8 +166,8 @@ private:
     }
 };
 
-// basecamp_shell's way to the module: a route that ends with the instance it was opened to. A call
-// without one gets no answer.
+// basecamp_shell's way to the module: a route that ends with the instance it was opened to, and that
+// somebody else opens again. A call without one gets no answer.
 class FakeRoute {
 public:
     explicit FakeRoute(FakeModule& m) : m_module(m) {}
@@ -177,13 +177,20 @@ public:
     int asked = 0;           // how often the host asked for a route
     int withoutRoute = 0;    // calls that had none
 
-    IntentsModuleHost::Connect connect()
+    void keepFor(IntentsModuleHost& host)
     {
-        return [this](std::function<void(bool)> done) {
+        m_host = &host;
+        host.setConnection([this]() { return open; }, [this]() {
             ++asked;
-            open = moduleRuns;
-            done(open);
-        };
+            opens();
+        });
+    }
+    // Whoever keeps it opens a new one, if the module runs.
+    void opens()
+    {
+        if (open || !moduleRuns) return;
+        open = true;
+        m_host->restarted();
     }
 
     IntentsModuleHost::Call call()
@@ -207,6 +214,7 @@ public:
 
 private:
     FakeModule& m_module;
+    IntentsModuleHost* m_host = nullptr;
 };
 
 class FakePresenter : public IntentPresenter {
@@ -472,7 +480,7 @@ private slots:
     void aClaimWithoutARouteIsNotALostRole();
     void aClaimThatGotNoAnswerIsNotALostRole();
     void aQuestionThatGotNoAnswerKeepsTheRole();
-    void aPullWithoutAnAnswerFindsTheModuleStartedAgain();
+    void aNewRouteFindsTheModuleStartedAgain();
     void aPullWithoutAnAnswerIsAskedAgain();
     void aRefusedClaimIsALostRoleWithARouteToo();
     void theModulesOwnRefusalIsAnAnswer();
@@ -1982,9 +1990,7 @@ void TestIntentsModuleHost::aHostWithARouteDeclaresBeforeItHasTheRole()
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
     QSignalSpy shown(&host, &IntentsModuleHost::chooserRequested);
-    std::function<void(bool)> opened;
-    host.setConnect([&](std::function<void(bool)> done) { opened = std::move(done); });
-    host.connectAndClaim();
+    route.keepFor(host);
     host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
     host.setInstalled(QJsonArray());
     host.pullWork();
@@ -1992,8 +1998,7 @@ void TestIntentsModuleHost::aHostWithARouteDeclaresBeforeItHasTheRole()
     QVERIFY(m.sent.isEmpty());
 
     m.work.append(item("choose", "w1"));
-    route.open = true;
-    opened(true);
+    route.opens();
     QCOMPARE(m.methods(), (QStringList{QStringLiteral("claim"), QStringLiteral("declare_shell"),
                                        QStringLiteral("set_installed"), QStringLiteral("next_work")}));
     QVERIFY(host.isReady());
@@ -2008,15 +2013,14 @@ void TestIntentsModuleHost::aStartThatTakesLongUsesNoReload()
     FakeRoute route(m);
     route.moduleRuns = false;
     IntentsModuleHost host(route.call());
-    host.setConnect(route.connect());
-    host.setSyncRetryMs(1, 4);
-    host.connectAndClaim();
+    route.keepFor(host);
     for (int look = 0; look < 5; ++look) QVERIFY(!host.takeReload(/*moduleRunning=*/false));
-    QTRY_VERIFY(route.asked >= 5);
+    route.opens();
     QVERIFY(!host.isClaimed());
 
     route.moduleRuns = true;
-    QTRY_VERIFY(host.isClaimed());
+    route.opens();
+    QVERIFY(host.isClaimed());
     QCOMPARE(m.claims, 1);
     for (int stop = 0; stop < 3; ++stop) {
         QVERIFY(host.takeReload(false));
@@ -2026,10 +2030,7 @@ void TestIntentsModuleHost::aStartThatTakesLongUsesNoReload()
         QVERIFY(host.isClaimed());
     }
     QVERIFY(!host.takeReload(false));
-    // Off for the session: it is not asked for a route any more either.
-    const int asked = route.asked;
-    QTest::qWait(20);
-    QCOMPARE(route.asked, asked);
+    QCOMPARE(route.asked, 3);
 }
 
 void TestIntentsModuleHost::aReloadOpensItsRouteBeforeItAsks()
@@ -2038,8 +2039,8 @@ void TestIntentsModuleHost::aReloadOpensItsRouteBeforeItAsks()
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
     QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
-    host.setConnect(route.connect());
-    host.connectAndClaim();
+    route.keepFor(host);
+    route.opens();
     host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
     host.setInstalled(QJsonArray());
     QVERIFY(host.isReady());
@@ -2050,7 +2051,7 @@ void TestIntentsModuleHost::aReloadOpensItsRouteBeforeItAsks()
     m.sent.clear();
     host.reloadFinished(true);
     QCOMPARE(route.withoutRoute, 0);
-    QCOMPARE(route.asked, 2);
+    QCOMPARE(route.asked, 1);
     QCOMPARE(m.methods(), (QStringList{QStringLiteral("next_work"), QStringLiteral("claim"),
                                        QStringLiteral("declare_shell"), QStringLiteral("set_installed"),
                                        QStringLiteral("next_work")}));
@@ -2067,9 +2068,9 @@ void TestIntentsModuleHost::aClaimWithoutARouteIsNotALostRole()
     IntentsModuleHost host(route.call());
     QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
     QSignalSpy dismissed(&host, &IntentsModuleHost::chooserDismissed);
-    host.setConnect(route.connect());
+    route.keepFor(host);
     host.setSyncRetryMs(1, 4);
-    host.connectAndClaim();
+    route.opens();
     host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
     host.setInstalled(QJsonArray());
     m.work.append(item("choose", "w1"));
@@ -2079,11 +2080,13 @@ void TestIntentsModuleHost::aClaimWithoutARouteIsNotALostRole()
     QVERIFY(host.takeReload(false));
     route.moduleStops();
     host.reloadFinished(true);   // started, and not ready for a route yet
-    QTRY_VERIFY(route.asked >= 4);
+    QTest::qWait(20);
+    QCOMPARE(route.asked, 1);
     QCOMPARE(dismissed.count(), 0);
     QCOMPARE(route.withoutRoute, 0);
     route.moduleRuns = true;
-    QTRY_COMPARE(m.claims, 2);
+    route.opens();
+    QCOMPARE(m.claims, 2);
     QTRY_VERIFY(host.isReady());
     QCOMPARE(dismissed.count(), 1);
     QCOMPARE(lost.count(), 0);
@@ -2100,13 +2103,14 @@ void TestIntentsModuleHost::aClaimThatGotNoAnswerIsNotALostRole()
         QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
         host.setSyncRetryMs(1, 4);
         if (ownRoute) {
-            host.setConnect(route.connect());
-            host.connectAndClaim();
+            route.keepFor(host);
+            route.opens();
         }
         makeReady(host);
 
         QVERIFY(host.takeReload(false));
-        m.restart();
+        route.moduleStops();
+        route.moduleRuns = true;
         m.dropClaims = 3;
         host.reloadFinished(true);
         QVERIFY(!host.isClaimed());
@@ -2126,9 +2130,9 @@ void TestIntentsModuleHost::aQuestionThatGotNoAnswerKeepsTheRole()
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
     QSignalSpy dismissed(&host, &IntentsModuleHost::chooserDismissed);
-    host.setConnect(route.connect());
+    route.keepFor(host);
     host.setSyncRetryMs(1, 4);
-    host.connectAndClaim();
+    route.opens();
     makeReady(host);
     m.work.append(item("choose", "w1"));
     host.pullWork();
@@ -2137,7 +2141,6 @@ void TestIntentsModuleHost::aQuestionThatGotNoAnswerKeepsTheRole()
     m.dropNextWork = 2;
     host.restarted();
     QTRY_COMPARE(m.calls(QStringLiteral("next_work")).size(), 3);
-    QCOMPARE(route.asked, 4);
     QTest::qWait(20);
     QCOMPARE(m.methods(), QStringList(3, QStringLiteral("next_work")));
     QCOMPARE(m.claims, 1);
@@ -2146,26 +2149,30 @@ void TestIntentsModuleHost::aQuestionThatGotNoAnswerKeepsTheRole()
     QVERIFY(host.isReady());
 }
 
-// Another one started the module again before this shell saw it stopped: takeReload() never said so, and the first
-// thing that notices is a pull over a route that ended with the old instance.
-void TestIntentsModuleHost::aPullWithoutAnAnswerFindsTheModuleStartedAgain()
+// Another one started the module again before this shell saw it stopped: takeReload() never said so, but the route ended
+// with the old instance. Nothing is asked until there is a new one, and then the work that waited is shown.
+void TestIntentsModuleHost::aNewRouteFindsTheModuleStartedAgain()
 {
     FakeModule m;
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
-    host.setConnect(route.connect());
+    route.keepFor(host);
     host.setSyncRetryMs(1, 4);
-    host.connectAndClaim();
+    route.opens();
     makeReady(host);
     QCOMPARE(m.claims, 1);
 
-    m.restart();
-    route.open = false;
+    route.moduleStops();
     m.work.append(item("choose", "w1"));
     host.pullWork();
-    QTRY_COMPARE(m.claims, 2);
-    QTRY_VERIFY(host.isReady());
-    QTRY_VERIFY(host.ownsChoice(QStringLiteral("w1")));
+    QTest::qWait(20);
+    QCOMPARE(m.claims, 1);
+    route.moduleRuns = true;
+    route.opens();
+    QCOMPARE(m.claims, 2);
+    QVERIFY(host.isReady());
+    QVERIFY(host.ownsChoice(QStringLiteral("w1")));
+    QCOMPARE(route.asked, 0);
 }
 
 // The answer alone was lost: the same instance is asked again, once however many pulls were wanted.
@@ -2174,9 +2181,9 @@ void TestIntentsModuleHost::aPullWithoutAnAnswerIsAskedAgain()
     FakeModule m;
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
-    host.setConnect(route.connect());
+    route.keepFor(host);
     host.setSyncRetryMs(1, 4);
-    host.connectAndClaim();
+    route.opens();
     makeReady(host);
     m.sent.clear();
 
@@ -2199,18 +2206,17 @@ void TestIntentsModuleHost::aRefusedClaimIsALostRoleWithARouteToo()
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
     QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
-    host.setConnect(route.connect());
+    route.keepFor(host);
     host.setSyncRetryMs(1, 4);
-    host.connectAndClaim();
+    route.opens();
     QVERIFY(host.isClaimed());
     QVERIFY(host.takeReload(false));
+    route.moduleStops();
+    route.moduleRuns = true;
     m.secret = QStringLiteral("someone-else");
     host.reloadFinished(true);
     QCOMPARE(lost.count(), 1);
     QVERIFY(!host.isClaimed());
-    const int asked = route.asked;
-    QTest::qWait(20);
-    QCOMPARE(route.asked, asked);
     QVERIFY(!host.takeReload(false));
 }
 
@@ -2259,13 +2265,13 @@ void TestIntentsModuleHost::theBuiltInAppsAreRegisteredWithEveryInstance()
     FakeModule m;
     FakeRoute route(m);
     IntentsModuleHost host(route.call());
-    host.setConnect(route.connect());
+    route.keepFor(host);
     const QString apps = QStringLiteral("app_manager_ui_backend");
     const QString packages = QStringLiteral("package_manager_ui_backend");
     QVERIFY(host.takesInstalled());
     host.registerHandlers(logos::defaultapps::handlersFor({packages, apps}));
     QVERIFY(!host.takesInstalled());
-    host.connectAndClaim();
+    route.opens();
     host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
     host.setInstalled(QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("wallet")}}});
     QVERIFY(host.isReady());

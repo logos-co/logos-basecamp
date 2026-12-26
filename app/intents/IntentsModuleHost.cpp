@@ -138,35 +138,21 @@ void IntentsModuleHost::askForRole(std::function<void(Role)> done)
     });
 }
 
-void IntentsModuleHost::connectAndClaim()
-{
-    if (!m_connect || m_shuttingDown) return;
-    m_claimTimer->stop();
-    const quint64 attempt = ++m_connects;
-    QPointer<IntentsModuleHost> self(this);
-    m_connect([self, attempt](bool connected) {
-        if (!self || self->m_shuttingDown || attempt != self->m_connects) return;
-        if (connected) self->checkClaim();
-        else self->askLater();
-    });
-}
-
 // Nothing is forgotten: the instance may run on, and then it still knows this presenter. Claiming
 // it without the secret would cancel every request that waits in it.
 void IntentsModuleHost::askLater()
 {
-    if (m_shuttingDown) return;
+    if (m_shuttingDown || (m_connected && !m_connected())) return;   // a new connection asks at once
     qWarning() << "intents_module: no answer to its presenter; trying again in" << m_claimDelayMs << "ms";
     m_claimTimer->start(m_claimDelayMs);
     m_claimDelayMs = std::min(m_claimDelayMs * 2, m_syncRetryCapMs);
 }
 
-// The connection went with the instance it was to, so a new one comes before any question.
 void IntentsModuleHost::restarted()
 {
     m_claimTimer->stop();
-    if (m_connect) connectAndClaim();
-    else checkClaim();
+    if (m_shuttingDown || (m_connected && !m_connected())) return;
+    checkClaim();
 }
 
 void IntentsModuleHost::checkClaim()
@@ -216,7 +202,6 @@ void IntentsModuleHost::reclaim()
 void IntentsModuleHost::forgetInstance()
 {
     ++m_generation;
-    ++m_connects;
     m_claimTimer->stop();
     for (const std::function<void()>& dropped : std::exchange(m_inFlight, {}))
         if (dropped) dropped();
@@ -315,7 +300,7 @@ void IntentsModuleHost::syncStep(const QString& method, const QString& payload, 
 bool IntentsModuleHost::takeReload(bool moduleRunning)
 {
     if (moduleRunning || m_reloading || m_shuttingDown || m_gaveUp) return false;
-    if (m_connect && !m_claimedOnce) return false;
+    if (m_connected && !m_claimedOnce) return false;
     if (m_reloads >= kMaxReloads) {
         // Off for the session: nothing is asked of a module that isn't there.
         if (isClaimed()) qWarning() << "intents_module stopped again; it is off for this session";
@@ -332,7 +317,9 @@ void IntentsModuleHost::reloadFinished(bool loaded)
     m_reloading = false;
     if (m_shuttingDown) return;
     if (loaded) {
-        restarted();
+        // A connection to the old instance may still look alive: only a new one says that there is a new instance.
+        if (m_connect) m_connect();
+        else restarted();
         return;
     }
     qWarning().noquote() << "intents_module did not load again;"

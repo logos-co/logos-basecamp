@@ -66,15 +66,17 @@ public:
     void setRequesterBundled(RequesterBundled bundled) { m_requesterBundled = std::move(bundled); }
     void setDefaultProvider(DefaultProvider provider) { m_defaultProvider = std::move(provider); }
 
-    // Makes a new connection to intents_module; `done` says whether there is one. For a presenter
-    // whose connection ends with the module (basecamp_shell's own route), which is also the one the
-    // module's configuration names (G985). Without one it is tried again after 1 s, then twice as
-    // long each time, up to a minute. Not set: every call brings its own connection.
-    using Connect = std::function<void(std::function<void(bool connected)> done)>;
-    void setConnect(Connect connect) { m_connect = std::move(connect); }
-    // Connects, then claims, until it has both. What was declared before goes to the module then,
-    // and the work that waited there is pulled. Only with setConnect().
-    void connectAndClaim();
+    // For a presenter whose connection to intents_module somebody else keeps, and which ends with the
+    // module (basecamp_shell's own route; it is also the one the module's configuration names, G985):
+    // `there` says whether there is one now, and `ask` has it tried soon. Nothing is asked while there
+    // is none, and whoever keeps it calls restarted() for each new one, the first too. What was
+    // declared before goes to the module then, and the work that waited there is pulled.
+    // Not set: every call brings its own connection.
+    void setConnection(std::function<bool()> there, std::function<void()> ask)
+    {
+        m_connected = std::move(there);
+        m_connect = std::move(ask);
+    }
 
     // Basecamp's own request through intents_module, as the shell: only for what the person did in the
     // shell (Fable's condition on the shell's own intents). A link never comes here: `invoke_intent`
@@ -124,14 +126,14 @@ public:
     // intents_module was loaded again after it stopped. A new instance is
     // claimed and told everything again; the old one's dialogs close. If it
     // refuses the claim, presenterRoleLost(). A question it doesn't answer is
-    // asked again, as with setConnect(): until then nothing changes, since the
-    // instance may be the old one after all.
+    // asked again after 1 s, then twice as long each time, up to a minute:
+    // until then nothing changes, since the instance may be the old one after all.
     void restarted();
 
     // Whether intents_module, seen not running, should be loaded again: not
     // while a reload is under way, not once shutdown began, at most 3 times
-    // a session. With setConnect(), not before the first claim either: until
-    // then the module is still starting, and connectAndClaim() waits for it.
+    // a session. With setConnection(), not before the first claim either:
+    // until then the module is still starting, and there is no connection yet.
     // True takes the reload; reloadFinished() ends it. One that fails leaves
     // no module to ask until the next, on the next change to what runs, and
     // counts towards the 3; past the last, intents through the module are off
@@ -262,10 +264,10 @@ private:
     void noteReturn();
 
     Call m_call;
-    Connect m_connect;
+    std::function<bool()> m_connected;
+    std::function<void()> m_connect;
     QTimer* m_claimTimer = nullptr;
     int m_claimDelayMs = 1000;          // before the next restarted(), if nobody answers this one
-    quint64 m_connects = 0;             // which attempt, so an older one's answer doesn't count
     bool m_claimedOnce = false;
     QString m_attention = QStringLiteral("bundled");
     QString m_secret;

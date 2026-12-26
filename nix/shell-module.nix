@@ -14,6 +14,7 @@
 , logosViewModuleRuntime
 , basecampInstallerCommon
 , lcnQtGuard
+, lcnRouteKeeper  # packages.<sys>.lcn-route-keeper (a header)
 , lcnQtHost       # packages.<sys>.default (`liblcn_stubcheck.a`, `liblcn_viewstub.a`, `liblcn_blake3.a`)
 , lcnViewKit      # packages.<sys>.lcn-view-kit (`liblcn_view_kit_core.a`, `QmlChecker.hpp`, `lcn-view-kit`)
 , lcnQtEmbed      # packages.<sys>.lcn-qt-embed (`FormBEmbedder` on all OSes + Form A on Linux)
@@ -48,6 +49,7 @@ stdenv.mkDerivation {
     logosViewModuleRuntime
     basecampInstallerCommon
     lcnQtGuard
+    lcnRouteKeeper
     lcnQtHost
     lcnViewKit
     lcnQtEmbed
@@ -81,7 +83,7 @@ stdenv.mkDerivation {
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
       -DBASECAMP_SHELL_BUILD_STATIC=${if buildStatic then "ON" else "OFF"} \
       -DBASECAMP_LINUX_FORM_B=${if isLinuxFormB then "ON" else "OFF"} \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${qtHostPkg};${lcnQtEmbed}" \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${lcnRouteKeeper};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}"
 

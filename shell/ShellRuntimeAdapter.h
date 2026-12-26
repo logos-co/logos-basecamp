@@ -21,6 +21,7 @@
 //       - External/Remote mode Form A: leaves `logosd` running and sends `stop_module("shell")`
 //         over `logosctl.sock` (`B1-C1` non-reserved instance ID `"shell"`).
 
+#include "ShellRoutes.h"
 #include "../app/lcn/DaemonCtlClient.h"
 
 #include <logos/sdk/consumer.hpp>
@@ -141,11 +142,12 @@ public:
         bool forceFallback = true,
         std::function<void(bool ok, std::optional<logos::lcn::StopGroupResult> res, const QString& err)> onGui = {});
 
-    // [B1A-R11] S1 route to `intents_module` (`instance: "intents"`) for `IntentsModuleHost`.
-    void openIntentsRouteAsync(const QString& lcnbdPath,
-                               const QString& rootPath,
-                               std::function<void(bool ok, const QString& error)> onGui);
-    bool hasIntentsRoute() const;
+    // [B1A-R11] The route to `intents_module` (`instance: "intents"`) for `IntentsModuleHost`: opened once the modules
+    // are listed, and kept until shutdown(). intentsRouteOpened() tells of each new handle.
+    void keepIntentsRoute(const QString& lcnbdPath, const QString& rootPath);
+    bool hasIntentsRoute() const { return m_intents && m_intents->route(); }
+    // The module was started again: a route that is gone is tried now.
+    void askIntentsRouteAgain() { if (m_intents) m_intents->askAgain(); }
     void callIntentsAsync(
         const std::string& method,
         std::vector<std::uint8_t> reqCbor,
@@ -162,6 +164,7 @@ signals:
     void localRuntimeIdResolved(const QString& runtimeId);
     void modulesUpdated();
     void moduleStateEvent(const QString& instanceId, const QString& state);
+    void intentsRouteOpened();
     void intentsEventReceived(const QString& eventName);
 
 private:
@@ -169,6 +172,7 @@ private:
                       const logos::sdk::cbor::Value& params,
                       std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
     void startSubscriptions();
+    void openIntentsRoute();
     void parseModulesList(std::span<const std::uint8_t> cborBytes);
     void finishQuitOffThread();
 
@@ -183,9 +187,10 @@ private:
     std::string m_localRuntimeId;
     std::vector<ShellModuleRecord> m_modules;
 
-    std::vector<logos::sdk::Subscription> m_subscriptions;
-    std::shared_ptr<logos::sdk::Route> m_intentsRoute;
-    std::vector<logos::sdk::Subscription> m_intentsSubs;
+    std::unique_ptr<RuntimeEvents> m_events;
+    std::optional<logos::sdk::RouteRequest> m_intentsRequest;  // its provider: the one that m_intents asks for
+    std::vector<std::string> m_intentsEvents;
+    std::unique_ptr<KeptRoute> m_intents;
     std::mutex m_callsMu;
     std::vector<std::shared_ptr<logos::sdk::PreparedCall>> m_inFlightCalls;
 };

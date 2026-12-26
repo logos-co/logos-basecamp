@@ -27,6 +27,7 @@ add_compile_definitions(QT_NO_QML_DEBUGGER LOGOS_BASECAMP_SHELL_MODULE=1)
 
 find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickWidgets QuickControls2 Network REQUIRED)
 find_package(LcnQtGuard CONFIG REQUIRED)
+find_package(LcnRouteKeeper CONFIG REQUIRED)
 find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(LogosViewModuleRuntime CONFIG REQUIRED)
@@ -83,6 +84,8 @@ add_library(basecamp_shell SHARED
     ../contracts/generated/basecamp_shell_module.cpp
     BasecampShellModule.h
     BasecampShellModule.cpp
+    ShellRoutes.h
+    ShellRoutes.cpp
     ShellRuntimeAdapter.h
     ShellRuntimeAdapter.cpp
     WindowEnd.h
@@ -271,6 +274,7 @@ target_include_directories(basecamp_shell PRIVATE
 # NOTE: Link LcnQt::guard_headers ONLY (zero LcnQt::guard / LcnQt::guard_widgets / Logos::DesignSystem)!
 target_link_libraries(basecamp_shell PRIVATE
     LcnQt::guard_headers
+    Lcn::route_keeper
     LogosSdk::sdk
     LogosSdkQt::qt
     LogosViewModule::view_cbor
@@ -346,6 +350,7 @@ if(BASECAMP_SHELL_BUILD_STATIC)
     )
     target_link_libraries(basecamp_shell_static PUBLIC
         LcnQt::guard_headers
+        Lcn::route_keeper
         LogosSdk::sdk
         LogosSdkQt::qt
         LogosViewModule::view_cbor

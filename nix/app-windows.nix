@@ -35,6 +35,7 @@ let
 
   # Prebuilt Windows UCRT targets exported directly by `logos-qt-host` [WS6-3].
   guardWin = logos-qt-host.packages.x86_64-linux.lcn-qt-guard-windows;
+  routeKeeper = logos-qt-host.packages.x86_64-linux.lcn-route-keeper;  # a header
   qtEmbedWin = logos-qt-host.packages.x86_64-linux.lcn-qt-embed-windows;
   viewKitQmlWin = logos-qt-host.packages.x86_64-linux.lcn-view-kit-qml-windows;
   # Export `Logos::DesignSystem` (`ThemeStore`/`ThemeManager`) alongside `lcn_form_b_host_v1` and
@@ -253,7 +254,7 @@ PY
         -DQT_QML_NO_QML_PREVIEW=ON \
         -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
         -DBASECAMP_SHELL_BUILD_STATIC=OFF \
-        -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntimeWin};${basecampInstallerCommonWin};${guardWin};${qtHostWin};${qtEmbedWin}" \
+        -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntimeWin};${basecampInstallerCommonWin};${guardWin};${routeKeeper};${qtHostWin};${qtEmbedWin}" \
         -DLCN_STUBCHECK_DIR="${stubcheckWin}" \
         -DLCN_VIEW_KIT_DIR="${viewKitWin}"
       runHook postConfigure
@@ -343,7 +344,7 @@ PY
         ${lib.escapeShellArgs qtCrossFlags} \
         -GNinja \
         -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommonWin};${guardWin};${qtEmbedWin};${qtHostWin}" \
+        -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommonWin};${guardWin};${routeKeeper};${qtEmbedWin};${qtHostWin}" \
         -DLCN_STUBCHECK_DIR="${stubcheckWin}" \
         -DLCN_VIEW_KIT_DIR="${viewKitWin}" \
         -DLCN_QT_HOST_INCLUDE_DIR="${qtHostWin}/include"

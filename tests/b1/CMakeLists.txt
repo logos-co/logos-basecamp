@@ -13,6 +13,7 @@ enable_testing()
 
 find_package(Qt6 COMPONENTS Core Gui Widgets Quick Qml QuickControls2 Network REQUIRED)
 find_package(LcnQtGuard CONFIG REQUIRED)
+find_package(LcnRouteKeeper CONFIG REQUIRED)
 find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
 find_package(BasecampInstallerCommon CONFIG REQUIRED)
@@ -20,6 +21,7 @@ find_package(BasecampInstallerCommon CONFIG REQUIRED)
 set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
 set(LCN_VIEW_KIT_DIR "" CACHE PATH "Prefix holding liblcn_view_kit_core.a and include/lcn/view_kit/")
 set(LCN_QT_HOST_INCLUDE_DIR "" CACHE PATH "Prefix holding include/lcn/trusted_qt_host.h")
+set(LCN_ROUTE_KEEPER_TESTS "" CACHE PATH "qt-host's route-keeper/tests (mock_runtime.hpp); empty: tst_shell_routes is not built")
 
 find_library(LCN_STUBCHECK_LIB NAMES lcn_stubcheck PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
@@ -175,6 +177,8 @@ add_executable(tst_form_b_trusted_dialog
     ../../app/lcn/DaemonCtlClient.cpp
     ../../app/lcn/WorkerThreads.h
     ../../app/lcn/WorkerThreads.cpp
+    ../../shell/ShellRoutes.h
+    ../../shell/ShellRoutes.cpp
     ../../shell/ShellRuntimeAdapter.h
     ../../shell/ShellRuntimeAdapter.cpp
 )
@@ -186,6 +190,7 @@ target_include_directories(tst_form_b_trusted_dialog PRIVATE
 target_link_libraries(tst_form_b_trusted_dialog PRIVATE
     LcnQt::guard_widgets
     LcnQt::embed
+    Lcn::route_keeper
     LogosSdk::sdk
     Qt6::Core
     Qt6::Gui
@@ -219,3 +224,21 @@ target_link_libraries(tst_window_end PRIVATE
     Qt6::Widgets
 )
 add_test(NAME tst_window_end COMMAND tst_window_end)
+
+# 8. tst_shell_routes (what the shell keeps open at its Runtime: over a Runtime that is played)
+if(LCN_ROUTE_KEEPER_TESTS)
+    add_executable(tst_shell_routes
+        tst_shell_routes.cpp
+        ../../shell/ShellRoutes.h
+        ../../shell/ShellRoutes.cpp
+        ../../app/lcn/WorkerThreads.h
+        ../../app/lcn/WorkerThreads.cpp
+    )
+    target_include_directories(tst_shell_routes PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../shell"
+        "${LCN_ROUTE_KEEPER_TESTS}"
+    )
+    target_link_libraries(tst_shell_routes PRIVATE Lcn::route_keeper LogosSdk::sdk Qt6::Core)
+    add_test(NAME tst_shell_routes COMMAND tst_shell_routes)
+endif()

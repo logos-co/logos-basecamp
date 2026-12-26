@@ -1265,17 +1265,14 @@ private:
                             m_intentsHost->checkShellRequests();
                         }
                     });
-            // The route ends with the module, so a new one comes before each claim. The window does
-            // not wait for either: `wireIntentsModule()` below declares to a host that has neither yet.
-            m_intentsHost->setConnect([rt, intentsDescPath, intentsRootPath](std::function<void(bool)> done) {
-                if (!rt) {
-                    done(false);
-                    return;
-                }
-                rt->openIntentsRouteAsync(intentsDescPath, intentsRootPath, [done](bool ok, const QString& err) {
-                    if (!ok) qWarning().noquote() << "basecamp_shell: intents_module S1 route unavailable:" << err;
-                    done(ok);
-                });
+            // Each new route asks whether the claim still holds, and claims when it does not. The window
+            // does not wait for one: `wireIntentsModule()` below declares to a host that has none yet.
+            m_intentsHost->setConnection([rt]() { return rt && rt->hasIntentsRoute(); },
+                                         [rt]() { if (rt) rt->askIntentsRouteAgain(); });
+            connect(m_runtime.get(), &ShellRuntimeAdapter::intentsRouteOpened, this, [this]() {
+                if (!m_intentsHost) return;
+                m_intentsHost->restarted();
+                m_intentsHost->checkShellRequests();
             });
             // [G1459] Only what ships with Basecamp may ask, and only what its row in DefaultApps.h
             // says: the launcher names the built-in backends it found for this session.
@@ -1283,7 +1280,7 @@ private:
             for (const std::string& backend : m_config.built_in_backends.value_or({}))
                 backends.append(QString::fromStdString(backend));
             m_intentsHost->registerHandlers(logos::defaultapps::handlersFor(backends));
-            m_intentsHost->connectAndClaim();
+            m_runtime->keepIntentsRoute(intentsDescPath, intentsRootPath);
         }
 
         // 4. Construct REAL Basecamp `Window` -> `plugins/main_ui/main_ui.so` (`mainUIPluginShell` ->

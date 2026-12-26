@@ -379,6 +379,7 @@
           basecampInstallerCommon = basecamp-installer-common-qt.packages.${system}.qt;
           # [G1159] The QML sandbox, the window guard, the trusted-dialog helper and the resource checks.
           lcnQtGuard = logos-qt-host.packages.${system}.lcn-qt-guard;
+          lcnRouteKeeper = logos-qt-host.packages.${system}.lcn-route-keeper;
           lcnQtHost = logos-qt-host.packages.${system}.default;
           lcnViewKit = logos-qt-host.packages.${system}.lcn-view-kit;
           qtHostPkg = logos-qt-host.packages.${system}.qt-host;
@@ -426,6 +427,7 @@
         , logosViewModuleRuntime
         , basecampInstallerCommon
         , lcnQtGuard
+        , lcnRouteKeeper
         , lcnQtHost
         , lcnViewKit
         , qtHostPkg
@@ -475,20 +477,20 @@
 
           shellModule = import ./nix/shell-module.nix {
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
+                    basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = false;
           };
 
           shellModulePortable = import ./nix/shell-module.nix {
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
+                    basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = true;
           };
 
           # [WS6-5, P6-C8, G1320] Static archive (`libbasecamp_shell_static.a`) for direct_static co-link.
           shellModuleStatic = import ./nix/shell-module.nix {
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
+                    basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg;
             portable = false;
             buildStatic = true;
           };
@@ -501,7 +503,7 @@
           # zero Qt6::WaylandCompositor, zero qtwayland, zero lcn-qt-view-host!
           shellModuleFormB = import ./nix/shell-module.nix {
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg;
+                    basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit qtHostPkg;
             lcnQtEmbed = lcnQtEmbedFormB;
             portable = false;
             useFormB = true;
@@ -509,7 +511,7 @@
 
           shellModuleFormBPortable = import ./nix/shell-module.nix {
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg;
+                    basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit qtHostPkg;
             lcnQtEmbed = lcnQtEmbedFormB;
             portable = true;
             useFormB = true;
@@ -872,7 +874,8 @@ PY
 
           b1UnitTests = import ./nix/b1-unit-tests.nix {
             inherit pkgs common src logosSdkCpp logosViewModule basecampInstallerCommon
-                    lcnQtGuard lcnQtHost lcnViewKit lcnPkg lcnQtEmbed qtHostPkg;
+                    lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnPkg lcnQtEmbed qtHostPkg;
+            routeKeeperTests = "${logos-qt-host}/route-keeper/tests";
           };
 
           b1E2ETest = import ./nix/b1-e2e-test.nix {
