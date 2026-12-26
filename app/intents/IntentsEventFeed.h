@@ -29,7 +29,7 @@ public:
     using Generation = std::function<std::uint64_t()>;
 
     static constexpr int kFallbackMs = 15000;
-    static const char* const kEvents[2];
+    static const char* const kEvents[2];   // whole names, as a subscription takes them
 
     IntentsEventFeed(IntentsModuleHost* host, Subscribe subscribe, Unsubscribe unsubscribe, Generation generation,
                      int fallbackMs = kFallbackMs);

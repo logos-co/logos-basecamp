@@ -10,7 +10,8 @@
 #include <utility>
 #include <mutex>
 
-const char* const IntentsEventFeed::kEvents[2] = {"intent_requested_event", "intent_resolved_event"};
+const char* const IntentsEventFeed::kEvents[2] = {"intents.intent_requested_event",
+                                                  "intents.intent_resolved_event"};
 
 // What an event's callback reaches, from any thread: the feed until it is gone. A burst of events
 // is one look.

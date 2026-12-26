@@ -47,7 +47,8 @@ struct Connection {
 
     IntentsEventFeed::Subscribe subscribe() {
         return [this](const QString& event, std::function<void()> on) -> std::uint64_t {
-            if (refuse) return 0;
+            // As logosd: an event goes by its whole name.
+            if (refuse || !event.startsWith(QStringLiteral("intents."))) return 0;
             subs[++next] = {event, std::move(on)};
             return next;
         };
@@ -105,10 +106,10 @@ void TestIntentsEventFeed::looksOnceAtStartAndOnEveryEvent() {
     const int before = m.pulls;
     feed->start();
     QCOMPARE(m.pulls, before + 1);
-    QCOMPARE(c.events(), (QStringList{QStringLiteral("intent_requested_event"), QStringLiteral("intent_resolved_event")}));
-    c.fire(QStringLiteral("intent_requested_event"));
+    QCOMPARE(c.events(), (QStringList{QStringLiteral("intents.intent_requested_event"), QStringLiteral("intents.intent_resolved_event")}));
+    c.fire(QStringLiteral("intents.intent_requested_event"));
     QTRY_COMPARE(m.pulls, before + 2);
-    c.fire(QStringLiteral("intent_resolved_event"));
+    c.fire(QStringLiteral("intents.intent_resolved_event"));
     QTRY_COMPARE(m.pulls, before + 3);
 }
 
@@ -120,7 +121,7 @@ void TestIntentsEventFeed::aBurstOfEventsIsOneLook() {
     auto* feed = new IntentsEventFeed(&host, c.subscribe(), c.unsubscribe(), c.current(), 60000);
     feed->start();
     const int before = m.pulls;
-    for (int i = 0; i < 5; ++i) c.fire(QStringLiteral("intent_requested_event"));
+    for (int i = 0; i < 5; ++i) c.fire(QStringLiteral("intents.intent_requested_event"));
     QTRY_COMPARE(m.pulls, before + 1);
     QTest::qWait(30);
     QCOMPARE(m.pulls, before + 1);
