@@ -160,8 +160,7 @@ bool RenewSession::keepContracts(const ForOwnRules& own, std::map<std::string, s
     return true;
 }
 
-bool RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& said) {
-    const fs::path file = session_ / ownrules::kState;
+Bytes RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& said) const {
     ownrules::State state;
     state.at = now();
     state.lasting = {plan.own.news, plan.own.asBefore, static_cast<std::uint32_t>(plan.refusedOwn.size())};
@@ -172,8 +171,8 @@ bool RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& s
     state.controlled = controlledModules(plan.own.given);
     Bytes bytes;
     std::string ignored;
-    const auto before = ownrules::readPrivate(file, bytes, ignored) == ownrules::Found::Yes ? ownrules::decodeState(bytes) : std::nullopt;
-    if (!files_.write(file, ownrules::encodeState(state))) return false;
+    const auto found = ownrules::readPrivate(session_ / ownrules::kState, bytes, ignored);
+    const auto before = found == ownrules::Found::Yes ? ownrules::decodeState(bytes) : std::nullopt;
 
     for (const std::string& line : plan.taken)
         said.push_back("A rule that forbids something was set in this session's configuration by hand. It is in own-changes now and holds:\n  " + line);
@@ -187,10 +186,11 @@ bool RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& s
     said.insert(said.end(), plan.byName.begin(), plan.byName.end());
     said.insert(said.end(), plan.uncovered.begin(), plan.uncovered.end());
     said.insert(said.end(), plan.own.notes.begin(), plan.own.notes.end());
-    if (before && before->lasting == state.lasting) return true;   // it was said when it became so
+    const Bytes facts = ownrules::encodeState(state);
+    if (before && before->lasting == state.lasting) return facts;   // it was said when it became so
     for (const std::string& line : plan.refusedOwn) said.push_back("logosd does not take this rule, so it does not hold:\n  " + line);
     said.insert(said.end(), plan.own.said.begin(), plan.own.said.end());
-    return true;
+    return facts;
 }
 
 RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& own) {
@@ -242,13 +242,18 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
         return out;
     }
     out.names = plan.mark.names;
-    const Bytes mark = encodeMark(plan.mark);
+    const Bytes mark = encodeMark(plan.mark), facts = tellOwnRules(plan, out.said);
+    const fs::path factsFile = session_ / ownrules::kState;
     if (!plan.write) {
         if (read(session_ / kMark) != mark && !files_.write(session_ / kMark, mark))
             return refuse("cannot write " + (session_ / kMark).string());
-        if (!tellOwnRules(plan, out.said)) return refuse("cannot write " + (session_ / ownrules::kState).string());
+        if (!files_.write(factsFile, facts)) return refuse("cannot write " + factsFile.string());
         return out;
     }
+
+    // The shell takes the facts that it finds for this start's. Those of the start before go before the rules change, so
+    // that they are never beside others, wherever this start ends.
+    if (fs::remove(factsFile, ec); ec) return refuse("cannot remove " + factsFile.string() + ": " + ec.message());
 
     std::string kept;
     if (plan.keepReplaced) {
@@ -265,8 +270,8 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
         return refuse("logosd does not take this package's configuration: " + why);
     }
     fs::rename(session_ / kNextMark, session_ / kMark, ec);   // if it stays beside, the next start moves it
-    // Without it the shell would hold back each app that is installed now, and no rule is less.
-    if (!tellOwnRules(plan, out.said)) out.said.push_back("cannot write " + (session_ / ownrules::kState).string());
+    // Without them the shell holds back each app that is installed in this run, and no rule is less.
+    if (!files_.write(factsFile, facts)) out.said.push_back("cannot write " + factsFile.string());
 
     if (!plan.renewed.empty()) {
         std::string line = "Updated to " + in.version + ": " + std::to_string(plan.renewed.size()) + " built-in part" +

@@ -68,8 +68,8 @@ private:
     bool giveConfiguration(const std::string& verb, const Bytes& config, std::string* why);
     // Keeps the descriptions of the package's contracts in the session: a rule may name them when another package runs it.
     bool keepContracts(const ForOwnRules& own, std::map<std::string, std::string>& roots, std::string* why);
-    // For the shell, before logosd starts. What of it is for the log goes into `said`.
-    bool tellOwnRules(const Renewal& plan, std::vector<std::string>& said);
+    // The facts for the shell. What a person should know of them goes into `said`, by what the facts of the start before say.
+    Bytes tellOwnRules(const Renewal& plan, std::vector<std::string>& said) const;
 
     std::filesystem::path session_;
     std::string logosctl_;

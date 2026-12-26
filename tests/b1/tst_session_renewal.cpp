@@ -1241,6 +1241,7 @@ struct OnDisk {
     std::string refuses;   // what logosctl says to every command
     std::optional<standin::Program> reader;   // reads own-changes; none: this package has none
     int step = 0, end = -1;
+    std::string full;      // this file cannot be written
 
     OnDisk() {
         fs::remove_all(dir);
@@ -1269,6 +1270,7 @@ struct OnDisk {
         return RenewSession(dir, "logosctl",
                             {[this](const fs::path& p, const Bytes& b) {
                                  if (step++ == end) throw End{};
+                                 if (p == dir / full) return false;
                                  put(fs::relative(p, dir).string(), b);
                                  return true;
                              },
@@ -1415,6 +1417,42 @@ void theRulesOnDisk() {
     assert(c.renew(Package{}).refused.empty() && c.text("own-changes").find(lineFor("intents", "intents_module")) != std::string::npos);
 }
 
+// The shell takes the facts that it finds for this start's, so those of an earlier start are never beside other rules.
+void factsThatCannotBeWritten() {
+    const std::string facts = "own-changes-state.cbor", note = "own-changes, line 1: the name m-1-1 is for this installation alone";
+    const auto has = [](const std::vector<std::string>& said, const std::string& words) {
+        return std::count_if(said.begin(), said.end(), [&words](const std::string& s) { return s.find(words) == 0u; });
+    };
+    const auto prepared = [](OnDisk& d) {
+        d.reader.emplace();
+        d.renew(Package{});
+        const std::string line = "policy add-rule --kind=deny --subject-instance=m-1-1 --action=call --contract=intents_module\n";
+        d.put("own-changes", Bytes(line.begin(), line.end()));
+    };
+    OnDisk d;
+    prepared(d);
+    d.full = facts;
+    auto r = d.renew(Package{.build = 2});
+    assert(r.refused.empty() && !fs::exists(d.dir / facts));
+    // What the start has to say of the rules is said all the same.
+    assert(has(r.said, note) == 1 && has(r.said, "cannot write " + (d.dir / facts).string()) == 1);
+    // The next one has nothing to set, and does not go on without them.
+    r = d.renew(Package{.build = 2});
+    assert(r.refused == "cannot write " + (d.dir / facts).string());
+    d.full.clear();
+    assert(d.renew(Package{.build = 2}).refused.empty() && fs::exists(d.dir / facts));
+
+    // Nor does a start that cannot take the former ones away: nothing was set.
+    OnDisk k;
+    prepared(k);
+    const Bytes held = k.get("daemon-config.cbor"), mark = k.get("basecamp-mark.cbor");
+    fs::remove(k.dir / facts);
+    fs::create_directories(k.dir / facts / "in-the-way");
+    r = k.renew(Package{.build = 2});
+    assert(r.refused.find("cannot remove " + (k.dir / facts).string()) == 0u && !r.busy);
+    assert(k.get("daemon-config.cbor") == held && k.get("basecamp-mark.cbor") == mark && !fs::exists(k.dir / "basecamp-mark-next.cbor"));
+}
+
 // Wherever a start ends: no logosd runs without the deny, it is written down once, and the shell's facts are those of the
 // rules that run.
 void anEndAmongTheRules() {
@@ -1424,6 +1462,7 @@ void anEndAmongTheRules() {
         d.renew(Package{});
         d.byHand("deny", "intents", 7);
         d.step = 0;
+        return d.get("daemon-config.cbor");
     };
     int steps = 0;
     {
@@ -1435,7 +1474,7 @@ void anEndAmongTheRules() {
     assert(steps > 5);
     for (int end = 0; end < steps; ++end) {
         OnDisk d;
-        prepared(d);
+        const Bytes held = prepared(d);
         d.end = end;
         try {
             d.renew(two);
@@ -1444,6 +1483,7 @@ void anEndAmongTheRules() {
         }
         d.end = -1;
         assert(!d.denies("discover").empty());   // in the old configuration or in the new one
+        assert(!fs::exists(d.dir / "own-changes-state.cbor") || d.get("daemon-config.cbor") == held);   // no facts beside other rules
         assert(d.renew(two).refused.empty());
         EQ(d.denies("discover"), std::string("intents_g2@07 intents_g2@08 "));
         const std::string file = d.text("own-changes"), line = "--kind=deny --subject-instance=intents --action=discover";
@@ -1596,6 +1636,7 @@ int main() {
     anEndAfterEachStep();
     theWayBackOnDisk();
     theRulesOnDisk();
+    factsThatCannotBeWritten();
     anEndAmongTheRules();
     aSessionInUse();
     std::cout << "tst_session_renewal: ALL PASSED\n";
