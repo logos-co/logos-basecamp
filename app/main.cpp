@@ -542,21 +542,15 @@ int main(int argc, char* argv[])
                     const bool asking = method == QLatin1String("shell_request")
                         || method == QLatin1String("link_request")
                         || method == QLatin1String("request_result");
-                    if (asking && (!err.isEmpty() || res.contains(QStringLiteral("failure")))) {
-                        // The module's refusal keeps its code; the route's refusal (no grant) is a
-                        // failure the asks fall back on.
-                        const QString code =
-                            res.value(QStringLiteral("failure")).toMap().value(QStringLiteral("code")).toString();
-                        if (!err.isEmpty())
-                            qWarning().noquote() << "intents_module:" << rpcMethod << "refused:" << err;
-                        finishJson({{QStringLiteral("ok"), false},
-                                    {QStringLiteral("error"),
-                                     logos::intents::shellErrorOf(code.isEmpty() ? QStringLiteral("failed") : code)},
-                                    {QStringLiteral("gone"), code == QLatin1String("unknown-handle")}});
+                    // No answer of the module's, a route's refusal (no grant) included: what asked falls back.
+                    if (!err.isEmpty()) {
+                        if (asking)
+                            qWarning().noquote() << "intents_module:" << rpcMethod << "got no answer:" << err;
+                        reply(QString());
                         return;
                     }
-                    if (!err.isEmpty() || res.contains(QStringLiteral("failure"))) {
-                        reply(QString());
+                    if (res.contains(QStringLiteral("failure"))) {
+                        reply(logos::intents::refusalJson(res.value(QStringLiteral("failure")).toMap()));
                         return;
                     }
                     if (method == QLatin1String("next_work")) {

@@ -13,6 +13,7 @@
 
 #include <QByteArray>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
 #include <QVariant>
@@ -80,6 +81,17 @@ inline QString shellErrorOf(const QString& code) {
         || code == QLatin1String("timeout"))
         return code;
     return QStringLiteral("failed");
+}
+
+// The module's own `failure` as IntentsModuleHost reads it: {ok: false, error, gone}. A call that got
+// no answer (no route, none in time, one that can't be read) is no refusal: the host hears empty text
+// then, since it says nothing about who holds the presenter role (Fable's S-1).
+inline QString refusalJson(const QVariantMap& failure) {
+    const QString code = failure.value(QStringLiteral("code")).toString();
+    return QString::fromUtf8(QJsonDocument(QJsonObject{
+        {QStringLiteral("ok"), false},
+        {QStringLiteral("error"), shellErrorOf(code)},
+        {QStringLiteral("gone"), code == QLatin1String("unknown-handle")}}).toJson(QJsonDocument::Compact));
 }
 
 // `invoke_intent`'s parameters for one of the shell's own requests: the intent and its params as

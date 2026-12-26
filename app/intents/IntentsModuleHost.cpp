@@ -73,6 +73,12 @@ QStringList manifestRevisions(const QJsonArray& packages)
     return out;
 }
 
+// A call that got no answer comes back empty. It says nothing about the instance or the role.
+bool answered(const QJsonObject& reply)
+{
+    return !reply.isEmpty();
+}
+
 } // namespace
 
 IntentsModuleHost::IntentsModuleHost(Call call, QObject* parent)
@@ -83,7 +89,7 @@ IntentsModuleHost::IntentsModuleHost(Call call, QObject* parent)
 {
     m_clock.start();
     m_claimTimer->setSingleShot(true);
-    connect(m_claimTimer, &QTimer::timeout, this, &IntentsModuleHost::connectAndClaim);
+    connect(m_claimTimer, &QTimer::timeout, this, &IntentsModuleHost::restarted);
     m_syncTimer->setSingleShot(true);
     connect(m_syncTimer, &QTimer::timeout, this, &IntentsModuleHost::sync);
 }
@@ -105,8 +111,15 @@ void IntentsModuleHost::callJson(const QString& method, const QVariantList& args
 
 void IntentsModuleHost::claim(std::function<void(bool)> done)
 {
+    askForRole([done](Role role) {
+        if (done) done(role == Role::Held);
+    });
+}
+
+void IntentsModuleHost::askForRole(std::function<void(Role)> done)
+{
     if (isClaimed()) {
-        if (done) done(true);
+        done(Role::Held);
         return;
     }
     callJson(QStringLiteral("claim"), {}, [this, done](const QJsonObject& r) {
@@ -114,7 +127,7 @@ void IntentsModuleHost::claim(std::function<void(bool)> done)
                                                           : QString();
         m_presenterId = m_secret.isEmpty() ? QString() : r.value(QStringLiteral("presenter_id")).toString();
         if (m_secret.isEmpty()) qWarning() << "intents_module: could not claim the presenter role";
-        if (done) done(isClaimed());
+        done(isClaimed() ? Role::Held : answered(r) ? Role::Refused : Role::NoAnswer);
         if (!isClaimed()) return;
         m_claimedOnce = true;
         m_claimDelayMs = m_syncRetryMs;
@@ -134,15 +147,16 @@ void IntentsModuleHost::connectAndClaim()
     m_connect([self, attempt](bool connected) {
         if (!self || self->m_shuttingDown || attempt != self->m_connects) return;
         if (connected) self->checkClaim();
-        else self->claimLater();
+        else self->askLater();
     });
 }
 
-// Nothing is asked of a module that can't be reached meanwhile.
-void IntentsModuleHost::claimLater()
+// Nothing is forgotten: the instance may run on, and then it still knows this presenter. Claiming
+// it without the secret would cancel every request that waits in it.
+void IntentsModuleHost::askLater()
 {
-    forgetInstance();
-    qWarning() << "intents_module: not connected as its presenter; trying again in" << m_claimDelayMs << "ms";
+    if (m_shuttingDown) return;
+    qWarning() << "intents_module: no answer to its presenter; trying again in" << m_claimDelayMs << "ms";
     m_claimTimer->start(m_claimDelayMs);
     m_claimDelayMs = std::min(m_claimDelayMs * 2, m_syncRetryCapMs);
 }
@@ -150,6 +164,7 @@ void IntentsModuleHost::claimLater()
 // The connection went with the instance it was to, so a new one comes before any question.
 void IntentsModuleHost::restarted()
 {
+    m_claimTimer->stop();
     if (m_connect) connectAndClaim();
     else checkClaim();
 }
@@ -162,20 +177,30 @@ void IntentsModuleHost::checkClaim()
     }
     // Still the instance this secret was minted by: nothing was lost.
     callJson(QStringLiteral("next_work"), {m_secret}, [this](const QJsonObject& r) {
-        if (r.value(QStringLiteral("ok")).toBool()) take(r.value(QStringLiteral("items")).toArray());
-        else reclaim();
+        if (!answered(r)) {
+            askLater();
+            return;
+        }
+        if (!r.value(QStringLiteral("ok")).toBool()) {
+            reclaim();
+            return;
+        }
+        m_claimDelayMs = m_syncRetryMs;
+        const QJsonArray items = r.value(QStringLiteral("items")).toArray();
+        take(items);
+        noteListed(items);
     });
 }
 
 void IntentsModuleHost::reclaim()
 {
     forgetInstance();
-    claim([this, again = m_claimedOnce](bool claimed) {
-        if (!claimed && m_connect) {
-            claimLater();
+    askForRole([this, again = m_claimedOnce](Role role) {
+        if (role == Role::NoAnswer) {
+            askLater();
             return;
         }
-        if (!claimed) {
+        if (role == Role::Refused) {
             m_gaveUp = true;
             emit presenterRoleLost();
             return;

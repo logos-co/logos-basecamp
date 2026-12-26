@@ -1133,7 +1133,7 @@ private:
                             QJsonDocument(QJsonObject::fromVariantMap(map)).toJson(QJsonDocument::Compact)));
                     };
                     if (!rt || !rt->hasIntentsRoute()) {
-                        finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("failed")}});
+                        reply(QString());
                         return;
                     }
                     QString rpcMethod = method;
@@ -1213,7 +1213,7 @@ private:
                     }
                     auto enc = logos::qt::CborVariantCodec::encodeFromVariant(params);
                     if (!enc) {
-                        finishJson({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("failed")}});
+                        reply(QString());
                         return;
                     }
                     const bool asking = method == QLatin1String("shell_request")
@@ -1236,25 +1236,19 @@ private:
                                     err = dec.error();
                                 }
                             }
-                            if (asking && (!ok || res.contains(QStringLiteral("failure")))) {
-                                const QString code =
-                                    res.value(QStringLiteral("failure")).toMap().value(QStringLiteral("code")).toString();
-                                if (!ok) {
-                                    qWarning().noquote() << "intents_module:" << rpcMethod << "refused:"
-                                                         << QString::fromStdString(err);
-                                }
-                                finish({{QStringLiteral("ok"), false},
-                                        {QStringLiteral("error"),
-                                         logos::intents::shellErrorOf(code.isEmpty() ? QStringLiteral("failed") : code)},
-                                        {QStringLiteral("gone"), code == QLatin1String("unknown-handle")}});
+                            if (!ok) {
+                                qWarning().noquote() << "intents_module:" << rpcMethod << "got no answer:"
+                                                     << QString::fromStdString(err);
+                                reply(QString());
                                 return;
                             }
-                            if (!ok || res.contains(QStringLiteral("failure"))) {
-                                const QString why = ok
-                                    ? res.value(QStringLiteral("failure")).toMap().value(QStringLiteral("message")).toString()
-                                    : QString::fromStdString(err);
-                                qWarning().noquote() << "intents_module:" << rpcMethod << "refused:" << why;
-                                reply(QString());
+                            if (res.contains(QStringLiteral("failure"))) {
+                                const QVariantMap failure = res.value(QStringLiteral("failure")).toMap();
+                                if (!asking) {
+                                    qWarning().noquote() << "intents_module:" << rpcMethod << "refused:"
+                                                         << failure.value(QStringLiteral("message")).toString();
+                                }
+                                reply(logos::intents::refusalJson(failure));
                                 return;
                             }
                             if (method == QLatin1String("next_work")) {

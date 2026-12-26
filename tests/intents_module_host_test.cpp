@@ -50,6 +50,7 @@ public:
     int refuseSetInstalled = 0;   // this many set_installed fail, as a call that times out
     int refuseDeclareShell = 0;   // and declare_shell
     int dropNextWork = 0;         // this many next_work calls get no answer, as a call that times out
+    int dropClaims = 0;           // and claims
     bool defer = false;           // replies wait for release(), as over IPC
     // get_intent_result's answers by handle (the LCN module's), once each; pending until set.
     QHash<QString, QJsonObject> results;
@@ -78,6 +79,10 @@ public:
         sent.append({method, args});
         const QJsonObject refused{{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("refused")}};
         QJsonObject r{{QStringLiteral("ok"), true}};
+        if (method == QStringLiteral("claim") && dropClaims > 0) {
+            --dropClaims;
+            return QString();
+        }
         if (method == QStringLiteral("claim")) {
             if (!secret.isEmpty()) return reply(refused);
             secret = QStringLiteral("s%1").arg(++claims);
@@ -162,7 +167,7 @@ private:
 };
 
 // basecamp_shell's way to the module: a route that ends with the instance it was opened to. A call
-// without one fails.
+// without one gets no answer.
 class FakeRoute {
 public:
     explicit FakeRoute(FakeModule& m) : m_module(m) {}
@@ -190,7 +195,7 @@ public:
                 return;
             }
             ++withoutRoute;
-            done(QStringLiteral("{\"ok\":false,\"error\":\"failed\"}"));
+            done(QString());
         };
     }
 
@@ -465,6 +470,10 @@ private slots:
     void aStartThatTakesLongUsesNoReload();
     void aReloadOpensItsRouteBeforeItAsks();
     void aClaimWithoutARouteIsNotALostRole();
+    void aClaimThatGotNoAnswerIsNotALostRole();
+    void aQuestionThatGotNoAnswerKeepsTheRole();
+    void aRefusedClaimIsALostRoleWithARouteToo();
+    void theModulesOwnRefusalIsAnAnswer();
     void basecampsOwnRequestNamesItsProvider();
     void theBuiltInAppsAreRegisteredWithEveryInstance();
 
@@ -2047,8 +2056,8 @@ void TestIntentsModuleHost::aReloadOpensItsRouteBeforeItAsks()
     QCOMPARE(lost.count(), 0);
 }
 
-// The module's configuration names the shell as its presenter: with no route there is only nobody
-// to ask yet. What was open closes meanwhile.
+// With no route there is only nobody to ask yet. What was open closes once the new instance says
+// that it knows no presenter.
 void TestIntentsModuleHost::aClaimWithoutARouteIsNotALostRole()
 {
     FakeModule m;
@@ -2068,14 +2077,105 @@ void TestIntentsModuleHost::aClaimWithoutARouteIsNotALostRole()
     QVERIFY(host.takeReload(false));
     route.moduleStops();
     host.reloadFinished(true);   // started, and not ready for a route yet
-    QVERIFY(!host.isClaimed());
-    QCOMPARE(dismissed.count(), 1);
     QTRY_VERIFY(route.asked >= 4);
-    route.moduleRuns = true;
-    QTRY_VERIFY(host.isReady());
-    QCOMPARE(m.claims, 2);
-    QCOMPARE(lost.count(), 0);
+    QCOMPARE(dismissed.count(), 0);
     QCOMPARE(route.withoutRoute, 0);
+    route.moduleRuns = true;
+    QTRY_COMPARE(m.claims, 2);
+    QTRY_VERIFY(host.isReady());
+    QCOMPARE(dismissed.count(), 1);
+    QCOMPARE(lost.count(), 0);
+}
+
+// The route went between the question before and this one, or the module was too slow: that says
+// nothing about who holds the role, with a route of the host's own or without.
+void TestIntentsModuleHost::aClaimThatGotNoAnswerIsNotALostRole()
+{
+    for (const bool ownRoute : {true, false}) {
+        FakeModule m;
+        FakeRoute route(m);
+        IntentsModuleHost host(ownRoute ? route.call() : m.call());
+        QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
+        host.setSyncRetryMs(1, 4);
+        if (ownRoute) {
+            host.setConnect(route.connect());
+            host.connectAndClaim();
+        }
+        makeReady(host);
+
+        QVERIFY(host.takeReload(false));
+        m.restart();
+        m.dropClaims = 3;
+        host.reloadFinished(true);
+        QVERIFY(!host.isClaimed());
+        QTRY_VERIFY(host.isReady());
+        QCOMPARE(m.dropClaims, 0);
+        QCOMPARE(m.claims, 2);
+        QCOMPARE(lost.count(), 0);
+        QVERIFY(host.takeReload(false));   // not given up
+    }
+}
+
+// A new claim without the secret cancels every request that waits in the module, the sheet the
+// person is reading among them. So a question that got no answer is asked again before that.
+void TestIntentsModuleHost::aQuestionThatGotNoAnswerKeepsTheRole()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    QSignalSpy dismissed(&host, &IntentsModuleHost::chooserDismissed);
+    host.setConnect(route.connect());
+    host.setSyncRetryMs(1, 4);
+    host.connectAndClaim();
+    makeReady(host);
+    m.work.append(item("choose", "w1"));
+    host.pullWork();
+    m.sent.clear();
+
+    m.dropNextWork = 2;
+    host.restarted();
+    QTRY_COMPARE(m.calls(QStringLiteral("next_work")).size(), 3);
+    QCOMPARE(route.asked, 4);
+    QTest::qWait(20);
+    QCOMPARE(m.methods(), QStringList(3, QStringLiteral("next_work")));
+    QCOMPARE(m.claims, 1);
+    QCOMPARE(dismissed.count(), 0);
+    QVERIFY(host.ownsChoice(QStringLiteral("w1")));
+    QVERIFY(host.isReady());
+}
+
+void TestIntentsModuleHost::aRefusedClaimIsALostRoleWithARouteToo()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    QSignalSpy lost(&host, &IntentsModuleHost::presenterRoleLost);
+    host.setConnect(route.connect());
+    host.setSyncRetryMs(1, 4);
+    host.connectAndClaim();
+    QVERIFY(host.isClaimed());
+    QVERIFY(host.takeReload(false));
+    m.secret = QStringLiteral("someone-else");
+    host.reloadFinished(true);
+    QCOMPARE(lost.count(), 1);
+    QVERIFY(!host.isClaimed());
+    const int asked = route.asked;
+    QTest::qWait(20);
+    QCOMPARE(route.asked, asked);
+    QVERIFY(!host.takeReload(false));
+}
+
+void TestIntentsModuleHost::theModulesOwnRefusalIsAnAnswer()
+{
+    const auto read = [](const char* code) {
+        return QJsonDocument::fromJson(logos::intents::refusalJson(
+            {{QStringLiteral("code"), QLatin1String(code)}, {QStringLiteral("message"), QStringLiteral("no")}}).toUtf8()).object();
+    };
+    QCOMPARE(read("unauthorised").value(QStringLiteral("ok")).toBool(true), false);
+    QCOMPARE(read("unauthorised").value(QStringLiteral("error")).toString(), QStringLiteral("failed"));
+    QVERIFY(!read("unauthorised").value(QStringLiteral("gone")).toBool());
+    QCOMPARE(read("not-declared").value(QStringLiteral("error")).toString(), QStringLiteral("not_declared"));
+    QVERIFY(read("unknown-handle").value(QStringLiteral("gone")).toBool());
 }
 
 // A request that nobody provides would wait in the module until it expires. A link names nobody:

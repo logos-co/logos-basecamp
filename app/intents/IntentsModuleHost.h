@@ -68,10 +68,8 @@ public:
 
     // Makes a new connection to intents_module; `done` says whether there is one. For a presenter
     // whose connection ends with the module (basecamp_shell's own route), which is also the one the
-    // module's configuration names (G985): nobody else can hold the role. So a claim that fails is
-    // tried again, with a new connection, after 1 s, then twice as long each time, up to a minute,
-    // and presenterRoleLost() never comes. Not set: every call brings its own connection, and a
-    // claim that fails after a restart is a lost role.
+    // module's configuration names (G985). Without one it is tried again after 1 s, then twice as
+    // long each time, up to a minute. Not set: every call brings its own connection.
     using Connect = std::function<void(std::function<void(bool connected)> done)>;
     void setConnect(Connect connect) { m_connect = std::move(connect); }
     // Connects, then claims, until it has both. What was declared before goes to the module then,
@@ -125,7 +123,9 @@ public:
     }
     // intents_module was loaded again after it stopped. A new instance is
     // claimed and told everything again; the old one's dialogs close. If it
-    // can't be claimed, presenterRoleLost().
+    // refuses the claim, presenterRoleLost(). A question it doesn't answer is
+    // asked again, as with setConnect(): until then nothing changes, since the
+    // instance may be the old one after all.
     void restarted();
 
     // Whether intents_module, seen not running, should be loaded again: not
@@ -216,7 +216,7 @@ signals:
     void installOffered(const QString& intent);
     // A delivery to the shell ended without its answer: its dialog has to go.
     void shellDeliveryEnded(const QString& id);
-    // A restarted intents_module couldn't be claimed: someone else may hold it,
+    // intents_module refused the claim: someone else may hold it,
     // so it must not keep running.
     void presenterRoleLost();
 
@@ -247,8 +247,11 @@ private:
     void finishShellRequest(const QString& handle, const QVariantMap& envelope);
     void forgetInstance();
     void checkClaim();
-    void claimLater();
+    void askLater();
     void reclaim();
+    // How a claim ended: only the module's own refusal is a lost role (Fable's S-1).
+    enum class Role { Held, Refused, NoAnswer };
+    void askForRole(std::function<void(Role)> done);
     void sendShellRequest(const QString& intent, const QVariantMap& params, ResultFn done, bool link);
     void request(const QString& intent, const QVariantMap& params, ResultFn done, bool link);
     void failWaitingRequests();
@@ -261,7 +264,7 @@ private:
     Call m_call;
     Connect m_connect;
     QTimer* m_claimTimer = nullptr;
-    int m_claimDelayMs = 1000;          // before the next connectAndClaim(), if this one fails
+    int m_claimDelayMs = 1000;          // before the next restarted(), if nobody answers this one
     quint64 m_connects = 0;             // which attempt, so an older one's answer doesn't count
     bool m_claimedOnce = false;
     QString m_attention = QStringLiteral("bundled");
