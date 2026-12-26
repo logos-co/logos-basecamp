@@ -527,6 +527,13 @@ void IntentsModuleHost::pullWork()
     m_workWaiting = false;
     callJson(QStringLiteral("next_work"), {m_secret}, [this](const QJsonObject& r) {
         m_pulling = false;
+        if (!answered(r)) {
+            // The connection may have ended with its instance, and nothing else says so when another one was started
+            // before this shell saw the old one stopped. checkClaim() pulls the work itself.
+            m_pullAgain = false;
+            if (!m_claimTimer->isActive()) askLater();
+            return;
+        }
         const QJsonArray items = r.value(QStringLiteral("items")).toArray();
         take(items);
         if (r.value(QStringLiteral("ok")).toBool()) noteListed(items);

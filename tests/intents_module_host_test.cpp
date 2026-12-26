@@ -472,6 +472,8 @@ private slots:
     void aClaimWithoutARouteIsNotALostRole();
     void aClaimThatGotNoAnswerIsNotALostRole();
     void aQuestionThatGotNoAnswerKeepsTheRole();
+    void aPullWithoutAnAnswerFindsTheModuleStartedAgain();
+    void aPullWithoutAnAnswerIsAskedAgain();
     void aRefusedClaimIsALostRoleWithARouteToo();
     void theModulesOwnRefusalIsAnAnswer();
     void basecampsOwnRequestNamesItsProvider();
@@ -2142,6 +2144,53 @@ void TestIntentsModuleHost::aQuestionThatGotNoAnswerKeepsTheRole()
     QCOMPARE(dismissed.count(), 0);
     QVERIFY(host.ownsChoice(QStringLiteral("w1")));
     QVERIFY(host.isReady());
+}
+
+// Another one started the module again before this shell saw it stopped: takeReload() never said so, and the first
+// thing that notices is a pull over a route that ended with the old instance.
+void TestIntentsModuleHost::aPullWithoutAnAnswerFindsTheModuleStartedAgain()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    host.setConnect(route.connect());
+    host.setSyncRetryMs(1, 4);
+    host.connectAndClaim();
+    makeReady(host);
+    QCOMPARE(m.claims, 1);
+
+    m.restart();
+    route.open = false;
+    m.work.append(item("choose", "w1"));
+    host.pullWork();
+    QTRY_COMPARE(m.claims, 2);
+    QTRY_VERIFY(host.isReady());
+    QTRY_VERIFY(host.ownsChoice(QStringLiteral("w1")));
+}
+
+// The answer alone was lost: the same instance is asked again, once however many pulls were wanted.
+void TestIntentsModuleHost::aPullWithoutAnAnswerIsAskedAgain()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    host.setConnect(route.connect());
+    host.setSyncRetryMs(1, 4);
+    host.connectAndClaim();
+    makeReady(host);
+    m.sent.clear();
+
+    m.dropNextWork = 1;
+    m.work.append(item("choose", "w1"));
+    m.defer = true;
+    host.pullWork();
+    host.pullWork();
+    m.defer = false;
+    m.release();
+    QTRY_VERIFY(host.ownsChoice(QStringLiteral("w1")));
+    QTest::qWait(20);
+    QCOMPARE(m.methods(), QStringList(2, QStringLiteral("next_work")));
+    QCOMPARE(m.claims, 1);
 }
 
 void TestIntentsModuleHost::aRefusedClaimIsALostRoleWithARouteToo()
