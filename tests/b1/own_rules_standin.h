@@ -128,9 +128,10 @@ struct Reader {
                         unknown(m, "module");
                 }
             } else if (what == "package") {
-                l.names.push_back({at, {}, value, {}, {}});
-                if (std::none_of(apps.begin(), apps.end(), [&](const auto& a) { return a.origin.package == value; }))
-                    unknown(value, "package");
+                for (const auto& p : split(value, ',')) {
+                    l.names.push_back({at, {}, p, {}, {}});
+                    if (std::none_of(apps.begin(), apps.end(), [&](const auto& a) { return a.origin.package == p; })) unknown(p, "package");
+                }
             } else if (what == "signer") {
                 l.names.push_back({at, {}, {}, value, {}});
             } else if (what == "instance") {

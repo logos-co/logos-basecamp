@@ -176,6 +176,49 @@ void severalAppsInOneLine() {
     EQ(shown(b.start(sides)), std::string("allow m:chat&p:logos-chat-ui&s:aa > 7 by m:notes&p:notes&s:bb\n"));
 }
 
+void aPackageWithoutAKey() {
+    const std::string line = "policy add-rule --kind=allow --subject-module=chat --subject-package=logos-chat-ui --contract=intents_module\n";
+    const std::string bound = "allow m:chat&p:logos-chat-ui&s:aa > 7\n", written = "allow m:chat&p:logos-chat-ui > 7\n";
+    Bench b;
+    EQ(shown(b.start(line)), bound);
+    // Another key for that package: the line stays with the one that it got.
+    b.reader.apps = {app("logos-chat-ui", kKey, "chat", 8, false), app("logos-chat-ui", kOther, "chat", 8)};
+    OwnRules r = b.start(line);
+    EQ(shown(r), bound);
+    EQ(news(r), std::string("logos-chat-ui stay=0 wait=0 another=1 several=0 unknown=0\n"));
+    assert(r.said[0].find("\n  " + line.substr(0, line.size() - 1u) + " --subject-signer=" + kOther) != std::string::npos);
+    // The one that is gone: it waits, also where the list is lost.
+    b.reader.apps = {app("logos-chat-ui", kKey, "chat", 8, false)};
+    r = b.start(line);
+    EQ(shown(r), bound);
+    EQ(news(r), std::string("logos-chat-ui stay=0 wait=1 another=0 several=0 unknown=0\n"));
+    // A new line where two keys are known, or none: as the person wrote it.
+    for (const std::string& first : {kKey, std::string()}) {
+        Bench c;
+        c.reader.apps = {app("logos-chat-ui", first, "chat", 8, false), app("logos-chat-ui", first.empty() ? first : kOther, "chat", 8)};
+        r = c.start(line);
+        EQ(shown(r), written);
+        assert(r.news.empty());
+    }
+    // A key in the line, a package alone, and a deny: nothing is added.
+    const std::string withKey = line.substr(0, line.size() - 1u) + " --subject-signer=" + kOther + "\n";
+    EQ(shown(Bench().start(withKey)), std::string("allow m:chat&p:logos-chat-ui&s:bb > 7\n"));
+    EQ(shown(Bench().start(std::string(line).replace(line.find(" --subject-module=chat"), 22u, ""))), std::string("allow p:logos-chat-ui > 7\n"));
+    EQ(shown(Bench().start(std::string(line).replace(line.find("allow"), 5u, "deny"))), "deny" + written.substr(5));
+    // Two packages: one rule for each, with its own key.
+    Bench two;
+    two.reader.apps.push_back(app("notes", kOther, "notes", 6));
+    EQ(shown(two.start("policy add-rule --kind=allow --subject-module=chat,notes --subject-package=logos-chat-ui,notes "
+                       "--contract=intents_module\n")),
+       std::string("allow m:chat:notes&p:logos-chat-ui&s:aa > 7\nallow m:chat:notes&p:notes&s:bb > 7\n"));
+    // Where a start is allowed as well. Runtime Control takes no key (G295), so there it stays as it is.
+    const std::string start = "policy add-rule --kind=allow --subject-instance=logosctl --scope=SCOPE --action=start --target-module=chat "
+                              "--target-package=logos-chat-ui\n";
+    const auto in = [&start](const std::string& scope) { return std::string(start).replace(start.find("SCOPE"), 5u, scope); };
+    EQ(shown(Bench().start(in("module-execution"))), std::string("allow i:logosctl > module-execution on m:chat&p:logos-chat-ui&s:aa\n"));
+    EQ(shown(Bench().start(in("runtime-control"))), std::string("allow i:logosctl > runtime-control on m:chat&p:logos-chat-ui\n"));
+}
+
 void theNameOfAnAppsContract() {
     // By its contract alone a provider is whoever has that interface.
     const std::string line = "policy add-rule --kind=allow --subject-instance=shell --contract=chat\n";
@@ -397,6 +440,7 @@ int main() {
     aNoteIsSaidOnce();
     anAllowIsForOneApp();
     severalAppsInOneLine();
+    aPackageWithoutAKey();
     theNameOfAnAppsContract();
     startAndStop();
     aDenyIsForTheName();

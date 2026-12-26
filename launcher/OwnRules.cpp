@@ -44,16 +44,23 @@ struct Meant {
     std::optional<AppOrigin> now;   // who has the name
 };
 
-constexpr std::string_view kContract = "contract ";   // before the name of one, in `boundTo`
+// Before the name of one, in `boundTo`.
+constexpr std::string_view kContract = "contract ", kPackage = "package ";
 
-// `name`: a module, or a contract after kContract. A line is for the app that it was first bound to. A new one is only
-// bound by itself while its name has had one app: else an allow would pass to another publisher's app by an edit of the
-// line, by a second line of the same words, or by a lost mark.
+bool hasName(const KnownApp& a, const std::string& name) {
+    if (name.rfind(kContract, 0) == 0) return a.contracts.count(name.substr(kContract.size())) != 0u;
+    if (name.rfind(kPackage, 0) == 0) return a.origin.package == name.substr(kPackage.size());
+    return has(a.modules, name);
+}
+
+// `name`: a module, or a contract or package after its word. A line is for the app that it was first bound to. A new one
+// is only bound by itself while its name has had one app: else an allow would pass to another publisher's app by an edit
+// of the line, by a second line of the same words, or by a lost mark.
 Meant meantBy(const std::string& name, const std::vector<KnownApp>& apps, const OwnRecord* record) {
     std::vector<AppOrigin> had;
     Meant m;
     for (const KnownApp& a : apps) {
-        if (!(name.rfind(kContract, 0) == 0 ? a.contracts.count(name.substr(kContract.size())) != 0u : has(a.modules, name))) continue;
+        if (!hasName(a, name)) continue;
         if (std::find(had.begin(), had.end(), a.origin) == had.end()) had.push_back(a.origin);
         if (a.there) m.now = a.origin;
     }
@@ -96,7 +103,23 @@ void bind(Value rule, const std::vector<KnownApp>& apps, const std::function<Mea
     for (std::size_t i = 0; i < count; ++i) {
         const auto [selector, bindable] = selectorsOf(rule)[i];
         const std::vector<Value> modules = itemsOf(selector->find("modules"));
-        if (selector->find("packages") || selector->find("signers")) continue;   // the line says itself which one
+        const std::vector<Value> packages = itemsOf(selector->find("packages"));
+        // The line says itself which one.
+        if (selector->find("signers") || (!packages.empty() && (modules.empty() || !bindable))) continue;
+        if (!packages.empty()) {
+            // Anybody can give a package this name, and logosd does not count it beside a module's (G1461). So the key is added
+            // where only one is known. One rule for each package, for the same reason as below.
+            if (packages.size() > 1u) {
+                for (const Value& p : packages) {
+                    set(*selector, "packages", Value::array({p}));
+                    bind(rule, apps, meant, out);
+                }
+                return;
+            }
+            const Bytes signer = fromHex(meant(std::string(kPackage) + textOf(&packages.front())).origin.signer).value_or(Bytes{});
+            if (!signer.empty()) set(*selector, "signers", Value::array({Value::bytes(signer)}));
+            continue;
+        }
         if (std::none_of(modules.begin(), modules.end(), isApps)) continue;
         if (modules.size() > 1u) {
             std::vector<Value> builtIn;
@@ -180,18 +203,30 @@ void tell(const OwnLine& line, const std::string& at, const std::vector<KnownApp
             if (named(n.at) == 1) copyAt = where;
         } else if (!n.package.empty()) {
             std::vector<std::string> signers;
-            for (const OwnLine::Named& o : line.names)
-                if (o.at == n.at && !o.signer.empty()) signers.push_back(o.signer);
+            bool module = false;
+            int packages = 0;
+            for (const OwnLine::Named& o : line.names) {
+                if (o.at != n.at) continue;
+                if (!o.signer.empty()) signers.push_back(o.signer);
+                module = module || !o.module.empty();
+                packages += o.package.empty() ? 0 : 1;
+            }
             who = n.package;
-            for (const KnownApp& a : apps)
-                if (a.there && a.origin.package == n.package)
-                    m.state = signers.empty() || has(signers, a.origin.signer) ? State::There : State::Another;
+            const Meant its = meant(std::string(kPackage) + n.package);
+            if (module && signers.empty() && !its.origin.signer.empty()) {   // the launcher added the key
+                m = its;
+                if (packages == 1) copyAt = n.at;
+            } else {
+                for (const KnownApp& a : apps)
+                    if (a.there && a.origin.package == n.package)
+                        m.state = signers.empty() || has(signers, a.origin.signer) ? State::There : State::Another;
+            }
         } else {
             continue;   // a signer alone names nobody's app
         }
         std::string copy;
         if ((m.state == State::Another || m.state == State::Several) && m.now && !copyAt.empty()) {
-            copy = line.shown + " --" + copyAt + "-package=" + m.now->package;
+            copy = line.shown + (n.package.empty() ? " --" + copyAt + "-package=" + m.now->package : "");
             if (!m.now->signer.empty()) copy += " --" + copyAt + "-signer=" + m.now->signer;
         }
         const auto there = told.find(who);

@@ -83,7 +83,7 @@ struct OwnBlock {
 // What the mark keeps of a line that applied.
 struct OwnRecord {
     std::string key;
-    // The app that it is for, by the module that the line names, or by the contract (`contract chat`).
+    // The app that it is for, by the module that the line names, or by the contract or package (`contract chat`).
     std::map<std::string, AppOrigin> boundTo;
     std::vector<Bytes> rules;   // what it gave last. Of a deny: all that it ever gave
     bool leftOut = false;       // logosd's check refused it, so it is not in the configuration

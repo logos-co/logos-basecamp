@@ -206,6 +206,17 @@ def test():
         with running(session, package(3)):
             assert may_register(session), "the line that the log gave does not hold: " + new
 
+    @step("an allow with the package's name and no key: the app can be removed and installed again in one run")
+    def _(session):
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        write(session, ALLOW + " --subject-package=" + NAME)
+        with running(session, APP):
+            remove(session, FIRST)
+            install(session, FIRST)
+            assert may_register(session)
+
     @step("a rule for an app that is gone: no mistake, also when the list of apps is lost; a new line then is one")
     def _(session):
         prepared(session)
