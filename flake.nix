@@ -2,16 +2,19 @@
   description = "Logos Basecamp — Qt6 desktop host shell on logos-core-nim";
 
   inputs = {
-    logos-sdk-common.url = "github:logos-co/logos-sdk-common/acbae8c170d7485008c27a725edd342b4a0fde24";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common/84caacca556b7c3c7e0728796b6e78b8103cf553";
 
     # [G1142, G1159; G1210-G1219; Q4] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
     # Form A & Form B embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
     # (`lcn-qt-host`, `lcn-qt-view-host`), and `hostPkgs` (release-26.11, Qt 6.12.1).
     # Root nixpkgs follows it, never the reverse; its `logos-core-nim` follows ours so `logosd` and
     # `lcn-qt-host` share the exact post-C3 `carrier.cddl` digest (`b1a-shell-module-code-review.md`).
+    # So do the SDK and the common package: its programs never keep a route with another SDK than the shell.
     logos-qt-host = {
-      url = "github:logos-co/logos-qt-host/0f2154c3e4a3186156941c0dca3f2f3bcbd90f45";
+      url = "github:logos-co/logos-qt-host/41e477c8d29b79b26d09a5c6538a47194e59fd01";
       inputs.logos-core-nim.follows = "logos-core-nim";
+      inputs.logos-sdk-common.follows = "logos-sdk-common";
+      inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
     };
     nixpkgs.follows = "logos-qt-host/nixpkgs";
 
@@ -22,7 +25,7 @@
     };
 
     logos-sdk-cpp = {
-      url = "github:logos-co/logos-sdk-cpp/8bae99a30154625f6146d8159cd5553176cf4ea1";
+      url = "github:logos-co/logos-sdk-cpp/005e104b90bec30406f40e2687e7aef055a031af";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
