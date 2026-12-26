@@ -555,6 +555,8 @@ private:
     // requester: false when it was gone, or its request had ended.
     bool answerShellIntent(const QString& requestId, bool ok, const QVariant& data, const QString& error,
                            std::function<void(bool heard)> heard);
+    // What the queue hears once a basecamp.confirm_* is answered.
+    void confirmationAnswered(const QString& requestId, bool approved, const QVariant& data);
     // apps.install / apps.search / packages.install / packages.show to the
     // installer apps (App Manager, Package Manager), which answer only through
     // intents_module; `params` name the package, or the query. `orElse` when

@@ -627,7 +627,7 @@ void MainUIBackend::wireIntents()
                                 requestId, o.ok, result, o.ok ? QString() : o.message,
                                 [self, requestId, package, made = o.ok, result, heard](bool taken) {
                                     if (!self) return;
-                                    self->m_confirmations->answered(requestId, made && taken, result);
+                                    self->confirmationAnswered(requestId, made && taken, result);
                                     // Fable's F5: made, and nobody heard it: the person is told.
                                     if (const auto n = logos::lcn::madeButNotHeard(package, true, made, taken))
                                         emit self->startupNoticeRequested(n->title, package, n->message);
@@ -677,7 +677,7 @@ void MainUIBackend::wireIntents()
                 if (m_storeOrder) m_storeOrder->forget(requestId);
                 answerShellIntent(requestId, ok, data, error,
                                   [this, requestId, ok, data, heard = std::move(heard)](bool taken) {
-                                      m_confirmations->answered(requestId, ok && taken, data);
+                                      confirmationAnswered(requestId, ok && taken, data);
                                       if (heard) heard(taken);
                                   });
             });
@@ -1187,6 +1187,13 @@ bool MainUIBackend::respondToShellIntent(const QString& requestId, bool ok,
                                          const QVariant& data, const QString& error)
 {
     return answerShellIntent(requestId, ok, data, error, {});
+}
+
+void MainUIBackend::confirmationAnswered(const QString& requestId, bool approved, const QVariant& data)
+{
+    m_confirmations->answered(requestId, approved, data);
+    // Under Logos Core the shell made the change before it answered, so the next is not held for it.
+    if (m_storeOrder) m_confirmations->changeEnded(requestId);
 }
 
 bool MainUIBackend::answerShellIntent(const QString& requestId, bool ok, const QVariant& data,
