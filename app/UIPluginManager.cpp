@@ -316,6 +316,8 @@ void UIPluginManager::onSurfaceLoaded(const QString& name, logos::views::IViewSu
     m_surfaces[name] = surface;
     m_uiModuleWidgets[name] = surface->widget();
     m_loadedApps.insert(name);
+    // Started again by command under its stopped panel: it runs, and the window takes the panel away.
+    if (m_stoppedApps.removeAll(name) > 0) emit stoppedAppsChanged();
 
     // Wire installer app signals from DynamicReplica if present.
     if (LogosQmlBridge* bridge = surface->bridge()) {

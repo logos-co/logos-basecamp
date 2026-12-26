@@ -132,6 +132,19 @@ public:
         if (m_cornerOverlay) m_cornerOverlay->raise();
     }
 
+    // The plugin is back.
+    void removePanel() {
+        while (layout()->count() > 1) {
+            QLayoutItem* item = layout()->takeAt(1);
+            if (QWidget* panel = item->widget()) {
+                panel->hide();
+                panel->deleteLater();
+            }
+            delete item;
+        }
+        if (QWidget* w = pluginWidget()) w->show();
+    }
+
     // Detach the plugin widget so the caller (UIPluginManager) retains
     // ownership — mirrors the ownership contract WorkspaceArea gives
     // its consumers.
@@ -447,6 +460,9 @@ void WorkspaceArea::addPluginDock(QWidget* pluginWidget,
 {
     if (!pluginWidget || moduleName.isEmpty()) return;
     if (m_docks.contains(moduleName)) {
+        if (auto* card = dynamic_cast<DockCard*>(m_docks.value(moduleName)->widget());
+            card && card->pluginWidget() == pluginWidget)
+            card->removePanel();
         activatePluginDock(moduleName);
         return;
     }

@@ -198,6 +198,22 @@ private slots:
         QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
     }
 
+    // By command, not by the panel's button: the same surface shows its view again.
+    void aViewThatIsStartedAgainIsNoStoppedApp() {
+        m_surface->becomeReady();
+        QWidget* tab = m_surface->widget();
+        m_surface->crash();
+        letTheLoopRun();
+        QCOMPARE(m_manager->stoppedApps(), QStringList{kApp});
+        QSignalSpy changed(m_manager.get(), &UIPluginManager::stoppedAppsChanged);
+        QSignalSpy shown(m_manager.get(), &UIPluginManager::pluginWindowRequested);
+        m_surface->becomeReady();
+        QVERIFY(m_manager->stoppedApps().isEmpty());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(shown.count(), 1);   // the window takes the panel away then
+        QCOMPARE(shown.first().at(0).value<QWidget*>(), tab);
+    }
+
     void anOldViewTakesNothingFromTheOneAfterIt_data() {
         QTest::addColumn<bool>("uninstalled");
         QTest::addColumn<bool>("crashes");

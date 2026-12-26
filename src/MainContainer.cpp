@@ -571,6 +571,20 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
     // Only where that section exists — a host without it (standalone mode)
     // docks it like any other app.
     SectionPage* page = pageForApp(title);
+    // Its page is there already: it was started again by command, under its stopped panel.
+    if (page && widget && page->widget == widget) {
+        if (QWidget* panel = page->stoppedPanel) {
+            const bool showing = m_contentStack->currentWidget() == panel;
+            m_contentStack->insertWidget(m_contentStack->indexOf(panel), widget);
+            m_contentStack->removeWidget(panel);
+            if (showing) m_contentStack->setCurrentWidget(widget);
+            panel->deleteLater();
+            page->stoppedPanel = nullptr;
+        }
+        if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();   // the view's QML is a new one
+        m_suppressNextNavToApps = true;
+        return;
+    }
     if (page && !page->widget && offersSection(page->section)) {
         page->widget = widget;
         QWidget* placeholder = m_contentStack->widget(page->stackIndex);

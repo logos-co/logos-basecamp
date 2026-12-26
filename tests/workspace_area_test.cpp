@@ -192,6 +192,23 @@ private slots:
         delete second;
     }
 
+    void anAppShownAgainLosesItsStoppedPanel()
+    {
+        WorkspaceArea ws;
+        QWidget* app = makePluginWidget("A");
+        ws.addPluginDock(app, "A");
+        const QPointer<QWidget> panel = new QWidget;
+        QVERIFY(ws.showStoppedPanel(app, panel));
+        QVERIFY(app->isHidden() && !panel->isHidden());
+
+        ws.addPluginDock(app, "A");
+        processDeferred();
+        QCOMPARE(dockCount(ws), 1);   // which deletes what waits for it
+        QVERIFY(!panel);
+        QVERIFY(!app->isHidden());
+        QCOMPARE(ws.nameForWidget(app), QString("A"));
+    }
+
     // --- Removing the first (anchor) dock (bug #8) -----------------------
 
     void removeFirstDockThenAddNewAnchorsCorrectly()
