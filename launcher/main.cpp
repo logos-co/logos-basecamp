@@ -769,7 +769,7 @@ int main(int argc, char** argv) {
             },
             &relaunchErr);
         if (!ok) {
-            logFailure(sessionDir, "relaunch-ui-group failed: " + relaunchErr, true);
+            logFailure(sessionDir, "relaunch-ui-group failed: " + logos::launcher::messageOf(relaunchErr), true);
             return 1;
         }
         return 0;
@@ -829,13 +829,16 @@ int main(int argc, char** argv) {
     const auto linkRootHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "contract_root") : std::nullopt;
     const auto openLinkHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "open_link") : std::nullopt;
     const auto waitWindowHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "wait_window") : std::nullopt;
+    const auto otherVersionHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "other_version_started") : std::nullopt;
+    const auto unmarkedRootHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "unmarked_root") : std::nullopt;
 
     const auto linkRoot = linkRootHex ? parseHex32(*linkRootHex) : std::nullopt;
     const auto openLinkRoot = openLinkHex ? parseHex32(*openLinkHex) : std::nullopt;
     const auto waitWindowRoot = waitWindowHex ? parseHex32(*waitWindowHex) : std::nullopt;
+    const auto otherVersionRoot = otherVersionHex ? parseHex32(*otherVersionHex) : std::nullopt;
 
-    if (!primaryRoot || !consentRoot || !linkRoot || !openLinkRoot || !waitWindowRoot ||
-        !configDeclBytes || configDeclBytes->empty()) {
+    if (!primaryRoot || !consentRoot || !linkRoot || !openLinkRoot || !waitWindowRoot || !otherVersionRoot ||
+        !unmarkedRootHex || !configDeclBytes || configDeclBytes->empty()) {
         logFailure(sessionDir, "failed to parse basecamp_shell contract metadata in share/logos-basecamp/contracts/");
         return 1;
     }
@@ -1307,6 +1310,7 @@ int main(int argc, char** argv) {
     spec.shell.linkRoot = *linkRoot;
     spec.shell.openLinkRoot = *openLinkRoot;
     spec.shell.waitWindowRoot = *waitWindowRoot;
+    spec.shell.otherVersionRoot = *otherVersionRoot;
     spec.shell.configDeclaration = *configDeclBytes;
 
     spec.shellConfig.ctlSocket = (runDir / "logosctl.sock").string();
@@ -1464,49 +1468,100 @@ int main(int argc, char** argv) {
         [](const fs::path& p, const std::vector<std::uint8_t>& bytes) { return writeFileAtomic(p, bytes, 0600); },
         ensureDir0700,
     });
-    logos::launcher::ShellAddress shell{*linkRootHex, spec.shell.instance};
-    if (statusRes.exitCode != 0) {
+    logos::launcher::ShellAddress shell;
+    const auto findShell = [&] {
+        const auto mark = renewal.mark();
+        shell = mark ? logos::launcher::ShellAddress{mark->linkRoot, mark->names.present("shell")}
+                     : logos::launcher::ShellAddress{*linkRootHex, "shell"};
+        return mark;
+    };
+
+    const std::chrono::milliseconds limit(timeoutMs);
+    const auto until = std::chrono::steady_clock::now() + limit;
+    bool attached = false;        // to a logosd that this start did not begin
+    bool anothersShell = false;   // and another package did
+    while (!attached) {
+        if (statusRes.exitCode == 0) {
+            // A session that runs, of whichever package: its window comes up, and nothing is written.
+            renewal.unlock();
+            const auto mark = findShell();
+            anothersShell = mark && logos::launcher::anotherPackages(*mark, spec, packageVersion());
+            // It may be on its way out, since the person has just quit it: then this start waits for its end, and goes on
+            // as with a session that does not run. What fails for another reason fails soon.
+            auto giveUp = std::min(until, std::chrono::steady_clock::now() + std::chrono::seconds(5));
+            for (;;) {
+                logos::launcher::ProcessCommand startShellCmd;   // it may have been stopped
+                startShellCmd.program = logosctlPath.string();
+                startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance",
+                                      shell.instance};
+                const auto began = logos::launcher::runPosixProcess(startShellCmd);
+                if (stopped()) return endStopped();
+                std::string why;
+                if (noWaitWindow || logos::launcher::waitShellWindow(logosctlPath.string(), sessPath.string(), shell,
+                                                                     timeoutMs, &why)) {
+                    attached = true;
+                    break;
+                }
+                if (stopped()) return endStopped();
+                if (why.find("has no contract") != std::string::npos) {
+                    if (!mark && shell.linkRootHex != *unmarkedRootHex) {
+                        // From before the marks: all those shells answer to the same link contract.
+                        shell.linkRootHex = *unmarkedRootHex;
+                        anothersShell = true;
+                        continue;
+                    }
+                    return endFailed("Logos Basecamp is running already, from a package that this one cannot reach. Quit it "
+                                     "there, then start this one." + std::string(linkUrl.empty() ? "" : " The link was not opened."),
+                                     true);
+                }
+                statusRes = logos::launcher::runPosixProcess(statusCmd);
+                if (stopped()) return endStopped();
+                if (statusRes.exitCode != 0) break;
+                if (why == logos::launcher::kNoWindow || (began.stdOut + began.stdErr).find("shutting down") != std::string::npos) giveUp = until;
+                if (std::chrono::steady_clock::now() > giveUp) {
+                    return endFailed("shell window did not become ready: " + logos::launcher::messageOf(why), true);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            }
+            continue;
+        }
         if (nodeMode != "managed") {
             logFailure(sessionDir, "daemon is not running in " + nodeMode + " mode: " + statusRes.stdErr);
             return 1;
         }
-        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
-        for (;;) {
-            logos::launcher::RenewSession::Outcome renewed;
-            renewed.busy = !renewal.lock();
-            if (!renewed.busy) {
-                // Another start may have been here while this one waited.
-                statusRes = logos::launcher::runPosixProcess(statusCmd);
-                if (stopped()) return endStopped();
-                if (statusRes.exitCode == 0) break;
-                logos::launcher::RenewalInput package;
-                package.package = &spec;
-                package.version = packageVersion();
-                package.linkRoot = *linkRootHex;
-                package.packageManagerRoot = packageManagerRoot;
-                package.startFresh = startFresh;
-                renewed = renewal.renew(std::move(package));
-            }
+        logos::launcher::RenewSession::Outcome renewed;
+        renewed.busy = !renewal.lock();
+        if (!renewed.busy) {
+            // Another start may have been here while this one waited.
+            statusRes = logos::launcher::runPosixProcess(statusCmd);
             if (stopped()) return endStopped();
-            if (!renewed.busy && !renewed.refused.empty()) {
-                logFailure(sessionDir, renewed.refused);
-                return 1;
-            }
-            if (!renewed.busy) {
-                logLines(logsDir, renewed.said);
-                break;
-            }
-            if (std::chrono::steady_clock::now() > until) {
-                logFailure(sessionDir, "the session is in use, and what uses it neither answers nor ends");
-                return 1;
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (statusRes.exitCode == 0) continue;
+            logos::launcher::RenewalInput package;
+            package.package = &spec;
+            package.version = packageVersion();
+            package.linkRoot = *linkRootHex;
+            package.packageManagerRoot = packageManagerRoot;
+            package.startFresh = startFresh;
+            renewed = renewal.renew(std::move(package));
         }
+        if (stopped()) return endStopped();
+        if (!renewed.busy && !renewed.refused.empty()) {
+            logFailure(sessionDir, renewed.refused);
+            return 1;
+        }
+        if (!renewed.busy) {
+            logLines(logsDir, renewed.said);
+            (void)findShell();
+            break;
+        }
+        if (std::chrono::steady_clock::now() > until) {
+            logFailure(sessionDir, "the session is in use, and what uses it neither answers nor ends");
+            return 1;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
-    if (statusRes.exitCode == 0) renewal.unlock();
-    if (const auto mark = renewal.mark()) shell = {mark->linkRoot, mark->names.present("shell")};
 
-    if (statusRes.exitCode != 0) {
+    if (!attached) {
         if (!fs::exists(logosdPath)) {
             logFailure(sessionDir, "logosd executable not found at " + logosdPath.string());
             return 1;
@@ -1594,7 +1649,6 @@ int main(int argc, char** argv) {
         if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
 
         // Wait until logosd answers `status` / `module list` and `"shell"` is ready (or fails).
-        const std::chrono::milliseconds limit(timeoutMs);
         auto begun = std::chrono::steady_clock::now();
         const auto heldUntil = begun + limit;
         auto deadline = begun + limit;
@@ -1677,20 +1731,13 @@ int main(int argc, char** argv) {
             std::error_code ec;
             fs::remove(startLog, ec);
         }
-    } else {
-        // Daemon already running: ensure `"shell"` (`basecamp_shell`) is started if it was stopped.
-        logos::launcher::ProcessCommand startShellCmd;
-        startShellCmd.program = logosctlPath.string();
-        startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance",
-                              shell.instance};
-        (void)logos::launcher::runPosixProcess(startShellCmd);
     }
 
-    if (!noWaitWindow) {
+    if (!attached && !noWaitWindow) {
         std::string waitErr;
         if (!logos::launcher::waitShellWindow(
                 logosctlPath.string(), sessPath.string(), shell, timeoutMs, &waitErr)) {
-            return endFailed("shell window did not become ready: " + waitErr);
+            return endFailed("shell window did not become ready: " + logos::launcher::messageOf(waitErr));
         }
     }
     if (stopped()) return endStopped();
@@ -1702,9 +1749,12 @@ int main(int argc, char** argv) {
         if (!logos::launcher::deliverOpenLink(
                 logosctlPath.string(), sessPath.string(), shell, linkUrl, &linkErr)) {
             if (stopped()) return endStopped();
-            logFailure(sessionDir, "failed to deliver basecamp:// link: " + linkErr);
+            logFailure(sessionDir, "failed to deliver basecamp:// link: " + logos::launcher::messageOf(linkErr));
             result = 1;
         }
+    }
+    if (anothersShell && !logos::launcher::tellOtherVersion(logosctlPath.string(), sessPath.string(), shell, packageVersion())) {
+        logLines(logsDir, {"Another version of Logos Basecamp is running. Quit it there, then start this one."});
     }
 
     // In an AppImage the launcher stays in its terminal while the logosd that it began runs, so that Ctrl+C there

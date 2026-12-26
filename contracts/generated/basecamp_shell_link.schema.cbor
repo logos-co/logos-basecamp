@@ -1,12 +1,17 @@
-£fschemay; -- metadata --
+£fschemayØ; -- metadata --
 _interface = "basecamp_shell_link"
 
 ; Link-activation interface contract for Logos Basecamp's shell module (`G1260`, `G1269`).
 ;
 ; ONLY this contract is granted to `lcn_call` in `daemon-config.cbor`'s CA policy
 ; (`presentation-profile.md` Â§6, `CONSENT-PROMPT.md` Â§4): `lcn_call` MUST NEVER be
-; granted `consent_prompt`. Method names (`open_link`, `wait_window`) are disjoint
-; from `consent_prompt.prompt_secret` (`SPEC INTERFACE l.319-322`).
+; granted `consent_prompt`. Method names are disjoint from
+; `consent_prompt.prompt_secret` (`SPEC INTERFACE l.319-322`).
+;
+; `open_link` and `wait_window` NEVER CHANGE THEIR SHAPE. While a session runs, a
+; launcher of another package, older or newer, calls them on that session's shell. One
+; that has to change gets a new name. `contracts/kept/basecamp_shell_link.cddl` holds
+; the two as they were first, and `scripts/regen-contracts.sh` compares.
 
 basecamp_shell_link.open_link_request = {
   url: tstr .size (1..4096),
@@ -23,5 +28,16 @@ basecamp_shell_link.wait_window_request = {
 
 basecamp_shell_link.wait_window_response = {
   ready: bool,
+}
+
+; The launcher of another package was started while this session runs: the window tells
+; the person to quit this Basecamp in order to use that one. `version` is shown as plain
+; text. Any program of the account can call this, but no `basecamp://` link leads here.
+basecamp_shell_link.other_version_started_request = {
+  version: tstr .size (1..64),
+}
+
+basecamp_shell_link.other_version_started_response = {
+  shown: bool,
 }
 qinterface_schemas€rsupporting_schemas€

@@ -697,6 +697,13 @@ bool spawnDetachedDaemon(const std::string& program,
 #endif
 }
 
+// What a command that failed says. logosctl puts a refusal of the session into its answer, on standard output.
+static std::string saidBy(const ProcessResult& r, const std::string& command) {
+    if (!r.stdErr.empty()) return r.stdErr;
+    if (!r.stdOut.empty()) return r.stdOut;
+    return command + " failed with exit " + std::to_string(r.exitCode);
+}
+
 bool deliverOpenLink(const std::string& logosctlPath,
                      const std::string& sessionDir,
                      const ShellAddress& shell,
@@ -715,11 +722,7 @@ bool deliverOpenLink(const std::string& logosctlPath,
     const CommandRunner fn = runner ? runner : CommandRunner(&runPosixProcess);
     const ProcessResult res = fn(cmd);
     if (res.exitCode != 0) {
-        if (errorOut) {
-            *errorOut = res.stdErr.empty()
-                ? ("logosctl call open_link failed with exit " + std::to_string(res.exitCode))
-                : res.stdErr;
-        }
+        if (errorOut) *errorOut = saidBy(res, "logosctl call open_link");
         return false;
     }
     return true;
@@ -739,14 +742,32 @@ bool waitShellWindow(const std::string& logosctlPath,
     const CommandRunner fn = runner ? runner : CommandRunner(&runPosixProcess);
     const ProcessResult res = fn(cmd);
     if (res.exitCode != 0) {
-        if (errorOut) {
-            *errorOut = res.stdErr.empty()
-                ? ("logosctl call wait_window failed with exit " + std::to_string(res.exitCode))
-                : res.stdErr;
-        }
+        if (errorOut) *errorOut = saidBy(res, "logosctl call wait_window");
+        return false;
+    }
+    if (res.stdOut.find("false") != std::string::npos) {   // {"ready": false}
+        if (errorOut) *errorOut = kNoWindow;
         return false;
     }
     return true;
+}
+
+bool tellOtherVersion(const std::string& logosctlPath,
+                      const std::string& sessionDir,
+                      const ShellAddress& shell,
+                      const std::string& version,
+                      const CommandRunner& runner) {
+    if (!isHex64(shell.linkRootHex)) return false;
+    std::string text = version.substr(0, 64u);
+    if (text.size() < version.size()) {   // not in the middle of a character
+        while (!text.empty() && (static_cast<unsigned char>(version[text.size()]) & 0xc0u) == 0x80u) text.pop_back();
+    }
+    ProcessCommand cmd;
+    cmd.program = logosctlPath;
+    cmd.args = {"--session-dir", sessionDir, "call", "basecamp_shell", "--instance", shell.instance,
+                "--contract", shell.linkRootHex, "other_version_started", "version=" + text};
+    const ProcessResult res = (runner ? runner : CommandRunner(&runPosixProcess))(cmd);
+    return res.exitCode == 0 && res.stdOut.find("true") != std::string::npos;   // {"shown": true}
 }
 
 bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
@@ -794,12 +815,7 @@ bool relaunchUiGroup(const RelaunchUiGroupSpec& spec,
                      spec.shell.instance};
     const ProcessResult startRes = fn(startCmd);
     if (startRes.exitCode != 0) {
-        if (errorOut) {
-            *errorOut = startRes.stdErr.empty()
-                ? ("logosctl module start basecamp_shell --instance " + spec.shell.instance + " failed with exit " +
-                   std::to_string(startRes.exitCode))
-                : startRes.stdErr;
-        }
+        if (errorOut) *errorOut = saidBy(startRes, "logosctl module start basecamp_shell --instance " + spec.shell.instance);
         return false;
     }
 

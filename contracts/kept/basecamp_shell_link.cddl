@@ -1,0 +1,20 @@
+; `basecamp_shell_link` as it was until December 2026. Never edited: see ../basecamp_shell_link.cddl.
+; -- metadata --
+_interface = "basecamp_shell_link"
+
+basecamp_shell_link.open_link_request = {
+  url: tstr .size (1..4096),
+}
+
+basecamp_shell_link.open_link_response = {
+  accepted: bool,
+  ? reason: tstr .size (1..256),
+}
+
+basecamp_shell_link.wait_window_request = {
+  ? timeout_ms: uint32,
+}
+
+basecamp_shell_link.wait_window_response = {
+  ready: bool,
+}

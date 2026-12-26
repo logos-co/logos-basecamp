@@ -824,6 +824,8 @@ public:
     }
 
     bool isWindowReady() const noexcept { return m_windowReady.load(std::memory_order_acquire); }
+    // The person quits: the window is on its way out, and a launcher that asks for it is to begin a new session.
+    bool isQuitting() const noexcept { return m_quitting.load(std::memory_order_acquire); }
 
     void registerWindowWaiter(std::function<void(bool)> finish) {
         if (!finish) return;
@@ -842,6 +844,7 @@ public:
     }
 
     void triggerQuit() {
+        m_quitting.store(true, std::memory_order_release);
         QSet<QString> openSet;
         for (const auto& kv : m_mountedViews) {
             if (!kv.second.instanceId.isEmpty()) {
@@ -904,6 +907,15 @@ public:
             return {false, syncFailure.toStdString()};
         }
         return {true, {}};
+    }
+
+    // Another package's launcher found this session running. Any program of the account can say so: the version is
+    // plain text to the window, and there is one notice however often it is said.
+    bool showOtherVersion(const std::string& version) {
+        if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return false;
+        m_window->restoreWindow();
+        emit m_window->backend()->otherVersionStarted(QString::fromUtf8(version.data(), qsizetype(version.size())).simplified());
+        return true;
     }
 
     logos::lcn::ConsentPromptService* consentService() const noexcept { return m_consent.get(); }
@@ -1551,6 +1563,7 @@ private:
     std::string m_nodeMode;
 
     std::atomic<bool> m_windowReady{false};
+    std::atomic<bool> m_quitting{false};
     std::atomic<bool> m_stopping{false};
     std::mutex m_waitMu;
     std::vector<std::function<void(bool)>> m_windowWaiters;
@@ -1637,7 +1650,7 @@ logos::sdk::Task<logos::sdk::Result<::basecamp_shell_link::Wait_window_response>
 BasecampShellModule::wait_window(logos::sdk::Invocation inv,
                                  ::basecamp_shell_link::Wait_window_request req) {
     ::basecamp_shell_link::Wait_window_response out;
-    if (!m_controller) {
+    if (!m_controller || m_controller->isQuitting()) {
         out.ready = false;
         co_return out;
     }
@@ -1722,6 +1735,27 @@ BasecampShellModule::open_link(logos::sdk::Invocation /*inv*/,
     auto [accepted, reason] = co_await *cell;
     out.accepted = accepted;
     if (!reason.empty()) out.reason = std::move(reason);
+    co_return out;
+}
+
+logos::sdk::Task<logos::sdk::Result<::basecamp_shell_link::Other_version_started_response>>
+BasecampShellModule::other_version_started(logos::sdk::Invocation /*inv*/,
+                                           ::basecamp_shell_link::Other_version_started_request req) {
+    ::basecamp_shell_link::Other_version_started_response out;
+    out.shown = false;
+    logos::sdk::Executor* ex = m_controller && m_services.core_ptr()
+        ? m_services.core_ptr()->resume_executor_ensure_started()
+        : nullptr;
+    if (!ex) co_return out;
+
+    auto cell = std::make_shared<logos::sdk::CompletionCell<bool>>(*ex);
+    QMetaObject::invokeMethod(
+        m_controller.get(),
+        [ctrl = QPointer<ShellWindowController>(m_controller.get()), cell, version = std::move(req.version)]() {
+            cell->complete(ctrl && ctrl->showOtherVersion(version));
+        },
+        Qt::QueuedConnection);
+    out.shown = co_await *cell;
     co_return out;
 }
 

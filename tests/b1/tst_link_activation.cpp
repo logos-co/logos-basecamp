@@ -385,6 +385,31 @@ void testLinkDeliveryStdinOnly() {
     assert(logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, spy));
     assert(instanceOf() == "shell_g2");
 
+    // A shell on its way out answers, and has no window.
+    logos::launcher::ProcessResult answer{0, "", ""};
+    const auto answers = [&](const logos::launcher::ProcessCommand& c) { captured = c; return answer; };
+    answer.stdOut = "{\"ready\": false}\n";
+    assert(!logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers));
+    assert(err == logos::launcher::kNoWindow);
+    answer.stdOut = "{\"ready\": true}\n";
+    assert(logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers));
+    // What the session refuses is in logosctl's answer.
+    answer = {1, "{\"status\":\"error\",\"message\":\"basecamp_shell has no contract 11\"}\n", ""};
+    assert(!logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers));
+    assert(err.find("basecamp_shell has no contract 11") != std::string::npos);
+    answer = {0, "", ""};
+
+    // The running shell is told of another version: at most 64 bytes, and no half of a character.
+    answer.stdOut = "{\"shown\": true}\n";
+    assert(logos::launcher::tellOtherVersion("/usr/bin/logosctl", "/tmp/sess", renewed, "0.8.0", answers));
+    assert(captured.args.back() == "version=0.8.0" && instanceOf() == "shell_g2");
+    assert(logos::launcher::tellOtherVersion("/usr/bin/logosctl", "/tmp/sess", renewed, std::string(63u, 'a') + "\u00e9", answers));
+    assert(captured.args.back() == "version=" + std::string(63u, 'a'));
+    answer.stdOut = "{\"shown\": false}\n";
+    assert(!logos::launcher::tellOtherVersion("/usr/bin/logosctl", "/tmp/sess", renewed, "0.8.0", answers));
+    answer = {1, "", "basecamp_shell has no method other_version_started"};
+    assert(!logos::launcher::tellOtherVersion("/usr/bin/logosctl", "/tmp/sess", renewed, "0.8.0", answers));
+
     std::cout << "[PASS] testLinkDeliveryStdinOnly\n";
 }
 

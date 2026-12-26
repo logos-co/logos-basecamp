@@ -588,7 +588,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     }
 
     // 4b. `lcn_call`: inspect + revoke(issued) + narrow offline `issue` (`B1A-R9`, `GPA-C2`) +
-    //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`).
+    //     ONLY `basecamp_shell_link` (`open_link`, `wait_window`, `other_version_started`).
     //     NEVER `call`/`establish-route`/`renew-route` on `consent_prompt` (`B1-C3`, `G1263`)!
     const Value cliSubj = instanceSubject(kCliInstance);
     const Value shellSubj = instanceSubject(spec.shell.instance);
@@ -692,7 +692,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     {
         // Note: `discover` on `basecamp_shell`'s served contracts allows `lcn_call`'s
         // `describe_provider` (`SPEC CA l.249-256`) while route/call access is strictly
-        // limited to `basecamp_shell_link` methods `[open_link, wait_window]` on `"shell"`.
+        // limited to the methods of `basecamp_shell_link` on `"shell"`.
         std::vector<Value> cliLinkScopes;
         cliLinkScopes.push_back(makeProviderDiscoverScope(spec.shell.primaryRoot));
         cliLinkScopes.push_back(makeProviderDiscoverScope(spec.shell.consentRoot));
@@ -701,7 +701,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
             Entry{Value::text("access"),
                   Value::map({
                       Entry{Value::text("methods"),
-                            rootSet({spec.shell.openLinkRoot, spec.shell.waitWindowRoot})},
+                            rootSet({spec.shell.openLinkRoot, spec.shell.waitWindowRoot, spec.shell.otherVersionRoot})},
                   })},
             Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
             Entry{Value::text("contract"), makeSchemaCommitment(spec.shell.linkRoot)},

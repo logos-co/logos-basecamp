@@ -22,21 +22,22 @@ extern "C" {
 
 typedef const char* logos_tstr_size_1_256_t;
 typedef const char* logos_tstr_size_1_4096_t;
+typedef const char* logos_tstr_size_1_64_t;
 
 /* interface document basecamp_shell_link */
 #ifdef LOGOS_DOCUMENT_basecamp_shell_link_DEFINED
-#if !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 != 0xf33d6a5b3d1ae5ccULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xa0a729fbac55338bULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x014e656e26797bb2ULL || \
-    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 != 0xc84a176ba39bdb59ULL
+#if !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 != 0x7ec2e7e7257fac71ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xace15864c4a21b35ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x35d2343be9452c21ULL || \
+    !defined(LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 != 0x419ec07a25969effULL
 #error "Conflicting Logos schema document basecamp_shell_link"
 #endif
 #else
 #define LOGOS_DOCUMENT_basecamp_shell_link_DEFINED 1
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 0xf33d6a5b3d1ae5ccULL
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 0xa0a729fbac55338bULL
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 0x014e656e26797bb2ULL
-#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 0xc84a176ba39bdb59ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_0 0x7ec2e7e7257fac71ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_1 0xace15864c4a21b35ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_2 0x35d2343be9452c21ULL
+#define LOGOS_DOCUMENT_basecamp_shell_link_ROOT_3 0x419ec07a25969effULL
 
 #define LOGOS_INTERFACE_NAMESPACE_basecamp_shell_link "basecamp_shell_link"
 
@@ -47,6 +48,13 @@ typedef logos_result_t (*logos_basecamp_shell_link_Open_link_FN_t)(
     bool* out_accepted,
     bool* out_has_reason,
     logos_tstr_size_1_256_t* out_reason
+);
+
+typedef logos_result_t (*logos_basecamp_shell_link_Other_version_started_FN_t)(
+    logos_module_context_t* module,
+    logos_response_owner_t* response_owner,
+    logos_tstr_size_1_64_t in_version,
+    bool* out_shown
 );
 
 typedef logos_result_t (*logos_basecamp_shell_link_Wait_window_FN_t)(

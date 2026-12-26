@@ -322,6 +322,19 @@ std::string messageOf(std::string_view said) {
     return message.empty() ? std::string(said) : message;
 }
 
+bool anotherPackages(const SessionMark& mark, const DaemonConfigSpec& package, const std::string& version) {
+    const auto held = logos::sdk::cbor::decode(mark.packaged);
+    if (mark.version != version || !held) return true;
+    DaemonConfigSpec spec = package;
+    useNames(spec, mark.names);
+    const Value wanted = DaemonConfigBuilder::build(spec);
+    return itemsOf(wanted.find("modules")).size() != itemsOf(held->find("modules")).size() ||
+           std::any_of(itemsOf(wanted.find("modules")).begin(), itemsOf(wanted.find("modules")).end(), [&held](const Value& m) {
+               const Value* there = moduleOf(*held, textOf(m.find("instance")));
+               return !there || factsOf(*there) != factsOf(m);
+           });
+}
+
 bool canGoBack(const SessionMark& mark, const std::vector<StateEntry>& states) {
     if (!mark.before) return false;
     const auto held = logos::sdk::cbor::decode(mark.held);

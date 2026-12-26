@@ -11,7 +11,7 @@ import Basecamp.Backend 1.0
 // gates, uninstall/unload cascades, intents chooser/install offer, grant approvals,
 // `consent_prompt` secret prompts, and error notices) are rendered as window-modal C++
 // Qt Widgets `QDialog`s (`app/dialogs/`) registered with `lcn_trusted_qt_host_v1()->trust_dialog`.
-// This QML overlay holds ONLY non-interactive toasts (`linkFailedToast`) and tooltips (`sidebarTip`).
+// This QML overlay holds ONLY non-interactive toasts (`linkFailedToast`, `otherVersionToast`) and tooltips (`sidebarTip`).
 Item {
     id: root
 
@@ -38,6 +38,20 @@ Item {
         title: qsTr("Link could not be opened")
     }
 
+    // This Basecamp was asked for, by the launcher of another one. The person has just started it, so they look here.
+    LogosToast {
+        id: otherVersionToast
+        objectName: "otherVersionToast"
+        parent: root
+        anchors.horizontalCenter: root.horizontalCenter
+        anchors.bottom: linkFailedToast.shown ? linkFailedToast.top : root.bottom
+        anchors.bottomMargin: Theme.spacing.large
+        width: Math.min(root.width - Theme.spacing.large * 2, 480)
+        duration: 20000
+        severity: LogosNotice.Info
+        title: qsTr("Another version of Logos Basecamp was started")
+    }
+
     LogosToolTip {
         id: sidebarTip
         parent: root
@@ -55,6 +69,10 @@ Item {
 
         function onLinkFailed(reason) {
             linkFailedToast.show(undefined, reason);
+        }
+
+        function onOtherVersionStarted(version) {
+            otherVersionToast.show(undefined, qsTr("Quit this one to use it: %1").arg(version));
         }
     }
 }

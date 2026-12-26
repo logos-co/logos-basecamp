@@ -1,7 +1,9 @@
 {
-  "contract_root": "f33d6a5b3d1ae5cca0a729fbac55338b014e656e26797bb2c84a176ba39bdb59",
+  "contract_root": "7ec2e7e7257fac71ace15864c4a21b3535d2343be9452c21419ec07a25969eff",
   "methods": {
     "open_link": "84e56685822109f8a988d8490099034041b6885281e063dc1e87909f333e9c93",
+    "other_version_started": "a2b0cfc5b51206e2fa5c08691e970059150e925e6a28f639bd00d35c14fb0c5b",
     "wait_window": "51596e3d3be89c83cbf4c4db97712ed65090606a6e4fbfb3bd31d3aa23c6fc79"
-  }
+  },
+  "unmarked_root": "f33d6a5b3d1ae5cca0a729fbac55338b014e656e26797bb2c84a176ba39bdb59"
 }

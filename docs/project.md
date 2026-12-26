@@ -19,6 +19,7 @@ logos-basecamp/
 │   ├── basecamp_shell.cddl             # Shell control contract (shutdown, health)
 │   ├── basecamp_shell_link.cddl        # Deep-link delivery contract (open_link via stdin)
 │   ├── basecamp_shell_config.cddl      # Shell protected configuration contract
+│   ├── kept/                           # basecamp_shell_link as it was first: two methods whose shape never changes
 │   └── generated/                      # Generated C++20 contract headers (verified by generated-current)
 ├── launcher/                           # Lightweight LogosBasecamp launcher executable
 │   ├── main.cpp                        # CLI parsing, logosd supervision, shell start, link delivery

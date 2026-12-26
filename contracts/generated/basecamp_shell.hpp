@@ -23,202 +23,6 @@
 #error "Incompatible Logos C mapping"
 #endif
 
-// interface document basecamp_shell_link
-#ifdef LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED
-#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 != 0xf33d6a5b3d1ae5ccULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xa0a729fbac55338bULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x014e656e26797bb2ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 != 0xc84a176ba39bdb59ULL
-#error "Conflicting Logos schema document basecamp_shell_link"
-#endif
-#else
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED 1
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 0xf33d6a5b3d1ae5ccULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 0xa0a729fbac55338bULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 0x014e656e26797bb2ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 0xc84a176ba39bdb59ULL
-
-namespace basecamp_shell_link LOGOS_SDK_HIDDEN {
-
-struct Open_link_request;
-struct Open_link_response;
-struct Wait_window_request;
-struct Wait_window_response;
-
-struct Open_link_request {
-    std::string url;
-    friend bool operator==(const Open_link_request&, const Open_link_request&) = default;
-};
-
-struct Open_link_response {
-    bool accepted{};
-    std::optional<std::string> reason;
-    friend bool operator==(const Open_link_response&, const Open_link_response&) = default;
-};
-
-struct Wait_window_request {
-    std::optional<std::uint32_t> timeout_ms;
-    friend bool operator==(const Wait_window_request&, const Wait_window_request&) = default;
-};
-
-struct Wait_window_response {
-    bool ready{};
-    friend bool operator==(const Wait_window_response&, const Wait_window_response&) = default;
-};
-
-}  // namespace basecamp_shell_link
-
-namespace logos::sdk::gen::doc_basecamp_shell_link {
-
-inline constexpr std::array<::logos::sdk::schema::Node, 9> nodes{{
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 0, .count = 1, .order = 0},  // 0
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 1
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 1, .count = 2, .order = 1},  // 2
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 3
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 256u},  // 4
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 3, .count = 1, .order = 3},  // 5
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 6
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 4, .count = 1, .order = 4},  // 7
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 8
-}};
-inline constexpr std::array<::logos::sdk::schema::Field, 5> fields{{
-    {.name = "url", .optional = false, .node = 1},
-    {.name = "accepted", .optional = false, .node = 3},
-    {.name = "reason", .optional = true, .node = 4},
-    {.name = "timeout_ms", .optional = true, .node = 6},
-    {.name = "ready", .optional = false, .node = 8},
-}};
-inline constexpr std::array<std::uint32_t, 5> indices{{
-    0,
-    1,
-    0,
-    0,
-    0,
-}};
-inline constexpr std::array<::logos::sdk::schema::Plan, 0> plans{};
-inline constexpr std::array<::logos::sdk::schema::Branch, 0> branches{};
-inline constexpr std::array<::logos::sdk::schema::Decl, 6> decls{{
-    {.name = "basecamp_shell_link.open_link", .body = ::logos::sdk::schema::kNone},
-    {.name = "basecamp_shell_link.open_link_request", .body = 0},
-    {.name = "basecamp_shell_link.open_link_response", .body = 2},
-    {.name = "basecamp_shell_link.wait_window", .body = ::logos::sdk::schema::kNone},
-    {.name = "basecamp_shell_link.wait_window_request", .body = 5},
-    {.name = "basecamp_shell_link.wait_window_response", .body = 7},
-}};
-inline constexpr std::array<const ::logos::sdk::schema::Document*, 0> imports{};
-inline constexpr ::logos::sdk::schema::Document document{
-    .name_space = "basecamp_shell_link",
-    .root = {0xf3, 0x3d, 0x6a, 0x5b, 0x3d, 0x1a, 0xe5, 0xcc, 0xa0, 0xa7, 0x29, 0xfb, 0xac, 0x55, 0x33, 0x8b, 0x01, 0x4e, 0x65, 0x6e, 0x26, 0x79, 0x7b, 0xb2, 0xc8, 0x4a, 0x17, 0x6b, 0xa3, 0x9b, 0xdb, 0x59},
-    .nodes = nodes,
-    .fields = fields,
-    .indices = indices,
-    .plans = plans,
-    .branches = branches,
-    .decls = decls,
-    .imports = imports,
-};
-
-// The coder of each declaration this document renders as a C++ type.
-namespace coder {
-using Open_link_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Open_link_request>;
-using Open_link_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Open_link_response>;
-using Wait_window_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Wait_window_request>;
-using Wait_window_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Wait_window_response>;
-}  // namespace coder
-
-// Each declaration this document renders, with its coder and its index in `decls`.
-template <class F>
-void for_each_declaration(F&& f) {
-    (void)f;
-    f.template operator()<coder::Open_link_request>(1u);
-    f.template operator()<coder::Open_link_response>(2u);
-    f.template operator()<coder::Wait_window_request>(4u);
-    f.template operator()<coder::Wait_window_response>(5u);
-}
-
-}  // namespace logos::sdk::gen::doc_basecamp_shell_link
-
-namespace logos::sdk::gen {
-
-template <>
-struct Codec<::basecamp_shell_link::Open_link_request> {
-    static constexpr bool scalar = false;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 0}; }
-    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_request& x);
-    static void write(EncWork& w, const ::basecamp_shell_link::Open_link_request& x);
-};
-
-template <>
-struct Codec<::basecamp_shell_link::Open_link_response> {
-    static constexpr bool scalar = false;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 2}; }
-    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_response& x);
-    static void write(EncWork& w, const ::basecamp_shell_link::Open_link_response& x);
-};
-
-template <>
-struct Codec<::basecamp_shell_link::Wait_window_request> {
-    static constexpr bool scalar = false;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 5}; }
-    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_request& x);
-    static void write(EncWork& w, const ::basecamp_shell_link::Wait_window_request& x);
-};
-
-template <>
-struct Codec<::basecamp_shell_link::Wait_window_response> {
-    static constexpr bool scalar = false;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 7}; }
-    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_response& x);
-    static void write(EncWork& w, const ::basecamp_shell_link::Wait_window_response& x);
-};
-
-inline void Codec<::basecamp_shell_link::Open_link_request>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_request& x) {
-    read_member<::logos::sdk::gen::Tstr>(w, *field(v, "url"), x.url);
-}
-
-inline void Codec<::basecamp_shell_link::Open_link_request>::write(EncWork& w, const ::basecamp_shell_link::Open_link_request& x) {
-    std::uint64_t n = 1;
-    w.w.map(n);
-    write_field<::logos::sdk::gen::Tstr>(w, "url", x.url);
-}
-
-inline void Codec<::basecamp_shell_link::Open_link_response>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_response& x) {
-    read_member<::logos::sdk::gen::Bool>(w, *field(v, "accepted"), x.accepted);
-    if (const ::logos::sdk::cbor::Value* f = field(v, "reason")) read_member<::logos::sdk::gen::Tstr>(w, *f, x.reason.emplace());
-}
-
-inline void Codec<::basecamp_shell_link::Open_link_response>::write(EncWork& w, const ::basecamp_shell_link::Open_link_response& x) {
-    std::uint64_t n = 1;
-    if (x.reason) ++n;
-    w.w.map(n);
-    write_field<::logos::sdk::gen::Bool>(w, "accepted", x.accepted);
-    if (x.reason) write_field<::logos::sdk::gen::Tstr>(w, "reason", *x.reason);
-}
-
-inline void Codec<::basecamp_shell_link::Wait_window_request>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_request& x) {
-    if (const ::logos::sdk::cbor::Value* f = field(v, "timeout_ms")) read_member<::logos::sdk::gen::Uint<std::uint32_t>>(w, *f, x.timeout_ms.emplace());
-}
-
-inline void Codec<::basecamp_shell_link::Wait_window_request>::write(EncWork& w, const ::basecamp_shell_link::Wait_window_request& x) {
-    std::uint64_t n = 0;
-    if (x.timeout_ms) ++n;
-    w.w.map(n);
-    if (x.timeout_ms) write_field<::logos::sdk::gen::Uint<std::uint32_t>>(w, "timeout_ms", *x.timeout_ms);
-}
-
-inline void Codec<::basecamp_shell_link::Wait_window_response>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_response& x) {
-    read_member<::logos::sdk::gen::Bool>(w, *field(v, "ready"), x.ready);
-}
-
-inline void Codec<::basecamp_shell_link::Wait_window_response>::write(EncWork& w, const ::basecamp_shell_link::Wait_window_response& x) {
-    std::uint64_t n = 1;
-    w.w.map(n);
-    write_field<::logos::sdk::gen::Bool>(w, "ready", x.ready);
-}
-
-}  // namespace logos::sdk::gen
-#endif  // LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED
-
 // interface document consent_prompt
 #ifdef LOGOS_CPP_DOCUMENT_consent_prompt_DEFINED
 #if !defined(LOGOS_CPP_DOCUMENT_consent_prompt_ROOT_0) || LOGOS_CPP_DOCUMENT_consent_prompt_ROOT_0 != 0xeb0d586ad29d5388ULL || \
@@ -588,20 +392,279 @@ inline void Codec<::consent_prompt::Purpose>::write(EncWork& w, const ::consent_
 }  // namespace logos::sdk::gen
 #endif  // LOGOS_CPP_DOCUMENT_consent_prompt_DEFINED
 
+// interface document basecamp_shell_link
+#ifdef LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED
+#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 != 0x7ec2e7e7257fac71ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 != 0xace15864c4a21b35ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 != 0x35d2343be9452c21ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 != 0x419ec07a25969effULL
+#error "Conflicting Logos schema document basecamp_shell_link"
+#endif
+#else
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED 1
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_0 0x7ec2e7e7257fac71ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_1 0xace15864c4a21b35ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_2 0x35d2343be9452c21ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_link_ROOT_3 0x419ec07a25969effULL
+
+namespace basecamp_shell_link LOGOS_SDK_HIDDEN {
+
+struct Open_link_request;
+struct Open_link_response;
+struct Other_version_started_request;
+struct Other_version_started_response;
+struct Wait_window_request;
+struct Wait_window_response;
+
+struct Open_link_request {
+    std::string url;
+    friend bool operator==(const Open_link_request&, const Open_link_request&) = default;
+};
+
+struct Open_link_response {
+    bool accepted{};
+    std::optional<std::string> reason;
+    friend bool operator==(const Open_link_response&, const Open_link_response&) = default;
+};
+
+struct Other_version_started_request {
+    std::string version;
+    friend bool operator==(const Other_version_started_request&, const Other_version_started_request&) = default;
+};
+
+struct Other_version_started_response {
+    bool shown{};
+    friend bool operator==(const Other_version_started_response&, const Other_version_started_response&) = default;
+};
+
+struct Wait_window_request {
+    std::optional<std::uint32_t> timeout_ms;
+    friend bool operator==(const Wait_window_request&, const Wait_window_request&) = default;
+};
+
+struct Wait_window_response {
+    bool ready{};
+    friend bool operator==(const Wait_window_response&, const Wait_window_response&) = default;
+};
+
+}  // namespace basecamp_shell_link
+
+namespace logos::sdk::gen::doc_basecamp_shell_link {
+
+inline constexpr std::array<::logos::sdk::schema::Node, 13> nodes{{
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 0, .count = 1, .order = 0},  // 0
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 1
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 1, .count = 2, .order = 1},  // 2
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 3
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 256u},  // 4
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 3, .count = 1, .order = 3},  // 5
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 64u},  // 6
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 4, .count = 1, .order = 4},  // 7
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 8
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 5, .count = 1, .order = 5},  // 9
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 10
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 6, .count = 1, .order = 6},  // 11
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 12
+}};
+inline constexpr std::array<::logos::sdk::schema::Field, 7> fields{{
+    {.name = "url", .optional = false, .node = 1},
+    {.name = "accepted", .optional = false, .node = 3},
+    {.name = "reason", .optional = true, .node = 4},
+    {.name = "version", .optional = false, .node = 6},
+    {.name = "shown", .optional = false, .node = 8},
+    {.name = "timeout_ms", .optional = true, .node = 10},
+    {.name = "ready", .optional = false, .node = 12},
+}};
+inline constexpr std::array<std::uint32_t, 7> indices{{
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+}};
+inline constexpr std::array<::logos::sdk::schema::Plan, 0> plans{};
+inline constexpr std::array<::logos::sdk::schema::Branch, 0> branches{};
+inline constexpr std::array<::logos::sdk::schema::Decl, 9> decls{{
+    {.name = "basecamp_shell_link.open_link", .body = ::logos::sdk::schema::kNone},
+    {.name = "basecamp_shell_link.open_link_request", .body = 0},
+    {.name = "basecamp_shell_link.open_link_response", .body = 2},
+    {.name = "basecamp_shell_link.other_version_started", .body = ::logos::sdk::schema::kNone},
+    {.name = "basecamp_shell_link.other_version_started_request", .body = 5},
+    {.name = "basecamp_shell_link.other_version_started_response", .body = 7},
+    {.name = "basecamp_shell_link.wait_window", .body = ::logos::sdk::schema::kNone},
+    {.name = "basecamp_shell_link.wait_window_request", .body = 9},
+    {.name = "basecamp_shell_link.wait_window_response", .body = 11},
+}};
+inline constexpr std::array<const ::logos::sdk::schema::Document*, 0> imports{};
+inline constexpr ::logos::sdk::schema::Document document{
+    .name_space = "basecamp_shell_link",
+    .root = {0x7e, 0xc2, 0xe7, 0xe7, 0x25, 0x7f, 0xac, 0x71, 0xac, 0xe1, 0x58, 0x64, 0xc4, 0xa2, 0x1b, 0x35, 0x35, 0xd2, 0x34, 0x3b, 0xe9, 0x45, 0x2c, 0x21, 0x41, 0x9e, 0xc0, 0x7a, 0x25, 0x96, 0x9e, 0xff},
+    .nodes = nodes,
+    .fields = fields,
+    .indices = indices,
+    .plans = plans,
+    .branches = branches,
+    .decls = decls,
+    .imports = imports,
+};
+
+// The coder of each declaration this document renders as a C++ type.
+namespace coder {
+using Open_link_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Open_link_request>;
+using Open_link_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Open_link_response>;
+using Other_version_started_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Other_version_started_request>;
+using Other_version_started_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Other_version_started_response>;
+using Wait_window_request = ::logos::sdk::gen::Ref<::basecamp_shell_link::Wait_window_request>;
+using Wait_window_response = ::logos::sdk::gen::Ref<::basecamp_shell_link::Wait_window_response>;
+}  // namespace coder
+
+// Each declaration this document renders, with its coder and its index in `decls`.
+template <class F>
+void for_each_declaration(F&& f) {
+    (void)f;
+    f.template operator()<coder::Open_link_request>(1u);
+    f.template operator()<coder::Open_link_response>(2u);
+    f.template operator()<coder::Other_version_started_request>(4u);
+    f.template operator()<coder::Other_version_started_response>(5u);
+    f.template operator()<coder::Wait_window_request>(7u);
+    f.template operator()<coder::Wait_window_response>(8u);
+}
+
+}  // namespace logos::sdk::gen::doc_basecamp_shell_link
+
+namespace logos::sdk::gen {
+
+template <>
+struct Codec<::basecamp_shell_link::Open_link_request> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 0}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_request& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Open_link_request& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Open_link_response> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 2}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_response& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Open_link_response& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Other_version_started_request> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 5}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Other_version_started_request& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Other_version_started_request& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Other_version_started_response> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 7}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Other_version_started_response& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Other_version_started_response& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Wait_window_request> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 9}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_request& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Wait_window_request& x);
+};
+
+template <>
+struct Codec<::basecamp_shell_link::Wait_window_response> {
+    static constexpr bool scalar = false;
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_link::document, 11}; }
+    static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_response& x);
+    static void write(EncWork& w, const ::basecamp_shell_link::Wait_window_response& x);
+};
+
+inline void Codec<::basecamp_shell_link::Open_link_request>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_request& x) {
+    read_member<::logos::sdk::gen::Tstr>(w, *field(v, "url"), x.url);
+}
+
+inline void Codec<::basecamp_shell_link::Open_link_request>::write(EncWork& w, const ::basecamp_shell_link::Open_link_request& x) {
+    std::uint64_t n = 1;
+    w.w.map(n);
+    write_field<::logos::sdk::gen::Tstr>(w, "url", x.url);
+}
+
+inline void Codec<::basecamp_shell_link::Open_link_response>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Open_link_response& x) {
+    read_member<::logos::sdk::gen::Bool>(w, *field(v, "accepted"), x.accepted);
+    if (const ::logos::sdk::cbor::Value* f = field(v, "reason")) read_member<::logos::sdk::gen::Tstr>(w, *f, x.reason.emplace());
+}
+
+inline void Codec<::basecamp_shell_link::Open_link_response>::write(EncWork& w, const ::basecamp_shell_link::Open_link_response& x) {
+    std::uint64_t n = 1;
+    if (x.reason) ++n;
+    w.w.map(n);
+    write_field<::logos::sdk::gen::Bool>(w, "accepted", x.accepted);
+    if (x.reason) write_field<::logos::sdk::gen::Tstr>(w, "reason", *x.reason);
+}
+
+inline void Codec<::basecamp_shell_link::Other_version_started_request>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Other_version_started_request& x) {
+    read_member<::logos::sdk::gen::Tstr>(w, *field(v, "version"), x.version);
+}
+
+inline void Codec<::basecamp_shell_link::Other_version_started_request>::write(EncWork& w, const ::basecamp_shell_link::Other_version_started_request& x) {
+    std::uint64_t n = 1;
+    w.w.map(n);
+    write_field<::logos::sdk::gen::Tstr>(w, "version", x.version);
+}
+
+inline void Codec<::basecamp_shell_link::Other_version_started_response>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Other_version_started_response& x) {
+    read_member<::logos::sdk::gen::Bool>(w, *field(v, "shown"), x.shown);
+}
+
+inline void Codec<::basecamp_shell_link::Other_version_started_response>::write(EncWork& w, const ::basecamp_shell_link::Other_version_started_response& x) {
+    std::uint64_t n = 1;
+    w.w.map(n);
+    write_field<::logos::sdk::gen::Bool>(w, "shown", x.shown);
+}
+
+inline void Codec<::basecamp_shell_link::Wait_window_request>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_request& x) {
+    if (const ::logos::sdk::cbor::Value* f = field(v, "timeout_ms")) read_member<::logos::sdk::gen::Uint<std::uint32_t>>(w, *f, x.timeout_ms.emplace());
+}
+
+inline void Codec<::basecamp_shell_link::Wait_window_request>::write(EncWork& w, const ::basecamp_shell_link::Wait_window_request& x) {
+    std::uint64_t n = 0;
+    if (x.timeout_ms) ++n;
+    w.w.map(n);
+    if (x.timeout_ms) write_field<::logos::sdk::gen::Uint<std::uint32_t>>(w, "timeout_ms", *x.timeout_ms);
+}
+
+inline void Codec<::basecamp_shell_link::Wait_window_response>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_link::Wait_window_response& x) {
+    read_member<::logos::sdk::gen::Bool>(w, *field(v, "ready"), x.ready);
+}
+
+inline void Codec<::basecamp_shell_link::Wait_window_response>::write(EncWork& w, const ::basecamp_shell_link::Wait_window_response& x) {
+    std::uint64_t n = 1;
+    w.w.map(n);
+    write_field<::logos::sdk::gen::Bool>(w, "ready", x.ready);
+}
+
+}  // namespace logos::sdk::gen
+#endif  // LOGOS_CPP_DOCUMENT_basecamp_shell_link_DEFINED
+
 // primary document basecamp_shell
 #ifdef LOGOS_CPP_DOCUMENT_basecamp_shell_DEFINED
-#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_0 != 0x3c529f2bd5097f29ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_1 != 0x427410d95624e740ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_2 != 0x986260979c5ea6b5ULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_3 != 0x41baf0e3ac8a90b8ULL
+#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_0 != 0x64355e4aed94e8a5ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_1 != 0xbbdfab28d1d23faeULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_2 != 0x206bc1e42ea080e7ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_3 != 0xd9d552efddd6e7a0ULL
 #error "Conflicting Logos schema document basecamp_shell"
 #endif
 #else
 #define LOGOS_CPP_DOCUMENT_basecamp_shell_DEFINED 1
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_0 0x3c529f2bd5097f29ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_1 0x427410d95624e740ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_2 0x986260979c5ea6b5ULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_3 0x41baf0e3ac8a90b8ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_0 0x64355e4aed94e8a5ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_1 0xbbdfab28d1d23faeULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_2 0x206bc1e42ea080e7ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_ROOT_3 0xd9d552efddd6e7a0ULL
 
 namespace basecamp_shell LOGOS_SDK_HIDDEN {
 
@@ -668,7 +731,7 @@ inline constexpr std::array<::logos::sdk::schema::Decl, 3> decls{{
 inline constexpr std::array<const ::logos::sdk::schema::Document*, 0> imports{};
 inline constexpr ::logos::sdk::schema::Document document{
     .name_space = "basecamp_shell",
-    .root = {0x3c, 0x52, 0x9f, 0x2b, 0xd5, 0x09, 0x7f, 0x29, 0x42, 0x74, 0x10, 0xd9, 0x56, 0x24, 0xe7, 0x40, 0x98, 0x62, 0x60, 0x97, 0x9c, 0x5e, 0xa6, 0xb5, 0x41, 0xba, 0xf0, 0xe3, 0xac, 0x8a, 0x90, 0xb8},
+    .root = {0x64, 0x35, 0x5e, 0x4a, 0xed, 0x94, 0xe8, 0xa5, 0xbb, 0xdf, 0xab, 0x28, 0xd1, 0xd2, 0x3f, 0xae, 0x20, 0x6b, 0xc1, 0xe4, 0x2e, 0xa0, 0x80, 0xe7, 0xd9, 0xd5, 0x52, 0xef, 0xdd, 0xd6, 0xe7, 0xa0},
     .nodes = nodes,
     .fields = fields,
     .indices = indices,
@@ -1174,8 +1237,8 @@ namespace logos::sdk::gen::desc_basecamp_shell {
 
 inline constexpr std::array<const ::logos::sdk::schema::Document*, 3> documents{{
     &::logos::sdk::gen::doc_basecamp_shell::document,
-    &::logos::sdk::gen::doc_consent_prompt::document,
     &::logos::sdk::gen::doc_basecamp_shell_link::document,
+    &::logos::sdk::gen::doc_consent_prompt::document,
 }};
 
 inline constexpr bool accepts_admission_reference = false;
@@ -1192,8 +1255,8 @@ using ConfigurationType = ::basecamp_shell_config::Config;
 template <class F>
 void for_each_document(F&& f) {
     f(0u, ::logos::sdk::gen::doc_basecamp_shell::document, [](auto&& g) { ::logos::sdk::gen::doc_basecamp_shell::for_each_declaration(g); });
-    f(1u, ::logos::sdk::gen::doc_consent_prompt::document, [](auto&& g) { ::logos::sdk::gen::doc_consent_prompt::for_each_declaration(g); });
-    f(2u, ::logos::sdk::gen::doc_basecamp_shell_link::document, [](auto&& g) { ::logos::sdk::gen::doc_basecamp_shell_link::for_each_declaration(g); });
+    f(1u, ::logos::sdk::gen::doc_basecamp_shell_link::document, [](auto&& g) { ::logos::sdk::gen::doc_basecamp_shell_link::for_each_declaration(g); });
+    f(2u, ::logos::sdk::gen::doc_consent_prompt::document, [](auto&& g) { ::logos::sdk::gen::doc_consent_prompt::for_each_declaration(g); });
 }
 
 }  // namespace logos::sdk::gen::desc_basecamp_shell
@@ -1206,6 +1269,7 @@ public:
     virtual ~BasecampShellBase() = default;
     virtual void destroy() noexcept {}
     virtual ::logos::sdk::Task<::logos::sdk::Result<::basecamp_shell_link::Open_link_response>> open_link(::logos::sdk::Invocation inv, ::basecamp_shell_link::Open_link_request req) = 0;
+    virtual ::logos::sdk::Task<::logos::sdk::Result<::basecamp_shell_link::Other_version_started_response>> other_version_started(::logos::sdk::Invocation inv, ::basecamp_shell_link::Other_version_started_request req) = 0;
     virtual ::logos::sdk::Task<::logos::sdk::Result<::consent_prompt::Prompt_secret_response>> prompt_secret(::logos::sdk::Invocation inv, ::consent_prompt::Prompt_secret_request req) = 0;
     virtual ::logos::sdk::Task<::logos::sdk::Result<::basecamp_shell::Shell_status_response>> shell_status(::logos::sdk::Invocation inv, ::basecamp_shell::Shell_status_request req) = 0;
     virtual ::logos::sdk::Task<::logos::sdk::Result<::basecamp_shell_link::Wait_window_response>> wait_window(::logos::sdk::Invocation inv, ::basecamp_shell_link::Wait_window_request req) = 0;

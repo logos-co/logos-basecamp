@@ -82,6 +82,10 @@ struct RenewalInput {
 
 Renewal planRenewal(const RenewalInput& in);
 
+// Whether another package than this one gave the session what it runs with. The same package from another place is not
+// another one, nor is a build with the same built-ins and the same version.
+bool anotherPackages(const SessionMark& mark, const DaemonConfigSpec& package, const std::string& version);
+
 // After logosd refused the renewed configuration: whether the one before can go back. It can as long as no transfer of
 // the new one was applied, since an applied one retired the instance that the old configuration names.
 bool canGoBack(const SessionMark& mark, const std::vector<StateEntry>& states);

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates `contracts/basecamp_shell.cddl` (with computed `_implements` roots)
 # and `contracts/generated/*` from:
-#   - `contracts/basecamp_shell_link.cddl`
+#   - `contracts/basecamp_shell_link.cddl`, whose methods in `contracts/kept/` never change their shape
 #   - `contracts/basecamp_shell_config.cddl`
 #   - `${CONSENT_PROMPT_CDDL}` / `${CONSENT_PROMPT_ROOT_FILE}` / `${CONSENT_PROMPT_LCNBD}`
 #
@@ -61,12 +61,12 @@ PY
 printf '%s\n' "${LINK_ROOT}" > "${OUT_DIR}/basecamp_shell_link.root"
 
 # 2. Emit `contracts/basecamp_shell.cddl` referencing computed roots ONLY.
+IMPLEMENTS=$(printf "  h'%s',\n" "${CONSENT_ROOT}" "${LINK_ROOT}" | LC_ALL=C sort)   # in ascending order [SPEC INTERFACE]
 cat > "${REPO_ROOT}/contracts/basecamp_shell.cddl" <<EOF
 ; -- metadata --
 _module = "basecamp_shell"
 _implements = [
-  h'${CONSENT_ROOT}',
-  h'${LINK_ROOT}',
+${IMPLEMENTS}
 ]
 
 ; Primary contract for Logos Basecamp's shell module (G1260).
@@ -92,7 +92,11 @@ lcn-common describe \
 
 # 4. Extract `basecamp_shell.root`, `basecamp_shell.configuration-declaration.cbor`,
 #    and `basecamp_shell_link.schema.cbor` + `basecamp_shell_link_methods.json` from the `.lcnbd`s!
-python3 - "${OUT_DIR}/basecamp_shell.lcnbd" "${OUT_DIR}/basecamp_shell_link.lcnbd" "${OUT_DIR}" <<'PY'
+KEPT_DIR=$(mktemp -d)
+trap 'rm -rf "${KEPT_DIR}"' EXIT
+lcn-common describe --out:"${KEPT_DIR}" "${REPO_ROOT}/contracts/kept/basecamp_shell_link.cddl"
+python3 - "${OUT_DIR}/basecamp_shell.lcnbd" "${OUT_DIR}/basecamp_shell_link.lcnbd" "${OUT_DIR}" \
+  "${KEPT_DIR}/basecamp_shell_link.lcnbd" <<'PY'
 import json, os, sys
 
 def dec(d, p=0):
@@ -177,17 +181,30 @@ link_schema_resp = {
 with open(os.path.join(out_dir, "basecamp_shell_link.schema.cbor"), "wb") as f:
     f.write(enc(link_schema_resp))
 
-methods = {}
-for decl in link_primary.get("declarations", []):
-    if decl.get("kind") == "method" and isinstance(decl.get("subtree"), bytes):
-        bare = decl["name"].rsplit(".", 1)[-1]
-        methods[bare] = decl["subtree"].hex()
-if sorted(methods.keys()) != ["open_link", "wait_window"]:
+def methods_of(doc):
+    return {decl["name"].rsplit(".", 1)[-1]: decl["subtree"].hex() for decl in doc.get("declarations", [])
+            if decl.get("kind") == "method" and isinstance(decl.get("subtree"), bytes)}
+
+methods = methods_of(link_primary)
+if sorted(methods.keys()) != ["open_link", "other_version_started", "wait_window"]:
     sys.exit(f"unexpected basecamp_shell_link methods: {methods}")
+
+# A launcher of another package calls these two by the root that the running shell has: their shape stays.
+# A method's own root names its request and its response, and says nothing of what is in them: so all are compared.
+kept_desc, _ = dec(open(sys.argv[4], "rb").read())
+kept = next(doc for doc in kept_desc["documents"] if doc.get("place") == "primary")
+if sorted(methods_of(kept)) != ["open_link", "wait_window"]:
+    sys.exit(f"unexpected methods in contracts/kept: {methods_of(kept)}")
+now = {decl["name"]: decl for decl in link_primary["declarations"]}
+changed = [decl["name"] for decl in kept["declarations"] if now.get(decl["name"]) != decl]
+if changed:
+    sys.exit(f"basecamp_shell_link: {', '.join(changed)} changed. Another package's launcher calls it: "
+             "leave it as it is in contracts/kept, and give the new shape a new name")
 with open(os.path.join(out_dir, "basecamp_shell_link_meta.json"), "w", encoding="utf-8") as f:
     json.dump({
         "contract_root": link_primary["root"].hex(),
         "methods": methods,
+        "unmarked_root": kept["root"].hex(),   # of every shell from before the session's mark
     }, f, indent=2, sort_keys=True)
     f.write("\n")
 PY

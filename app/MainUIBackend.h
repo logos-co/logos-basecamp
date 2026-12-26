@@ -500,6 +500,8 @@ signals:
     // identity the shell can vouch for and rendering its string would be the
     // spoofing surface the chooser is careful to avoid.
     void linkFailed(const QString& reason);
+    // Another package's launcher found this session running. `version` comes from outside: plain text only.
+    void otherVersionStarted(const QString& version);
 
 public:
     // Handed down from main() through Window — see Window::setLinkRaiseHandler.

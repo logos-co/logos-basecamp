@@ -15,6 +15,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from launcher_end import APP, WORK, main, step, until   # noqa: E402
 
+LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
 
 
@@ -261,18 +262,52 @@ def test():
         session.ctl("daemon", "stop", "--wait")
         session.nothing_left()
 
-    @step("another package while the session runs: nothing is written; right after it was quit: renewed")
-    def _(session):
-        session.app = APP
-        with session.start() as s:
+    def runs(session, app, **more):
+        session.app = app
+        with session.start(**more) as s:
             assert s.exit(90) == 0, s.said()
-        before, pid = held(session), session.daemons()
-        session.app = package(2)
+        return held(session), session.daemons()
+
+    @step("another package while the session runs: its window says so, and nothing is written")
+    def _(session):
+        before = runs(session, APP)
+        same = moved(shutil.copytree(APP, os.path.join(WORK, "same"), symlinks=True))
+        # Where the running shell cannot show it, the launcher says it itself.
+        for app, more, said in ((same, {"REFUSE": "other_version_started"}, 0), (package(8), {}, 0),
+                                (package(8), {"REFUSE": "other_version_started"}, 1)):
+            assert runs(session, app, **more) == before
+            assert sum("Another version" in line for line in logged(session)) == said, logged(session)
+        root = json.load(open(APP + LINK_META))["contract_root"]
+        assert result(session, "call", "basecamp_shell", "--instance", "shell", "--contract", root, "other_version_started",
+                      "version=0.8.0") == {"shown": True}
+
+    @step("another package right after the person quit: it waits for the end, and renews")
+    def _(session):
+        for n, app in ((1, APP), (2, package(2)), (3, package(3))):
+            runs(session, app)
+            assert instances(session)["shell"] == ("shell" if n == 1 else f"shell_g{n}")
+            session.ctl("daemon", "stop")
+        until(20, "nothing runs", lambda: not session.daemons())
+
+    @step("a shell from before the marks: it is reached by the link contract of that time, or named")
+    def _(session):
+        before = runs(session, APP)
+        for mark in glob.glob(session.dir + "/basecamp-mark*.cbor"):
+            os.remove(mark)
+        assert runs(session, APP) == before   # by its own contract
+        meta = moved(shutil.copytree(APP, os.path.join(WORK, "other-contract"), symlinks=True)) + LINK_META
+        text = open(meta).read()
+        with open(meta, "w") as f:
+            f.write(text.replace(json.loads(text)["contract_root"], "1" * 64))
+        session.app = meta.removesuffix(LINK_META)
         with session.start() as s:
-            assert s.exit(60) == 0, s.said()
-        assert held(session) == before and session.daemons() == pid
-        session.ctl("daemon", "stop")
-        starts(session, package(2), 2)
+            assert s.exit(30) == 1 and "that this one cannot reach" in s.said(), s.said()
+        with open(meta, "w") as f:   # and now the running shell's contract is that of the time before the marks
+            f.write(text.replace(json.loads(text)["unmarked_root"], "2" * 64)
+                    .replace(json.loads(text)["contract_root"], "1" * 64).replace("2" * 64, json.loads(text)["contract_root"]))
+        with session.start() as s:
+            assert s.exit(30) == 0, s.said()
+        assert (held(session), session.daemons()) == before
 
 
 if __name__ == "__main__":

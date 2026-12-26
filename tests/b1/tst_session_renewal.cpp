@@ -421,6 +421,22 @@ void theWayBack() {
     assert(half.mark->before && !canGoBack(*half.mark, half.states));
 }
 
+void whosePackageItIs() {
+    const Package one;
+    Session s(one);
+    const auto another = [&s](const Package& p, const std::string& version) { return anotherPackages(*s.mark, p.spec(), version); };
+    const std::string version = s.mark->version;
+    assert(!another(one, version));
+    assert(!another({.at = "/mnt/two"}, version));   // an AppImage lies in another place each time
+    assert(another(one, version + "x"));
+    assert(another({.build = 2}, version));
+    assert(another({.build = 2, .same = {"shell", "intents", "local_store"}}, version));
+    assert(another({.without = {"https_fetch"}}, version));
+    // The names of the session do not make it another package's.
+    s.start({.build = 2});
+    assert(another(one, version) && !another({.at = "/mnt/two", .build = 2}, version));
+}
+
 void theMark() {
     Session s(Package{});
     s.set(Package{.build = 2});
@@ -629,6 +645,7 @@ int main() {
     aSessionWithoutAMark();
     whatIsRefused();
     theWayBack();
+    whosePackageItIs();
     theMark();
     theListOfStates();
     anEndAfterEachStep();

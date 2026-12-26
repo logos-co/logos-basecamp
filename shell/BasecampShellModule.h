@@ -8,7 +8,7 @@
 //   - Calls `lcn_trusted_qt_host_v1()` at init; fails closed if NULL, wrong version, or missing
 //     `trust_dialog`.
 //   - Never makes synchronous Runtime Control calls inside `_MODULE_init` (`H-25`) or on Qt GUI thread.
-//   - Implements `basecamp_shell`, `basecamp_shell_link` (`open_link`, `wait_window`), and
+//   - Implements `basecamp_shell`, `basecamp_shell_link` (`open_link`, `wait_window`, `other_version_started`), and
 //     `consent_prompt` (`prompt_secret`, `_sensitive`, refused in remote mode & for system services).
 //   - Linux Form A (`B1-A`): embeds sandboxed Q5 view modules over C2 `"surface"` channel via
 //     `FormAViewManager` (`FormACompositor` + `FormAChannelHost` + `FormAFileService`).
@@ -38,6 +38,9 @@ public:
 
     logos::sdk::Task<logos::sdk::Result<::basecamp_shell_link::Open_link_response>> open_link(
         logos::sdk::Invocation inv, ::basecamp_shell_link::Open_link_request req) override;
+
+    logos::sdk::Task<logos::sdk::Result<::basecamp_shell_link::Other_version_started_response>> other_version_started(
+        logos::sdk::Invocation inv, ::basecamp_shell_link::Other_version_started_request req) override;
 
     logos::sdk::Task<logos::sdk::Result<::consent_prompt::Prompt_secret_response>> prompt_secret(
         logos::sdk::Invocation inv, ::consent_prompt::Prompt_secret_request req) override;

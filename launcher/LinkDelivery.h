@@ -71,13 +71,23 @@ bool deliverOpenLink(const std::string& logosctlPath,
                      std::string* errorOut = nullptr,
                      const CommandRunner& runner = {});
 
-// Waits for `"shell"` to report its window visible via `basecamp_shell_link.wait_window`.
+// Waits for `"shell"` to report its window visible via `basecamp_shell_link.wait_window`. False with `kNoWindow` when
+// the shell answers that there is none: it is on its way out, or the time is over.
+inline constexpr const char* kNoWindow = "Logos Basecamp answers, but has no window";
 bool waitShellWindow(const std::string& logosctlPath,
                      const std::string& sessionDir,
                      const ShellAddress& shell,
                      std::uint32_t timeoutMs = 30000u,
                      std::string* errorOut = nullptr,
                      const CommandRunner& runner = {});
+
+// Tells the running shell, of another package, that the person started this one (`version`, cut at 64 bytes), via
+// `basecamp_shell_link.other_version_started`. False when the shell knows no such call, or shows nothing.
+bool tellOtherVersion(const std::string& logosctlPath,
+                      const std::string& sessionDir,
+                      const ShellAddress& shell,
+                      const std::string& version,
+                      const CommandRunner& runner = {});
 
 // [B1B-R4] Callback checking whether host group `"ui"` still has a live host process.
 // Returns `true` if the host is still alive (keep polling), `false` once `!host_alive`

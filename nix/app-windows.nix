@@ -698,6 +698,7 @@ PY
             "logos_basecamp_shell_CALL_consent_prompt_Prompt_secret",
             "logos_basecamp_shell_CALL_basecamp_shell_link_Open_link",
             "logos_basecamp_shell_CALL_basecamp_shell_link_Wait_window",
+            "logos_basecamp_shell_CALL_basecamp_shell_link_Other_version_started",
         ):
             if sym not in shell_exps:
                 fail(f"libbasecamp_shell.dll missing PE export '{sym}'")
