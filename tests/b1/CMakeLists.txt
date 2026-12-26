@@ -65,10 +65,13 @@ add_executable(tst_session_renewal
     ../../launcher/DaemonConfigBuilder.cpp
     ../../launcher/LinkDelivery.cpp
     ../../launcher/OwnDaemon.cpp
+    ../../launcher/OwnRules.cpp
     ../../launcher/RenewSession.cpp
     ../../launcher/SessionRenewal.cpp
     ../../app/lcn/DaemonCtlClient.cpp
 )
+file(STRINGS ../../contracts/generated/consent_prompt.root PRESENT_CONSENT_ROOT LIMIT_COUNT 1)
+target_compile_definitions(tst_session_renewal PRIVATE PRESENT_CONSENT_ROOT="${PRESENT_CONSENT_ROOT}")
 target_include_directories(tst_session_renewal PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
@@ -78,6 +81,18 @@ if(WIN32)
     target_link_libraries(tst_session_renewal PRIVATE ws2_32 advapi32 bcrypt)
 endif()
 add_test(NAME tst_session_renewal COMMAND tst_session_renewal)
+
+# 1b. tst_own_rules: the person's own access rules when apps come and go (pure C++)
+add_executable(tst_own_rules tst_own_rules.cpp ../../launcher/OwnRules.cpp)
+target_include_directories(tst_own_rules PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+)
+target_link_libraries(tst_own_rules PRIVATE LogosSdk::sdk)
+if(WIN32)
+    target_link_libraries(tst_own_rules PRIVATE bcrypt)
+endif()
+add_test(NAME tst_own_rules COMMAND tst_own_rules)
 
 # 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
 add_executable(tst_consent_prompt

@@ -23,6 +23,8 @@ add_library(basecamp_launcher_core STATIC
     LinkDelivery.cpp
     OwnDaemon.h
     OwnDaemon.cpp
+    OwnRules.h
+    OwnRules.cpp
     RenewSession.h
     RenewSession.cpp
     SessionRenewal.h

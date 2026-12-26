@@ -1,0 +1,137 @@
+#pragma once
+// The person's own access rules, `own-changes` in the session's folder: what each line gives in this start, and what the
+// session's configuration has that nobody wrote there.
+//
+// A small program that lcn-node shares with Basecamp reads the file and knows logosctl's options (OwnRulesReader.h). Here is
+// what is Basecamp's alone: apps come and go. An allow is for the app that it was written for, by package and key; a deny
+// stays, whoever has the name. A line stops a start only if it has never applied.
+// Values in, values out: no file is read here and no program run.
+
+#include <logos/sdk/cbor.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace logos::launcher {
+
+using Bytes = std::vector<std::uint8_t>;
+
+// Who made an app: its package, and the key that signed it (hex; empty where nobody verified it).
+struct AppOrigin {
+    std::string package;
+    std::string signer;
+    bool operator==(const AppOrigin&) const = default;
+};
+
+// An app that this session has or had. One that came back with another key is another entry.
+struct KnownApp {
+    AppOrigin origin;
+    std::vector<std::string> modules;
+    std::map<std::string, std::string> contracts;   // by name: the root, in hex
+    bool there = false;
+};
+
+// One line of the file, as the reader tells of it.
+struct OwnLine {
+    struct Named {   // what it names that comes from an app: one of these
+        std::string at;   // subject, provider, target, recipient or contract
+        std::string module, package, signer, contract;
+    };
+    struct Fault {
+        std::string kind;   // form, unknown or instance
+        std::string what;
+        std::string text;
+    };
+    std::uint64_t number = 0;
+    bool taken = false;   // the launcher wrote it
+    std::string key;      // empty: it can never apply
+    std::string shown;
+    std::string kind;     // deny, allow, issue, revoke or inspect
+    std::vector<std::vector<std::string>> commands;
+    std::optional<Bytes> kept;   // `kept-rule`: the rule itself
+    std::vector<Named> names;
+    std::vector<Fault> faults;
+};
+
+// What the launcher adds to the file. The reader writes the `#` before each line of the comment.
+struct OwnBlock {
+    std::vector<std::string> comment;
+    std::vector<std::string> lines;
+};
+
+// What the mark keeps of a line that applied.
+struct OwnRecord {
+    std::string key;
+    // The app that it is for, by the module that the line names, or by the contract (`contract chat`).
+    std::map<std::string, AppOrigin> boundTo;
+    std::vector<Bytes> rules;   // what it gave last. Of a deny: all that it ever gave
+    bool leftOut = false;       // logosd's check refused it, so it is not in the configuration
+    bool told = false;          // the person has the line that says a kept rule with names
+    bool operator==(const OwnRecord&) const = default;
+};
+
+struct OwnRulesInput {
+    std::vector<OwnLine> lines;
+    std::vector<KnownApp> apps;
+    std::vector<OwnRecord> before;
+    std::map<std::string, std::string> renamed;   // each name that a built-in had, and its present one
+    // The rule that these words of logosctl give.
+    std::function<std::optional<logos::sdk::cbor::Value>(const std::vector<std::string>& words, std::string* why)> gives;
+};
+
+struct OwnRules {
+    struct Given {
+        std::uint64_t number = 0;
+        std::string shown;
+        bool first = false;   // it has never applied, and the person wrote it: what is wrong with it stops the start
+        OwnRecord record;     // what it gives now, and what the mark keeps
+    };
+    // What the person should know, by the app's package, else its module.
+    struct News {
+        std::uint32_t stay = 0;      // rules that forbid something, for an app that is not there
+        std::uint32_t wait = 0;      // rules that allow something, until the app is back
+        std::uint32_t another = 0;   // the same, and the name has another package or key now
+        std::uint32_t several = 0;   // the name has had several, and no line says which one is meant
+        std::uint32_t unknown = 0;   // it is not known who signed the app
+        bool operator==(const News&) const = default;
+    };
+    std::vector<std::string> faults;   // the start stops for these
+    std::vector<Given> given;
+    std::map<std::string, News> news;
+    std::uint32_t asBefore = 0;        // lines that this version cannot read any more; what they gave last holds
+    std::vector<std::string> said;     // the lines themselves, for the log
+};
+
+OwnRules ownRules(const OwnRulesInput& in);
+
+// The contracts of apps that a deny names, by the contract's name, with the roots that are denied. An app that comes with
+// another root is not covered before the next start.
+std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
+                                                             const std::vector<KnownApp>& apps);
+
+// Rules with one scope each: a rule with several says the same as one for each of them. Not so for an allow of a start,
+// which has to hold the start and its permissions together: that one stays whole.
+std::vector<logos::sdk::cbor::Value> apart(const std::vector<logos::sdk::cbor::Value>& rules);
+
+// Gives the instances that a rule names their present names.
+void givePresentNames(logos::sdk::cbor::Value& rule, const std::map<std::string, std::string>& renamed);
+
+// What a session's policy has beside what a package wrote, and the other way.
+struct RulesByHand {
+    std::vector<logos::sdk::cbor::Value> denies;
+    std::vector<logos::sdk::cbor::Value> others;
+    std::vector<logos::sdk::cbor::Value> takenOut;
+};
+// `own`: what the lines of the file gave in the configuration that is held.
+RulesByHand rulesByHand(const std::vector<logos::sdk::cbor::Value>& held, const std::vector<logos::sdk::cbor::Value>& packaged,
+                        const std::vector<Bytes>& own);
+
+logos::sdk::cbor::Value recordsValue(const std::vector<OwnRecord>& records);
+std::vector<OwnRecord> recordsFrom(const logos::sdk::cbor::Value* v);
+
+}  // namespace logos::launcher

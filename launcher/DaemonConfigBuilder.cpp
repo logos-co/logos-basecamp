@@ -192,6 +192,23 @@ std::vector<std::uint8_t> DaemonConfigBuilder::encodeShellConfig(const ShellConf
     return logos::sdk::cbor::encode(Value::map(std::move(entries)));
 }
 
+Value DaemonConfigBuilder::consentGuard(const std::string& shell, const std::array<std::uint8_t, 32>& consentRoot) {
+    std::vector<Value> denied;
+    for (const char* inst : {"authority", "lcn_call", "logosctl", "orchestrator", "package_manager"}) denied.push_back(Value::text(inst));
+    denied.push_back(Value::text(shell));
+    return Value::map({
+        Entry{Value::text("code"), Value::text("consumer-denied")},
+        Entry{Value::text("kind"), Value::text("deny")},
+        Entry{Value::text("scopes"),
+              Value::array(sortCanonicalSet({Value::map({
+                  Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
+                  Entry{Value::text("contract"), makeSchemaCommitment(consentRoot)},
+                  Entry{Value::text("kind"), Value::text("provider-access")},
+              })}))},
+        Entry{Value::text("subject"), Value::map({Entry{Value::text("instances"), Value::array(sortCanonicalSet(std::move(denied)))}})},
+    });
+}
+
 Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     // [B1-B, WS6-4, G1266] Form B shared host group `"ui"` is active on macOS and Windows
     // (or whenever explicitly requested via `useFormBGroup` in tests).
@@ -605,26 +622,7 @@ Value DaemonConfigBuilder::build(const DaemonConfigSpec& spec) {
     // Explicit deny-wins guard (`GPA-C2`): system instances, `lcn_call`, and `"shell"` itself
     // can NEVER hold `call`/`establish-route`/`renew-route` on `consent_prompt`, even if a grant
     // were mistakenly targeted at them.
-    {
-        std::vector<Value> deniedInstances;
-        for (const char* inst : {"authority", "lcn_call", "logosctl", "orchestrator", "package_manager"}) {
-            deniedInstances.push_back(Value::text(inst));
-        }
-        deniedInstances.push_back(Value::text(spec.shell.instance));
-        rules.push_back(Value::map({
-            Entry{Value::text("code"), Value::text("consumer-denied")},
-            Entry{Value::text("kind"), Value::text("deny")},
-            Entry{Value::text("scopes"),
-                  Value::array(sortCanonicalSet({Value::map({
-                      Entry{Value::text("actions"), textSet({"call", "establish-route", "renew-route"})},
-                      Entry{Value::text("contract"), makeSchemaCommitment(spec.shell.consentRoot)},
-                      Entry{Value::text("kind"), Value::text("provider-access")},
-                  })}))},
-            Entry{Value::text("subject"),
-                  Value::map({Entry{Value::text("instances"),
-                                    Value::array(sortCanonicalSet(std::move(deniedInstances)))}})},
-        }));
-    }
+    rules.push_back(consentGuard(spec.shell.instance, spec.shell.consentRoot));
     // Narrow offline `kind: "issue"` rule for `lcn_call` (`S15`, `B1A-R9`, `GPA-C2`):
     // authorizes `StoreOrder` to issue only:
     //   1. Runtime Control route-consumer methods (`establish_route`, `renew_route`, `close_route`,

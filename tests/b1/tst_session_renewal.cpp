@@ -4,6 +4,7 @@
 #undef NDEBUG
 #include "RenewSession.h"
 #include "SessionRenewal.h"
+#include "own_rules_standin.h"
 
 #include <algorithm>
 #include <cassert>
@@ -91,6 +92,7 @@ struct Session {
     std::string untaken;                        // the instance whose value in the file no start takes
     std::set<std::string> refused = {};         // settings that logosd does not take, by name
     int read = 0, checked = 0;
+    std::optional<standin::Reader> own;         // reads own-changes; none: this launcher has no reader
 
     explicit Session(const Package& p, bool marked = true) {
         DaemonConfigSpec spec = p.spec();
@@ -243,11 +245,14 @@ struct Session {
             }
             return all;
         };
-        in.fits = [this](const Bytes& bytes) {
+        in.fits = [this](const Bytes& bytes, std::string* why) {
+            *why = "not this one";
             ++checked;
             const std::string text(bytes.begin(), bytes.end());
             return std::none_of(refused.begin(), refused.end(), [&text](const std::string& r) { return text.find(r) != text.npos; });
         };
+        if (own) in.own = own->reader();
+        in.now = "2026-12-26";
         return planRenewal(in);
     }
     // Up to where logosd starts.
@@ -255,6 +260,7 @@ struct Session {
         Renewal r = plan(p, version);
         if (!r.refused.empty()) std::cerr << r.refused << "\n";
         assert(r.refused.empty());
+        if (own) own->file += standin::Reader::text(r.addToOwn);
         held = r.mark.held;
         mark = decodeMark(encodeMark(r.mark));   // as it goes through its file
         assert(mark.has_value());
@@ -441,7 +447,7 @@ void whatIsThePersonsStays() {
         s.edit(byHand);
         s.edit([](Value& c) {
             auto& rules = c.find_mut("policy")->find_mut("rules")->items();
-            rules.push_back(Value::map({Entry{Value::text("kind"), Value::text("deny")}}));
+            rules.push_back(Value::map({Entry{Value::text("kind"), Value::text("inspect")}, Entry{Value::text("policy_changes"), Value::boolean(true)}}));
         });
         const Renewal r = s.start(Package{.build = 2});
         assert(r.keepReplaced);
@@ -714,6 +720,286 @@ void aValueThatNoStartTakes() {
     own.put("intents", "mine", Value::uint(6u));
     own.start(Package{.build = 2});
     EQ(own.value("intents_g2"), std::string("me=intents_g2 mine=6 "));
+}
+
+// The person's own rules (own_rules_standin.h reads them here).
+standin::Reader aReader() {
+    standin::Reader r;
+    r.builtIns = {{"shell", "basecamp_shell"}, {"intents", "intents_module"}, {"local_store", "local_store_module"},
+                  {"https_fetch", "https_fetch_module"}};
+    r.contracts = {{"intents_module", {7}}, {"chat", {8}}};
+    return r;
+}
+const std::string kOwnDeny = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=intents_module";
+
+// The rules of the session that the package did not write, as lines.
+std::string beside(const Session& s) {
+    std::string out;
+    const Value held = s.config(), packaged = *logos::sdk::cbor::decode(s.mark->packaged);
+    for (const Value& r : rulesByHand(held.find("policy")->find("rules")->items(), packaged.find("policy")->find("rules")->items(), {}).denies)
+        out += s.own->written(r, InstanceNames{}).text + "\n";
+    return out;
+}
+void addRule(Session& s, const std::string& line) {
+    std::string why;
+    const auto read = s.own->read(line, 1, false, s.mark ? s.mark->names : InstanceNames{});
+    assert(read.commands.size() == 1u);
+    const auto rule = s.own->gives(read.commands[0], &why);
+    assert(rule);
+    s.edit([&rule](Value& c) {   // as logosctl does it: in the policy's order
+        auto& rules = c.find_mut("policy")->find_mut("rules")->items();
+        rules.push_back(*rule);
+        rules = DaemonConfigBuilder::sortCanonicalSet(std::move(rules));
+    });
+}
+
+void thePersonsOwnRules() {
+    const auto as = [](std::string line, const std::string& shell) { return line.replace(line.find("=shell") + 1u, 5u, shell) + "\n"; };
+    Session s(Package{});
+    s.own = aReader();
+    s.own->file = "# mine\n" + kOwnDeny + "\n";
+    // In force at the next start, though nothing else has changed; and then there is nothing more to do.
+    Renewal r = s.start(Package{});
+    assert(r.write && r.addToOwn.empty() && r.gone.empty() && r.own.news.empty());
+    EQ(beside(s), kOwnDeny + "\n");
+    const Bytes held = s.held;
+    r = s.set(Package{});
+    assert(!r.write && s.held == held && s.mark->own.size() == 1u);
+    // An update gives the shell another name: the rule is for the shell.
+    s.start(Package{.build = 2});
+    EQ(s.own->file, "# mine\n" + kOwnDeny + "\n");
+    EQ(s.instances().substr(0, 9), std::string("shell_g2 "));
+    EQ(beside(s), as(kOwnDeny, "shell_g2"));
+    // The line is gone, and so is the rule.
+    s.own->file.clear();
+    s.start(Package{.build = 2});
+    EQ(beside(s), std::string());
+    assert(s.mark->own.empty());
+
+    // What a line gives is not taken for something that somebody set by hand.
+    const std::string allow = "policy add-rule --kind=allow --subject-instance=shell --action=call --contract=intents_module";
+    s.own->file = allow + "\n";
+    s.start(Package{.build = 2});
+    addRule(s, "policy add-rule --kind=allow --subject-instance=local_store --action=call --contract=intents_module");
+    r = s.start(Package{.build = 2});
+    EQ(r.gone.size(), std::size_t(1));
+
+    // A line has the name that a built-in gets in the end: the next one can belong to a directory of nobody's.
+    Session taken(Package{});
+    taken.own = aReader();
+    taken.own->file = "policy add-rule --kind=deny --subject-instance=intents --action=call --contract=intents_module\n";
+    taken.set(Package{.build = 2});
+    taken.states.push_back({"intents_g2", "", true, false});
+    taken.set(Package{.build = 3});
+    EQ(beside(taken), std::string("policy add-rule --kind=deny --subject-instance=intents_g3 --action=call --contract=intents_module\n"));
+
+    // A line that no version can read any more gives what it gave last, for the shell's present name.
+    s = Session(Package{});
+    s.own = aReader();
+    s.start(Package{.build = 2});
+    s.own->file = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=chat\n";
+    s.start(Package{.build = 2});
+    s.own->contracts.erase("chat");
+    r = s.start(Package{.build = 3});
+    EQ(r.own.asBefore, 1u);
+    s.own->contracts["chat"] = {8};
+    EQ(beside(s), std::string("policy add-rule --kind=deny --subject-instance=shell_g3 --action=call --contract=chat\n"));
+    s.own->contracts.erase("chat");
+    // And one that never applied stops the start.
+    s.own->file += "policy add-rule --kind=deny --subject-instance=nobody --action=call --contract=intents_module\n";
+    r = s.plan(Package{.build = 4});
+    assert(r.refused.find("own-changes, line 2: there is no instance nobody") != std::string::npos);
+    assert(r.refused.find("put # before the line") != std::string::npos);
+    s.own->broken = "own-changes is a link";
+    assert(s.plan(Package{.build = 4}).refused.find("own-changes is a link") != std::string::npos);
+}
+
+void rulesThatSomebodyGaveTheSession() {
+    Session s(Package{});
+    s.own = aReader();
+    addRule(s, kOwnDeny);
+    addRule(s, "policy add-rule --kind=allow --subject-instance=local_store --action=call --contract=intents_module");
+    // The same package: the file stays as it is but for the allow, and the deny is a line now.
+    Renewal r = s.start(Package{});
+    EQ(s.own->file, "\n# taken over by Logos Basecamp, 2026-12-26: set by hand in this session's configuration\n" + kOwnDeny + "\n");
+    EQ(r.gone.size(), std::size_t(1));
+    EQ(r.gone[0], std::string("policy add-rule --kind=allow --subject-instance=local_store --action=call --contract=intents_module"));
+    EQ(r.rulesByHand, std::size_t(1));
+    EQ(beside(s), kOwnDeny + "\n");
+    // Said once. It holds after two updates.
+    for (std::uint8_t build = 2; build < 4u; ++build) {
+        r = s.start(Package{.build = build});
+        assert(r.addToOwn.empty() && r.gone.empty() && r.rulesByHand == 0u && r.own.faults.empty());
+        EQ(beside(s), "policy add-rule --kind=deny --subject-instance=shell_g" + std::to_string(build) + " --action=call --contract=intents_module\n");
+    }
+    // A start that ended after the line was written and before the configuration was set: there is one line for it.
+    addRule(s, "policy add-rule --kind=deny --subject-instance=shell_g3 --action=renew-route --contract=intents_module");
+    r = s.plan(Package{.build = 3});
+    assert(!r.addToOwn.empty());
+    s.own->file += standin::Reader::text(r.addToOwn);
+    r = s.start(Package{.build = 3});
+    assert(r.addToOwn.empty() && r.taken.empty() && r.own.given.size() == 2u);
+    // Another one, right before an update.
+    addRule(s, "policy add-rule --kind=deny --subject-instance=shell_g3 --action=discover --contract=intents_module");
+    r = s.start(Package{.build = 4});
+    EQ(r.taken.size(), std::size_t(1));
+    EQ(beside(s).find("shell_g3"), std::string::npos);
+    EQ(standin::split(beside(s), '\n').size(), std::size_t(3));
+
+    // Only the deny is there beside the package's: the file does not change, and own-changes gets its line all the same.
+    Session one(Package{});
+    one.own = aReader();
+    addRule(one, kOwnDeny);
+    r = one.set(Package{});
+    assert(!r.write && !r.addToOwn.empty());
+    EQ(beside(one), kOwnDeny + "\n");
+
+    // A rule of the package that somebody took out is back, with the line that keeps it away.
+    Session less(Package{});
+    less.own = aReader();
+    std::size_t before = 0;
+    less.edit([&before](Value& c) {
+        auto& rules = c.find_mut("policy")->find_mut("rules")->items();
+        before = rules.size();
+        const auto it = std::find_if(rules.begin(), rules.end(), [](const Value& x) {
+            return x.find("kind")->text_view() == "allow" && x.find("scopes")->items().front().find("methods");
+        });
+        assert(it != rules.end());
+        rules.erase(it);
+    });
+    r = less.start(Package{});
+    EQ(less.config().find("policy")->find("rules")->items().size(), before);
+    EQ(r.backAgain.size(), std::size_t(1));
+    assert(r.backAgain[0].rfind("policy add-rule --kind=deny --subject-instance=logosctl --scope=runtime-control --method=", 0) == 0);
+}
+
+void theRulesOfASessionWithoutAMark() {
+    Session s(Package{}, false);
+    s.own = aReader();
+    addRule(s, kOwnDeny);
+    addRule(s, "policy add-rule --kind=allow --subject-instance=local_store --action=call --contract=intents_module");
+    // The older package's own guard for `consent_prompt` is its own; the same on another contract is the person's.
+    const auto guard = [&s](const std::string& root) {
+        std::array<std::uint8_t, 32> bytes{};
+        for (std::size_t i = 0; i < bytes.size(); ++i) bytes[i] = static_cast<std::uint8_t>(std::stoi(root.substr(i * 2u, 2), nullptr, 16));
+        s.edit([&bytes](Value& c) {
+            auto& rules = c.find_mut("policy")->find_mut("rules")->items();
+            rules.push_back(DaemonConfigBuilder::consentGuard("shell", bytes));
+            rules = DaemonConfigBuilder::sortCanonicalSet(std::move(rules));
+        });
+    };
+    guard(kPublishedConsentRoots.front());
+    const Renewal r = s.start(Package{.build = 2});
+    EQ(r.taken.size(), std::size_t(1));
+    EQ(r.taken[0], kOwnDeny);
+    EQ(r.gone.size(), std::size_t(1));
+    assert(r.rulesByHand == 0u && r.backAgain.empty());
+    const Renewal next = s.start(Package{.build = 3});
+    assert(next.addToOwn.empty() && next.gone.empty());
+    EQ(beside(s), std::string("policy add-rule --kind=deny --subject-instance=shell_g3 --action=call --contract=intents_module\n"));
+
+    // The same rule on another contract is a person's. No line of the stand-in says it, so the rule itself is kept.
+    s = Session(Package{}, false);
+    s.own = aReader();
+    guard(std::string(64, '1'));
+    const auto inForce = [&s](const std::string& shell) {
+        const Value c = s.config();
+        const auto& rules = c.find("policy")->find("rules")->items();
+        std::array<std::uint8_t, 32> root{};
+        root.fill(0x11);
+        return std::count(rules.begin(), rules.end(), *logos::sdk::cbor::decode(logos::sdk::cbor::encode(DaemonConfigBuilder::consentGuard(shell, root))));
+    };
+    const Renewal whole = s.start(Package{.build = 2});
+    assert(whole.taken.size() == 1u && whole.taken[0].rfind("kept-rule ", 0) == 0 && whole.byName.empty());
+    assert(whole.addToOwn[0].comment[1].find(std::string(64, '1')) != std::string::npos);
+    EQ(inForce("shell_g2"), std::ptrdiff_t(1));
+    assert(s.start(Package{.build = 2}).addToOwn.empty());
+    // The line has the shell's name of then.
+    assert(s.start(Package{.build = 3}).addToOwn.empty());
+    EQ(inForce("shell_g3"), std::ptrdiff_t(1));
+    // Also when the mark has nothing of it, since it was out of the file for a start.
+    std::string without;
+    std::swap(s.own->file, without);
+    s.start(Package{.build = 3});
+    EQ(inForce("shell_g3"), std::ptrdiff_t(0));
+    std::swap(s.own->file, without);
+    s.start(Package{.build = 3});
+    EQ(inForce("shell_g3"), std::ptrdiff_t(1));
+
+    // A package that changes the contract has to know the former one.
+    assert(std::find(kPublishedConsentRoots.begin(), kPublishedConsentRoots.end(), PRESENT_CONSENT_ROOT) != kPublishedConsentRoots.end());
+}
+
+void aRuleThatIsKeptByItsRoot() {
+    // Nothing here has the contract: the line has its root. Once names can say it, the person gets that line, one time.
+    Session s(Package{});
+    s.own = aReader();
+    const std::string named = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=chat";
+    addRule(s, named);
+    s.own->contracts.erase("chat");
+    Renewal r = s.start(Package{});
+    EQ(r.taken.size(), std::size_t(1));
+    assert(r.taken[0].find("--contract=" + standin::Reader::root(8)) != std::string::npos && r.byName.empty());
+    s.own->contracts["chat"] = {8};
+    r = s.start(Package{});
+    assert(r.byName.size() == 1u && r.byName[0].find("line 3 ") != std::string::npos && r.byName[0].find(named) != std::string::npos);
+    EQ(s.own->file.find(named), std::string::npos);   // the person decides
+    assert(s.start(Package{}).byName.empty() && s.start(Package{.build = 2}).byName.empty());
+}
+
+void aRuleThatLogosdRefuses() {
+    const auto line = [](const char* action) {
+        return std::string("policy add-rule --kind=deny --subject-instance=shell --action=") + action + " --contract=intents_module";
+    };
+    Session s(Package{});
+    s.own = aReader();
+    addRule(s, line("one-that-is-refused"));
+    addRule(s, line("call"));
+    s.refused = {"one-that-is-refused"};
+    // It is left out alone, and written down all the same. The next package may take it.
+    Renewal r = s.start(Package{.build = 2});
+    EQ(r.taken.size(), std::size_t(2));
+    assert((r.refusedOwn == std::vector<std::string>{line("one-that-is-refused")}));
+    EQ(beside(s), std::string("policy add-rule --kind=deny --subject-instance=shell_g2 --action=call --contract=intents_module\n"));
+    const int checked = s.checked;
+    r = s.set(Package{.build = 2});
+    assert(!r.write && r.refusedOwn.size() == 1u && s.checked == checked);
+    s.refused.clear();
+    r = s.start(Package{.build = 3});
+    assert(r.refusedOwn.empty());
+    EQ(standin::split(beside(s), '\n').size(), std::size_t(2));
+    // A line that the person has just written is a mistake to be told.
+    s.own->file += "\n" + line("another") + "\n";
+    s.refused = {"another"};
+    r = s.plan(Package{.build = 3});
+    assert(r.refused.find("own-changes, line 6: not this one\n  " + line("another")) != std::string::npos);
+    // The package itself does not fit: it is not for the person's rules, and none of them is left out.
+    s.refused = {"logos-module-host"};
+    s.own->file = line("call") + "\n";
+    r = s.set(Package{.build = 4});
+    assert(r.refusedOwn.empty());
+    EQ(standin::split(beside(s), '\n').size(), std::size_t(1));
+}
+
+// Windows, until the reader is there.
+void withoutAReader() {
+    for (const bool marked : {true, false}) {
+        Session s(Package{}, marked);
+        s.own = aReader();
+        addRule(s, kOwnDeny);
+        addRule(s, "policy add-rule --kind=allow --subject-instance=local_store --action=call --contract=intents_module");
+        const standin::Reader words = *s.own;
+        s.own.reset();
+        for (std::uint8_t build = 1; build < 4u; ++build) {
+            const Renewal r = s.start(Package{.build = build});
+            EQ(r.gone.size(), std::size_t(build == 1u ? 1 : 0));
+            EQ(r.rulesByHand, std::size_t(build == 1u && marked ? 1 : 0));
+            s.own = words;
+            EQ(beside(s), "policy add-rule --kind=deny --subject-instance=shell" + (build == 1u ? "" : "_g" + std::to_string(build)) +
+                              " --action=call --contract=intents_module\n");
+            s.own.reset();
+        }
+    }
 }
 
 void theProvidersOfFormerInstances() {
@@ -1103,6 +1389,12 @@ int main() {
     whenTheSettingsCannotBeRead();
     namesInAValue();
     aValueThatNoStartTakes();
+    thePersonsOwnRules();
+    rulesThatSomebodyGaveTheSession();
+    theRulesOfASessionWithoutAMark();
+    aRuleThatIsKeptByItsRoot();
+    aRuleThatLogosdRefuses();
+    withoutAReader();
     theProvidersOfFormerInstances();
     whatTheReaderSays();
     aSessionWithoutAMark();

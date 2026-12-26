@@ -6,6 +6,7 @@
 // Values in, values out: no file is read here and no program run. main.cpp does that.
 
 #include "DaemonConfigBuilder.h"
+#include "OwnRules.h"
 #include "../app/interfaces/InstanceNames.h"
 
 #include <logos/sdk/cbor.hpp>
@@ -21,8 +22,6 @@
 #include <vector>
 
 namespace logos::launcher {
-
-using Bytes = std::vector<std::uint8_t>;
 
 // Raise it when a built-in's stored state, the Runtime's own store or logosd's configuration takes a form that the
 // packages before cannot read. A package with a lower number leaves the session alone.
@@ -53,6 +52,7 @@ struct SessionMark {
     // The permissions with which a package alone would have made an instance, where `packaged` says something else by
     // now. They count only when the Runtime makes it.
     std::map<std::string, Bytes> made;
+    std::vector<OwnRecord> own;           // the person's own rules that have applied
 
     // What to go back to when logosd refuses `held`: there until a logosd has answered with it.
     struct Before {
@@ -94,10 +94,26 @@ struct Renewal {
     SessionMark mark;                  // `before` is set when `write` is
     std::vector<std::string> renewed;  // the built-ins that got a new instance, by their first names
     bool keepReplaced = false;         // a person may have changed the held one: it is kept in a folder of its own
-    std::size_t rulesByHand = 0;       // access rules in it that no package wrote; they are not carried over
+    // The person's own access rules. `addToOwn` goes into the file before the configuration is set: deny rules that
+    // somebody gave the session in another way.
+    OwnRules own;
+    std::map<std::string, std::set<std::string>> denied;   // deniedContracts()
+    std::vector<KnownApp> apps;            // what the reader of the store and `known-apps` gave, if a line needed it
+    std::vector<OwnBlock> addToOwn;
+    std::vector<std::string> taken;        // the lines in it
+    std::vector<std::string> refusedOwn;   // rules that logosd's own check does not take; they do not hold
+    std::vector<std::string> byName;       // a line for each rule that had to be kept whole and can be said with names now
+    std::vector<std::string> gone;         // rules that allow something and that no package wrote: they do not hold any more
+    std::vector<std::string> backAgain;    // the package's own that somebody had taken out, each as the deny line for it
+    std::size_t rulesByHand = 0;           // how many are gone
     std::vector<PersonsSetting> kept;     // what a person set on this package's built-ins and still holds
     std::vector<PersonsSetting> leftOut;  // and what this package does not take
 };
+
+// The contract `consent_prompt` as each published package had it. Every package denies it to the shell and to the
+// system's own instances; in a session from before the marks that rule is known by these alone. One that changes the
+// contract adds the former root (tst_session_renewal compares).
+extern const std::vector<std::string> kPublishedConsentRoots;
 
 struct RenewalInput {
     const DaemonConfigSpec* package = nullptr;   // with the names that the built-ins had first
@@ -111,8 +127,27 @@ struct RenewalInput {
     std::function<std::optional<std::vector<StateEntry>>(std::string* why)> states;
     // Asked only when a file is written: every instance, or the named one with its value.
     std::function<std::optional<std::vector<InstanceState>>(const std::string& instance, std::string* why)> shown;
-    // Whether logosd takes this configuration. Asked only when a person has set something.
-    std::function<bool(const Bytes& config)> fits;
+    // The person's own rules (OwnRulesReader.h). Without a reader the file is not looked at, and a deny that somebody gave
+    // the session is carried over as it stands.
+    struct OwnReader {
+        // The lines of the file, and after them those of `add`, with the names and contracts that this package has.
+        std::function<std::optional<std::vector<OwnLine>>(const logos::builtin::InstanceNames& names, const std::vector<OwnBlock>& add,
+                                                          std::string* why)> lines;
+        // A line for each of these rules, which come from a configuration with these names. Empty: there is none.
+        struct Written {
+            std::string text;
+            std::vector<std::vector<std::string>> commands;
+            std::string why;
+        };
+        std::function<std::optional<std::vector<Written>>(const logos::builtin::InstanceNames& names,
+                                                          const std::vector<logos::sdk::cbor::Value>& rules, std::string* why)> written;
+        std::function<std::optional<logos::sdk::cbor::Value>(const std::vector<std::string>& words, std::string* why)> gives;
+        std::function<std::optional<std::vector<KnownApp>>(std::string* why)> apps;
+    };
+    std::optional<OwnReader> own;
+    std::string now;   // the time, for the comment over what is added
+    // Whether logosd takes this configuration, and why not. Asked only when a person has set something.
+    std::function<bool(const Bytes& config, std::string* why)> fits;
 };
 
 Renewal planRenewal(const RenewalInput& in);

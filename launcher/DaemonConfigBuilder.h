@@ -195,6 +195,9 @@ public:
     // Builds a canonical initial `logos-core-nim.trust.v2` CBOR document.
     static std::vector<std::uint8_t> buildInitialTrustCbor(bool development);
 
+    // The package's own deny: the shell and the system's instances never ask `consent_prompt` for a consent.
+    static logos::sdk::cbor::Value consentGuard(const std::string& shell, const std::array<std::uint8_t, 32>& consentRoot);
+
     // Canonical deterministic-CBOR set sort + deduplication (`[G377]`).
     static std::vector<logos::sdk::cbor::Value> sortCanonicalSet(
         std::vector<logos::sdk::cbor::Value> items);

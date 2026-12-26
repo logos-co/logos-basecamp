@@ -162,10 +162,7 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
     drop(session_ / kNextConfig);
     in.states = [this](std::string* why) { return states(why); };
     in.shown = [this](const std::string& instance, std::string* why) { return shown(instance, why); };
-    in.fits = [this](const Bytes& config) {
-        std::string why;
-        return giveConfiguration("check", config, &why);
-    };
+    in.fits = [this](const Bytes& config, std::string* why) { return giveConfiguration("check", config, why); };
 
     const Renewal plan = planRenewal(in);
     if (!plan.refused.empty()) return refuse(plan.refused);
