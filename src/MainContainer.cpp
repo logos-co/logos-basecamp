@@ -462,8 +462,14 @@ void MainContainer::updateOverlay()
     const bool toast = root && root->property("overlayActive").toBool();
     const QRect area = toast && !tooltip ? root->property("toastsRect").toRectF().toAlignedRect() : QRect();
     m_overlayWidget->setAttribute(Qt::WA_TransparentForMouseEvents, area.isEmpty());
-    if (area.isEmpty()) m_overlayWidget->clearMask();
-    else m_overlayWidget->setMask(QRegion(area));
+    if (area.isEmpty()) {
+        m_overlayWidget->clearMask();
+    } else if (m_overlayWidget->mask() != QRegion(area)) {
+        // Hidden meanwhile: where Qt Quick draws without a GPU, a mask that gets smaller leaves what was drawn outside
+        // it on the opaque widgets below, for example half a tooltip.
+        m_overlayWidget->hide();
+        m_overlayWidget->setMask(QRegion(area));
+    }
     m_overlayWidget->setVisible(tooltip || toast);
     if (tooltip || toast) m_overlayWidget->raise();
 }
