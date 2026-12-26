@@ -916,13 +916,19 @@ public:
         if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return false;
         m_window->restoreWindow();
         emit m_window->backend()->otherVersionStarted(plain(version));
-        return true;
+        return noticeShown();
     }
 
     bool showRenewed(const std::string& version, std::uint32_t parts, std::uint32_t leftOut) {
         if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return false;
         emit m_window->backend()->sessionRenewed(plain(version), int(std::min(parts, 99u)), int(std::min(leftOut, 99u)));
-        return true;
+        return noticeShown();
+    }
+
+    // Where the window does not show it, the launcher says it itself.
+    bool noticeShown() const {
+        const auto* overlay = m_window->findChild<QWidget*>(QStringLiteral("basecamp.overlay"));
+        return overlay && overlay->isVisibleTo(m_window.get());
     }
 
     static QString plain(const std::string& s) { return QString::fromUtf8(s.data(), qsizetype(s.size())).simplified(); }

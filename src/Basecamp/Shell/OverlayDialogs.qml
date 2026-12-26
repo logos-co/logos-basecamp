@@ -20,11 +20,14 @@ Item {
     property string sidebarTooltipText: ""
     property real   sidebarTooltipY:    0
 
-    // MainContainer shows this layer while there is a toast or a tooltip, and lets only the toast take clicks.
-    readonly property bool overlayActive: linkFailedToast.shown
-    readonly property rect toastsRect: overlayActive
-        ? Qt.rect(linkFailedToast.x, linkFailedToast.y, linkFailedToast.width, linkFailedToast.height)
-        : Qt.rect(0, 0, 0, 0)
+    // MainContainer shows this layer while there is a toast or a tooltip, and lets only the toasts take clicks.
+    readonly property bool overlayActive: linkFailedToast.shown || launcherToast.shown || appReachToast.shown
+    readonly property rect toastsRect: {
+        const shown = [linkFailedToast, launcherToast, appReachToast].filter(t => t.shown);
+        if (shown.length === 0) return Qt.rect(0, 0, 0, 0);
+        const top = Math.min(...shown.map(t => t.y));
+        return Qt.rect(shown[0].x, top, shown[0].width, Math.max(...shown.map(t => t.y + t.height)) - top);
+    }
 
     LogosToast {
         id: linkFailedToast
