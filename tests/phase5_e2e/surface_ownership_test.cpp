@@ -58,6 +58,7 @@ public:
         emit surfaceReady(m_app, m_container);
     }
     void fail(const QString& why) { emit surfaceFailed(m_app, why); }
+    void crash() { emit surfaceCrashed(m_app, 0); }
 
 private:
     std::shared_ptr<Record> m_record;
@@ -164,6 +165,32 @@ private slots:
         if (!gone)
             QCOMPARE(notice.first().at(1).toString(),
                      QStringLiteral("owned_app's view failed: the view host broke off. It was closed; open it again."));
+    }
+
+    // Stopped by command, or ended by itself: the person gets the stopped panel in its place.
+    void aViewThatIsGoneLeavesTheStoppedPanel() {
+        QSignalSpy stopped(m_manager.get(), &UIPluginManager::appBackendStopped);
+        QSignalSpy removed(m_manager.get(), &UIPluginManager::pluginWindowRemoveRequested);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_surface->becomeReady();
+        QWidget* tab = m_surface->widget();
+        m_surface->crash();
+        letTheLoopRun();
+        QCOMPARE(stopped.count(), 1);
+        QCOMPARE(stopped.first().at(1).value<QWidget*>(), tab);
+        QCOMPARE(m_manager->stoppedApps(), QStringList{kApp});
+        QCOMPARE(m_record->stops, 1);
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());  // the panel stands in its tab
+        QCOMPARE(removed.count() + notice.count(), 0);
+
+        const auto old = m_record;
+        const QPointer<FakeSurface> before = m_surface;
+        m_manager->restartUiModule(kApp);  // the panel's button
+        QTRY_VERIFY(m_surface && m_surface != before);
+        m_surface->becomeReady();
+        QCOMPARE(old->unloads, 1);
+        QVERIFY(m_manager->stoppedApps().isEmpty());
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
     }
 
     void anAppOpensAgainAfterItsViewFailed() {

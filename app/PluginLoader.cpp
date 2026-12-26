@@ -363,6 +363,9 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             [this](const QString& name) {
                 emit moduleBackendStopped(name);
             });
+    // The view ended by itself, or was stopped by command: the stopped panel takes its place.
+    connect(surface, &logos::views::IViewSurfaceHost::surfaceCrashed, this,
+            [this](const QString& name) { emit moduleBackendStopped(name); });
     surface->load(spec);
     return;
 #else

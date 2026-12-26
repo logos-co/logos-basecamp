@@ -211,8 +211,8 @@ public:
     }
 
     void unload() override {
+        m_loaded = false;   // first: closing the channel reports the view gone
         stopView();
-        m_loaded = false;
         if (m_container) {
             delete m_container;
             m_container = nullptr;
@@ -283,7 +283,7 @@ private:
 
         QPointer<FormASurfaceHost> self(this);
         QTimer::singleShot(30000, this, [self]() {
-            if (self && !self->m_loaded) {
+            if (self && !self->m_wasLoaded) {
                 emit self->surfaceFailed(
                     self->m_appName,
                     QStringLiteral("Timed out waiting for %1 Form A view surface").arg(self->m_appName));
@@ -297,10 +297,9 @@ private:
     }
 
     void onUnmounted(const QString& mod, const QString& inst) {
-        if (mod != m_viewModule || inst != m_viewInstance) return;
-        if (m_loaded) {
-            emit surfaceCrashed(m_appName, 0);
-        }
+        if (mod != m_viewModule || inst != m_viewInstance || !m_loaded) return;
+        m_loaded = false;
+        if (m_runtime && !m_runtime->quitRequested()) emit surfaceCrashed(m_appName, 0);
     }
 
     void attachWidget(QWidget* w) {
@@ -309,7 +308,7 @@ private:
         m_surfaceWidget = w;
         m_layout->addWidget(w);
         w->show();
-        m_loaded = true;
+        m_loaded = m_wasLoaded = true;
         if (m_formA) m_formA->setActiveView(m_viewModule, m_viewInstance);
         emit surfaceReady(m_appName, m_container);
     }
@@ -326,6 +325,7 @@ private:
     QVBoxLayout* m_layout = nullptr;
     QPointer<QWidget> m_surfaceWidget;
     bool m_loaded = false;
+    bool m_wasLoaded = false;   // the view has been there, also when it is gone again
 };
 #endif
 
@@ -674,7 +674,7 @@ private:
 
         QPointer<FormBSurfaceHost> self(this);
         QTimer::singleShot(30000, this, [self]() {
-            if (self && !self->m_loaded) {
+            if (self && !self->m_wasLoaded) {
                 emit self->surfaceFailed(
                     self->m_appName,
                     QStringLiteral("Timed out waiting for %1 Form B view surface").arg(self->m_appName));
@@ -699,10 +699,9 @@ private:
     void onUnmounted(const QString& mod, const QString& inst) {
         if (mod != m_viewModule || inst != m_viewInstance) return;
         detachSurfaceSynchronously();
-        if (m_loaded) {
-            m_loaded = false;
-            emit surfaceCrashed(m_appName, 0);
-        }
+        if (!m_loaded) return;
+        m_loaded = false;
+        if (m_runtime && !m_runtime->quitRequested()) emit surfaceCrashed(m_appName, 0);
     }
 
     void attachWidget(QWidget* w) {
@@ -711,7 +710,7 @@ private:
         m_surfaceWidget = w;
         m_layout->addWidget(w);
         w->show();
-        m_loaded = true;
+        m_loaded = m_wasLoaded = true;
         if (m_formB) m_formB->setActiveView(m_viewModule, m_viewInstance);
         emit surfaceReady(m_appName, m_container);
     }
@@ -737,6 +736,7 @@ private:
     QPointer<QWidget> m_surfaceWidget;
     QPointer<logos::dialogs::TrustedWindowShareDialog> m_shareDialog;
     bool m_loaded = false;
+    bool m_wasLoaded = false;   // the view has been there, also when it is gone again
 };
 
 }  // namespace

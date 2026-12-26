@@ -106,6 +106,7 @@ public:
     std::string nodeMode() const { return m_nodeMode; }
     bool isRemoteMode() const noexcept { return m_nodeMode == "remote"; }
     bool isManagedMode() const noexcept { return m_nodeMode == "managed"; }
+    bool quitRequested() const noexcept { return m_quitInProgress.load(std::memory_order_acquire); }
 
     // Async Runtime Control operations (`S1` `RouteSet::prepare_rc_raw`, marshalled to GUI thread).
     void refreshModulesAsync(std::function<void(bool ok)> onDone = {});

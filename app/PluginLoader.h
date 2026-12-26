@@ -88,7 +88,7 @@ public:
 signals:
     void surfaceLoaded(const QString& name, logos::views::IViewSurfaceHost* surface);
     void pluginLoadFailed(const QString& name, const QString& error);
-    void moduleBackendStopped(const QString& name);
+    void moduleBackendStopped(const QString& name);   // or, in the shell module, its view
     // `why` is for the person, in f2feba2's words ("… while it was open."). The shell closes the view.
     void openViewNoLongerHolds(const QString& name, const QString& why);
     void loadingChanged();

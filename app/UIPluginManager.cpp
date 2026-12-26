@@ -54,7 +54,7 @@ UIPluginManager::UIPluginManager(CoreModuleManager* coreModuleManager,
             this, &UIPluginManager::loadingModulesChanged);
     connect(m_pluginLoader, &PluginLoader::moduleBackendStopped,
             this, [this](const QString& name) {
-                qWarning() << "The backend of" << name << "stopped; its view is stopped too; reopen the app to restart it";
+                qWarning() << name << "stopped: its backend or its view ended; reopen the app to restart it";
                 if (!m_stoppedApps.contains(name)) {
                     m_stoppedApps.append(name);
                     emit stoppedAppsChanged();

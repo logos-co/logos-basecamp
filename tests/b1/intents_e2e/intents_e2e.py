@@ -32,6 +32,8 @@ PROBE_APP = "intents-probe-app"      # the test's own, in two versions
 HELD_BACK_S = 9.0
 # Without the shell's events a request is seen only by a look every 15 s.
 SOON_S = 3.0
+# The shell gives a view 30 s to come, counted from the app's start.
+VIEW_TIMEOUT_S = 30.0
 
 env = {k: v for k, v in os.environ.items()
        if k not in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORMTHEME", "LCN_QT_QML_DIR", "LCN_QT_PLUGINS_DIR", "WAYLAND_DISPLAY")}
@@ -471,6 +473,19 @@ def test():
             until(20, SHIPPED_VIEW + " starts", lambda: shipped_state() != "unloaded", every=0.05)
             soon("the start", start)
             until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.2)
+
+    @step("a view that is stopped by command leaves the stopped panel in its place, and stays the shell's")
+    def _():
+        opened = time.monotonic()   # the view's time began before
+        panel = f'showing the stopped panel for "{SHIPPED}"'
+        time.sleep(2)
+        assert panel not in shell_log()
+        must("module", "stop", SHIPPED_VIEW)
+        until(10, "the stopped panel", lambda: panel in shell_log(), every=0.5)
+        time.sleep(max(0.0, VIEW_TIMEOUT_S + 2 - (time.monotonic() - opened)))
+        # Said of a view that had been there; its surface was deleted then, and the uninstall below used it.
+        assert "Timed out waiting for " + SHIPPED not in shell_log()
+        assert shell_log().count(panel) == 1 and runs("basecamp_shell")
 
     @step("Package Manager: install, and a sheet that is closed; then yes")
     def _():
