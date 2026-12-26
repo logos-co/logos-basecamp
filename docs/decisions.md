@@ -284,3 +284,18 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - `x86_64-windows` cross-build: **5/5** gates & outputs passed (`ucrt-gate` 155 PE binaries, `symbol-gate`, `symbol-gate-negative`, `win-tests`, `bin-installer` 58 MB).
   - `aarch64-darwin` (local Mac): full `nix flake check` passed (**21/21** checks, including `bin-macos-app`, `unit-tests` 70/70, `b1-unit-tests` 6/6, `live-daemon-test`, `phase5-e2e-test`), plus live macOS Form B `scripts/run-full-stack.sh --apps-only` smoke test (all 6 user Q5 apps verified, installed, admitted to group `ui`, relaunched via `--relaunch-ui-group`, and stopped cleanly).
 - **Status:** built & verified. Since 2026-12-25 `flake.nix` and `flake.lock` name the published revisions, with `logos-sdk-common@84caacca`, `logos-sdk-cpp@005e104b`, `logos-core-nim@e35ac5bf`, `logosd-nim@d91df1a3`, `logos-qt-host@41e477c8` and `logos-ui-contracts@35063335`.
+
+### G1460: What no package of Basecamp may change
+- **Kind:** decision (planning, 2026-12-26, after Fable's review of the session's renewal, C-2 and D-4) · **Specs:** none.
+- **Why:** since a start renews the session of another package, an installed app, a person's setting and the launcher of
+  another package go on to use what an earlier package gave them.
+- **Decision.** These stay as they are in every package:
+  - the names `qt-host`, `qt-view-host` and `resource_folder`, the group `ui` and the module `basecamp_shell`: an
+    installed app's configuration and its admission name them;
+  - the shape of `basecamp_shell_link`'s `wait_window` and `open_link`: the launcher of another package calls them in a
+    session that runs. A changed one is a new method with a new name. `contracts/kept/` has the two as they were first,
+    and `scripts/regen-contracts.sh` refuses a contract in which they differ;
+  - the meaning of a key in the settings declaration of a built-in: a person's value is carried over by its key. A new
+    meaning gets a new key.
+- **Beside it, for the step that carries a person's permissions over (not built yet):** one whose constraints no longer fit
+  the new package's declaration is left out and named. It is never replaced by the package's own value.
