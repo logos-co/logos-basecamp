@@ -14,10 +14,14 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, HELD, WORK, main, step, until   # noqa: E402
+from launcher_end import APP, HELD, WORK, Session, main, step, until   # noqa: E402
 
 LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
+
+# The core's N-1: a state that has moved, and whose new instance has not run yet, cannot move again. Once the core can do
+# it, this is True, and the steps need no look at that moment any more.
+MOVES_AGAIN_UNRUN = False
 
 
 # The forms that a session's files have, for each number of `kStoredForms` (launcher/SessionRenewal.h): an older package
@@ -102,6 +106,18 @@ def states(session):
     """The built-ins' state directories that are there."""
     names = [e["name"] for e in result(session, "state", "list")["entries"] if e["present"]]
     return sorted(n for n in names if any(n == b or n.startswith(b + "_g") for b in BUILT_INS))
+
+
+def has_run(session, instance):
+    """The Runtime makes this file before it starts an instance's host for the first time."""
+    name = subprocess.run(["b3sum", "--no-names"], input=instance, check=True, capture_output=True, text=True).stdout[:32]
+    return os.path.exists(f"{session.dir}/work/hosts/{name}.lock")
+
+
+def moved_unrun(session):
+    """After an end: what has got a state, and has not run yet."""
+    return [e["instance"] for e in result(session, "state", "list")["entries"]
+            if e["origin"] and not has_run(session, e["instance"])]
 
 
 def modules(session):
@@ -215,26 +231,48 @@ def test():
             s.held()
             session.killed(s)
 
-    def as_logosd_starts(session):
+    def as_logosd_starts(session):   # no state has moved
         with session.start() as s:
-            session.daemon()
+            until(20, "logosd starts", session.daemons, every=0.001)
             session.killed(s)
 
-    def once_logosd_answers(session):   # the states have moved
+    def once_logosd_answers(session):   # the states have moved, and what has them runs
         with session.start(HOLD="wait_window", HOLD_S=60) as s:
             s.held()
             session.daemon()
+            until(20, "both run", lambda: has_run(session, "intents_g2") and has_run(session, "local_store_g2"))
             session.killed(s)
 
-    for end, wrote in ((before_set, False), (after_set, True), (as_logosd_starts, True), (once_logosd_answers, True)):
+    def with_states_moved_and_unrun(session):
+        with session.start() as s:
+            until(20, "a state moves", lambda: os.path.exists(session.dir + "/state/modules/local_store_g2"), every=0.001)
+            session.killed(s)
+
+    def ended(session, end):
+        """A whole start of the first package, then one of the second that ends so. logosd does not wait for this test:
+        where the end came on the wrong side of N-1's moment, another session is taken."""
+        for n in range(20):
+            at = session if n == 0 else Session(f"{os.path.basename(session.dir)}-{n}")
+            starts(at, APP, 1)
+            before = held(at)
+            at.app = package(2)
+            end(at)
+            until(10, "nothing runs", lambda: not at.daemons())
+            unrun = bool(moved_unrun(at))
+            if unrun if end is with_states_moved_and_unrun else MOVES_AGAIN_UNRUN or not unrun:
+                return at, before
+        raise AssertionError("twenty starts, and none ended at this moment")
+
+    ends = [(before_set, False), (after_set, True), (as_logosd_starts, True), (once_logosd_answers, True)]
+    if MOVES_AGAIN_UNRUN:
+        ends.append((with_states_moved_and_unrun, True))
+    else:
+        print("== an update that ends with states moved and unrun: skipped, N-1 of the core's next round")
+    for end, wrote in ends:
         for then, app in (("the same package", 2), ("the one before it", 1), ("a third one", 3)):
             @step(f"an update that ends {end.__name__.replace('_', ' ')}, then a start of {then}")
             def _(session, end=end, wrote=wrote, then=app):
-                starts(session, APP, 1)
-                before = held(session)
-                session.app = package(2)
-                end(session)
-                until(10, "nothing runs", lambda: not session.daemons())
+                session, before = ended(session, end)
                 assert (held(session) != before) == wrote
                 session.app = APP if then == 1 else package(then)
                 with session.start() as s:

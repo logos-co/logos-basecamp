@@ -1710,7 +1710,7 @@ static int startBasecamp(int argc, char** argv) {
                 // is just ending. Then this start's takes its place.
                 const std::string why = lastLine(startLog);
                 if (why.find("holds this session") == std::string::npos) {
-                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why + renewal.goBack());
+                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why + renewal.goBack(why));
                 }
                 const auto now = std::chrono::steady_clock::now();
                 if (now > heldUntil) {

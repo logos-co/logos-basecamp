@@ -556,7 +556,7 @@ void anEndAfterEachStep() {
         d.session().answered();
         assert(!d.session().mark()->before);
         assert(d.renew(two).said.empty() && d.get("daemon-config.cbor") == wanted);
-        assert(d.session().goBack().empty());
+        assert(d.session().goBack("").empty());
     }
     assert(steps == 3);   // the mark beside, the configuration for logosctl, logosctl
     for (int end = 0; end < steps; ++end) {
@@ -590,21 +590,32 @@ void theWayBackOnDisk() {
     d.step = 0;
     d.end = 1;
     try {
-        d.session().goBack();
+        d.session().goBack("");
         assert(false);
     } catch (const OnDisk::End&) {
     }
     d.end = -1;
     assert(d.get("daemon-config.cbor") == held && d.session().mark()->names.present("shell") == "shell");
     d.renew(two);
-    assert(d.session().goBack().find("former configuration again") != std::string::npos);
+    assert(d.session().goBack("").find("former configuration again") != std::string::npos);
     assert(d.get("daemon-config.cbor") == held && d.get("basecamp-mark.cbor") == mark);
 
     // One transfer is done: the new configuration stays.
     d.renew(two);
     const Bytes renewed = d.get("daemon-config.cbor");
     d.states = R"({"result":{"entries":[{"name":"intents_g2","instance":"intents_g2","present":true,"origin":"from intents"}]}})";
-    assert(d.session().goBack().find("keeps the new") != std::string::npos);
+    assert(d.session().goBack("").find("keeps the new") != std::string::npos);
+    assert(d.get("daemon-config.cbor") == renewed);
+
+    // The core cannot move a state again before what has it now has run: the person is told what helps.
+    const Package three{.build = 3};
+    d.states = R"({"result":{"entries":[{"name":"intents_g2","instance":"intents_g2","present":true,"origin":"from intents"},
+                                       {"name":"local_store_g2","instance":"local_store_g2","present":true,"origin":"from local_store"}]}})";
+    assert(d.renew(three).refused.empty());
+    const std::string last = d.session().mark()->before ? "(2) once more" : "";
+    assert(d.session().goBack("NOT_READY: the transfer source is hosted and its restart lock is missing").find(last) !=
+           std::string::npos);
+    assert(!last.empty());
     assert(d.get("daemon-config.cbor") == renewed);
 }
 

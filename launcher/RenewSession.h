@@ -15,6 +15,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace logos::launcher {
@@ -51,8 +52,8 @@ public:
     Outcome renew(RenewalInput package);
 
     // The start's logosd ended before it answered: puts the configuration before back where that is possible.
-    // What to add to the message.
-    std::string goBack();
+    // What to add to the message. `why` is what that logosd said.
+    std::string goBack(std::string_view why);
     // It answers: nothing leads back any more.
     void answered();
 

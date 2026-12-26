@@ -197,18 +197,23 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
     return out;
 }
 
-std::string RenewSession::goBack() {
+std::string RenewSession::goBack(std::string_view why) {
     const auto m = mark();
     if (!m || !m->before) return {};
-    std::string why;
-    const auto all = states(&why);
-    if (!all) return "\nThe session keeps the new configuration, since its stored states cannot be read: " + why;
+    std::string failed;
+    const auto all = states(&failed);
+    if (!all) return "\nThe session keeps the new configuration, since its stored states cannot be read: " + failed;
     if (!canGoBack(*m, *all))
         return "\nThe session keeps the new configuration, since stored states have moved to it already. Start Logos Basecamp again.";
-    if (!setConfiguration(m->before->held, &why)) return "\nThe former configuration could not be put back: " + why;
+    if (!setConfiguration(m->before->held, &failed)) return "\nThe former configuration could not be put back: " + failed;
     if (m->before->mark.empty()) drop(session_ / kMark);
     else (void)files_.write(session_ / kMark, m->before->mark);
-    return "\nThe session has its former configuration again. Nothing was lost.";
+    // The core's N-1: a state that an update moved cannot move again before what has it now has run once.
+    const auto before = decodeMark(m->before->mark);
+    const bool unrun = why.find("restart lock is missing") != std::string_view::npos && before;
+    return "\nThe session has its former configuration again. Nothing was lost." +
+           (unrun ? "\nWhat helps: start the version that it was last used with (" + before->version + ") once more, then this one."
+                  : std::string());
 }
 
 void RenewSession::answered() {
