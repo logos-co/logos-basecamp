@@ -167,6 +167,25 @@ private slots:
         QCOMPARE(sectionOf(QStringLiteral("viewer_ui"), rows), int(ShellSection::Settings));
     }
 
+    // The shell registers a backend's uses only when the launcher found that backend (G1459).
+    void onlyWhatShipsIsRegistered()
+    {
+        const QString apps_ = QStringLiteral("app_manager_ui_backend");
+        const QString packages = QStringLiteral("package_manager_ui_backend");
+        QVERIFY(handlersFor({}).isEmpty());
+        QVERIFY(handlersFor({QStringLiteral("wallet_backend"), QStringLiteral("app_manager_ui")}).isEmpty());
+        const QJsonArray one = handlersFor({packages});
+        QCOMPARE(one.size(), 1);
+        QCOMPARE(one[0].toObject().value(QStringLiteral("name")).toString(), packages);
+        QCOMPARE(one[0].toObject().value(QStringLiteral("uses")).toArray(),
+                 QJsonArray{QStringLiteral("basecamp.repositories.manage")});
+        const QJsonArray both = handlersFor({packages, apps_});
+        QCOMPARE(both.size(), 2);
+        QCOMPARE(both[0].toObject().value(QStringLiteral("name")).toString(), apps_);
+        QCOMPARE(both[0].toObject().value(QStringLiteral("uses")).toArray(),
+                 (QJsonArray{QStringLiteral("basecamp.apps.launch"), QStringLiteral("basecamp.repositories.manage")}));
+    }
+
     // The table itself: each app once, each section once, only confirm intents.
     void theTableIsConsistent()
     {
@@ -181,6 +200,9 @@ private slots:
                 QVERIFY2(!sections.contains(row.section), qPrintable(row.app));
                 sections.insert(row.section);
             }
+            // A confirmation goes by `mayAsk` alone, never by a declared use.
+            for (const QString& intent : row.uses)
+                QVERIFY2(!ShellIntents::kPackageConfirmIntents.contains(intent), qPrintable(intent));
             for (const QString& intent : row.mayAsk)
                 QVERIFY2(ShellIntents::kPackageConfirmIntents.contains(intent), qPrintable(intent));
         }

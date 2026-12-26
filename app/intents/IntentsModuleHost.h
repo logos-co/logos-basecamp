@@ -148,6 +148,13 @@ public:
     // package's <installDir>/metadata.json changed since the last time: the
     // module reads what each declares from there.
     void setInstalled(const QJsonArray& packages);
+    // In place of setInstalled(), for an intents_module that reads no packages (basecamp_shell's):
+    // [{ name, displayName, uses: [intent] }], each sent with its own `register_handler`, to every
+    // new instance. None of them provides anything. From then on setInstalled() does nothing: what
+    // a package's metadata.json says was verified by nobody (G1459).
+    void registerHandlers(const QJsonArray& handlers);
+    // Whether setInstalled() does anything: collecting the packages is work, every 2 s.
+    bool takesInstalled() const { return !m_onlyHandlers; }
     // An app's backend is up, or stopped: what a pick of the app waits for.
     void registerBackend(const QString& app, const QString& module);
     void unregisterBackend(const QString& app);
@@ -277,6 +284,9 @@ private:
     QStringList m_installedRevisions;   // each package's metadata.json, as it was sent
     bool m_installedSent = false;
     bool m_installedAcked = false;
+    QJsonArray m_handlers;              // registerHandlers()'s, and how many the module has
+    bool m_onlyHandlers = false;
+    qsizetype m_handlersTaken = 0;
     quint64 m_shellVersion = 0;         // which declaration, so an older one's ack doesn't count
     quint64 m_installedVersion = 0;
     bool m_syncing = false;             // a sync call in flight; the next step waits for it

@@ -534,6 +534,22 @@ void testBuiltInQ5AppsAndS22Policy() {
     std::cout << "[PASS] testBuiltInQ5AppsAndS22Policy\n";
 }
 
+// The shell registers uses for exactly the backends that the launcher found (G1459).
+void testBuiltInBackendsReachTheShell() {
+    logos::launcher::ShellConfigSpec cfg;
+    cfg.nodeMode = "managed";
+    const auto none = logos::sdk::cbor::decode(logos::launcher::DaemonConfigBuilder::encodeShellConfig(cfg));
+    assert(none && !none->find("built_in_backends"));
+
+    cfg.builtInBackends = {"package_manager_ui_backend", "app_manager_ui_backend"};
+    const auto both = logos::sdk::cbor::decode(logos::launcher::DaemonConfigBuilder::encodeShellConfig(cfg));
+    assert(both);
+    const Value* backends = both->find("built_in_backends");
+    assert(backends && backends->is(Kind::Array) && backends->items().size() == 2);
+    assert(backends->items()[0].text_view() == "package_manager_ui_backend");
+    assert(backends->items()[1].text_view() == "app_manager_ui_backend");
+}
+
 // Who may do what with `intents_module` (G985, G1459).
 void testIntentsModulePolicy() {
     const std::array<std::uint8_t, 32> contract = fakeRoot(0x80);
@@ -1226,6 +1242,7 @@ int main(int argc, char** argv) {
     testDaemonConfigPolicy();
     testBuiltInQ5AppsAndS22Policy();
     testIntentsModulePolicy();
+    testBuiltInBackendsReachTheShell();
     testFormBMacOSDaemonConfigAndD2HostGroup();
     testWindowsFormBDaemonConfig();
     testLinuxFormBDaemonConfig();

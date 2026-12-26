@@ -99,6 +99,16 @@ inline std::optional<QVariantMap> invokeIntentParams(const QString& intent, cons
     return p;
 }
 
+// `register_handler`'s parameters for one of IntentsModuleHost::registerHandlers()'s, by the
+// presenter: what the module `name` uses. It provides nothing.
+inline QVariantMap registerHandlerParams(const QString& secret, const QJsonObject& handler) {
+    return {{QStringLiteral("secret"), secret},
+            {QStringLiteral("module_name"), handler.value(QStringLiteral("name")).toString()},
+            {QStringLiteral("display_name"), handler.value(QStringLiteral("displayName")).toString()},
+            {QStringLiteral("provides"), QVariantList{}},
+            {QStringLiteral("uses"), handler.value(QStringLiteral("uses")).toArray().toVariantList()}};
+}
+
 // [IMPL] A link's params, encoded, are at most this (Fable's L5 on G1039: the engine checks a fixed
 // bound; the shell refuses above it before sending).
 inline constexpr qsizetype kLinkParamsMaxBytes = 8 * 1024;

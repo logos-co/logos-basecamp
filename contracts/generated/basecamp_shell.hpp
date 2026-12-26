@@ -768,18 +768,18 @@ inline void Codec<::basecamp_shell::Shell_status_response_Mode>::write(EncWork& 
 
 // supporting document basecamp_shell_config
 #ifdef LOGOS_CPP_DOCUMENT_basecamp_shell_config_DEFINED
-#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_0 != 0xfe397026898ac37eULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_1 != 0x871fa9784c7fe7ddULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_2 != 0x502896c1697c987dULL || \
-    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_3 != 0x17d808dc18efcfcaULL
+#if !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_0) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_0 != 0x7cb6f8df2c418f28ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_1) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_1 != 0xdec6a9716fd45a49ULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_2) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_2 != 0x4484d9c916db44cbULL || \
+    !defined(LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_3) || LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_3 != 0x1034f69b5b32a8efULL
 #error "Conflicting Logos schema document basecamp_shell_config"
 #endif
 #else
 #define LOGOS_CPP_DOCUMENT_basecamp_shell_config_DEFINED 1
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_0 0xfe397026898ac37eULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_1 0x871fa9784c7fe7ddULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_2 0x502896c1697c987dULL
-#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_3 0x17d808dc18efcfcaULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_0 0x7cb6f8df2c418f28ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_1 0xdec6a9716fd45a49ULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_2 0x4484d9c916db44cbULL
+#define LOGOS_CPP_DOCUMENT_basecamp_shell_config_ROOT_3 0x1034f69b5b32a8efULL
 
 namespace basecamp_shell_config LOGOS_SDK_HIDDEN {
 
@@ -796,6 +796,7 @@ enum class Config_NodeMode : std::uint32_t {
 struct Config;
 
 struct Config {
+    std::optional<std::vector<std::string>> built_in_backends;
     std::string cli_socket;
     std::string ctl_socket;
     std::optional<bool> development_trust;
@@ -816,63 +817,67 @@ struct Config {
 
 namespace logos::sdk::gen::doc_basecamp_shell_config {
 
-inline constexpr std::array<::logos::sdk::schema::Node, 20> nodes{{
-    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 0, .count = 13, .order = 0},  // 0
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 1
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 2
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 3
-    {.kind = ::logos::sdk::schema::NodeKind::Choice, .first = 13, .count = 3, .child = 0},  // 4
-    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "bundled"}},  // 5
-    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "immediate"}},  // 6
-    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "interactive"}},  // 7
-    {.kind = ::logos::sdk::schema::NodeKind::Choice, .first = 16, .count = 3, .child = 4},  // 8
-    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "remote"}},  // 9
-    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "managed"}},  // 10
-    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "external"}},  // 11
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 12
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 512u},  // 13
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 128u},  // 14
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 128u},  // 15
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 16
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 17
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 18
-    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 19
+inline constexpr std::array<::logos::sdk::schema::Node, 22> nodes{{
+    {.kind = ::logos::sdk::schema::NodeKind::Map, .first = 0, .count = 14, .order = 0},  // 0
+    {.kind = ::logos::sdk::schema::NodeKind::List, .child = 2},  // 1
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 64u},  // 2
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 3
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 4
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Bool},  // 5
+    {.kind = ::logos::sdk::schema::NodeKind::Choice, .first = 14, .count = 3, .child = 0},  // 6
+    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "bundled"}},  // 7
+    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "immediate"}},  // 8
+    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "interactive"}},  // 9
+    {.kind = ::logos::sdk::schema::NodeKind::Choice, .first = 17, .count = 3, .child = 4},  // 10
+    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "remote"}},  // 11
+    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "managed"}},  // 12
+    {.kind = ::logos::sdk::schema::NodeKind::Literal, .literal = {.kind = ::logos::sdk::cbor::Kind::Text, .text = "external"}},  // 13
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 14
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 512u},  // 15
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 128u},  // 16
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 128u},  // 17
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 18
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Tstr, .sized = true, .min = 1u, .max = 4096u},  // 19
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 20
+    {.kind = ::logos::sdk::schema::NodeKind::Primitive, .scalar = ::logos::sdk::schema::Scalar::Uint32},  // 21
 }};
-inline constexpr std::array<::logos::sdk::schema::Field, 13> fields{{
-    {.name = "cli_socket", .optional = false, .node = 1},
-    {.name = "ctl_socket", .optional = false, .node = 2},
-    {.name = "development_trust", .optional = true, .node = 3},
-    {.name = "intents_attention", .optional = true, .node = 4},
-    {.name = "node_mode", .optional = false, .node = 8},
-    {.name = "pm_state_dir", .optional = false, .node = 12},
-    {.name = "remote_endpoint", .optional = true, .node = 13},
-    {.name = "remote_node_name", .optional = true, .node = 14},
-    {.name = "remote_runtime_id", .optional = true, .node = 15},
-    {.name = "session_dir", .optional = false, .node = 16},
-    {.name = "user_dir", .optional = false, .node = 17},
-    {.name = "window_height", .optional = true, .node = 18},
-    {.name = "window_width", .optional = true, .node = 19},
+inline constexpr std::array<::logos::sdk::schema::Field, 14> fields{{
+    {.name = "built_in_backends", .optional = true, .node = 1},
+    {.name = "cli_socket", .optional = false, .node = 3},
+    {.name = "ctl_socket", .optional = false, .node = 4},
+    {.name = "development_trust", .optional = true, .node = 5},
+    {.name = "intents_attention", .optional = true, .node = 6},
+    {.name = "node_mode", .optional = false, .node = 10},
+    {.name = "pm_state_dir", .optional = false, .node = 14},
+    {.name = "remote_endpoint", .optional = true, .node = 15},
+    {.name = "remote_node_name", .optional = true, .node = 16},
+    {.name = "remote_runtime_id", .optional = true, .node = 17},
+    {.name = "session_dir", .optional = false, .node = 18},
+    {.name = "user_dir", .optional = false, .node = 19},
+    {.name = "window_height", .optional = true, .node = 20},
+    {.name = "window_width", .optional = true, .node = 21},
 }};
-inline constexpr std::array<std::uint32_t, 19> indices{{
-    10,
-    4,
-    0,
+inline constexpr std::array<std::uint32_t, 20> indices{{
+    11,
+    5,
     1,
-    9,
-    5,
-    12,
-    11,
-    6,
-    7,
     2,
-    3,
-    8,
-    5,
-    6,
-    7,
-    9,
     10,
+    6,
+    13,
+    12,
+    7,
+    8,
+    0,
+    3,
+    4,
+    9,
+    7,
+    8,
+    9,
     11,
+    12,
+    13,
 }};
 inline constexpr std::array<::logos::sdk::schema::Plan, 8> plans{{
     {.leaf = false, .test = ::logos::sdk::schema::Test::ScalarLiteral, .first = 0, .count = 5},
@@ -902,7 +907,7 @@ inline constexpr std::array<::logos::sdk::schema::Decl, 1> decls{{
 inline constexpr std::array<const ::logos::sdk::schema::Document*, 0> imports{};
 inline constexpr ::logos::sdk::schema::Document document{
     .name_space = "basecamp_shell_config",
-    .root = {0xfe, 0x39, 0x70, 0x26, 0x89, 0x8a, 0xc3, 0x7e, 0x87, 0x1f, 0xa9, 0x78, 0x4c, 0x7f, 0xe7, 0xdd, 0x50, 0x28, 0x96, 0xc1, 0x69, 0x7c, 0x98, 0x7d, 0x17, 0xd8, 0x08, 0xdc, 0x18, 0xef, 0xcf, 0xca},
+    .root = {0x7c, 0xb6, 0xf8, 0xdf, 0x2c, 0x41, 0x8f, 0x28, 0xde, 0xc6, 0xa9, 0x71, 0x6f, 0xd4, 0x5a, 0x49, 0x44, 0x84, 0xd9, 0xc9, 0x16, 0xdb, 0x44, 0xcb, 0x10, 0x34, 0xf6, 0x9b, 0x5b, 0x32, 0xa8, 0xef},
     .nodes = nodes,
     .fields = fields,
     .indices = indices,
@@ -939,7 +944,7 @@ struct Codec<::basecamp_shell_config::Config> {
 template <>
 struct Codec<::basecamp_shell_config::Config_IntentsAttention> {
     static constexpr bool scalar = true;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_config::document, 4}; }
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_config::document, 6}; }
     static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_config::Config_IntentsAttention& x);
     static void write(EncWork& w, const ::basecamp_shell_config::Config_IntentsAttention& x);
 };
@@ -947,12 +952,13 @@ struct Codec<::basecamp_shell_config::Config_IntentsAttention> {
 template <>
 struct Codec<::basecamp_shell_config::Config_NodeMode> {
     static constexpr bool scalar = true;
-    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_config::document, 8}; }
+    static ::logos::sdk::schema::At at() noexcept { return {&::logos::sdk::gen::doc_basecamp_shell_config::document, 10}; }
     static void read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_config::Config_NodeMode& x);
     static void write(EncWork& w, const ::basecamp_shell_config::Config_NodeMode& x);
 };
 
 inline void Codec<::basecamp_shell_config::Config>::read(DecWork& w, const ::logos::sdk::cbor::Value& v, ::basecamp_shell_config::Config& x) {
+    if (const ::logos::sdk::cbor::Value* f = field(v, "built_in_backends")) read_member<::logos::sdk::gen::List<::logos::sdk::gen::Tstr>>(w, *f, x.built_in_backends.emplace());
     read_member<::logos::sdk::gen::Tstr>(w, *field(v, "cli_socket"), x.cli_socket);
     read_member<::logos::sdk::gen::Tstr>(w, *field(v, "ctl_socket"), x.ctl_socket);
     if (const ::logos::sdk::cbor::Value* f = field(v, "development_trust")) read_member<::logos::sdk::gen::Bool>(w, *f, x.development_trust.emplace());
@@ -970,6 +976,7 @@ inline void Codec<::basecamp_shell_config::Config>::read(DecWork& w, const ::log
 
 inline void Codec<::basecamp_shell_config::Config>::write(EncWork& w, const ::basecamp_shell_config::Config& x) {
     std::uint64_t n = 6;
+    if (x.built_in_backends) ++n;
     if (x.development_trust) ++n;
     if (x.intents_attention) ++n;
     if (x.remote_endpoint) ++n;
@@ -981,6 +988,7 @@ inline void Codec<::basecamp_shell_config::Config>::write(EncWork& w, const ::ba
     if (x.remote_runtime_id) write_field<::logos::sdk::gen::Tstr>(w, "remote_runtime_id", *x.remote_runtime_id);
     if (x.intents_attention) write_field<::logos::sdk::gen::Ref<::basecamp_shell_config::Config_IntentsAttention>>(w, "intents_attention", *x.intents_attention);
     if (x.development_trust) write_field<::logos::sdk::gen::Bool>(w, "development_trust", *x.development_trust);
+    if (x.built_in_backends) write_field<::logos::sdk::gen::List<::logos::sdk::gen::Tstr>>(w, "built_in_backends", *x.built_in_backends);
     if (x.remote_node_name) write_field<::logos::sdk::gen::Tstr>(w, "remote_node_name", *x.remote_node_name);
     if (x.remote_endpoint) write_field<::logos::sdk::gen::Tstr>(w, "remote_endpoint", *x.remote_endpoint);
     if (x.window_height) write_field<::logos::sdk::gen::Uint<std::uint32_t>>(w, "window_height", *x.window_height);
@@ -1005,9 +1013,9 @@ inline void Codec<::basecamp_shell_config::Config_IntentsAttention>::read(DecWor
 
 inline void Codec<::basecamp_shell_config::Config_IntentsAttention>::write(EncWork& w, const ::basecamp_shell_config::Config_IntentsAttention& x) {
     switch (x) {
-        case ::basecamp_shell_config::Config_IntentsAttention::Arm_0: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[5].literal); break;
-        case ::basecamp_shell_config::Config_IntentsAttention::Arm_1: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[6].literal); break;
-        case ::basecamp_shell_config::Config_IntentsAttention::Arm_2: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[7].literal); break;
+        case ::basecamp_shell_config::Config_IntentsAttention::Arm_0: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[7].literal); break;
+        case ::basecamp_shell_config::Config_IntentsAttention::Arm_1: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[8].literal); break;
+        case ::basecamp_shell_config::Config_IntentsAttention::Arm_2: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[9].literal); break;
         default: break;
     }
 }
@@ -1024,9 +1032,9 @@ inline void Codec<::basecamp_shell_config::Config_NodeMode>::read(DecWork& w, co
 
 inline void Codec<::basecamp_shell_config::Config_NodeMode>::write(EncWork& w, const ::basecamp_shell_config::Config_NodeMode& x) {
     switch (x) {
-        case ::basecamp_shell_config::Config_NodeMode::Arm_0: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[9].literal); break;
-        case ::basecamp_shell_config::Config_NodeMode::Arm_1: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[10].literal); break;
-        case ::basecamp_shell_config::Config_NodeMode::Arm_2: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[11].literal); break;
+        case ::basecamp_shell_config::Config_NodeMode::Arm_0: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[11].literal); break;
+        case ::basecamp_shell_config::Config_NodeMode::Arm_1: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[12].literal); break;
+        case ::basecamp_shell_config::Config_NodeMode::Arm_2: write_literal(w, ::logos::sdk::gen::doc_basecamp_shell_config::nodes[13].literal); break;
         default: break;
     }
 }
@@ -1046,8 +1054,8 @@ inline constexpr bool accepts_admission_reference = false;
 inline constexpr std::array<std::uint8_t, 32> expected_rc_schema_root{0x7c, 0xef, 0x50, 0x97, 0xfe, 0x2d, 0xf5, 0x34, 0x02, 0xf4, 0xcc, 0x77, 0xd0, 0x16, 0x40, 0x22, 0xa6, 0x24, 0x84, 0xb4, 0xed, 0xcf, 0x41, 0x0e, 0x25, 0xf6, 0x7e, 0x93, 0x6c, 0x4d, 0xf8, 0x30};
 
 inline constexpr ::logos::sdk::ConfigurationRoots configuration_roots{
-    .schema_root = {0xfe, 0x39, 0x70, 0x26, 0x89, 0x8a, 0xc3, 0x7e, 0x87, 0x1f, 0xa9, 0x78, 0x4c, 0x7f, 0xe7, 0xdd, 0x50, 0x28, 0x96, 0xc1, 0x69, 0x7c, 0x98, 0x7d, 0x17, 0xd8, 0x08, 0xdc, 0x18, 0xef, 0xcf, 0xca},
-    .subtree_root = {0xfe, 0x25, 0xc7, 0xe4, 0x4b, 0xa4, 0xf6, 0xc7, 0x28, 0xbe, 0x07, 0x1a, 0xf3, 0x37, 0x43, 0x48, 0xce, 0x21, 0xf7, 0xba, 0x1a, 0xf2, 0x05, 0x5b, 0xf1, 0x66, 0x20, 0x2c, 0x5b, 0x42, 0xb7, 0x56},
+    .schema_root = {0x7c, 0xb6, 0xf8, 0xdf, 0x2c, 0x41, 0x8f, 0x28, 0xde, 0xc6, 0xa9, 0x71, 0x6f, 0xd4, 0x5a, 0x49, 0x44, 0x84, 0xd9, 0xc9, 0x16, 0xdb, 0x44, 0xcb, 0x10, 0x34, 0xf6, 0x9b, 0x5b, 0x32, 0xa8, 0xef},
+    .subtree_root = {0x96, 0xae, 0xbf, 0x2a, 0xb0, 0x30, 0x71, 0x19, 0x30, 0xab, 0xf8, 0x27, 0x11, 0x01, 0xcf, 0xa4, 0xa4, 0x2b, 0x0c, 0x41, 0x10, 0xc1, 0x53, 0x07, 0x13, 0x64, 0x06, 0x25, 0x8f, 0x00, 0x0c, 0xe0},
 };
 inline constexpr ::logos::sdk::schema::At configuration_root{&::logos::sdk::gen::doc_basecamp_shell_config::document, 0u};
 using ConfigurationType = ::basecamp_shell_config::Config;

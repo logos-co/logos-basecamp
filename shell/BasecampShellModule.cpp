@@ -10,6 +10,7 @@
 #include "../app/dialogs/TrustedWindowShareDialog.h"
 #include "../app/intents/IntentsModuleHost.h"
 #include "../app/intents/PresenterAnswer.h"
+#include "../app/interfaces/DefaultApps.h"
 #include "../app/lcn/ConsentPromptService.h"
 #include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/WorkerThreads.h"
@@ -1162,9 +1163,10 @@ private:
                             }
                             if (!uses.isEmpty()) params.insert(QStringLiteral("uses"), uses);
                         }
-                    } else if (method == QLatin1String("set_installed")) {
-                        finishJson({{QStringLiteral("ok"), true}});
-                        return;
+                    } else if (method == QLatin1String("register_handler")) {
+                        params = logos::intents::registerHandlerParams(
+                            args.value(0).toString(),
+                            QJsonDocument::fromJson(args.value(1).toString().toUtf8()).object());
                     } else if (method == QLatin1String("next_work")) {
                         rpcMethod = QStringLiteral("list_pending_intents");
                         if (!args.isEmpty()) params.insert(QStringLiteral("secret"), args.at(0).toString());
@@ -1271,6 +1273,8 @@ private:
                             if ((method == QLatin1String("claim") || method == QLatin1String("declare_shell"))
                                 && res.contains(QStringLiteral("secret"))) {
                                 res.insert(QStringLiteral("ok"), true);
+                            } else if (method == QLatin1String("register_handler")) {
+                                res.insert(QStringLiteral("ok"), res.value(QStringLiteral("registered")).toBool());
                             } else if (method == QLatin1String("answer")) {
                                 res.insert(QStringLiteral("ok"), res.value(QStringLiteral("accepted"), true).toBool());
                             } else if ((method == QLatin1String("shell_request") || method == QLatin1String("link_request"))
@@ -1301,6 +1305,12 @@ private:
                     done(ok);
                 });
             });
+            // [G1459] Only what ships with Basecamp may ask, and only what its row in DefaultApps.h
+            // says: the launcher names the built-in backends it found for this session.
+            QStringList backends;
+            for (const std::string& backend : m_config.built_in_backends.value_or({}))
+                backends.append(QString::fromStdString(backend));
+            m_intentsHost->registerHandlers(logos::defaultapps::handlersFor(backends));
             m_intentsHost->connectAndClaim();
         }
 

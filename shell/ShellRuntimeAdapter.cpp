@@ -691,7 +691,7 @@ void ShellRuntimeAdapter::openIntentsRouteAsync(
     }
 
     std::vector<std::array<std::uint8_t, 32>> wantMethods;
-    for (const char* m : {"register_presenter", "list_pending_intents", "respond_intent",
+    for (const char* m : {"register_presenter", "register_handler", "list_pending_intents", "respond_intent",
                           "invoke_intent", "get_intent_result", "cancel_intent"}) {
         auto it = methods.find(m);
         if (it == methods.end()) {

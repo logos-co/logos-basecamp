@@ -2,6 +2,8 @@
 
 #include "ShellSections.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -31,6 +33,9 @@ struct DefaultApp {
     // Manager, a package's Install and Details to Package Manager, as before
     // App Manager left Basecamp.
     QStringList defaultFor;
+    // What its backend asks through intents_module, beside `mayAsk`: the shell
+    // declares it there for a backend that ships with Basecamp (G1459).
+    QStringList uses;
 };
 
 inline QString backendOf(const QString& app)
@@ -46,9 +51,11 @@ inline const QList<DefaultApp>& table()
                                   QStringLiteral("basecamp.confirm_upgrade")};
         return QList<DefaultApp>{
             {Slot::Apps, QStringLiteral("app_manager_ui"), ShellSection::AppManager, confirm,
-             false, true, {QStringLiteral("apps.install"), QStringLiteral("apps.search")}},
+             false, true, {QStringLiteral("apps.install"), QStringLiteral("apps.search")},
+             {QStringLiteral("basecamp.apps.launch"), QStringLiteral("basecamp.repositories.manage")}},
             {Slot::Packages, QStringLiteral("package_manager_ui"), ShellSection::PackageManager, confirm,
-             true, true, {QStringLiteral("packages.show"), QStringLiteral("packages.install")}},
+             true, true, {QStringLiteral("packages.show"), QStringLiteral("packages.install")},
+             {QStringLiteral("basecamp.repositories.manage")}},
         };
     }();
     return rows;
@@ -157,6 +164,21 @@ inline QString defaultProviderFor(const QString& intent, const QList<DefaultApp>
         if (row.defaultFor.contains(intent)) return backendOf(row.app);
     }
     return {};
+}
+
+// What the shell registers at intents_module for `backends`, the ones this session was started
+// with: each one's uses, from its row, as IntentsModuleHost::registerHandlers() takes them. A name
+// that is no row's backend gets nothing.
+inline QJsonArray handlersFor(const QStringList& backends, const QList<DefaultApp>& rows = table())
+{
+    QJsonArray out;
+    for (const DefaultApp& row : rows) {
+        if (!backends.contains(backendOf(row.app))) continue;
+        out.append(QJsonObject{{QStringLiteral("name"), backendOf(row.app)},
+                               {QStringLiteral("displayName"), row.app},
+                               {QStringLiteral("uses"), QJsonArray::fromStringList(row.uses)}});
+    }
+    return out;
 }
 
 inline bool namesLocalFiles(const QString& requester, const QList<DefaultApp>& rows = table())

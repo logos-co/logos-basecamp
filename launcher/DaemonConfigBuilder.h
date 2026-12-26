@@ -55,6 +55,7 @@ struct ShellConfigSpec {
     std::optional<std::string> remoteNodeName;
     std::optional<std::string> remoteRuntimeId;
     std::optional<std::string> intentsAttention;   // "bundled" | "interactive" | "immediate"
+    std::vector<std::string> builtInBackends;      // the built-in apps' backends found for this session (G1459)
     std::optional<bool> developmentTrust;
     std::optional<std::uint32_t> windowWidth;
     std::optional<std::uint32_t> windowHeight;

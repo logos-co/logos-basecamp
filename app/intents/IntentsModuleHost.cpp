@@ -220,6 +220,7 @@ void IntentsModuleHost::forgetInstance()
     m_syncDelayMs = m_syncRetryMs;
     m_shellAcked = false;
     m_installedAcked = false;
+    m_handlersTaken = 0;
     m_secret.clear();
 }
 
@@ -237,9 +238,17 @@ void IntentsModuleHost::sync()
 {
     if (!isClaimed() || m_syncing) return;
     if (m_shellDeclared && !m_shellAcked) {
-        syncStep(QStringLiteral("declare_shell"), compact(m_shell), m_shellVersion, &m_shellVersion, &m_shellAcked);
+        syncStep(QStringLiteral("declare_shell"), compact(m_shell), [this, version = m_shellVersion]() {
+            if (m_shellVersion == version) m_shellAcked = true;
+        });
         return;
     }
+    if (m_onlyHandlers && m_handlersTaken < m_handlers.size()) {
+        syncStep(QStringLiteral("register_handler"), compact(m_handlers.at(m_handlersTaken).toObject()),
+                 [this]() { ++m_handlersTaken; });
+        return;
+    }
+    if (m_onlyHandlers) m_installedAcked = true;
     if (m_installedSent && !m_installedAcked) {
         syncStep(QStringLiteral("set_installed"), compact(m_installed), [this, version = m_installedVersion]() {
             if (m_installedVersion == version) m_installedAcked = true;
@@ -317,8 +326,19 @@ void IntentsModuleHost::declareShell(const QJsonObject& shell)
     if (!m_syncTimer->isActive()) sync();
 }
 
+void IntentsModuleHost::registerHandlers(const QJsonArray& handlers)
+{
+    m_handlers = handlers;
+    m_onlyHandlers = true;
+    m_handlersTaken = 0;
+    m_installedSent = true;
+    m_installedAcked = false;
+    if (!m_syncTimer->isActive()) sync();
+}
+
 void IntentsModuleHost::setInstalled(const QJsonArray& packages)
 {
+    if (!takesInstalled()) return;
     const QStringList revisions = manifestRevisions(packages);
     if (m_installedSent && packages == m_installed && revisions == m_installedRevisions) return;
     m_installed = packages;

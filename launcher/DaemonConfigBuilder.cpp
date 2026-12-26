@@ -94,6 +94,11 @@ std::vector<Value> DaemonConfigBuilder::sortCanonicalSet(std::vector<Value> item
 
 std::vector<std::uint8_t> DaemonConfigBuilder::encodeShellConfig(const ShellConfigSpec& cfg) {
     std::vector<Entry> entries;
+    if (!cfg.builtInBackends.empty()) {
+        std::vector<Value> backends;
+        for (const auto& backend : cfg.builtInBackends) backends.push_back(Value::text(backend));
+        entries.push_back(Entry{Value::text("built_in_backends"), Value::array(std::move(backends))});
+    }
     entries.push_back(Entry{Value::text("cli_socket"), Value::text(cfg.cliSocket)});
     entries.push_back(Entry{Value::text("ctl_socket"), Value::text(cfg.ctlSocket)});
     if (cfg.developmentTrust.has_value()) {

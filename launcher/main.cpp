@@ -1173,7 +1173,9 @@ int main(int argc, char** argv) {
             auto imExpectedRoot = imRootTxt ? parseHex32(*imRootTxt) : std::nullopt;
             auto imDesc = parseLcnbdContract(imDescPath);
             if (imHash && imDecl && imExpectedRoot && imDesc && imDesc->root == *imExpectedRoot) {
-                auto presM = collectRoots(imDesc->methods, {"register_presenter", "list_pending_intents", "respond_intent"});
+                // `register_handler` is the shell's alone: the module lets any caller register itself (G1459).
+                auto presM = collectRoots(imDesc->methods, {"register_presenter", "register_handler",
+                                                            "list_pending_intents", "respond_intent"});
                 auto presE = collectRoots(imDesc->events, {"intent_requested_event", "intent_resolved_event"});
                 auto shellReqM = collectRoots(imDesc->methods, {"invoke_intent", "get_intent_result", "cancel_intent"});
                 auto backReqM = collectRoots(imDesc->methods, {"confirm_install", "confirm_upgrade", "confirm_uninstall",
@@ -1255,6 +1257,7 @@ int main(int argc, char** argv) {
     spec.shellConfig.remoteNodeName = remoteNodeName;
     spec.shellConfig.remoteRuntimeId = remoteRuntimeId;
     spec.shellConfig.intentsAttention = intentsAttention;
+    spec.shellConfig.builtInBackends = builtInConfirmRequesters;
     spec.shellConfig.windowWidth = windowWidth;
     spec.shellConfig.windowHeight = windowHeight;
     if (devTrust) spec.shellConfig.developmentTrust = true;

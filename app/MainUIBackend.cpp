@@ -1069,6 +1069,7 @@ void MainUIBackend::keepIntentsModuleRunning()
 void MainUIBackend::pushInstalledToIntentsModule()
 {
     if (!m_intentsHost || !m_uiPluginManager || !m_coreModuleManager) return;
+    if (!m_intentsHost->takesInstalled()) return;
     const QMap<QString, QVariantMap> plugins = m_uiPluginManager->uiPluginMetadataSnapshot();
     const QStringList known = m_coreModuleManager->knownModules();
     QJsonArray installed;

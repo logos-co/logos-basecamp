@@ -7,6 +7,7 @@
 
 #include "intents/IntentsModuleHost.h"
 #include "intents/PresenterAnswer.h"
+#include "interfaces/DefaultApps.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -465,6 +466,7 @@ private slots:
     void aReloadOpensItsRouteBeforeItAsks();
     void aClaimWithoutARouteIsNotALostRole();
     void basecampsOwnRequestNamesItsProvider();
+    void theBuiltInAppsAreRegisteredWithEveryInstance();
 
     void nothingWaitsForTheModule();
     void onePullAtATime();
@@ -2100,6 +2102,57 @@ void TestIntentsModuleHost::basecampsOwnRequestNamesItsProvider()
     const auto open = logos::intents::invokeIntentParams(QStringLiteral("apps.search"), {});
     QVERIFY(open);
     QVERIFY(!open->contains(QStringLiteral("target_provider")));
+}
+
+// What ships with Basecamp may ask (G1459); the installed packages' list says nothing here.
+void TestIntentsModuleHost::theBuiltInAppsAreRegisteredWithEveryInstance()
+{
+    FakeModule m;
+    FakeRoute route(m);
+    IntentsModuleHost host(route.call());
+    host.setConnect(route.connect());
+    const QString apps = QStringLiteral("app_manager_ui_backend");
+    const QString packages = QStringLiteral("package_manager_ui_backend");
+    QVERIFY(host.takesInstalled());
+    host.registerHandlers(logos::defaultapps::handlersFor({packages, apps}));
+    QVERIFY(!host.takesInstalled());
+    host.connectAndClaim();
+    host.declareShell(QJsonObject{{QStringLiteral("name"), QStringLiteral("main_ui")}});
+    host.setInstalled(QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("wallet")}}});
+    QVERIFY(host.isReady());
+
+    const auto registered = [&m]() {
+        QMap<QString, QVariantMap> out;
+        for (const Sent& s : m.calls(QStringLiteral("register_handler"))) {
+            const QVariantMap p = logos::intents::registerHandlerParams(
+                s.args.value(0).toString(), QJsonDocument::fromJson(s.args.value(1).toString().toUtf8()).object());
+            out.insert(p.value(QStringLiteral("module_name")).toString(), p);
+        }
+        return out;
+    };
+    QCOMPARE(registered().keys(), (QStringList{apps, packages}));
+    QCOMPARE(m.calls(QStringLiteral("register_handler")).size(), 2);
+    QCOMPARE(registered()[apps].value(QStringLiteral("uses")).toList(),
+             (QVariantList{QStringLiteral("basecamp.apps.launch"), QStringLiteral("basecamp.repositories.manage")}));
+    QCOMPARE(registered()[packages].value(QStringLiteral("uses")).toList(),
+             QVariantList{QStringLiteral("basecamp.repositories.manage")});
+    for (const QVariantMap& p : registered()) {
+        QCOMPARE(p.value(QStringLiteral("secret")).toString(), QStringLiteral("s1"));
+        QVERIFY(p.value(QStringLiteral("provides")).toList().isEmpty());
+        QVERIFY(!p.value(QStringLiteral("display_name")).toString().isEmpty());
+    }
+
+    // A new instance knows none of it: told before the requests that wait there are fetched.
+    QVERIFY(host.takeReload(false));
+    route.moduleStops();
+    route.moduleRuns = true;
+    m.sent.clear();
+    host.reloadFinished(true);
+    QCOMPARE(m.methods(), (QStringList{QStringLiteral("next_work"), QStringLiteral("claim"),
+                                       QStringLiteral("declare_shell"), QStringLiteral("register_handler"),
+                                       QStringLiteral("register_handler"), QStringLiteral("next_work")}));
+    QCOMPARE(registered().keys(), (QStringList{apps, packages}));
+    QCOMPARE(registered()[apps].value(QStringLiteral("secret")).toString(), QStringLiteral("s2"));
 }
 
 // Basecamp's own requests need the module to know the shell and what is

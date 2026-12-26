@@ -13,6 +13,7 @@ basecamp_shell_config.config = {
   ? remote_node_name: tstr .size (1..128),
   ? remote_runtime_id: tstr .size (1..128),
   ? intents_attention: "bundled" / "interactive" / "immediate",
+  ? built_in_backends: [* tstr .size (1..64)],
   ? development_trust: bool,
   ? window_width: uint32,
   ? window_height: uint32,
