@@ -1,0 +1,26 @@
+; -- metadata --
+_module = "intents_probe_backend"
+
+; The backend of the app that nix/intents-e2e-test.nix installs: it asks intents_module for one
+; method, as an installed app would, and tells how far it came.
+
+; Opens a route for `method` alone and calls it once, beside this call.
+intents_probe_backend.ask_request = {
+  method: tstr .size (1..64),
+  ? intent: tstr .size (3..64),
+}
+
+intents_probe_backend.ask_response = {
+  number: uint32,
+}
+
+intents_probe_backend.answer_request = {}
+
+; `stage`: "route" when no route was opened, "call" when the call failed, "answer" when
+; intents_module answered. `text`: the error, or the answer's printable characters.
+intents_probe_backend.answer_response = {
+  number: uint32,
+  done: bool,
+  stage: tstr .size (0..16),
+  text: tstr .size (0..512),
+}

@@ -5,6 +5,8 @@
 #   - Backends remain `"sandbox"`-placed (`NoNewPrivs=1`, `Seccomp=2`), while Q5 views pin `"process"` (`LFB-C1`)
 #   - Runtime negative control: starting an unadmitted third-party Q5 view BEFORE `D2 group admit` is REFUSED
 #   - `D2 group admit` + real `LogosBasecamp --relaunch-ui-group` brings up all admitted Q5 views in ONE PID
+#     What this does not show: that a person can open an app. The apps are admitted by command here; the
+#     question in the window, its "no" and its "yes" are in intents-form-b-e2e-test.
 #   - Live `G327` remote-mode refusal + live `O4` `consent_prompt` on BOTH `logos-delivery-demo` & `logos-lez-wallet-ui`
 #   - Clean LIFO uninstall of all 6 user Q5 apps + zero orphan processes on shutdown.
 { pkgs
@@ -509,8 +511,8 @@ PY
 
   # [LFB-C4] Runtime negative control A (Shell admission gate):
   # Opening an unadmitted third-party Q5 app via `basecamp://app/logos-lez-wallet-ui` BEFORE D2
-  # `group admit` MUST NOT start `lez_wallet_ui_view` (FormBSurfaceHost refuses and prompts
-  # `TrustedWindowShareDialog` instead), and `lcn-qt-host` stays a single PID!
+  # `group admit` MUST NOT start `lez_wallet_ui_view` (nothing here looks at what the window shows
+  # instead), and `lcn-qt-host` stays a single PID!
   LEZ_VIEW="''${INSTALLED_VIEW[logos-lez-wallet-ui]}"
   UNADM_OPEN=$(printf '%s' "basecamp://app/logos-lez-wallet-ui" | \
     "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \

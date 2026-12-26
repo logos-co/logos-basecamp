@@ -884,6 +884,15 @@ PY
             logosCppGen = logos-sdk-cpp.packages.${system}.cppGen;
           };
 
+          intentsE2ETestOf = args: import ./nix/intents-e2e-test.nix ({
+            inherit pkgs src lcnPkg appOpenmetricsUiQ5;
+            mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
+            intentsClientHeaders = installerClientHeaders;
+            intentsRoot = pkgs.lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
+          } // args);
+          intentsE2ETest = intentsE2ETestOf { appPkg = app; };
+          intentsFormBE2ETest = intentsE2ETestOf { appPkg = appFormB; name = "intents-form-b-e2e-test"; };
+
           b2E2ETest = import ./nix/b2-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
@@ -1098,6 +1107,8 @@ PY
             };
           b1-e2e-test = b1E2ETest;
           b2-e2e-test = b2E2ETest;
+          intents-e2e-test = intentsE2ETest;
+          intents-form-b-e2e-test = intentsFormBE2ETest;
           direct-static-modules = directStaticModules;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
@@ -1456,6 +1467,8 @@ PY
         host-sonames-gate-negative = self.packages.${system}.host-sonames-gate-negative;
         b1-e2e-test = self.packages.${system}.b1-e2e-test;
         b2-e2e-test = self.packages.${system}.b2-e2e-test;
+        intents-e2e-test = self.packages.${system}.intents-e2e-test;
+        intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check
