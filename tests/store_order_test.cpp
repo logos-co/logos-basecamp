@@ -152,6 +152,7 @@ private slots:
     void anUnreadableInstallListChangesNothing();
     void theModuleComesFromTheAppMetadata();
     void inspectionReadsTheCommitmentAndTheVerifiedSigner();
+    void anInstalledRecordGivesTheSignerAndTheRootOrNothing();
     void theRunnerInstallsOnlyWhatWasInspectedAndApproved();
     void aDeniedOrWithdrawnSheetChangesNothing();
     void aRunningAppKeepsItsPin();
@@ -328,6 +329,43 @@ void TestStoreOrder::inspectionReadsTheCommitmentAndTheVerifiedSigner() {
     // A short root is no commitment.
     inspection[QStringLiteral("manifest_commitment")] = commitmentJson(hex('a', 31));
     QVERIFY(!inspectionFromJson(QJsonObject{{QStringLiteral("inspection"), inspection}}, &err));
+}
+
+// Form B asks the person to trust a signer and binds the admission to the contents: both, or nothing.
+void TestStoreOrder::anInstalledRecordGivesTheSignerAndTheRootOrNothing() {
+    const auto list = [](const QJsonObject& commitment, const QJsonValue& key) {
+        return QVariantList{QJsonObject{
+            {QStringLiteral("identity"), QJsonObject{{QStringLiteral("package"), QStringLiteral("wallet")},
+                                                     {QStringLiteral("version"), QStringLiteral("1.0.0")}}},
+            {QStringLiteral("manifest_commitment"), commitment},
+            {QStringLiteral("signer"), QJsonObject{{QStringLiteral("public_key"), key}}}}.toVariantMap()};
+    };
+    const auto read = [](const QVariantList& records, const char* version, QString* err) {
+        return installedInspection(records, QStringLiteral("wallet"), QLatin1String(version), err);
+    };
+    const QVariantList good = list(commitmentJson(hex('a', 32)), hex('d', 48));
+    QString err;
+    const auto seen = read(good, "1.0.0", &err);
+    QVERIFY2(seen, qUtf8Printable(err));
+    QCOMPARE(seen->signerPublicKey, QByteArray::fromHex(hex('d', 48).toLatin1()));
+    QCOMPARE(seen->commitment.valueRoot, QByteArray::fromHex(hex('a', 32).toLatin1()));
+    // Another version, or none, is not the one that runs.
+    QVERIFY(!read(good, "2.0.0", &err));
+    QVERIFY2(err.contains(QStringLiteral("no record")), qUtf8Printable(err));
+    QVERIFY(!read(good, "", &err));
+    // Without its root, or with one that does not fit.
+    QJsonObject noRoot = commitmentJson(hex('a', 32));
+    noRoot.remove(QStringLiteral("value_root"));
+    for (const QJsonObject& c : {QJsonObject(), noRoot, commitmentJson(hex('a', 31)), commitmentJson(hex('A', 32))}) {
+        err.clear();
+        QVERIFY(!read(list(c, hex('d', 48)), "1.0.0", &err));
+        QVERIFY2(err.contains(QStringLiteral("commitment")), qUtf8Printable(err));
+    }
+    for (const QJsonValue& key : {QJsonValue(), QJsonValue(hex('d', 47)), QJsonValue(QString(96, QLatin1Char('x')))}) {
+        err.clear();
+        QVERIFY(!read(list(commitmentJson(hex('a', 32)), key), "1.0.0", &err));
+        QVERIFY2(err.contains(QStringLiteral("signer")), qUtf8Printable(err));
+    }
 }
 
 void TestStoreOrder::theRunnerInstallsOnlyWhatWasInspectedAndApproved() {

@@ -13,6 +13,7 @@
 #include "../app/interfaces/DefaultApps.h"
 #include "../app/lcn/ConsentPromptService.h"
 #include "../app/lcn/LcnCoreRuntime.h"
+#include "../app/lcn/StoreOrder.h"
 #include "../app/lcn/WorkerThreads.h"
 #include "../app/links/LinkUrl.h"
 #include "../app/links/LinkUrlInbox.h"
@@ -542,59 +543,27 @@ private:
     }
 
     void promptWindowShareTrust(const logos::lcn::HostGroupInfo& groupInfo) {
-        // Resolve authenticated 48-byte signer pubkey + 32-byte manifest root from PM record.
-        std::array<std::uint8_t, 48> signer48{};
-        bool hasSigner = false;
-        std::optional<std::array<std::uint8_t, 32>> manifestRoot;
-        QString signerFingerprint;
-        if (m_core) {
-            for (const QVariant& item : m_core->listInstalledPackages()) {
-                const QVariantMap pm = item.toMap();
-                const QVariantMap id = pm.value(QStringLiteral("identity")).toMap();
-                if (id.value(QStringLiteral("package")).toString() != m_packageName) continue;
-                if (!m_packageVersion.isEmpty() &&
-                    id.value(QStringLiteral("version")).toString() != m_packageVersion) {
-                    continue;
-                }
-                const QVariantMap sig = pm.value(QStringLiteral("signer")).toMap();
-                QByteArray pk = sig.value(QStringLiteral("public_key")).toByteArray();
-                if (pk.size() != 48) {
-                    const QString pkHex = sig.value(QStringLiteral("public_key_hex")).toString();
-                    if (!pkHex.isEmpty()) pk = QByteArray::fromHex(pkHex.toLatin1());
-                }
-                if (pk.size() == 48) {
-                    std::memcpy(signer48.data(), pk.constData(), 48);
-                    hasSigner = true;
-                    signerFingerprint = QString::fromLatin1(pk.toHex().left(32)) + QStringLiteral("...");
-                }
-                const QVariantMap mc = pm.value(QStringLiteral("manifest_commitment")).toMap();
-                QByteArray vr = mc.value(QStringLiteral("value_root")).toByteArray();
-                if (vr.size() != 32) {
-                    const QString vrHex = mc.value(QStringLiteral("value_root_hex")).toString();
-                    if (!vrHex.isEmpty()) vr = QByteArray::fromHex(vrHex.toLatin1());
-                }
-                if (vr.size() == 32) {
-                    std::array<std::uint8_t, 32> mr{};
-                    std::memcpy(mr.data(), vr.constData(), 32);
-                    manifestRoot = mr;
-                }
-                break;
-            }
-        }
-        if (!hasSigner) {
-            emit surfaceFailed(
-                m_appName,
-                QStringLiteral("%1 cannot be admitted to shared window group \"ui\": verified signer key is unavailable")
-                    .arg(m_appName));
+        // The verified signer and the manifest root, both from the Package Manager's record: without
+        // either there is nothing to ask the person about.
+        QString why;
+        const QVariantList records = m_core ? m_core->listInstalledPackages(&why) : QVariantList();
+        const auto seen =
+            logos::lcn::installedInspection(records, m_packageName, m_packageVersion, why.isEmpty() ? &why : nullptr);
+        if (!seen) {
+            emit surfaceFailed(m_appName, QStringLiteral("%1 cannot share Logos Basecamp's window: %2").arg(m_appName, why));
             return;
         }
+        std::array<std::uint8_t, 48> signer48{};
+        std::memcpy(signer48.data(), seen->signerPublicKey.constData(), signer48.size());
+        std::array<std::uint8_t, 32> manifestRoot{};
+        std::memcpy(manifestRoot.data(), seen->commitment.valueRoot.constData(), manifestRoot.size());
 
         logos::dialogs::WindowShareDialogSpec dspec;
         dspec.groupName = QString::fromStdString(groupInfo.name.empty() ? std::string("ui") : groupInfo.name);
         dspec.moduleName = m_viewModule;
         dspec.packageName = m_packageName;
         dspec.packageVersion = m_packageVersion;
-        dspec.verifiedSignerFingerprint = signerFingerprint;
+        dspec.verifiedSignerFingerprint = QString::fromLatin1(seen->signerPublicKey.toHex().left(32)) + QStringLiteral("...");
         dspec.restartRequired = groupInfo.host_alive;
 
         auto* dlg = new logos::dialogs::TrustedWindowShareDialog(dspec, m_parentWindow, m_hostTable);

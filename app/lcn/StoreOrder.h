@@ -32,6 +32,7 @@
 #include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 
 #include <functional>
 #include <optional>
@@ -99,6 +100,12 @@ struct PackageInspection {
 };
 // From lcn_call's `package inspect` result (`{inspection: {signer, manifest_commitment, …}}`).
 std::optional<PackageInspection> inspectionFromJson(const QJsonObject& result, QString* errorOut = nullptr);
+
+// The same of package@version as it is installed, from lcn_call's `package list` records: whom the person
+// is asked to trust with the shared window, and the contents an admission is bound to. Never one without
+// the other.
+std::optional<PackageInspection> installedInspection(const QVariantList& records, const QString& package,
+                                                     const QString& version, QString* errorOut = nullptr);
 
 // The module an installed package's instance is created for: a UI app's `backend_module`, read
 // from its installed `basecamp-app-meta` artifact (logosd checks it again when it pairs the view),

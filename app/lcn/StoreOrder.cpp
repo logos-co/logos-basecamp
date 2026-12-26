@@ -118,6 +118,19 @@ std::optional<PackageInspection> inspectionFromJson(const QJsonObject& result, Q
     return out;
 }
 
+std::optional<PackageInspection> installedInspection(const QVariantList& records, const QString& package,
+                                                     const QString& version, QString* errorOut) {
+    for (const QVariant& v : records) {
+        const QJsonObject record = QJsonObject::fromVariantMap(v.toMap());
+        const QJsonObject id = record.value(QStringLiteral("identity")).toObject();
+        if (id.value(QStringLiteral("package")).toString() == package
+            && id.value(QStringLiteral("version")).toString() == version)
+            return inspectionFromJson(QJsonObject{{QStringLiteral("inspection"), record}}, errorOut);
+    }
+    setError(errorOut, QStringLiteral("the Package Manager has no record of %1 %2").arg(package, version));
+    return std::nullopt;
+}
+
 std::optional<QString> moduleToCreate(
     const QJsonObject& record,
     const std::function<std::optional<QString>(const QString& localPath, QString* errorOut)>& readMeta,
