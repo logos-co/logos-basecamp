@@ -1,0 +1,181 @@
+// Whose an app's open view is (PluginLoader -> UIPluginManager, as the shell module builds them).
+//
+// PluginLoader makes the view's surface and gives it away with surfaceLoaded. From then on
+// UIPluginManager holds it, by a plain pointer, until the app is closed, uninstalled or the shell ends.
+// A view can fail after that (a view host that breaks its protocol, a timer that comes too late), and
+// the loader deleted the surface then: the next close, uninstall or shutdown used freed memory.
+#include "PluginLoader.h"
+#include "UIPluginManager.h"
+#include "views/IViewSurfaceHost.h"
+
+#include <QPointer>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QWidget>
+
+#include <memory>
+
+namespace {
+
+// What happened to one surface; outlives it.
+struct Record {
+    int unloads = 0;
+    int stops = 0;
+    bool destroyed = false;
+    bool destroyedOpen = false;  // destroyed by someone who had not unloaded it first
+};
+
+class FakeSurface final : public logos::views::IViewSurfaceHost {
+public:
+    FakeSurface(std::shared_ptr<Record> record, QObject* parent)
+        : IViewSurfaceHost(parent), m_record(std::move(record)), m_container(new QWidget) {}
+    ~FakeSurface() override {
+        m_record->destroyed = true;
+        m_record->destroyedOpen = m_loaded;
+        delete m_container;
+    }
+
+    QWidget* widget() const override { return m_container; }
+    QQuickWidget* quickWidget() const override { return nullptr; }
+    LogosQmlBridge* bridge() const override { return nullptr; }
+    std::shared_ptr<logos::qt::IAppRouteSession> routeSession() const override { return {}; }
+    QString appName() const override { return m_app; }
+    QString backendModule() const override { return {}; }
+    bool isLoaded() const override { return m_loaded; }
+
+    void load(const logos::views::ViewSurfaceSpec& spec) override { m_app = spec.appName; }
+    bool reload() override { return false; }
+    void unload() override {
+        ++m_record->unloads;
+        m_loaded = false;
+        delete m_container;
+    }
+    void stopView() override { ++m_record->stops; }
+
+    void becomeReady() {
+        m_loaded = true;
+        emit surfaceReady(m_app, m_container);
+    }
+    void fail(const QString& why) { emit surfaceFailed(m_app, why); }
+
+private:
+    std::shared_ptr<Record> m_record;
+    QPointer<QWidget> m_container;
+    QString m_app;
+    bool m_loaded = false;
+};
+
+const QString kApp = QStringLiteral("owned_app");
+
+}  // namespace
+
+class SurfaceOwnershipTest : public QObject {
+    Q_OBJECT
+
+    QTemporaryDir m_dir;
+    std::unique_ptr<UIPluginManager> m_manager;
+    std::shared_ptr<Record> m_record;  // of the surface made last
+    QPointer<FakeSurface> m_surface;
+
+    void startLoading() {
+        m_surface = nullptr;
+        m_manager->loadUiModule(kApp);
+        QTRY_VERIFY(m_surface);
+    }
+
+    static void letTheLoopRun() {
+        QTest::qWait(20);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QTest::qWait(20);
+    }
+
+private slots:
+    void initTestCase() {
+        QVERIFY(m_dir.isValid());
+        qRegisterMetaType<QWidget*>("QWidget*");  // for the spies
+        qputenv("LOGOS_USER_DIR", m_dir.path().toUtf8());
+        PluginLoader::setFormASurfaceFactory([this](QObject* parent) -> logos::views::IViewSurfaceHost* {
+            m_record = std::make_shared<Record>();
+            m_surface = new FakeSurface(m_record, parent);
+            return m_surface;
+        });
+    }
+
+    void init() {
+        m_manager = std::make_unique<UIPluginManager>(nullptr);
+        const QVariantList installed{QVariantMap{
+            {QStringLiteral("name"), kApp},
+            {QStringLiteral("view"), QStringLiteral("Main.qml")},
+            {QStringLiteral("installDir"), m_dir.filePath(kApp)},
+            {QStringLiteral("installType"), QStringLiteral("user")}}};
+        QVERIFY(QMetaObject::invokeMethod(m_manager.get(), "onUiPluginsFetched", Q_ARG(QVariantList, installed)));
+        startLoading();
+    }
+
+    void cleanup() { m_manager.reset(); }
+
+    void aViewThatNeverOpenedIsTheLoaders() {
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        m_surface->fail(QStringLiteral("no answer"));
+        letTheLoopRun();
+        QVERIFY(m_record->destroyed);
+        QCOMPARE(notice.count(), 1);
+        QCOMPARE(notice.first().at(1).toString(), QStringLiteral("no answer"));
+        QVERIFY(!m_manager->surfaceFor(kApp));
+        QVERIFY(m_manager->loadingModules().isEmpty());
+    }
+
+    void anOpenViewThatFailsEndsOnce_data() {
+        QTest::addColumn<QString>("next");
+        QTest::addColumn<bool>("atOnce");
+        for (const char* next : {"unloaded", "uninstalled", "shut down"}) {
+            QTest::addRow("%s at once", next) << QString::fromLatin1(next) << true;
+            QTest::addRow("%s later", next) << QString::fromLatin1(next) << false;
+        }
+        QTest::addRow("nothing more") << QString() << false;
+    }
+
+    void anOpenViewThatFailsEndsOnce() {
+        QFETCH(QString, next);
+        QFETCH(bool, atOnce);
+        QSignalSpy notice(m_manager.get(), &UIPluginManager::pluginLoadFailedNotice);
+        QSignalSpy removed(m_manager.get(), &UIPluginManager::pluginWindowRemoveRequested);
+        m_surface->becomeReady();
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
+
+        m_surface->fail(QStringLiteral("the view host broke off"));
+        QVERIFY2(!m_record->destroyed && m_record->unloads == 0, "taken down inside its own signal");
+        if (!atOnce) letTheLoopRun();
+        const bool destroyedOpen = m_record->destroyedOpen;
+        if (next == QLatin1String("unloaded")) m_manager->unloadUiModule(kApp);
+        if (next == QLatin1String("uninstalled")) m_manager->teardownUiPluginWidget(kApp);
+        if (next == QLatin1String("shut down")) m_manager->shutdown();
+        letTheLoopRun();
+
+        QVERIFY2(!destroyedOpen, "deleted while the manager still held it");
+        QCOMPARE(m_record->unloads, 1);
+        QVERIFY(m_record->destroyed);
+        QCOMPARE(removed.count(), 1);
+        QVERIFY(!m_manager->surfaceFor(kApp));
+        // The person is told why, unless the app was already being taken away.
+        const bool gone = atOnce && next != QLatin1String("unloaded");
+        QCOMPARE(notice.count(), gone ? 0 : 1);
+        if (!gone)
+            QCOMPARE(notice.first().at(1).toString(),
+                     QStringLiteral("owned_app's view failed: the view host broke off. It was closed; open it again."));
+    }
+
+    void anAppOpensAgainAfterItsViewFailed() {
+        m_surface->becomeReady();
+        m_surface->fail(QStringLiteral("the view host broke off"));
+        letTheLoopRun();
+        startLoading();
+        m_surface->becomeReady();
+        QCOMPARE(m_manager->surfaceFor(kApp), m_surface.data());
+        QCOMPARE(m_record->unloads, 0);
+    }
+};
+
+QTEST_MAIN(SurfaceOwnershipTest)
+#include "surface_ownership_test.moc"

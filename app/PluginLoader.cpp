@@ -45,6 +45,7 @@ namespace {
 
 constexpr int kBackendReadyTimeoutMs = 30000;
 constexpr int kOpenViewsCheckMs = 3000;
+constexpr char kHandedOver[] = "basecampHandedOver";  // on a surface that surfaceLoaded has given away
 
 int spinnerPaintDelayMs()
 {
@@ -349,11 +350,11 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
             [this, surface, appName, backendMod](const QString& name, QWidget*) {
                 if (m_intentsHost && !backendMod.isEmpty())
                     m_intentsHost->registerBackend(appName, backendMod);
-                setLoading(name, false);
-                emit surfaceLoaded(name, surface);
+                handOver(name, surface);
             });
     connect(surface, &logos::views::IViewSurfaceHost::surfaceFailed, this,
             [this, surface](const QString& name, const QString& error) {
+                if (endIfHandedOver(name, surface, QStringLiteral("%1's view failed: %2.").arg(name, error))) return;
                 surface->deleteLater();
                 setLoading(name, false);
                 emit pluginLoadFailed(name, error);
@@ -540,6 +541,7 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                 // Once more after the files have loaded: a change while they were read shows here.
                 // The surface is torn down after this signal returns, not inside it.
                 if (const QString changed = stillHolds(); !changed.isEmpty()) {
+                    if (endIfHandedOver(name, surface, changed)) return;  // a view host that was started again
                     QTimer::singleShot(0, surface, [surface] {
                         surface->unload();
                         surface->deleteLater();
@@ -555,12 +557,12 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
                     ++m_viewsOpened;
                     if (!m_openViewsCheck->isActive()) m_openViewsCheck->start();
                 }
-                setLoading(name, false);
-                emit surfaceLoaded(name, surface);
+                handOver(name, surface);
             });
     // A view host that fails is reported; the view never falls back to Basecamp's process.
     connect(surface, &logos::views::IViewSurfaceHost::surfaceFailed, this,
             [this, surface](const QString& name, const QString& error) {
+                if (endIfHandedOver(name, surface, QStringLiteral("%1's view failed: %2.").arg(name, error))) return;
                 surface->deleteLater();
                 setLoading(name, false);
                 emit pluginLoadFailed(name, error);
@@ -578,6 +580,22 @@ void PluginLoader::mountSurface(const PluginLoadRequest& request)
     }
     surface->load(spec);
 #endif
+}
+
+void PluginLoader::handOver(const QString& name, logos::views::IViewSurfaceHost* surface)
+{
+    surface->setProperty(kHandedOver, true);
+    setLoading(name, false);
+    emit surfaceLoaded(name, surface);
+}
+
+bool PluginLoader::endIfHandedOver(const QString& name, logos::views::IViewSurfaceHost* surface, const QString& why)
+{
+    if (!surface->property(kHandedOver).toBool()) return false;
+    viewClosed(name);
+    qWarning().noquote() << "PluginLoader:" << why << "Its view is closed.";
+    emit openViewNoLongerHolds(name, why);
+    return true;
 }
 
 void PluginLoader::viewClosed(const QString& name)

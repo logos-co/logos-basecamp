@@ -99,6 +99,10 @@ private:
     void loadCoreDependencies(const PluginLoadRequest& request);
     void mountSurface(const PluginLoadRequest& request);
     void setLoading(const QString& name, bool loading);
+    // Gives an open view to whoever takes surfaceLoaded. From then on it is theirs, and nothing here
+    // deletes it: when it fails, endIfHandedOver reports its end by openViewNoLongerHolds.
+    void handOver(const QString& name, logos::views::IViewSurfaceHost* surface);
+    bool endIfHandedOver(const QString& name, logos::views::IViewSurfaceHost* surface, const QString& why);
     void checkOpenViews(const logos::lcn::ViewPairsSnapshot& now);
     // A view-pairs read failed: logged, and the open views close after a few in a row (Q9).
     void recheckFailed(const QString& error);

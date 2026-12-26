@@ -68,6 +68,9 @@ common.stdenv.mkDerivation {
     lcnQtGuard
     lcnQtHost
     lcnViewKit
+  ] ++ pkgs.lib.optionals (!isDarwin) [
+    pkgs.qt6.qtwayland
+    pkgs.wayland
   ];
 
   dontUseCmakeConfigure = true;

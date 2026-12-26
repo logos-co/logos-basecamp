@@ -141,3 +141,92 @@ target_link_libraries(phase5_e2e_test PRIVATE
 target_compile_definitions(phase5_e2e_test PRIVATE BASECAMP_PLUGIN_LOADER_TESTING=1)
 
 add_test(NAME phase5_e2e_test COMMAND phase5_e2e_test)
+
+# PluginLoader and UIPluginManager, and what they need.
+set(VIEW_OWNER_SOURCES
+    ${BASECAMP_APP}/lcn/BuiltInPairs.cpp
+    ${BASECAMP_APP}/lcn/DaemonCtlClient.cpp
+    ${BASECAMP_APP}/lcn/GrantBuilder.cpp
+    ${BASECAMP_APP}/lcn/LcnCallClient.cpp
+    ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp
+    ${BASECAMP_APP}/lcn/ModuleList.cpp
+    ${BASECAMP_APP}/lcn/ShellClient.cpp
+    ${BASECAMP_APP}/lcn/ShortSocketDir.cpp
+    ${BASECAMP_APP}/lcn/StoreOrder.cpp
+    ${BASECAMP_APP}/lcn/StoreOrderRunner.cpp
+    ${BASECAMP_APP}/lcn/UninstallOrder.cpp
+    ${BASECAMP_APP}/lcn/ViewConnection.cpp
+    ${BASECAMP_APP}/lcn/ViewPackageVerifier.cpp
+    ${BASECAMP_APP}/lcn/ViewPairs.cpp
+    ${BASECAMP_APP}/lcn/WorkerThreads.cpp
+
+    ${BASECAMP_APP}/views/IViewSurfaceHost.h
+
+    ${BASECAMP_APP}/utils/BasecampAppMeta.cpp
+    ${BASECAMP_APP}/utils/BuiltInApps.cpp
+    ${BASECAMP_APP}/utils/HostProfile.cpp
+    ${BASECAMP_APP}/utils/InstallTrust.cpp
+    ${BASECAMP_APP}/utils/InstalledIntegrity.cpp
+    ${BASECAMP_APP}/utils/InstalledPlacement.cpp
+    ${BASECAMP_APP}/utils/ManifestFile.cpp
+    ${BASECAMP_APP}/utils/PublisherKeyring.cpp
+
+    ${BASECAMP_APP}/AppsModel.cpp
+    ${BASECAMP_APP}/CoreDependencyLoader.cpp
+    ${BASECAMP_APP}/CoreModuleManager.cpp
+    ${BASECAMP_APP}/InspectorArgs.cpp
+    ${BASECAMP_APP}/IntentBridgeAdapter.cpp
+    ${BASECAMP_APP}/IntentBroker.cpp
+    ${BASECAMP_APP}/IntentRegistry.cpp
+    ${BASECAMP_APP}/ModuleCallFailure.cpp
+    ${BASECAMP_APP}/OnboardingState.cpp
+    ${BASECAMP_APP}/PackageCoordinator.cpp
+    ${BASECAMP_APP}/PluginLoader.cpp
+    ${BASECAMP_APP}/RecentlyClosedStore.cpp
+    ${BASECAMP_APP}/RepositorySource.cpp
+    ${BASECAMP_APP}/UIPluginManager.cpp
+    ${BASECAMP_APP}/UninstallPlan.cpp
+    ${BASECAMP_APP}/intents/IntentsEventFeed.cpp
+    ${BASECAMP_APP}/intents/IntentsModuleHost.cpp
+)
+
+# Whose an app's open view is, as the shell module builds them, with a surface of the test's own (no
+# daemon).
+add_executable(surface_ownership_test
+    surface_ownership_test.cpp
+    ${VIEW_OWNER_SOURCES}
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
+)
+target_compile_definitions(surface_ownership_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+set(VIEW_OWNER_TESTS surface_ownership_test)
+
+if(UNIX AND NOT APPLE)
+    # The same in the older start, with its real surface and a script in the view host's place. The test
+    # answers viewHostProbe() itself: ViewHostConfinement.cpp says that no view host can run [G1321].
+    find_package(Qt6 REQUIRED COMPONENTS WaylandCompositor)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)
+    add_executable(view_host_failure_test
+        view_host_failure_test.cpp
+        ${VIEW_OWNER_SOURCES}
+        ${BASECAMP_APP}/QmlHotReload.cpp
+        ${BASECAMP_APP}/views/FilePick.cpp
+        ${BASECAMP_APP}/views/HostControlFrames.cpp
+        ${BASECAMP_APP}/views/InProcessQmlSurface.cpp
+        ${BASECAMP_APP}/views/ShellFileFrames.cpp
+        ${BASECAMP_APP}/views/ShellPromptDialog.cpp
+        ${BASECAMP_APP}/views/ShellViewHost.cpp
+        ${BASECAMP_APP}/views/ViewHostEnvironment.cpp
+        ${BASECAMP_APP}/views/WaylandProcessQmlSurface.cpp
+    )
+    target_compile_definitions(view_host_failure_test PRIVATE
+        LOGOS_MOCK_BACKEND=1 LOGOS_HAS_WAYLAND_COMPOSITOR=1 BASECAMP_VIEW_HOST_TESTING=1)
+    target_link_libraries(view_host_failure_test PRIVATE Qt6::WaylandCompositor PkgConfig::WAYLAND_SERVER)
+    list(APPEND VIEW_OWNER_TESTS view_host_failure_test)
+endif()
+
+foreach(test ${VIEW_OWNER_TESTS})
+    target_include_directories(${test} PRIVATE $<TARGET_PROPERTY:phase5_e2e_test,INCLUDE_DIRECTORIES>)
+    target_link_libraries(${test} PRIVATE $<TARGET_PROPERTY:phase5_e2e_test,LINK_LIBRARIES>)
+    add_test(NAME ${test} COMMAND ${test})
+endforeach()
