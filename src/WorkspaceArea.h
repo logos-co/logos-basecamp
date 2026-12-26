@@ -35,7 +35,8 @@ public:
     }
     Q_INVOKABLE void closeDock(const QString& moduleName);
 
-    void addPluginDock(QWidget* pluginWidget,
+    // False when the app was there, under its stopped panel: the panel goes, and nobody is taken to the app.
+    bool addPluginDock(QWidget* pluginWidget,
                        const QString& moduleName,
                        const QString& displayLabel = {});
     void removePluginDock(const QString& moduleName);

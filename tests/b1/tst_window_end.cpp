@@ -13,6 +13,7 @@
 #include <QThread>
 #include <QTimer>
 
+#include <atomic>
 #include <cassert>
 #include <iostream>
 
@@ -154,6 +155,28 @@ void testFormBInNestedLoop() {
     expectFreedOnce("Form B: the window ends after a nested event loop");
 }
 
+// A thread still calls the core after the wait: the core stays, at once and with a late window.
+void testCoreInUse() {
+    counts = {};
+    std::atomic<bool> go{false};
+    logos::lcn::workers::start([&go] { while (!go) QThread::msleep(1); });
+    {
+        Shell shell;
+        shell.window = std::make_unique<ShellWindow>(shell.host);
+        assert(!shell.end(nullptr));
+    }
+    assert(counts.windowFreed == 1 && counts.hostFreed == 1);
+    assert(counts.coreFreed == 0);
+    {
+        QWidget late;
+        logos::shell::freeAfterWindow(&late, std::make_unique<Core>());
+    }
+    assert(counts.coreFreed == 0 && counts.coreAlive == 2);
+    go = true;
+    assert(logos::lcn::workers::waitAll(5000));
+    std::cout << "[PASS] The core stays while a thread calls it\n";
+}
+
 // A start that ends before there is a window: nobody took the intents host.
 void testNoWindow() {
     counts = {};
@@ -176,6 +199,7 @@ int main(int argc, char** argv) {
     testFormB();
     testFormBInNestedLoop();
     testNoWindow();
+    testCoreInUse();
 
     std::cout << "tst_window_end: ALL PASSED\n";
     return 0;

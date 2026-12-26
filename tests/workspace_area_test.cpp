@@ -197,14 +197,18 @@ private slots:
         WorkspaceArea ws;
         QWidget* app = makePluginWidget("A");
         ws.addPluginDock(app, "A");
+        ws.addPluginDock(makePluginWidget("B"), "B");   // the person is in another app
         const QPointer<QWidget> panel = new QWidget;
         QVERIFY(ws.showStoppedPanel(app, panel));
         QVERIFY(app->isHidden() && !panel->isHidden());
 
-        ws.addPluginDock(app, "A");
+        QSignalSpy active(&ws, &WorkspaceArea::activeAppChanged);
+        QVERIFY(!ws.addPluginDock(app, "A"));
         processDeferred();
-        QCOMPARE(dockCount(ws), 1);   // which deletes what waits for it
+        QCOMPARE(dockCount(ws), 2);   // which deletes what waits for it
         QVERIFY(!panel);
+        for (const auto& change : active) QCOMPARE(change.at(0).toString(), QString("B"));   // and stays there
+        QVERIFY(ws.addPluginDock(app, "A"));   // no panel: it is shown
         QVERIFY(!app->isHidden());
         QCOMPARE(ws.nameForWidget(app), QString("A"));
     }

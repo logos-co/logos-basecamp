@@ -61,19 +61,28 @@ void freeIfUntaken(QPointer<Part>& part)
     part.clear();
 }
 
-// Frees a part that the window uses but does not own: now, or as soon as a late window is gone.
+// A thread that has not ended after the wait still calls the part, for example the read of an app's record while the
+// Package Manager is slow. The part stays then: this process is ending.
+template <class Part>
+void freeUnlessCalled(std::unique_ptr<Part> part, int waitMs)
+{
+    if (part && !logos::lcn::workers::waitAll(waitMs)) (void)part.release();
+}
+
+// Frees a part that the window uses but does not own: now, or as soon as a late window is gone. The caller has
+// waited for the threads already.
 // A late window frees it at its `destroyed`: after the window's own destructor, but before Qt deletes
 // the window's children and what the window's end posted for deletion. So no destructor of those may
 // call the part (the runtime client).
 template <class Part>
 void freeAfterWindow(QWidget* lateWindow, std::unique_ptr<Part> part)
 {
-    if (!lateWindow || !part) return;
+    if (!part) return;
+    if (!lateWindow) return freeUnlessCalled(std::move(part), 0);
     QObject::connect(lateWindow, &QObject::destroyed,
-                     [kept = std::shared_ptr<Part>(std::move(part))]() mutable {
-                         // The window's end may have started a thread that still calls the part.
-                         (void)logos::lcn::workers::waitAll(kWorkersWaitMs);
-                         kept.reset();
+                     [kept = std::make_shared<std::unique_ptr<Part>>(std::move(part))]() {
+                         // The window's end may have started a thread.
+                         freeUnlessCalled(std::move(*kept), kWorkersWaitMs);
                      });
 }
 

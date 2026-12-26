@@ -132,8 +132,9 @@ public:
         if (m_cornerOverlay) m_cornerOverlay->raise();
     }
 
-    // The plugin is back.
-    void removePanel() {
+    // The plugin is back. False when no panel was there.
+    bool removePanel() {
+        const bool there = layout()->count() > 1;
         while (layout()->count() > 1) {
             QLayoutItem* item = layout()->takeAt(1);
             if (QWidget* panel = item->widget()) {
@@ -143,6 +144,7 @@ public:
             delete item;
         }
         if (QWidget* w = pluginWidget()) w->show();
+        return there;
     }
 
     // Detach the plugin widget so the caller (UIPluginManager) retains
@@ -454,17 +456,19 @@ void WorkspaceArea::placeDockInGrid(QDockWidget* dock, int gridIndex)
 // Public API
 // ---------------------------------------------------------------------------
 
-void WorkspaceArea::addPluginDock(QWidget* pluginWidget,
+bool WorkspaceArea::addPluginDock(QWidget* pluginWidget,
                                   const QString& moduleName,
                                   const QString& displayLabel)
 {
-    if (!pluginWidget || moduleName.isEmpty()) return;
+    if (!pluginWidget || moduleName.isEmpty()) return true;
     if (m_docks.contains(moduleName)) {
         if (auto* card = dynamic_cast<DockCard*>(m_docks.value(moduleName)->widget());
-            card && card->pluginWidget() == pluginWidget)
-            card->removePanel();
+            card && card->pluginWidget() == pluginWidget && card->removePanel()) {
+            updateQmlPluginActiveStates();   // the view's QML is a new one
+            return false;
+        }
         activatePluginDock(moduleName);
-        return;
+        return true;
     }
 
     const QString title = displayLabel.isEmpty() ? moduleName : displayLabel;
@@ -505,6 +509,7 @@ void WorkspaceArea::addPluginDock(QWidget* pluginWidget,
     updateQmlPluginActiveStates();
     syncWelcomeVisibility();
     emit dockLayoutChanged();
+    return true;
 }
 
 void WorkspaceArea::removePluginDock(const QString& name)

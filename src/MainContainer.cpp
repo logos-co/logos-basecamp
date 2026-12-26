@@ -612,7 +612,11 @@ void MainContainer::onPluginWindowRequested(QWidget* widget, const QString& titl
     if (m_workspaceArea && widget) {
         const QString resolved = m_host->displayNameFor(title);
         const QString label = resolved.isEmpty() ? title : resolved;
-        m_workspaceArea->addPluginDock(widget, title, label);
+        if (!m_workspaceArea->addPluginDock(widget, title, label)) {
+            m_suppressNextNavToApps = true;   // started again by command: the person stays where they are
+            if (m_shortcutBridge) m_shortcutBridge->rebindDeferred();
+            return;
+        }
         qDebug() << "MainContainer: Added plugin dock to WorkspaceArea:"
                  << label << "(module:" << title << ")";
     }

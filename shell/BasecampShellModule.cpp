@@ -549,7 +549,7 @@ private:
                 if (!seen) {
                     emit self->surfaceFailed(
                         self->m_appName,
-                        QStringLiteral("%1 cannot share Logos Basecamp's window: %2").arg(self->m_appName, why));
+                        QStringLiteral("The installed app %1 could not be checked: %2").arg(self->m_appName, why));
                     return;
                 }
                 self->startOrAsk(groupInfo, *seen);
