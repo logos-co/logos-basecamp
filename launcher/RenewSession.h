@@ -6,12 +6,14 @@
 //   basecamp-mark-next.cbor   the same for the one that is being set; it is there only while that goes on
 //   basecamp-renewal.lock     held by the one start that renews
 //   former-configurations/    replaced configurations that a person had changed
+//   own-changes               the person's own access rules; only the person and the reader write it
+//   and what OwnRulesFiles.h names
 
-#include "LinkDelivery.h"
-#include "SessionRenewal.h"
+#include "OwnRulesReader.h"
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -19,11 +21,6 @@
 #include <vector>
 
 namespace logos::launcher {
-
-struct SessionFiles {
-    std::function<bool(const std::filesystem::path&, const Bytes&)> write;   // whole or not at all, for this account alone
-    std::function<bool(const std::filesystem::path&)> folder;                // made for this account alone
-};
 
 class RenewSession {
 public:
@@ -40,16 +37,22 @@ public:
     // The held configuration's mark; none in a session from before the marks.
     std::optional<SessionMark> mark() const;
 
+    // What the package has for the person's own access rules.
+    struct ForOwnRules {
+        std::string reader;   // the program; empty: this package has none yet
+        std::map<std::string, std::filesystem::path> contracts;   // by the name that a line has: the description
+    };
     struct Outcome {
         std::string refused;             // empty: the session is ready for logosd
         bool busy = false;               // refused only because something else uses the session: ask again
         std::vector<std::string> said;   // what a person should know of it
         std::uint32_t parts = 0;         // built-in parts that go on under a new name
-        std::uint32_t leftOut = 0;       // what the person had set and no longer holds
+        std::uint32_t leftOut = 0;       // what the person had set and no longer holds; of a rule, own-changes-state.cbor says it
         logos::builtin::InstanceNames names;
     };
-    // With the lock, and while no logosd runs. `package.held`, `.mark` and what it asks logosctl are filled in here.
-    Outcome renew(RenewalInput package);
+    // With the lock, and while no logosd runs. `package.held`, `.mark`, `.contracts` and what it asks logosctl and the
+    // reader are filled in here.
+    Outcome renew(RenewalInput package, const ForOwnRules& own = {});
 
     // The start's logosd ended before it answered: puts the configuration before back where that is possible.
     // What to add to the message. `why` is what that logosd said.
@@ -63,6 +66,10 @@ private:
     std::optional<std::vector<InstanceState>> shown(const std::string& instance, std::string* why);
     // `verb`: "check", or "set" to take its place.
     bool giveConfiguration(const std::string& verb, const Bytes& config, std::string* why);
+    // Keeps the descriptions of the package's contracts in the session: a rule may name them when another package runs it.
+    bool keepContracts(const ForOwnRules& own, std::map<std::string, std::string>& roots, std::string* why);
+    // For the shell, before logosd starts. What of it is for the log goes into `said`.
+    bool tellOwnRules(const Renewal& plan, std::vector<std::string>& said);
 
     std::filesystem::path session_;
     std::string logosctl_;

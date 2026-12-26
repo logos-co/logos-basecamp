@@ -316,8 +316,8 @@ PY
     '';
   };
 
-  # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_trusted_dialogs.exe`,
-  #    `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
+  # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_own_rules.exe`,
+  #    `tst_own_rules_reader.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
   winTests = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-b1-tests-windows";
     version = common.version;
@@ -353,7 +353,7 @@ PY
     '';
     buildPhase = ''
       runHook preBuild
-      cmake --build build --target tst_link_activation tst_session_renewal tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
+      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
       runHook postBuild
     '';
     installPhase = ''
@@ -361,6 +361,8 @@ PY
       mkdir -p "$out/bin"
       cp build/tst_link_activation.exe \
          build/tst_session_renewal.exe \
+         build/tst_own_rules.exe \
+         build/tst_own_rules_reader.exe \
          build/tst_trusted_dialogs.exe \
          build/tst_form_b_trusted_dialog.exe \
          build/tst_view_verifier.exe \

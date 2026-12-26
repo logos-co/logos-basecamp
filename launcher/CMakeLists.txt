@@ -25,12 +25,17 @@ add_library(basecamp_launcher_core STATIC
     OwnDaemon.cpp
     OwnRules.h
     OwnRules.cpp
+    OwnRulesReader.h
+    OwnRulesReader.cpp
     RenewSession.h
     RenewSession.cpp
+    SessionCommands.h
     SessionRenewal.h
     SessionRenewal.cpp
     ../app/lcn/DaemonCtlClient.h
     ../app/lcn/DaemonCtlClient.cpp
+    ../app/lcn/OwnRulesFiles.h
+    ../app/lcn/OwnRulesFiles.cpp
 )
 target_include_directories(basecamp_launcher_core PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}"

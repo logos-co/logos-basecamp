@@ -53,6 +53,7 @@ struct SessionMark {
     // now. They count only when the Runtime makes it.
     std::map<std::string, Bytes> made;
     std::vector<OwnRecord> own;           // the person's own rules that have applied
+    std::map<std::string, std::string> contracts;   // what a line can name of the package's: the root, in hex
 
     // What to go back to when logosd refuses `held`: there until a logosd has answered with it.
     struct Before {
@@ -75,7 +76,8 @@ struct StateEntry {
 std::optional<std::vector<StateEntry>> parseStateList(std::string_view json);
 // One instance, as `logosctl --json state show` tells of it.
 struct InstanceState {
-    std::string instance;
+    std::string instance, module;
+    std::string package, version;   // of an app; empty for a built-in
     std::vector<logos::builtin::InstanceNames::Provider> providers;   // one for each contract
     std::optional<std::map<std::string, Bytes>> permissions;          // each with its constraints; none: not known
     bool permissionsChanged = false;    // since the instance was made
@@ -102,10 +104,11 @@ struct Renewal {
     std::vector<OwnBlock> addToOwn;
     std::vector<std::string> taken;        // the lines in it
     std::vector<std::string> refusedOwn;   // rules that logosd's own check does not take; they do not hold
+    std::vector<std::string> uncovered;    // apps that the shell holds back, since nobody can read what their contract says
     std::vector<std::string> byName;       // a line for each rule that had to be kept whole and can be said with names now
     std::vector<std::string> gone;         // rules that allow something and that no package wrote: they do not hold any more
     std::vector<std::string> backAgain;    // the package's own that somebody had taken out, each as the deny line for it
-    std::size_t rulesByHand = 0;           // how many are gone
+    std::size_t rulesByHand = 0;           // how many are gone; 0 without a mark, since nobody can tell whose they were
     std::vector<PersonsSetting> kept;     // what a person set on this package's built-ins and still holds
     std::vector<PersonsSetting> leftOut;  // and what this package does not take
 };
@@ -127,22 +130,24 @@ struct RenewalInput {
     std::function<std::optional<std::vector<StateEntry>>(std::string* why)> states;
     // Asked only when a file is written: every instance, or the named one with its value.
     std::function<std::optional<std::vector<InstanceState>>(const std::string& instance, std::string* why)> shown;
+    std::map<std::string, std::string> contracts;   // this package's, by name: the root, in hex
+    // Every app that the session has or had; asked only for a rule that names one. `names`: this package's.
+    std::function<std::optional<std::vector<KnownApp>>(const OwnNames& names, std::string* why)> apps;
     // The person's own rules (OwnRulesReader.h). Without a reader the file is not looked at, and a deny that somebody gave
     // the session is carried over as it stands.
     struct OwnReader {
-        // The lines of the file, and after them those of `add`, with the names and contracts that this package has.
-        std::function<std::optional<std::vector<OwnLine>>(const logos::builtin::InstanceNames& names, const std::vector<OwnBlock>& add,
-                                                          std::string* why)> lines;
-        // A line for each of these rules, which come from a configuration with these names. Empty: there is none.
+        // The lines of the file, and after them those of `add`. `names`: this package's.
+        std::function<std::optional<std::vector<OwnLine>>(const OwnNames& names, const std::vector<OwnBlock>& add, std::string* why)> lines;
+        // A line for each of these rules. `names`: of the configuration that they come from. Empty: there is none.
         struct Written {
             std::string text;
             std::vector<std::vector<std::string>> commands;
+            bool oneVersion = false;   // it does not follow an update of the app
             std::string why;
         };
-        std::function<std::optional<std::vector<Written>>(const logos::builtin::InstanceNames& names,
-                                                          const std::vector<logos::sdk::cbor::Value>& rules, std::string* why)> written;
+        std::function<std::optional<std::vector<Written>>(const OwnNames& names, const std::vector<logos::sdk::cbor::Value>& rules,
+                                                          std::string* why)> written;
         std::function<std::optional<logos::sdk::cbor::Value>(const std::vector<std::string>& words, std::string* why)> gives;
-        std::function<std::optional<std::vector<KnownApp>>(std::string* why)> apps;
     };
     std::optional<OwnReader> own;
     std::string now;   // the time, for the comment over what is added

@@ -24,7 +24,7 @@ namespace {
 
 const std::string kKey(96, 'a'), kOther(96, 'b');
 KnownApp app(const std::string& package, const std::string& key, const std::string& module, std::uint8_t root, bool there = true) {
-    return {{package, key}, {module}, {{module, standin::Reader::root(root)}}, there};
+    return {{package, key}, {module}, {{module, standin::Reader::root(root)}}, there, {}};
 }
 const KnownApp kChat = app("logos-chat-ui", kKey, "chat", 8);
 
@@ -231,11 +231,24 @@ void aDenyKeepsEveryRootThatItHasGiven() {
     b.reader.contracts["chat"] = {9};
     for (int again = 0; again < 2; ++again) EQ(shown(b.start(line)), std::string("deny i:shell > 9\ndeny i:shell > 8\n"));
     const OwnRules r = b.start(line);
+    using Roots = std::map<std::string, std::set<std::string>>;
+    const auto root = [](std::uint8_t b) { return standin::Reader::root(b); };
     // Whose app is held back when it comes with a third one.
-    const auto denied = deniedContracts(r.given, {app("logos-chat-ui", kKey, "chat", 9), app("logos-chat-ui", kKey, "chat", 8)});
-    EQ(denied.size(), std::size_t(1));
-    assert((denied.at("chat") == std::set<std::string>{standin::Reader::root(8), standin::Reader::root(9)}));
+    assert((deniedContracts(r.given, {app("logos-chat-ui", kKey, "chat", 9), app("logos-chat-ui", kKey, "chat", 8)}) ==
+            Roots{{"chat", {root(8), root(9)}}}));
+    // By the line's own word too: without the list of apps nobody knows whose root 8 is.
+    assert((deniedContracts(r.given, {}) == Roots{{"chat", {root(8), root(9)}}}));
+    // One that the rules were made with is not held for good, also when none of them is for it. An app of another name does
+    // not matter, and a version whose description is missing counts as unseen.
+    assert((deniedContracts(r.given, {app("logos-chat-ui", kKey, "chat", 10), app("mail", kKey, "mail", 11)}) ==
+            Roots{{"chat", {root(8), root(9), root(10)}}}));
+    KnownApp without = app("logos-chat-ui", kKey, "chat", 10);
+    without.undescribed = {root(10)};
+    assert((deniedContracts(r.given, {without}) == Roots{{"chat", {root(8), root(9)}}}));
     assert(deniedContracts(b.start(kAllow).given, b.reader.apps).empty());
+    // A line by the root alone: the name comes from the list.
+    const OwnRules byRoot = b.start("policy add-rule --kind=deny --subject-instance=shell --contract=" + root(9) + "\n");
+    assert((deniedContracts(byRoot.given, b.reader.apps) == Roots{{"chat", {root(9)}}}));
     // `#` before the line takes all of it away, and a line that is written again begins anew.
     EQ(shown(b.start("# " + line)), std::string());
     EQ(shown(b.start(line)), std::string("deny i:shell > 9\n"));

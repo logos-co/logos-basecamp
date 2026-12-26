@@ -3,6 +3,7 @@
 #include "Json.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string_view>
 #include <utility>
 
@@ -141,9 +142,23 @@ const char* howItIs(State state) {
     return "";
 }
 
+// The roots of the contracts that these rules are about, in hex.
+std::set<std::string> rootsOf(const std::vector<Bytes>& rules) {
+    std::set<std::string> out;
+    for (const Bytes& bytes : rules) {
+        const auto rule = logos::sdk::cbor::decode(bytes);
+        for (const Value& scope : itemsOf(rule ? rule->find("scopes") : nullptr)) {
+            const Value* contract = scope.find("contract");
+            const Value* root = contract && contract->is(Kind::Map) ? contract->find("schema_root") : nullptr;
+            if (root && root->is(Kind::Bytes)) out.insert(toHex({root->data().begin(), root->data().end()}));
+        }
+    }
+    return out;
+}
+
 // One word for each app that the line names.
 void tell(const OwnLine& line, const std::string& at, const std::vector<KnownApp>& apps,
-          const std::function<Meant(const std::string&)>& meant, OwnRules& out) {
+          const std::function<Meant(const std::string&)>& meant, const std::vector<Bytes>& gives, OwnRules& out) {
     const auto itself = [&line](const std::string& where) {   // the line says the package or key there itself
         return std::any_of(line.names.begin(), line.names.end(),
                            [&where](const OwnLine::Named& o) { return o.at == where && (!o.package.empty() || !o.signer.empty()); });
@@ -182,6 +197,17 @@ void tell(const OwnLine& line, const std::string& at, const std::vector<KnownApp
         const auto there = told.find(who);
         if (there == told.end() || there->second.first == State::There) told[who] = {m.state, copy};
     }
+    if (line.kind == "deny" && line.oneVersion) {
+        const auto roots = rootsOf(gives);
+        for (const OwnLine::Named& n : line.names)
+            for (const KnownApp& a : apps) {
+                const auto its = a.contracts.find(n.contract);
+                if (!a.there || its == a.contracts.end() || roots.count(its->second) != 0u) continue;
+                ++out.news[a.origin.package].former;
+                out.said.push_back(at + a.origin.package + " has another version of " + n.contract +
+                                   " now. The rule is for the one that you had, and does not follow: " + line.shown);
+            }
+    }
     for (const auto& [who, how] : told) {
         const auto& [state, copy] = how;
         if (line.kind == "deny") {
@@ -191,7 +217,9 @@ void tell(const OwnLine& line, const std::string& at, const std::vector<KnownApp
             });
             if (there || state == State::There || state == State::Another) continue;
             ++out.news[who].stay;
-            out.said.push_back(at + who + " is not installed. The rule stays in force: " + line.shown);
+            if (line.oneVersion) ++out.news[who].oneVersion;
+            out.said.push_back(at + who + " is not installed. The rule stays in force" +
+                               (line.oneVersion ? ", for the version that you had: " : ": ") + line.shown);
             continue;
         }
         if (state == State::There) continue;
@@ -258,8 +286,12 @@ OwnRules ownRules(const OwnRulesInput& in) {
             }
         }
 
-        OwnRules::Given now{line.number, line.shown, !record && !line.taken, {line.key, {}, {}, false, false}};
+        OwnRules::Given now{line.number, line.shown, !record && !line.taken, {line.key, {}, {}, false, false}, {}};
         if (record) now.record = *record;
+        for (const OwnLine::Named& n : line.names)
+            if (!n.contract.empty()) now.contracts.insert(n.contract);
+        for (const OwnLine::Fault& f : line.faults)
+            if (f.kind == "unknown" && !f.what.empty()) now.contracts.insert(f.what);
         if (!faults.empty()) {
             // One that the launcher wrote is no mistake of the person's, unless somebody made something else of it.
             if (!record && (!line.taken || form)) {
@@ -303,7 +335,7 @@ OwnRules ownRules(const OwnRulesInput& in) {
                     now.record.boundTo[name] = m.origin;
         }
         out.given.push_back(std::move(now));
-        tell(line, at, in.apps, meant, out);
+        tell(line, at, in.apps, meant, out.given.back().record.rules, out);
     }
     return out;
 }
@@ -315,18 +347,22 @@ std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<O
     std::map<std::string, std::set<std::string>> out;
     for (const OwnRules::Given& g : given) {
         if (g.record.leftOut) continue;
-        for (const Bytes& bytes : g.record.rules) {
+        std::vector<Bytes> denies;
+        std::copy_if(g.record.rules.begin(), g.record.rules.end(), std::back_inserter(denies), [](const Bytes& bytes) {
             const auto rule = logos::sdk::cbor::decode(bytes);
-            if (!rule || textOf(rule->find("kind")) != "deny") continue;
-            for (const Value& scope : itemsOf(rule->find("scopes"))) {
-                const Value* contract = scope.find("contract");
-                const Value* root = contract && contract->is(Kind::Map) ? contract->find("schema_root") : nullptr;
-                if (!root || !root->is(Kind::Bytes)) continue;
-                const std::string hex = toHex({root->data().begin(), root->data().end()});
-                if (const auto it = nameOf.find(hex); it != nameOf.end()) out[it->second].insert(hex);
-            }
-        }
+            return rule && textOf(rule->find("kind")) == "deny";
+        });
+        const auto roots = rootsOf(denies);
+        if (!denies.empty())
+            for (const std::string& name : g.contracts) out[name].insert(roots.begin(), roots.end());
+        for (const std::string& root : roots)
+            if (const auto it = nameOf.find(root); it != nameOf.end()) out[it->second].insert(root);
     }
+    // Also the versions that such a rule leaves alone: one of a kept rule, or a method that a new version does not have.
+    // Else their app would never open again.
+    for (const KnownApp& a : apps)
+        for (const auto& [name, root] : a.contracts)
+            if (const auto it = out.find(name); it != out.end() && a.undescribed.count(root) == 0u) it->second.insert(root);
     return out;
 }
 

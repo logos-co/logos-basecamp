@@ -2,10 +2,16 @@
 // Stands in for the reader of `own-changes` and for `logosctl policy add-rule`: as much of both as the tests need, in the
 // form that the reader's own paper gives. What the real ones do is tested with them.
 
+#include "Json.h"
+#include "LinkDelivery.h"
 #include "SessionRenewal.h"
 
 #include <algorithm>
 #include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -95,6 +101,7 @@ struct Reader {
             l.kind = "deny";
             l.kept = fromHex(words[1]);
             const std::string name = nameOf(rootIn(rule->find("scopes")->items().front()));
+            l.oneVersion = true;
             if (isAppsContract(name)) l.names.push_back({"contract", {}, {}, {}, name});
             return l;
         }
@@ -133,6 +140,7 @@ struct Reader {
                 else words[i] = words[i].substr(0, eq + 1u) + (value == "logosctl" ? value : names.present(first));
             } else if (name == "contract") {
                 if (isAppsContract(value)) l.names.push_back({"contract", {}, {}, {}, value});
+                l.oneVersion = value.size() == 64u;
                 versions = value.size() == 64u && l.kind == "deny" ? std::vector<std::string>{value} : std::vector<std::string>{};
                 if (const auto it = contracts.find(value); it != contracts.end())
                     for (const std::uint8_t b : it->second) versions.push_back(root(b));
@@ -206,7 +214,7 @@ struct Reader {
             }
         };
         const auto& scopes = rule.find("scopes") ? rule.find("scopes")->items() : std::vector<Value>{};
-        if (scopes.size() != 1u) return {{}, {}, std::to_string(scopes.size()) + " scopes"};
+        if (scopes.size() != 1u) return {{}, {}, false, std::to_string(scopes.size()) + " scopes"};
         selected(rule.find("subject"), "subject");
         const Value& s = scopes.front();
         if (s.find("kind")->text_view() != "provider-access") words.push_back("--scope=" + std::string(s.find("kind")->text_view()));
@@ -214,14 +222,14 @@ struct Reader {
         if (const Value* m = s.find("methods")) words.push_back("--method=" + std::string(m->items().front().text_view()));
         if (const std::string root = rootIn(s); !root.empty()) {
             const std::string name = nameOf(root);
-            if (name.empty() && words[2] != "--kind=deny") return {{}, {}, "the contract " + root + ", which nothing here has"};
+            if (name.empty() && words[2] != "--kind=deny") return {{}, {}, false, "the contract " + root + ", which nothing here has"};
             words.push_back("--contract=" + (name.empty() ? root : name));
         }
         selected(s.find("providers"), "provider");
         selected(s.find("targets"), "target");
         const OwnLine l = read(joined(words, " "), 1, false, names);
-        return l.faults.empty() ? RenewalInput::OwnReader::Written{l.shown, l.commands, {}}
-                                : RenewalInput::OwnReader::Written{{}, {}, l.faults.front().text};
+        return l.faults.empty() ? RenewalInput::OwnReader::Written{l.shown, l.commands, l.oneVersion, {}}
+                                : RenewalInput::OwnReader::Written{{}, {}, false, l.faults.front().text};
     }
 
     static std::string text(const std::vector<OwnBlock>& blocks) {
@@ -233,20 +241,210 @@ struct Reader {
         }
         return out;
     }
+    static InstanceNames instances(const OwnNames& names) {
+        std::vector<InstanceNames::Named> all;
+        for (const auto& b : names.builtIns) all.push_back({b.first, b.present, {}});
+        return InstanceNames(std::move(all));
+    }
     RenewalInput::OwnReader reader() {
         RenewalInput::OwnReader r;
-        r.lines = [this](const InstanceNames& names, const std::vector<OwnBlock>& add, std::string* why) -> std::optional<std::vector<OwnLine>> {
+        r.lines = [this](const OwnNames& names, const std::vector<OwnBlock>& add, std::string* why) -> std::optional<std::vector<OwnLine>> {
             ++reads;
             *why = broken;
-            return broken.empty() ? std::optional(read(file + text(add), names)) : std::nullopt;
+            return broken.empty() ? std::optional(read(file + text(add), instances(names))) : std::nullopt;
         };
-        r.written = [this](const InstanceNames& names, const std::vector<Value>& rules, std::string*) {
+        r.written = [this](const OwnNames& names, const std::vector<Value>& rules, std::string*) {
             std::vector<RenewalInput::OwnReader::Written> all;
-            for (const Value& rule : rules) all.push_back(written(rule, names));
+            for (const Value& rule : rules) all.push_back(written(rule, instances(names)));
             return std::optional(all);
         };
         r.gives = [this](const std::vector<std::string>& words, std::string* why) { return gives(words, why); };
-        r.apps = [this](std::string*) { return std::optional(apps); };
+        return r;
+    }
+};
+
+// The same as the program `own-rules-reader`, and `logosctl policy` beside it: JSON in, JSON out. It holds the caller to
+// the form: every field is there, and no other.
+struct Program {
+    std::vector<std::string> calls;
+    std::set<std::string> unreadable;                 // roots of descriptions that it does not take
+    std::string otherForm;                            // the call that is answered in another form
+    std::function<void()> beforeAdd = [] {};
+    std::vector<OwnBlock> added;
+    Value lastTable = Value::map({}), lastInput = Value::map({});
+
+    static const Value& field(const Value& v, const std::string& name) {
+        assert(v.find(name));
+        return *v.find(name);
+    }
+    static void only(const Value& v, std::set<std::string> names) {
+        for (const Entry& e : v.entries()) assert(names.erase(std::string(e.key.text_view())) == 1u);
+        assert(names.empty());
+    }
+    static std::string text(const Value& v) { return std::string(v.text_view()); }
+    static std::vector<std::string> list(const Value& v) {
+        std::vector<std::string> out;
+        for (const Value& i : v.items()) out.push_back(text(i));
+        return out;
+    }
+    static Value list(const std::vector<std::string>& all) {
+        std::vector<Value> out;
+        for (const auto& one : all) out.push_back(Value::text(one));
+        return Value::array(std::move(out));
+    }
+    static Value orNull(const std::string& s) { return s.empty() ? jsonNull() : Value::text(s); }
+    static std::optional<std::string> file(const std::string& path) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) return std::nullopt;
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    static std::string digest(const std::string& s) { return "d" + std::to_string(std::hash<std::string>{}(s)); }
+
+    struct Refused {
+        int code;
+        std::string why;
+    };
+    void check(const Value& contracts, bool inTable) const {
+        for (const Value& c : contracts.items()) {
+            only(c, inTable ? std::set<std::string>{"file", "interfaces", "name", "names", "root", "version"}
+                            : std::set<std::string>{"file", "interfaces", "name", "root", "version"});
+            const std::string root = text(field(c, "root"));
+            assert(text(field(c, "file")).find(root) != std::string::npos && file(text(field(c, "file"))));
+            if (unreadable.count(root) != 0u) throw Refused{2, "table.contracts[?] cannot be read"};
+        }
+    }
+    static Reader reader(const Value& table, InstanceNames* names) {
+        only(table, {"contracts", "instances", "modules", "others", "unlasting"});
+        Reader r;
+        std::vector<InstanceNames::Named> all;
+        for (const Value& i : field(table, "instances").items()) {
+            only(i, {"base", "module", "present"});
+            r.builtIns[text(field(i, "base"))] = text(field(i, "module"));
+            all.push_back({text(field(i, "base")), text(field(i, "present")), {}});
+        }
+        *names = InstanceNames(std::move(all));
+        r.apps.push_back({});   // it names every contract of the table, Basecamp's own as well
+        for (const Value& c : field(table, "contracts").items()) {
+            r.contracts[text(field(c, "name"))].push_back(Reader::fromHex(text(field(c, "root"))).front());
+            r.apps.front().contracts[text(field(c, "name"))] = text(field(c, "root"));
+        }
+        for (const Value& m : field(table, "modules").items()) {
+            only(m, {"module", "package", "signers"});
+            r.apps.push_back({{text(field(m, "package")), {}}, {text(field(m, "module"))}, {}, false, {}});
+        }
+        return r;
+    }
+    static std::vector<OwnBlock> blocks(const Value& v) {
+        std::vector<OwnBlock> out;
+        for (const Value& b : v.items()) {
+            only(b, {"comment", "lines"});
+            out.push_back({list(field(b, "comment")), list(field(b, "lines"))});
+        }
+        return out;
+    }
+    static Value said(const OwnLine& l) {
+        std::vector<Value> commands, names, faults;
+        for (const auto& c : l.commands) commands.push_back(list(c));
+        for (const auto& n : l.names)
+            names.push_back(Value::map({Entry{Value::text("at"), Value::text(n.at)}, Entry{Value::text("module"), orNull(n.module)},
+                                        Entry{Value::text("package"), orNull(n.package)}, Entry{Value::text("signer"), orNull(n.signer)},
+                                        Entry{Value::text("contract"), orNull(n.contract)}}));
+        for (const auto& f : l.faults)
+            faults.push_back(Value::map({Entry{Value::text("class"), Value::text(f.kind)}, Entry{Value::text("what"), orNull(f.what)},
+                                         Entry{Value::text("text"), Value::text(f.text)}}));
+        return Value::map({Entry{Value::text("number"), Value::uint(l.number)}, Entry{Value::text("taken"), Value::boolean(l.taken)},
+                           Entry{Value::text("key"), orNull(l.key)}, Entry{Value::text("shown"), Value::text(l.shown)},
+                           Entry{Value::text("kind"), orNull(l.kind)}, Entry{Value::text("commands"), Value::array(std::move(commands))},
+                           Entry{Value::text("kept"), l.kept ? Value::bytes(*l.kept) : jsonNull()}, Entry{Value::text("names"), Value::array(std::move(names))},
+                           Entry{Value::text("fixed"), l.oneVersion ? list({"contract"}) : list(std::vector<std::string>{})},
+                           Entry{Value::text("faults"), Value::array(std::move(faults))}});
+    }
+    Value answer(const std::string& call, const Value& in) {
+        const Entry form{Value::text("form"), Value::uint(1u)};
+        lastInput = in;
+        if (call == "contracts") {
+            only(in, {"contracts", "form"});
+            check(field(in, "contracts"), false);
+            return Value::map({form});
+        }
+        assert(text(field(in, "caller")) == "Logos Basecamp");
+        lastTable = field(in, "table");
+        check(field(lastTable, "contracts"), true);
+        InstanceNames names;
+        Reader r = reader(lastTable, &names);
+        if (call == "lines") {
+            only(in, {"caller", "form", "rules", "table"});
+            std::vector<Value> rules;
+            for (const Value& rule : field(in, "rules").items()) {
+                const auto w = r.written(*logos::sdk::cbor::decode(Reader::fromHex(text(rule))), names);
+                std::vector<Value> commands;
+                for (const auto& c : w.commands) commands.push_back(list(c));
+                rules.push_back(Value::map({Entry{Value::text("line"), orNull(w.text)}, Entry{Value::text("commands"), Value::array(std::move(commands))},
+                                            Entry{Value::text("fixed"), w.oneVersion ? list({"contract"}) : list(std::vector<std::string>{})},
+                                            Entry{Value::text("why"), orNull(w.why)}}));
+            }
+            return Value::map({form, Entry{Value::text("rules"), Value::array(std::move(rules))}});
+        }
+        const std::string path = text(field(in, "file"));
+        const auto now = file(path);
+        if (call == "read") {
+            only(in, {"add", "caller", "file", "form", "settings", "table"});
+            assert(!field(in, "settings").as_bool());
+            const Value add = field(in, "add");
+            std::vector<Value> lines;
+            for (const OwnLine& l : r.read(now.value_or("") + (add.is(Kind::Array) ? Reader::text(blocks(add)) : ""), names)) lines.push_back(said(l));
+            return Value::map({form, Entry{Value::text("digest"), now ? Value::text(digest(*now)) : jsonNull()},
+                               Entry{Value::text("lines"), Value::array(std::move(lines))}});
+        }
+        assert(call == "add");
+        only(in, {"add", "caller", "digest", "file", "form", "head", "table"});
+        beforeAdd();
+        const std::string known = field(in, "digest").is(Kind::Text) ? text(field(in, "digest")) : "";
+        const auto later = file(path);
+        if ((later ? digest(*later) : "") != known) throw Refused{4, path + " was changed since it was read"};
+        added = blocks(field(in, "add"));
+        std::string head;
+        for (const auto& h : list(field(in, "head"))) head += "# " + h + "\n";
+        std::ofstream(path, std::ios::binary) << later.value_or(head) + Reader::text(added);
+        return Value::map({form, Entry{Value::text("digest"), Value::text(digest(*file(path)))}});
+    }
+    ProcessResult read(const ProcessCommand& c) {
+        assert(c.args.size() == 1u);
+        calls.push_back(c.args[0]);
+        const auto in = Json(c.stdinBytes).whole();
+        assert(in && *in->find("form") == Value::uint(1u));
+        ProcessResult r;
+        try {
+            r.stdOut = toJson(answer(c.args[0], *in)) + "\n";
+            r.exitCode = 0;
+        } catch (const Refused& why) {
+            r.stdOut = toJson(Value::map({Entry{Value::text("form"), Value::uint(1u)}, Entry{Value::text("error"), Value::text(why.why)}}));
+            r.exitCode = why.code;
+        }
+        if (otherForm == c.args[0]) r.stdOut.replace(r.stdOut.find("\"form\":1"), 8u, "\"form\":2");
+        return r;
+    }
+    // `policy init --out FILE` and `--json policy add-rule … --file FILE`.
+    ProcessResult policy(const ProcessCommand& c) {
+        ProcessResult r;
+        r.exitCode = 0;
+        const bool init = c.args[0] == "policy";
+        std::vector<std::string> words(c.args.begin() + (init ? 0 : 1), c.args.end() - 2);
+        const auto put = [&c](std::vector<Value> rules) {
+            const Bytes b = logos::sdk::cbor::encode(Value::map({Entry{Value::text("rules"), Value::array(std::move(rules))}}));
+            std::ofstream(c.args.back(), std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        };
+        if (init) {
+            assert(c.args[1] == "init" && c.args[2] == "--out" && !std::filesystem::exists(c.args.back()));
+            put({});
+            return r;
+        }
+        assert(c.args[0] == "--json" && c.args[c.args.size() - 2u] == "--file" && file(c.args.back()));
+        std::string why;
+        const auto rule = Reader{}.gives(words, &why);
+        if (rule) put({*rule});
+        r.exitCode = rule ? 0 : 1;
+        if (!rule) r.stdOut = R"({"status":"error","message":")" + why + "\"}";
         return r;
     }
 };

@@ -7,6 +7,8 @@
 // stays, whoever has the name. A line stops a start only if it has never applied.
 // Values in, values out: no file is read here and no program run.
 
+#include "../app/lcn/OwnRulesFiles.h"
+
 #include <logos/sdk/cbor.hpp>
 
 #include <cstdint>
@@ -21,6 +23,17 @@ namespace logos::launcher {
 
 using Bytes = std::vector<std::uint8_t>;
 
+// What a line can name of a package of Basecamp.
+struct OwnNames {
+    struct BuiltIn {
+        std::string first, module, present;   // the instance's name at first and now
+        bool operator==(const BuiltIn&) const = default;
+    };
+    std::vector<BuiltIn> builtIns;
+    std::map<std::string, std::string> contracts;   // by name: the root, in hex
+    bool operator==(const OwnNames&) const = default;
+};
+
 // Who made an app: its package, and the key that signed it (hex; empty where nobody verified it).
 struct AppOrigin {
     std::string package;
@@ -34,6 +47,7 @@ struct KnownApp {
     std::vector<std::string> modules;
     std::map<std::string, std::string> contracts;   // by name: the root, in hex
     bool there = false;
+    std::set<std::string> undescribed;   // of those roots: no line can be read for them, since the description is missing
 };
 
 // One line of the file, as the reader tells of it.
@@ -54,6 +68,7 @@ struct OwnLine {
     std::string kind;     // deny, allow, issue, revoke or inspect
     std::vector<std::vector<std::string>> commands;
     std::optional<Bytes> kept;   // `kept-rule`: the rule itself
+    bool oneVersion = false;     // it has a contract by its root, or one version of it: it does not follow an update
     std::vector<Named> names;
     std::vector<Fault> faults;
 };
@@ -90,27 +105,20 @@ struct OwnRules {
         std::string shown;
         bool first = false;   // it has never applied, and the person wrote it: what is wrong with it stops the start
         OwnRecord record;     // what it gives now, and what the mark keeps
+        std::set<std::string> contracts;   // that it names, also one that nothing here knows any more
     };
-    // What the person should know, by the app's package, else its module.
-    struct News {
-        std::uint32_t stay = 0;      // rules that forbid something, for an app that is not there
-        std::uint32_t wait = 0;      // rules that allow something, until the app is back
-        std::uint32_t another = 0;   // the same, and the name has another package or key now
-        std::uint32_t several = 0;   // the name has had several, and no line says which one is meant
-        std::uint32_t unknown = 0;   // it is not known who signed the app
-        bool operator==(const News&) const = default;
-    };
+    using News = logos::ownrules::State::ForApp;
     std::vector<std::string> faults;   // the start stops for these
     std::vector<Given> given;
-    std::map<std::string, News> news;
+    std::map<std::string, News> news;   // by the app's package, else its module
     std::uint32_t asBefore = 0;        // lines that this version cannot read any more; what they gave last holds
     std::vector<std::string> said;     // the lines themselves, for the log
 };
 
 OwnRules ownRules(const OwnRulesInput& in);
 
-// The contracts of apps that a deny names, by the contract's name, with the roots that are denied. An app that comes with
-// another root is not covered before the next start.
+// The contracts of apps that a deny is about, by the contract's name, with every root that the rules were made with. An app
+// that comes with another one is not covered before the next start.
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
                                                              const std::vector<KnownApp>& apps);
 

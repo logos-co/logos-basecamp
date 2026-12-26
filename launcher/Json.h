@@ -133,6 +133,9 @@ private:
     std::size_t m_at = 0;
 };
 
+// CBOR as it is used here has no null: this value stands for it in toJson().
+inline logos::sdk::cbor::Value jsonNull() { return logos::sdk::cbor::Value::nint(0u); }
+
 // Maps with text keys, lists, texts, counts and booleans; bytes as hex. An empty text stays one.
 inline std::string toJson(const logos::sdk::cbor::Value& v) {
     using logos::sdk::cbor::Kind;

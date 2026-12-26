@@ -66,9 +66,11 @@ add_executable(tst_session_renewal
     ../../launcher/LinkDelivery.cpp
     ../../launcher/OwnDaemon.cpp
     ../../launcher/OwnRules.cpp
+    ../../launcher/OwnRulesReader.cpp
     ../../launcher/RenewSession.cpp
     ../../launcher/SessionRenewal.cpp
     ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/OwnRulesFiles.cpp
 )
 file(STRINGS ../../contracts/generated/consent_prompt.root PRESENT_CONSENT_ROOT LIMIT_COUNT 1)
 target_compile_definitions(tst_session_renewal PRIVATE PRESENT_CONSENT_ROOT="${PRESENT_CONSENT_ROOT}")
@@ -93,6 +95,28 @@ if(WIN32)
     target_link_libraries(tst_own_rules PRIVATE bcrypt)
 endif()
 add_test(NAME tst_own_rules COMMAND tst_own_rules)
+
+# 1c. tst_own_rules_reader: how the launcher asks the reader of own-changes, and the files that launcher and shell share
+add_executable(tst_own_rules_reader
+    tst_own_rules_reader.cpp
+    ../../launcher/DaemonConfigBuilder.cpp
+    ../../launcher/LinkDelivery.cpp
+    ../../launcher/OwnDaemon.cpp
+    ../../launcher/OwnRules.cpp
+    ../../launcher/OwnRulesReader.cpp
+    ../../launcher/SessionRenewal.cpp
+    ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/OwnRulesFiles.cpp
+)
+target_include_directories(tst_own_rules_reader PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+)
+target_link_libraries(tst_own_rules_reader PRIVATE LogosSdk::sdk)
+if(WIN32)
+    target_link_libraries(tst_own_rules_reader PRIVATE ws2_32 advapi32 bcrypt)
+endif()
+add_test(NAME tst_own_rules_reader COMMAND tst_own_rules_reader)
 
 # 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
 add_executable(tst_consent_prompt

@@ -287,18 +287,23 @@ const std::vector<Value>& rulesOf(const Value& config) {
 // The rule itself, for the log: all of it, and no line.
 std::string inWords(const Value& rule) { return toJson(rule); }
 
-// Whether a line names a contract by its root, so that it holds for that version alone.
-bool byRoot(std::string_view line) {
-    const auto at = line.find("--contract=");
-    if (at == std::string_view::npos) return false;
-    const std::string_view value = line.substr(at + 11u, line.find(' ', at) - at - 11u);
-    return value.size() == 64u && value.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+// What a line can name in this configuration, which a package wrote.
+OwnNames namesIn(const Value& config, const InstanceNames& names, const std::map<std::string, std::string>& contracts) {
+    OwnNames out;
+    out.contracts = contracts;
+    for (const Value& m : itemsOf(config.find("modules"))) {
+        const std::string instance = textOf(m.find("instance"));
+        out.builtIns.push_back({names.first(instance), textOf(m.find("module")), instance});
+    }
+    if (config.find("package_manager")) out.builtIns.push_back({"package_manager", "logos_package_manager", "package_manager"});
+    return out;
 }
 
 // Fills `out` with what the person's own rules give, and with what becomes of a rule that somebody gave the session in
-// another way. A refusal, or nothing.
+// another way. `now` and `before`: what a line can name in this package's configuration, and in the one that is held. A
+// refusal, or nothing.
 std::string findOwnRules(const RenewalInput& in, const Value& held, const std::vector<Value>& packaged, const InstanceNames& names,
-                         Renewal& out) {
+                         const OwnNames& now, const OwnNames& before, Renewal& out) {
     std::string why;
     const auto unreadable = [&why] { return "Your own rules cannot be read: " + why + "\nNothing was changed."; };
     out.own = {};
@@ -307,6 +312,7 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
     out.gone.clear();
     out.backAgain.clear();
     out.byName.clear();
+    out.apps.clear();
     out.rulesByHand = 0;
     // Every name that a built-in ever had: a rule in the file, in the mark or in a kept line may have any of them.
     std::map<std::string, std::string> renamed;
@@ -331,10 +337,15 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
     if (!in.own) {
         for (Value& r : byHand.denies) {
             givePresentNames(r, renamed);
-            out.own.given.push_back({0, inWords(r), false, {{}, {}, {logos::sdk::cbor::encode(r)}, false, false}});
+            out.own.given.push_back({0, inWords(r), false, {{}, {}, {logos::sdk::cbor::encode(r)}, false, false}, {}});
         }
         for (const Value& r : byHand.others) out.gone.push_back(inWords(r));
         for (const Value& r : byHand.takenOut) out.backAgain.push_back(inWords(r));
+        if (!out.own.given.empty() && in.apps) {
+            auto apps = in.apps(now, &why);
+            if (!apps) return unreadable();
+            out.apps = std::move(*apps);
+        }
         return {};
     }
 
@@ -343,8 +354,10 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
         if (const auto it = given.find(words); it != given.end() && it->second) return it->second;
         return given[words] = in.own->gives(words, reason);
     };
-    auto lines = in.own->lines(names, {}, &why);
+    auto lines = in.own->lines(now, {}, &why);
     if (!lines) return unreadable();
+    // What a line that was taken over forbade in the held configuration: it goes on with what the line gives now.
+    std::map<std::string, std::vector<Bytes>> forbade;
     if (!byHand.denies.empty() || !byHand.others.empty() || !byHand.takenOut.empty()) {
         // What a person took out comes back. To keep it away, the same as a deny.
         const std::size_t denies = byHand.denies.size(), others = byHand.others.size();
@@ -357,7 +370,7 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
             }
             all.push_back(std::move(r));
         }
-        const auto written = in.own->written(in.mark ? in.mark->names : InstanceNames{}, all, &why);
+        const auto written = in.own->written(before, all, &why);
         if (!written || written->size() != all.size()) return unreadable();
         const auto shown = [&](std::size_t i) {
             return (*written)[i].text.empty() ? "a rule that no line can say (" + (*written)[i].why + "): " + inWords(all[i]) : (*written)[i].text;
@@ -381,37 +394,51 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
         OwnBlock plain{{"taken over by Logos Basecamp, " + in.now + ": set by hand in this session's configuration"}, {}};
         std::vector<OwnBlock> whole;
         for (std::size_t i = 0; i < denies; ++i) {
-            Value now = all[i];
-            givePresentNames(now, renamed);
-            if (have.count(logos::sdk::cbor::encode(now)) != 0u) continue;
+            Value rule = all[i];
+            givePresentNames(rule, renamed);
+            if (have.count(logos::sdk::cbor::encode(rule)) != 0u) continue;
             // Tried: the line has to give exactly this rule. Else the rule itself is kept.
             const auto& w = (*written)[i];
             const auto says = !w.text.empty() && w.commands.size() == 1u ? gives(w.commands.front(), &why) : std::nullopt;
-            if (says && logos::sdk::cbor::encode(*says) == logos::sdk::cbor::encode(all[i])) plain.lines.push_back(w.text);
-            else
-                whole.push_back({{plain.comment.front(), "the rule itself, since no option of logosctl says it: " + inWords(now)},
-                                 {"kept-rule " + toHex(logos::sdk::cbor::encode(now))}});
+            if (says && logos::sdk::cbor::encode(*says) == logos::sdk::cbor::encode(all[i])) {
+                forbade[w.text].push_back(logos::sdk::cbor::encode(rule));
+                // In the file already, with another version of its contract by now.
+                if (std::none_of(lines->begin(), lines->end(), [&w](const OwnLine& l) { return l.shown == w.text; })) plain.lines.push_back(w.text);
+            } else
+                whole.push_back({{plain.comment.front(), "the rule itself, since no option of logosctl says it: " + inWords(rule)},
+                                 {"kept-rule " + toHex(logos::sdk::cbor::encode(rule))}});
         }
         if (!plain.lines.empty()) out.addToOwn.push_back(std::move(plain));
         out.addToOwn.insert(out.addToOwn.end(), whole.begin(), whole.end());
         for (const OwnBlock& b : out.addToOwn) out.taken.insert(out.taken.end(), b.lines.begin(), b.lines.end());
         if (!out.taken.empty()) {
-            const std::size_t before = lines->size();
-            lines = in.own->lines(names, out.addToOwn, &why);
+            const std::size_t had = lines->size();
+            lines = in.own->lines(now, out.addToOwn, &why);
             if (!lines) return unreadable();
             why = "the lines that Logos Basecamp adds are not read as they were written";
-            if (lines->size() != before + out.taken.size()) return unreadable();
+            if (lines->size() != had + out.taken.size()) return unreadable();
         }
     }
 
     OwnRulesInput own;
     own.lines = std::move(*lines);
+    std::set<std::uint64_t> oneVersion;
+    for (const OwnLine& l : own.lines)
+        if (l.oneVersion) oneVersion.insert(l.number);
     if (std::any_of(own.lines.begin(), own.lines.end(), [](const OwnLine& l) { return !l.names.empty(); })) {
-        auto apps = in.own->apps(&why);
+        auto apps = in.apps ? in.apps(now, &why) : std::vector<KnownApp>{};
         if (!apps) return unreadable();
         own.apps = std::move(*apps);
     }
     if (in.mark) own.before = in.mark->own;
+    for (const OwnLine& l : own.lines) {
+        const auto it = forbade.find(l.shown);
+        if (it == forbade.end() || l.key.empty()) continue;
+        const auto known = std::find_if(own.before.begin(), own.before.end(), [&l](const OwnRecord& x) { return x.key == l.key; });
+        OwnRecord& record = known != own.before.end() ? *known : own.before.emplace_back(OwnRecord{l.key, {}, {}, false, false});
+        record.rules.insert(record.rules.end(), it->second.begin(), it->second.end());
+        forbade.erase(it);
+    }
     own.renamed = std::move(renamed);
     own.gives = gives;
     out.own = ownRules(own);
@@ -425,13 +452,13 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
     // A rule that is kept by its root holds for one version of a contract. Where names can say it now, the person gets
     // that line, once.
     for (OwnRules::Given& g : out.own.given) {
-        if (g.record.told || g.record.rules.size() != 1u || !(byRoot(g.shown) || g.shown.rfind("kept-rule ", 0) == 0)) continue;
+        if (g.record.told || g.record.rules.size() != 1u || !oneVersion.count(g.number)) continue;
         const auto rule = logos::sdk::cbor::decode(g.record.rules.front());
-        const auto now = rule ? in.own->written(names, {*rule}, &why) : std::nullopt;
-        if (!now || now->size() != 1u || now->front().text.empty() || byRoot(now->front().text)) continue;
+        const auto written = rule ? in.own->written(now, {*rule}, &why) : std::nullopt;
+        if (!written || written->size() != 1u || written->front().text.empty() || written->front().oneVersion) continue;
         g.record.told = true;
         out.byName.push_back("own-changes, line " + std::to_string(g.number) + " can be said with names now, and then it follows an update "
-                             "of the app. Replace it by:\n  " + now->front().text);
+                             "of the app. Replace it by:\n  " + written->front().text);
     }
     return {};
 }
@@ -471,6 +498,11 @@ Bytes encodeMark(const SessionMark& m) {
         set(v, "left_out", Value::array(std::move(all)));
     }
     if (!m.made.empty()) set(v, "made", settingsValue(m.made));
+    if (!m.contracts.empty()) {
+        std::vector<Entry> all;
+        for (const auto& [name, root] : m.contracts) all.push_back(Entry{Value::text(name), Value::text(root)});
+        set(v, "contracts", Value::map(std::move(all)));
+    }
     if (!m.own.empty()) set(v, "own_rules", recordsValue(m.own));
     return logos::sdk::cbor::encode(v);
 }
@@ -505,6 +537,8 @@ std::optional<SessionMark> decodeMark(std::span<const std::uint8_t> bytes) {
     }
     if (const Value* made = v->find("made")) m.made = settingsFrom(*made);
     m.own = recordsFrom(v->find("own_rules"));
+    if (const Value* contracts = v->find("contracts"); contracts && contracts->is(Kind::Map))
+        for (const Entry& e : contracts->entries()) m.contracts[textOf(&e.key)] = textOf(&e.value);
     return m;
 }
 
@@ -540,6 +574,11 @@ std::optional<std::vector<InstanceState>> parseStateShow(std::string_view json) 
         const Value *providers = i.find("providers"), *permissions = i.find("permission_settings"),
                     *configuration = i.find("configuration");
         if (s.instance.empty() || !providers || !permissions || !configuration) return std::nullopt;
+        s.module = textOf(i.find("module"));
+        if (const Value* package = i.find("package"); package && package->is(Kind::Map)) {
+            s.package = textOf(package->find("package"));
+            s.version = textOf(package->find("version"));
+        }
         for (const Value& p : itemsOf(providers)) {
             std::vector<std::string> contracts{textOf(p.find("primary"))};
             for (const char* more : {"implements", "extends"})
@@ -785,7 +824,9 @@ Renewal planRenewal(const RenewalInput& in) {
                 std::copy_n(given.begin(), std::min(given.size(), bytes.size()), bytes.begin());
                 packaged.push_back(DaemonConfigBuilder::consentGuard(in.package->shell.instance, bytes));
             }
-        const std::string failed = findOwnRules(in, *held, packaged, InstanceNames(names), out);
+        const InstanceNames now(names), before = in.mark ? in.mark->names : InstanceNames{};
+        const std::string failed = findOwnRules(in, *held, packaged, now, namesIn(configFor(now), now, in.contracts),
+                                                namesIn(in.mark ? base : first, before, in.mark ? in.mark->contracts : in.contracts), out);
         ownFor = names;
         return failed;
     };
@@ -834,14 +875,19 @@ Renewal planRenewal(const RenewalInput& in) {
     out.mark.linkRoot = in.linkRoot;
     out.mark.packageManagerRoot = in.packageManagerRoot;
     out.mark.names = InstanceNames(names);
+    out.mark.contracts = in.contracts;
     const auto keepRecords = [&] {
         if (!in.own && in.mark) out.mark.own = in.mark->own;
-        if (!in.own) return;
         for (const OwnRules::Given& g : out.own.given) {
-            if (!g.record.key.empty()) out.mark.own.push_back(g.record);
+            if (in.own && !g.record.key.empty()) out.mark.own.push_back(g.record);
             if (g.record.leftOut) out.refusedOwn.push_back(g.shown);
         }
         out.denied = deniedContracts(out.own.given, out.apps);
+        for (const KnownApp& a : out.apps)
+            for (const auto& [name, root] : a.contracts)
+                if (const auto it = out.denied.find(name); a.there && it != out.denied.end() && it->second.count(root) == 0u)
+                    out.uncovered.push_back(a.origin.package + " does not open: what its version of the contract " + name +
+                                            " says cannot be read, so your rules for " + name + " do not cover it");
     };
     out.mark.held = finish(settings, rulesGiven());
     out.write = out.mark.held != in.held;

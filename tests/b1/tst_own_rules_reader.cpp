@@ -1,0 +1,310 @@
+// How the launcher asks the reader of `own-changes` (launcher/OwnRulesReader.h), with a program of the test's own in its
+// place, and the files that launcher and shell read of each other (app/lcn/OwnRulesFiles.h).
+
+#undef NDEBUG
+#include "OwnRulesReader.h"
+#include "../../app/lcn/OwnRulesFiles.h"
+#include "own_rules_standin.h"
+
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+using namespace logos::launcher;
+using logos::ownrules::Found;
+using logos::ownrules::SeenApp;
+using logos::ownrules::State;
+using logos::sdk::cbor::Entry;
+using logos::sdk::cbor::Kind;
+using logos::sdk::cbor::Value;
+namespace fs = std::filesystem;
+
+namespace {
+
+#define EQ(got, want)                                                                                     \
+    do {                                                                                                  \
+        const auto g = (got);                                                                             \
+        const auto w = (want);                                                                            \
+        if (!(g == w)) {                                                                                  \
+            std::cerr << __LINE__ << ": got  " << g << "\n      want " << w << "\n";                      \
+            std::abort();                                                                                 \
+        }                                                                                                 \
+    } while (false)
+
+const std::string kKey(96u, 'a'), kOtherKey(96u, 'b');
+std::string root(std::uint8_t b) { return standin::Reader::root(b); }
+
+struct Folder {
+    fs::path dir = fs::temp_directory_path() / "bc-own-rules-reader-test";
+    standin::Program program;
+    std::vector<InstanceState> instances;
+    int asked = 0;
+
+    Folder() {
+        fs::remove_all(dir);
+        fs::create_directories(dir / "known-contracts");
+        fs::permissions(dir, fs::perms::owner_all);
+        for (const std::uint8_t b : {7, 8, 9}) put("known-contracts/" + root(b) + ".lcnbd", "x");
+    }
+    ~Folder() { fs::remove_all(dir); }
+    void put(const std::string& name, const std::string& text) {
+        std::ofstream(dir / name, std::ios::binary) << text;
+        fs::permissions(dir / name, fs::perms::owner_read | fs::perms::owner_write);
+    }
+    void list(const std::vector<SeenApp>& apps) {
+        const auto b = logos::ownrules::encodeApps(apps);
+        put("known-apps.cbor", std::string(b.begin(), b.end()));
+    }
+    OwnRulesReader reader() {
+        OwnRulesReader r(dir, "reader", "logosctl",
+                         {[this](const fs::path& p, const Bytes& b) {
+                              put(fs::relative(p, dir).string(), std::string(b.begin(), b.end()));
+                              return true;
+                          },
+                          [](const fs::path&) { return true; }},
+                         [this](const ProcessCommand& c) { return c.program == "reader" ? program.read(c) : program.policy(c); });
+        r.instances = [this](std::string* why) {
+            ++asked;
+            *why = "unread";
+            return std::optional(instances);
+        };
+        return r;
+    }
+};
+InstanceState there(const std::string& instance, const std::string& module, const std::string& package, const std::string& version) {
+    InstanceState i;
+    i.instance = instance;
+    i.module = module;
+    i.package = package;
+    i.version = version;
+    return i;
+}
+const OwnNames kNames{{{"intents", "intents_module", "intents_g2"}, {"shell", "basecamp_shell", "shell"}}, {{"intents_module", root(7)}}};
+
+std::string in(const Value& table, const char* what) { return toJson(*table.find(what)); }
+std::string told(const std::vector<KnownApp>& apps) {
+    std::string out;
+    for (const KnownApp& a : apps) {
+        out += a.origin.package + "/" + a.origin.signer.substr(0, 2) + (a.there ? "+" : "-");
+        for (const auto& m : a.modules) out += " " + m;
+        for (const auto& [name, r] : a.contracts) out += " " + name + "=" + r.substr(0, 2);
+        out += "; ";
+    }
+    return out;
+}
+
+void whichAppsThereAre() {
+    Folder f;
+    std::string why;
+    auto r = f.reader();
+    EQ(told(*r.apps(kNames, &why)), std::string());
+    // Two keys for one version: the one that the shell calls installed. A name of Basecamp's own is no app's.
+    f.list({{"chat", "1", kKey, false, {"chat_ui", "intents_module", "a,b"}, {{"chat_ui", root(8)}, {"intents_module", root(9)}}},
+            {"chat", "1", kOtherKey, true, {"chat_ui"}, {{"chat_ui", root(8)}}},
+            {"mail", "3", kKey, true, {"mail_ui"}, {}}});
+    f.instances = {there("m-1-1", "chat_ui", "chat", "1"), there("intents_g2", "intents_module", "", "")};
+    EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui chat_ui=08; chat/bb+ chat_ui chat_ui=08; mail/aa- mail_ui; "));
+    // Another version than the list has: it is there, and nobody says who signed it.
+    f.instances = {there("m-1-2", "chat_ui", "chat", "2")};
+    EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui chat_ui=08; chat/bb- chat_ui chat_ui=08; mail/aa- mail_ui; chat/+ chat_ui; "));
+    // Two keys, and the list calls neither or both installed: not known either.
+    f.list({{"chat", "1", kKey, false, {"chat_ui"}, {}}, {"chat", "1", kOtherKey, false, {"chat_ui"}, {}}});
+    f.instances = {there("m-1-1", "chat_ui", "chat", "1")};
+    EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui; chat/bb- chat_ui; chat/+ chat_ui; "));
+    // An app under the name of a part of Basecamp is none.
+    f.instances = {there("m-1-1", "intents_module", "chat", "1")};
+    EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui; chat/bb- chat_ui; "));
+}
+
+void whatTheTableHas() {
+    Folder f;
+    f.list({{"chat", "1", kKey, false, {"chat_ui"}, {{"chat_ui", root(8)}}},
+            {"chat", "2", kKey, true, {"chat_ui", "chat_module"}, {{"chat_ui", root(9)}, {"chat_module", root(10)}}}});
+    f.instances = {there("m-1-1", "chat_ui", "chat", "2"), there("intents_g2", "intents_module", "", "")};
+    std::string why;
+    auto r = f.reader();
+    auto own = r.functions();
+    // Without the file no program runs.
+    assert(own.lines(kNames, {}, &why)->empty() && f.program.calls.empty() && f.asked == 0);
+    f.put("own-changes", "# mine\npolicy add-rule --kind=deny --subject-module=chat_ui --action=call --contract=intents_module\n");
+    auto lines = own.lines(kNames, {}, &why);
+    assert(lines && lines->size() == 1u);
+    const Value t = f.program.lastTable;
+    EQ(in(t, "instances"), std::string(R"([{"base":"intents","module":"intents_module","present":"intents_g2"},{"base":"shell","module":"basecamp_shell","present":"shell"}])"));
+    EQ(in(t, "unlasting"), std::string(R"([{"instance":"m-1-1","module":"chat_ui"}])"));
+    EQ(in(t, "modules"), R"([{"module":"chat_ui","package":"chat","signers":[")" + kKey + R"("]},{"module":"chat_module","package":"chat","signers":[")" + kKey + R"("]}])");
+    // Basecamp's own first, then an app's, the present version before an earlier one. chat_module's description is not there.
+    std::string contracts;
+    for (const Value& c : t.find("contracts")->items())
+        contracts += std::string(c.find("name")->text_view()) + ":" + std::string(c.find("version")->text_view()) + "=" + std::string(c.find("root")->text_view()).substr(0, 2) + " ";
+    EQ(contracts, std::string("intents_module:=07 chat_ui:09090909=09 chat_ui:08080808=08 "));
+
+    const OwnLine& l = lines->front();
+    assert(l.number == 2u && !l.taken && l.kind == "deny" && l.commands.size() == 1u && l.faults.empty() && !l.key.empty() && !l.oneVersion);
+    // The program names the contract too, but it is Basecamp's own.
+    assert(l.names.size() == 1u && l.names[0].at == "subject" && l.names[0].module == "chat_ui");
+    // One for a version of an app's contract does not follow.
+    f.put("own-changes", "policy add-rule --kind=deny --contract=" + root(8) + " --subject-module=chat_ui\n");
+    lines = own.lines(kNames, {}, &why);
+    assert(lines && lines->front().oneVersion);
+
+    // A description that the program does not take is left out, and the others stay.
+    f.program.unreadable = {root(9)};
+    f.program.calls.clear();
+    lines = own.lines(kNames, {}, &why);
+    assert(lines && lines->size() == 1u);
+    EQ(f.program.lastTable.find("contracts")->items().size(), std::size_t(2));
+    EQ(f.program.calls.size(), std::size_t(5));   // read, each of the three alone, read
+    f.program.calls.clear();
+    assert(own.lines(kNames, {}, &why) && f.program.calls.size() == 1u);   // known by now
+
+    // Not known here: the list of apps is named, if that is the reason.
+    f.put("own-changes", "policy add-rule --subject-module=gone_ui --action=call --contract=intents_module\n");
+    lines = own.lines(kNames, {}, &why);
+    EQ(lines->front().faults.front().text, std::string("there is no module gone_ui"));
+    f.put("known-apps.cbor", "x");
+    lines = own.lines(kNames, {}, &why);
+    assert(lines->front().faults.front().text.find("there is no module gone_ui (and the list of the apps that were here is not used: ") == 0u);
+
+    f.program.otherForm = "read";
+    assert(!own.lines(kNames, {}, &why) && why.find("another form") != std::string::npos);
+}
+
+void wordsAndRules() {
+    Folder f;
+    std::string why;
+    auto r = f.reader();
+    auto own = r.functions();
+    const std::vector<std::string> words{"policy", "add-rule", "--kind=deny", "--subject-instance=intents_g2", "--action=call", "--contract=" + root(7)};
+    const auto rule = own.gives(words, &why);
+    assert(rule && rule->find("kind")->text_view() == "deny");
+    const auto written = own.written(kNames, {*rule}, &why);
+    assert(written && written->size() == 1u);
+    EQ(written->front().text, std::string("policy add-rule --kind=deny --subject-instance=intents_g2 --action=call --contract=intents_module"));
+    assert(own.gives(written->front().commands.at(0), &why) == rule);
+    assert(!own.gives({"policy", "add-rule", "--refuse=x"}, &why));
+    EQ(why, std::string("logosctl does not take it"));
+    // Another command, or another file, is never run.
+    for (const std::vector<std::string>& other : {std::vector<std::string>{"policy", "set", "@x"}, {"daemon", "stop", "--now"},
+                                                  {"policy", "add-rule", "--file", "x"}, {"policy", "add-rule", "--file=x"}, {"policy", "add-rule"}})
+        assert(!own.gives(other, &why) && why.find("no rule") != std::string::npos);
+    for (const auto& e : fs::directory_iterator(f.dir)) assert(e.path().filename() == "known-contracts");
+}
+
+void whatIsAdded() {
+    Folder f;
+    std::string why;
+    auto r = f.reader();
+    auto own = r.functions();
+    const std::string deny = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=intents_module";
+    const std::vector<OwnBlock> add{{{"taken over by Logos Basecamp, now"}, {deny}}};
+    assert(own.lines(kNames, {}, &why)->empty());
+    auto lines = own.lines(kNames, add, &why);
+    assert(lines->size() == 1u && lines->front().taken && !fs::exists(f.dir / "own-changes"));
+    bool changed = true;
+    assert(r.add(add, &changed, &why) && !changed);
+    std::string text = *standin::Program::file((f.dir / "own-changes").string());
+    assert(text.rfind("# Your own access rules.", 0) == 0 && text.find("\n# taken over by Logos Basecamp, now\n" + deny + "\n") != std::string::npos);
+    // Somebody writes it between the reading and the adding: nothing is lost.
+    assert(own.lines(kNames, add, &why)->size() == 2u);
+    f.program.beforeAdd = [&f] { f.put("own-changes", "# another\n"); };
+    assert(!r.add(add, &changed, &why) && changed);
+    EQ(*standin::Program::file((f.dir / "own-changes").string()), std::string("# another\n"));
+}
+
+void theFiles() {
+    const std::vector<SeenApp> apps{{"chat", "1", kKey, true, {"chat_ui"}, {{"chat_ui", root(8)}}}, {"dev", "2", "", false, {}, {}}};
+    assert(logos::ownrules::decodeApps(logos::ownrules::encodeApps(apps)) == apps);
+    State s;
+    s.at = "now";
+    s.lasting.apps["chat"] = {1, 2, 3, 4, 5, 6, 7};
+    s.lasting.asBefore = 8;
+    s.lasting.refused = 9;
+    s.taken = 10;
+    s.gone = 11;
+    s.backAgain = 12;
+    s.denied["chat_ui"] = {root(8), root(9)};
+    assert(logos::ownrules::decodeState(logos::ownrules::encodeState(s)) == s);
+    // Another form, a field more, one less, another kind, and what is no root or key.
+    const auto edited = [](const Bytes& b, const std::function<void(Value&)>& by) {
+        Value v = *logos::sdk::cbor::decode(b);
+        by(v);
+        return logos::sdk::cbor::encode(v);
+    };
+    const std::vector<std::function<void(Value&)>> both{
+        [](Value& v) { *v.find_mut("form") = Value::uint(2u); },
+        [](Value& v) { v.entries().push_back(Entry{Value::text("more"), Value::uint(1u)}); },
+        [](Value& v) { v.entries().pop_back(); },
+        [](Value& v) { v = Value::array({}); },
+    };
+    for (const auto& by : both) {
+        assert(!logos::ownrules::decodeApps(edited(logos::ownrules::encodeApps(apps), by)));
+        assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), by)));
+    }
+    for (const std::function<void(Value&)>& by : std::vector<std::function<void(Value&)>>{
+             [](Value& a) { *a.find_mut("signer") = Value::text("aa"); }, [](Value& a) { *a.find_mut("package") = Value::text(""); },
+             [](Value& a) { *a.find_mut("installed") = Value::uint(1u); }, [](Value& a) { *a.find_mut("modules") = Value::array({Value::uint(1u)}); },
+             [](Value& a) { *a.find_mut("contracts") = Value::map({Entry{Value::text("chat_ui"), Value::text("08")}}); }})
+        assert(!logos::ownrules::decodeApps(edited(logos::ownrules::encodeApps(apps), [&by](Value& v) { by(v.find_mut("apps")->items().front()); })));
+    assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [](Value& v) {
+        *v.find_mut("denied") = Value::map({Entry{Value::text("chat_ui"), Value::array({Value::text("08")})}});
+    })));
+
+    Folder f;
+    Bytes out;
+    std::string why;
+    assert(logos::ownrules::readPrivate(f.dir / "none", out, why) == Found::No);
+    f.put("one", "abc");
+    assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Yes && out == Bytes({'a', 'b', 'c'}));
+    f.put("one", std::string(logos::ownrules::kMostBytes, 'x'));
+    assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Yes && out.size() == logos::ownrules::kMostBytes);
+    f.put("one", std::string(logos::ownrules::kMostBytes + 1u, 'x'));
+    assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Unfit && why.find("one") != std::string::npos);
+    fs::create_directories(f.dir / "folder");
+    assert(logos::ownrules::readPrivate(f.dir / "folder", out, why) == Found::Unfit);
+#if !defined(_WIN32)
+    f.put("one", "abc");
+    for (const mode_t rights : {0644, 0660, 0604, 0700, 0400}) {
+        assert(::chmod((f.dir / "one").c_str(), rights) == 0);
+        assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Unfit);
+    }
+    assert(::chmod((f.dir / "one").c_str(), 0600) == 0);
+    fs::create_symlink("one", f.dir / "link");
+    assert(logos::ownrules::readPrivate(f.dir / "link", out, why) == Found::Unfit && why.find("is a link") != std::string::npos);
+    assert(::mkfifo((f.dir / "pipe").c_str(), 0600) == 0);
+    assert(logos::ownrules::readPrivate(f.dir / "pipe", out, why) == Found::Unfit);   // and it does not wait
+    // A folder that others can change.
+    assert(::chmod(f.dir.c_str(), 0770) == 0);
+    assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Unfit);
+    assert(::chmod(f.dir.c_str(), 0700) == 0);
+    fs::create_directory_symlink(f.dir, f.dir / "itself");
+    assert(logos::ownrules::readPrivate(f.dir / "itself" / "one", out, why) == Found::Unfit);
+#endif
+
+    const auto description = [](const char* place, std::size_t size) {
+        return logos::sdk::cbor::encode(Value::map({Entry{Value::text("documents"), Value::array({Value::map({
+            Entry{Value::text("place"), Value::text(place)}, Entry{Value::text("root"), Value::bytes(Bytes(size, 8))}})})}}));
+    };
+    EQ(logos::ownrules::primaryRoot(description("primary", 32u)).value_or("none"), root(8));
+    assert(!logos::ownrules::primaryRoot(description("interface", 32u)) && !logos::ownrules::primaryRoot(description("primary", 31u)) &&
+           !logos::ownrules::primaryRoot(Bytes{1}));
+}
+
+}  // namespace
+
+int main() {
+    whichAppsThereAre();
+    whatTheTableHas();
+    wordsAndRules();
+    whatIsAdded();
+    theFiles();
+    std::cout << "tst_own_rules_reader: ALL PASSED\n";
+}

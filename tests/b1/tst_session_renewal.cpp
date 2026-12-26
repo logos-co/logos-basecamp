@@ -4,6 +4,7 @@
 #undef NDEBUG
 #include "RenewSession.h"
 #include "SessionRenewal.h"
+#include "../../app/lcn/OwnRulesFiles.h"
 #include "own_rules_standin.h"
 
 #include <algorithm>
@@ -38,6 +39,7 @@ struct Package {
     std::set<std::string> same = {};        // built-ins whose bytes are those of build 1
     std::set<std::string> without = {};     // built-ins that it does not have
     std::uint8_t catalog = 0x70;
+    std::uint8_t contract = 7;              // the root of what intents offers
 
     std::array<std::uint8_t, 32> digest(const std::string& of) const {
         return filled(static_cast<std::uint8_t>(same.count(of) != 0u ? 1u : build));
@@ -251,7 +253,10 @@ struct Session {
             const std::string text(bytes.begin(), bytes.end());
             return std::none_of(refused.begin(), refused.end(), [&text](const std::string& r) { return text.find(r) != text.npos; });
         };
-        if (own) in.own = own->reader();
+        if (own) {
+            in.own = own->reader();
+            in.apps = [this](const OwnNames&, std::string*) { return std::optional(own->apps); };
+        }
         in.now = "2026-12-26";
         return planRenewal(in);
     }
@@ -846,6 +851,15 @@ void rulesThatSomebodyGaveTheSession() {
     EQ(beside(s).find("shell_g3"), std::string::npos);
     EQ(standin::split(beside(s), '\n').size(), std::size_t(3));
 
+    // The person's own line says the same in other words.
+    Session same(Package{});
+    same.own = aReader();
+    same.own->file = "policy add-rule --action=call --contract=intents_module --kind=deny --subject-instance=shell\n";
+    addRule(same, kOwnDeny);
+    r = same.start(Package{});
+    assert(r.addToOwn.empty() && r.taken.empty());
+    EQ(beside(same), kOwnDeny + "\n");
+
     // Only the deny is there beside the package's: the file does not change, and own-changes gets its line all the same.
     Session one(Package{});
     one.own = aReader();
@@ -982,6 +996,23 @@ void aRuleThatLogosdRefuses() {
 }
 
 // Windows, until the reader is there.
+void anAppWhoseContractNobodyCanRead() {
+    Session s(Package{});
+    s.own = aReader();
+    s.own->file = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=chat\n";
+    s.own->apps = {{{"logos-chat-ui", std::string(96u, 'a')}, {"chat"}, {{"chat", standin::Reader::root(8)}}, true, {}}};
+    EQ(s.start(Package{}).uncovered.size(), std::size_t(0));
+    // Its new version came without a description that the reader takes. The shell holds it back, and here is why.
+    s.own->apps[0].contracts["chat"] = standin::Reader::root(9);
+    s.own->apps[0].undescribed = {standin::Reader::root(9)};
+    Renewal r = s.start(Package{});
+    EQ(r.uncovered.size(), std::size_t(1));
+    assert(r.uncovered[0].find("logos-chat-ui does not open") == 0u);
+    assert((r.denied == std::map<std::string, std::set<std::string>>{{"chat", {standin::Reader::root(8)}}}));
+    s.own->apps[0].there = false;
+    EQ(s.start(Package{}).uncovered.size(), std::size_t(0));
+}
+
 void withoutAReader() {
     for (const bool marked : {true, false}) {
         Session s(Package{}, marked);
@@ -1208,6 +1239,7 @@ struct OnDisk {
         {"name":"local_store","instance":"local_store","present":true,"origin":""}]}})";
     std::string shown = R"({"result":{"instances":[]}})";
     std::string refuses;   // what logosctl says to every command
+    std::optional<standin::Program> reader;   // reads own-changes; none: this package has none
     int step = 0, end = -1;
 
     OnDisk() {
@@ -1220,10 +1252,14 @@ struct OnDisk {
         assert(first.refused.empty() && first.said.empty());
         step = 0;
     }
-    ~OnDisk() { fs::remove_all(dir); }
+    ~OnDisk() {
+        fs::remove_all(dir);
+        fs::remove(dir.string() + ".lcnbd");
+    }
 
     void put(const std::string& name, const Bytes& bytes) {
         std::ofstream(dir / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        fs::permissions(dir / name, fs::perms::owner_read | fs::perms::owner_write);
     }
     Bytes get(const std::string& name) const {
         std::ifstream in(dir / name, std::ios::binary);
@@ -1241,7 +1277,9 @@ struct OnDisk {
                                 ProcessResult r;
                                 r.exitCode = refuses.empty() ? 0 : 1;
                                 r.stdErr = refuses;
+                                if (c.program == "reader") return reader->read(c);
                                 if (!refuses.empty()) return r;
+                                if (c.args[0] == "policy" || c.args[1] == "policy") return reader->policy(c);
                                 if (c.args[3] == "state") {
                                     r.stdOut = c.args[4] == "list" ? states : shown;
                                     return r;
@@ -1259,9 +1297,148 @@ struct OnDisk {
         in.package = &spec;
         in.version = "2";
         in.linkRoot = "aa";
-        return session().renew(in);
+        RenewSession::ForOwnRules own;
+        if (reader) own.reader = "reader";
+        // The contract of intents, in the package that has it.
+        const auto description = [](std::uint8_t root) {
+            return logos::sdk::cbor::encode(Value::map({Entry{Value::text("documents"), Value::array({Value::map(
+                {Entry{Value::text("place"), Value::text("primary")}, Entry{Value::text("root"), Value::bytes(filled(root))}})})}}));
+        };
+        const Bytes b = description(p.contract);
+        std::ofstream(dir.string() + ".lcnbd", std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        own.contracts["intents_module"] = dir.string() + ".lcnbd";
+        return session().renew(in, own);
+    }
+    std::string text(const std::string& name) const {
+        const Bytes b = get(name);
+        return std::string(b.begin(), b.end());
+    }
+    logos::ownrules::State told() const {
+        const auto s = logos::ownrules::decodeState(get("own-changes-state.cbor"));
+        assert(s);
+        return *s;
+    }
+    // The deny rules of the held configuration that name this method's action, by the byte of their contract's root.
+    std::string denies(const std::string& action) const {
+        std::string out;
+        const Value held = *logos::sdk::cbor::decode(get("daemon-config.cbor"));
+        for (const Value& rule : held.find("policy")->find("rules")->items())
+            for (const Value& scope : rule.find("scopes") ? rule.find("scopes")->items() : std::vector<Value>{}) {
+                const Value *actions = scope.find("actions"), *instances = rule.find("subject")->find("instances");
+                if (rule.find("kind")->text_view() != "deny" || !actions || actions->items().front().text_view() != action) continue;
+                out += std::string(instances ? instances->items().front().text_view() : rule.find("subject")->find("modules")->items().front().text_view()) +
+                       "@" + standin::Reader::rootIn(scope).substr(0, 2) + " ";
+            }
+        return out;
+    }
+    void byHand(const std::string& kind, const std::string& instance, std::uint8_t root) {
+        Value c = *logos::sdk::cbor::decode(get("daemon-config.cbor"));
+        std::string why;
+        auto& rules = c.find_mut("policy")->find_mut("rules")->items();
+        rules.push_back(*standin::Reader{}.gives({"policy", "add-rule", "--kind=" + kind, "--subject-instance=" + instance, "--action=discover",
+                                                  "--contract=" + standin::Reader::root(root)}, &why));
+        rules = DaemonConfigBuilder::sortCanonicalSet(std::move(rules));
+        put("daemon-config.cbor", logos::sdk::cbor::encode(c));
     }
 };
+
+// own-changes, the shell's facts and the kept contracts, as they lie in the folder.
+void theRulesOnDisk() {
+    const auto lineFor = [](const std::string& instance, const std::string& contract) {
+        return "policy add-rule --kind=deny --subject-instance=" + instance + " --action=discover --contract=" + contract;
+    };
+    OnDisk d;
+    d.reader.emplace();
+    d.renew(Package{});
+    assert(!fs::exists(d.dir / "own-changes") && d.told().lasting == logos::ownrules::State::Lasting{} && d.told().taken == 0u);
+    assert(fs::exists(logos::ownrules::contractFile(d.dir, standin::Reader::root(7))));
+
+    // Given with logosctl, before an update that brings another contract: the line has the name that the contract had then,
+    // so it is for the new one, and the former root stays denied.
+    d.byHand("deny", "intents", 7);
+    d.byHand("allow", "local_store", 7);
+    auto r = d.renew(Package{.build = 2, .contract = 8});
+    assert(r.refused.empty());
+    assert(d.text("own-changes").find("\n" + lineFor("intents", "intents_module") + "\n") != std::string::npos);
+    EQ(d.denies("discover"), std::string("intents_g2@07 intents_g2@08 "));
+    EQ(d.told().taken, 1u);
+    EQ(d.told().gone, 1u);
+    EQ(std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("own-changes") != std::string::npos; }), 2);
+    r = d.renew(Package{.build = 2, .contract = 8});
+    assert(r.said.empty() && d.told().taken == 0u && d.told().gone == 0u);
+    EQ(d.denies("discover"), std::string("intents_g2@07 intents_g2@08 "));
+
+    // A rule for an app that is gone: told when it becomes so, and not again.
+    d.reader->calls.clear();
+    const auto apps = logos::ownrules::encodeApps({{"chat", "1", std::string(96u, 'a'), false, {"chat_ui"}, {{"chat_ui", standin::Reader::root(9)}}}});
+    d.put("known-apps.cbor", apps);
+    d.put("known-contracts/" + standin::Reader::root(9) + ".lcnbd", Bytes{1});
+    const std::string mine = "policy add-rule --kind=deny --subject-module=chat_ui --action=call --contract=chat_ui\n";
+    d.put("own-changes", Bytes(mine.begin(), mine.end()));
+    r = d.renew(Package{.build = 2, .contract = 8});
+    assert(r.refused.empty() && r.said.size() == 1u && r.said[0].find("chat is not installed") != std::string::npos);
+    EQ(d.told().lasting.apps.at("chat").stay, 1u);
+    assert(d.told().denied == (std::map<std::string, std::set<std::string>>{{"chat_ui", {standin::Reader::root(9)}}}));
+    r = d.renew(Package{.build = 3, .contract = 8});
+    assert(r.refused.empty() && r.said.size() == 1u && r.said[0].find("Updated to") == 0u);
+    EQ(d.told().lasting.apps.at("chat").stay, 1u);
+
+    // Without a reader the file is not read, and that is said. A rule that somebody gave the session goes on as it stands.
+    d.byHand("deny", "shell_g3", 8);
+    d.reader.reset();
+    r = d.renew(Package{.build = 4, .contract = 8});
+    assert(r.refused.empty() && std::any_of(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("own-changes is not read") == 0u; }));
+    EQ(d.denies("discover"), std::string("shell_g4@08 "));
+
+    // The file changes while the start looks at it: the start asks again.
+    OnDisk c;
+    c.reader.emplace();
+    c.renew(Package{});
+    c.byHand("deny", "intents", 7);
+    const Bytes held = c.get("daemon-config.cbor");
+    c.reader->beforeAdd = [&c] { c.put("own-changes", Bytes{'#', '\n'}); };
+    r = c.renew(Package{});
+    assert(r.busy && c.text("own-changes") == "#\n" && c.get("daemon-config.cbor") == held);
+    c.reader->beforeAdd = [] {};
+    assert(c.renew(Package{}).refused.empty() && c.text("own-changes").find(lineFor("intents", "intents_module")) != std::string::npos);
+}
+
+// Wherever a start ends: no logosd runs without the deny, it is written down once, and the shell's facts are those of the
+// rules that run.
+void anEndAmongTheRules() {
+    const Package two{.build = 2, .contract = 8};
+    const auto prepared = [](OnDisk& d) {
+        d.reader.emplace();
+        d.renew(Package{});
+        d.byHand("deny", "intents", 7);
+        d.step = 0;
+    };
+    int steps = 0;
+    {
+        OnDisk d;
+        prepared(d);
+        assert(d.renew(two).refused.empty());
+        steps = d.step;
+    }
+    assert(steps > 5);
+    for (int end = 0; end < steps; ++end) {
+        OnDisk d;
+        prepared(d);
+        d.end = end;
+        try {
+            d.renew(two);
+            assert(false);
+        } catch (const OnDisk::End&) {
+        }
+        d.end = -1;
+        assert(!d.denies("discover").empty());   // in the old configuration or in the new one
+        assert(d.renew(two).refused.empty());
+        EQ(d.denies("discover"), std::string("intents_g2@07 intents_g2@08 "));
+        const std::string file = d.text("own-changes"), line = "--kind=deny --subject-instance=intents --action=discover";
+        assert(file.find(line) != std::string::npos && file.find(line) == file.rfind(line));
+        assert(d.told().lasting == logos::ownrules::State::Lasting{} && !fs::exists(d.dir / "basecamp-one-rule.cbor"));
+    }
+}
 
 void anEndAfterEachStep() {
     const Package two{.at = "/p2", .build = 2};
@@ -1280,7 +1457,7 @@ void anEndAfterEachStep() {
         assert(d.renew(two).said.empty() && d.get("daemon-config.cbor") == wanted);
         assert(d.session().goBack("").empty());
     }
-    assert(steps == 3);   // the mark beside, the configuration for logosctl, logosctl
+    assert(steps == 4);   // the mark beside, the configuration for logosctl, logosctl, what the shell is told of the rules
     for (int end = 0; end < steps; ++end) {
         OnDisk d;
         d.end = end;
@@ -1293,7 +1470,7 @@ void anEndAfterEachStep() {
         assert(ended);
         d.end = -1;
         const bool set = d.get("daemon-config.cbor") == wanted;
-        assert(set == (end == 2));
+        assert(set == (end >= 2));
         assert(d.session().mark()->names.present("shell") == (set ? "shell_g2" : "shell"));
         // The same package again: it ends where an undisturbed update ends.
         const auto again = d.renew(two);
@@ -1394,6 +1571,7 @@ int main() {
     theRulesOfASessionWithoutAMark();
     aRuleThatIsKeptByItsRoot();
     aRuleThatLogosdRefuses();
+    anAppWhoseContractNobodyCanRead();
     withoutAReader();
     theProvidersOfFormerInstances();
     whatTheReaderSays();
@@ -1405,6 +1583,8 @@ int main() {
     theListOfStates();
     anEndAfterEachStep();
     theWayBackOnDisk();
+    theRulesOnDisk();
+    anEndAmongTheRules();
     aSessionInUse();
     std::cout << "tst_session_renewal: ALL PASSED\n";
 }

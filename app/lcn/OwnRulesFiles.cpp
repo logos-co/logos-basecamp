@@ -1,0 +1,259 @@
+#include "OwnRulesFiles.h"
+
+#include <logos/sdk/cbor.hpp>
+
+#include <algorithm>
+#include <initializer_list>
+#include <string_view>
+#include <utility>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+#endif
+
+namespace logos::ownrules {
+
+using logos::sdk::cbor::Entry;
+using logos::sdk::cbor::Kind;
+using logos::sdk::cbor::Value;
+
+namespace {
+
+constexpr std::uint64_t kForm = 1u;
+
+Entry entry(std::string_view key, Value value) { return Entry{Value::text(key), std::move(value)}; }
+
+// Another field, one that is missing or one of another kind makes the whole file unknown.
+class Fields {
+public:
+    Fields(const Value& v, std::initializer_list<const char*> names) : m_v(v), m_ok(v.is(Kind::Map) && v.entries().size() == names.size()) {
+        for (const char* n : names) m_ok = m_ok && v.find(n);
+    }
+    std::string text(const char* name) {
+        const Value* f = at(name, Kind::Text);
+        return f ? std::string(f->text_view()) : std::string();
+    }
+    std::uint32_t count(const char* name) {
+        const Value* f = at(name, Kind::Uint);
+        m_ok = m_ok && f->arg() <= UINT32_MAX;
+        return m_ok ? static_cast<std::uint32_t>(f->arg()) : 0u;
+    }
+    bool yes(const char* name) {
+        const Value* f = at(name, Kind::Bool);
+        return f && f->as_bool();
+    }
+    const std::vector<Value>& items(const char* name) {
+        static const std::vector<Value> none;
+        const Value* f = at(name, Kind::Array);
+        return f ? f->items() : none;
+    }
+    const std::vector<Entry>& entries(const char* name) {
+        static const std::vector<Entry> none;
+        const Value* f = at(name, Kind::Map);
+        return f ? f->entries() : none;
+    }
+    void require(bool yes) { m_ok = m_ok && yes; }
+    bool ok() const { return m_ok; }
+
+private:
+    const Value* at(const char* name, Kind kind) {
+        const Value* f = m_ok ? m_v.find(name) : nullptr;
+        m_ok = f && f->is(kind);
+        return m_ok ? f : nullptr;
+    }
+    const Value& m_v;
+    bool m_ok;
+};
+
+bool isHex(std::string_view s, std::size_t digits) {
+    return s.size() == digits && s.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+}
+
+Value texts(const auto& all) {
+    std::vector<Value> out;
+    for (const std::string& one : all) out.push_back(Value::text(one));
+    return Value::array(std::move(out));
+}
+
+}  // namespace
+
+Bytes encodeApps(const std::vector<SeenApp>& apps) {
+    std::vector<Value> all;
+    for (const SeenApp& a : apps) {
+        std::vector<Entry> contracts;
+        for (const auto& [name, root] : a.contracts) contracts.push_back(entry(name, Value::text(root)));
+        all.push_back(Value::map({entry("contracts", Value::map(std::move(contracts))), entry("installed", Value::boolean(a.installed)),
+                                  entry("modules", texts(a.modules)), entry("package", Value::text(a.package)),
+                                  entry("signer", Value::text(a.signer)), entry("version", Value::text(a.version))}));
+    }
+    return logos::sdk::cbor::encode(Value::map({entry("apps", Value::array(std::move(all))), entry("form", Value::uint(kForm))}));
+}
+
+std::optional<std::vector<SeenApp>> decodeApps(std::span<const std::uint8_t> bytes) {
+    const auto v = logos::sdk::cbor::decode(bytes);
+    if (!v) return std::nullopt;
+    Fields file(*v, {"apps", "form"});
+    file.require(file.count("form") == kForm);
+    std::vector<SeenApp> out;
+    for (const Value& item : file.items("apps")) {
+        Fields f(item, {"contracts", "installed", "modules", "package", "signer", "version"});
+        SeenApp a{f.text("package"), f.text("version"), f.text("signer"), f.yes("installed"), {}, {}};
+        f.require(!a.package.empty() && (a.signer.empty() || isHex(a.signer, 96u)));
+        for (const Value& m : f.items("modules")) {
+            f.require(m.is(Kind::Text) && !m.text_view().empty());
+            if (f.ok()) a.modules.emplace_back(m.text_view());
+        }
+        for (const Entry& c : f.entries("contracts")) {
+            f.require(c.key.is(Kind::Text) && !c.key.text_view().empty() && c.value.is(Kind::Text) && isHex(c.value.text_view(), 64u));
+            if (f.ok()) a.contracts.emplace(c.key.text_view(), c.value.text_view());
+        }
+        if (!f.ok()) return std::nullopt;
+        out.push_back(std::move(a));
+    }
+    return file.ok() ? std::optional(std::move(out)) : std::nullopt;
+}
+
+Bytes encodeState(const State& s) {
+    std::vector<Entry> apps, denied;
+    for (const auto& [name, a] : s.lasting.apps)
+        apps.push_back(entry(name, Value::map({entry("another", Value::uint(a.another)), entry("former", Value::uint(a.former)),
+                                               entry("one_version", Value::uint(a.oneVersion)), entry("several", Value::uint(a.several)), entry("stay", Value::uint(a.stay)),
+                                               entry("unknown", Value::uint(a.unknown)), entry("wait", Value::uint(a.wait))})));
+    for (const auto& [name, roots] : s.denied) denied.push_back(entry(name, texts(roots)));
+    return logos::sdk::cbor::encode(Value::map({
+        entry("apps", Value::map(std::move(apps))),
+        entry("as_before", Value::uint(s.lasting.asBefore)),
+        entry("at", Value::text(s.at)),
+        entry("back_again", Value::uint(s.backAgain)),
+        entry("denied", Value::map(std::move(denied))),
+        entry("form", Value::uint(kForm)),
+        entry("gone", Value::uint(s.gone)),
+        entry("refused", Value::uint(s.lasting.refused)),
+        entry("taken", Value::uint(s.taken)),
+    }));
+}
+
+std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
+    const auto v = logos::sdk::cbor::decode(bytes);
+    if (!v) return std::nullopt;
+    Fields file(*v, {"apps", "as_before", "at", "back_again", "denied", "form", "gone", "refused", "taken"});
+    file.require(file.count("form") == kForm);
+    State s;
+    s.at = file.text("at");
+    for (const Entry& e : file.entries("apps")) {
+        Fields f(e.value, {"another", "former", "one_version", "several", "stay", "unknown", "wait"});
+        const State::ForApp a{f.count("stay"), f.count("one_version"), f.count("wait"), f.count("another"), f.count("several"),
+                              f.count("unknown"), f.count("former")};
+        if (!f.ok() || !e.key.is(Kind::Text) || e.key.text_view().empty()) return std::nullopt;
+        s.lasting.apps.emplace(e.key.text_view(), a);
+    }
+    s.lasting.asBefore = file.count("as_before");
+    s.lasting.refused = file.count("refused");
+    s.taken = file.count("taken");
+    s.gone = file.count("gone");
+    s.backAgain = file.count("back_again");
+    for (const Entry& e : file.entries("denied")) {
+        if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Array)) return std::nullopt;
+        auto& roots = s.denied[std::string(e.key.text_view())];
+        for (const Value& root : e.value.items()) {
+            if (!root.is(Kind::Text) || !isHex(root.text_view(), 64u)) return std::nullopt;
+            roots.emplace(root.text_view());
+        }
+    }
+    return file.ok() ? std::optional(std::move(s)) : std::nullopt;
+}
+
+#if defined(_WIN32)
+Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why) {
+    const HANDLE h = ::CreateFileW(file.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD e = ::GetLastError();
+        why = file.string() + " cannot be opened: Windows error " + std::to_string(e);
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? Found::No : Found::Unfit;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool regular = ::GetFileType(h) == FILE_TYPE_DISK && ::GetFileInformationByHandle(h, &info) &&
+                         (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0;
+    Bytes all(kMostBytes + 1u);
+    std::size_t size = 0;
+    bool read = regular;
+    for (DWORD got = 1; read && got != 0 && size < all.size(); size += got)
+        read = ::ReadFile(h, all.data() + size, static_cast<DWORD>(all.size() - size), &got, nullptr) != 0;
+    ::CloseHandle(h);
+    if (!read || size > kMostBytes) {
+        why = file.string() + (!regular ? " is not a regular file" : !read ? " cannot be read" : " is too large");
+        return Found::Unfit;
+    }
+    all.resize(size);
+    out = std::move(all);
+    return Found::Yes;
+}
+#else
+Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why) {
+    const auto unfit = [&why](const std::filesystem::path& what, const std::string& how) {
+        why = what.string() + how;
+        return Found::Unfit;
+    };
+    // Who can write into the folder can replace the file.
+    struct stat st {};
+    const std::filesystem::path folder = file.parent_path();
+    if (::lstat(folder.c_str(), &st) != 0) return unfit(folder, std::string(" cannot be read: ") + std::strerror(errno));
+    if (!S_ISDIR(st.st_mode) || st.st_uid != ::geteuid() || (st.st_mode & 0022) != 0)
+        return unfit(folder, " is not a folder that this account alone can change");
+    const int fd = ::open(file.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOENT) return Found::No;
+        return unfit(file, errno == ELOOP ? " is a link" : std::string(" cannot be opened: ") + std::strerror(errno));
+    }
+    Bytes all(kMostBytes + 1u);
+    std::size_t size = 0;
+    std::string wrong;
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) wrong = " is not a regular file";
+    else if (st.st_uid != ::geteuid()) wrong = " belongs to another account";
+    else if ((st.st_mode & 07777) != 0600) wrong = " can be read or changed by others, or has other rights than 0600";
+    while (wrong.empty() && size < all.size()) {
+        const ssize_t got = ::read(fd, all.data() + size, all.size() - size);
+        if (got == 0) break;
+        if (got < 0 && errno != EINTR) wrong = std::string(" cannot be read: ") + std::strerror(errno);
+        if (got > 0) size += static_cast<std::size_t>(got);
+    }
+    ::close(fd);
+    if (wrong.empty() && size > kMostBytes) wrong = " is larger than " + std::to_string(kMostBytes) + " bytes";
+    if (!wrong.empty()) return unfit(file, wrong);
+    all.resize(size);
+    out = std::move(all);
+    return Found::Yes;
+}
+#endif
+
+std::optional<std::string> primaryRoot(std::span<const std::uint8_t> description) {
+    const auto v = logos::sdk::cbor::decode(description);
+    const Value* documents = v && v->is(Kind::Map) ? v->find("documents") : nullptr;
+    if (!documents || !documents->is(Kind::Array)) return std::nullopt;
+    for (const Value& d : documents->items()) {
+        const Value *place = d.find("place"), *root = d.find("root");
+        if (!place || !place->is(Kind::Text) || place->text_view() != "primary") continue;
+        if (!root || !root->is(Kind::Bytes) || root->data().size() != 32u) return std::nullopt;
+        std::string hex;
+        for (const std::uint8_t b : root->data()) (hex += "0123456789abcdef"[b >> 4u]) += "0123456789abcdef"[b & 15u];
+        return hex;
+    }
+    return std::nullopt;
+}
+
+std::filesystem::path contractFile(const std::filesystem::path& session, const std::string& root) {
+    return session / kContracts / (root + ".lcnbd");
+}
+
+}  // namespace logos::ownrules

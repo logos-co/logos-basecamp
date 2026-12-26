@@ -1,5 +1,7 @@
 #include "RenewSession.h"
 
+#include "../app/lcn/OwnRulesFiles.h"
+
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -38,12 +40,6 @@ std::optional<Bytes> read(const fs::path& p) {
 void drop(const fs::path& p) {
     std::error_code ec;
     fs::remove(p, ec);
-}
-
-std::string saidBy(const ProcessResult& r) {
-    std::string s = r.stdErr.empty() ? r.stdOut : r.stdErr;
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
-    return s.empty() ? "exit status " + std::to_string(r.exitCode) : messageOf(s);
 }
 
 std::string now() {
@@ -140,7 +136,62 @@ bool RenewSession::giveConfiguration(const std::string& verb, const Bytes& confi
     return r.exitCode == 0;
 }
 
-RenewSession::Outcome RenewSession::renew(RenewalInput in) {
+bool RenewSession::keepContracts(const ForOwnRules& own, std::map<std::string, std::string>& roots, std::string* why) {
+    if (own.contracts.empty()) return true;
+    if (!files_.folder(session_ / ownrules::kContracts)) {
+        *why = "cannot make " + (session_ / ownrules::kContracts).string();
+        return false;
+    }
+    for (const auto& [name, file] : own.contracts) {
+        const auto description = read(file);
+        const auto root = description ? ownrules::primaryRoot(*description) : std::nullopt;
+        if (!root) {
+            *why = file.string() + " does not describe a contract";
+            return false;
+        }
+        roots[name] = *root;
+        const fs::path kept = ownrules::contractFile(session_, *root);
+        if (read(kept) == description) continue;   // also one in an older form is written again
+        if (!files_.write(kept, *description)) {
+            *why = "cannot write " + kept.string();
+            return false;
+        }
+    }
+    return true;
+}
+
+bool RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& said) {
+    const fs::path file = session_ / ownrules::kState;
+    ownrules::State state;
+    state.at = now();
+    state.lasting = {plan.own.news, plan.own.asBefore, static_cast<std::uint32_t>(plan.refusedOwn.size())};
+    state.taken = static_cast<std::uint32_t>(plan.taken.size());
+    state.gone = static_cast<std::uint32_t>(plan.rulesByHand);
+    state.backAgain = static_cast<std::uint32_t>(plan.backAgain.size());
+    state.denied = plan.denied;
+    Bytes bytes;
+    std::string ignored;
+    const auto before = ownrules::readPrivate(file, bytes, ignored) == ownrules::Found::Yes ? ownrules::decodeState(bytes) : std::nullopt;
+    if (!files_.write(file, ownrules::encodeState(state))) return false;
+
+    for (const std::string& line : plan.taken)
+        said.push_back("A rule that forbids something was set in this session's configuration by hand. It is in own-changes now and holds:\n  " + line);
+    for (const std::string& line : plan.gone)
+        said.push_back((plan.rulesByHand > 0u ? "A rule that was set in this session's configuration by hand does not hold any more"
+                                              : "A rule of this session's configuration does not hold any more. An older Logos Basecamp wrote it, or somebody by hand") +
+                       std::string(". To have it again, put it into own-changes:\n  ") + line);
+    for (const std::string& line : plan.backAgain)
+        said.push_back("A rule of Logos Basecamp that was taken out of this session's configuration by hand is there again. "
+                       "To forbid what it allows, put this into own-changes:\n  " + line);
+    said.insert(said.end(), plan.byName.begin(), plan.byName.end());
+    said.insert(said.end(), plan.uncovered.begin(), plan.uncovered.end());
+    if (before && before->lasting == state.lasting) return true;   // it was said when it became so
+    for (const std::string& line : plan.refusedOwn) said.push_back("logosd does not take this rule, so it does not hold:\n  " + line);
+    said.insert(said.end(), plan.own.said.begin(), plan.own.said.end());
+    return true;
+}
+
+RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& own) {
     Outcome out;
     const auto refuse = [&out](std::string why) {
         out.busy = why.find(kInUse) != std::string::npos;
@@ -161,16 +212,39 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
     drop(session_ / kNextMark);
     drop(session_ / kNextConfig);
     in.states = [this](std::string* why) { return states(why); };
-    in.shown = [this](const std::string& instance, std::string* why) { return shown(instance, why); };
+    std::optional<std::vector<InstanceState>> all;   // no logosd runs, so it stays the same
+    in.shown = [this, &all](const std::string& instance, std::string* why) {
+        if (!instance.empty()) return shown(instance, why);
+        if (!all) all = shown("", why);
+        return all;
+    };
     in.fits = [this](const Bytes& config, std::string* why) { return giveConfiguration("check", config, why); };
+
+    std::string why;
+    if (!keepContracts(own, in.contracts, &why)) return refuse(why);
+    OwnRulesReader reader(session_, own.reader, logosctl_, files_, run_);
+    reader.instances = [&in](std::string* w) { return in.shown("", w); };
+    in.apps = [&reader](const OwnNames& names, std::string* w) { return reader.apps(names, w); };
+    if (reader.there()) in.own = reader.functions();
+    in.now = now();
+    std::error_code ec;
+    if (!reader.there() && fs::exists(session_ / ownrules::kOwnChanges, ec))
+        out.said.push_back("own-changes is not read: this Logos Basecamp cannot do that on this system yet. Its rules do not hold");
 
     const Renewal plan = planRenewal(in);
     if (!plan.refused.empty()) return refuse(plan.refused);
+    // Before the configuration, so that a deny is never in neither of the two.
+    if (bool changed = false; !plan.addToOwn.empty() && !reader.add(plan.addToOwn, &changed, &why)) {
+        out.busy = changed;
+        out.refused = "Your own rules cannot be written: " + why + "\nNothing was changed.";
+        return out;
+    }
     out.names = plan.mark.names;
     const Bytes mark = encodeMark(plan.mark);
     if (!plan.write) {
         if (read(session_ / kMark) != mark && !files_.write(session_ / kMark, mark))
             return refuse("cannot write " + (session_ / kMark).string());
+        if (!tellOwnRules(plan, out.said)) return refuse("cannot write " + (session_ / ownrules::kState).string());
         return out;
     }
 
@@ -182,15 +256,15 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
         if (!files_.folder(folder) || !files_.write(file, *held)) return refuse("cannot write " + file.string());
         kept = file.string();
     }
-    std::string why;
     if (!files_.write(session_ / kNextMark, mark)) return refuse("cannot write " + (session_ / kNextMark).string());
     if (!giveConfiguration("set", plan.mark.held, &why)) {
         drop(session_ / kNextMark);
         if (!kept.empty()) drop(kept);
         return refuse("logosd does not take this package's configuration: " + why);
     }
-    std::error_code ec;
     fs::rename(session_ / kNextMark, session_ / kMark, ec);   // if it stays beside, the next start moves it
+    // Without it the shell would hold back each app that is installed now, and no rule is less.
+    if (!tellOwnRules(plan, out.said)) out.said.push_back("cannot write " + (session_ / ownrules::kState).string());
 
     if (!plan.renewed.empty()) {
         std::string line = "Updated to " + in.version + ": " + std::to_string(plan.renewed.size()) + " built-in part" +
@@ -209,11 +283,8 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in) {
     if (!plan.leftOut.empty())
         out.said.push_back("Left out, since this version does not take what was set: " + listed(plan.leftOut) +
                            ". A setting is the version's own now, and a permission is denied.");
-    out.leftOut = static_cast<std::uint32_t>(plan.rulesByHand + plan.leftOut.size());
+    out.leftOut = static_cast<std::uint32_t>(plan.leftOut.size());
     if (!kept.empty()) out.said.push_back("The configuration that this session had is kept in " + kept);
-    if (plan.rulesByHand > 0u)
-        out.said.push_back(std::to_string(plan.rulesByHand) + " access rule" + (plan.rulesByHand == 1u ? "" : "s") +
-                           " in it that no Logos Basecamp wrote no longer hold" + (plan.rulesByHand == 1u ? "s" : ""));
     return out;
 }
 

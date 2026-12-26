@@ -1163,6 +1163,21 @@ static int startBasecamp(int argc, char** argv) {
         return out;
     };
 
+    // What a line of the person's own access rules can name of the contracts here.
+    logos::launcher::RenewSession::ForOwnRules ownRules;
+    if (const fs::path reader = binDir / (std::string("own-rules-reader") + kExeExt); fs::exists(reader)) ownRules.reader = reader.string();
+    for (const auto& [name, file] : std::vector<std::pair<std::string, fs::path>>{
+             {"basecamp_shell", contractsDir / "basecamp_shell.lcnbd"},
+             {"basecamp_shell_link", contractsDir / "basecamp_shell_link.lcnbd"},
+             {"intents_module", prefix / "lib" / "logos-core" / "logos_intents_module.lcnbd"},
+             {"lcn.storage_fetch", contractsDir / "lcn_NS_storage_fetch.lcnbd"},
+             {"lcn_local_store", shareRoot / "logos-core" / "lcn_local_store" / "lcn_local_store.lcnbd"},
+             {"logos_package_manager", contractsDir / "logos_package_manager.lcnbd"},
+         })
+        if (fs::exists(file)) ownRules.contracts[name] = file;
+    for (const auto& app : spec.builtInQ5Views)
+        ownRules.contracts[app.backendInstance] = fs::path(app.resourceDir) / "backend.lcnbd";
+
     std::string packageManagerRoot;   // hex; the package names it only for its managers' screens
     if (!builtInPmReaders.empty() && spec.packageManager.has_value()) {
         const fs::path pmLcnbdPath = contractsDir / "logos_package_manager.lcnbd";
@@ -1547,7 +1562,7 @@ static int startBasecamp(int argc, char** argv) {
             package.linkRoot = *linkRootHex;
             package.packageManagerRoot = packageManagerRoot;
             package.startFresh = startFresh;
-            renewed = renewal.renew(std::move(package));
+            renewed = renewal.renew(std::move(package), ownRules);
         }
         if (stopped()) return endStopped();
         if (!renewed.busy && !renewed.refused.empty()) {
