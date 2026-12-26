@@ -864,6 +864,12 @@ void testD2CtlWireRoundTrips() {
     assert(hgRes->groups[0].host_pid.value_or(0u) == 4242u);
     assert(hgRes->groups[0].runtime_admissions.size() == 1);
     assert(hgRes->groups[0].runtime_admissions[0].module == "storage_ui_view");
+    std::array<std::uint8_t, 48> admittedSigner, anotherSigner;
+    admittedSigner.fill(0xAB);
+    anotherSigner.fill(0xAC);
+    assert(hgRes->groups[0].admits("storage_ui_view", admittedSigner));
+    assert(!hgRes->groups[0].admits("storage_ui_view", anotherSigner));  // another version, signed by another key
+    assert(!hgRes->groups[0].admits("chat_ui_view", admittedSigner));
 
     const Value cqCmd = DaemonCtlClient::buildClearGroupQuarantineCommand("ui", "bad_view");
     assert(cqCmd.find("op")->text_view() == "clear-group-quarantine");

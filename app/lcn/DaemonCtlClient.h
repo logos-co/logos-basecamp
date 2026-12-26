@@ -202,6 +202,13 @@ struct HostGroupInfo {
     std::vector<HostGroupAdmissionInfo> runtime_admissions;
     std::vector<HostGroupLiveMember> live_members;
     std::vector<HostGroupQuarantineInfo> quarantined;
+
+    // The daemon admits a module of one signer: the same module of another one is not a member.
+    bool admits(const std::string& module, const std::array<std::uint8_t, 48>& signer) const {
+        for (const HostGroupAdmissionInfo& a : runtime_admissions)
+            if (a.module == module && a.signer == signer) return true;
+        return false;
+    }
 };
 
 struct HostGroupsResult {

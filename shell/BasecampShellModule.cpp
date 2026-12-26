@@ -520,7 +520,7 @@ private:
 
                 // Package-backed third-party view: verify D2 group `"ui"` admission before starting!
                 self->m_runtime->queryUiGroupAsync(
-                    [self, viewMod](bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err) {
+                    [self](bool ok, std::optional<logos::lcn::HostGroupInfo> info, const QString& err) {
                         if (!self) return;
                         if (!ok || !info) {
                             emit self->surfaceFailed(
@@ -529,41 +529,50 @@ private:
                                     .arg(err.isEmpty() ? QStringLiteral("unavailable") : err));
                             return;
                         }
-                        const std::string wantMod = viewMod.toStdString();
-                        const bool admitted = std::any_of(
-                            info->runtime_admissions.begin(), info->runtime_admissions.end(),
-                            [&wantMod](const logos::lcn::HostGroupAdmissionInfo& a) { return a.module == wantMod; });
-                        if (admitted) {
-                            self->startAdmittedView();
-                            return;
-                        }
-                        self->promptWindowShareTrust(*info);
+                        self->readInstalledPackage(std::move(*info));
                     });
             });
     }
 
-    void promptWindowShareTrust(const logos::lcn::HostGroupInfo& groupInfo) {
-        // The verified signer and the manifest root, both from the Package Manager's record: without
-        // either there is nothing to ask the person about.
-        QString why;
-        const QVariantList records = m_core ? m_core->listInstalledPackages(&why) : QVariantList();
-        const auto seen =
-            logos::lcn::installedInspection(records, m_packageName, m_packageVersion, why.isEmpty() ? &why : nullptr);
-        if (!seen) {
-            emit surfaceFailed(m_appName, QStringLiteral("%1 cannot share Logos Basecamp's window: %2").arg(m_appName, why));
+    // The verified signer and the manifest root, both from the Package Manager's record: an admission holds
+    // for one signer's module, and without either there is nothing to ask the person about.
+    void readInstalledPackage(logos::lcn::HostGroupInfo groupInfo) {
+        QPointer<FormBSurfaceHost> self(this);
+        // On a thread that the shell waits for at quit: the Package Manager may take its time.
+        logos::lcn::workers::start([self, core = m_core, package = m_packageName, version = m_packageVersion,
+                                    groupInfo = std::move(groupInfo)]() mutable {
+            QString why;
+            const QVariantList records = core ? core->listInstalledPackages(&why) : QVariantList();
+            auto seen = logos::lcn::installedInspection(records, package, version, why.isEmpty() ? &why : nullptr);
+            QMetaObject::invokeMethod(qApp, [self, groupInfo = std::move(groupInfo), seen = std::move(seen), why]() {
+                if (!self || !self->m_container) return;   // closed meanwhile
+                if (!seen) {
+                    emit self->surfaceFailed(
+                        self->m_appName,
+                        QStringLiteral("%1 cannot share Logos Basecamp's window: %2").arg(self->m_appName, why));
+                    return;
+                }
+                self->startOrAsk(groupInfo, *seen);
+            }, Qt::QueuedConnection);
+        });
+    }
+
+    void startOrAsk(const logos::lcn::HostGroupInfo& groupInfo, const logos::lcn::PackageInspection& seen) {
+        std::array<std::uint8_t, 48> signer48{};
+        std::memcpy(signer48.data(), seen.signerPublicKey.constData(), signer48.size());
+        std::array<std::uint8_t, 32> manifestRoot{};
+        std::memcpy(manifestRoot.data(), seen.commitment.valueRoot.constData(), manifestRoot.size());
+        if (groupInfo.admits(m_viewModule.toStdString(), signer48)) {
+            startAdmittedView();
             return;
         }
-        std::array<std::uint8_t, 48> signer48{};
-        std::memcpy(signer48.data(), seen->signerPublicKey.constData(), signer48.size());
-        std::array<std::uint8_t, 32> manifestRoot{};
-        std::memcpy(manifestRoot.data(), seen->commitment.valueRoot.constData(), manifestRoot.size());
 
         logos::dialogs::WindowShareDialogSpec dspec;
         dspec.groupName = QString::fromStdString(groupInfo.name.empty() ? std::string("ui") : groupInfo.name);
         dspec.moduleName = m_viewModule;
         dspec.packageName = m_packageName;
         dspec.packageVersion = m_packageVersion;
-        dspec.verifiedSignerFingerprint = QString::fromLatin1(seen->signerPublicKey.toHex().left(32)) + QStringLiteral("...");
+        dspec.verifiedSignerFingerprint = QString::fromLatin1(seen.signerPublicKey.toHex().left(32)) + QStringLiteral("...");
         dspec.restartRequired = groupInfo.host_alive;
 
         auto* dlg = new logos::dialogs::TrustedWindowShareDialog(dspec, m_parentWindow, m_hostTable);
