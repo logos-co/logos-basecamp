@@ -195,20 +195,32 @@ private slots:
     void anAppShownAgainLosesItsStoppedPanel()
     {
         WorkspaceArea ws;
+        ws.resize(800, 600);
+        ws.show();
         QWidget* app = makePluginWidget("A");
         ws.addPluginDock(app, "A");
         ws.addPluginDock(makePluginWidget("B"), "B");   // the person is in another app
+        processDeferred();
+        const auto tabInFront = [&ws] {
+            const QTabBar* bar = tabBarOf(ws);
+            return bar ? bar->tabText(bar->currentIndex()) : QString();
+        };
+        ws.activatePluginDock(QStringLiteral("B"));
+        processDeferred();
+        QCOMPARE(tabInFront(), QString("B"));
         const QPointer<QWidget> panel = new QWidget;
         QVERIFY(ws.showStoppedPanel(app, panel));
+        processDeferred();
         QVERIFY(app->isHidden() && !panel->isHidden());
 
-        QSignalSpy active(&ws, &WorkspaceArea::activeAppChanged);
         QVERIFY(!ws.addPluginDock(app, "A"));
         processDeferred();
         QCOMPARE(dockCount(ws), 2);   // which deletes what waits for it
         QVERIFY(!panel);
-        for (const auto& change : active) QCOMPARE(change.at(0).toString(), QString("B"));   // and stays there
+        QCOMPARE(tabInFront(), QString("B"));   // and stays there
         QVERIFY(ws.addPluginDock(app, "A"));   // no panel: it is shown
+        processDeferred();
+        QCOMPARE(tabInFront(), QString("A"));
         QVERIFY(!app->isHidden());
         QCOMPARE(ws.nameForWidget(app), QString("A"));
     }
