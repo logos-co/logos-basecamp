@@ -22,11 +22,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798266572,
-        "narHash": "sha256-mT9f3Dw7NQLpx7hz4wKB5nBIMZHbOvHko9xzszuHC1I=",
+        "lastModified": 1798270295,
+        "narHash": "sha256-f614K34APxfRKPFvFp2aMKB3jQgMYhzAYBu34umUYL4=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "ce551c3484206ff1aae451bf619d147d83864ede",
+        "rev": "5f82254628abefc44087b1356a747527b1ba79d0",
         "type": "github"
       },
       "original": {
@@ -62,11 +62,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798266572,
-        "narHash": "sha256-mT9f3Dw7NQLpx7hz4wKB5nBIMZHbOvHko9xzszuHC1I=",
+        "lastModified": 1798270295,
+        "narHash": "sha256-f614K34APxfRKPFvFp2aMKB3jQgMYhzAYBu34umUYL4=",
         "owner": "logos-co",
         "repo": "basecamp-installer-common",
-        "rev": "ce551c3484206ff1aae451bf619d147d83864ede",
+        "rev": "5f82254628abefc44087b1356a747527b1ba79d0",
         "type": "github"
       },
       "original": {
@@ -152,11 +152,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798178519,
-        "narHash": "sha256-+53sJWmvZouinegYOz1cgcNFVpv2nnZFZ+lboKidulo=",
+        "lastModified": 1798272389,
+        "narHash": "sha256-+eWAJe7oRxpf73yTNBINKnj2jL6di7AfY2+ZnxyTn34=",
         "owner": "dlipicar",
         "repo": "logos-app-manager-ui",
-        "rev": "90829df7fdfa1084b1e1d8a0a9b7065ea26fd200",
+        "rev": "8ba5c9862507cdde3f3d49c3d7e5889ec39cbf9b",
         "type": "github"
       },
       "original": {
@@ -195,11 +195,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798178233,
-        "narHash": "sha256-6qFf0wNcApKb14FWFvYEjPDGdKZQ/bce/6E1q8qiafU=",
+        "lastModified": 1798271030,
+        "narHash": "sha256-k7vxmlZmgkmuNJDUEXPu8wR+Oefmv6JRAP0e8UcIDW0=",
         "owner": "dlipicar",
         "repo": "logos-blockchain-ui",
-        "rev": "440d249dc6f01d75137a3ce2da5a50c56845fb33",
+        "rev": "849f0398f5d7dcf83692a2f7551ba37e52c679cb",
         "type": "github"
       },
       "original": {
@@ -390,11 +390,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798179839,
-        "narHash": "sha256-BTmLtHNF4jC4UqKW4Z9hY9EGkKW46LSL9g9CNAeEjTg=",
+        "lastModified": 1798271031,
+        "narHash": "sha256-43wb2K5+dMeLS0mKavmqqkRFRxaUe4ATHe30LgeU/dc=",
         "owner": "dlipicar",
         "repo": "logos-delivery-demo",
-        "rev": "55453e492e3772e5843ea026833fa2c695b009dc",
+        "rev": "793e1878f80ab553e820dd4ec57496beaabcf4e4",
         "type": "github"
       },
       "original": {
@@ -1637,11 +1637,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798178527,
-        "narHash": "sha256-Xni3Qer5WjIaCr7JkfZD35qqeusy7G2hW1chSoibYs4=",
+        "lastModified": 1798272390,
+        "narHash": "sha256-aWcdDowRjvECuILP5iKbxMzUd8LnJxkSnEJpcedvU/A=",
         "owner": "dlipicar",
         "repo": "logos-package-manager-ui",
-        "rev": "96e13f2c17def2dd5884c539b34851888d383904",
+        "rev": "68034c837fa0713516fc017ef66323ae1bc42b8c",
         "type": "github"
       },
       "original": {
@@ -2284,11 +2284,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798178231,
-        "narHash": "sha256-jN5BCjJ9QusDeQ7lcFsmoG91358Pdb0WHYxGwZKNjfw=",
+        "lastModified": 1798271029,
+        "narHash": "sha256-ZdClqwxBL82FSLfoOxY0FkuY81R5fJnu0K3KJV35i6o=",
         "owner": "dlipicar",
         "repo": "logos-storage-ui",
-        "rev": "dd90fbfd49c66809b04e0ec1fcc1de6ff0c03f5b",
+        "rev": "e6bf0742e282d5dafb4610dd8d5417f11cda5c6c",
         "type": "github"
       },
       "original": {
@@ -3719,11 +3719,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798178232,
-        "narHash": "sha256-BA4Ieib6xwT1P0cf0/efkIe1lviH/QWXi8u3Ct9L2xE=",
+        "lastModified": 1798271030,
+        "narHash": "sha256-F2/V+U7uNL17axJ500EhOQrfvTMhkcOwh/lWlC6J9LA=",
         "owner": "dlipicar",
         "repo": "openmetrics-ui",
-        "rev": "5abcbb6aa77172b5d3153b2d7ceb27565d70e9da",
+        "rev": "80224ad833e70492f84bb2d1aff9bf2d77a28005",
         "type": "github"
       },
       "original": {
