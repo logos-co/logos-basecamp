@@ -23,6 +23,10 @@ add_library(basecamp_launcher_core STATIC
     LinkDelivery.cpp
     OwnDaemon.h
     OwnDaemon.cpp
+    RenewSession.h
+    RenewSession.cpp
+    SessionRenewal.h
+    SessionRenewal.cpp
     ../app/lcn/DaemonCtlClient.h
     ../app/lcn/DaemonCtlClient.cpp
 )
@@ -50,6 +54,8 @@ option(BASECAMP_LINUX_FORM_B "Build Linux Form B (non-Wayland shared host group 
 add_executable(LogosBasecamp
     ${LAUNCHER_SOURCES}
 )
+set(BASECAMP_VERSION "" CACHE STRING "This package's version, as a message names it")
+target_compile_definitions(LogosBasecamp PRIVATE BASECAMP_VERSION="${BASECAMP_VERSION}")
 if(BASECAMP_LINUX_FORM_B)
     target_compile_definitions(LogosBasecamp PRIVATE LOGOS_LINUX_FORM_B=1)
 endif()

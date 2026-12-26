@@ -1,9 +1,10 @@
-# How a start of Basecamp ends, by Ctrl+C or by a failure (tests/b1/launcher_end/launcher_end.py).
-{ pkgs, src, appPkg, name ? "launcher-end-test" }:
+# How a start of Basecamp ends, by Ctrl+C or by a failure (tests/b1/launcher_end/launcher_end.py), and what a start
+# makes of a session that another package made (launcher_renew.py there).
+{ pkgs, src, appPkg, name ? "launcher-end-test", script ? "launcher_end" }:
 
 pkgs.runCommand "logos-basecamp-${name}" {
-  nativeBuildInputs = [ pkgs.ps pkgs.python3 ];
+  nativeBuildInputs = [ pkgs.b3sum pkgs.ps pkgs.python3 ];
 } ''
   set -o pipefail
-  python3 -I ${src}/tests/b1/launcher_end/launcher_end.py ${appPkg} "$TMPDIR/le" | tee "$out"
+  python3 -I ${src}/tests/b1/launcher_end/${script}.py ${appPkg} "$TMPDIR/le" | tee "$out"
 ''

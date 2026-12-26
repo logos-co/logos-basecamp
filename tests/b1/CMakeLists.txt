@@ -59,6 +59,26 @@ if(WIN32)
 endif()
 add_test(NAME tst_link_activation COMMAND tst_link_activation)
 
+# 1a. tst_session_renewal: what a start makes of a session that exists (pure C++, no logosd)
+add_executable(tst_session_renewal
+    tst_session_renewal.cpp
+    ../../launcher/DaemonConfigBuilder.cpp
+    ../../launcher/LinkDelivery.cpp
+    ../../launcher/OwnDaemon.cpp
+    ../../launcher/RenewSession.cpp
+    ../../launcher/SessionRenewal.cpp
+    ../../app/lcn/DaemonCtlClient.cpp
+)
+target_include_directories(tst_session_renewal PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+)
+target_link_libraries(tst_session_renewal PRIVATE LogosSdk::sdk)
+if(WIN32)
+    target_link_libraries(tst_session_renewal PRIVATE ws2_32 advapi32 bcrypt)
+endif()
+add_test(NAME tst_session_renewal COMMAND tst_session_renewal)
+
 # 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
 add_executable(tst_consent_prompt
     tst_consent_prompt.cpp

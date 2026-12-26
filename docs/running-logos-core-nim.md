@@ -277,6 +277,7 @@ Matches `launcher/main.cpp`:
 | `--width <px>` / `--height <px>` | Initial shell window dimensions |
 | `--timeout-ms <ms>` | Startup and `wait_window` timeout in milliseconds (default `30000`) |
 | `--no-wait-window` | Skip `basecamp_shell.wait_window` RPC after `logosd` becomes ready |
+| `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" |
 | `--config-only` | Write `daemon-config.cbor` and `trust.cbor` and exit `0` |
 | `--relaunch-ui-group` | Wait for Form B host group `"ui"` to stop, run `logosctl module start basecamp_shell --instance shell`, wait for `wait_window`, and deliver an optional `basecamp://` link |
 | `--help, -h` | Print CLI usage |
@@ -295,5 +296,9 @@ Matches `launcher/main.cpp`:
   - macOS limits `sockaddr_un.sun_path` to 104 bytes and Windows to 108 bytes. Use a short `--session-dir` (e.g., `/tmp/lcn-bc/s` on macOS or `%LOCALAPPDATA%\lcn-bc\s` on Windows).
 - **Managed mode refuses to start ("holds files but no runtime state"):**
   - The session directory is non-empty without `state/store/runtime-state.cbor`. Basecamp never deletes unknown files; move the directory aside or pass a fresh `--session-dir`.
+- **"This session was last used by a newer Logos Basecamp":**
+  - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
+- **"logosd ended", after an update:**
+  - The session has its former configuration again, unless stored state had moved to the new one; the message says which. The former package still starts then. `logs/logosd-starting.log` has `logosd`'s reason.
 - **Blockchain warm restart takes longer than default startup timeout:**
   - Replaying a large chain state on restart can exceed 30 s; raise `runtime.startup_deadline_ms` or pass `--timeout-ms` when starting against a large synced chain.

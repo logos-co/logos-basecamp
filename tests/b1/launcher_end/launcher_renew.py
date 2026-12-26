@@ -1,0 +1,279 @@
+"""What a start makes of a session that another package made, or the same one from another place. Run by
+nix/launcher-end-test.nix, and by hand where a build sandbox has no `ps`; `b3sum` is needed.
+
+    python3 -I launcher_renew.py <Basecamp package> <work directory>"""
+
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from launcher_end import APP, WORK, main, step, until   # noqa: E402
+
+BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
+
+
+# The forms that a session's files have, for each number of `kStoredForms` (launcher/SessionRenewal.h): an older package
+# leaves a session with a higher number alone. A form that is not in the list is new: raise the number and add its list,
+# or, if the packages with the present number read that form too, add it to theirs.
+STORED = {1: {"authority-state.v1", "catalog-kept.v1", "catalog.v1", "daemon-config.v1", "host-groups.v1",
+              "orchestrator-state.v1", "permission-profile.v2", "permission-profile.v3", "runtime-state.v2",
+              "trust-mark.v1"}}
+
+
+def package(number):
+    """The package with other bytes in all of its own modules, as nearly every build has them."""
+    to = os.path.join(WORK, f"p{number}")
+    if os.path.exists(to):
+        return to
+    shutil.copytree(APP, to, symlinks=True)
+    libs = [p for p in glob.glob(to + "/lib/logos-core/lib*") if not os.path.islink(p)]
+    assert len(libs) > 4, libs
+    for lib in libs:
+        if sys.platform == "darwin":
+            subprocess.run(["codesign", "-f", "-s", "-", "-i", f"p{number}." + os.path.basename(lib), lib],
+                           check=True, capture_output=True)
+        else:
+            with open(lib, "ab") as f:
+                f.write(f"p{number}".encode())
+    shell = next(p for p in libs if "libbasecamp_shell." in p)
+    digest = subprocess.run(["b3sum", "--no-names", shell], check=True, capture_output=True, text=True).stdout.strip()
+    meta = glob.glob(to + "/share/logos-basecamp/shell-digest.json")[0]
+    old = json.load(open(meta))["digest"]
+    for p in (meta, to + "/bin/trusted-native.list"):
+        text = open(p).read()
+        assert old in text, p
+        with open(p, "w") as f:
+            f.write(text.replace(old, digest))
+    return to
+
+
+def moved(app):
+    to = f"{app}-{time.monotonic_ns()}"
+    os.rename(app, to)
+    return to
+
+
+def held(session):
+    with open(session.dir + "/daemon-config.cbor", "rb") as f:
+        return f.read()
+
+
+def decoded(b, p=0):
+    """The CBOR item at `p`, and where the next one begins: maps, arrays, text, bytes, whole numbers, true and false."""
+    kind, n = b[p] >> 5, b[p] & 31
+    p += 1
+    if n > 23 and kind != 7:
+        size = 1 << (n - 24)
+        n, p = int.from_bytes(b[p:p + size], "big"), p + size
+    if kind in (2, 3):
+        return (b[p:p + n] if kind == 2 else b[p:p + n].decode()), p + n
+    if kind in (4, 5):
+        items = []
+        for _ in range(n * (kind - 3)):
+            item, p = decoded(b, p)
+            items.append(item)
+        return (items if kind == 4 else dict(zip(items[::2], items[1::2]))), p
+    return {0: n, 1: -1 - n, 7: n == 21}[kind], p
+
+
+def configuration(session):
+    return decoded(held(session))[0]
+
+
+def result(session, *args):
+    return json.loads(session.ctl_out("--json", *args))["result"]
+
+
+def instances(session):
+    """What logosd's configuration names, by the built-in's first name."""
+    names = [m["instance"] for m in configuration(session)["modules"]]
+    return {b: next((n for n in names if n == b or n.startswith(b + "_g")), None) for b in BUILT_INS}
+
+
+def states(session):
+    """The built-ins' state directories that are there."""
+    names = [e["name"] for e in result(session, "state", "list")["entries"] if e["present"]]
+    return sorted(n for n in names if any(n == b or n.startswith(b + "_g") for b in BUILT_INS))
+
+
+def starts(session, app, generation):
+    """A whole start of this package: every built-in runs under this generation's name, with its state."""
+    session.app = app
+    with session.start() as s:
+        assert s.exit(90) == 0, s.said()
+    assert len(session.daemons()) == 1
+    suffix = "" if generation == 1 else f"_g{generation}"
+    listed = {m["instance"]: m for m in result(session, "module", "list")["modules"]}
+    for b in ("shell", "intents", "local_store"):
+        assert listed[b + suffix]["state"] == "ready", listed
+    session.ctl("daemon", "stop", "--wait")
+    session.nothing_left()
+    assert instances(session) == {b: b + suffix for b in BUILT_INS}, instances(session)
+    assert states(session) == ["intents" + suffix, "local_store" + suffix], states(session)
+    assert not os.path.exists(session.dir + "/basecamp-mark-next.cbor")
+
+
+def logged(session):
+    try:
+        return open(session.dir + "/logs/launcher.log").read().splitlines()
+    except FileNotFoundError:
+        return []
+
+
+def test():
+    @step("the same package from another place, as an AppImage is each time")
+    def _(session):
+        app = package(9)
+        starts(session, app, 1)
+        before = held(session)
+        starts(session, moved(app), 1)
+        assert held(session) != before and app.encode() + b"/" not in held(session)
+        before = os.stat(session.dir + "/daemon-config.cbor").st_mtime_ns
+        starts(session, glob.glob(app + "-*")[0], 1)
+        assert os.stat(session.dir + "/daemon-config.cbor").st_mtime_ns == before, "written again for nothing"
+        assert not logged(session), logged(session)
+
+    @step("the number of the stored forms goes with what a session holds")
+    def _(session):
+        starts(session, APP, 1)
+        number = decoded(open(session.dir + "/basecamp-mark.cbor", "rb").read())[0]["stored_forms"]
+        files = [os.path.join(d, f) for d, _, names in os.walk(session.dir + "/state") for f in names]
+        there = b"\n".join(open(f, "rb").read() for f in files) + held(session)
+        forms = {m.decode() for m in re.findall(rb"logos-core-nim\.([a-z-]+\.v\d+)", there)}
+        assert "runtime-state.v2" in forms and not forms - STORED[number], forms - STORED[number]
+        # The built-ins keep nothing in their own directories today. What they come to keep there has a form too.
+        assert not [f for f in files if re.search(r"/state/modules/(intents|local_store|shell|https_fetch)/", f)], files
+
+    @step("three packages in a row, then the first again; what the person set stays")
+    def _(session):
+        starts(session, APP, 1)
+        session.ctl("daemon", "config", "set-runtime", "--shutdown-grace-ms", "9000")
+        for n, app in ((2, package(2)), (3, package(3)), (4, APP)):
+            starts(session, app, n)
+            assert configuration(session)["runtime"]["shutdown_grace_ms"] == 9000
+            assert sum("Updated to " in line for line in logged(session)) == n - 1, logged(session)
+        assert len(os.listdir(session.dir + "/former-configurations")) == 1
+        starts(session, APP, 4)
+
+    def before_set(session):
+        with session.start(HOLD="set", HOLD_S=60) as s:
+            s.held()
+            session.killed(s)
+
+    def after_set(session):
+        with session.start(AFTER="set") as s:
+            s.held()
+            session.killed(s)
+
+    def as_logosd_starts(session):
+        with session.start() as s:
+            session.daemon()
+            session.killed(s)
+
+    def once_logosd_answers(session):   # the states have moved
+        with session.start(HOLD="wait_window", HOLD_S=60) as s:
+            s.held()
+            session.daemon()
+            session.killed(s)
+
+    for end, wrote in ((before_set, False), (after_set, True), (as_logosd_starts, True), (once_logosd_answers, True)):
+        for then, app in (("the same package", 2), ("the one before it", 1), ("a third one", 3)):
+            @step(f"an update that ends {end.__name__.replace('_', ' ')}, then a start of {then}")
+            def _(session, end=end, wrote=wrote, then=app):
+                starts(session, APP, 1)
+                before = held(session)
+                session.app = package(2)
+                end(session)
+                until(10, "nothing runs", lambda: not session.daemons())
+                assert (held(session) != before) == wrote
+                session.app = APP if then == 1 else package(then)
+                with session.start() as s:
+                    assert s.exit(90) == 0, s.said()
+                session.ctl("daemon", "stop", "--wait")
+                session.nothing_left()
+                # The state is where the running name is, and under that one alone.
+                now = instances(session)
+                assert states(session) == [now["intents"], now["local_store"]], (now, states(session))
+
+    @step("logosd refuses the new configuration: the former one is back")
+    def _(session):
+        starts(session, APP, 1)
+        before = held(session)
+        session.app = package(2)
+        os.rename(session.app + "/bin/logosd", session.app + "/bin/logosd.real")
+        with open(session.app + "/bin/logosd", "w") as f:
+            f.write("#!/bin/sh\necho refused by the test\nexit 1\n")
+        os.chmod(session.app + "/bin/logosd", 0o755)
+        with session.start() as s:
+            assert s.exit(30) == 1 and "former configuration again" in s.said(), s.said()
+        assert held(session) == before
+        os.replace(session.app + "/bin/logosd.real", session.app + "/bin/logosd")
+        starts(session, APP, 1)
+        starts(session, package(2), 2)
+
+    @step("a state that is nowhere: the start stops, until the person gives it up")
+    def _(session):
+        starts(session, APP, 1)
+        session.app = package(2)
+        after_set(session)
+        until(10, "nothing runs", lambda: not session.daemons())
+        shutil.rmtree(session.dir + "/state/modules/intents")
+        before = held(session)
+        session.app = package(3)
+        with session.start() as s:
+            assert s.exit(30) == 1 and "--start-fresh intents" in s.said(), s.said()
+        assert held(session) == before and not session.daemons()
+        with session.start_with("--start-fresh", "intents") as s:
+            assert s.exit(90) == 0, s.said()
+        session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
+
+    @step("a session that a newer package has used: an older one leaves it alone")
+    def _(session):
+        starts(session, APP, 1)
+        path = session.dir + "/basecamp-mark.cbor"
+        mark = open(path, "rb").read()
+        assert mark.count(b"stored_forms\x01") == 1
+        with open(path, "wb") as f:
+            f.write(mark.replace(b"stored_forms\x01", b"stored_forms\x02"))
+        before = held(session)
+        session.app = package(2)
+        with session.start() as s:
+            assert s.exit(30) == 1 and "newer Logos Basecamp" in s.said(), s.said()
+        assert held(session) == before and not session.daemons()
+
+    @step("two starts of a new package at once: one renews, and both end well")
+    def _(session):
+        starts(session, APP, 1)
+        session.app = package(2)
+        with session.start(HOLD="set", HOLD_S=2) as first:
+            first.held()
+            with session.start() as second:
+                assert second.exit(90) == 0, second.said()
+            assert first.exit(90) == 0, first.said()
+        assert len(session.daemons()) == 1 and len(logged(session)) == 1, logged(session)
+        session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
+
+    @step("another package while the session runs: nothing is written; right after it was quit: renewed")
+    def _(session):
+        session.app = APP
+        with session.start() as s:
+            assert s.exit(90) == 0, s.said()
+        before, pid = held(session), session.daemons()
+        session.app = package(2)
+        with session.start() as s:
+            assert s.exit(60) == 0, s.said()
+        assert held(session) == before and session.daemons() == pid
+        session.ctl("daemon", "stop")
+        starts(session, package(2), 2)
+
+
+if __name__ == "__main__":
+    sys.exit(main(test))

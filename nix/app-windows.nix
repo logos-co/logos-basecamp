@@ -202,6 +202,7 @@ PY
         -GNinja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="${logosSdkCpp}" \
+        -DBASECAMP_VERSION="${buildInfo.version}" \
         -DLCN_BLAKE3_DIR="${stubcheckWin}"
       runHook postConfigure
     '';
@@ -315,7 +316,7 @@ PY
     '';
   };
 
-  # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_trusted_dialogs.exe`,
+  # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_trusted_dialogs.exe`,
   #    `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
   winTests = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-b1-tests-windows";
@@ -352,13 +353,14 @@ PY
     '';
     buildPhase = ''
       runHook preBuild
-      cmake --build build --target tst_link_activation tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
+      cmake --build build --target tst_link_activation tst_session_renewal tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
       runHook postBuild
     '';
     installPhase = ''
       runHook preInstall
       mkdir -p "$out/bin"
       cp build/tst_link_activation.exe \
+         build/tst_session_renewal.exe \
          build/tst_trusted_dialogs.exe \
          build/tst_form_b_trusted_dialog.exe \
          build/tst_view_verifier.exe \

@@ -2,6 +2,7 @@
 { pkgs
 , common
 , src
+, buildInfo
 , logosSdkCpp
 , lcnQtHost
 , useFormB ? false
@@ -41,6 +42,7 @@ stdenv.mkDerivation {
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp}" \
       -DLCN_BLAKE3_DIR="${lcnQtHost}" \
+      -DBASECAMP_VERSION="${buildInfo.version}" \
       -DBASECAMP_LINUX_FORM_B=${if isLinuxFormB then "ON" else "OFF"}
     runHook postConfigure
   '';

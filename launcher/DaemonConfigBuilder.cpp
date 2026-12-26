@@ -98,7 +98,10 @@ void useNames(DaemonConfigSpec& spec, logos::builtin::InstanceNames names) {
         allNow(spec.storageFetchReadPolicy->providers);
         allNow(spec.storageFetchReadPolicy->readers);
     }
-    spec.shellConfig.builtInInstances = names;
+    // The shell is told only of those that are not what they were first.
+    std::vector<logos::builtin::InstanceNames::Named> changed = names.all();
+    std::erase_if(changed, [](const auto& n) { return n.present == n.first && n.former.empty(); });
+    spec.shellConfig.builtInInstances = logos::builtin::InstanceNames(std::move(changed));
     spec.names = std::move(names);
 }
 

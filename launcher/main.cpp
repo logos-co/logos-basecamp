@@ -15,6 +15,7 @@
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
+#include "RenewSession.h"
 #include "lcn/DaemonCtlClient.h"
 
 #include <lcn/stubcheck.h>
@@ -35,11 +36,13 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <optional>
 #include <random>
+#include <set>
 #include <thread>
 #include <sstream>
 #include <string>
@@ -467,6 +470,30 @@ std::string envOr(const char* name, const std::string& fallback) {
     return fallback;
 }
 
+// What a start did, for the person: in the terminal and in the session's logs.
+void logLines(const fs::path& logsDir, const std::vector<std::string>& lines) {
+    if (lines.empty() || !ensureDir0700(logsDir)) return;
+    std::ofstream out(logsDir / "launcher.log", std::ios::app);
+    char when[32] = "";
+    const std::time_t now = std::time(nullptr);
+    if (const std::tm* utc = std::gmtime(&now)) std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ ", utc);
+    for (const std::string& line : lines) {
+        std::cerr << "LogosBasecamp: " << line << "\n";
+        out << when << line << "\n";
+    }
+}
+
+// logosd-starting-<number>.log, which a start leaves behind when it is killed.
+void removeStartLogs(const fs::path& logsDir) {
+    std::error_code ec;
+    std::vector<fs::path> old;
+    for (fs::directory_iterator it(logsDir, ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().string();
+        if (name.rfind("logosd-starting-", 0) == 0) old.push_back(it->path());
+    }
+    for (const fs::path& p : old) fs::remove(p, ec);
+}
+
 void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGuiAlert = true) {
     std::cerr << "LogosBasecamp: " << msg << "\n";
     if (!sessionDir.empty()) {
@@ -482,6 +509,13 @@ void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGu
 #else
     (void)allowGuiAlert;
 #endif
+}
+
+const char* packageVersion() {
+#ifdef BASECAMP_VERSION
+    if (*BASECAMP_VERSION != '\0') return BASECAMP_VERSION;
+#endif
+    return "a development build";
 }
 
 void printUsage() {
@@ -502,6 +536,7 @@ void printUsage() {
         << "  --height <px>               Initial shell window height\n"
         << "  --timeout-ms <ms>           Startup / wait_window timeout (default 30000)\n"
         << "  --no-wait-window            Skip wait_window RPC after daemon ready\n"
+        << "  --start-fresh <module>      Give up the former state of this built-in part, when an update cannot find it\n"
         << "  --config-only               Write daemon-config.cbor & trust.cbor and exit 0\n"
         << "  --relaunch-ui-group         Wait for group \"ui\" stop, start shell, wait_window, open link\n"
         << "  --help, -h                  Show this help\n";
@@ -556,6 +591,7 @@ int main(int argc, char** argv) {
     bool relaunchUiGroupMode = false;
     std::uint32_t timeoutMs = 30000u;
     std::string linkUrl;
+    std::set<std::string> startFresh;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -602,6 +638,8 @@ int main(int argc, char** argv) {
             windowHeight = static_cast<std::uint32_t>(std::strtoul(needNext("--height").c_str(), nullptr, 10));
         } else if (arg == "--no-wait-window") {
             noWaitWindow = true;
+        } else if (arg == "--start-fresh") {
+            startFresh.insert(needNext("--start-fresh"));
         } else if (arg == "--config-only") {
             configOnly = true;
         } else if (arg == "--relaunch-ui-group") {
@@ -709,6 +747,8 @@ int main(int argc, char** argv) {
         rSpec.logosctlPath = logosctlPath.string();
         rSpec.sessionDir = sessionDir;
         rSpec.shell.linkRootHex = *linkRootHex;
+        if (const auto mark = logos::launcher::RenewSession(sessionDir, logosctlPath.string(), {}).mark())
+            rSpec.shell = {mark->linkRoot, mark->names.present("shell")};
         rSpec.linkUrl = linkUrl;
         rSpec.stopWaitMs = 15000u;
         rSpec.waitWindowTimeoutMs = timeoutMs;
@@ -1118,9 +1158,11 @@ int main(int argc, char** argv) {
         return out;
     };
 
+    std::string packageManagerRoot;   // hex; the package names it only for its managers' screens
     if (!builtInPmReaders.empty() && spec.packageManager.has_value()) {
         const fs::path pmLcnbdPath = contractsDir / "logos_package_manager.lcnbd";
         auto pmDesc = parseLcnbdContract(pmLcnbdPath);
+        if (pmDesc) packageManagerRoot = toHexLower(pmDesc->root);
         if (!pmDesc) {
             logFailure(sessionDir,
                        "missing or unreadable required built-in contract description: " + pmLcnbdPath.string(),
@@ -1283,8 +1325,6 @@ int main(int argc, char** argv) {
     if (devTrust) spec.shellConfig.developmentTrust = true;
 
     const auto daemonCfgCbor = logos::launcher::DaemonConfigBuilder::buildCbor(spec);
-    const logos::launcher::ShellAddress shell{*linkRootHex, spec.shell.instance};
-
     if (configOnly) {
         if (!ensureDir0700(sessPath) || !ensureDir0700(runDir) || !ensureDir0700(stateDir)) {
             logFailure(sessionDir, "failed to create owner-only session directories");
@@ -1329,10 +1369,15 @@ int main(int argc, char** argv) {
         keepStartLog("logosd-starting.log");
         return 128 + static_cast<int>(logos::launcher::stopRequest().signal);
     };
-    const auto endFailed = [&](std::string msg) {
+    // `anothers`: it failed under a logosd that is not this start's. That one's log tells why, and this start's own has
+    // no more than that the session was held.
+    const auto endFailed = [&](std::string msg, bool anothers = false) {
         if (stopped()) return endStopped();   // what failed was ended by the same request
         endOwnDaemon();
-        if (keepStartLog("logosd-starting.log")) msg += "\nlogosd's log: " + (logsDir / "logosd-starting.log").string();
+        const char* const log = anothers ? "logosd.log" : "logosd-starting.log";
+        std::error_code ec;
+        if (anothers ? fs::remove(startLog, ec) || fs::exists(logsDir / log, ec) : keepStartLog(log))
+            msg += "\nlogosd's log: " + (logsDir / log).string();
         logFailure(sessionDir, msg);
         return 1;
     };
@@ -1409,15 +1454,59 @@ int main(int argc, char** argv) {
     logos::launcher::ProcessCommand statusCmd;
     statusCmd.program = logosctlPath.string();
     statusCmd.args = {"--session-dir", sessPath.string(), "status"};
-    const auto statusRes = logos::launcher::runPosixProcess(statusCmd);
+    auto statusRes = logos::launcher::runPosixProcess(statusCmd);
 
     if (stopped()) return endStopped();
 
+    // One start at a time gives the session this package's configuration and begins its logosd. Another start, a logosd
+    // that is just ending and an offline command of logosctl are waited for.
+    logos::launcher::RenewSession renewal(sessPath, logosctlPath.string(), {
+        [](const fs::path& p, const std::vector<std::uint8_t>& bytes) { return writeFileAtomic(p, bytes, 0600); },
+        ensureDir0700,
+    });
+    logos::launcher::ShellAddress shell{*linkRootHex, spec.shell.instance};
     if (statusRes.exitCode != 0) {
         if (nodeMode != "managed") {
             logFailure(sessionDir, "daemon is not running in " + nodeMode + " mode: " + statusRes.stdErr);
             return 1;
         }
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        for (;;) {
+            logos::launcher::RenewSession::Outcome renewed;
+            renewed.busy = !renewal.lock();
+            if (!renewed.busy) {
+                // Another start may have been here while this one waited.
+                statusRes = logos::launcher::runPosixProcess(statusCmd);
+                if (stopped()) return endStopped();
+                if (statusRes.exitCode == 0) break;
+                logos::launcher::RenewalInput package;
+                package.package = &spec;
+                package.version = packageVersion();
+                package.linkRoot = *linkRootHex;
+                package.packageManagerRoot = packageManagerRoot;
+                package.startFresh = startFresh;
+                renewed = renewal.renew(std::move(package));
+            }
+            if (stopped()) return endStopped();
+            if (!renewed.busy && !renewed.refused.empty()) {
+                logFailure(sessionDir, renewed.refused);
+                return 1;
+            }
+            if (!renewed.busy) {
+                logLines(logsDir, renewed.said);
+                break;
+            }
+            if (std::chrono::steady_clock::now() > until) {
+                logFailure(sessionDir, "the session is in use, and what uses it neither answers nor ends");
+                return 1;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    if (statusRes.exitCode == 0) renewal.unlock();
+    if (const auto mark = renewal.mark()) shell = {mark->linkRoot, mark->names.present("shell")};
+
+    if (statusRes.exitCode != 0) {
         if (!fs::exists(logosdPath)) {
             logFailure(sessionDir, "logosd executable not found at " + logosdPath.string());
             return 1;
@@ -1426,6 +1515,7 @@ int main(int argc, char** argv) {
             logFailure(sessionDir, "failed to create owner-only logs directory " + logsDir.string());
             return 1;
         }
+        removeStartLogs(logsDir);   // of launchers that were killed: with the lock, no other start has one
         // Spawn `logosd` directly (detached, `setsid`, 0600 log) with strictly the allowlisted
         // env vars required by `module_host_env` + `host_programs["qt-host"].env`.
         // `logosd` in turn filters every child host strictly to its declared `env`
@@ -1517,6 +1607,8 @@ int main(int argc, char** argv) {
             stCmd.args = {"--session-dir", sessPath.string(), "--json", "module", "list"};
             const auto stRes = logos::launcher::runPosixProcess(stCmd);
             if (stRes.exitCode == 0) {
+                renewal.answered();
+                renewal.unlock();
                 lastStatusOut = stRes.stdOut;
                 const std::size_t pos = stRes.stdOut.find("\"instance\":\"" + shell.instance + "\"");
                 if (pos != std::string::npos) {
@@ -1548,7 +1640,8 @@ int main(int argc, char** argv) {
                     // again: that error is the last logosd's, not this one's.
                     if (slice.find("\"state\":\"error\"") != std::string::npos &&
                         slice.find("the Runtime ended without completing shutdown") == std::string::npos) {
-                        return endFailed("shell module entered error state: " + slice);
+                        return endFailed("shell module entered error state: " + slice,
+                                         !ownDaemon.answers(sessPath.string()));
                     }
                 }
             } else if (!ownDaemon.running()) {
@@ -1556,7 +1649,7 @@ int main(int argc, char** argv) {
                 // is just ending. Then this start's takes its place.
                 const std::string why = lastLine(startLog);
                 if (why.find("holds this session") == std::string::npos) {
-                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why);
+                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why + renewal.goBack());
                 }
                 const auto now = std::chrono::steady_clock::now();
                 if (now > heldUntil) {
@@ -1578,7 +1671,9 @@ int main(int argc, char** argv) {
                std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
-        if (!ownDaemon.running() || !keepStartLog("logosd.log")) {
+        if (ownDaemon.running()) {
+            (void)keepStartLog("logosd.log");   // where a file in use cannot be renamed, it stays under its own name
+        } else {
             std::error_code ec;
             fs::remove(startLog, ec);
         }

@@ -499,7 +499,7 @@
           };
 
           launcherPkg = import ./nix/launcher.nix {
-            inherit pkgs common src logosSdkCpp lcnQtHost;
+            inherit pkgs common src buildInfo logosSdkCpp lcnQtHost;
           };
 
           # [LFB-C1..C4] Linux Form B (non-Wayland, shared `"ui"` host group matching macOS):
@@ -521,7 +521,7 @@
           };
 
           launcherPkgFormB = import ./nix/launcher.nix {
-            inherit pkgs common src logosSdkCpp lcnQtHost;
+            inherit pkgs common src buildInfo logosSdkCpp lcnQtHost;
             useFormB = true;
           };
 
@@ -902,6 +902,10 @@ PY
           launcherEndTest = import ./nix/launcher-end-test.nix { inherit pkgs src; appPkg = app; };
           launcherEndFormBTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = appFormB; name = "launcher-end-form-b-test"; };
+          launcherRenewTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = app; name = "launcher-renew-test"; script = "launcher_renew"; };
+          launcherRenewFormBTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = appFormB; name = "launcher-renew-form-b-test"; script = "launcher_renew"; };
 
           b2E2ETest = import ./nix/b2-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
@@ -1121,6 +1125,8 @@ PY
           intents-form-b-e2e-test = intentsFormBE2ETest;
           launcher-end-test = launcherEndTest;
           launcher-end-form-b-test = launcherEndFormBTest;
+          launcher-renew-test = launcherRenewTest;
+          launcher-renew-form-b-test = launcherRenewFormBTest;
           direct-static-modules = directStaticModules;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
@@ -1491,6 +1497,8 @@ PY
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
         launcher-end-test = self.packages.${system}.launcher-end-test;
         launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
+        launcher-renew-test = self.packages.${system}.launcher-renew-test;
+        launcher-renew-form-b-test = self.packages.${system}.launcher-renew-form-b-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check

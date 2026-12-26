@@ -23,6 +23,8 @@ logos-basecamp/
 ├── launcher/                           # Lightweight LogosBasecamp launcher executable
 │   ├── main.cpp                        # CLI parsing, logosd supervision, shell start, link delivery
 │   ├── DaemonConfigBuilder.{h,cpp}     # Generates daemon-config.cbor & trust.cbor (host groups, Form A/B, grants)
+│   ├── SessionRenewal.{h,cpp}          # What a start makes of a session that exists: names, transfers, the person's settings
+│   ├── RenewSession.{h,cpp}            # The same on the session's files, through logosctl, and the way back
 │   ├── LinkDelivery.{h,cpp}            # Sends basecamp:// links via logosctl call (url=@- stdin)
 │   └── macos_launcher.{h,mm}           # macOS AppKit cold-start URL & activation handling
 ├── shell/                              # basecamp_shell Logos module (loaded by lcn-qt-host)
@@ -116,7 +118,7 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
 `LogosBasecamp` is a small native executable that never links `basecamp_shell` or `main_ui`:
 
 - Parses CLI flags (`--session-dir`, `--user-dir`, `--node-mode`, `--development-trust`, `--intents-attention`,
-  `--remote-endpoint`, `--remote-node-name`, `--remote-runtime-id`, `--relaunch-ui-group`, `--config-only`,
+  `--remote-endpoint`, `--remote-node-name`, `--remote-runtime-id`, `--relaunch-ui-group`, `--config-only`, `--start-fresh`,
   `--width`, `--height`, `--timeout-ms`, and optional `basecamp://` URL).
 - Generates `daemon-config.cbor` (and `trust.cbor`) via `DaemonConfigBuilder` (configuring Form A or Form B host
   groups, `disclaim_responsibility` on `"qt-host"` for macOS, `WAYLAND_DISPLAY` / Wayland-only `QT_QPA_PLATFORM`

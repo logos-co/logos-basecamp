@@ -20,7 +20,7 @@ import time
 
 PACKAGE, WORK = (os.path.abspath(a) for a in sys.argv[1:3])
 APP, USER = (os.path.join(WORK, d) for d in ("app", "user"))
-LAUNCHER, CTL, SHELL_HOST = (f"{APP}/bin/{p}" for p in ("LogosBasecamp", "logosctl", "lcn-qt-host"))
+CTL, SHELL_HOST = (f"{APP}/bin/{p}" for p in ("logosctl", "lcn-qt-host"))
 HELD = os.path.join(WORK, "held")   # there once a held command waits
 LAUNCHER_LOG = os.path.join(WORK, "launcher.log")
 
@@ -31,12 +31,16 @@ env.update(HOME=os.path.join(WORK, "home"), QT_QPA_PLATFORM="offscreen", LOGOS_N
 results = []
 
 # logosctl, as the launcher runs it: a command that has the word of HOLD waits HOLD_S first, one that has
-# the word of REFUSE fails. One process, as the real one is.
+# the word of AFTER waits when it is done, one that has the word of REFUSE fails. One process, as the real one is.
 WRAPPER = """#!{python} -IS
 import os, sys, time
 if os.environ.get("HOLD") in sys.argv:
     open({held!r}, "w").close()
     time.sleep(float(os.environ["HOLD_S"]))
+if os.environ.get("AFTER") in sys.argv:
+    os.spawnv(os.P_WAIT, {real!r}, [{real!r}] + sys.argv[1:])
+    open({held!r}, "w").close()
+    time.sleep(60)
 if os.environ.get("REFUSE") in sys.argv:
     sys.exit("refused by the test")
 os.execv({real!r}, [{real!r}] + sys.argv[1:])
@@ -68,13 +72,19 @@ def until(seconds, what, look, every=0.05):
 class Session:
     def __init__(self, name):
         self.dir = os.path.join(WORK, name)
+        self.app = APP   # the package that the next start is of
         self.seen = {}
 
     def ctl(self, *args, check=True):
         r = subprocess.run([CTL + ".real", "--session-dir", self.dir, *args], env=env, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=120)
         assert r.returncode == 0 or not check, f"logosctl {args}: {r.returncode}: {(r.stdout + r.stderr)[:500]}"
+        self.told = r.stdout
         return r.returncode
+
+    def ctl_out(self, *args):
+        self.ctl(*args)
+        return self.told
 
     def daemons(self):
         """This session's logosd processes; what they started is remembered for `nothing_left`."""
@@ -118,6 +128,9 @@ class Session:
     def start(self, **more):
         return Start(self, more)
 
+    def start_with(self, *args):
+        return Start(self, {}, *args)
+
     def starts(self):
         """A whole start, then a stop: the session is usable."""
         with self.start() as s:
@@ -141,7 +154,7 @@ class Start:
             for s in ignored:
                 signal.signal(s, signal.SIG_IGN)
         self.process = subprocess.Popen(
-            [LAUNCHER, "--session-dir", session.dir, "--user-dir", USER, "--development-trust", *args],
+            [session.app + "/bin/LogosBasecamp", "--session-dir", session.dir, "--user-dir", USER, "--development-trust", *args],
             env={**env, **{k: str(v) for k, v in more.items()}}, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
             start_new_session=True, preexec_fn=as_from_a_terminal, pass_fds=pass_fds)
 
@@ -179,7 +192,7 @@ def step(name):
         try:
             f(session)
             ok = True
-        except (AssertionError, subprocess.SubprocessError, OSError, IndexError) as e:
+        except Exception as e:   # noqa: BLE001 - every step is tried
             ok = False
             print(f"   {type(e).__name__}: {e}")
         for pid in session.daemons():   # of a step that failed
@@ -299,7 +312,7 @@ def test():
     @step("a logosd that ends at once: its last words come soon")
     def _(session):
         session.starts()
-        with open(session.dir + "/daemon-config.cbor", "wb") as f:
+        with open(session.dir + "/trust.cbor", "wb") as f:
             f.write(b"\xa0")
         with session.start() as s:
             assert s.exit(15) == 1 and "logosd ended (exit status" in s.said() and "error" in s.said(), s.said()
@@ -416,7 +429,7 @@ def test():
         session.nothing_left()
 
 
-def main():
+def main(test):
     for d in (WORK, env["HOME"], env["XDG_RUNTIME_DIR"]):
         os.makedirs(d, mode=0o700, exist_ok=True)
     shutil.copytree(PACKAGE, APP, symlinks=True)
@@ -434,4 +447,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(test))
