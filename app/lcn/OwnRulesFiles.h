@@ -123,9 +123,12 @@ inline std::vector<std::string> namesLost(const std::map<std::string, std::strin
 // The same for the modules of two versions of one app: the first rule for a name that is gone, or none.
 const ModuleDeny* moduleLost(const std::string& package, const std::string& signer, const std::vector<std::string>& before,
                              const std::vector<std::string>& now, const std::vector<ModuleDeny>& denied);
-// The line that says the same of every module of the package, whatever they are called: with the option for a package in the place
-// of the one for the module. Empty where `rule` is no line, or where none says that: the targets of Runtime Control are modules.
+// The line that forbids the same to every module of the package, whatever they are called: `--subject-package` in the place of
+// `--subject-module`. Empty where `rule` is no line, and where it names the module as one that is asked, started or stopped: a
+// provider's pattern is for one contract, so no line covers all that an app provides. For those there are the words below.
 std::string forThePackage(const std::string& rule, const std::string& module, const std::string& package);
+inline constexpr const char* kForTheNamedOne = "Such a rule is for the contract or module that it names, and no rule is for all that an app "
+                                               "provides. After a new version, look at what the app has.";
 
 enum class Found { Yes, No, Unfit };
 // `why` has the path in it. On Windows the access lists stand in for the rights: no other account can change the file or its

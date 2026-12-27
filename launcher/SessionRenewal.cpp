@@ -908,12 +908,13 @@ Renewal planRenewal(const RenewalInput& in) {
                    (out.follow ? "Change the rules in own-changes or put # before them" : "Take them out with logosctl") +
                    ", and restart Logos Basecamp. The first of them:\n  " + rule;
         };
+        const std::string named = std::string("\n") + ownrules::kForTheNamedOne;
         for (const LostContract& l : lostContracts(out.apps, out.denied))
-            out.uncovered.push_back(lost(l.package, "contract " + l.name, l.names, out.ruleFor[l.name]));
+            out.uncovered.push_back(lost(l.package, "contract " + l.name, l.names, out.ruleFor[l.name]) + named);
         for (const LostModule& l : lostModules(out.apps, out.deniedModules)) {
             const std::string lasting = ownrules::forThePackage(l.deny.rule, l.deny.module, l.package);
             out.uncovered.push_back(lost(l.package, "module " + l.deny.module, l.names, l.deny.rule) +
-                                    (lasting.empty() ? "" : "\nThis one is for all of " + l.package + ", whatever its modules are called:\n  " + lasting));
+                                    (lasting.empty() ? named : "\nThis one is for all that " + l.package + " does, whatever its modules are called:\n  " + lasting));
         }
     };
     out.mark.held = finish(settings, rulesGiven());

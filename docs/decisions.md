@@ -342,12 +342,14 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - The same holds for a rule that forbids something and names a module of the app: as the one that asks, that is asked, that is
     started or stopped, or that Runtime Control is asked about. A rule that allows something holds nothing: without its name it
     gives the app less. Nor does a rule for a module of Basecamp's own or of the system.
-  - Where the rule can name the package in place of the module, the window and the log have that line too, to be copied: it goes
-    on whatever the app's modules are called. Runtime Control's targets are modules alone, so for those there is none.
+  - Where the rule is about what the app does, the window and the log have the line with `--subject-package` in place of
+    `--subject-module` too, to be copied: it goes on for each module of the package, also a renamed or an added one. A rule about
+    what others do with the app has no such line. A provider's pattern names one contract, so no rule is for all that an app
+    provides. There the window and the log say that such a rule is for what it names, and that a new version is to be looked at.
   - **The limits.** A version that keeps the module or the contract `chat` and adds `chat2` is not held: a rule is for that
-    module or contract and no other. To block a whole app, a rule names its package. A version without any contract is held as a
-    renamed one is. Where the Package Manager's records cannot be read and only the module's name is known, a renamed version is
-    seen at the next start.
+    module or contract and no other. What `chat2` does is covered by a rule that names the package as its subject; what it
+    provides is not. A version without any contract is held as a renamed one is. Where the Package Manager's records cannot be
+    read and only the module's name is known, a renamed version is seen at the next start.
   - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
     start, until the rule is taken out or given again for that version.
   - Facts that are there and cannot be read hold every app until the next start, which writes them again. That is so for
@@ -361,8 +363,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - Where the list is there and cannot be used, and there is such a rule, Basecamp does not start. The message names the
     rule and both ways out.
 - **Verification:** `tst_known_apps` and `tst_session_renewal` on Linux, macOS and Windows, `tst_own_rules_news` on Linux and
-  macOS. With a real `logosd`: `launcher-own-rules-apps-test`, also that a rule by the package's name covers a module that came
-  later, in each of the places that can have one.
+  macOS. With a real `logosd`: `launcher-own-rules-apps-test`, also that a rule with the package as its subject covers a module that
+  has another name and one that comes while Basecamp runs, and that a rule goes on for a contract that only has another name.
 - **Status:** built.
 
 ### G1471: What the Windows package has to hold for apps

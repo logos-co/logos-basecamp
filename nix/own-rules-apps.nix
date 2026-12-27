@@ -1,6 +1,6 @@
 # The app of the intents test (tests/b1/intents_e2e/probe) for tests/b1/launcher_end/launcher_own_rules_apps.py:
 # 1.0.0; 1.1.0 with a contract that has a method more; 1.2.0 with the first contract, signed with another key; 1.3.0 with another
-# name for its module.
+# name for its module and its contract; 1.4.0 with that name for its module, and the first contract.
 { pkgs
 , src
 , mkLogosAppLgxPackage
@@ -10,12 +10,12 @@
 }:
 
 let
-  probeWith = renamed: import ./probe-app.nix {
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders intentsRoot renamed;
+  probeWith = names: import ./probe-app.nix ({
+    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders intentsRoot;
     packageName = "own-rules-probe";
     title = "Own Rules Probe";
-  };
-  probe = probeWith false;
+  } // names);
+  probe = probeWith { };
 in
 pkgs.runCommand "own-rules-apps" { nativeBuildInputs = [ lcnPkg ]; } ''
   set -euo pipefail
@@ -33,6 +33,7 @@ pkgs.runCommand "own-rules-apps" { nativeBuildInputs = [ lcnPkg ]; } ''
   pack 1.0.0 one ${probe "1.0.0" false}
   pack 1.1.0 one ${probe "1.1.0" true}
   pack 1.2.0 two ${probe "1.2.0" false}
-  pack 1.3.0 one ${probeWith true "1.3.0" false}
+  pack 1.3.0 one ${probeWith { renamed = true; } "1.3.0" false}
+  pack 1.4.0 one ${probeWith { renamed = true; keepsContract = true; } "1.4.0" false}
   lcn-pkg repo-sync --dir:repo --storage:local --sequence:2 --objects-dir:"$out/objects" --out:"$out/catalog.cbor"
 ''

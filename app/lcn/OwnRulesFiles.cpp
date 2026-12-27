@@ -232,26 +232,17 @@ std::string forThePackage(const std::string& rule, const std::string& module, co
         if (words[i].rfind(option + "=", 0) == 0) return words[i].substr(option.size() + 1u);
         return words[i] == option && i + 1u < words.size() ? std::optional(words[i + 1u]) : std::nullopt;
     };
-    const auto given = [&](const std::string& option, const std::string& value) {
-        for (std::size_t i = 0; i < words.size(); ++i)
-            if (const auto v = valueOf(i, option); v && (value.empty() || *v == value)) return true;
-        return false;
-    };
-    static const std::vector<std::pair<std::string, std::string>> kPlaces{{"--subject-module", "--subject-package"},
-                                                                          {"--provider-module", "--provider-package"},
-                                                                          {"--target-module", "--target-package"},
-                                                                          {"--module", "--target-package"}};
-    bool changed = false;
+    bool changed = false, hasPackage = false;
+    for (std::size_t i = 0; i < words.size(); ++i) hasPackage = hasPackage || valueOf(i, "--subject-package");
     std::string out;
     for (std::size_t i = 0; i < words.size(); ++i) {
         std::string word = words[i];
-        for (const auto& [option, instead] : kPlaces) {
+        for (const char* option : {"--subject-module", "--provider-module", "--target-module", "--module"}) {
             const auto names = valueOf(i, option);
             if (!names || ("," + *names + ",").find("," + module + ",") == std::string::npos) continue;
-            // Several modules can be of several packages.
-            if (*names != module || (instead == "--target-package" && given("--scope", "runtime-control"))) return {};
+            if (*names != module || option != std::string("--subject-module")) return {};   // several can be of several packages
             if (word.find('=') == std::string::npos) ++i;
-            word = given(instead, {}) ? std::string() : instead + "=" + package;
+            word = hasPackage ? std::string() : "--subject-package=" + package;
             changed = true;
             break;
         }

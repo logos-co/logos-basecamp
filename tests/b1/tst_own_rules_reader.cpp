@@ -271,13 +271,16 @@ void theLineForThePackage() {
     };
     EQ(line("--subject-module=chat --action=call --contract=intents_module"), "--subject-package=logos-chat-ui --action=call --contract=intents_module");
     EQ(line("--subject-module chat --action call --contract chat"), "--subject-package=logos-chat-ui --action call --contract chat");
-    EQ(line("--contract=x --provider-module=chat"), "--contract=x --provider-package=logos-chat-ui");
-    for (const char* target : {"--target-module=chat", "--module=chat", "--module chat"})
-        EQ(line(std::string("--scope=module-execution --action=start ") + target), "--scope=module-execution --action=start --target-package=logos-chat-ui");
-    // The line has the package already, in one place or in both.
+    EQ(line("--subject-module=chat --action=call --contract=mail --provider-module=mail"),
+       "--subject-package=logos-chat-ui --action=call --contract=mail --provider-module=mail");
+    // The line has the package already.
     EQ(line("--subject-module=chat --subject-package=logos-chat-ui"), "--subject-package=logos-chat-ui");
-    EQ(line("--subject-module=chat --provider-module=chat"), "--subject-package=logos-chat-ui --provider-package=logos-chat-ui");
-    // Runtime Control takes modules alone as its targets. It can still be asked by a package.
+    // Not what the app does, but what others may do with it.
+    for (const char* others : {"--contract=x --provider-module=chat", "--subject-module=chat --contract=x --provider-module=chat",
+                               "--scope=module-execution --action=start --target-module=chat", "--scope=module-execution --action=start --module=chat",
+                               "--scope=module-execution --action=start --module chat"})
+        EQ(line(others), "");
+    // Runtime Control can be asked by a package.
     EQ(line("--subject-module=chat --scope=runtime-control --method=stop_module"),
        "--subject-package=logos-chat-ui --scope=runtime-control --method=stop_module");
     for (const char* none : {"--scope=runtime-control --method=stop_module --target-module=chat", "--target-module chat --scope runtime-control",

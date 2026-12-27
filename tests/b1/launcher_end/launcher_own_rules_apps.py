@@ -21,7 +21,8 @@ from launcher_renew import LINK_META, configuration, instances, logged, modules,
 APPS, DRIVER = (os.path.abspath(a) for a in sys.argv[3:5])
 NAME, BACKEND, VIEW = "own-rules-probe", "intents_probe_backend", "intents_probe_view"
 FIRST, MORE, OTHERS = "1.0.0", "1.1.0", "1.2.0"   # MORE has another contract, OTHERS another key
-RENAMED, WORKER = "1.3.0", "intents_probe_worker"   # the first key's, and what its module is called
+RENAMED, WORKER = "1.3.0", "intents_probe_worker"   # the first key's, and what its module and its contract are called
+MOVED = "1.4.0"                                     # the first key's: its module is called WORKER, and its contract is the first one
 RULE = "policy add-rule"
 ASKS = "--action=establish-route,renew-route,call --contract=intents_module"
 ALLOW = f"{RULE} --kind=allow --subject-module={BACKEND} {ASKS} --method=register_handler"
@@ -33,7 +34,7 @@ env["QT_FORCE_STDERR_LOGGING"] = "1"   # else Qt writes to the journal where the
 
 
 def prepared(session):
-    """A session that trusts both keys and has the four versions in its catalog."""
+    """A session that trusts both keys and has the five versions in its catalog."""
     starts(session, APP, 1)
     for key in ("one", "two"):
         with open(f"{APPS}/{key}.hex") as f:
@@ -285,7 +286,7 @@ def test():
             remove(session, FIRST)
             install(session, RENAMED)
             is_held(session, renamed, WORKER)
-            for words in (f"The rule is for the contract: {BACKEND}", f"This version has: {WORKER}"):
+            for words in (f"The rule is for the contract: {BACKEND}", f"This version has: {WORKER}", "Such a rule is for the contract or module"):
                 assert shell_said(session, words), words
         with running(session, APP):
             is_held(session, renamed, WORKER)
@@ -294,6 +295,25 @@ def test():
         with running(session, APP):
             opens(session, WORKER)
             may_ask(session, False, module=WORKER)
+
+    @step("a deny on an app's own contract: with another name for its module alone the app opens, and the rule holds there")
+    def _(session):
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        write(session, ITS_OWN)
+        with running(session, APP):
+            may_ask(session, False)
+            remove(session, FIRST)
+            install(session, MOVED)
+            opens(session, WORKER)
+            may_ask(session, False, module=WORKER)
+        with running(session, APP):
+            opens(session, WORKER)
+            may_ask(session, False, module=WORKER)
+        write(session)
+        with running(session, APP):         # and it was the rule that refused
+            may_ask(session, True, module=WORKER)
 
     @step("a deny that names the app's module: with another name for it the app does not open, and the line for its package goes on")
     def _(session):
@@ -321,7 +341,7 @@ def test():
             starts_backend(session, WORKER)               # the person's own door shows what the hold is for
             assert may_register(session, WORKER), "the deny by the former name covers the new one: nothing had to be held"
         lines = logged(session)
-        lasting = lines[max(i for i, line in enumerate(lines) if line.startswith("This one is for all of")) + 1].strip()
+        lasting = lines[max(i for i, line in enumerate(lines) if line.startswith("This one is for all that")) + 1].strip()
         assert shell_said(session, "whatever its modules are called: " + lasting), "the window has another line than the launcher"
         print("   the log's line:", lasting)
         assert lasting == forbid.replace(f"--subject-module={BACKEND}", f"--subject-package={NAME}"), lasting
@@ -329,19 +349,9 @@ def test():
         with running(session, APP):
             opens(session, WORKER)
             assert not may_register(session, WORKER), "the line for the package does not hold"
-        # Where the app is asked, and where it is started, a package's name holds for whatever module it has too.
-        write(session, f"{RULE} --kind=deny --subject-instance=lcn_call --action=call --contract={WORKER} --provider-package={NAME}")
-        with running(session, APP):
-            may_ask(session, False, module=WORKER)
-        write(session, f"{RULE} --kind=deny --subject-instance=logosctl --scope=module-execution --action=start --target-package={NAME}")
-        with running(session, APP):
-            assert of(session, WORKER)["state"] == "unloaded"
-            session.ctl("module", "start", WORKER, "--instance", of(session, WORKER)["instance"], check=False)
-            print("   start, forbidden:", session.told.strip()[-200:])
-            assert of(session, WORKER)["state"] == "unloaded", "started all the same"
-        write(session)
-        with running(session, APP):
-            may_ask(session, True, module=WORKER)
+            remove(session, RENAMED)
+            install(session, FIRST)                       # a module that this start's rules have not seen
+            assert not may_register(session), "the line for the package does not hold for a module that comes later"
 
     @step("an update of Basecamp with an app and its rules: the rules hold for the new parts, and the app opens")
     def _(session):

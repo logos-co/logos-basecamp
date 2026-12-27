@@ -105,8 +105,10 @@ void whichStartIsHeldBack() {
            QLatin1String("One of your rules is for a contract that this app had in another version. This version has none of that name, and Basecamp "
                          "cannot tell whether it is one of the others now. So it does not open. Change the rule or take it out, and restart Basecamp."
                          "\nThe rule is for the contract: talk\nThis version has: chat"
-                         "\nThe rule: policy add-rule --kind=deny --subject-module=100%1 --contract=talk"));
-    // The same for a module, with the line that holds for the whole app.
+                         "\nThe rule: policy add-rule --kind=deny --subject-module=100%1 --contract=talk"
+                         "\nSuch a rule is for the contract or module that it names, and no rule is for all that an app provides. "
+                         "After a new version, look at what the app has."));
+    // The same for a module, with the line that holds for all that the app does.
     former.denied.clear();
     former.modules = {{"talk", "", "", "policy add-rule --kind=deny --subject-module=talk --contract=100%1"}};
     s.facts(former);
@@ -116,7 +118,7 @@ void whichStartIsHeldBack() {
                          "cannot tell whether it is one of the others now. So it does not open. Change the rule or take it out, and restart Basecamp."
                          "\nThe rule is for the module: talk\nThis version has: chat"
                          "\nThe rule: policy add-rule --kind=deny --subject-module=talk --contract=100%1"
-                         "\nFor the whole app, whatever its modules are called: policy add-rule --kind=deny --subject-package=logos-chat-ui --contract=100%1"));
+                         "\nFor all that the app does, whatever its modules are called: policy add-rule --kind=deny --subject-package=logos-chat-ui --contract=100%1"));
     s.facts(rules);
     // The Runtime's list of modules has no package.
     assert(guard(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {}));

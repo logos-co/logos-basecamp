@@ -1,6 +1,6 @@
 # The tests' own app (tests/b1/intents_e2e/probe): it asks intents_module for what it is told to. With `more` its contract has a
-# method more, so the contract is another one. With `renamed` its module has the name intents_probe_worker. With `windowsPkgs` it is
-# for x86_64 Windows.
+# method more, so the contract is another one. With `renamed` its module and its contract have the name intents_probe_worker, with
+# `keepsContract` too its module alone: the contract then has the first one's root. With `windowsPkgs` it is for x86_64 Windows.
 { pkgs
 , src
 , mkLogosAppLgxPackage
@@ -9,6 +9,7 @@
 , packageName
 , title
 , renamed ? false
+, keepsContract ? false
 , windowsPkgs ? null
 }:
 
@@ -27,8 +28,11 @@ version: more: mkLogosAppLgxPackage ({
     mv "$out/IntentsProbeBackend.cpp" "$out/IntentsProbeWorker.cpp"
     mv "$out/${first}.cddl" "$out/${moduleName}.cddl"
     sed -i "s/${first}/${moduleName}/g; s/IntentsProbeBackend/IntentsProbeWorker/g" "$out"/*.*
+    ${lib.optionalString keepsContract ''sed -i "s/::${moduleName}::/::${first}::/g" "$out/IntentsProbeWorker.cpp"''}
   '';
-  contractFile = pkgs.writeTextDir "${moduleName}.cddl" (builtins.replaceStrings [ first ] [ moduleName ] (
+  contractFile = pkgs.writeTextDir "${moduleName}.cddl" (builtins.replaceStrings
+    (if keepsContract then [ "_module = \"${first}\"" ] else [ first ])
+    (if keepsContract then [ "_module = \"${moduleName}\"" ] else [ moduleName ]) (
     # The path itself: "${src}" would have to be in the store before `nix flake check --no-build` can read it.
     builtins.readFile (src + "/tests/b1/intents_e2e/probe/${first}.cddl")
     + lib.optionalString more ''

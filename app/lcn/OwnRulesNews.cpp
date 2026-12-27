@@ -77,7 +77,8 @@ QString whatTheRuleIsFor(const KnownApps::Answer& a) {
     QString out = (a.module ? QStringLiteral("\nThe rule is for the module: ") : QStringLiteral("\nThe rule is for the contract: ")) + shown(a.name) +
                   QStringLiteral("\nThis version has: ") + has;
     if (!a.rule.empty()) out += QStringLiteral("\nThe rule: ") + QString::fromStdString(a.rule);
-    if (!a.lasting.empty()) out += QStringLiteral("\nFor the whole app, whatever its modules are called: ") + QString::fromStdString(a.lasting);
+    out += a.lasting.empty() ? QStringLiteral("\n") + QString::fromLatin1(logos::ownrules::kForTheNamedOne)
+                             : QStringLiteral("\nFor all that the app does, whatever its modules are called: ") + QString::fromStdString(a.lasting);
     return out;
 }
 

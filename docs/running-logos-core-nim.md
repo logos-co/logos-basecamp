@@ -284,7 +284,7 @@ Matches `launcher/main.cpp`:
 
 | Flag | Description |
 |---|---|
-| `--session-dir <dir>` | Override the `logosd` session directory (External Local mode or custom Managed session). Keep it, and the user data directory, out of a folder that a cloud service syncs: other computers write there |
+| `--session-dir <dir>` | Override the `logosd` session directory (External Local mode or custom Managed session). Keep it, and the user data directory, out of a folder that a cloud service syncs: other computers write there, and Basecamp does not check what the sync program brings from them |
 | `--user-dir <dir>` | Override the Basecamp user data directory. On Windows this has to be a folder on a disk with NTFS, and Basecamp takes the rights of all other accounts away, for the folder and what is in it. One that has other things in it than Basecamp's is refused (section 9) |
 | `--node-mode, --mode <mode>` | Connection mode: `managed` (default), `external`, or `remote` |
 | `--remote-endpoint <addr>` | Remote `logosd` endpoint (`remote` mode) |
@@ -333,7 +333,9 @@ Matches `launcher/main.cpp`:
 - **"One of your rules is for a contract that … had in another version", or "for a module that …":**
   - The app's new version has no contract or module of the name that the rule is about. It may have the same one under another name, and no rule covers that name. The window has the rule, the former name and the names that the app has now.
   - Change the rule in `own-changes` or put `#` before it, then restart Basecamp. On Windows take it out with `logosctl`, as below. The app stays closed until then, over every start.
-  - A rule by the name of a module or a contract is for that one and no other, also not for one that a later version of the app adds. To block a whole app, name its package: `--subject-package=<package>` in place of `--subject-module=<module>`, and `--provider-package` or `--target-package` in the same way. The window has such a line where there is one. Only with `--scope=runtime-control` the targets have to be modules.
+  - A rule by the name of a module or a contract is for that one and no other, also not for one that a later version of the app adds.
+  - To forbid something that the app does, whatever its modules are called, name its package: `--subject-package=<package>` in place of `--subject-module=<module>`. The window and the log have such a line, to be copied.
+  - A rule against using the app (`--contract`, `--provider-module`, `--target-module`) is for the contract or module that it names. No rule covers all that an app provides. After a new version, look at what the app has (`logosctl module list`), and give the rule for that too.
 - **"A rule of yours forbids something about the contract …" or "about the module …", or the same in Settings:**
   - Basecamp finds that contract or module in none of the apps that it has listed, so the rule holds none of these back. An app that the list does not take stays closed. Take the rule out, or give it again for the right contract. If the app is there and its rule is still wanted, the list of the session's apps (`known-apps.cbor`) lost the version that the rule is for.
   - "The list of this session's apps is not used", and Basecamp does not start: with such a rule nobody can tell which app it is for. The message names the rule and both ways out.
