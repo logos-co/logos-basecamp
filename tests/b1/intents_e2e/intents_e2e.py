@@ -154,11 +154,20 @@ def program_of(pid):
     return os.path.basename(os.readlink(f"/proc/{pid}/exe"))
 
 
+def snapshot(manager):
+    return call(manager, "apps_snapshot" if manager == APPS else "packages_snapshot", {"offset": 0, "limit": 100})
+
+
 def row(manager, name):
     """The package's row in a manager's list."""
-    method = "apps_snapshot" if manager == APPS else "packages_snapshot"
-    rows = call(manager, method, {"offset": 0, "limit": 100})["rows"]
-    return next((r for r in rows if r.get("name") == name), None)
+    return next((r for r in snapshot(manager)["rows"] if r.get("name") == name), None)
+
+
+def has_the_catalog(manager):
+    def said():
+        got = snapshot(manager)
+        return f"the catalog in {manager}: {[r.get('name') for r in got.pop('rows')]} {got}"
+    until(30, said, lambda: row(manager, SHIPPED) and row(manager, PROBE_APP), every=0.5)
 
 
 def link(url):
@@ -355,7 +364,7 @@ def shown(word, what, start):
     soon(what, start)
 
 
-def ask(manager, method, name, word=None, **more):
+def ask(manager, method, name, word=None, within=30, **more):
     """A manager's request about a package, and its sheet, which has to come soon."""
     request = {"name" if manager == APPS else "package": name, **more}
     refused = []
@@ -365,8 +374,11 @@ def ask(manager, method, name, word=None, **more):
         if "failure" in got:
             refused[:] = [got["failure"]]
         return "handle" in got
-    until(30, lambda: f"{manager} may ask: {refused}", asked, every=1)
+    first = time.monotonic()
+    until(within, lambda: f"{manager} may ask: {refused}", asked, every=1)
     start = time.monotonic()
+    if refused:
+        print(f"   refused for {start - first:.0f} s: {refused[0]}")
     if word:
         shown(word, f"the sheet of {method}", start)
 
@@ -636,6 +648,16 @@ def stop():
     must("daemon", "stop", "--wait", timeout=90)
 
 
+def use_catalog(file):
+    """logosctl names it by its digest alone, so the store has to have it too."""
+    reload = ("catalog", "reload", "--storage", "local", "--file", file)
+    stored = STORE + must(*reload)["digest"]
+    if not os.path.exists(stored):
+        shutil.copyfile(file, stored)
+        os.chmod(stored, 0o600)
+        must(*reload)
+
+
 def started_again():
     """Both managers open, as in the first start."""
     basecamp()
@@ -643,7 +665,7 @@ def started_again():
     if modules()["intents"]["state"] != "ready":
         must("module", "start", "intents_module", "--instance", "intents")
     for app in (APPS, PACKAGES):
-        until(30, "the catalog in " + app, lambda: row(app, SHIPPED) and row(app, PROBE_APP), every=0.5)
+        has_the_catalog(app)
 
 
 class WebServer:
@@ -680,7 +702,7 @@ def test():
     must("daemon", "start", "--wait-ready", timeout=60)
     basecamp()
     window = time.monotonic()
-    must("catalog", "reload", "--storage", "local", "--file", CATALOG + "/catalog.cbor")
+    use_catalog(CATALOG + "/catalog.cbor")
 
     @step("the window is there, and an intents_module of the same contract runs, before the shell's own one starts")
     def _():
@@ -688,7 +710,7 @@ def test():
         assert now["intents_twin"]["state"] == "ready" and now["intents"]["state"] != "ready", now
         open_managers()
         for app in (APPS, PACKAGES):
-            until(30, "the catalog in " + app, lambda: row(app, SHIPPED) and row(app, PROBE_APP), every=0.5)
+            has_the_catalog(app)
         time.sleep(max(0.0, HELD_BACK_S - (time.monotonic() - window)))
         assert modules()["intents"]["state"] != "ready", "nothing holds intents back"
         print(f"   held back for {time.monotonic() - window:.1f} s")
@@ -794,15 +816,22 @@ def test():
 
     @step("the backend runs in a process of its own, the view in the window's")
     def _():
+        def ready():
+            return {i for i, m in modules().items() if m["state"] == "ready"}
+
+        def processes():   # logosd says no module's name with them
+            return {h["pid"] for h in must("host-stats")["hosts"]}
         until(30, "both run", lambda: runs(SHIPPED_VIEW) and runs(PROBE), every=0.5)
-        hosts = {h.get("module"): h["pid"] for h in must("host-stats")["hosts"]}
-        assert program_of(hosts[PROBE]) == "logos-module-host", program_of(hosts[PROBE])
-        others = [m for m, pid in hosts.items() if pid == hosts[PROBE] and m != PROBE]
-        assert not others, others
+        had, programs, backend = ready(), {pid: program_of(pid) for pid in processes()}, probe_instance()
         if FORM_B:
             ui = window_group()
-            assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and ui["host_pid"] != hosts[PROBE], ui
-            assert program_of(ui["host_pid"]) == "lcn-qt-host", program_of(ui["host_pid"])
+            assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and programs[ui["host_pid"]] == "lcn-qt-host", (ui, programs)
+        must("module", "stop", PROBE, "--instance", backend)
+        ended = until(10, "the backend's process ends", lambda: set(programs) - processes(), every=0.3)
+        assert [programs[pid] for pid in ended] == ["logos-module-host"], (ended, programs)
+        assert ready() == had - {backend}, had ^ ready()
+        must("module", "start", PROBE, "--instance", backend)
+        until(30, "the probe runs", lambda: runs(PROBE), every=0.5)
 
     @step("an upgrade is refused at once, without a sheet")
     def _():
@@ -862,14 +891,22 @@ def test():
     def _():
         keep_the_rules()
         stop()
+        # prepare() made this session and no Basecamp, so this start keeps nothing that was set in it. The next one does.
+        basecamp()
+        use_catalog(CATALOG + "/catalog.cbor")
+        stop()
         must("daemon", "config", "module-config", "https_fetch", "--patch-json", '{"allow_insecure_loopback_for_tests": true}')
         started_again()
         left = files_below(SESS + "/state", SHIPPED_VIEW, PROBE, SHIPPED, PROBE_APP)
         assert not left, left[:5]
         web = WebServer()
-        must("catalog", "reload", "--storage", "local", "--file", newer_catalog(1, web.address))
-        until(30, "the catalog in " + APPS, lambda: row(APPS, SHIPPED), every=0.5)
-        install(SHIPPED, APPS)
+        use_catalog(newer_catalog(1, web.address))
+        print("   https_fetch:", modules()["https_fetch"]["state"])
+        if modules()["https_fetch"]["state"] != "ready":
+            must("module", "start", "https_fetch_module", "--instance", "https_fetch")
+        has_the_catalog(APPS)
+        # The Package Manager asks for a refused route again after a pause, which grows to a minute.
+        install(SHIPPED, APPS, within=75)
         print("   asked of the server:", web.asked)
         assert [code for _, code in web.asked if code in (200, 206)], web.asked
         web.server.shutdown()
@@ -897,7 +934,7 @@ def test():
                 assert not sheets(SHARE) and not runs("intents_probe_view"), modules()
 
             # Nothing makes the person's rules anew there, so this start reads the rules as they are.
-            must("catalog", "reload", "--storage", "local", "--file", newer_catalog(2))
+            use_catalog(newer_catalog(2))
             open_managers()
             install(PROBE_APP, version="1.0.0")
             rule = ["--kind", "deny", "--subject-instance", "lcn_call", "--action", "call", "--method", "answer",
@@ -945,7 +982,7 @@ def main():
     finally:
         if any(not ok for _, ok in results) or not results:
             print("--- the session's logs ---")
-            for line in shell_log().splitlines()[-250:]:
+            for line in [x for x in shell_log().splitlines() if ": exit 0" not in x][-250:]:
                 print(line[:400])
         if os.path.exists(CONFIG):
             ctl("daemon", "stop", "--wait", timeout=60)
