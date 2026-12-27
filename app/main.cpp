@@ -21,6 +21,7 @@
 #include <lcn/qt/ViewShortcuts.h>
 #include <lcn/qt/ViewWindows.h>
 #include <lcn/qt/ViewEnvironment.h>
+#include <logos/installer/core/Trust.hpp>
 #include "utils/BuiltInApps.h"
 #include "utils/InstallTrust.h"
 #include "utils/InstalledIntegrity.h"
@@ -129,6 +130,11 @@ int main(int argc, char* argv[])
 
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
+
+    // Before anything uses ICU, and while there is one thread: it reads no table from a file, so no variable of the person's shell
+    // can make two names look different that look alike (logos/installer/core/Trust.hpp). An archive in the folder that ICU_DATA
+    // names still counts for a table that is not linked in; each ICU that Basecamp is given out with has them linked in.
+    logos::trust::takeLinkedTables();
 
     // Before the application: a view's native menu would be an AppKit menu, which the window guard
     // below cannot see (lcn/qt/ViewWindows.h).
