@@ -246,7 +246,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\run-basecamp-w
   -BundleDir <path-to-bin-bundle-dir> `
   -TestsDir <path-to-win-tests\bin> `
   -InstallerExe <path-to-setup.exe>
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\run-launcher-win.ps1 `
+  -BundleDir <path-to-bin-bundle-dir> -ManifestsBeside
 ```
+
+The second one starts Basecamp for persons whose folder has a space, an accent or Cyrillic letters. `-ManifestsBeside`
+is for the programs that the `ucrt-gate` lists as having no UTF-8 manifest yet.
 
 ### Live QML Inspector (`app-inspector` + `logos-qt-mcp`)
 

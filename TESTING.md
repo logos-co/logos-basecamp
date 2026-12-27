@@ -270,4 +270,6 @@ nix build .#packages.x86_64-windows.ucrt-gate \
 ```
 
 On native Windows 11, run `tests/windows/run-basecamp-win-e2e.ps1` against the extracted
-`packages.x86_64-windows.bin-bundle-dir` output.
+`packages.x86_64-windows.bin-bundle-dir` output, and `tests/windows/run-launcher-win.ps1 -BundleDir <that folder>`:
+it starts Basecamp for persons whose folder has a space, an accent or Cyrillic letters. While the `ucrt-gate` names
+programs without a UTF-8 manifest, give it `-ManifestsBeside` too.
