@@ -20,46 +20,7 @@ let
   stdenv = common.stdenv;
   isLinux = stdenv.hostPlatform.isLinux;
 
-  # Generate a REAL format-1 Q5 view package fixture via `lcn-view-kit stage` + `lcn-pkg manifest build`!
-  q5Fixture = pkgs.runCommand "b1-q5-test-view-fixture" {
-    nativeBuildInputs = [ lcnViewKit lcnPkg ];
-  } ''
-    set -euo pipefail
-    mkdir -p "$TMPDIR/qml" "$out/stage"
-    cat > "$TMPDIR/qml/Main.qml" <<'EOF'
-import QtQuick
-import QtQuick.Layouts
-
-Rectangle {
-    width: 320
-    height: 200
-    color: "#2244aa"
-    Text {
-        anchors.centerIn: parent
-        text: "B1 Probe View"
-        color: "#ffffff"
-    }
-}
-EOF
-    lcn-view-kit config-decl \
-      --schema "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
-      --out "$out/qt_view_config.decl.cbor"
-
-    lcn-view-kit stage \
-      --package b1_probe_app \
-      --version 1.0.0 \
-      --module b1_probe_view \
-      --qml-dir "$TMPDIR/qml" \
-      --entry Main.qml \
-      --title "B1 Probe View" \
-      --stub-format 1 \
-      --schema-cddl "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
-      --out "$out/stage"
-
-    lcn-pkg manifest build "$out/stage/manifest.edn" \
-      --variants:"$out/stage/variants" \
-      --out:"$out/stage/manifest.cbor"
-  '';
+  q5Fixture = import ./view-package-fixture.nix { inherit pkgs lcnViewKit lcnPkg; };
 in
 stdenv.mkDerivation {
   pname = "logos-basecamp-b1-unit-tests";

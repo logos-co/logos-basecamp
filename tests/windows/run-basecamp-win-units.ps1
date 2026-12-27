@@ -19,6 +19,9 @@ $failed = @()
 try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
     $env:QT_QPA_PLATFORM = "offscreen"
+    $env:QT_PLUGIN_PATH = Join-Path $BundleDir "lib\qt-6\plugins"   # the copy has `bin` alone
+    $env:BASECAMP_TEST_Q5_STAGE_DIR = Join-Path $TestsDir "view-package\stage"
+    $env:BASECAMP_TEST_QT_VIEW_DECL_CBOR = Join-Path $TestsDir "view-package\qt_view_config.decl.cbor"
     $env:LOGOS_TST_DISK_WITHOUT_LISTS = if ($DiskWithoutLists) { $DiskWithoutLists } else { $null }
     foreach ($t in $programs) {
         Copy-Item (Join-Path $TestsDir "$t.exe") (Join-Path $WorkDir "bin")

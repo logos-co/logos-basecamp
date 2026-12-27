@@ -330,6 +330,12 @@ PY
   # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_own_rules.exe`,
   #    `tst_own_rules_reader.exe`, `tst_known_apps.exe`, `tst_launcher_parts.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11,
   #    and `tst_thread_end.exe`. tests/windows/run-basecamp-win-units.ps1 runs them all.
+  viewPackage = import ./view-package-fixture.nix {
+    pkgs = hostPkgs;
+    lcnViewKit = lcnViewKitHost;
+    lcnPkg = logos-core-nim.packages.x86_64-linux.lcn-pkg;
+    platform = "windows-x86_64";
+  };
   winTests = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-b1-tests-windows";
     version = common.version;
@@ -385,6 +391,7 @@ PY
          build/tst_view_verifier.exe \
          build/tst_thread_end.exe \
          "$out/bin/"
+      cp -rL ${viewPackage} "$out/bin/view-package"   # for tst_view_verifier
       runHook postInstall
     '';
   };

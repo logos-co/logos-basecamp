@@ -268,10 +268,18 @@ int main() {
     // 7. NC-B1-3c: symlink inside view resource folder -> refused!
     {
         auto fx = buildPmFixtureFromStage(stageDir, "symlink_planted");
-        fs::create_symlink("/etc/hosts", fx.artifactsDir / fx.viewModule / "escape.qml");
+        const fs::path link = fx.artifactsDir / fx.viewModule / "escape.qml";
+#if defined(_WIN32)
+        // A junction: it needs no right, and the C++ library makes no link on Windows.
+        const std::wstring command = L"mklink /J \"" + link.wstring() + L"\" \"" + fx.root.wstring() + L"\" >nul";
+        assert(::_wsystem(command.c_str()) == 0);
+#else
+        fs::create_symlink("/etc/hosts", link);
+#endif
         const auto res = logos::lcn::ViewPackageVerifier::verifyInstalledPackage(
             fx.pmStateDir.string(), fx.packageName, fx.packageVersion, fx.manifestRoot, opts);
         assert(!res.ok);
+        fs::remove(link);   // first: remove_all could go through a junction
         fs::remove_all(fx.root);
         std::cout << "[PASS] NC-B1-3c planted symlink refused\n";
     }
