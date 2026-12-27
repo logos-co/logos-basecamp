@@ -14,8 +14,9 @@ intro: |
   trusted with. After one confirm, Basecamp adds the repository and App Manager
   installs the chosen apps in one batch.
 
-  This doc-test serves a local HTTPS repository with two QML-only apps, both
-  packaged with `nix-bundle-lgx` and indexed by the release tool's `index.py`.
+  This doc-test serves a local HTTPS repository with two QML-only apps and a
+  package they both need, all packaged with `nix-bundle-lgx` and indexed by the
+  release tool's `index.py`.
   It starts Basecamp without that repository, opens the link, and confirms.
   It then opens a second link that names an `http://` repository. Basecamp must
   refuse that one and add nothing.
@@ -25,12 +26,12 @@ intro: |
   confirm step fails: the batch request has no provider.
 
 what_you_build: |
-  Two QML-only fixture apps, a local HTTPS repository that serves them, a fresh
-  Basecamp user directory, and two links.
+  Two QML-only fixture apps and the package they share, a local HTTPS repository
+  that serves them, a fresh Basecamp user directory, and two links.
 
 what_you_learn:
   - What a `basecamp://install` link asks for, and what the user confirms
-  - How one confirm adds the repository and installs every checked app
+  - How one confirm adds the repository and installs every checked app, with what they need
   - Why a link that names an `http://` repository is refused
 
 prerequisites:
@@ -73,13 +74,14 @@ sections:
           nix build "${LOGOS_PACKAGE_FLAKE:-github:logos-co/logos-package}#lgx" -o lgx
         check_file: "lgx/bin/lgx"
 
-  - title: "Package two apps with nix-bundle-lgx"
+  - title: "Package two apps, and what they share, with nix-bundle-lgx"
     step: true
     platform: [linux, macos]
     text: |
-      Two plain QML apps, built the way a module repo builds its `.lgx`:
-      `nix bundle` with the nix-bundle-lgx bundler. Neither is signed. That is
-      allowed for apps outside the Logos names, and the dialog says so.
+      Two plain QML apps and `link_add_shared`, which both list as a
+      dependency, built the way a module repo builds its `.lgx`: `nix bundle`
+      with the nix-bundle-lgx bundler. None is signed. That is allowed for
+      packages outside the Logos names, and the dialog says so.
     steps:
       - title: "Write the packaging script"
         file:
@@ -87,9 +89,9 @@ sections:
           language: bash
           content: |
             #!/usr/bin/env bash
-            # package.sh <name> <display name>
+            # package.sh <name> <display name> [<dependency>]
             set -eu
-            NAME="$1"; DISPLAY="$2"
+            NAME="$1"; DISPLAY="$2"; NEEDS="${3:+\"$3\"}"
             BUNDLER="${NIX_BUNDLE_LGX_FLAKE:-github:logos-co/nix-bundle-lgx}"
             SYSTEM="$(nix eval --impure --raw --expr builtins.currentSystem)"
             SRC="$PWD/build/linkadd/$NAME"
@@ -105,7 +107,7 @@ sections:
               "view": "Main.qml",
               "icon": "icon.png",
               "category": "misc",
-              "dependencies": []
+              "dependencies": [$NEEDS]
             }
             EOF
 
@@ -145,13 +147,15 @@ sections:
             chmod u+w "www/$NAME.lgx"
             echo "PACKAGED $NAME"
 
-      - title: "Package both"
+      - title: "Package all three"
         run: |
           set -eu
           rm -rf www
-          bash build/linkadd/package.sh link_add_alpha "Link Add Alpha"
-          bash build/linkadd/package.sh link_add_beta "Link Add Beta"
+          bash build/linkadd/package.sh link_add_shared "Link Add Shared"
+          bash build/linkadd/package.sh link_add_alpha "Link Add Alpha" link_add_shared
+          bash build/linkadd/package.sh link_add_beta "Link Add Beta" link_add_shared
         expect_contains:
+          - "PACKAGED link_add_shared"
           - "PACKAGED link_add_alpha"
           - "PACKAGED link_add_beta"
 
@@ -223,6 +227,7 @@ sections:
         run: |
           set -eu
           {
+            echo "https://127.0.0.1:8463/link_add_shared.lgx $(pwd)/www/link_add_shared.lgx"
             echo "https://127.0.0.1:8463/link_add_alpha.lgx $(pwd)/www/link_add_alpha.lgx"
             echo "https://127.0.0.1:8463/link_add_beta.lgx $(pwd)/www/link_add_beta.lgx"
           } > urls.txt
@@ -236,6 +241,7 @@ sections:
 
           jq -c '.packages[] | {name, version: .versions[0].version}' www/index.json
         expect_contains:
+          - "link_add_shared"
           - "link_add_alpha"
           - "link_add_beta"
 
@@ -268,8 +274,9 @@ sections:
       ```
 
       The dialog reads the repository, lists both apps checked, and checks
-      what each would be trusted with. One confirm adds the repository and
-      hands both names to App Manager as a single `apps.install_batch` request.
+      what each would be trusted with, `link_add_shared` included. One confirm
+      adds the repository and hands both names to App Manager as a single
+      `apps.install_batch` request.
     steps:
       - title: "Launch with the link"
         ui_test:
@@ -339,7 +346,7 @@ sections:
           is there on the next launch too.
         run: |
           U=testdata/linkadd/user
-          for n in link_add_alpha link_add_beta; do
+          for n in link_add_shared link_add_alpha link_add_beta; do
             if [ -f "$U/plugins/$n/metadata.json" ] || [ -f "$U/plugins/$n/manifest.json" ]; then
               echo "INSTALLED $n"
             else
@@ -349,18 +356,24 @@ sections:
           grep -rl "127.0.0.1:8463" "$U/module_data" >/dev/null 2>&1 \
             && echo "REPOSITORY_SAVED" || echo "REPOSITORY_NOT_SAVED"
         expect_contains:
+          - "INSTALLED link_add_shared"
           - "INSTALLED link_add_alpha"
           - "INSTALLED link_add_beta"
           - "REPOSITORY_SAVED"
 
       - title: "The log shows one confirm and no second prompt"
         text: |
-          Each install passes Basecamp's consent gate. The gate lets an install
-          through without another prompt only when it matches what the link's
-          dialog showed. If it does not, the log says
+          Each install passes Basecamp's install gate. The gate lets an install
+          through without another prompt only when it is within what the link's
+          dialog showed. If it is not, the log says
           `needs the install dialog after all: <reason>`.
+
+          The first app brings `link_add_shared`, so by the second one's turn it
+          is on disk already. The dialog showed it for both, and it is the
+          release the dialog showed: still one confirm.
         run: |
-          grep -E "LinkInstallFlow:|as the link's dialog showed|approved .* as it showed|needs the install dialog after all" ui-test-app.log || true
+          grep -E "LinkInstallFlow:|as the link's dialog showed|needs the install dialog after all" ui-test-app.log || true
+          echo "COVERED $(grep -c "as the link's dialog showed" ui-test-app.log || true)"
           grep -q "LinkInstallFlow: confirmed" ui-test-app.log && echo "LINK_CONFIRMED" || echo "LINK_NOT_CONFIRMED"
           if grep -q "needs the install dialog after all" ui-test-app.log; then
             echo "SECOND_PROMPT"
@@ -368,6 +381,7 @@ sections:
             echo "NO_SECOND_PROMPT"
           fi
         expect_contains:
+          - "COVERED 2"
           - "LINK_CONFIRMED"
           - "NO_SECOND_PROMPT"
 
