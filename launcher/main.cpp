@@ -180,6 +180,10 @@ std::optional<std::string> readFileText(const fs::path& p) {
 
 std::string generateUuidV4();
 
+#if defined(_WIN32)
+std::string writeFault;   // why the last file was not replaced; logFailure tells it
+#endif
+
 // [B1A-R6, WS6-4] Atomic owner-only file write:
 //   - POSIX: O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC + fsync + rename.
 //   - Windows: CreateFileW(CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT) + self-only DACL + FlushFileBuffers + MoveFileExW.
@@ -187,6 +191,7 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
     const fs::path tmp = p.string() + ".tmp." + std::to_string(currentPid()) + "." + generateUuidV4().substr(0, 8);
 #if defined(_WIN32)
     (void)mode;
+    writeFault.clear();
     WinSelfOnlySec sec;
     if (!sec.valid) return false;
     const std::wstring tmpW = utf8ToWide(tmp.string());
@@ -214,8 +219,20 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
         ::DeleteFileW(tmpW.c_str());
         return false;
     }
-    if (!::MoveFileExW(tmpW.c_str(), dstW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    // The former file cannot be replaced while a program has it open and does not share that: a virus scanner or an
+    // indexer, for a moment. Any other error ends it at once.
+    const ULONGLONG until = ::GetTickCount64() + 2000u;
+    while (!::MoveFileExW(tmpW.c_str(), dstW.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD error = ::GetLastError();
+        const bool held = error == ERROR_SHARING_VIOLATION || error == ERROR_ACCESS_DENIED;
+        if (held && ::GetTickCount64() < until) {
+            ::Sleep(50);
+            continue;
+        }
         ::DeleteFileW(tmpW.c_str());
+        writeFault = p.string() + " could not be replaced: " +
+                     (held ? "another program has it open, or this account may not (Windows error " : "Windows error ") +
+                     std::to_string(error) + (held ? ")" : "");
         return false;
     }
     return true;
@@ -484,8 +501,11 @@ void removeStartLogs(const fs::path& logsDir) {
 // What the person is told in a window at the end: see main().
 logos::launcher::Notice notice;
 
-void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGuiAlert = true,
+void logFailure(const fs::path& sessionDir, std::string msg, bool allowGuiAlert = true,
                 const char* title = "Logos Basecamp could not start") {
+#if defined(_WIN32)
+    if (!writeFault.empty()) msg += "\n" + writeFault;
+#endif
     std::cerr << "LogosBasecamp: " << msg << "\n";
     // Only into a session that is one: a directory with nothing but a log could not become one any more.
     std::error_code ec;
