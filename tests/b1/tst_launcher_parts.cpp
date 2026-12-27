@@ -1,4 +1,6 @@
 // tst_launcher_parts: small parts of the launcher that a whole start does not show (pure C++, no logosd).
+#undef NDEBUG   // the rows are asserts, and some of them do the work
+
 #include "AtException.h"
 #include "SystemText.h"
 
