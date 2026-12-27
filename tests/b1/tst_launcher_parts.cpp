@@ -12,6 +12,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -24,6 +25,7 @@
 
 using logos::launcher::AtException;
 using logos::launcher::environmentVariable;
+using logos::launcher::holdsBasecampsData;
 using logos::launcher::ownFolder;
 namespace fs = std::filesystem;
 
@@ -142,6 +144,54 @@ std::wstring named(const fs::path& p) {
     return out;
 }
 
+// The four commands of a refusal, run as cmd runs them. What was there stays beside it, and is removed here.
+void runTheCommandsOf(const std::string& why, const fs::path& dir) {
+    std::size_t at = why.find("\nren ");
+    for (int i = 0; i < 4; ++i) {
+        assert(at != std::string::npos);
+        const std::size_t end = why.find('\n', at + 1);
+        // cmd takes the outer quotation marks away
+        const std::string line = "\"" + why.substr(at + 1, end == std::string::npos ? end : end - at - 1) + " >nul\"";
+        const int code = ::_wsystem(logos::launcher::utf8ToWide(line).c_str());
+        const bool ran = i < 3 ? code == 0 : code == 1;   // robocopy's 1: all that it should copy is copied
+        if (!ran) std::cerr << "exit " << code << ": " << line << "\n";
+        assert(ran);
+        at = end;
+    }
+    assert(at == std::string::npos);
+    fs::path before = dir;
+    before += "-before";
+    assert(fs::exists(before));
+    fs::remove(before / "out");   // the link of a row: remove_all would remove what is behind it
+    fs::remove_all(before);
+}
+
+bool says(const std::string& why, const std::string& part) {
+    const bool there = why.find(part) != std::string::npos;
+    if (!there) std::cerr << "not in it: \"" << part << "\"\n" << why << "\n";
+    return there;
+}
+
+bool taken(const fs::path& dir) {
+    const std::string why = ownFolder(dir);
+    if (!why.empty()) std::cerr << why << "\n";
+    return why.empty();
+}
+
+void linked(const wchar_t* how, const fs::path& link, const fs::path& to) {
+    const std::wstring line = std::wstring(L"mklink ") + how + L" \"" + link.wstring() + L"\" \"" + to.wstring() + L"\" >nul";
+    assert(::_wsystem(line.c_str()) == 0);
+}
+
+std::wstring ownerOf(const fs::path& p) {
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    PSID owner = nullptr;
+    assert(::GetNamedSecurityInfoW(p.c_str(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS);
+    const std::wstring out = numberOf(owner);
+    ::LocalFree(sd);
+    return out;
+}
+
 void test_own_folder() {
     const std::wstring me = self(), alone = me + L" ", mine = L"(A;OICI;FA;;;" + me + L")";
     const std::wstring system = L"(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
@@ -149,21 +199,30 @@ void test_own_folder() {
 
     // One that is not there, two levels down. What is made in it later has the same list.
     const fs::path made = top / "a" / "b";
-    assert(ownFolder(made).empty() && named(made) == alone);
+    assert(taken(made) && named(made) == alone && ownerOf(made) == me);
     write(made / "file");
     assert(named(made / "file") == alone);
-    assert(ownFolder(made).empty() && ownFolder(made / "").empty() && fs::exists(made / "file"));
+    assert(taken(made) && taken(made / "") && fs::exists(made / "file"));
 
     // One of the person's own, as below a user's folder: narrowed, and what is in it stays and follows.
     const fs::path home = top / "home";
     fs::create_directories(home);
     give(home, L"D:" + mine + system);
     write(home / "file");
-    assert(ownFolder(home).empty() && named(home) == alone && named(home / "file") == alone);
+    // A link in it: what is behind it keeps its list.
+    const fs::path behind = top / "behind";
+    fs::create_directories(behind);
+    write(behind / "file");
+    linked(L"/J", home / "out", behind);
+    const std::wstring list = named(behind) + named(behind / "file");
+    assert(list.find(L"S-1-5-18") != std::wstring::npos);   // SYSTEM's, from the folders above
+    assert(taken(home) && named(home) == alone && named(home / "file") == alone);
+    assert(named(behind) + named(behind / "file") == list);
+    fs::remove(home / "out");
 
     // Others may read it: nobody can have put anything in, so the same.
     give(home, L"D:" + mine + L"(A;OICI;FRFX;;;BU)");
-    assert(ownFolder(home).empty() && named(home) == alone && fs::exists(home / "file"));
+    assert(taken(home) && named(home) == alone && fs::exists(home / "file"));
 
     // Others may write it. An empty one is made anew, one with something in it is refused and left as it is.
     const std::wstring lists[] = {
@@ -178,27 +237,99 @@ void test_own_folder() {
         const fs::path open = top / "open";
         fs::create_directories(open);
         give(open, list);
-        assert(ownFolder(open).empty() && named(open) == alone);
+        assert(taken(open) && named(open) == alone);
         write(open / "file");
         give(open, list);
+        give(open / "file", L"D:" + mine);   // without a list for the folder Windows leaves the file one that lets nobody read it
         const std::wstring before = named(open);
         const std::string why = ownFolder(open);
-        assert(why.find("something is in it already") != std::string::npos);
+        assert(says(why, "something is in it already"));
         assert(named(open) == before && fs::exists(open / "file"));
 
-        // The two commands of the message do what it says.
-        std::size_t at = why.find("\nicacls ");
-        for (int i = 0; i < 2; ++i) {
-            assert(at != std::string::npos);
-            const std::size_t end = why.find('\n', at + 1);
-            // cmd takes the outer quotation marks away
-            const std::string line = "\"" + why.substr(at + 1, end == std::string::npos ? end : end - at - 1) + " >nul\"";
-            assert(::_wsystem(logos::launcher::utf8ToWide(line).c_str()) == 0);
-            at = end;
-        }
+        runTheCommandsOf(why, open);
         assert(named(open) == alone && named(open / "file") == alone);
-        assert(ownFolder(open).empty() && fs::exists(open / "file"));
+        assert(taken(open) && fs::exists(open / "file"));
         fs::remove_all(open);
+    }
+
+    // Another account's, as in a profile that somebody else copied. Only an administrator can give a folder away, so a usual account
+    // has no such row.
+    const fs::path copied = top / "copied";
+    fs::create_directories(copied);
+    const std::wstring away = L"icacls \"" + copied.wstring() + L"\" /setowner *S-1-5-19 /T >nul 2>nul";
+    give(copied, L"D:" + mine);
+    if (::_wsystem(away.c_str()) != 0) {
+        std::cout << "[LEFT OUT] a folder of another account: this account cannot give one away\n";
+    } else {
+        assert(taken(copied) && ownerOf(copied) == me);   // empty
+        // In it a link to a folder of the person's elsewhere, and a second name of a file there.
+        const fs::path elsewhere = top / "elsewhere";
+        fs::create_directories(elsewhere);
+        write(copied / "file");
+        assert(::_wsystem(away.c_str()) == 0 && ownerOf(copied / "file") == L"S-1-5-19");
+        write(elsewhere / "one");
+        write(elsewhere / "two");
+        linked(L"/J", copied / "out", elsewhere);
+        linked(L"/H", copied / "two", elsewhere / "two");
+        const auto rights = [&] {
+            std::wstring all;
+            for (const fs::path& p : {elsewhere, elsewhere / "one", elsewhere / "two"}) all += ownerOf(p) + L":" + named(p) + L"|";
+            return all;
+        };
+        // Lists of their own, so a reset would be seen. With /L icacls changes only what is in the folder behind the link.
+        give(elsewhere, L"D:" + mine + L"(A;OICI;FR;;;LS)");
+        give(elsewhere / "one", L"D:" + mine + L"(A;;FR;;;LS)(A;;FR;;;NS)");
+        const std::wstring asBefore = rights();
+        assert(asBefore.find(L"S-1-5-19") != std::wstring::npos);
+        const std::string why = ownFolder(copied);
+        assert(says(why, "belongs to another account") && ownerOf(copied) == L"S-1-5-19");
+        runTheCommandsOf(why, copied);
+        assert(fs::exists(copied / "file") && fs::exists(copied / "two") && !fs::exists(copied / "out"));
+        assert(ownerOf(copied / "file") != L"S-1-5-19" && named(copied / "file") == alone && named(copied / "two") == alone);
+        assert(taken(copied) && fs::exists(elsewhere / "one") && rights() == asBefore);
+        fs::remove_all(elsewhere);
+    }
+    fs::remove_all(copied);
+
+    // One that the person named, with things in it that are not Basecamp's: left as it is. Empty, or with the commands, it is taken.
+    const fs::path documents = top / "documents";
+    fs::create_directories(documents);
+    give(documents, L"D:" + mine + system);
+    assert(ownFolder(documents, false).empty() && named(documents) == alone);
+    write(documents / "letter");
+    assert(ownFolder(documents, false).empty());   // it is this account's alone already
+    give(documents, L"D:" + mine + system);
+    const std::wstring before = named(documents);
+    const std::string why = ownFolder(documents, false);
+    assert(says(why, "things in it that are not Basecamp's") && named(documents) == before);
+    assert(says(why, logos::launcher::wideToUtf8((documents / "LogosBasecamp").wstring())));
+    runTheCommandsOf(why, documents);
+    assert(ownFolder(documents, false).empty() && named(documents / "letter") == alone);
+
+    // Its owner may not change the list, or not even read it. An administrator over SSH may, by the right to restore files.
+    const fs::path locked = top / "locked";
+    for (const auto& [list, words] : {std::pair<const wchar_t*, const char*>{L";;;OW)(A;OICI;0x1301bf;;;", "cannot be protected"},
+                                     std::pair<const wchar_t*, const char*>{L";;;OW)(A;OICI;0x1101bf;;;", "cannot be read"}}) {
+        fs::create_directories(locked);
+        give(locked, std::wstring(L"D:(A;;0x1") + list + me + L")(A;OICI;0x1;;;BU)");
+        const std::string said = ownFolder(locked);
+        if (said.empty()) std::cout << "[LEFT OUT] \"" << words << "\": this account may do it all the same\n";
+        else assert(says(said, words));
+        fs::remove_all(locked);
+    }
+
+    // A folder on a disk without access lists. Nothing of it stays, and nothing of what was missing above it.
+    if (const auto disk = environmentVariable("LOGOS_TST_DISK_WITHOUT_LISTS")) {
+        const fs::path there = logos::launcher::utf8ToWide(*disk);
+        for (const fs::path& p : {there / "new", there / "a" / "b"})
+            assert(says(ownFolder(p), "on a disk that does not keep whose a folder is") && !fs::exists(p) && !fs::exists(there / "a"));
+        fs::create_directories(there / "old");
+        assert(says(ownFolder(there / "old"), "on a disk that does not keep") && fs::exists(there / "old"));
+        write(there / "old" / "file");
+        assert(says(ownFolder(there / "old"), "on a disk that does not keep") && fs::exists(there / "old" / "file"));
+        fs::remove_all(there / "old");
+    } else {
+        std::cout << "[LEFT OUT] a disk without access lists: LOGOS_TST_DISK_WITHOUT_LISTS names none\n";
     }
 
     // A link of one's own: the folder that it leads to is what counts, and the link stays one.
@@ -207,35 +338,45 @@ void test_own_folder() {
     const std::wstring junction = L"mklink /J \"" + link.wstring() + L"\" \"" + target.wstring() + L"\" >nul";
     assert(::_wsystem(junction.c_str()) == 0);
     const auto stillALink = [&] { return (::GetFileAttributesW(link.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) != 0; };
-    give(target, L"D:" + mine + L"(A;OICI;FRFX;;;BU)");
-    assert(ownFolder(link).empty() && named(target) == alone && stillALink());
-    give(target, lists[0]);   // others can write it, and it is empty
-    assert(ownFolder(link).empty() && named(target) == alone && stillALink());
-    write(target / "file");
-    give(target, lists[0]);
-    assert(ownFolder(link).find("something is in it already") != std::string::npos && stillALink());
-    // The same where this account may pass through the folder above and may not list it.
-    fs::create_directories(top / "shut");
-    const fs::path inside = top / "shut" / "link";
-    const std::wstring second = L"mklink /J \"" + inside.wstring() + L"\" \"" + target.wstring() + L"\" >nul";
-    assert(::_wsystem(second.c_str()) == 0);
-    const std::wstring shut = L"icacls \"" + (top / "shut").wstring() + L"\" /deny *S-1-1-0:(RD) >nul";
-    assert(::_wsystem(shut.c_str()) == 0);
-    assert(ownFolder(inside).find("something is in it already") != std::string::npos);
-    const std::wstring again = L"icacls \"" + (top / "shut").wstring() + L"\" /remove:d *S-1-1-0 >nul";
-    assert(::_wsystem(again.c_str()) == 0);
-    fs::remove(inside);
+    // What runs below Windows' SSH service may follow no link that a usual account made; a program of the desktop may.
+    const HANDLE through = ::CreateFileW(link.c_str(), FILE_READ_ATTRIBUTES, 7, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    const DWORD shutOff = through == INVALID_HANDLE_VALUE ? ::GetLastError() : ERROR_SUCCESS;
+    if (through != INVALID_HANDLE_VALUE) ::CloseHandle(through);
+    if (shutOff == 448) {   // ERROR_UNTRUSTED_MOUNT_POINT
+        std::cout << "[LEFT OUT] a link of one's own: Windows lets nothing below the SSH service follow it\n";
+        assert(says(ownFolder(link), "cannot be opened") && stillALink());
+    } else {
+        assert(shutOff == ERROR_SUCCESS);
+        give(target, L"D:" + mine + L"(A;OICI;FRFX;;;BU)");
+        assert(taken(link) && named(target) == alone && stillALink());
+        give(target, lists[0]);   // others can write it, and it is empty
+        assert(taken(link) && named(target) == alone && stillALink());
+        write(target / "file");
+        give(target, lists[0]);
+        assert(says(ownFolder(link), "something is in it already") && stillALink());
+        // The same where this account may pass through the folder above and may not list it.
+        fs::create_directories(top / "shut");
+        const fs::path inside = top / "shut" / "link";
+        const std::wstring second = L"mklink /J \"" + inside.wstring() + L"\" \"" + target.wstring() + L"\" >nul";
+        assert(::_wsystem(second.c_str()) == 0);
+        const std::wstring shut = L"icacls \"" + (top / "shut").wstring() + L"\" /deny *S-1-1-0:(RD) >nul";
+        assert(::_wsystem(shut.c_str()) == 0);
+        assert(says(ownFolder(inside), "something is in it already"));
+        const std::wstring again = L"icacls \"" + (top / "shut").wstring() + L"\" /remove:d *S-1-1-0 >nul";
+        assert(::_wsystem(again.c_str()) == 0);
+        fs::remove(inside);
+    }
     fs::remove_all(target);
-    assert(ownFolder(link).find("cannot be opened") != std::string::npos);
+    assert(says(ownFolder(link), "cannot be opened"));
     // One that others can let lead elsewhere.
     fs::create_directories(target);
     const std::wstring open = L"icacls \"" + link.wstring() + L"\" /grant *S-1-5-11:(M) /L >nul";
     assert(::_wsystem(open.c_str()) == 0);
-    assert(ownFolder(link).find("is a link that another account") != std::string::npos);
+    assert(says(ownFolder(link), "is a link that another account"));
 
     write(top / "file");
-    assert(ownFolder(top / "file").find("not a folder") != std::string::npos);
-    assert(ownFolder(top / "file" / "below").find("cannot be made") != std::string::npos);
+    assert(says(ownFolder(top / "file"), "not a folder"));
+    assert(says(ownFolder(top / "file" / "below"), "cannot be made"));
     fs::remove(link);
     fs::remove_all(top);
     std::cout << "[PASS] test_own_folder\n";
@@ -254,12 +395,31 @@ void test_own_folder() {
 }
 #endif
 
+void test_whose_data() {
+    const fs::path top = freshFolder("data");
+    write(top / "letter");
+    fs::create_directories(top / "logs");
+    write(top / "logs" / "other.log");
+    assert(!holdsBasecampsData(top) && !holdsBasecampsData(top / "none") && !holdsBasecampsData(top / "letter"));
+    for (const char* name : {"session/daemon-config.cbor", "module_data/package_manager/x", "onboarding.ini", "recently-closed.ini", "built-in-parts.ini",
+                             "own-rules.ini", "logs/basecamp_20260909_163832.log"}) {
+        fs::create_directories((top / name).parent_path());
+        write(top / name);
+        assert(holdsBasecampsData(top));
+        fs::remove_all(top / (std::string(name).starts_with("logs") ? name : *fs::path(name).begin()));
+        assert(!holdsBasecampsData(top));
+    }
+    fs::remove_all(top);
+    std::cout << "[PASS] test_whose_data\n";
+}
+
 }  // namespace
 
 int main() {
     test_at_exception();
     test_environment();
     test_own_folder();
+    test_whose_data();
     std::cout << "tst_launcher_parts: ALL PASSED\n";
     return 0;
 }

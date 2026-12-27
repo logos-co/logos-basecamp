@@ -450,9 +450,9 @@ void logFailure(const fs::path& sessionDir, std::string msg, bool allowGuiAlert 
     // Only into a session that is one: a directory with nothing but a log could not become one any more.
     std::error_code ec;
     if (!sessionDir.empty() && fs::exists(sessionDir / "state" / "store" / "runtime-state.cbor", ec)) {
-        fs::create_directories(sessionDir / "logs", ec);
-        std::ofstream out(sessionDir / "logs" / "launcher-error.log", std::ios::app);
-        if (out) out << msg << "\n";
+        std::ofstream out;
+        if (logos::launcher::ownFolder(sessionDir / "logs").empty()) out.open(sessionDir / "logs" / "launcher-error.log", std::ios::app);
+        if (out.is_open()) out << msg << "\n";
     }
     if (allowGuiAlert) notice = {title, msg};
 }
@@ -814,10 +814,18 @@ static int startBasecamp(const std::vector<std::string>& args) {
     const fs::path pmStateDir = stateDir / "modules" / "pm";
     const fs::path storeStatePath = stateDir / "store" / "runtime-state.cbor";
 
-    if (!ensureDir0700(userDir)) {
+    fault = logos::launcher::ownFolder(userDir, !userDirExplicit || logos::launcher::holdsBasecampsData(userDir));
+    if (!fault.empty()) {
         logFailure(sessionDir, "failed to create owner-only user directory");
         return 1;
     }
+#if defined(_WIN32)
+    // Of a session that was copied to another place the person is told once, by its top folder: a start looks at others in it too.
+    if (nodeMode == "managed" && fs::exists(storeStatePath) && !ensureDir0700(sessPath)) {
+        logFailure(sessionDir, "failed to protect session directory " + sessPath.string());
+        return 1;
+    }
+#endif
 
     const std::string placeholderRtId = generateUuidV4();
 

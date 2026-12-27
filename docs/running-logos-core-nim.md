@@ -285,7 +285,7 @@ Matches `launcher/main.cpp`:
 | Flag | Description |
 |---|---|
 | `--session-dir <dir>` | Override the `logosd` session directory (External Local mode or custom Managed session) |
-| `--user-dir <dir>` | Override the Basecamp user data directory |
+| `--user-dir <dir>` | Override the Basecamp user data directory. On Windows this has to be a folder on a disk with NTFS, and Basecamp takes the rights of all other accounts away, for the folder and what is in it. One that has other things in it than Basecamp's is refused (section 9) |
 | `--node-mode, --mode <mode>` | Connection mode: `managed` (default), `external`, or `remote` |
 | `--remote-endpoint <addr>` | Remote `logosd` endpoint (`remote` mode) |
 | `--remote-node-name <name>` | Display label for the remote node (`remote` mode) |
@@ -316,9 +316,13 @@ Matches `launcher/main.cpp`:
   - macOS limits `sockaddr_un.sun_path` to 104 bytes and Windows to 108 bytes. Use a short `--session-dir` (e.g., `/tmp/lcn-bc/s` on macOS or `%LOCALAPPDATA%\lcn-bc\s` on Windows).
 - **Managed mode refuses to start ("holds files but no runtime state"):**
   - The session directory is non-empty without `state/store/runtime-state.cbor`. Basecamp never deletes unknown files; move the directory aside or pass a fresh `--session-dir`.
-- **"… can be changed by another account …, and something is in it already" (Windows):**
-  - The folder of the session or of Basecamp's data gives other accounts of the computer the right to write, and it is not empty. Basecamp does not start on it, since another account could have put something there. A new or an empty folder is made private by itself.
-  - Choose another folder. Or, if everything in it is yours, run the two `icacls` commands that the message names. They take away the rights of all other accounts, for the folder and what is in it.
+- **"… can be changed by another account …, and something is in it already", or "… belongs to another account …" (Windows):**
+  - The folder of the session or of Basecamp's data gives other accounts of the computer the right to write, or another account made it, and it is not empty. Basecamp does not start on it, since another account could have put something there. That is so for a folder that somebody else copied or restored for you, and for one that you copied to a second disk. A new or an empty folder is made private by itself.
+  - Choose another folder, with `--user-dir` for Basecamp's data or `--session-dir` for the session. Or, if everything in it is yours, run the four commands that the message names, in a usual command prompt and not as an administrator. They copy everything into a new folder that only your account can use. Links in it are not copied. The former folder stays beside the new one, with `-before` after its name; remove it when Basecamp works with the new one. If Windows refuses the first command, your account may not rename the folder: choose another one.
+- **"… has things in it that are not Basecamp's" (Windows):**
+  - `--user-dir` names a folder that holds something else, as Documents would. Basecamp would take the rights of all other accounts away there, so it asks for a folder of its own. If all of it is Basecamp's data after all, the commands of the message copy it into a folder of its own.
+- **"… is on a disk that does not keep whose a folder is" (Windows):**
+  - A memory stick with exFAT or FAT32, or some network folders: every account that can use the disk could change Basecamp's data. Choose a folder on a disk with NTFS.
 - **"This session was last used by a newer Logos Basecamp":**
   - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
 - **"Left out, since this version does not take what was set", after an update:**

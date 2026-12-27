@@ -374,11 +374,25 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Why:** Windows has no mode that says who may write to a file. A folder that others can write must not be made private
   without a word and then be trusted, since what they put there stays.
 - **Decision.**
-  - The launcher gives an access list to what it makes itself. An empty folder that others can write is made anew.
-  - A folder with something in it that others can write, or that another account owns, is refused, with the commands that
-    cure it. One that others may only read is narrowed, since nobody else can have written there.
+  - The launcher gives an access list to what it makes itself, with this account as the owner. An empty folder that others
+    can write is made anew.
+  - A folder with something in it that others can write, or that another account owns, is refused. The message has the
+    options for another folder, and four commands that copy what is in it into a folder of the person's own. The commands
+    are shown and never run: only the person knows whose the things in it are. One that others may only read is narrowed,
+    since nobody else can have written there.
+  - The commands copy, and do not change owner and list where the things are: `icacls /T` goes through a link in the folder,
+    with `/L` too, and changes what is behind it (tried on Windows 11). A copy leaves links out and the former folder as it
+    was, needs no administrator, and is the person's own because the person makes it.
+  - Not narrowed is a folder that the person names for Basecamp's data and that has other things in it. It is refused in the
+    same way. A folder that Basecamp has used, 0.4 too, is known by what a start of it leaves there.
+  - What was made is read back. A disk without access lists (exFAT, FAT32, some network folders) makes the folder and drops
+    the list without a word: that disk is refused at the first start, and nothing stays there.
+  - Of a session the top folder is looked at first, so a copied one is told of once.
   - Of a link both count: the link itself and what it leads to in the end. A link between the two is as a folder above.
   - The launcher and the shell read the two files of G1470 only where this account alone can change the file and its
     folder. SYSTEM, Administrators and TrustedInstaller are no others: they have every right on the computer anyway.
-- **Verification:** `tst_launcher_parts` and `tst_own_rules_reader`, on Windows.
+- **Verification:** `tst_launcher_parts` and `tst_own_rules_reader`, on Windows. The rows for a folder of another account need
+  an administrator, those for rights that are refused need a usual account, the one for a disk without lists needs such a
+  disk, and those for a link need a program that was not started over SSH: Windows lets none of these follow a link that a
+  usual account made. The test says which it leaves out.
 - **Status:** built.
