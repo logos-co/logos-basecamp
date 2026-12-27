@@ -286,12 +286,15 @@ void testWindowsO11UnsandboxedNotice() {
         auto* warnBody = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallWindowsUnsandboxedBody"));
         assert(warnBody != nullptr);
         assert(warnBody->textFormat() == Qt::PlainText);
-        const QString bodyText = warnBody->text();
-        assert(!bodyText.isEmpty());
-        assert(bodyText.contains(QStringLiteral("Windows")));
-        assert(bodyText.contains(QStringLiteral("unsandboxed")));
-        assert(bodyText.contains(QStringLiteral("not enforced")));
-        assert(bodyText.contains(QStringLiteral("share Logos Basecamp's window")));
+        // The words whole: each part names something that an app's program can do there.
+        assert(warnBody->text() == QStringLiteral(
+            "On Linux and macOS, Logos Basecamp limits what an app's program can reach. On Windows it cannot do that yet. "
+            "If you install or update this app, its program can do everything you can do on this computer: read and change "
+            "your files, use the network, and control other programs. That includes Logos Basecamp, its approvals and the "
+            "passwords you type into it. Install it only if you trust its publisher completely."));
+        auto* warnTitle = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallWindowsUnsandboxedTitle"));
+        assert(warnTitle != nullptr);
+        assert(warnTitle->text() == QStringLiteral("Logos Basecamp cannot limit this app on Windows"));
 
         // Enforced list MUST NOT contain OS-enforced permissions (`fs-read`, `net-outbound`, `process-spawn`)!
         auto* enforcedList = dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallPermissions"));
@@ -320,7 +323,8 @@ void testWindowsO11UnsandboxedNotice() {
 
         auto* unenforcedHeading = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallUnenforcedPermissionsHeading"));
         assert(unenforcedHeading != nullptr);
-        assert(unenforcedHeading->text().contains(QStringLiteral("NOT enforced on Windows")));
+        assert(unenforcedHeading->text() ==
+               QStringLiteral("The app asks for these permissions. On Windows, Logos Basecamp cannot enforce them:"));
 
         // Cancel MUST remain the default button.
         assert(dlg.cancelButton() != nullptr && dlg.cancelButton()->isDefault());

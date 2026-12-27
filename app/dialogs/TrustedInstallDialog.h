@@ -36,9 +36,9 @@ struct InstallDialogSpec {
     QStringList loadedDependents;
     QString publisherDescription;  // Untrusted app-supplied text (framed separately)
     // [O11, G1318] When true (auto-enabled on Windows, injectable in tests), displays a
-    // prominent authenticated plain-words warning that native backends run unsandboxed as the
-    // current user (`placement: "process"`, `"plain"` host) and UI views admitted to group `"ui"`
-    // share Basecamp's window/process, and separates OS-enforced permissions out of enforced lists.
+    // prominent authenticated plain-words warning that an app's program runs unsandboxed as the
+    // current user (`placement: "process"`, `"plain"` host), and separates OS-enforced permissions
+    // out of enforced lists. That a view shares the window is the share dialog's to say.
     bool unsandboxedBackendNotice = false;
 };
 

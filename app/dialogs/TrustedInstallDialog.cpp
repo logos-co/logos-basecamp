@@ -88,7 +88,7 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
     m_trustLabel->setVisible(false);
     root->addWidget(m_trustLabel);
 
-    // [O11, G1318] Prominent authenticated Windows unsandboxed-backend & shared-window warning,
+    // [O11, G1318] Prominent authenticated warning that Windows does not hold an app's program back,
     // rendered strictly OUTSIDE the untrusted publisher description box (`Qt::PlainText`).
     if (spec.unsandboxedBackendNotice) {
         auto* warnBox = new QFrame(this);
@@ -100,7 +100,7 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         warnLayout->setSpacing(6);
 
         auto* warnTitle = makePlainLabel(
-            QStringLiteral("Windows security notice — unsandboxed execution"),
+            QStringLiteral("Logos Basecamp cannot limit this app on Windows"),
             warnBox, "trustedInstallWindowsUnsandboxedTitle");
         QFont wf = warnTitle->font();
         wf.setBold(true);
@@ -109,13 +109,11 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
 
         warnLayout->addWidget(makePlainLabel(
             QStringLiteral(
-                "On Windows, Logos Core does not yet isolate app backends in an OS sandbox. "
-                "Installing this package allows its native code to run with your full Windows "
-                "user account permissions (unsandboxed process placement on the plain host), "
-                "including access to your files, network, other processes, logosd's files, and "
-                "Logos Basecamp's process (including approvals and passwords). UI views admitted "
-                "to the \"ui\" group also share Logos Basecamp's window and process. Individual "
-                "file, network, and process permission requests are not enforced on Windows."),
+                "On Linux and macOS, Logos Basecamp limits what an app's program can reach. On Windows "
+                "it cannot do that yet. If you install or update this app, its program can do everything "
+                "you can do on this computer: read and change your files, use the network, and control "
+                "other programs. That includes Logos Basecamp, its approvals and the passwords you type "
+                "into it. Install it only if you trust its publisher completely."),
             warnBox, "trustedInstallWindowsUnsandboxedBody"));
         root->addWidget(warnBox);
     }
@@ -144,7 +142,7 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         }
         if (!unenforcedOsPerms.isEmpty()) {
             root->addWidget(makePlainLabel(
-                QStringLiteral("Manifest-declared permissions (NOT enforced on Windows — runs unsandboxed):"),
+                QStringLiteral("The app asks for these permissions. On Windows, Logos Basecamp cannot enforce them:"),
                 this, "trustedInstallUnenforcedPermissionsHeading"));
             auto* osPermList = new QListWidget(this);
             osPermList->setObjectName(QStringLiteral("trustedInstallUnenforcedPermissions"));
