@@ -264,8 +264,9 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
     if (m_readable || out.held != Held::No || (!found.empty() && !package.empty())) return out;
     // What is installed is not known now. Under this module another version can have come since, or another app.
     const std::string app = !found.empty() ? found : !package.empty() ? package : module;
-    if (!m_facts) return {Held::Facts, app};
-    return !package.empty() || m_facts->denied.count(module) != 0u ? Answer{Held::List, app} : out;
+    if (m_facts && m_facts->denied.count(module) != 0u) return {Held::List, app};
+    // Asked for by its package it can have any contract. By the module alone the name is enough.
+    return !m_facts || !package.empty() ? Answer{Held::Facts, app} : out;
 }
 
 std::optional<State> KnownApps::facts() const { return m_facts; }

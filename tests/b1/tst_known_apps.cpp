@@ -271,7 +271,8 @@ void whichAppIsHeld() {
     KnownApps seen = s.apps(start), late = s.apps(start);
     assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No && seen.held("", "", "chat").held == Held::No);
     Session::put(s.pm / "install" / "index", {1});
-    assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No && seen.held("chess", "1.0.0", "chess").held == Held::List);
+    assert(seen.held("logos-chat-ui", "1.0.0", "chat").held == Held::No && seen.held("chess", "1.0.0", "chess").held == Held::Facts);
+    assert(late.held("logos-chat-ui", "1.0.0", "chat").held == Held::List);   // a rule is for a contract of that name
     // The shell asks by the module. A rule's contract has the name of the module that provides it, so that is enough, and what
     // was seen before says nothing of now.
     for (KnownApps* k : {&seen, &late}) assert(k->held("", "", "chat").held == Held::List && k->held("", "", "mail").held == Held::No);
