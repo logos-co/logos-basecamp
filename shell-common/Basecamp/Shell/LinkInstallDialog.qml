@@ -460,8 +460,12 @@ IntentDialog {
 
         function backToList() {
             d.drill = "";
-            if (stack.depth > 1)
+            if (stack.depth > 1) {
                 stack.pop(null, StackView.Immediate);
+                // It slid out for the details, and a pop in a dialog that is
+                // already closed doesn't put it back.
+                stack.currentItem.x = 0;
+            }
         }
 
         // On the results, only where both parts show.

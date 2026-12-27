@@ -549,6 +549,25 @@ TestCase {
         dlg.destroy();
     }
 
+    // Cancel on an app's details, then another link: the list slid out for the
+    // details, and nothing slides it back in a dialog that is closed.
+    function test_closed_on_a_details_page_the_next_one_shows_its_list() {
+        var dlg = openWith(readyState([testCase.appA], true));
+        var stack = find(dlg, "linkInstallStack");
+        waitFor(dlg, "linkInstallAppDrill_a_ui").clicked();
+        waitFor(dlg, "linkInstallDetailsApp");
+        tryCompare(stack, "busy", false);
+        dlg.linkState = ({
+                phase: "idle"
+            });
+        tryCompare(dlg, "visible", false);
+        dlg.linkState = readyState([testCase.appA, testCase.appB], false);
+        tryCompare(dlg, "opened", true);
+        compare(stack.depth, 1);
+        compare(stack.currentItem.x, 0);
+        dlg.destroy();
+    }
+
     // The LogosFrame drawn under a row or the source card, if there is one.
     function frameBeside(item) {
         var kids = item.parent ? item.parent.children : [];
