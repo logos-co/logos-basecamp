@@ -1116,6 +1116,18 @@ TestCase {
         dlg.destroy();
     }
 
+    // Only what is known (G8). App Manager answers "cancelled" for an app the
+    // person cancelled and for one it never got to; a repository added long ago
+    // and disabled wasn't "not added", and one that was there all along can
+    // also not list an app.
+    function test_what_became_of_an_app_is_no_guess() {
+        compare(Words.itemLine({ name: "a_ui", state: "skipped", reason: "cancelled" }), "Skipped: Applications didn't install it");
+        compare(Words.itemLine({ name: "a_ui", state: "failed", reason: "not_enabled" }), "Repository not enabled");
+        compare(Words.failedDetails({ name: "a_ui", state: "failed", reason: "not_enabled" }), "The repository wasn't enabled.");
+        compare(Words.itemLine({ name: "a_ui", state: "failed", reason: "repository" }), "Repository not added");
+        compare(Words.failedDetails({ name: "a_ui", state: "failed", reason: "not_listed" }), "Basecamp waited, but the repository didn't list it.");
+    }
+
     function test_repository_only_result_points_to_applications() {
         var dlg = openWith({
             phase: "results",

@@ -697,12 +697,14 @@ void LinkInstallFlow::carryOut(const QStringList& names, bool add, bool enable)
             progress.insert(key("repositoryError"),
                             reason == QLatin1String("timeout") ? reason : QStringLiteral("failed"));
             progress.insert(key("repositoryErrorDetail"), shortText(detail, 200));
+            const QString why = progress.value(QStringLiteral("enabled")).toBool() ? QStringLiteral("not_enabled")
+                                                                                   : QStringLiteral("repository");
             QVariantList items = progress.value(QStringLiteral("items")).toList();
             for (QVariant& v : items) {
                 QVariantMap item = v.toMap();
                 if (item.value(QStringLiteral("state")).toString() != kWaiting) continue;
                 item.insert(key("state"), kFailed);
-                item.insert(key("reason"), QStringLiteral("repository"));
+                item.insert(key("reason"), why);
                 v = item;
             }
             progress.insert(key("items"), items);

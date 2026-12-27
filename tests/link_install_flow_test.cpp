@@ -56,6 +56,7 @@ struct Fake {
     QStringList iconAsks;
     QStringList catalogLists;               // what Basecamp's catalog lists after adding
     bool addOk = true;
+    bool enableOk = true;
     bool deferReady = false;
     std::function<void()> pendingReady;
     // Basecamp's trust check: every app unsigned unless `verdicts` says
@@ -137,7 +138,7 @@ struct Fake {
         h.enableRepository = [this](const QString& url, LinkInstallFlow::Host::ChangeDone done) {
             log << QStringLiteral("enable ") + url;
             urls << url;
-            done(true, {}, {});
+            done(enableOk, enableOk ? QString() : QStringLiteral("failed"), {});
         };
         h.awaitCatalog = [this](const QString& url, const QStringList& names,
                                 std::function<void(const QStringList&)> done) {
@@ -293,6 +294,7 @@ private slots:
     void confirmRefusesMoreThanTheLimit();
     void confirmRefusedBeforeReady();
     void addFailureInstallsNothing();
+    void enableFailureSaysItWasNotEnabled();
     void appMissingFromCatalogIsDropped();
     void alreadyAddedSkipsTheAdd();
     void disabledRepositoryIsTurnedOn();
@@ -639,6 +641,21 @@ void TestLinkInstallFlow::addFailureInstallsNothing()
     QCOMPARE(progressOf(flow).value(QStringLiteral("repositoryError")).toString(), QStringLiteral("failed"));
     QCOMPARE(progressOf(flow).value(QStringLiteral("repositoryErrorDetail")).toString(), QStringLiteral("no route"));
     QCOMPARE(itemOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("failed"));
+}
+
+// It was added long ago: "the repository wasn't added" would be wrong.
+void TestLinkInstallFlow::enableFailureSaysItWasNotEnabled()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    fake.enableOk = false;
+    fake.repositories = {QVariantMap{{QStringLiteral("url"), kRepo}, {QStringLiteral("enabled"), false}}};
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("a_ui")}));
+    QCOMPARE(fake.changes(), QStringList{QStringLiteral("enable ") + kRepo});
+    QCOMPARE(progressOf(flow).value(QStringLiteral("repositoryError")).toString(), QStringLiteral("failed"));
+    QCOMPARE(itemOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("reason")).toString(), QStringLiteral("not_enabled"));
 }
 
 void TestLinkInstallFlow::appMissingFromCatalogIsDropped()

@@ -204,6 +204,8 @@ function failedLine(item) {
         return /^(?:[A-Za-z0-9_.-]+:\s*)?download failed\b/i.test((item.error || "").trim()) ? qsTr("Download failed") : qsTr("Couldn't install");
     case "repository":
         return qsTr("Repository not added");
+    case "not_enabled":
+        return qsTr("Repository not enabled");
     case "not_listed":
         return qsTr("Repository didn't list it");
     case "unavailable":
@@ -221,8 +223,11 @@ function failedDetails(item) {
     case "repository":
         why = qsTr("The repository wasn't added.");
         break;
+    case "not_enabled":
+        why = qsTr("The repository wasn't enabled.");
+        break;
     case "not_listed":
-        why = qsTr("The repository didn't list it after it was added.");
+        why = qsTr("Basecamp waited, but the repository didn't list it.");
         break;
     case "unavailable":
         why = qsTr("It can't be installed on this system.");
@@ -242,7 +247,8 @@ function failedDetails(item) {
 function skipped(reason) {
     switch (reason) {
     case "cancelled":
-        return qsTr("cancelled in Applications");
+        // By the person there, or App Manager stopped before it got to it.
+        return qsTr("Applications didn't install it");
     case "installed":
         return qsTr("already installed");
     case "no_build":
