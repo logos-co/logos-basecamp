@@ -78,6 +78,7 @@ private slots:
     void nothingThatSuitsIsOutside();
     void whatIsInstalledStaysWhenItSuits();
     void whatIsInstalledAndDoesNotSuitIsAChange();
+    void theAppItselfOnDiskIsAChange();
     void optionalPackagesAreNamedNotTaken();
     void neededPackagesInstallFirst();
     void aCircleEnds();
@@ -217,6 +218,23 @@ void TestLinkPlan::whatIsInstalledAndDoesNotSuitIsAChange()
     QCOMPARE(rowsIn(plan, State::Change), QStringList{QStringLiteral("lib 2.1.0")});
     QCOMPARE(plan.row(QStringLiteral("lib"))->from, QStringLiteral("1.2.0"));
     QCOMPARE(plan.order, (QStringList{QStringLiteral("lib"), QStringLiteral("a_ui")}));
+}
+
+// Installed since, by whatever else: installing the app replaces that copy,
+// also at the release it has.
+void TestLinkPlan::theAppItselfOnDiskIsAChange()
+{
+    Repository r;
+    r.add(QStringLiteral("a_ui"), QStringLiteral("1.0.0"));
+    QCOMPARE(r.plan(QStringLiteral("a_ui")).rows.first().state, State::Install);
+    r.installed.insert(QStringLiteral("a_ui"), {QStringLiteral("1.1.0"), QStringLiteral("h")});
+    const Plan plan = r.plan(QStringLiteral("a_ui"));
+    QCOMPARE(rowsIn(plan, State::Change), QStringList{QStringLiteral("a_ui 1.0.0")});
+    QCOMPARE(plan.rows.first().from, QStringLiteral("1.1.0"));
+    QVERIFY(plan.rows.first().older);
+    QCOMPARE(plan.order, QStringList{QStringLiteral("a_ui")});
+    r.installed.insert(QStringLiteral("a_ui"), {QStringLiteral("1.0.0"), QStringLiteral("a_ui@1.0.0")});
+    QCOMPARE(rowsIn(r.plan(QStringLiteral("a_ui")), State::Change), QStringList{QStringLiteral("a_ui 1.0.0")});
 }
 
 void TestLinkPlan::optionalPackagesAreNamedNotTaken()

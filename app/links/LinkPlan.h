@@ -57,7 +57,8 @@ struct Row {
     enum class State {
         Install,   // not installed; this release comes
         Have,      // installed, and it suits
-        Change,    // installed at `from`, which doesn't suit; this release would replace it
+        Change,    // installed at `from`, which doesn't suit, or is the app asked for;
+                   // this release would replace it
         Outside,   // the repository has no release that suits, nor is one installed
     };
     QString name;

@@ -238,7 +238,10 @@ bool Planner::walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& 
                 logos::semver::compare(release.version.toStdString(), from.left(kMaxVersionChars).toStdString()) < 0;
         queue << &release;
     };
-    bring(app, Row::State::Install, own.front(), {});
+    // Asked for whatever is on disk, at its best release: that replaces a copy
+    // that is there.
+    const QString there = m_installed(app).version;
+    bring(app, there.isEmpty() ? Row::State::Install : Row::State::Change, own.front(), there);
 
     for (qsizetype head = 0; head < queue.size(); ++head) {
         Release& release = *queue.at(head);

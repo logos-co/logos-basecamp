@@ -109,6 +109,8 @@ private slots:
     void blockedAsks();
     void whatTheRepositoryLacksAsks();
     void replacingWhatIsInstalledAsks();
+    void theAppItselfOnDiskAsks_data();
+    void theAppItselfOnDiskAsks();
     void whatCannotBePlannedAsks();
     void anotherReleaseAsks_data();
     void anotherReleaseAsks();
@@ -169,6 +171,46 @@ void TestLinkApprovals::replacingWhatIsInstalledAsks()
     LinkApprovals::Now n = now();
     n.plan = planned(State::Change);
     QCOMPARE(notCovered(n), QStringLiteral("change"));
+}
+
+void TestLinkApprovals::theAppItselfOnDiskAsks_data()
+{
+    QTest::addColumn<QString>("version");
+    QTest::addColumn<QString>("rootHash");
+    QTest::newRow("an older one") << QStringLiteral("0.9.0") << QStringLiteral("h0");
+    QTest::newRow("a newer one") << QStringLiteral("1.1.0") << QStringLiteral("h9");
+    QTest::newRow("the same") << QStringLiteral("1.0.0") << QStringLiteral("h1");
+    QTest::newRow("another build of it") << QStringLiteral("1.0.0") << QStringLiteral("h9");
+}
+
+// It wasn't installed when the dialog offered it, and something else brought
+// it since: installing it would replace that copy, which no dialog showed.
+void TestLinkApprovals::theAppItselfOnDiskAsks()
+{
+    QFETCH(QString, version);
+    QFETCH(QString, rootHash);
+    linkplan::Copy onDisk;
+    const auto installed = [&onDisk](const QString& name) {
+        return name == QStringLiteral("a_ui") ? onDisk : linkplan::Copy{};
+    };
+    const QVariantMap manifest{{QStringLiteral("name"), QStringLiteral("a_ui")},
+                               {QStringLiteral("version"), QStringLiteral("1.0.0")},
+                               {QStringLiteral("dependencies"), QVariantList{QStringLiteral("a_module")}}};
+    const QVariantMap module{{QStringLiteral("name"), QStringLiteral("a_module")},
+                             {QStringLiteral("version"), QStringLiteral("2.0.0")}};
+    const auto releases = [&](const QString& name) {
+        const bool app = name == QStringLiteral("a_ui");
+        return QVariantList{QVariantMap{{QStringLiteral("manifest"), app ? manifest : module},
+                                        {QStringLiteral("rootHash"), app ? QStringLiteral("h1") : QStringLiteral("h2")}}};
+    };
+    const auto why = [&] {
+        LinkApprovals::Now n = now();
+        n.plan = linkplan::Planner(kRepo, releases, installed).plan(QStringLiteral("a_ui"));
+        return LinkApprovals::notCovered(shown(), n, installed);
+    };
+    QCOMPARE(why(), QString());
+    onDisk = {version, rootHash};
+    QCOMPARE(why(), QStringLiteral("change"));
 }
 
 void TestLinkApprovals::whatCannotBePlannedAsks()

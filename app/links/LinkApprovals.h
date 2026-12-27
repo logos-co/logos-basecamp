@@ -57,7 +57,8 @@ public:
     //   "not_shown"  nothing was shown for it
     //   "unplanned"  the repository doesn't list it, or it can't be planned
     //   "outside"    it needs a package the repository doesn't have
-    //   "change"     it would replace something installed
+    //   "change"     it would replace something installed: a package it needs,
+    //                or the app itself, on disk since the dialog offered it
     //   "blocked"    a package in it may not install
     //   "plan"       a package, or another release, repository, signer or
     //                digest of one, that wasn't shown; or one that was shown,
