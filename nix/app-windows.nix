@@ -755,6 +755,9 @@ PY
         if errors:
             for e in errors:
                 print(f"FAIL: {e}", file=sys.stderr)
+            if any("no manifest that makes its code page UTF-8" in e for e in errors):
+                print("Without that manifest Basecamp does not come up for a person whose folder has an accent or "
+                      "letters of another script [G1464, docs/decisions.md].", file=sys.stderr)
             sys.exit(1)
 
         summary = (
@@ -779,7 +782,7 @@ PY
     ];
   };
 
-  # For a release. While a program lacks the manifest, no module comes up for a person whose folder has an accent [G1464].
+  # For a release: no program may lack the manifest. The installer of a release version is not built without it [G1464].
   ucrtGateRelease = mkUcrtGate { bundle = binBundleDir; label = "-release"; };
 
   # 12. Windows PE symbol & single-image gate (`symbol-gate` + `symbol-gate-negative`).
@@ -895,6 +898,7 @@ PY
     pkgs = hostPkgs;
     bundle = binBundleDir;
     version = common.version;
+    gate = lib.optional common.isRelease ucrtGateRelease;
     icon = "${src}/app/icons/logos.png";
   };
 in

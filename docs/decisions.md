@@ -301,3 +301,25 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Beside it, for what a person set on a built-in:** a key or a permission that the new package does not take is left out
   and named. The package's own value holds for a key. A permission is denied, and never replaced by the package's own. The
   session's mark keeps both for a later package that takes them.
+
+### G1464: A person's folder with an accent or another script, on Windows
+- **Kind:** decision (planning, 2026-12-27, after Fable's review, UN-1) · **Specs:** none.
+- **What does not work yet.** On Windows, Basecamp does not come up for a person whose folder has an accent or letters of
+  another script, such as `C:\Users\José Núñez`. The launcher itself starts there, and so does logosd, but no module that
+  comes from a library loads. After a few seconds the launcher stops logosd and ends with "shell window did not become
+  ready". A space in the name does no harm, and Linux and macOS are not concerned.
+- **Why.** Windows gives a program its paths in the system's code page unless the program's manifest asks for UTF-8.
+  Basecamp's own programs have that manifest (`launcher/Utf8Program.rc`). Five programs of core and logosd do not have it:
+  `logosd.exe`, `logosctl.exe`, `logos-module-host.exe`, `logos_keyholder.exe` and `logos_remote.exe`.
+- **Decision.**
+  - No release of Basecamp for Windows while one of its programs lacks the manifest. `ucrt-gate-release` finds them and
+    names them. The installer of a release version, which is one with a `VERSION` file, is not built without that gate, and
+    a push to a release branch runs it too. The pre-release of Linux and macOS waits with it, since one job makes them all.
+  - Between releases, `ucrt-gate` has the list of the five and is green. It is red for any other program without the
+    manifest, and for one on the list that has it.
+  - The package gets no manifest files beside the five programs. Core and logosd put theirs in, in their next rounds.
+- **Verification:** `tests/windows/run-launcher-win.ps1` on Windows 11, with `-ManifestsBeside`, which puts such files there
+  for the test: every row passes, for names with a space, an accent and Cyrillic letters. Without them, the package ends as
+  said above for `José Núñez`, and all eight modules are ready in a plain folder.
+- **Status:** built. Open until core's and logosd's programs have the manifest: then the list of `ucrt-gate` gets empty, and
+  the same script passes without `-ManifestsBeside`.
