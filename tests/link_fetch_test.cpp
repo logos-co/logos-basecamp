@@ -2,8 +2,9 @@
 //
 // LinkFetch, the https read behind a link's install (#626), against a local
 // TLS server: a total deadline however slowly the bytes come (a transfer
-// timeout restarts with every byte), the size cap as the bytes arrive, an
-// HTTP error as a code, and an abort that answers nothing.
+// timeout restarts with every byte), the size cap as the bytes arrive and of
+// what arrives (nothing is unpacked), an HTTP error as a code, and an abort
+// that answers nothing.
 
 #include "links/LinkFetch.h"
 
@@ -55,7 +56,7 @@ public:
             auto* socket = qobject_cast<QSslSocket*>(nextPendingConnection());
             if (!socket) return;
             connect(socket, &QSslSocket::readyRead, socket, [this, socket] {
-                socket->readAll();
+                m_request += socket->readAll();
                 if (socket->property("answered").toBool()) return;
                 socket->setProperty("answered", true);
                 socket->write(m_head);
@@ -70,10 +71,12 @@ public:
         });
         listen(QHostAddress::LocalHost, 0);
     }
+    // What was asked, headers included.
+    QByteArray request() const { return m_request; }
     QUrl url() const { return QUrl(QStringLiteral("https://127.0.0.1:%1/index.json").arg(serverPort())); }
 
 private:
-    QByteArray m_head, m_body;
+    QByteArray m_head, m_body, m_request;
     int m_everyMs;
 };
 
@@ -106,6 +109,7 @@ private slots:
     void readsABody();
     void aTrickleEndsAtTheDeadline();
     void tooLargeIsRefusedAsItArrives();
+    void packedBytesAreNotUnpacked();
     void anHttpErrorIsACode();
     void onlyHttps();
     void anAbortAnswersNothing();
@@ -157,6 +161,29 @@ void TestLinkFetch::tooLargeIsRefusedAsItArrives()
     QTRY_COMPARE_WITH_TIMEOUT(a.count, 1, 5000);
     QVERIFY(!a.ok);
     QCOMPARE(a.reason, QStringLiteral("too_large"));
+}
+
+// The bound counts the bytes that arrive. A packed body would unpack to far
+// more (this one, 96 bytes, to 64 KiB) before anything could check it, so none
+// is asked for, and one sent anyway stays as it came.
+void TestLinkFetch::packedBytesAreNotUnpacked()
+{
+    // gzip of 64 KiB of zeros.
+    const QByteArray packed = QByteArray::fromHex(
+        "1f8b0800000000000203edc101010000008090feafee080a00000000000000000000000000000000"
+        "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        "000000000000006aeb8e97d700000100");
+    SlowServer server("HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: "
+                          + QByteArray::number(packed.size()) + "\r\nConnection: close\r\n\r\n",
+                      packed, 1);
+    QNetworkAccessManager network;
+    Answer a;
+    LinkFetch::get(&network, server.url(), 1 << 20, 5000, a.done());
+    QTRY_COMPARE_WITH_TIMEOUT(a.count, 1, 5000);
+    QVERIFY2(server.request().toLower().contains("\r\naccept-encoding: identity\r\n"),
+             server.request().constData());
+    QVERIFY2(a.ok, qPrintable(a.reason + QLatin1Char(' ') + a.detail));
+    QCOMPARE(a.body.size(), packed.size());
 }
 
 void TestLinkFetch::anHttpErrorIsACode()

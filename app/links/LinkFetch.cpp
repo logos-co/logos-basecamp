@@ -24,6 +24,10 @@ Abort get(QNetworkAccessManager* network, const QUrl& url, qint64 maxBytes, int 
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setMaximumRedirectsAllowed(5);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("LogosBasecamp"));
+    // The bound counts the bytes as they arrive, and Qt would unpack a packed
+    // body after that, to many times its size. Asked for by name, it asks for
+    // none and unpacks none.
+    request.setRawHeader("Accept-Encoding", "identity");
 #ifdef ENABLE_QML_INSPECTOR
     // Developer builds only (the ones with the QML inspector; no release has
     // it): a test CA, so a headless run can serve a repository over https on
