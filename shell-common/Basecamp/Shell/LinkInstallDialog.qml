@@ -1914,40 +1914,19 @@ IntentDialog {
 
     // A row of the install dialog's "Dependency changes": the action's pill,
     // "name (repository)  vX", and who signed it.
-    component ChangeRow: RowLayout {
+    component ChangeRow: PackageChangeRow {
         id: change
 
         required property var modelData
-        // The repository it comes from, by the name the dialog shows.
         property string repoName: ""
 
-        spacing: Theme.spacing.small
-
-        // Every change a link makes is an install: the pill the dialog's
-        // other states use, in the install colour.
-        LogosBadge {
-            objectName: "linkInstallChangeAction_" + change.modelData.name
-            Layout.alignment: Qt.AlignVCenter
-            text: qsTr("Install")
-            color: Theme.palette.success
-            radius: Theme.spacing.radiusLarge
-        }
-        LogosText {
-            objectName: "linkInstallChange_" + change.modelData.name
-            Layout.fillWidth: true
-            Layout.maximumWidth: Math.ceil(implicitWidth)
-            text: change.modelData.name + " (" + change.repoName + ")" + (change.modelData.version ? "  v" + change.modelData.version : "")
-            font.pixelSize: Theme.typography.primaryText
-            color: Theme.palette.text
-            elide: Text.ElideMiddle
-        }
-        InstallTrustMark {
-            objectName: "linkInstallChangeTrust_" + change.modelData.name
-            verdict: change.modelData.trust
-        }
-        Item {
-            Layout.fillWidth: true
-        }
+        objectNamePrefix: "linkInstall."
+        action: change.modelData.action || "install"
+        name: change.modelData.name
+        repository: change.repoName
+        fromVersion: change.modelData.from || ""
+        toVersion: change.modelData.version || ""
+        verdict: change.modelData.trust
     }
 
     component PackageLine: LogosText {

@@ -1070,11 +1070,11 @@ TestCase {
     function test_what_changes_matches_the_install_dialog() {
         var dlg = openWith(readyState([testCase.appA], true));
         waitFor(dlg, "linkInstallChanges");
-        compare(waitFor(dlg, "linkInstallChange_a_ui").text, "a_ui (Example Apps)  v1.0.0");
-        compare(waitFor(dlg, "linkInstallChange_a_module").text, "a_module (Example Apps)  v1.0.0");
-        compare(waitFor(dlg, "linkInstallChange_deep_module").text, "deep_module (Example Apps)  v2.0.0");
-        verify(find(dlg, "linkInstallChange_have_module") === null, "what you have doesn't change");
-        verify(find(dlg, "linkInstallChangeTrust_a_ui").visible, "who signed it");
+        compare(waitFor(dlg, "linkInstall.change.a_ui").text, "a_ui (Example Apps)  v1.0.0");
+        compare(waitFor(dlg, "linkInstall.change.a_module").text, "a_module (Example Apps)  v1.0.0");
+        compare(waitFor(dlg, "linkInstall.change.deep_module").text, "deep_module (Example Apps)  v2.0.0");
+        verify(find(dlg, "linkInstall.change.have_module") === null, "what you have doesn't change");
+        verify(find(dlg, "linkInstall.trust.a_ui").visible, "who signed it");
         var outside = find(dlg, "linkInstallOutside");
         verify(outside.visible);
         compare(outside.severity, LogosNotice.Warning);
@@ -1437,7 +1437,7 @@ TestCase {
     // What changes: the design system's pill, not one of the shell's own.
     function test_what_changes_rows_use_the_design_systems_pill() {
         var dlg = openWith(readyState([testCase.appA], true));
-        var pill = waitFor(dlg, "linkInstallChangeAction_a_ui");
+        var pill = waitFor(dlg, "linkInstall.action.a_ui");
         verify(pill.labelItem !== undefined && pill.backgroundItem !== undefined, "a LogosBadge");
         compare(pill.text, "Install");
         compare(pill.color, Theme.palette.success);
