@@ -72,6 +72,7 @@ struct Fake {
     bool deferHandOff = false;
     std::function<void()> pendingHandOff;
 
+    QStringList urls;                        // the repository each call after the click named
     QStringList log;                         // "add <url>", "enable <url>", "approve a,b", "handOff a,b", "revoke", "open x"
 
     static QVariantMap unsignedSummary(const QString& app)
@@ -132,21 +133,28 @@ struct Fake {
         };
         h.enableRepository = [this](const QString& url, LinkInstallFlow::Host::ChangeDone done) {
             log << QStringLiteral("enable ") + url;
+            urls << url;
             done(true, {}, {});
         };
-        h.awaitCatalog = [this](const QString&, const QStringList& names,
+        h.awaitCatalog = [this](const QString& url, const QStringList& names,
                                 std::function<void(const QStringList&)> done) {
+            urls << url;
             QStringList listed;
             for (const QString& n : names) if (catalogLists.contains(n)) listed << n;
             done(listed);
         };
-        h.approve = [this](const QString&, const QVariantMap& shownByApp) {
+        h.approve = [this](const QString& url, const QVariantMap& shownByApp) {
+            urls << url;
             approved = shownByApp;
             log << QStringLiteral("approve ") + shownByApp.keys().join(QLatin1Char(','));
         };
-        h.revoke = [this](const QString&) { log << QStringLiteral("revoke"); };
-        h.handOff = [this](const QString&, const QStringList& names,
+        h.revoke = [this](const QString& url) {
+            urls << url;
+            log << QStringLiteral("revoke");
+        };
+        h.handOff = [this](const QString& url, const QStringList& names,
                            std::function<void(bool, const QString&, const QVariantList&)> done) {
+            urls << url;
             log << QStringLiteral("handOff ") + names.join(QLatin1Char(','));
             if (!handOffError.isEmpty()) { done(false, handOffError, {}); return; }
             QVariantList results;
@@ -268,6 +276,7 @@ private slots:
     void appMissingFromCatalogIsDropped();
     void alreadyAddedSkipsTheAdd();
     void disabledRepositoryIsTurnedOn();
+    void actsOnTheRepositoryAsItWasAdded();
     void sameNameIsFlagged();
     void secondLinkWaitsWhileOneIsLoading();
     void secondLinkWaitsWhileOneIsReady();
@@ -629,6 +638,24 @@ void TestLinkInstallFlow::disabledRepositoryIsTurnedOn()
     QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
     QVERIFY(flow.confirm({QStringLiteral("a_ui")}));
     QVERIFY(fake.changes().contains(QStringLiteral("enable ") + kRepo));
+}
+
+// package_downloader keeps a repository's address as it was given, so that is
+// the one its catalogue, its settings and the approval go by.
+void TestLinkInstallFlow::actsOnTheRepositoryAsItWasAdded()
+{
+    const QString asAdded = QStringLiteral("https://Apps.example.org:443/logos-repo.json");
+    Fake fake;
+    fake.serveStandardRepository();
+    fake.repositories = {QVariantMap{{QStringLiteral("url"), asAdded}, {QStringLiteral("enabled"), false}}};
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("a_ui")}));
+    // Turned on, looked for, approved, handed over and revoked.
+    QCOMPARE(fake.urls, QStringList(5, asAdded));
+    // What was judged is what that repository lists.
+    for (const QVariant& r : fake.judgedPlans.value(QStringLiteral("a_ui")).toList())
+        QCOMPARE(r.toMap().value(QStringLiteral("repositoryUrl")).toString(), asAdded);
 }
 
 void TestLinkInstallFlow::sameNameIsFlagged()

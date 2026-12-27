@@ -202,6 +202,7 @@ bool LinkInstallFlow::start(const QString& repositoryUrl, const QStringList& app
     ++m_epoch;
     abortFetch();
     m_url = normalizedRepositoryUrl(repositoryUrl);
+    m_repositoryUrl = m_url;
     m_requested = apps;
     m_packageOwner.clear();
     m_bytes.clear();
@@ -338,6 +339,9 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
         if (url == m_url) {
             added = true;
             enabled = repo.value(QStringLiteral("enabled"), true).toBool();
+            // package_downloader has it, its catalogue and its settings under
+            // the address it was given.
+            m_repositoryUrl = repo.value(QStringLiteral("url")).toString();
             continue;
         }
         const QString otherName = repo.value(QStringLiteral("name")).toString().trimmed();
@@ -518,7 +522,7 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
             return QVariantMap{{key("name"), n},
                                {key("version"), e.manifest.value(QStringLiteral("version"))},
                                {key("rootHash"), e.newest.value(QStringLiteral("rootHash"))},
-                               {key("repositoryUrl"), m_url},
+                               {key("repositoryUrl"), m_repositoryUrl},
                                {key("versions"), e.versions}};
         };
         QVariantList plan{planRow(app)};
@@ -643,7 +647,7 @@ bool LinkInstallFlow::confirm(const QStringList& picked)
     const bool enable = !add && !repo.value(QStringLiteral("enabled")).toBool();
     if (names.isEmpty() && !add && !enable) return false;   // nothing to do
 
-    qInfo().noquote() << "LinkInstallFlow: confirmed" << m_url << "add:" << add
+    qInfo().noquote() << "LinkInstallFlow: confirmed" << m_repositoryUrl << "add:" << add
                       << "enable:" << enable << "install:" << names.join(QLatin1Char(','));
 
     // What the results will speak of: the chosen apps, then what the link
@@ -690,7 +694,7 @@ bool LinkInstallFlow::confirm(const QStringList& picked)
 void LinkInstallFlow::carryOut(const QStringList& names, bool add, bool enable)
 {
     QPointer<LinkInstallFlow> self(this);
-    const QString url = m_url;
+    const QString url = m_repositoryUrl;
     const auto afterRepository = [self, names](bool ok, const QString& reason, const QString& detail) {
         if (!self) return;
         if (!ok) {
@@ -728,7 +732,7 @@ void LinkInstallFlow::handOver(const QStringList& names)
     progress.insert(key("step"), QStringLiteral("listing"));
     setProgress(progress);
     QPointer<LinkInstallFlow> self(this);
-    const QString url = m_url;
+    const QString url = m_repositoryUrl;
     m_host.awaitCatalog(url, names, [self, url, names](const QStringList& listed) {
         if (!self) return;
         // G3 again: Basecamp's own catalog, from this URL, is what installs.

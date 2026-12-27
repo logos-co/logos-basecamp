@@ -43,7 +43,8 @@ public:
         std::function<std::function<void()>(const QUrl& url, qint64 maxBytes, FetchDone done)> fetch;
         // Runs `then` once the repositories and what is installed are known.
         std::function<void(std::function<void()> then)> whenReady;
-        // The added repositories: [{url, enabled, name, displayName}].
+        // The added repositories: [{url, enabled, name, displayName}], `url`
+        // as it was given when it was added.
         std::function<QVariantList()> repositories;
         // The installed version of a package, "" when it isn't installed.
         std::function<QString(const QString& name)> installedVersion;
@@ -60,7 +61,8 @@ public:
         // kJudgeChunk apps at a time.
         std::function<void(const QVariantMap& plans, std::function<void(const QVariantMap& byApp)>)> judge;
 
-        // After the click, in this order. done(ok, reason, detail): reason
+        // After the click, in this order; `url` is the repository's as it was
+        // added, or as the link gives it. done(ok, reason, detail): reason
         // "timeout" (no answer in time) or "failed", detail the module's own
         // words, if any.
         using ChangeDone = std::function<void(bool ok, const QString& reason, const QString& detail)>;
@@ -208,7 +210,8 @@ private:
 
     Host m_host;
     QVariantMap m_state;
-    QString m_url;
+    QString m_url;             // the link's, normalised: what is read
+    QString m_repositoryUrl;   // what Basecamp has it under: as added, else m_url
     QStringList m_requested;
     std::function<void()> m_abortFetch;
     // Each listed app's plan for Basecamp's check, those not judged yet, and
