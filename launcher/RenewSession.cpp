@@ -242,11 +242,13 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
         return out;
     }
     out.names = plan.mark.names;
-    const Bytes mark = encodeMark(plan.mark), facts = tellOwnRules(plan, out.said);
+    std::vector<std::string> ofTheRules;   // said once the rules are those of this start
+    const Bytes mark = encodeMark(plan.mark), facts = tellOwnRules(plan, ofTheRules);
     const fs::path factsFile = session_ / ownrules::kState;
     if (!plan.write) {
         if (read(session_ / kMark) != mark && !files_.write(session_ / kMark, mark))
             return refuse("cannot write " + (session_ / kMark).string());
+        out.said.insert(out.said.end(), ofTheRules.begin(), ofTheRules.end());
         if (!files_.write(factsFile, facts)) return refuse("cannot write " + factsFile.string());
         return out;
     }
@@ -270,8 +272,8 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
         return refuse("logosd does not take this package's configuration: " + why);
     }
     fs::rename(session_ / kNextMark, session_ / kMark, ec);   // if it stays beside, the next start moves it
-    // Without them the shell holds back each app that is installed in this run, and no rule is less.
-    if (!files_.write(factsFile, facts)) out.said.push_back("cannot write " + factsFile.string());
+    const bool told = files_.write(factsFile, facts);
+    out.said.insert(out.said.end(), ofTheRules.begin(), ofTheRules.end());
 
     if (!plan.renewed.empty()) {
         std::string line = "Updated to " + in.version + ": " + std::to_string(plan.renewed.size()) + " built-in part" +
@@ -292,6 +294,13 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
                            ". A setting is the version's own now, and a permission is denied.");
     out.leftOut = static_cast<std::uint32_t>(plan.leftOut.size());
     if (!kept.empty()) out.said.push_back("The configuration that this session had is kept in " + kept);
+    if (told) return out;
+    // The shell holds back each app that is installed in this run then. One that was installed before could open, also where no
+    // rule covers its contract: the facts alone say so. The next start has nothing to set. It writes them, or stops.
+    const std::string unwritten = "cannot write " + factsFile.string();
+    if (!plan.byFactsAlone.empty())
+        return refuse(unwritten + ". Without it " + *plan.byFactsAlone.begin() + " could open, and your own rules do not cover it");
+    out.said.push_back(unwritten);
     return out;
 }
 

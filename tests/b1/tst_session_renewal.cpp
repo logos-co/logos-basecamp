@@ -1436,26 +1436,31 @@ void factsThatCannotBeWritten() {
     assert(r.refused.empty() && !fs::exists(d.dir / facts));
     // What the start has to say of the rules is said all the same.
     assert(has(r.said, note) == 1 && has(r.said, "cannot write " + (d.dir / facts).string()) == 1);
-    // The next one has nothing to set, and does not go on without them.
+    // The next one has nothing to set, and does not go on without them. What it has to say of a new line is said
+    // nevertheless: the mark has that line by then, so no later start says it. The line gives the same rule in other words.
+    const std::string again = "policy add-rule --kind=deny --action=call --subject-instance=m-1-1 --contract=intents_module\n";
+    d.put("own-changes", Bytes(again.begin(), again.end()));
+    const Bytes set = d.get("daemon-config.cbor");
     r = d.renew(Package{.build = 2});
-    assert(r.refused == "cannot write " + (d.dir / facts).string());
+    assert(r.refused == "cannot write " + (d.dir / facts).string() && has(r.said, note) == 1 && d.get("daemon-config.cbor") == set);
     d.full.clear();
-    assert(d.renew(Package{.build = 2}).refused.empty() && fs::exists(d.dir / facts));
+    r = d.renew(Package{.build = 2});
+    assert(r.refused.empty() && has(r.said, note) == 0 && fs::exists(d.dir / facts));
 
-    // Nor does a start that cannot take the former ones away: nothing was set.
+    // Nor does a start go on that cannot take the former ones away: nothing was set, and nothing is said of the rules.
     OnDisk k;
     prepared(k);
     const Bytes held = k.get("daemon-config.cbor"), mark = k.get("basecamp-mark.cbor");
     fs::remove(k.dir / facts);
     fs::create_directories(k.dir / facts / "in-the-way");
     r = k.renew(Package{.build = 2});
-    assert(r.refused.find("cannot remove " + (k.dir / facts).string()) == 0u && !r.busy);
+    assert(r.refused.find("cannot remove " + (k.dir / facts).string()) == 0u && !r.busy && r.said.empty());
     assert(k.get("daemon-config.cbor") == held && k.get("basecamp-mark.cbor") == mark && !fs::exists(k.dir / "basecamp-mark-next.cbor"));
 }
 
 // An app that was there before, with a version of its contract that nobody can read: the facts alone keep it closed.
 void anAppThatNoRuleCovers() {
-    const std::string old = standin::Reader::root(8), unread = standin::Reader::root(9);
+    const std::string facts = "own-changes-state.cbor", old = standin::Reader::root(8), unread = standin::Reader::root(9);
     const auto notCovered = [](const RenewSession::Outcome& r) {
         return std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("chat does not open") == 0u; });
     };
@@ -1480,6 +1485,31 @@ void anAppThatNoRuleCovers() {
         r = d.renew(Package{});
         assert(r.refused.empty() && notCovered(r) == 1 && d.told().denied.at("chat_ui") == std::set<std::string>{old});
     }
+    // The facts cannot be written, and the app would open without them: the start stops, and says all that it has to say.
+    d.full = facts;
+    r = d.renew(Package{.build = 2});
+    assert(!r.busy && r.refused.find("cannot write " + (d.dir / facts).string() + ". Without it chat could open") == 0u);
+    assert(notCovered(r) == 1 && !fs::exists(d.dir / facts));
+    assert(std::any_of(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("Updated to") == 0u; }));
+    // Nor do the next ones go on, as long as that is so. The one that can write them sets nothing more.
+    const Bytes set = d.get("daemon-config.cbor");
+    assert(d.renew(Package{.build = 2}).refused == "cannot write " + (d.dir / facts).string());
+    d.full.clear();
+    r = d.renew(Package{.build = 2});
+    assert(r.refused.empty() && notCovered(r) == 1 && d.get("daemon-config.cbor") == set);
+    assert(d.told().denied.at("chat_ui") == std::set<std::string>{old});
+    // It was installed and never set up, so the store has no instance of it. The person can do that in this run.
+    d.shown = R"({"result":{"instances":[]}})";
+    d.full = facts;
+    r = d.renew(Package{.build = 3});
+    assert(r.refused.find("Without it chat could open") != std::string::npos && notCovered(r) == 0);
+    // With a contract that the rules cover the start goes on.
+    d.full.clear();
+    assert(d.renew(Package{.build = 3}).refused.empty());
+    listed(old);
+    d.full = facts;
+    r = d.renew(Package{.build = 4});
+    assert(r.refused.empty() && !fs::exists(d.dir / facts));
 }
 
 // Wherever a start ends: no logosd runs without the deny, it is written down once, and the shell's facts are those of the

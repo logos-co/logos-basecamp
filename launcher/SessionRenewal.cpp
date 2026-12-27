@@ -888,9 +888,12 @@ Renewal planRenewal(const RenewalInput& in) {
         out.denied = deniedContracts(out.own.given, out.apps);
         for (const KnownApp& a : out.apps)
             for (const auto& [name, root] : a.contracts)
-                if (const auto it = out.denied.find(name); a.there && it != out.denied.end() && it->second.count(root) == 0u)
-                    out.uncovered.push_back(a.origin.package + " does not open: what its version of the contract " + name +
-                                            " says cannot be read, so your rules for " + name + " do not cover it");
+                if (const auto it = out.denied.find(name); it != out.denied.end() && it->second.count(root) == 0u) {
+                    out.byFactsAlone.insert(a.origin.package);
+                    if (a.there)
+                        out.uncovered.push_back(a.origin.package + " does not open: what its version of the contract " + name +
+                                                " says cannot be read, so your rules for " + name + " do not cover it");
+                }
     };
     out.mark.held = finish(settings, rulesGiven());
     out.write = out.mark.held != in.held;

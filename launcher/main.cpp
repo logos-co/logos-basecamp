@@ -1566,6 +1566,7 @@ static int startBasecamp(int argc, char** argv) {
         }
         if (stopped()) return endStopped();
         if (!renewed.busy && !renewed.refused.empty()) {
+            logLines(logsDir, renewed.said);
             logFailure(sessionDir, renewed.refused);
             return 1;
         }

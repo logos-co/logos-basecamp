@@ -45,7 +45,7 @@ public:
     struct Outcome {
         std::string refused;             // empty: the session is ready for logosd
         bool busy = false;               // refused only because something else uses the session: ask again
-        std::vector<std::string> said;   // what a person should know of it
+        std::vector<std::string> said;   // what a person should know of it, also where it is refused
         std::uint32_t parts = 0;         // built-in parts that go on under a new name
         std::uint32_t leftOut = 0;       // what the person had set and no longer holds; of a rule, own-changes-state.cbor says it
         logos::builtin::InstanceNames names;
