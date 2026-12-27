@@ -192,31 +192,66 @@ void aPackageWithoutAKey() {
     r = b.start(line);
     EQ(shown(r), bound);
     EQ(news(r), std::string("logos-chat-ui stay=0 wait=1 another=0 several=0 unknown=0\n"));
-    // A new line where two keys are known, or none: as the person wrote it.
-    for (const std::string& first : {kKey, std::string()}) {
-        Bench c;
-        c.reader.apps = {app("logos-chat-ui", first, "chat", 8, false), app("logos-chat-ui", first.empty() ? first : kOther, "chat", 8)};
-        r = c.start(line);
-        EQ(shown(r), written);
-        assert(r.news.empty());
+    // A new line where no key is known, or two: as the person wrote it. With two it is for both publishers, and that is said
+    // once, with the line that is for the present one alone.
+    const std::string alone = std::string(line).replace(line.find(" --subject-module=chat"), 22u, "");
+    const auto withKey = [](const std::string& l) { return l.substr(0, l.size() - 1u) + " --subject-signer=" + kOther; };
+    Bench none, two;
+    none.reader.apps = {app("logos-chat-ui", "", "chat", 8)};
+    r = none.start(line);
+    EQ(shown(r), written);
+    assert(r.news.empty() && r.notes.empty());
+    two.reader.apps = {app("logos-chat-ui", kKey, "chat", 8, false), app("logos-chat-ui", kOther, "chat", 8)};
+    for (const std::string& l : {line, alone}) {
+        r = two.start(l);
+        EQ(shown(r), l == line ? written : std::string("allow p:logos-chat-ui > 7\n"));
+        assert(r.news.empty() && r.said.empty());
+        EQ(r.notes.size(), std::size_t(1));
+        assert(r.notes[0].find("own-changes, line 1: logos-chat-ui has come from more than one publisher") == 0u);
+        assert(r.notes[0].find("It holds for each of them: " + l.substr(0, l.size() - 1u) + "\n") != std::string::npos);
+        assert(r.notes[0].substr(r.notes[0].rfind("\n  ") + 3u) == withKey(l));
+        assert(two.start(l).notes.empty());
+        assert(two.start(withKey(l) + "\n").notes.empty());
+        assert(two.start(std::string(l).replace(l.find("allow"), 5u, "deny")).notes.empty());
     }
+    // The mark is lost, or the line edited: the key that it had got is gone as well.
+    b.reader.apps = two.reader.apps;
+    EQ(shown(b.start(line)), bound);
+    b.records.clear();
+    r = b.start(line);
+    EQ(shown(r), written);
+    EQ(r.notes.size(), std::size_t(1));
+    two.reader.apps[1].there = false;   // no key can be proposed
+    two.records.clear();
+    r = two.start(line);
+    assert(r.notes.size() == 1u && r.notes[0].find("replace the line") == std::string::npos);
     // A key in the line, a package alone, and a deny: nothing is added.
-    const std::string withKey = line.substr(0, line.size() - 1u) + " --subject-signer=" + kOther + "\n";
-    EQ(shown(Bench().start(withKey)), std::string("allow m:chat&p:logos-chat-ui&s:bb > 7\n"));
-    EQ(shown(Bench().start(std::string(line).replace(line.find(" --subject-module=chat"), 22u, ""))), std::string("allow p:logos-chat-ui > 7\n"));
+    EQ(shown(Bench().start(withKey(line) + "\n")), std::string("allow m:chat&p:logos-chat-ui&s:bb > 7\n"));
+    r = Bench().start(alone);
+    EQ(shown(r), std::string("allow p:logos-chat-ui > 7\n"));
+    assert(r.notes.empty());
     EQ(shown(Bench().start(std::string(line).replace(line.find("allow"), 5u, "deny"))), "deny" + written.substr(5));
     // Two packages: one rule for each, with its own key.
-    Bench two;
-    two.reader.apps.push_back(app("notes", kOther, "notes", 6));
-    EQ(shown(two.start("policy add-rule --kind=allow --subject-module=chat,notes --subject-package=logos-chat-ui,notes "
-                       "--contract=intents_module\n")),
+    Bench both;
+    both.reader.apps.push_back(app("notes", kOther, "notes", 6));
+    EQ(shown(both.start("policy add-rule --kind=allow --subject-module=chat,notes --subject-package=logos-chat-ui,notes "
+                        "--contract=intents_module\n")),
        std::string("allow m:chat:notes&p:logos-chat-ui&s:aa > 7\nallow m:chat:notes&p:notes&s:bb > 7\n"));
+    // One of them has had two keys. A key in the line would be for the other one as well, so no line is proposed.
+    both.records.clear();
+    both.reader.apps.push_back(app("notes", kKey, "notes", 6, false));
+    r = both.start("policy add-rule --kind=allow --subject-module=chat,notes --subject-package=logos-chat-ui,notes --contract=intents_module\n");
+    EQ(shown(r), std::string("allow m:chat:notes&p:logos-chat-ui&s:aa > 7\nallow m:chat:notes&p:notes > 7\n"));
+    assert(r.notes.size() == 1u && r.notes[0].find("line 1: notes has come") != std::string::npos &&
+           r.notes[0].find("replace the line") == std::string::npos);
     // Where a start is allowed as well. Runtime Control takes no key (G295), so there it stays as it is.
     const std::string start = "policy add-rule --kind=allow --subject-instance=logosctl --scope=SCOPE --action=start --target-module=chat "
                               "--target-package=logos-chat-ui\n";
     const auto in = [&start](const std::string& scope) { return std::string(start).replace(start.find("SCOPE"), 5u, scope); };
     EQ(shown(Bench().start(in("module-execution"))), std::string("allow i:logosctl > module-execution on m:chat&p:logos-chat-ui&s:aa\n"));
     EQ(shown(Bench().start(in("runtime-control"))), std::string("allow i:logosctl > runtime-control on m:chat&p:logos-chat-ui\n"));
+    two.records.clear();
+    assert(two.start(in("runtime-control")).notes.empty() && two.start(in("module-execution")).notes.size() == 1u);
 }
 
 void theNameOfAnAppsContract() {

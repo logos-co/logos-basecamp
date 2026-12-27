@@ -179,6 +179,19 @@ std::set<std::string> rootsOf(const std::vector<Bytes>& rules) {
     return out;
 }
 
+// Whether one of these rules is for this package by its name alone, whoever signed it.
+bool isForAnyKey(const std::vector<Bytes>& rules, const std::string& package) {
+    for (const Bytes& bytes : rules) {
+        auto rule = logos::sdk::cbor::decode(bytes);
+        if (!rule) continue;
+        for (const auto& [selector, bindable] : selectorsOf(*rule)) {
+            const std::vector<Value> packages = itemsOf(selector->find("packages"));
+            if (bindable && !selector->find("signers") && packages.size() == 1u && textOf(&packages.front()) == package) return true;
+        }
+    }
+    return false;
+}
+
 // One word for each app that the line names.
 void tell(const OwnLine& line, const std::string& at, const std::vector<KnownApp>& apps,
           const std::function<Meant(const std::string&)>& meant, const std::vector<Bytes>& gives, OwnRules& out) {
@@ -220,6 +233,15 @@ void tell(const OwnLine& line, const std::string& at, const std::vector<KnownApp
                 for (const KnownApp& a : apps)
                     if (a.there && a.origin.package == n.package)
                         m.state = signers.empty() || has(signers, a.origin.signer) ? State::There : State::Another;
+                // The rule applies, so this is a note for the log, at the first start with the line, and nothing for the window.
+                if (out.given.back().first && line.kind != "deny" && signers.empty() && its.state == State::Several &&
+                    isForAnyKey(gives, n.package)) {
+                    const bool one = packages == 1 && its.now && !its.now->signer.empty();
+                    out.notes.push_back(at + n.package + " has come from more than one publisher or with more than one key, and the rule does "
+                                        "not say which one is meant. It holds for each of them: " + line.shown +
+                                        (one ? "\nTo have it for the one that is installed alone, replace the line by this one:\n  " + line.shown +
+                                                   " --" + n.at + "-signer=" + its.now->signer : ""));
+                }
             }
         } else {
             continue;   // a signer alone names nobody's app
