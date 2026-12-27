@@ -369,6 +369,14 @@ def test():
         assert len(session.daemons()) == 1
         session.ctl("daemon", "stop", "--wait")
 
+    @step("a shell that was stopped by command when logosd ended: the next start brings its window up")
+    def _(session):
+        session.starts()
+        session.ctl("daemon", "start", "--wait-ready")
+        session.ctl("module", "stop", "basecamp_shell", "--instance", "shell")
+        session.ctl("daemon", "stop", "--wait")
+        session.starts()
+
     @step("a logosd that ran before stays")
     def _(session):
         session.starts()

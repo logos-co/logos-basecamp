@@ -14,6 +14,7 @@
 
 #include "AtException.h"
 #include "DaemonConfigBuilder.h"
+#include "Json.h"
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
 #include "OwnFolder.h"
@@ -313,6 +314,19 @@ std::optional<std::string> extractJsonStringField(const std::string& json, const
     const std::size_t end = json.find('"', pos + 1);
     if (end == std::string::npos) return std::nullopt;
     return json.substr(pos + 1, end - pos - 1);
+}
+
+// What `logosctl --json module list` says of one instance, as JSON again; empty when it is not in the list.
+std::string moduleIn(const std::string& list, const std::string& instance) {
+    using logos::sdk::cbor::Kind;
+    const auto said = logos::launcher::Json(list).whole();
+    const auto* result = said ? said->find("result") : nullptr;
+    const auto* modules = result ? result->find("modules") : nullptr;
+    if (!modules || !modules->is(Kind::Array)) return {};
+    for (const auto& m : modules->items())
+        if (const auto* name = m.find("instance"); name && name->is(Kind::Text) && name->text_view() == instance)
+            return logos::launcher::toJson(m);
+    return {};
 }
 
 struct ParsedLcnbdContract {
@@ -1496,6 +1510,13 @@ static int startBasecamp(const std::vector<std::string>& args) {
         return mark;
     };
 
+    const auto startShell = [&] {
+        logos::launcher::ProcessCommand cmd;
+        cmd.program = logosctlPath.string();
+        cmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance", shell.instance};
+        return logos::launcher::runPosixProcess(cmd);
+    };
+
     const std::chrono::milliseconds limit(timeoutMs);
     const auto until = std::chrono::steady_clock::now() + limit;
     bool attached = false;        // to a logosd that this start did not begin
@@ -1512,11 +1533,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
             // as with a session that does not run. What fails for another reason fails soon.
             auto giveUp = std::min(until, std::chrono::steady_clock::now() + std::chrono::seconds(5));
             for (;;) {
-                logos::launcher::ProcessCommand startShellCmd;   // it may have been stopped
-                startShellCmd.program = logosctlPath.string();
-                startShellCmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance",
-                                      shell.instance};
-                const auto began = logos::launcher::runPosixProcess(startShellCmd);
+                const auto began = startShell();   // it may have been stopped
                 if (stopped()) return endStopped();
                 std::string why;
                 if (noWaitWindow || logos::launcher::waitShellWindow(logosctlPath.string(), sessPath.string(), shell,
@@ -1690,32 +1707,14 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 forgetWriteFault();
                 renewal.unlock();
                 lastStatusOut = stRes.stdOut;
-                const std::size_t pos = stRes.stdOut.find("\"instance\":\"" + shell.instance + "\"");
-                if (pos != std::string::npos) {
-                    // Scan forward with brace depth tracking from inside the module object.
-                    int depth = 1;
-                    std::size_t end = pos;
-                    bool inStr = false;
-                    for (std::size_t i = pos; i < stRes.stdOut.size() && depth > 0; ++i) {
-                        const char ch = stRes.stdOut[i];
-                        if (ch == '"' && (i == 0 || stRes.stdOut[i - 1] != '\\')) {
-                            inStr = !inStr;
-                        } else if (!inStr) {
-                            if (ch == '{') ++depth;
-                            else if (ch == '}') {
-                                --depth;
-                                if (depth == 0) {
-                                    end = i + 1;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    const std::string slice = stRes.stdOut.substr(pos, end - pos);
+                if (const std::string slice = moduleIn(stRes.stdOut, shell.instance); !slice.empty()) {
                     if (slice.find("\"state\":\"ready\"") != std::string::npos) {
                         shellReady = true;
                         break;
                     }
+                    // Stopped by command when the last logosd ended, as in the moment between the end of the window and
+                    // its new start: no logosd starts it by itself.
+                    if (slice.find("\"intent\":\"stopped\"") != std::string::npos) (void)startShell();
                     // After a crash or a power cut the shell's record says so until the orchestrator has started it
                     // again: that error is the last logosd's, not this one's.
                     if (slice.find("\"state\":\"error\"") != std::string::npos &&
