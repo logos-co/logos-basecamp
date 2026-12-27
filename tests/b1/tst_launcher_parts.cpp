@@ -214,6 +214,17 @@ void test_own_folder() {
     write(target / "file");
     give(target, lists[0]);
     assert(ownFolder(link).find("something is in it already") != std::string::npos && stillALink());
+    // The same where this account may pass through the folder above and may not list it.
+    fs::create_directories(top / "shut");
+    const fs::path inside = top / "shut" / "link";
+    const std::wstring second = L"mklink /J \"" + inside.wstring() + L"\" \"" + target.wstring() + L"\" >nul";
+    assert(::_wsystem(second.c_str()) == 0);
+    const std::wstring shut = L"icacls \"" + (top / "shut").wstring() + L"\" /deny *S-1-1-0:(RD) >nul";
+    assert(::_wsystem(shut.c_str()) == 0);
+    assert(ownFolder(inside).find("something is in it already") != std::string::npos);
+    const std::wstring again = L"icacls \"" + (top / "shut").wstring() + L"\" /remove:d *S-1-1-0 >nul";
+    assert(::_wsystem(again.c_str()) == 0);
+    fs::remove(inside);
     fs::remove_all(target);
     assert(ownFolder(link).find("cannot be opened") != std::string::npos);
     // One that others can let lead elsewhere.

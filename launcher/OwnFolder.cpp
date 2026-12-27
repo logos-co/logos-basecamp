@@ -2,6 +2,7 @@
 
 #include "SystemText.h"
 
+#include <optional>
 #include <system_error>
 
 #if defined(_WIN32)
@@ -44,13 +45,17 @@ OwnAccessList::~OwnAccessList() {
 namespace {
 
 // Whether the name stands for another place: a symbolic link, a junction, or where another disk comes in. A folder that
-// OneDrive keeps has a mark too, and is itself.
-bool isLink(const fs::path& path) {
-    WIN32_FIND_DATAW found{};
-    const HANDLE h = ::FindFirstFileW(path.c_str(), &found);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    ::FindClose(h);
-    return (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0);
+// OneDrive keeps has a mark too, and is itself. Asked of the name itself, so nobody has to be allowed to list the folder above.
+// nullopt: Windows does not say.
+std::optional<bool> isLink(const fs::path& path) {
+    const HANDLE h = ::CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return std::nullopt;
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    const BOOL said = ::GetFileInformationByHandleEx(h, FileAttributeTagInfo, &tag, sizeof tag);
+    ::CloseHandle(h);
+    if (!said) return std::nullopt;
+    return (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(tag.ReparseTag);
 }
 
 // The place that a link stands for, with no other link in it. Empty when it is not there.
@@ -85,18 +90,20 @@ std::string ownFolder(const fs::path& given) {
     const DWORD error = ::GetLastError();
     const DWORD there = ::GetFileAttributesW(dir.c_str());
     if (there == INVALID_FILE_ATTRIBUTES) return name + " cannot be made: " + because(error);
-    if (!fs::is_directory(dir, ec)) return name + " is there and is not a folder";
+    const std::optional<bool> link = isLink(dir);
+    if (!link) return "Windows does not say whether " + name + " is a link. Choose another folder.";
+    if (!*link && !fs::is_directory(dir, ec)) return name + " is there and is not a folder";
 
     PSID const self = own.self.sid();
     const access::Access now = access::accessOf(dir, self);
     if (now.error != ERROR_SUCCESS) return "the rights of " + name + " cannot be read: " + because(now.error);
-    if (isLink(dir)) {
+    if (*link) {
         // The rights above are the link's own: who may let it lead elsewhere. Those of the folder behind it count as well.
         if (now.othersCanChange())
             return name + " is a link that another account (" + now.who() + ") can change. Choose another folder.";
         const fs::path end = endOf(dir);
         if (end.empty()) return name + " is a link, and what it leads to cannot be opened. Choose another folder.";
-        if (!end.has_filename() || isLink(end)) return name + " leads to the top of another disk. Choose a folder on that disk.";
+        if (!end.has_filename() || isLink(end).value_or(true)) return name + " leads to the top of another disk. Choose a folder on that disk.";
         return ownFolder(end);
     }
     if (now.othersCanChange()) {

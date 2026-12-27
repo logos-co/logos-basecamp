@@ -367,7 +367,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - The launcher gives an access list to what it makes itself. An empty folder that others can write is made anew.
   - A folder with something in it that others can write, or that another account owns, is refused, with the commands that
     cure it. One that others may only read is narrowed, since nobody else can have written there.
-  - Of a link both count: the link itself and what it leads to.
+  - Of a link both count: the link itself and what it leads to in the end. A link between the two is as a folder above.
   - The launcher and the shell read the two files of G1470 only where this account alone can change the file and its
     folder. SYSTEM, Administrators and TrustedInstaller are no others: they have every right on the computer anyway.
 - **Verification:** `tst_launcher_parts` and `tst_own_rules_reader`, on Windows.
