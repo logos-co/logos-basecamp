@@ -35,6 +35,17 @@ find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 
+# The symbols that `basecamp_shell` is bound with: those of the generated export list, as `shell/CMakeLists.txt` reads it.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../../contracts/generated/basecamp_shell.map" _map_lines)
+set(_shell_symbols "")
+foreach(_line IN LISTS _map_lines)
+    string(STRIP "${_line}" _trimmed)
+    if(_trimmed MATCHES "^(logos_basecamp_shell_[A-Za-z0-9_]+);$")
+        string(APPEND _shell_symbols "LCN_SHELL_SYMBOL(${CMAKE_MATCH_1})\n")
+    endif()
+endforeach()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/shell_symbols.inc" "${_shell_symbols}")
+
 add_executable(tst_direct_static_modules
     tst_direct_static_modules.cpp
     "${B1_PROBE_GEN_DIR}/b1_probe_backend_module.cpp"
@@ -42,6 +53,7 @@ add_executable(tst_direct_static_modules
 )
 
 target_include_directories(tst_direct_static_modules PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}"
     "${LCN_RUNTIME_DIR}/include"
     "${LCN_QT_HOST_INCLUDE_DIR}"
     "${B1_PROBE_GEN_DIR}"

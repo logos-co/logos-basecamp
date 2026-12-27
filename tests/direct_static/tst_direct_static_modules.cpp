@@ -42,19 +42,12 @@
 
 namespace fs = std::filesystem;
 
-// Exported C ABI symbols from statically co-linked Module #1 (`basecamp_shell_static`).
+// Exported C ABI symbols from statically co-linked Module #1 (`basecamp_shell_static`): all that the generated export
+// list has (CMakeLists.txt), since the Runtime refuses a binding that lacks one.
 extern "C" {
-void logos_basecamp_shell_MODULE_name();
-void logos_basecamp_shell_MODULE_init();
-void logos_basecamp_shell_MODULE_destroy();
-void logos_basecamp_shell_MODULE_call_surface();
-void logos_basecamp_shell_MODULE_free();
-void logos_basecamp_shell_MODULE_dispatch();
-void logos_basecamp_shell_MODULE_async_api();
-void logos_basecamp_shell_CALL_basecamp_shell_Shell_status();
-void logos_basecamp_shell_CALL_consent_prompt_Prompt_secret();
-void logos_basecamp_shell_CALL_basecamp_shell_link_Open_link();
-void logos_basecamp_shell_CALL_basecamp_shell_link_Wait_window();
+#define LCN_SHELL_SYMBOL(name) void name();
+#include "shell_symbols.inc"
+#undef LCN_SHELL_SYMBOL
 
 // Exported C ABI symbols from statically co-linked Module #2 (`b1_probe_backend`).
 void logos_b1_probe_backend_MODULE_name();
@@ -413,17 +406,9 @@ int main(int argc, char** argv) {
 
     // Register Binding #1: `basecamp_shell` (`logos-cpp-gen` C++20 module)
     const logos_runtime_native_symbol_t shellSyms[] = {
-        {"logos_basecamp_shell_MODULE_name", &logos_basecamp_shell_MODULE_name},
-        {"logos_basecamp_shell_MODULE_init", &logos_basecamp_shell_MODULE_init},
-        {"logos_basecamp_shell_MODULE_destroy", &logos_basecamp_shell_MODULE_destroy},
-        {"logos_basecamp_shell_MODULE_call_surface", &logos_basecamp_shell_MODULE_call_surface},
-        {"logos_basecamp_shell_MODULE_free", &logos_basecamp_shell_MODULE_free},
-        {"logos_basecamp_shell_MODULE_dispatch", &logos_basecamp_shell_MODULE_dispatch},
-        {"logos_basecamp_shell_MODULE_async_api", &logos_basecamp_shell_MODULE_async_api},
-        {"logos_basecamp_shell_CALL_basecamp_shell_Shell_status", &logos_basecamp_shell_CALL_basecamp_shell_Shell_status},
-        {"logos_basecamp_shell_CALL_consent_prompt_Prompt_secret", &logos_basecamp_shell_CALL_consent_prompt_Prompt_secret},
-        {"logos_basecamp_shell_CALL_basecamp_shell_link_Open_link", &logos_basecamp_shell_CALL_basecamp_shell_link_Open_link},
-        {"logos_basecamp_shell_CALL_basecamp_shell_link_Wait_window", &logos_basecamp_shell_CALL_basecamp_shell_link_Wait_window},
+#define LCN_SHELL_SYMBOL(name) {#name, &name},
+#include "shell_symbols.inc"
+#undef LCN_SHELL_SYMBOL
     };
     const logos_runtime_native_binding_t shellBinding = {
         LOGOS_RUNTIME_HOST_ABI_VERSION,
@@ -553,19 +538,21 @@ int main(int argc, char** argv) {
             return;
         }
         bool shellReady = false, backendReady = false, viewReady = false;
+        std::string states;
         if (const Value* mods = lmVal->find("modules"); mods && mods->is(Kind::Array)) {
             for (const Value& m : mods->items()) {
                 if (!m.is(Kind::Map)) continue;
                 const Value* inst = m.find("instance");
                 const Value* st = m.find("state");
                 if (!inst || !inst->is(Kind::Text) || !st || !st->is(Kind::Text)) continue;
+                states += " " + std::string(inst->text_view()) + "=" + std::string(st->text_view());
                 if (inst->text_view() == "shell" && st->text_view() == "ready") shellReady = true;
                 if (inst->text_view() == "probe_backend" && st->text_view() == "ready") backendReady = true;
                 if (inst->text_view() == "probe_view" && st->text_view() == "ready") viewReady = true;
             }
         }
         if (!shellReady || !backendReady || !viewReady) {
-            fail("not all 3 direct_static modules reached ready state");
+            fail("not all 3 direct_static modules reached ready state:" + states);
             rs.close();
             return;
         }
