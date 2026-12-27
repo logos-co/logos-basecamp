@@ -42,12 +42,16 @@ let
   # `lcn_trusted_qt_host_v1` in `lcn-qt-host.exe`'s PE export table + install `liblcn-qt-host.dll.a`
   # so `main_ui.dll` (`BASECAMP_LINK_DESIGN_SYSTEM=OFF`) resolves the single in-process `ThemeStore`
   # directly from `lcn-qt-host.exe` on Windows PE (matching Linux/macOS `ENABLE_EXPORTS ON`) [B2-C2].
+  # And its code page is UTF-8, as the launcher's [G1464].
   qtHostWin = logos-qt-host.packages.x86_64-linux.qt-host-windows.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
+      cp ${../launcher/Utf8Program.rc} Utf8Program.rc
       substituteInPlace CMakeLists.txt \
         --replace-fail \
           'install(TARGETS lcn-qt-host RUNTIME DESTINATION ''${CMAKE_INSTALL_BINDIR})' \
           'target_link_options(lcn-qt-host PRIVATE -Wl,--export-all-symbols)
+    enable_language(RC)
+    target_sources(lcn-qt-host PRIVATE Utf8Program.rc)
     install(TARGETS lcn-qt-host RUNTIME DESTINATION ''${CMAKE_INSTALL_BINDIR} ARCHIVE DESTINATION ''${CMAKE_INSTALL_LIBDIR})'
     '';
   });
@@ -317,7 +321,7 @@ PY
   };
 
   # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_own_rules.exe`,
-  #    `tst_own_rules_reader.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
+  #    `tst_own_rules_reader.exe`, `tst_launcher_parts.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
   winTests = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-b1-tests-windows";
     version = common.version;
@@ -353,7 +357,7 @@ PY
     '';
     buildPhase = ''
       runHook preBuild
-      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
+      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_launcher_parts tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
       runHook postBuild
     '';
     installPhase = ''
@@ -363,6 +367,7 @@ PY
          build/tst_session_renewal.exe \
          build/tst_own_rules.exe \
          build/tst_own_rules_reader.exe \
+         build/tst_launcher_parts.exe \
          build/tst_trusted_dialogs.exe \
          build/tst_form_b_trusted_dialog.exe \
          build/tst_view_verifier.exe \
@@ -551,7 +556,8 @@ PY
 
   # 11. Build-time UCRT, closed-set PE import, `libexec/logos-core/` Qt-free isolation, GUI
   #     subsystem, PE export table, and `bin/trusted-native.list` digest gate [P6-C2, P6-C3, NC-WS64-1, NC-WS64-2].
-  mkUcrtGate = { bundle, label ? "" }:
+  # `withoutUtf8`: the programs that have no manifest of the UTF-8 code page yet [G1464].
+  mkUcrtGate = { bundle, label ? "", withoutUtf8 ? [ ] }:
     hostPkgs.runCommand "logos-basecamp-windows-ucrt-gate${label}"
       {
         nativeBuildInputs = [
@@ -669,6 +675,26 @@ PY
             if sub_hex.lower() != "0x2":
                 fail(f"bin/{gui_name} subsystem is {sub_name} ({sub_hex}), expected 0x2 (GUI)")
 
+        # 5a. [G1464] The code page of every program is UTF-8: without that, a person whose folder has an accent or
+        #     another script cannot start Basecamp.
+        def utf8_program(pe: Path):
+            kinds = subprocess.check_output(["llvm-readobj", "--coff-resources", str(pe)], text=True)
+            return "MANIFEST (ID 24)" in kinds and re.search(
+                rb"<activeCodePage[^>]*>UTF-8</activeCodePage>", pe.read_bytes()) is not None
+
+        without = set(json.loads("""${builtins.toJSON withoutUtf8}"""))
+        for name in sorted(without - {p.relative_to(bundle).as_posix() for p in pe_files}):
+            fail(f"{name} is listed as a program without a UTF-8 manifest, and is not in the package")
+        for pe in (p for p in pe_files if p.suffix.lower() == ".exe"):
+            rel = pe.relative_to(bundle).as_posix()
+            if utf8_program(pe) == (rel in without):
+                fail(f"{rel} has a UTF-8 manifest now: take it off the list here" if rel in without
+                     else f"{rel} has no manifest that makes its code page UTF-8 (launcher/Utf8Program.rc)")
+        other = Path("another-code-page.exe")   # the same program, asking for another one
+        other.write_bytes((bin_dir / "LogosBasecamp.exe").read_bytes().replace(b">UTF-8<", b">UTF-7<"))
+        if utf8_program(other):
+            fail("the check of the code page takes a program that asks for another one")
+
         # 6. `lcn-qt-host.exe` PE Export Table retention (`P6-C3`).
         qt_host_exps = read_exports(bin_dir / "lcn-qt-host.exe")
         for sym in ("lcn_form_b_host_v1", "lcn_trusted_qt_host_v1"):
@@ -720,6 +746,9 @@ PY
         if errors:
             for e in errors:
                 print(f"FAIL: {e}", file=sys.stderr)
+            if any("no manifest that makes its code page UTF-8" in e for e in errors):
+                print("Without that manifest Basecamp does not come up for a person whose folder has an accent or "
+                      "letters of another script [G1464, docs/decisions.md].", file=sys.stderr)
             sys.exit(1)
 
         summary = (
@@ -732,7 +761,20 @@ PY
         PY
       '';
 
-  ucrtGate = mkUcrtGate { bundle = binBundleDir; };
+  ucrtGate = mkUcrtGate {
+    bundle = binBundleDir;
+    # These come from core and logosd, which give them theirs in their next rounds: then the name leaves this list.
+    withoutUtf8 = [
+      "bin/logosctl.exe"
+      "bin/logosd.exe"
+      "libexec/logos-core/logos-module-host.exe"
+      "libexec/logos-core/logos_keyholder.exe"
+      "libexec/logos-core/logos_remote.exe"
+    ];
+  };
+
+  # For a release: no program may lack the manifest. The installer of a release version is not built without it [G1464].
+  ucrtGateRelease = mkUcrtGate { bundle = binBundleDir; label = "-release"; };
 
   # 12. Windows PE symbol & single-image gate (`symbol-gate` + `symbol-gate-negative`).
   mkWinSymbolGate = { negativeControl ? false }:
@@ -847,6 +889,7 @@ PY
     pkgs = hostPkgs;
     bundle = binBundleDir;
     version = common.version;
+    gate = lib.optional common.isRelease ucrtGateRelease;
     icon = "${src}/app/icons/logos.png";
   };
 in
@@ -854,6 +897,7 @@ in
   app = binBundleDir;
   bin-bundle-dir = binBundleDir;
   ucrt-gate = ucrtGate;
+  ucrt-gate-release = ucrtGateRelease;
   symbol-gate = symbolGate;
   symbol-gate-negative = symbolGateNegative;
   bin-installer = binInstaller;

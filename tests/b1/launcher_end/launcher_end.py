@@ -214,6 +214,19 @@ def no_shell_host():
         os.replace(SHELL_HOST + ".away", SHELL_HOST)
 
 
+def window_into(app, file):
+    """The launcher's window writes its message into `file`. Returns what a start needs in its environment for that;
+    nothing but on Linux, since macOS and Windows have a window of their own."""
+    if sys.platform != "linux":
+        return {}
+    notice = app + "/bin/basecamp-notice"
+    os.remove(notice)
+    with open(notice, "w") as f:
+        f.write(f'#!/bin/sh\n{{ echo "$1"; cat; }} > {file}\n')
+    os.chmod(notice, 0o755)
+    return {"QT_QPA_PLATFORM": "", "DISPLAY": ":0"}
+
+
 def test():
     @step("logosd and its programs killed at some moment, then a start: ten times")
     def _(session):
@@ -330,6 +343,24 @@ def test():
             assert s.exit(15) == 1 and "logosd ended (exit status" in s.said() and "error" in s.said(), s.said()
             assert "/logs/logosd-starting.log" in s.said() and os.path.getsize(session.dir + "/logs/logosd-starting.log")
         session.nothing_left()
+
+    @step("an error that nothing expected is told, in the window and in the session's log too")
+    def _(session):
+        session.starts()
+        store, shown = session.dir + "/state/store", os.path.join(WORK, "shown")
+        more = window_into(APP, shown)
+        os.chmod(store, 0)   # whether a file is there cannot be asked then
+        try:
+            with session.start(**more) as s:
+                assert s.exit(30) == 1 and "an unexpected error ended the start: " in s.said(), s.said()
+        finally:
+            os.chmod(store, 0o700)
+        with open(session.dir + "/logs/launcher.log") as f:
+            told = f.read().splitlines()[-1].split(" ", 1)[1]
+        assert told.startswith("an unexpected error ended the start: ") and told in s.said(), told
+        if more:
+            assert open(shown).read() == f"Logos Basecamp could not start\n{told}", open(shown).read()
+        session.starts()
 
     @step("a link that cannot be delivered takes no window away")
     def _(session):

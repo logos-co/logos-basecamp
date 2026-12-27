@@ -16,6 +16,8 @@
 , exeName ? "LogosBasecamp.exe"
 , publisher ? "Logos"
 , icon
+  # Checks of the bundle that have to pass before there is an installer.
+, gate ? [ ]
 }:
 
 let
@@ -26,6 +28,7 @@ in
 pkgs.runCommand "${slug}-installer-${version}"
   {
     nativeBuildInputs = [ pkgs.nsis pkgs.imagemagick pkgs.binutils pkgs.b3sum ];
+    inherit gate;
     meta.description = "Windows installer for ${name} ${version}";
   }
   ''

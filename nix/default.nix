@@ -15,6 +15,8 @@ in
   version = if builtins.pathExists ../VERSION
     then pkgs.lib.removeSuffix "\n" (builtins.readFile ../VERSION)
     else "0.0.0-dev";
+  # A release has a VERSION file, its candidates too.
+  isRelease = builtins.pathExists ../VERSION;
 
   nativeBuildInputs = [
     pkgs.cmake

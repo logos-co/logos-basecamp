@@ -1,8 +1,7 @@
 #include "StartupNotice.h"
 
 #include "LinkDelivery.h"
-
-#include <cstdlib>
+#include "SystemText.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -16,18 +15,7 @@
 namespace logos::launcher {
 namespace {
 
-std::string env(const char* name) {
-    const char* v = std::getenv(name);
-    return v ? v : "";
-}
-
-#if defined(_WIN32)
-std::wstring wide(const std::string& s) {
-    std::wstring out(static_cast<std::size_t>(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0)), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), static_cast<int>(out.size()));
-    return out;
-}
-#endif
+std::string env(const char* name) { return environmentVariable(name).value_or(""); }
 
 }  // namespace
 
@@ -36,7 +24,7 @@ void showNotice(const Notice& notice, const std::filesystem::path& programs) {
     if (notice.title.empty() || (!quiet.empty() && quiet != "0") || env("QT_QPA_PLATFORM") == "offscreen") return;
 #if defined(_WIN32)
     (void)programs;
-    MessageBoxW(nullptr, wide(notice.text).c_str(), wide(notice.title).c_str(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
+    MessageBoxW(nullptr, utf8ToWide(notice.text).c_str(), utf8ToWide(notice.title).c_str(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND);
 #else
     if (isatty(STDERR_FILENO) != 0) return;
 #if defined(__APPLE__)
