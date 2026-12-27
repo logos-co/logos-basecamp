@@ -224,6 +224,7 @@ std::string forThePackage(const std::string& rule, const std::string& module, co
     // An app chooses the name of its package. One that would be more than a word of the line gives no line.
     const char* const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
     if (package.empty() || package.find_first_not_of(plain) != std::string::npos || rule.rfind("policy add-rule ", 0) != 0) return {};
+    if (rule.find_first_of("\t\n\v\f\r") != std::string::npos) return {};   // the reader splits there too, and the words below do not
     std::vector<std::string> words;   // an option and its value, as `--name=value` or in two words
     for (std::size_t from = 0, to = 0; from < rule.size(); from = to + 1u) {
         to = std::min(rule.find(' ', from), rule.size());

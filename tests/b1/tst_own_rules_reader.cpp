@@ -293,6 +293,10 @@ void theLineForThePackage() {
                               "--subject-module=chat --provider-module:chat --contract=x", "--scope:runtime-control --subject-module=chat",
                               "--subject-module=chat --subject-package=logos-chat-ui,mail-app", "--subject-module=chat --subject-package=mail-app",
                               "--subject-package=logos-chat-ui --subject-package=mail-app --subject-module=chat",
+                              // The reader takes a tab for a space, so there is an option behind it.
+                              "--contract=x\t--subject-module=mail --subject-module=chat", "--contract=x\t--module=chat --subject-module=chat",
+                              "--contract=x\t--subject-instance=chat-1 --subject-module=chat",
+                              "--contract=x\t--subject-package=mail-app --subject-module=chat", "--subject-module=chat\t--contract=x",
                               // One instance of the app, and an app of another computer.
                               "--subject-module=chat --subject-instance=chat-1", "--subject-runtime=r --subject-module=chat"})
         EQ(line(other), "");
