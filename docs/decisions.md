@@ -359,10 +359,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     `--subject-module` too, to be copied: it goes on for each module of the package, also a renamed or an added one. A rule about
     what others do with the app has no such line. A provider's pattern names one contract, so no rule is for all that an app
     provides. There the window and the log say that such a rule is for what it names, and that a new version is to be looked at.
-  - **The limits.** A version that keeps the module or the contract `chat` and adds `chat2` is not held: a rule is for that
-    module or contract and no other. What `chat2` does is covered by a rule that names the package as its subject; what it
-    provides is not. A version without any contract is held as a renamed one is. Where the Package Manager's records cannot be
-    read and only the module's name is known, a renamed version is seen at the next start.
+  - **The limits.** A version that keeps the module or the contract `chat` and adds `chat2` is not held: a rule is for
+    that module or contract and no other. What `chat2` does is covered by a rule that names the package as its subject;
+    what it provides is not. The shell says it once, in `logs/logosd.log`, with the rule and the line for the package
+    where there is one. A version without any contract is held as a renamed one is. Where the Package Manager's records
+    cannot be read and only the module's name is known, a renamed version is seen at the next start.
   - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
     start, until the rule is taken out or given again for that version.
   - Facts that are there and cannot be read hold every app until the next start, which writes them again. That is so for

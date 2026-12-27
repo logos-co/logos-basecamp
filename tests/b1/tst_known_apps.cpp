@@ -484,6 +484,71 @@ void aContractWithAnotherNameAlone() {
 }
 
 // The same where the rule names a module, also one without a contract.
+// A version that keeps the name of a rule and brings another one beside it: it opens, and the log says it once.
+void aVersionThatBringsMore() {
+    const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call";
+    const auto said = [](Session& s) {
+        std::string out;
+        for (const std::string& l : s.log) out += (out.empty() ? "" : "|") + l;
+        s.log.clear();
+        return out;
+    };
+    const auto opens = [&](Session& s, const std::string& version) { return s.apps(0).held(app, version, "chat").held == Held::No; };
+    const std::string byModule = "logos-chat-ui 2.0.0 has something new, the module chat2. One of your rules is for its module chat and for no other: ";
+    const std::string byContract = "logos-chat-ui 2.0.0 has something new, the contract chat2. One of your rules is for its contract chat and for no other: ";
+    Session s;
+    s.modules = {{"chat", "", "", line}};
+    s.rules({});
+    s.install(app, "1.0.0", "chat", 8);
+    assert(opens(s, "1.0.0"));
+    s.update(app, "1.1.0", "chat", 9);
+    assert(opens(s, "1.1.0"));
+    EQ(said(s), "");   // nothing new in it
+    s.update(app, "2.0.0", "chat", 9, kKey, {"chat2"});
+    assert(opens(s, "2.0.0"));
+    EQ(said(s), byModule + line + "\nThis one is for all that the app does, whatever its modules are called: "
+                                  "policy add-rule --kind=deny --subject-package=logos-chat-ui --action=call");
+    assert(opens(s, "2.0.0"));
+    s.update(app, "1.1.0", "chat", 9);
+    s.update(app, "2.0.0", "chat", 9, kKey, {"chat2"});
+    assert(opens(s, "2.0.0"));
+    EQ(said(s), "");   // once
+    // By a contract, and a rule that is about what others do with the app.
+    fs::remove(s.dir / kKnownApps);
+    s.modules.clear();
+    s.rules({{"chat", {root(9)}}});
+    for (const auto& [version, more] : std::vector<std::pair<std::string, std::vector<std::string>>>{{"1.0.0", {}}, {"2.0.0", {"chat2"}}}) {
+        s.update(app, version, "chat", 9, kKey, more);
+        assert(opens(s, version));
+    }
+    EQ(said(s), byContract + "the rule for chat\n" + kForTheNamedOne);
+    // Another publisher's app of that package, a rule for another app, and no rule: nothing to say.
+    for (const int which : {0, 1, 2}) {
+        fs::remove(s.dir / kKnownApps);
+        s.modules = which == 1 ? std::vector<ModuleDeny>{{"chat", "mail-app", "", line}} : std::vector<ModuleDeny>{{"chat", "", "", line}};
+        if (which == 2) s.modules.clear();
+        s.rules({});
+        s.update(app, "1.0.0", "chat", 9);
+        s.apps(0).look();
+        s.update(app, "2.0.0", "chat", 9, which == 0 ? kOtherKey : kKey, {"chat2"});
+        s.apps(0).look();
+        EQ(said(s), "");
+    }
+    // What the app calls its modules is its own choice.
+    fs::remove(s.dir / kKnownApps);
+    s.modules = {{"chat", "", "", ""}};
+    s.rules({});
+    s.update(app, "1.0.0", "chat", 9);
+    s.apps(0).look();
+    std::vector<std::string> many{"a\nown rules: b"};
+    for (int i = 0; i < 9; ++i) many.push_back("m" + std::to_string(i));
+    s.update(app, "2.0.0", "chat", 9, kKey, many);
+    s.apps(0).look();
+    const std::string got = said(s);
+    assert(got.find("a?own rules: b, m0") != std::string::npos && got.find(" and 2 more. One of") != std::string::npos);
+    assert(std::count(got.begin(), got.end(), '\n') == 1);
+}
+
 void anAppWithAnotherNameForAModule() {
     const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call --contract=intents_module";
     for (const bool follow : {true, false}) {
@@ -563,5 +628,6 @@ int main() {
     theSameVersionWithOtherNames();
     aContractWithAnotherNameAlone();
     anAppWithAnotherNameForAModule();
+    aVersionThatBringsMore();
     std::cout << "tst_known_apps: ALL PASSED\n";
 }

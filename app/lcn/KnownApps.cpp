@@ -74,6 +74,56 @@ bool staysBelow(const fs::path& local) {
            std::none_of(local.begin(), local.end(), [](const fs::path& part) { return part == ".."; });
 }
 
+// For the log. The names are the app's own choice, so each is one word on one line, and there are not too many.
+std::string inOneLine(const std::vector<std::string>& names) {
+    constexpr std::size_t kMost = 8u;
+    std::string out;
+    for (std::size_t i = 0; i < std::min(names.size(), kMost); ++i) out += (i ? ", " : "") + names[i];
+    std::replace_if(out.begin(), out.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20u || c == 0x7f; }, '?');
+    return names.size() > kMost ? out + " and " + std::to_string(names.size() - kMost) + " more" : out;
+}
+
+// A version has a module or a contract that none before it had, and a rule of the person's is for another one of that app. The
+// app opens: a rule is for the name in it. So nothing forbids the new one anything, and this says so, once.
+std::vector<std::string> newBesideARule(const std::vector<SeenApp>& listed, const SeenApp& now, const State& facts) {
+    std::vector<std::string> out, modules, contracts;
+    std::set<std::string> hadModules, hadContracts;
+    bool another = false;
+    for (const SeenApp& a : listed) {
+        if (a.package != now.package || a.signer != now.signer) continue;
+        if (a.isEntryOf(now)) return out;
+        another = true;
+        hadModules.insert(a.modules.begin(), a.modules.end());
+        for (const auto& [name, root] : a.contracts) hadContracts.insert(name);
+    }
+    if (!another) return out;
+    for (const std::string& name : now.modules)
+        if (hadModules.count(name) == 0u) modules.push_back(name);
+    for (const auto& [name, root] : now.contracts)
+        if (hadContracts.count(name) == 0u) contracts.push_back(name);
+    const auto say = [&out, &now](const std::string& what, const std::vector<std::string>& names, const std::string& of, const std::string& rule,
+                                  const std::string& lasting) {
+        out.push_back(inOneLine({now.package}) + " " + inOneLine({now.version}) + " has something new, the " + what + " " + inOneLine(names) +
+                      ". One of your rules is for its " + what + " " + inOneLine({of}) + " and for no other" + (rule.empty() ? "" : ": " + rule) +
+                      (lasting.empty() ? std::string("\n") + kForTheNamedOne
+                                       : "\nThis one is for all that the app does, whatever its modules are called: " + lasting));
+    };
+    if (!modules.empty())
+        for (const ModuleDeny& d : facts.modules)
+            if (hadModules.count(d.module) != 0u && moduleLost(now.package, now.signer, now.modules, {}, {d})) {
+                say("module", modules, d.module, d.rule, forThePackage(d.rule, d.module, now.package));
+                break;
+            }
+    if (!contracts.empty())
+        for (const auto& [name, root] : now.contracts)
+            if (hadContracts.count(name) != 0u && facts.denied.count(name) != 0u) {
+                const auto rule = facts.rules.find(name);
+                say("contract", contracts, name, rule == facts.rules.end() ? std::string() : rule->second, {});
+                break;
+            }
+    return out;
+}
+
 }  // namespace
 
 std::optional<std::uint64_t> installedSequence(const fs::path& pmState, std::string& why) {
@@ -246,13 +296,20 @@ void KnownApps::lookLocked() {
     std::set<std::string> keep;
     if (m_facts)
         for (const auto& [name, roots] : m_facts->denied) keep.insert(roots.begin(), roots.end());
+    std::vector<std::string> news;
+    if (m_facts)
+        for (const Installed& one : m_installed)
+            if (one.app.fitsTheList())
+                for (std::string& line : newBesideARule(known, one.app, *m_facts)) news.push_back(std::move(line));
     auto next = withInstalled(std::move(known), m_installed, keep, m_facts ? m_facts->modules : std::vector<ModuleDeny>{});
     const Bytes list = encodeApps(next);
     // Nobody could read it. The one that is there stays, and what it lacks is not listed.
     if (list.size() > kMostListBytes) unlisted = "The list of apps is full, so it does not take a new one: " + file.string();
     else if (found == Found::Yes && list == bytes) m_listed = std::move(next);
-    else if (m_write(file, list)) m_listed = std::move(next);
-    else unwritten = file.string();
+    else if (m_write(file, list)) {
+        m_listed = std::move(next);
+        for (const std::string& line : news) m_log(line);
+    } else unwritten = file.string();
     // Not written: the next look tries again.
     if (unwritten.empty()) m_sequence = sequence;
     else m_sequence.reset();
