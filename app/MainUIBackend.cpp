@@ -802,7 +802,7 @@ void MainUIBackend::wireLinkInstall()
     needs.enableRepository = [packages](const QString& url) { packages->setRepositoryEnabled(url, true); };
     needs.catalogLists = [packages](const QString& url, const QString& name) { return packages->catalogLists(url, name); };
     needs.refreshCatalogs = [packages]() { packages->refreshCatalogs(); };
-    needs.grant = [packages](const QString& url, const QVariantMap& shown) { packages->grantLinkApproval(url, shown); };
+    needs.approve = [packages](const QString& url, const QVariantMap& shown) { packages->approveLinkInstalls(url, shown); };
     needs.revoke = [packages](const QString& url) { packages->revokeLinkApproval(url); };
     // Basecamp's own request, not a link's (asLink false): the person
     // confirmed in Basecamp's dialog, and App Manager takes a batch only from

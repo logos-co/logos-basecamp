@@ -11,7 +11,7 @@ namespace logos::trust { struct Package; struct OfficialNames; class PublisherKe
 #include "utils/FreshReads.h"
 #include "utils/PlanBasis.h"
 #include "UninstallPlan.h"
-#include "links/LinkConsent.h"
+#include "links/LinkApprovals.h"
 
 #include <QDateTime>
 #include <QObject>
@@ -147,17 +147,17 @@ public:
 
     // ── Installs a link started (#626) ──
     //
-    // The person's one click in the link dialog grants, for each app it
+    // The person's one click in the link dialog approves, for each app it
     // installs from `repositoryUrl`, exactly what that dialog showed of it
-    // (linkconsent::Shown: judgeLinkApps()'s plan and verdict). App Manager's
+    // (LinkApprovals::Shown: judgeLinkApps()'s plan and verdict). App Manager's
     // confirm_install for one of them, once, from the Applications slot, is
     // answered as the install dialog's Continue would be, but only when what
-    // it would install now is what was shown (linkconsent::differs()).
-    // Anything else shows the install dialog as always (G10). The grant lives
+    // it would install now is what was shown (LinkApprovals::differs()).
+    // Anything else shows the install dialog as always (G10). The approval lives
     // while App Manager installs the batch: revokeLinkApproval() when it
     // answers or the hand-off fails. Nothing is remembered beyond it, and no
     // publisher is trusted by it.
-    void grantLinkApproval(const QString& repositoryUrl, const QVariantMap& shownByApp);
+    void approveLinkInstalls(const QString& repositoryUrl, const QVariantMap& shownByApp);
     void revokeLinkApproval(const QString& repositoryUrl);
     // Basecamp's catalog lists `name` from `repositoryUrl`.
     bool catalogLists(const QString& repositoryUrl, const QString& name) const
@@ -796,7 +796,7 @@ private:
         std::function<void()> judgeAgain;
     };
     TrustVerdict m_gateTrust;
-    // The link dialogs' grants, and the confirm_install one of them is
+    // The link dialogs' approvals, and the confirm_install one of them is
     // answering while its trust is judged.
     LinkApprovals m_linkApprovals;
     struct LinkGate {
@@ -807,7 +807,7 @@ private:
         QString requester;
     };
     LinkGate m_linkGate;
-    // A grant for `name` from `repositoryUrl`, asked by the Applications slot.
+    // An approval of `name` from `repositoryUrl`, asked by the Applications slot.
     bool linkApproves(const QString& name, const QString& repositoryUrl, const QString& requester) const;
     // Answer m_linkGate once its trust is in, or show its dialog.
     void settleLinkGate();

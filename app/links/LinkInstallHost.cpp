@@ -42,7 +42,7 @@ LinkInstallFlow::Host LinkInstallHost::host()
                             std::function<void(const QStringList&)> done) {
         awaitCatalog(url, names, std::move(done));
     };
-    h.approve = m_needs.grant;
+    h.approve = m_needs.approve;
     h.revoke = m_needs.revoke;
     h.handOff = [this](const QString& url, const QStringList& names,
                        std::function<void(bool, const QString&, const QVariantList&)> done) {

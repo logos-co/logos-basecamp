@@ -1,11 +1,11 @@
-// srcdeps: links/LinkConsent.cpp
+// srcdeps: links/LinkApprovals.cpp
 //
 // What a link dialog's click approves (#626): the install dialog is skipped
-// only for exactly what that dialog showed, and the grant lives only while
+// only for exactly what that dialog showed, and the approval lives only while
 // its batch does. Every way the planned install can differ from what was
 // shown must send it to the install dialog.
 
-#include "links/LinkConsent.h"
+#include "links/LinkApprovals.h"
 
 #include <QTest>
 
@@ -51,7 +51,7 @@ QVariantMap trust()
             {QStringLiteral("publishers"), QVariantList{QVariantMap{{QStringLiteral("did"), kKey}}}}};
 }
 
-linkconsent::Shown shown()
+LinkApprovals::Shown shown()
 {
     return {{QStringLiteral("plan"), plan()}, {QStringLiteral("trust"), trust()}};
 }
@@ -80,7 +80,7 @@ QVariantList withRow(int i, const QString& key, const QVariant& value)
 
 } // namespace
 
-class TestLinkConsent : public QObject
+class TestLinkApprovals : public QObject
 {
     Q_OBJECT
 private slots:
@@ -95,44 +95,44 @@ private slots:
     void anotherSetOfPackagesAsksAgain();
     void aWarningNotShownAsksAgain();
 
-    void grantHoldsOncePerApp();
-    void grantIsForItsRepositoryOnly();
-    void revokeEndsTheGrant();
-    void aNewGrantReplacesTheOld();
-    void grantEndsAtTheBackstop();
+    void anApprovalHoldsOncePerApp();
+    void anApprovalIsForItsRepositoryOnly();
+    void revokeEndsTheApproval();
+    void aNewApprovalReplacesTheOld();
+    void anApprovalEndsAtTheBackstop();
 };
 
-void TestLinkConsent::sameAsShownSkipsTheDialog()
+void TestLinkApprovals::sameAsShownSkipsTheDialog()
 {
-    QCOMPARE(linkconsent::differs(shown(), changes(), trust(), approval()), QString());
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval()), QString());
 }
 
-void TestLinkConsent::rowOrderDoesNotMatter()
+void TestLinkApprovals::rowOrderDoesNotMatter()
 {
     QVariantList reversed = plan();
     std::reverse(reversed.begin(), reversed.end());
-    QCOMPARE(linkconsent::differs(shown(), changes(), trust(), approval(reversed)), QString());
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(reversed)), QString());
 }
 
-void TestLinkConsent::nothingShownAsksAgain()
+void TestLinkApprovals::nothingShownAsksAgain()
 {
-    QCOMPARE(linkconsent::differs({}, changes(), trust(), approval()), QStringLiteral("not_shown"));
-    linkconsent::Shown noTrust = shown();
+    QCOMPARE(LinkApprovals::differs({}, changes(), trust(), approval()), QStringLiteral("not_shown"));
+    LinkApprovals::Shown noTrust = shown();
     noTrust.remove(QStringLiteral("trust"));
-    QCOMPARE(linkconsent::differs(noTrust, changes(), trust(), approval()), QStringLiteral("not_shown"));
+    QCOMPARE(LinkApprovals::differs(noTrust, changes(), trust(), approval()), QStringLiteral("not_shown"));
 }
 
-void TestLinkConsent::blockedOrOutsideAsksAgain()
+void TestLinkApprovals::blockedOrOutsideAsksAgain()
 {
     QVariantMap blocked = trust();
     blocked.insert(QStringLiteral("blocked"), true);
-    QCOMPARE(linkconsent::differs(shown(), changes(), blocked, approval()), QStringLiteral("blocked"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), blocked, approval()), QStringLiteral("blocked"));
     QVariantMap outside = trust();
     outside.insert(QStringLiteral("outsideDependencies"), QVariantList{QStringLiteral("elsewhere_module")});
-    QCOMPARE(linkconsent::differs(shown(), changes(), outside, approval()), QStringLiteral("outside"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), outside, approval()), QStringLiteral("outside"));
 }
 
-void TestLinkConsent::changingWhatIsInstalledAsksAgain_data()
+void TestLinkApprovals::changingWhatIsInstalledAsksAgain_data()
 {
     QTest::addColumn<QString>("action");
     // App Manager installs dependencies at their newest release: one the
@@ -144,13 +144,13 @@ void TestLinkConsent::changingWhatIsInstalledAsksAgain_data()
     QTest::newRow("unknown word") << QStringLiteral("replace");
 }
 
-void TestLinkConsent::changingWhatIsInstalledAsksAgain()
+void TestLinkApprovals::changingWhatIsInstalledAsksAgain()
 {
     QFETCH(QString, action);
-    QCOMPARE(linkconsent::differs(shown(), changes(action), trust(), approval()), QStringLiteral("action"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(action), trust(), approval()), QStringLiteral("action"));
 }
 
-void TestLinkConsent::anotherReleaseAsksAgain_data()
+void TestLinkApprovals::anotherReleaseAsksAgain_data()
 {
     QTest::addColumn<QVariantList>("rows");
     QTest::newRow("another version") << withRow(0, QStringLiteral("version"), QStringLiteral("1.1.0"));
@@ -165,38 +165,38 @@ void TestLinkConsent::anotherReleaseAsksAgain_data()
     QTest::newRow("an optional package") << withRow(1, QStringLiteral("optional"), true);
 }
 
-void TestLinkConsent::anotherReleaseAsksAgain()
+void TestLinkApprovals::anotherReleaseAsksAgain()
 {
     QFETCH(QVariantList, rows);
-    QCOMPARE(linkconsent::differs(shown(), changes(), trust(), approval(rows)), QStringLiteral("plan"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(rows)), QStringLiteral("plan"));
 }
 
-void TestLinkConsent::anotherSetOfPackagesAsksAgain()
+void TestLinkApprovals::anotherSetOfPackagesAsksAgain()
 {
     QVariantList more = plan();
     more << row(QStringLiteral("deep_module"), QStringLiteral("1.0.0"), QStringLiteral("h3"));
-    QCOMPARE(linkconsent::differs(shown(), changes(), trust(), approval(more)), QStringLiteral("plan"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(more)), QStringLiteral("plan"));
     QVariantList fewer = plan();
     fewer.removeLast();
-    QCOMPARE(linkconsent::differs(shown(), changes(), trust(), approval(fewer)), QStringLiteral("plan"));
-    QCOMPARE(linkconsent::differs(shown(), changes(), trust(), approval({})), QStringLiteral("plan"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(fewer)), QStringLiteral("plan"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval({})), QStringLiteral("plan"));
 }
 
-void TestLinkConsent::aWarningNotShownAsksAgain()
+void TestLinkApprovals::aWarningNotShownAsksAgain()
 {
     // The dialog showed everything trusted; the publisher was dropped since.
-    linkconsent::Shown quiet = shown();
+    LinkApprovals::Shown quiet = shown();
     quiet.insert(QStringLiteral("trust"), QVariantMap{{QStringLiteral("needsPrompt"), false},
                                                       {QStringLiteral("packages"), QVariantList{}},
                                                       {QStringLiteral("publishers"), QVariantList{}}});
-    QCOMPARE(linkconsent::differs(quiet, changes(), trust(), approval()), QStringLiteral("trust"));
+    QCOMPARE(LinkApprovals::differs(quiet, changes(), trust(), approval()), QStringLiteral("trust"));
 
     // A publisher that now uses a trusted publisher's name.
     QVariantMap impersonating = trust();
     impersonating.insert(QStringLiteral("publishers"),
                          QVariantList{QVariantMap{{QStringLiteral("did"), kKey},
                                                   {QStringLiteral("impersonates"), QStringLiteral("Logos")}}});
-    QCOMPARE(linkconsent::differs(shown(), changes(), impersonating, approval()), QStringLiteral("trust"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), impersonating, approval()), QStringLiteral("trust"));
 
     // Same package, another reason it isn't trusted.
     QVariantMap other = trust();
@@ -205,13 +205,13 @@ void TestLinkConsent::aWarningNotShownAsksAgain()
     first.insert(QStringLiteral("status"), QStringLiteral("unknown"));
     packages[0] = first;
     other.insert(QStringLiteral("packages"), packages);
-    QCOMPARE(linkconsent::differs(shown(), changes(), other, approval()), QStringLiteral("trust"));
+    QCOMPARE(LinkApprovals::differs(shown(), changes(), other, approval()), QStringLiteral("trust"));
 }
 
-void TestLinkConsent::grantHoldsOncePerApp()
+void TestLinkApprovals::anApprovalHoldsOncePerApp()
 {
     LinkApprovals approvals;
-    approvals.grant(kRepo, {{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}}, 0);
+    approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}}, 0);
     QVERIFY(approvals.holds(QStringLiteral("a_ui"), kRepo, 1));
     QCOMPARE(approvals.take(QStringLiteral("a_ui"), kRepo, 1), shown());
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), kRepo, 2));
@@ -220,44 +220,44 @@ void TestLinkConsent::grantHoldsOncePerApp()
     QVERIFY(!approvals.holds(QStringLiteral("c_ui"), kRepo, 2));
 }
 
-void TestLinkConsent::grantIsForItsRepositoryOnly()
+void TestLinkApprovals::anApprovalIsForItsRepositoryOnly()
 {
     LinkApprovals approvals;
-    approvals.grant(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
+    approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), QStringLiteral("https://other.example.org/logos-repo.json"), 1));
     QVERIFY(!approvals.holds(QString(), kRepo, 1));
 }
 
-void TestLinkConsent::revokeEndsTheGrant()
+void TestLinkApprovals::revokeEndsTheApproval()
 {
     // App Manager answered the batch (or the hand-off failed): an app it
     // didn't get to, clicked in Applications later, asks as always.
     LinkApprovals approvals;
-    approvals.grant(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
+    approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
     approvals.revoke(kRepo);
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), kRepo, 1));
     QVERIFY(approvals.take(QStringLiteral("a_ui"), kRepo, 1).isEmpty());
 }
 
-void TestLinkConsent::aNewGrantReplacesTheOld()
+void TestLinkApprovals::aNewApprovalReplacesTheOld()
 {
     LinkApprovals approvals;
-    approvals.grant(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
-    approvals.grant(kRepo, {{QStringLiteral("b_ui"), shown()}}, 1);
+    approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
+    approvals.approve(kRepo, {{QStringLiteral("b_ui"), shown()}}, 1);
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), kRepo, 2));
     QVERIFY(approvals.holds(QStringLiteral("b_ui"), kRepo, 2));
 }
 
-void TestLinkConsent::grantEndsAtTheBackstop()
+void TestLinkApprovals::anApprovalEndsAtTheBackstop()
 {
     // A long batch keeps it (no ten-minute cut partway); an answer that
     // never comes doesn't keep it for ever.
     LinkApprovals approvals;
-    approvals.grant(kRepo, {{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}}, 0);
+    approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}}, 0);
     QVERIFY(approvals.holds(QStringLiteral("a_ui"), kRepo, 30 * 60 * 1000));
     QVERIFY(approvals.holds(QStringLiteral("b_ui"), kRepo, LinkApprovals::kMaxHoldMs));
     QVERIFY(!approvals.holds(QStringLiteral("b_ui"), kRepo, LinkApprovals::kMaxHoldMs + 1));
 }
 
-QTEST_GUILESS_MAIN(TestLinkConsent)
-#include "link_consent_test.moc"
+QTEST_GUILESS_MAIN(TestLinkApprovals)
+#include "link_approvals_test.moc"

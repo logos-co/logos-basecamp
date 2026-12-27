@@ -1,9 +1,8 @@
-#include "LinkConsent.h"
+#include "LinkApprovals.h"
 
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStringList>
-
 
 namespace {
 
@@ -58,10 +57,8 @@ QString warnings(const QVariantMap& trust)
 
 } // namespace
 
-namespace linkconsent {
-
-QString differs(const Shown& shown, const QVariantList& changes, const QVariantMap& trust,
-                const QVariantMap& approval)
+QString LinkApprovals::differs(const Shown& shown, const QVariantList& changes, const QVariantMap& trust,
+                               const QVariantMap& approval)
 {
     const QVariantList shownPlan = shown.value(QStringLiteral("plan")).toList();
     const QVariantMap shownTrust = shown.value(QStringLiteral("trust")).toMap();
@@ -80,27 +77,25 @@ QString differs(const Shown& shown, const QVariantList& changes, const QVariantM
     return {};
 }
 
-} // namespace linkconsent
-
-void LinkApprovals::grant(const QString& repositoryUrl, const QVariantMap& shownByApp, qint64 nowMs)
+void LinkApprovals::approve(const QString& repositoryUrl, const QVariantMap& shownByApp, qint64 nowMs)
 {
     if (repositoryUrl.isEmpty() || shownByApp.isEmpty()) return;
-    m_grants.insert(repositoryUrl, {shownByApp, nowMs + kMaxHoldMs});
+    m_approvals.insert(repositoryUrl, {shownByApp, nowMs + kMaxHoldMs});
 }
 
 void LinkApprovals::revoke(const QString& repositoryUrl)
 {
-    m_grants.remove(repositoryUrl);
+    m_approvals.remove(repositoryUrl);
 }
 
 bool LinkApprovals::holds(const QString& app, const QString& repositoryUrl, qint64 nowMs) const
 {
-    const auto it = m_grants.constFind(repositoryUrl);
-    return !app.isEmpty() && it != m_grants.constEnd() && it->until >= nowMs && it->shownByApp.contains(app);
+    const auto it = m_approvals.constFind(repositoryUrl);
+    return !app.isEmpty() && it != m_approvals.constEnd() && it->until >= nowMs && it->shownByApp.contains(app);
 }
 
-linkconsent::Shown LinkApprovals::take(const QString& app, const QString& repositoryUrl, qint64 nowMs)
+LinkApprovals::Shown LinkApprovals::take(const QString& app, const QString& repositoryUrl, qint64 nowMs)
 {
     if (!holds(app, repositoryUrl, nowMs)) return {};
-    return m_grants[repositoryUrl].shownByApp.take(app).toMap();
+    return m_approvals[repositoryUrl].shownByApp.take(app).toMap();
 }

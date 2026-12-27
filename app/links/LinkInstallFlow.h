@@ -71,7 +71,7 @@ public:
         std::function<void(const QString& url, const QStringList& names,
                            std::function<void(const QStringList& listed)>)>
             awaitCatalog;
-        // The click's consent for one batch from this repository: for each
+        // The click's approval of one batch from this repository: for each
         // app, what the dialog showed of it ({app: {plan, trust}}, as `judge`
         // answered). Held until revoke(), which comes when App Manager
         // answers the batch or the hand-off fails.

@@ -17,7 +17,7 @@ namespace {
 const QString kRepo = QStringLiteral("https://apps.example.org/logos-repo.json");
 
 struct Calls {
-    QStringList asked;                       // "add <url>", "enable <url>", "refresh", "grant <url> a,b", "revoke <url>"
+    QStringList asked;                       // "add <url>", "enable <url>", "refresh", "approve <url> a,b", "revoke <url>"
     QSet<QString> listed;                    // what catalogLists says yes to
     QString intent;
     QVariantMap params;
@@ -32,8 +32,8 @@ struct Calls {
         n.enableRepository = [this](const QString& url) { asked << QStringLiteral("enable ") + url; };
         n.catalogLists = [this](const QString&, const QString& name) { return listed.contains(name); };
         n.refreshCatalogs = [this]() { asked << QStringLiteral("refresh"); };
-        n.grant = [this](const QString& url, const QVariantMap& shown) {
-            asked << QStringLiteral("grant %1 %2").arg(url, shown.keys().join(QLatin1Char(',')));
+        n.approve = [this](const QString& url, const QVariantMap& shown) {
+            asked << QStringLiteral("approve %1 %2").arg(url, shown.keys().join(QLatin1Char(',')));
         };
         n.revoke = [this](const QString& url) { asked << QStringLiteral("revoke ") + url; };
         if (!requestUnset)
@@ -87,7 +87,7 @@ private slots:
     void handOffIsBasecampsBatchRequest();
     void handOffRefusedAnswersAtOnce();
     void handOffWithoutIntentsModule();
-    void grantAndRevokePassThrough();
+    void approveAndRevokePassThrough();
 };
 
 void TestLinkInstallHost::addEndsOnItsOwnAnswer()
@@ -249,14 +249,14 @@ void TestLinkInstallHost::handOffWithoutIntentsModule()
     QCOMPARE(error, QStringLiteral("unavailable"));
 }
 
-void TestLinkInstallHost::grantAndRevokePassThrough()
+void TestLinkInstallHost::approveAndRevokePassThrough()
 {
     Calls calls;
     LinkInstallHost host(calls.needs(), quick());
     const LinkInstallFlow::Host h = host.host();
     h.approve(kRepo, {{QStringLiteral("a_ui"), QVariantMap{}}, {QStringLiteral("b_ui"), QVariantMap{}}});
     h.revoke(kRepo);
-    QCOMPARE(calls.asked, (QStringList{QStringLiteral("grant %1 a_ui,b_ui").arg(kRepo), QStringLiteral("revoke ") + kRepo}));
+    QCOMPARE(calls.asked, (QStringList{QStringLiteral("approve %1 a_ui,b_ui").arg(kRepo), QStringLiteral("revoke ") + kRepo}));
 }
 
 QTEST_GUILESS_MAIN(TestLinkInstallHost)

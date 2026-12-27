@@ -40,7 +40,7 @@ public:
         std::function<void(const QString& url)> enableRepository;
         std::function<bool(const QString& url, const QString& name)> catalogLists;
         std::function<void()> refreshCatalogs;
-        std::function<void(const QString& url, const QVariantMap& shownByApp)> grant;
+        std::function<void(const QString& url, const QVariantMap& shownByApp)> approve;
         std::function<void(const QString& url)> revoke;
         // Basecamp's own intent request (not a link's); `done` gets the
         // envelope {ok, error, data}. Unset while intents_module isn't up.

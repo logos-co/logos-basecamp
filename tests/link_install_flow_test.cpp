@@ -983,7 +983,7 @@ void TestLinkInstallFlow::readsTheIndexTheDownloaderReads()
     QCOMPARE(flow3.state().value(QStringLiteral("reason")).toString(), QStringLiteral("index_missing"));
 }
 
-// Refused or failed hand-off: the grant goes too, so nothing it covered can
+// Refused or failed hand-off: the approval goes too, so nothing it covered can
 // skip the install dialog later.
 void TestLinkInstallFlow::approvalEndsWithTheBatch()
 {

@@ -361,7 +361,7 @@ set(PROJECT_SOURCES
     links/LinkInstallFlow.cpp
     links/LinkFetch.cpp
     links/LinkInstallHost.cpp
-    links/LinkConsent.cpp
+    links/LinkApprovals.cpp
     links/SchemeRegistrar.cpp
     links/SingleInstanceGuard.cpp
     IntentRegistry.cpp

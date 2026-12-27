@@ -2908,9 +2908,9 @@ void PackageCoordinator::judgeLinkApps(const QVariantMap& plans, std::function<v
     });
 }
 
-void PackageCoordinator::grantLinkApproval(const QString& repositoryUrl, const QVariantMap& shownByApp)
+void PackageCoordinator::approveLinkInstalls(const QString& repositoryUrl, const QVariantMap& shownByApp)
 {
-    m_linkApprovals.grant(repositoryUrl, shownByApp, QDateTime::currentMSecsSinceEpoch());
+    m_linkApprovals.approve(repositoryUrl, shownByApp, QDateTime::currentMSecsSinceEpoch());
     qInfo().noquote() << "PackageCoordinator: a link's dialog approved" << shownByApp.keys().join(QLatin1Char(','))
                       << "from" << repositoryUrl << "as it showed them";
 }
@@ -2946,9 +2946,9 @@ void PackageCoordinator::settleLinkGate()
     const QString repositoryUrl = m_gateParams.value(QStringLiteral("repositoryUrl")).toString();
     QString why = QStringLiteral("approval gone");
     if (linkApproves(gate.name, repositoryUrl, gate.requester)) {
-        const linkconsent::Shown shown =
+        const LinkApprovals::Shown shown =
             m_linkApprovals.take(gate.name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
-        why = linkconsent::differs(shown, gate.changes, t.trust, t.approval);
+        why = LinkApprovals::differs(shown, gate.changes, t.trust, t.approval);
     }
     if (!why.isEmpty()) {
         qInfo().noquote() << "PackageCoordinator:" << gate.name << "needs the install dialog after all:" << why;
