@@ -21,7 +21,8 @@ BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
 WITH_A_STATE = ("https_fetch", "intents", "local_store")
 
 # The core's N-1: a state that has moved, and whose new instance has not run yet, cannot move again. Once the core can do
-# it, this is True, and the steps need no look at that moment any more.
+# it, this is True, and the steps need no look at that moment any more. No release is made while it is False
+# (.github/workflows/build.yml), and launcher_web_install.py is red until the core can.
 MOVES_AGAIN_UNRUN = False
 
 

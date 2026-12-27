@@ -168,7 +168,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
       is started again by `logosd`. It opens no connection and looks up no name before somebody asks it for an address.
     - A session that an older package made gets both with the update. A rule and a permission that the person set on the module stay.
       The module has a state now, which moves with each update. Where the person does not let it run, that takes a core that can
-      move a state twice without a start in between (core G1427): with one that cannot, the second such update does not open.
+      move a state twice without a start in between (core G1427): with one that cannot, the second such update does not open. So
+      no release is made with such a core: `launcher-web-install-test` is red with it, and the workflow's release job asks for
+      `MOVES_AGAIN_UNRUN = True` in `launcher_renew.py`, which goes in with the lock on the next one.
     - Verified by `launcher-web-install-test`: five new sessions, each with an install right after the window is there.
 - **Status:** built & verified (Stage B1-A Linux).
 

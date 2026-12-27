@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from launcher_end import APP, WORK, Session, main, processes, step, until   # noqa: E402
 from launcher_own_rules import write   # noqa: E402
 from launcher_own_rules_apps import APPS, FIRST, MORE, NAME, driver   # noqa: E402
-from launcher_renew import MOVES_AGAIN_UNRUN, instances, modules, package, running   # noqa: E402
+from launcher_renew import instances, modules, package, running   # noqa: E402
 
 # From the window to the installed app. The Package Manager's pause after a refused route is 1, 2, 4 … 60 s.
 AT_ONCE_S = 12.0
@@ -210,10 +210,7 @@ def test():
             assert fetch(session)["state"] == "unloaded", fetch(session)
             only_the_web_is_missed(session, web, NOBODY_ANSWERS)
 
-    if not MOVES_AGAIN_UNRUN:
-        print("== the module may not run, and three updates come: skipped, N-1 of the core's next round")
-        return
-
+    # Red with a core before G1427, which cannot move a state twice: Basecamp is not released with such a core.
     @step("the module may not run, and three updates come: Basecamp opens each time, and it runs once it may")
     def _(session):
         prepared(session)
