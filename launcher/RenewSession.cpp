@@ -308,13 +308,18 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
     out.leftOut = static_cast<std::uint32_t>(plan.leftOut.size());
     if (!kept.empty()) out.said.push_back("The configuration that this session had is kept in " + kept);
     if (told) return out;
-    // The shell holds back each app that is installed in this run then. One that was installed before could open, also where no
-    // rule covers its contract: the facts alone say so. The next start has nothing to set. It writes them, or stops.
+    // The shell holds back each app that is installed in this run then, and opens one that was installed before. Whether a rule
+    // covers that one's contract the facts alone say. What the launcher knows of the apps can be older than what is installed,
+    // so it does not decide by that. The next start has nothing to set. It writes them, or stops.
     const std::string unwritten = "cannot write " + factsFile.string();
-    if (!plan.byFactsAlone.empty())
-        return refuse(unwritten + ". Without it " + *plan.byFactsAlone.begin() + " could open, and your own rules do not cover it");
-    out.said.push_back(unwritten);
-    return out;
+    if (plan.denied.empty()) {
+        out.said.push_back(unwritten);
+        return out;
+    }
+    std::string names;
+    for (const auto& [name, roots] : plan.denied) names += (names.empty() ? "" : ", ") + name;
+    return refuse(unwritten + ". Without it an app that one of your own rules forbids could open (" +
+                  (plan.denied.size() == 1u ? "contract " : "contracts ") + names + ")");
 }
 
 std::string RenewSession::goBack(std::string_view why) {

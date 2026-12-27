@@ -16,7 +16,8 @@ let
     src = "${src}/tests/b1/intents_e2e/probe";
     moduleName = "intents_probe_backend";
     contractFile = pkgs.writeTextDir "intents_probe_backend.cddl" (
-      builtins.readFile "${src}/tests/b1/intents_e2e/probe/intents_probe_backend.cddl"
+      # The path itself: "${src}" would have to be in the store before `nix flake check --no-build` can read it.
+      builtins.readFile (src + "/tests/b1/intents_e2e/probe/intents_probe_backend.cddl")
       + lib.optionalString more ''
 
         intents_probe_backend.more_request = {}

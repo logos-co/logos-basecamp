@@ -1468,58 +1468,88 @@ void factsThatCannotBeWritten() {
     assert(r.refused.empty() && k.told().denied.empty());
 }
 
-// An app that was there before, with a version of its contract that nobody can read: the facts alone keep it closed.
-void anAppThatNoRuleCovers() {
-    const std::string facts = "own-changes-state.cbor", old = standin::Reader::root(8), unread = standin::Reader::root(9);
-    const auto notCovered = [](const RenewSession::Outcome& r) {
+// A session with the app chat, whose contract is denied to the shell. `listed` writes the shell's list of the apps anew.
+struct WithChat : OnDisk {
+    const std::string old = standin::Reader::root(8), unread = standin::Reader::root(9);
+    WithChat() {
+        reader.emplace();
+        renew(Package{});
+        listed(old);
+        put("known-contracts/" + old + ".lcnbd", Bytes{1});
+        installed("1");
+        rule("deny");
+        const auto r = renew(Package{});
+        assert(r.refused.empty() && notCovered(r) == 0 && told().denied.at("chat_ui") == std::set<std::string>{old});
+    }
+    void listed(const std::string& root) {
+        put("known-apps.cbor", logos::ownrules::encodeApps({{"chat", "1", std::string(96u, 'a'), true, {"chat_ui"}, {{"chat_ui", root}}}}));
+    }
+    void installed(const std::string& version) {
+        shown = R"({"result":{"instances":[{"instance":"m-1-7","module":"chat_ui","package":{"package":"chat","version":")" + version +
+                R"("},"providers":[],"permission_settings":null,"configuration":null}]}})";
+    }
+    void rule(const std::string& kind) {
+        const std::string line = "policy add-rule --kind=" + kind + " --subject-instance=shell --action=call --contract=chat_ui\n";
+        put("own-changes", Bytes(line.begin(), line.end()));
+    }
+    static std::ptrdiff_t notCovered(const RenewSession::Outcome& r) {
         return std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("chat does not open") == 0u; });
-    };
-    OnDisk d;
-    d.reader.emplace();
-    d.renew(Package{});
-    const auto listed = [&d](const std::string& root) {
-        d.put("known-apps.cbor", logos::ownrules::encodeApps({{"chat", "1", std::string(96u, 'a'), true, {"chat_ui"}, {{"chat_ui", root}}}}));
-    };
-    listed(old);
-    d.put("known-contracts/" + old + ".lcnbd", Bytes{1});
-    d.shown = R"({"result":{"instances":[{"instance":"m-1-7","module":"chat_ui","package":{"package":"chat","version":"1"},)"
-              R"("providers":[],"permission_settings":null,"configuration":null}]}})";
-    const std::string line = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=chat_ui\n";
-    d.put("own-changes", Bytes(line.begin(), line.end()));
-    auto r = d.renew(Package{});
-    assert(r.refused.empty() && notCovered(r) == 0);
+    }
+};
+
+// An app that was there before, with a version of its contract that nobody can read.
+void anAppThatNoRuleCovers() {
     // The list was lost and made anew: it has the new version alone, so the name in the line is one that the reader does
     // not know. The app is told nevertheless, at each start.
-    listed(unread);
+    WithChat d;
+    d.listed(d.unread);
     for (int n = 0; n < 2; ++n) {
-        r = d.renew(Package{});
-        assert(r.refused.empty() && notCovered(r) == 1 && d.told().denied.at("chat_ui") == std::set<std::string>{old});
+        const auto r = d.renew(Package{});
+        assert(r.refused.empty() && WithChat::notCovered(r) == 1 && d.told().denied.at("chat_ui") == std::set<std::string>{d.old});
     }
-    // The facts cannot be written, and the app would open without them: the start stops, and says all that it has to say.
-    d.full = facts;
-    r = d.renew(Package{.build = 2});
-    assert(!r.busy && r.refused.find("cannot write " + (d.dir / facts).string() + ". Without it chat could open") == 0u);
-    assert(notCovered(r) == 1 && !fs::exists(d.dir / facts));
-    assert(std::any_of(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("Updated to") == 0u; }));
-    // Nor do the next ones go on, as long as that is so. The one that can write them sets nothing more.
-    const Bytes set = d.get("daemon-config.cbor");
-    assert(d.renew(Package{.build = 2}).refused == "cannot write " + (d.dir / facts).string());
-    d.full.clear();
-    r = d.renew(Package{.build = 2});
-    assert(r.refused.empty() && notCovered(r) == 1 && d.get("daemon-config.cbor") == set);
-    assert(d.told().denied.at("chat_ui") == std::set<std::string>{old});
-    // It was installed and never set up, so the store has no instance of it. The person can do that in this run.
-    d.shown = R"({"result":{"instances":[]}})";
-    d.full = facts;
-    r = d.renew(Package{.build = 3});
-    assert(r.refused.find("Without it chat could open") != std::string::npos && notCovered(r) == 0);
-    // With a contract that the rules cover the start goes on.
-    d.full.clear();
-    assert(d.renew(Package{.build = 3}).refused.empty());
-    listed(old);
-    d.full = facts;
-    r = d.renew(Package{.build = 4});
-    assert(r.refused.empty() && !fs::exists(d.dir / facts));
+}
+
+// Without the facts an app opens that was installed before, whatever version it has by now. So where a rule forbids
+// something about an app's contract, no start goes on without them. It does not matter what the launcher knows of the apps.
+void aDenyNeedsTheFacts() {
+    const std::string facts = "own-changes-state.cbor";
+    const std::vector<std::function<void(WithChat&)>> states = {
+        [](WithChat&) {},
+        [](WithChat& d) { d.listed(d.unread); },
+        [](WithChat& d) { fs::remove(d.dir / "known-apps.cbor"); },   // the shell makes it anew in this run
+        [](WithChat& d) { d.installed("2"); },                        // updated after the shell's last look
+        [](WithChat& d) { d.shown = R"({"result":{"instances":[]}})"; },   // installed, and never set up
+        [](WithChat& d) {   // both, so the launcher knows of no app at all
+            fs::remove(d.dir / "known-apps.cbor");
+            d.shown = R"({"result":{"instances":[]}})";
+        },
+    };
+    for (const auto& state : states) {
+        WithChat d;
+        state(d);
+        d.full = facts;
+        auto r = d.renew(Package{.build = 2});
+        assert(!r.busy && !fs::exists(d.dir / facts));
+        EQ(r.refused, "cannot write " + (d.dir / facts).string() + ". Without it an app that one of your own rules forbids could open (contract chat_ui)");
+        // It says all that it has to say, since no later start does.
+        assert(std::any_of(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("Updated to") == 0u; }));
+        // Nor do the next ones go on, as long as that is so. The one that can write them sets nothing more.
+        const Bytes set = d.get("daemon-config.cbor");
+        EQ(d.renew(Package{.build = 2}).refused, "cannot write " + (d.dir / facts).string());
+        d.full.clear();
+        r = d.renew(Package{.build = 2});
+        assert(r.refused.empty() && d.get("daemon-config.cbor") == set && d.told().denied.at("chat_ui") == std::set<std::string>{d.old});
+    }
+    // Nothing is forbidden, or only something about a part of Basecamp's: the shell holds nothing by the facts.
+    for (const bool allowed : {true, false}) {
+        WithChat d;
+        if (allowed) d.rule("allow");
+        else fs::remove(d.dir / "own-changes");
+        d.full = facts;
+        const auto r = d.renew(Package{.build = 2});
+        assert(r.refused.empty() && !fs::exists(d.dir / facts));
+        assert(std::count(r.said.begin(), r.said.end(), "cannot write " + (d.dir / facts).string()) == 1);
+    }
 }
 
 // Wherever a start ends: no logosd runs without the deny, it is written down once, and the shell's facts are those of the
@@ -1707,6 +1737,7 @@ int main() {
     theRulesOnDisk();
     factsThatCannotBeWritten();
     anAppThatNoRuleCovers();
+    aDenyNeedsTheFacts();
     anEndAmongTheRules();
     aSessionInUse();
     std::cout << "tst_session_renewal: ALL PASSED\n";

@@ -2461,17 +2461,17 @@
         ]
       },
       "locked": {
-        "lastModified": 1798312791,
-        "narHash": "sha256-Jn62JwbXuKtAkTdGoQaQptOMJ3Fy36t5zkRiouaA0wY=",
+        "lastModified": 1798332680,
+        "narHash": "sha256-wEk6Sb+plRx6sBzWmmUb1XTjDNYjfYXE3Qg0SSngecw=",
         "owner": "logos-co",
         "repo": "logosd-nim",
-        "rev": "24921106bbaeccf0a1e8d989848e62826a3cbcf8",
+        "rev": "35e39c477d4fc95aeb2a1b424f5ebdd206b0f851",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
         "repo": "logosd-nim",
-        "rev": "24921106bbaeccf0a1e8d989848e62826a3cbcf8",
+        "rev": "35e39c477d4fc95aeb2a1b424f5ebdd206b0f851",
         "type": "github"
       }
     },
