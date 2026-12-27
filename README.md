@@ -15,7 +15,7 @@ For the full architecture — process topology, **Form A** vs. **Form B**, how *
 | **macOS (Apple Silicon, macOS 14.4+)** | **Form B** — shared `lcn-qt-host --group ui` process, sandboxed backends | `.#app`, `.#bin-bundle-dir`, `.#bin-macos-app` |
 | **Windows (`x86_64-windows`, UCRT)** | **Form B** — shared `lcn-qt-host.exe --group ui` process, `process`-placed backends | `.#packages.x86_64-windows.bin-bundle-dir`, `.#packages.x86_64-windows.bin-installer` |
 
-**Apps cannot be installed or managed on Windows yet.** The Windows package has no App Manager and no Package Manager.
+**On Windows, Logos Basecamp cannot limit an app.** The program of an installed app can do everything that you can do on the computer. The install dialog says so. An app can be installed there only if its package has a Windows variant (`windows-x86_64`). Of the apps that come with Basecamp, only the App Manager and the Package Manager have one so far.
 
 Basecamp builds against `logos-qt-host`'s pinned Qt **6.12.1** (`LcnQt::guard_widgets`, `Logos::DesignSystem`, and `Logos.ViewKit`).
 

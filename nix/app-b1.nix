@@ -114,58 +114,10 @@ stdenv.mkDerivation {
       chmod -R u+w "$out/share/logos-core"
     fi
 
-    ${pkgs.lib.optionalString (httpsFetchModule != null) ''
-      for f in "${httpsFetchModule}/lib/"liblogos_https_fetch_module*.${ext}; do
-        [ -f "$f" ] && cp -L "$f" "$out/lib/logos-core/"
-      done
-    ''}
-
-    ${pkgs.lib.optionalString (intentsModule != null) ''
-      for f in "${intentsModule}/lib/"liblogos_intents_module*.${ext}; do
-        [ -f "$f" ] && cp -L "$f" "$out/lib/logos-core/"
-      done
-      if [ -f "${intentsModule}/share/logos-core/configuration-declaration.cbor" ]; then
-        cp -L "${intentsModule}/share/logos-core/configuration-declaration.cbor" \
-          "$out/lib/logos-core/logos_intents_module.configuration-declaration.cbor"
-      fi
-      if [ -f "${intentsModule}/intents_module.lcnbd" ] && [ -f "${intentsModule}/intents_module.root" ]; then
-        cp -L "${intentsModule}/intents_module.lcnbd" "$out/lib/logos-core/logos_intents_module.lcnbd"
-        cp -L "${intentsModule}/intents_module.root" "$out/lib/logos-core/logos_intents_module.root"
-      fi
-    ''}
-
-    # [B2 Wave 3, B2-C4] Stage built-in Q5 system apps (`package_manager_ui`, `app_manager_ui`)
-    # directly from `app-lgx` (untouched format-1 view stubs + `<view>/` Q5 folders + backends;
-    # ZERO legacy Stage 2 `mkEmbeddedUiApp` / `basecamp-app.cbor`).
-    ${pkgs.lib.optionalString (builtInQ5Apps != []) ''
-      mkdir -p "$out/share/logos-basecamp/builtins"
-    ''}
-    ${pkgs.lib.concatMapStringsSep "\n" (appDir: ''
-      if [ -d "${appDir}/lib/logos-core" ]; then
-        cp -L "${appDir}/lib/logos-core/"* "$out/lib/logos-core/"
-        chmod u+w "$out/lib/logos-core/"*
-      fi
-      if [ -d "${appDir}/share/logos-basecamp/builtins" ]; then
-        cp -RP "${appDir}/share/logos-basecamp/builtins/." "$out/share/logos-basecamp/builtins/"
-        chmod -R u+w "$out/share/logos-basecamp/builtins"
-      fi
-    '') builtInQ5Apps}
-
-    # [B2 Wave 3] Stage all 8 real multi-module Q5 `.lgx` packages (from `app-lgx`) so the bundle
-    # carries every verified Q5 app archive without raw ELF exposure to `patchelf` / `glibc-gate`.
-    ${pkgs.lib.optionalString (preinstalledQ5Apps != []) ''
-      mkdir -p "$out/share/logos-basecamp/preinstalled"
-    ''}
-    ${pkgs.lib.concatMapStringsSep "\n" (pkgQ5: ''
-      lgxFound=0
-      for lgx in "${pkgQ5}"/*.lgx; do
-        [ -f "$lgx" ] || continue
-        cp -L "$lgx" "$out/share/logos-basecamp/preinstalled/$(basename "$lgx")"
-        chmod 0644 "$out/share/logos-basecamp/preinstalled/$(basename "$lgx")"
-        lgxFound=$((lgxFound + 1))
-      done
-      [ "$lgxFound" -eq 1 ] || { echo "FATAL: expected exactly 1 .lgx in ${pkgQ5}, got $lgxFound" >&2; exit 1; }
-    '') preinstalledQ5Apps}
+    ${import ./stage-modules.nix {
+      inherit (pkgs) lib;
+      inherit ext httpsFetchModule intentsModule builtInQ5Apps preinstalledQ5Apps;
+    }}
 
     # Enforce ZERO Stage 2 `basecamp-app.cbor` files in B1/B2 bundle!
     if find "$out" -name 'basecamp-app.cbor' | grep -q .; then

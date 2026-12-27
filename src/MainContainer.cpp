@@ -40,14 +40,9 @@ constexpr int kContentStackIndex  = 1;  // ContentViews.qml (Settings)
 // Nobody can load an app that did not come with this Basecamp, so its section says what is missing.
 QString absentText(int section)
 {
-#ifdef Q_OS_WIN
-    Q_UNUSED(section);
-    return QStringLiteral("Apps cannot be installed or managed on Windows yet.");
-#else
     return section == ShellSection::AppManager
         ? QStringLiteral("This copy of Logos Basecamp has no App Manager.")
         : QStringLiteral("This copy of Logos Basecamp has no Package Manager.");
-#endif
 }
 
 QWidget* makeSectionPlaceholder(int section, bool absent, QWidget* parent)

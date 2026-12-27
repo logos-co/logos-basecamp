@@ -627,103 +627,15 @@ PY
             (mkEmbeddedUiApp "app_manager_ui" "app_manager_ui_backend" appAppManagerUi)
           ];
 
-          # [B2 Wave 3, B2-C4] Stages a built-in Q5 multi-module app (`package_manager_ui`,
-          # `app_manager_ui`) directly from its `app-lgx` build: backend library + config decl in
-          # `lib/logos-core/`, untouched format-1 view stub + `<view>/` Q5 folder in
-          # `share/logos-basecamp/builtins/<appId>/`, verified by `lcn-viewstub digest` & `logos-qml-check`.
           stubPlatform =
             if system == "x86_64-linux" then "linux-x86_64"
             else if system == "aarch64-linux" then "linux-aarch64"
             else if system == "aarch64-darwin" then "darwin-arm64"
             else throw "unsupported system for Q5 stub platform: ${system}";
-          mkQ5BuiltInApp = appId: pkgName: backendName: viewName: appQ5Pkg:
-            pkgs.runCommand "q5-builtin-${appId}" {
-              nativeBuildInputs = [ pkgs.b3sum pkgs.python3 lcnQtHost lcnViewKit ];
-            } ''
-              set -euo pipefail
-              python3 - "${appQ5Pkg}" "${appId}" "${pkgName}" "${backendName}" "${viewName}" "$out" <<'PY'
-import json, os, shutil, sys
-drv, app_id, pkg_name, backend, view, out = sys.argv[1:7]
-def dec(d, p=0):
-    b = d[p]; p += 1; m, a = b >> 5, b & 31
-    def ru(a, p):
-        if a < 24: return a, p
-        if a == 24: return d[p], p + 1
-        if a == 25: return int.from_bytes(d[p:p+2], 'big'), p + 2
-        if a == 26: return int.from_bytes(d[p:p+4], 'big'), p + 4
-        return int.from_bytes(d[p:p+8], 'big'), p + 8
-    if m == 0: return ru(a, p)
-    if m == 1: v, p = ru(a, p); return -1 - v, p
-    if m == 2: n, p = ru(a, p); return d[p:p+n], p + n
-    if m == 3: n, p = ru(a, p); return d[p:p+n].decode('utf-8'), p + n
-    if m == 4:
-        n, p = ru(a, p); arr = []
-        for _ in range(n): v, p = dec(d, p); arr.append(v)
-        return arr, p
-    if m == 5:
-        n, p = ru(a, p); mp = {}
-        for _ in range(n): k, p = dec(d, p); v, p = dec(d, p); mp[k] = v
-        return mp, p
-    return (False if a == 20 else True if a == 21 else None), p
-
-m, _ = dec(open(os.path.join(drv, "staged/manifest.cbor"), "rb").read())
-v0 = m["variants"][0]
-vdir = os.path.join(drv, "staged/variants", v0["id"])
-libdst = os.path.join(out, "lib/logos-core")
-bdir = os.path.join(out, "share/logos-basecamp/builtins", app_id)
-os.makedirs(libdst, exist_ok=True)
-os.makedirs(bdir, exist_ok=True)
-
-backend_lib = None
-stub_file = None
-stub_hash = None
-for art in v0["artifacts"]:
-    if art["kind"] != "module-binary":
-        continue
-    src_f = os.path.join(vdir, art["path"])
-    if art["id"] == backend:
-        backend_lib = os.path.basename(art["path"])
-        shutil.copy2(src_f, os.path.join(libdst, backend_lib))
-    elif art["id"] == view:
-        stub_file = os.path.basename(art["path"])
-        stub_hash = art["hash"].hex()
-        shutil.copy2(src_f, os.path.join(bdir, stub_file))
-
-if not backend_lib:
-    sys.exit(f"{app_id}: missing backend module-binary {backend}")
-if not stub_file:
-    sys.exit(f"{app_id}: missing view stub module-binary {view}")
-
-view_src = os.path.join(vdir, view)
-if not os.path.isdir(view_src):
-    sys.exit(f"{app_id}: missing Q5 view directory {view_src}")
-shutil.copytree(view_src, os.path.join(bdir, view), symlinks=True)
-
-with open(os.path.join(bdir, "builtin.json"), "w", encoding="utf-8") as f:
-    json.dump({
-        "app": app_id,
-        "package": pkg_name,
-        "backend": backend,
-        "view": view,
-        "stub": stub_file,
-        "stub_digest": stub_hash,
-    }, f, indent=2, sort_keys=True)
-    f.write("\n")
-PY
-              ${pkgs.lib.optionalString (appQ5Pkg ? configDeclaration && appQ5Pkg.configDeclaration != null) ''
-                cp -L "${appQ5Pkg.configDeclaration}/share/logos-core/configuration-declaration.cbor" \
-                  "$out/lib/logos-core/${backendName}.configuration-declaration.cbor"
-              ''}
-              # Verify untouched format-1 stub digest (`STUB-FORMAT.md` §6.1) + QML security check!
-              STUB_PATH=$(ls "$out/share/logos-basecamp/builtins/${appId}/lib${viewName}.view."*)
-              ACTUAL_DIGEST=$(b3sum --no-names "$STUB_PATH")
-              EXPECT_DIGEST=$(lcn-viewstub digest --format 1 --platform "${stubPlatform}" "${viewName}")
-              [ "$ACTUAL_DIGEST" = "$EXPECT_DIGEST" ] || {
-                echo "FATAL: ${viewName} stub digest mismatch: $ACTUAL_DIGEST != $EXPECT_DIGEST" >&2
-                exit 1
-              }
-              logos-qml-check --view-dir "$out/share/logos-basecamp/builtins/${appId}/${viewName}"
-            '';
+          mkQ5BuiltInApp = import ./nix/built-in-q5-app.nix {
+            inherit pkgs lcnQtHost lcnViewKit stubPlatform;
+            variant = if system == "aarch64-darwin" then "darwin-aarch64" else stubPlatform;
+          };
 
           builtInQ5Apps = [
             (mkQ5BuiltInApp "package_manager_ui" "logos-package-manager-ui" "package_manager_ui_backend" "package_manager_ui_view" appPackageManagerUiQ5)
@@ -1432,22 +1344,33 @@ PY
       ) // {
         # [Phase 6 WS6-4, G1315-G1319, P6-C2, P6-C3, P6-C6, P6-C8, O11]
         # Windows x86_64 UCRT Form B (`"ui"` shared host group) cross-build from x86_64-linux.
-        x86_64-windows = import ./nix/app-windows.nix {
-          hostPkgs = logos-qt-host.lib.hostPkgsFor "x86_64-linux";
-          hostPkgsWin = logos-qt-host.lib.hostPkgsWindowsFor "x86_64-linux";
-          src = ./.;
-          inherit buildInfo
-                  logos-sdk-common
-                  logos-sdk-cpp
-                  logos-view-module
-                  logos-view-module-runtime
-                  basecamp-installer-common-qt
-                  logos-design-system
-                  logos-qt-host
-                  logos-core-nim
-                  logosd-nim;
-          installerClientHeaders = basecamp-installer-common.packages.x86_64-linux.clientHeaders;
-        };
+        x86_64-windows =
+          let
+            hostPkgs = logos-qt-host.lib.hostPkgsFor "x86_64-linux";
+            hostPkgsWin = logos-qt-host.lib.hostPkgsWindowsFor "x86_64-linux";
+            windowsOf = flake: flake.lib.x86_64-linux.windowsFor { windowsPkgs = hostPkgsWin; };
+            appPackageManagerUiQ5 = (windowsOf logos-package-manager-ui).app-lgx;
+            appAppManagerUiQ5 = (windowsOf logos-app-manager-ui).app-lgx;
+          in
+          import ./nix/app-windows.nix {
+            inherit hostPkgs hostPkgsWin;
+            src = ./.;
+            inherit buildInfo
+                    logos-sdk-common
+                    logos-sdk-cpp
+                    logos-view-module
+                    logos-view-module-runtime
+                    basecamp-installer-common-qt
+                    logos-design-system
+                    logos-qt-host
+                    logos-core-nim
+                    logosd-nim;
+            installerClientHeaders = basecamp-installer-common.packages.x86_64-linux.clientHeaders;
+            httpsFetchModule = (windowsOf https-fetch-module).https-fetch-module;
+            intentsModule = (windowsOf logos-intents-module).intents-module;
+            inherit appPackageManagerUiQ5 appAppManagerUiQ5;
+            preinstalledQ5Apps = [ appPackageManagerUiQ5 appAppManagerUiQ5 ];
+          };
       };
 
       apps = forAllSystems ({ pkgs, system, ... }: {

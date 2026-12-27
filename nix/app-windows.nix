@@ -18,6 +18,13 @@
 , logos-qt-host
 , logos-core-nim
 , logosd-nim
+  # The two modules and the two managers for Windows, from repositories of their own, built with `hostPkgsWin`.
+, httpsFetchModule
+, intentsModule
+, appPackageManagerUiQ5
+, appAppManagerUiQ5
+  # The `.lgx` files that the package brings along. A list of its own, not Linux's: an app comes in once its modules exist here.
+, preinstalledQ5Apps ? [ ]
 }:
 
 let
@@ -393,6 +400,14 @@ PY
     ];
   };
 
+  mkQ5BuiltInApp = import ./built-in-q5-app.nix {
+    pkgs = hostPkgs;
+    lcnQtHost = logos-qt-host.packages.x86_64-linux.default;
+    lcnViewKit = lcnViewKitHost;
+    variant = "windows-x86_64";
+    stubPlatform = "windows-x86_64";
+  };
+
   # 10. Dereferenced portable Windows Form B bundle (`packages.x86_64-windows.bin-bundle-dir`).
   binBundleDir = hostPkgs.runCommand "logos-basecamp-windows-bundle-${common.version}"
     {
@@ -438,6 +453,17 @@ PY
       cp -L "${installerClientHeaders}/logos_package_manager.lcnbd" "$out/share/logos-basecamp/contracts/"
       cp -L "${installerClientHeaders}/lcn_NS_storage_fetch.lcnbd" "$out/share/logos-basecamp/contracts/"
       cp -L "${mainUIPluginShellWin}/plugins/main_ui/main_ui.dll" "$out/plugins/main_ui/main_ui.dll"
+
+      # `https_fetch_module`, `intents_module`, both managers built in, and their `.lgx` files, as on the other systems.
+      ${import ./stage-modules.nix {
+        inherit lib httpsFetchModule intentsModule;
+        ext = "dll";
+        builtInQ5Apps = [
+          (mkQ5BuiltInApp "package_manager_ui" "logos-package-manager-ui" "package_manager_ui_backend" "package_manager_ui_view" appPackageManagerUiQ5)
+          (mkQ5BuiltInApp "app_manager_ui" "logos-app-manager-ui" "app_manager_ui_backend" "app_manager_ui_view" appAppManagerUiQ5)
+        ];
+        inherit preinstalledQ5Apps;
+      }}
 
       # 4. Qt 6.12.1 UCRT plugins, QML modules, and `bin/qt.conf`.
       for pdir in "${qt6Win.qtbase}/lib/qt-6/plugins" "${qt6Win.qtdeclarative}/lib/qt-6/plugins" "${qt6Win.qtsvg}/lib/qt-6/plugins"; do
@@ -564,6 +590,7 @@ PY
           hostPkgs.b3sum
           hostPkgs.python3
           hostPkgs.llvm
+          logos-qt-host.packages.x86_64-linux.default   # lcn-viewstub
         ];
       }
       ''
@@ -654,6 +681,11 @@ PY
                 or (rel.startswith("lib/logos-core/") and pe.name.lower() != "libbasecamp_shell.dll")
             )
             allowed_local = core_dlls if is_core_host_pe else bin_dlls
+            # A built-in app's view stub imports the adapter alone, which the host has loaded before (`STUB-FORMAT.md` §1).
+            if rel.startswith("share/logos-basecamp/builtins/"):
+                if low_imps != ["lcn_qml_adapter.dll"]:
+                    fail(f"{rel} is a view stub and imports {low_imps}, not lcn_qml_adapter.dll alone")
+                continue
             for d in low_imps:
                 if d.startswith("api-ms-win-") or d.startswith("ext-ms-win-"):
                     continue
@@ -742,6 +774,32 @@ PY
             doc = json.loads(dj_file.read_text())
             if doc.get("digest") != actual_b3:
                 fail(f"share/logos-basecamp/shell-digest.json digest {doc.get('digest')} != {actual_b3}")
+
+        # 10. What installing and managing apps takes. The launcher leaves out what is not there, without a word.
+        lib_core = bundle / "lib/logos-core"
+        for name in ("liblogos_https_fetch_module.dll", "liblogos_intents_module.dll",
+                     "logos_intents_module.configuration-declaration.cbor", "logos_intents_module.lcnbd", "logos_intents_module.root"):
+            if not (lib_core / name).is_file():
+                fail(f"missing lib/logos-core/{name}: no app can be installed or opened")
+        for app in ("package_manager_ui", "app_manager_ui"):
+            place = bundle / "share/logos-basecamp/builtins" / app
+            if not (place / "builtin.json").is_file():
+                fail(f"missing share/logos-basecamp/builtins/{app}/builtin.json")
+                continue
+            doc = json.loads((place / "builtin.json").read_text())
+            stub = place / doc["stub"]
+            got = subprocess.check_output(["b3sum", "--no-names", str(stub)], text=True).strip() if stub.is_file() else "no file"
+            want = subprocess.check_output(["lcn-viewstub", "digest", "--format", "1", "--platform", "windows-x86_64", doc["view"]], text=True).strip()
+            if got != want or doc["stub_digest"] != want:
+                fail(f"{app}: the view stub {doc['stub']} is {got}, builtin.json says {doc['stub_digest']}, lcn-viewstub {want}")
+            for name in (f"lib{doc['backend']}.dll", f"{doc['backend']}.configuration-declaration.cbor"):
+                if not (lib_core / name).is_file():
+                    fail(f"missing lib/logos-core/{name}")
+            if not (place / doc["view"] / "Main.qml").is_file():
+                fail(f"missing share/logos-basecamp/builtins/{app}/{doc['view']}/Main.qml")
+        archives = sorted(p.name for p in (bundle / "share/logos-basecamp/preinstalled").glob("*.lgx"))
+        if len(archives) != ${toString (builtins.length preinstalledQ5Apps)}:
+            fail(f"${toString (builtins.length preinstalledQ5Apps)} .lgx files belong in preinstalled, found {archives}")
 
         if errors:
             for e in errors:
