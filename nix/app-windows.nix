@@ -686,22 +686,13 @@ PY
             if sym not in adapter_exps:
                 fail(f"lcn_qml_adapter.dll missing PE export '{sym}'")
 
-        # 8. `libbasecamp_shell.dll` exports the exact 11 Logos module symbols.
+        # 8. `libbasecamp_shell.dll` exports every symbol of the generated export list, from which its `.def` is made.
         shell_exps = read_exports(shell_dll)
-        for sym in (
-            "logos_basecamp_shell_MODULE_name",
-            "logos_basecamp_shell_MODULE_init",
-            "logos_basecamp_shell_MODULE_destroy",
-            "logos_basecamp_shell_MODULE_call_surface",
-            "logos_basecamp_shell_MODULE_free",
-            "logos_basecamp_shell_MODULE_dispatch",
-            "logos_basecamp_shell_MODULE_async_api",
-            "logos_basecamp_shell_CALL_basecamp_shell_Shell_status",
-            "logos_basecamp_shell_CALL_consent_prompt_Prompt_secret",
-            "logos_basecamp_shell_CALL_basecamp_shell_link_Open_link",
-            "logos_basecamp_shell_CALL_basecamp_shell_link_Wait_window",
-            "logos_basecamp_shell_CALL_basecamp_shell_link_Other_version_started",
-        ):
+        shell_map = Path("${src}/contracts/generated/basecamp_shell.map").read_text()
+        shell_syms = [ln.strip()[:-1] for ln in shell_map.splitlines() if ln.strip().startswith("logos_basecamp_shell_")]
+        if len(shell_syms) < 8:
+            fail(f"basecamp_shell.map names {len(shell_syms)} symbols")
+        for sym in shell_syms:
             if sym not in shell_exps:
                 fail(f"libbasecamp_shell.dll missing PE export '{sym}'")
 
