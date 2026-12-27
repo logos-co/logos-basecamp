@@ -12,8 +12,9 @@ namespace logos::lcn {
 struct StartHeld {
     QString app;     // its package
     QString words;   // for the person, with %1 for the app
-    QString ofTheOpened() const { return words.arg(QStringLiteral("this app")); }
-    QString byName() const { return words.arg(app); }
+    QString more{};  // after them, as it is: it can have words of the person's or of an app
+    QString ofTheOpened() const { return words.arg(QStringLiteral("this app")) + more; }
+    QString byName() const { return words.arg(app) + more; }
 };
 // `package` and `version` may be empty: the Runtime's list of modules does not have them. Any thread.
 using StartGuard =

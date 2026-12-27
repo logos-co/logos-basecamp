@@ -331,6 +331,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   `own-changes`, as on Windows today, both decide whether an app that a rule forbids something stays closed. What an app
   writes into its own record must not decide it.
 - **Decision.**
+  - A new version of an app can give its contract another name, and no rule is for that name. So an app is held where another
+    version of it, by package and key, has a contract under a name that a rule forbids something about, and the asked one has
+    none of that name. That is so on every system, over each start, until the person changes the rule or takes it out. The
+    window and `logs/launcher.log` name the rule, the former name and the present ones. The same package with another key is
+    another app.
   - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
     start, until the rule is taken out or given again for that version.
   - Facts that are there and cannot be read hold every app until the next start, which writes them again. Facts that are

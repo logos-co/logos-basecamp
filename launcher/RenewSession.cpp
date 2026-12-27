@@ -183,6 +183,12 @@ Bytes RenewSession::tellOwnRules(const Renewal& plan, bool listIsThere, std::vec
     state.backAgain = static_cast<std::uint32_t>(plan.backAgain.size());
     state.follow = plan.follow;
     state.denied = plan.denied;
+    std::size_t most = ownrules::kMostRuleBytes;
+    for (const auto& [name, rule] : plan.ruleFor) {
+        if (rule.size() > ownrules::kLongestRule || name.size() + rule.size() > most) continue;
+        most -= name.size() + rule.size();
+        state.rules.emplace(name, rule);
+    }
     state.controlled = controlledModules(plan.own.given);
     Bytes bytes;
     std::string ignored;
@@ -202,10 +208,10 @@ Bytes RenewSession::tellOwnRules(const Renewal& plan, bool listIsThere, std::vec
     said.insert(said.end(), plan.uncovered.begin(), plan.uncovered.end());
     for (const UnmatchedDeny& d : plan.unmatched)
         said.push_back("A rule of yours forbids something about the contract " + d.root + ", which " +
-                       (listIsThere ? "none of the apps that this session has or had provides"
+                       (listIsThere ? "Logos Basecamp finds in none of the apps that it has listed"
                                     : "Logos Basecamp cannot match to an app, since the list of this session's apps is not there (" +
                                           (session_ / ownrules::kKnownApps).string() + ")") +
-                       ". So it holds no app back:\n  " + d.shown);
+                       ". For it, only an app that is not in the list stays closed:\n  " + d.shown);
     said.insert(said.end(), plan.own.notes.begin(), plan.own.notes.end());
     const Bytes facts = ownrules::encodeState(state);
     if (before && before->lasting == state.lasting) return facts;   // it was said when it became so

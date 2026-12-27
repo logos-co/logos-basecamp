@@ -69,7 +69,7 @@ TestCase {
                                      [{ refused: 1 }, "does not take one of your rules"], [{ refused: 2 }, "does not take 2 of your rules"],
                                      [{ taken: 1 }, "It is in own-changes now, and holds."], [{ taken: 2 }, "They are in own-changes now, and hold."],
                                      [{ gone: 1 }, "It does not hold any more."], [{ gone: 2 }, "They do not hold any more."],
-                                     [{ unmatched: 1 }, "It holds no app back."], [{ unmatched: 2 }, "They hold no app back."],
+                                     [{ unmatched: 1 }, "It holds none of these back."], [{ unmatched: 2 }, "They hold none of these back."],
                                      [{ backAgain: 1 }, "is there again"], [{ backAgain: 2 }, "are there again"]]) {
             const lines = OwnRules.lines(facts([], more), 0)
             compare(lines.length, 2)

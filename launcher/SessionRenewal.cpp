@@ -895,6 +895,16 @@ Renewal planRenewal(const RenewalInput& in) {
                         (out.follow ? "what its version of the contract " + name + " says cannot be read, so your rules for " + name + " do not cover it"
                                     : "your rules for the contract " + name + " are for another version of it. Take them out with logosctl, "
                                       "or give them again for this version (--contract=" + root + "), and restart Logos Basecamp"));
+        out.ruleFor = rulesOfDenied(out.own.given, out.apps);
+        for (const LostContract& l : lostContracts(out.apps, out.denied)) {
+            std::string has;
+            for (const std::string& name : l.names) has += (has.empty() ? "" : ", ") + name;
+            out.uncovered.push_back(l.package + " does not open: your rules for the contract " + l.name + " are for one that another version of it had. "
+                                    "This version has none of that name, but " + (has.empty() ? "no other either" : "these: " + has) +
+                                    ". Nobody can tell whether it is one of them now. " +
+                                    (out.follow ? "Change the rules in own-changes or put # before them" : "Take them out with logosctl") +
+                                    ", and restart Logos Basecamp. The first of them:\n  " + out.ruleFor[l.name]);
+        }
     };
     out.mark.held = finish(settings, rulesGiven());
     out.write = out.mark.held != in.held;

@@ -128,13 +128,14 @@ std::optional<std::vector<SeenApp>> decodeApps(std::span<const std::uint8_t> byt
 }
 
 Bytes encodeState(const State& s) {
-    std::vector<Entry> apps, controlled, denied;
+    std::vector<Entry> apps, controlled, denied, rules;
     for (const auto& [name, a] : s.lasting.apps)
         apps.push_back(entry(name, Value::map({entry("another", Value::uint(a.another)), entry("former", Value::uint(a.former)),
                                                entry("one_version", Value::uint(a.oneVersion)), entry("several", Value::uint(a.several)), entry("stay", Value::uint(a.stay)),
                                                entry("unknown", Value::uint(a.unknown)), entry("wait", Value::uint(a.wait))})));
     for (const auto& [name, restartHelps] : s.controlled) controlled.push_back(entry(name, Value::boolean(restartHelps)));
     for (const auto& [name, roots] : s.denied) denied.push_back(entry(name, texts(roots)));
+    for (const auto& [name, rule] : s.rules) rules.push_back(entry(name, Value::text(rule)));
     return logos::sdk::cbor::encode(Value::map({
         entry("apps", Value::map(std::move(apps))),
         entry("as_before", Value::uint(s.lasting.asBefore)),
@@ -146,6 +147,7 @@ Bytes encodeState(const State& s) {
         entry("form", Value::uint(kForm)),
         entry("gone", Value::uint(s.gone)),
         entry("refused", Value::uint(s.lasting.refused)),
+        entry("rules", Value::map(std::move(rules))),
         entry("taken", Value::uint(s.taken)),
         entry("unmatched", Value::uint(s.lasting.unmatched)),
     }));
@@ -154,7 +156,8 @@ Bytes encodeState(const State& s) {
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     const auto v = logos::sdk::cbor::decode(bytes);
     if (!v) return std::nullopt;
-    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "refused", "taken", "unmatched"});
+    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "refused", "rules", "taken",
+                     "unmatched"});
     file.require(file.count("form") == kForm);
     State s;
     s.at = file.text("at");
@@ -181,6 +184,10 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
             if (!root.is(Kind::Text) || !isHex(root.text_view(), 64u)) return std::nullopt;
             roots.emplace(root.text_view());
         }
+    }
+    for (const Entry& e : file.entries("rules")) {
+        if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Text)) return std::nullopt;
+        s.rules.emplace(e.key.text_view(), e.value.text_view());
     }
     for (const Entry& e : file.entries("controlled")) {
         if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Bool)) return std::nullopt;

@@ -101,12 +101,13 @@ struct Renewal {
     OwnRules own;
     bool follow = true;                    // the rules are made from the person's lines, so a version that comes later gets them
     std::map<std::string, std::set<std::string>> denied;   // deniedContracts()
+    std::map<std::string, std::string> ruleFor;            // rulesOfDenied()
     std::vector<UnmatchedDeny> unmatched;  // unmatchedDenies()
     std::vector<KnownApp> apps;            // what the reader of the store and `known-apps` gave, if a line needed it
     std::vector<OwnBlock> addToOwn;
     std::vector<std::string> taken;        // the lines in it
     std::vector<std::string> refusedOwn;   // rules that logosd's own check does not take; they do not hold
-    std::vector<std::string> uncovered;    // apps that the shell holds back, since no rule could be made for their contract
+    std::vector<std::string> uncovered;    // apps that the shell holds back, since no rule covers their contract
     std::vector<std::string> byName;       // a line for each rule that had to be kept whole and can be said with names now
     std::vector<std::string> gone;         // rules that allow something and that no package wrote: they do not hold any more
     std::vector<std::string> backAgain;    // the package's own that somebody had taken out, each as the deny line for it

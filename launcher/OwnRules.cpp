@@ -413,6 +413,13 @@ std::vector<Bytes> deniesOf(const OwnRules::Given& g) {
     return denies;
 }
 
+std::map<std::string, std::string> namesByRoot(const std::vector<KnownApp>& apps) {
+    std::map<std::string, std::string> out;
+    for (const KnownApp& a : apps)
+        for (const auto& [name, root] : a.contracts) out.emplace(root, name);
+    return out;
+}
+
 }  // namespace
 
 std::vector<UnmatchedDeny> unmatchedDenies(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
@@ -432,9 +439,7 @@ std::vector<UnmatchedDeny> unmatchedDenies(const std::vector<OwnRules::Given>& g
 
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
                                                              bool follow) {
-    std::map<std::string, std::string> nameOf;   // by root
-    for (const KnownApp& a : apps)
-        for (const auto& [name, root] : a.contracts) nameOf.emplace(root, name);
+    const auto nameOf = namesByRoot(apps);
     std::map<std::string, std::set<std::string>> out;
     for (const OwnRules::Given& g : given) {
         if (g.record.leftOut) continue;
@@ -451,6 +456,34 @@ std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<O
     for (const KnownApp& a : apps)
         for (const auto& [name, root] : a.contracts)
             if (const auto it = out.find(name); it != out.end() && a.undescribed.count(root) == 0u) it->second.insert(root);
+    return out;
+}
+
+std::map<std::string, std::string> rulesOfDenied(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps) {
+    const auto nameOf = namesByRoot(apps);
+    std::map<std::string, std::string> out;
+    for (const OwnRules::Given& g : given) {
+        const std::vector<Bytes> denies = deniesOf(g);
+        if (g.record.leftOut || denies.empty()) continue;
+        for (const std::string& name : g.contracts) out.emplace(name, g.shown);
+        for (const std::string& root : rootsOf(denies))
+            if (const auto it = nameOf.find(root); it != nameOf.end()) out.emplace(it->second, g.shown);
+    }
+    return out;
+}
+
+std::vector<LostContract> lostContracts(const std::vector<KnownApp>& apps, const std::map<std::string, std::set<std::string>>& denied) {
+    std::vector<LostContract> out;
+    for (const KnownApp& a : apps) {
+        if (!a.there) continue;
+        std::set<std::string> lost;
+        for (const KnownApp& other : apps)
+            if (other.origin == a.origin)
+                for (std::string& name : ownrules::namesLost(other.contracts, a.contracts, denied)) lost.insert(std::move(name));
+        std::vector<std::string> names;
+        for (const auto& [name, root] : a.contracts) names.push_back(name);
+        for (const std::string& name : lost) out.push_back({a.origin.package, name, names});
+    }
     return out;
 }
 

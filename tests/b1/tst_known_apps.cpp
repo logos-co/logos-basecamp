@@ -93,10 +93,17 @@ struct Session {
         index();
         return folder;
     }
+    // The Package Manager keeps one version of an app.
+    void update(const std::string& package, const std::string& version, const std::string& module, std::uint8_t of,
+                const std::string& key = kKey, const std::vector<std::string>& more = {}) {
+        records.clear();
+        install(package, version, module, of, key, "data/one.lcnbd", more);
+    }
     void rules(const std::map<std::string, std::set<std::string>>& denied, bool follow = true, std::uint32_t unmatched = 0) {
         State s;
         s.at = "today";
         s.denied = denied;
+        for (const auto& [name, roots] : denied) s.rules[name] = "the rule for " + name;
         s.follow = follow;
         s.lasting.unmatched = unmatched;
         put(dir / kMark, {1});
@@ -368,6 +375,61 @@ void whichAppIsHeld() {
     assert(!foreign.isKept() && foreign.held("chess", "1.0.0", "chess").held == Held::No && unkept.writes == 0 && unkept.log.empty());
 }
 
+// The name of a contract is in the app's own record. A version that gives another one does not slip past the rule.
+void anAppWithAnotherNameForIt() {
+    const std::string app = "logos-chat-ui";
+    const std::map<std::string, std::set<std::string>> forChat{{"chat", {root(8)}}};
+    for (const bool follow : {true, false}) {
+        Session s;
+        std::int64_t runSince = 0;   // the version came in this run, or was there at its start
+        const auto held = [&](const std::string& package = "logos-chat-ui", const std::string& module = "chat2") {
+            return s.apps(runSince).held(package, package.empty() ? "" : "2.0.0", module);
+        };
+        s.rules(forChat, follow);
+        s.install(app, "1.0.0", "chat", 8);
+        assert(s.apps(runSince).held(app, "1.0.0", "chat").held == Held::No);
+        s.update(app, "2.0.0", "chat2", 9);
+        for (const std::int64_t since : {std::int64_t(0), nowMs() + 60'000}) {
+            runSince = since;
+            const auto a = held();
+            assert(a.held == Held::Renamed && a.package == app && a.contract == "chat" && a.rule == "the rule for chat");
+            assert(a.names == std::vector<std::string>{"chat2"});
+            for (const char* module : {"chat2", "chat2_view"}) assert(held("", module).held == Held::Renamed);
+        }
+        EQ(s.list(), "logos-chat-ui 1.0.0 a- chat=08; logos-chat-ui 2.0.0 a+ chat2=09; ");
+        // A rule beside it for the new name does not say what became of the former one.
+        s.rules({{"chat", {root(8)}}, {"chat2", {root(9)}}}, follow);
+        assert(held().held == Held::Renamed);
+        // The person changes the line, or takes it out.
+        s.rules({{"chat2", {root(9)}}}, follow);
+        assert(held().held == Held::No);
+        s.rules({}, follow);
+        assert(held().held == Held::No);
+        s.rules(forChat, follow);
+
+        // A module of the former name that provides nothing says nothing. A contract of that name does, and beside it an app
+        // can have as many others as it likes.
+        s.rules({{"chat2_view", {root(8)}}}, follow);
+        s.update(app, "1.5.0", "chat2_view", 8);
+        assert(s.apps(runSince).held(app, "1.5.0", "chat2_view").held == Held::No);
+        s.update(app, "2.0.0", "chat2", 9);
+        assert(held().held == Held::Renamed);
+        s.rules(forChat, follow);
+        s.update(app, "2.0.0", "chat", 8, kKey, {"chat2"});
+        assert(held().held == Held::No);
+
+        // The same package from another publisher is another app.
+        s.update(app, "2.0.0", "chat2", 9, kOtherKey);
+        assert(held().held == Held::No);
+        s.update(app, "2.0.0", "chat2", 9);
+        assert(held().held == Held::Renamed);
+        // Nobody knows the former version any more: the launcher says at each start that the rule has no app.
+        fs::remove(s.dir / kKnownApps);
+        s.rules(follow ? forChat : std::map<std::string, std::set<std::string>>{}, follow, follow ? 0u : 1u);
+        assert(held().held == Held::No);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -376,5 +438,6 @@ int main() {
     theBoundOfTheList();
     anAppThatIsTooLarge();
     whichAppIsHeld();
+    anAppWithAnotherNameForIt();
     std::cout << "tst_known_apps: ALL PASSED\n";
 }

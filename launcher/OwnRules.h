@@ -127,8 +127,19 @@ OwnRules ownRules(const OwnRulesInput& in);
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
                                                              const std::vector<KnownApp>& apps, bool follow);
 
+// Of the same contracts: the first of these rules, in words.
+std::map<std::string, std::string> rulesOfDenied(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps);
+
+// An app that is there, and a contract that a deny is about: another version of the app has it, and this one has none of that
+// name. It can be one of the others now, which no rule covers.
+struct LostContract {
+    std::string package, name;
+    std::vector<std::string> names;   // that this version has
+};
+std::vector<LostContract> lostContracts(const std::vector<KnownApp>& apps, const std::map<std::string, std::set<std::string>>& denied);
+
 // A deny on a contract that neither an app nor this Basecamp has, as far as anybody here knows, and that has no name either.
-// It holds no app back: which one it is for cannot be told.
+// It holds back no app of the list, since nobody can tell which one it is for. An app that is not in the list stays closed.
 struct UnmatchedDeny {
     std::string root;    // of the contract, in hex
     std::string shown;   // the rule in words

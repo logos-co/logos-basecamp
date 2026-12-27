@@ -50,6 +50,7 @@ public:
         Rule,       // a rule of the person's is for a contract of it, and was made without this version
         Contract,   // the same, but the last start saw this version and could not read its contract
         Version,    // a rule of the person's is for another version of its contract, and no start makes one for this version
+        Renamed,    // a rule is for a contract that another version of this app has, and this one has none of that name
         Facts,      // what the rules cover cannot be read, although it is written down. Or it is not written down, and the app was
                     // installed in this run, or nobody can say when. Also where what is installed cannot be read, and only
                     // the app's package is known
@@ -59,6 +60,8 @@ public:
     struct Answer {
         Held held = Held::No;
         std::string package;   // the app that it is about, else its module
+        std::string contract{}, rule{};     // with Renamed: the name that is gone, and the rule in words, where the facts have it
+        std::vector<std::string> names{};   // the same: those that this version has
     };
     // Whether this app is not to be started. `module` where the instance names no package.
     Answer held(const std::string& package, const std::string& version, const std::string& module);

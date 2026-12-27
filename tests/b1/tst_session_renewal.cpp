@@ -1478,6 +1478,16 @@ struct HasChat : OnDisk {
             apps.push_back({"chat", std::to_string(n), std::string(96u, 'a'), n == roots.size(), {"chat_ui"}, {{"chat_ui", roots[n - 1u]}}});
         put("known-apps.cbor", logos::ownrules::encodeApps(apps));
     }
+    // The first version, with the contract that a rule is for, and one that calls its own chat2, by this key.
+    void renamedSince(char key, const std::string& other) {
+        const auto app = [](const char* version, char by, bool there, const char* name, const std::string& root) {
+            return logos::ownrules::SeenApp{"chat", version, std::string(96u, by), there, {name}, {{name, root}}};
+        };
+        put("known-apps.cbor", logos::ownrules::encodeApps({app("1", 'a', false, "chat_ui", old), app("2", key, true, "chat2", other)}));
+        put("known-contracts/" + other + ".lcnbd", Bytes{1});
+        installed("2");
+        shown.replace(shown.find("chat_ui"), 7u, "chat2");
+    }
     void installed(const std::string& version) {
         shown = R"({"result":{"instances":[{"instance":"m-1-7","module":"chat_ui","package":{"package":"chat","version":")" + version +
                 R"("},"providers":[],"permission_settings":null,"configuration":null}]}})";
@@ -1559,6 +1569,78 @@ void aDenyForAnotherVersion() {
     assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.empty() && d.denies("discover").empty());
 }
 
+// The new version calls its contract something else. No rule is for that name, so without a word it would open.
+void aDenyForAnotherName() {
+    const std::string next = standin::Reader::root(9);
+    const auto says = [](const RenewSession::Outcome& r, const std::string& what) {
+        return std::any_of(r.said.begin(), r.said.end(), [&what](const std::string& s) { return s.find(what) != std::string::npos; });
+    };
+    for (const bool withReader : {true, false}) {
+        HasChat d;
+        if (withReader) d.reader.emplace();
+        d.renew(Package{});
+        d.listed({d.old});
+        d.put("known-contracts/" + d.old + ".lcnbd", Bytes{1});
+        d.installed("1");
+        const auto line = [](const std::string& contract) {
+            const std::string text = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=" + contract + "\n";
+            return Bytes(text.begin(), text.end());
+        };
+        if (withReader) d.put("own-changes", line("chat_ui"));
+        else d.byHand("deny", "shell", 8);
+        auto r = d.renew(Package{});
+        assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().rules.count("chat_ui") == 1u);
+
+        d.renamedSince('a', next);
+        for (std::uint8_t build = 1; build < 4u; ++build)
+            for (int again = 0; again < 2; ++again) {
+                r = d.renew(Package{.build = build});
+                assert(r.refused.empty() && HasChat::notCovered(r) == 1 && d.told().denied.count("chat_ui") == 1u && d.told().denied.count("chat2") == 0u);
+                assert(says(r, "your rules for the contract chat_ui are") && says(r, "none of that name, but these: chat2."));
+                assert(says(r, withReader ? "The first of them:\n  policy add-rule --kind=deny" : "The first of them:\n  {\"kind\":\"deny\""));
+                EQ(d.told().rules.at("chat_ui").substr(0, 6), std::string(withReader ? "policy" : "{\"kind"));
+            }
+        // Another publisher's app of that package.
+        d.renamedSince('b', next);
+        assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 0);
+        d.renamedSince('a', next);
+        assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 1);
+        // The former version left the list. Basecamp starts and says that the rule has no app.
+        const Bytes list = d.get("known-apps.cbor");
+        auto apps = *logos::ownrules::decodeApps(list);
+        apps.erase(apps.begin());
+        d.put("known-apps.cbor", logos::ownrules::encodeApps(apps));
+        r = d.renew(Package{.build = 3});
+        const auto facts = d.told();
+        assert(r.refused.empty() && HasChat::notCovered(r) == 0);
+        if (withReader) assert(facts.lasting.asBefore == 1u && says(r, "What it gave last still holds: policy add-rule"));
+        else assert(facts.lasting.unmatched == 1u && says(r, "forbids something about the contract " + d.old));
+        d.put("known-apps.cbor", list);
+        assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 1);
+        // The line is changed, and it holds for the new name.
+        if (!withReader) continue;
+        d.put("own-changes", line("chat2"));
+        r = d.renew(Package{.build = 3});
+        assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.at("chat2") == std::set<std::string>{next});
+        d.put("own-changes", Bytes{'#', '\n'});
+        r = d.renew(Package{.build = 3});
+        assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.empty() && d.told().rules.empty());
+    }
+    // What is too long for the facts is in the log all the same.
+    HasChat d;
+    d.reader.emplace();
+    d.renew(Package{});
+    d.listed({d.old});
+    d.put("known-contracts/" + d.old + ".lcnbd", Bytes{1});
+    d.installed("1");
+    const std::string tooLong = "policy add-rule --kind=deny --subject-instance=shell --action=" + std::string(logos::ownrules::kLongestRule, 'x') + " --contract=chat_ui\n";
+    d.put("own-changes", Bytes(tooLong.begin(), tooLong.end()));
+    assert(d.renew(Package{}).refused.empty());
+    d.renamedSince('a', next);
+    const auto r = d.renew(Package{});
+    assert(HasChat::notCovered(r) == 1 && d.told().rules.empty() && d.told().denied.count("chat_ui") == 1u && says(r, "xxx --contract=chat_ui"));
+}
+
 // The same, where the list of the apps does not have the version that the rule is for. Then nobody can tell which app it is,
 // and the person hears of it at each start. Where the list is there and cannot be used, the session does not start.
 void aDenyThatMatchesNoApp() {
@@ -1577,7 +1659,8 @@ void aDenyThatMatchesNoApp() {
     d.listed({standin::Reader::root(9)});
     for (int again = 0; again < 2; ++again) {
         r = d.renew(Package{});
-        assert(r.refused.empty() && told(r, theRule + ", which none of the apps") == 1 && told(r, "holds no app back:\n  {\"kind\":\"deny\"") == 1);
+        assert(r.refused.empty() && told(r, theRule + ", which Logos Basecamp finds in none of the apps") == 1 &&
+               told(r, "not in the list stays closed:\n  {\"kind\":\"deny\"") == 1);
         assert(d.told().lasting.unmatched == 1u && d.told().denied.empty());
     }
     fs::remove(d.dir / "known-apps.cbor");
@@ -1867,6 +1950,7 @@ int main() {
     factsThatCannotBeWritten();
     anAppThatNoRuleCovers();
     aDenyForAnotherVersion();
+    aDenyForAnotherName();
     aDenyThatMatchesNoApp();
     aDenyNeedsTheFacts();
     anEndAmongTheRules();

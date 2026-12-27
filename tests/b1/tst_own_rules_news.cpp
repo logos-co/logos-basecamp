@@ -63,6 +63,11 @@ struct Session {
                                                                           field("rid", Value::text(rid)), field("version", Value::text("1.0.0"))})})),
                                field("sequence", Value::uint(1u))})));
     }
+    // The list has an earlier version of the app, with a contract of this name.
+    void listed(const char* package, const char* contract) const {
+        put(dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kKnownApps),
+            logos::ownrules::encodeApps({{package, "0.9.0", "", false, {contract}, {{contract, std::string(64u, '7')}}}}));
+    }
     std::shared_ptr<logos::ownrules::KnownApps> apps(std::uint64_t since = 1) const { return logos::lcn::knownAppsOf(dir, pm, since); }
 };
 
@@ -88,6 +93,19 @@ void whichStartIsHeldBack() {
            QLatin1String("One of your rules is for another version of logos-chat-ui. To open this version, take the rule out with logosctl, or give "
                          "it again for this version (logs/launcher.log says how), and restart Basecamp."));
     rules.follow = true;
+    s.facts(rules);
+    // Another name for the contract: the window has the rule, the former name and the present ones, all as they are.
+    State former = rules;
+    former.rules["talk"] = "policy add-rule --kind=deny --subject-module=100%1 --contract=talk";
+    former.denied = {{"talk", {std::string(64u, '7')}}};
+    s.facts(former);
+    s.listed("logos-chat-ui", "talk");
+    const auto renamed = logos::lcn::guardOf(s.apps(), kNames)(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {});
+    assert(renamed && renamed->ofTheOpened() ==
+           QLatin1String("One of your rules is for a contract that this app had in another version. This version has none of that name, and Basecamp "
+                         "cannot tell whether it is one of the others now. So it does not open. Change the rule or take it out, and restart Basecamp."
+                         "\nThe rule is for the contract: talk\nThis version has: chat"
+                         "\nThe rule: policy add-rule --kind=deny --subject-module=100%1 --contract=talk"));
     s.facts(rules);
     // The Runtime's list of modules has no package.
     assert(guard(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {}));

@@ -66,6 +66,19 @@ QVariantMap named(QVariantMap facts, const QString& sessionDir) {
     return facts;
 }
 
+// An app chooses the names of its contracts. So each is one word on one line here, and there are not too many.
+QString whatTheRuleIsFor(const KnownApps::Answer& a) {
+    constexpr std::size_t kMost = 8u;
+    const auto shown = [](const std::string& name) { return QString::fromStdString(name).simplified(); };
+    QStringList names;
+    for (std::size_t i = 0; i < std::min(a.names.size(), kMost); ++i) names << shown(a.names[i]);
+    QString has = names.isEmpty() ? QStringLiteral("none") : names.join(QStringLiteral(", "));
+    if (a.names.size() > kMost) has += QStringLiteral(" and %1 more").arg(a.names.size() - kMost);
+    QString out = QStringLiteral("\nThe rule is for the contract: ") + shown(a.contract) + QStringLiteral("\nThis version has: ") + has;
+    if (!a.rule.empty()) out += QStringLiteral("\nThe rule: ") + QString::fromStdString(a.rule);
+    return out;
+}
+
 }  // namespace
 
 std::shared_ptr<KnownApps> knownAppsOf(const QString& sessionDir, const QString& pmStateDir, std::uint64_t logosdSinceMs) {
@@ -91,6 +104,11 @@ StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceName
             case KnownApps::Held::Version:
                 return StartHeld{app, QStringLiteral("One of your rules is for another version of %1. To open this version, take the rule out with "
                                                      "logosctl, or give it again for this version (logs/launcher.log says how), and restart Basecamp.")};
+            case KnownApps::Held::Renamed:
+                return StartHeld{app, QStringLiteral("One of your rules is for a contract that %1 had in another version. This version has none of that "
+                                                     "name, and Basecamp cannot tell whether it is one of the others now. So it does not open. "
+                                                     "Change the rule or take it out, and restart Basecamp."),
+                                 whatTheRuleIsFor(answer)};
             case KnownApps::Held::Facts:
                 return StartHeld{app, QStringLiteral("Basecamp cannot see whether one of your rules is for %1. Restart Basecamp to open it.")};
             case KnownApps::Held::List:

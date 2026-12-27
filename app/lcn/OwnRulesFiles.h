@@ -65,7 +65,7 @@ struct State {
         std::map<std::string, ForApp> apps;
         std::uint32_t asBefore = 0;   // this version cannot read them any more, and what they gave last holds
         std::uint32_t refused = 0;    // logosd's check does not take them
-        std::uint32_t unmatched = 0;  // they forbid something about a contract that no app of the list has: they hold none back
+        std::uint32_t unmatched = 0;  // they forbid something about a contract that no app of the list has
         bool operator==(const Lasting&) const = default;
     };
     std::string at;   // when; it tells one start from another
@@ -79,13 +79,28 @@ struct State {
     // The contracts of apps that a rule of the person's forbids something about, by name, with every version that the
     // launcher knew when it made the rules. One with another root came later, and no rule covers it yet.
     std::map<std::string, std::set<std::string>> denied;
+    // A rule for each of these contracts, as the person reads it: for the window. The launcher leaves out what is too long.
+    std::map<std::string, std::string> rules;
     // Modules that a rule of the person's lets something control. Such a rule has the name alone, and logosd sets up no
     // new app of that name while it holds. Whether a restart ends that: it does not where the line cannot be read any more.
     std::map<std::string, bool> controlled;
     bool operator==(const State&) const = default;
 };
+// The rules are the person's, and the facts have a bound. A rule that is not here is in the launcher's log all the same.
+inline constexpr std::size_t kLongestRule = 600u, kMostRuleBytes = 64u << 10u;
 Bytes encodeState(const State& state);
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes);
+
+// The names under which `before` has a contract that a rule is about (`denied`) and `now` has none: two versions of one app, by
+// package and key. The name comes from the app's own record, so the contract can be there under another one, which no rule
+// covers.
+inline std::vector<std::string> namesLost(const std::map<std::string, std::string>& before, const std::map<std::string, std::string>& now,
+                                          const std::map<std::string, std::set<std::string>>& denied) {
+    std::vector<std::string> out;
+    for (const auto& [name, root] : before)
+        if (denied.count(name) != 0u && now.count(name) == 0u) out.push_back(name);
+    return out;
+}
 
 enum class Found { Yes, No, Unfit };
 // `why` has the path in it. On Windows the access lists stand in for the rights: no other account can change the file or its

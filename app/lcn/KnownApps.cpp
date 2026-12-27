@@ -281,6 +281,16 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
                    a.contracts == one.app.contracts;
         });
         if (!isListed) out = {Held::Unlisted, one.app.package};
+        // No start helps here, so it comes before what a start can cure.
+        for (const SeenApp& a : m_listed) {
+            if (a.package != one.app.package || a.signer != one.app.signer) continue;
+            const auto lost = namesLost(a.contracts, one.app.contracts, m_facts->denied);
+            if (lost.empty()) continue;
+            const auto rule = m_facts->rules.find(lost.front());
+            out = {Held::Renamed, one.app.package, lost.front(), rule == m_facts->rules.end() ? std::string() : rule->second, {}};
+            for (const auto& [name, root] : one.app.contracts) out.names.push_back(name);
+            return out;
+        }
         for (const auto& [name, root] : one.app.contracts) {
             const auto covered = m_facts->denied.find(name);
             if (covered == m_facts->denied.end() || covered->second.count(root) != 0u) continue;
@@ -293,7 +303,8 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
     // What is installed is not known now. Under this module another version can have come since, or another app.
     const std::string app = !found.empty() ? found : !package.empty() ? package : module;
     if (m_facts && m_facts->denied.count(module) != 0u) return {Held::List, app};
-    // Asked for by its package it can have any contract. By the module alone the name is enough.
+    // Asked for by its package it can have any contract. By the module alone the name has to do: a contract that came back under
+    // another name is seen when the records can be read again.
     return !m_facts || !package.empty() ? Answer{Held::Facts, app} : out;
 }
 
