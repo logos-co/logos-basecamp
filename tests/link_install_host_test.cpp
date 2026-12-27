@@ -154,18 +154,19 @@ void TestLinkInstallHost::turningOnWaitsForSetEnabled()
 void TestLinkInstallHost::catalogIsPolledUntilItListsTheApps()
 {
     Calls calls;
-    LinkInstallHost host(calls.needs(), quick());
+    LinkInstallHost::Timing timing = quick();
+    timing.catalogPolls = 1000000;   // no deadline here, however slow the machine
+    LinkInstallHost host(calls.needs(), timing);
     QStringList listed;
     bool answered = false;
     host.host().awaitCatalog(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")},
                              [&](const QStringList& l) { listed = l; answered = true; });
-    QTest::qWait(50);   // past the refresh poll
+    QTRY_COMPARE(calls.asked.count(QStringLiteral("refresh")), 1);
     QVERIFY(!answered);
-    QCOMPARE(calls.asked.count(QStringLiteral("refresh")), 1);   // asked once, not every poll
     calls.listed = {QStringLiteral("a_ui"), QStringLiteral("b_ui")};
-    QTRY_VERIFY_WITH_TIMEOUT(answered, 1000);
+    QTRY_VERIFY(answered);
     QCOMPARE(listed, (QStringList{QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
-    QCOMPARE(calls.asked.count(QStringLiteral("refresh")), 1);
+    QCOMPARE(calls.asked.count(QStringLiteral("refresh")), 1);   // asked once, not every poll
 }
 
 void TestLinkInstallHost::catalogAnswersWithWhatItHasAtTheDeadline()
