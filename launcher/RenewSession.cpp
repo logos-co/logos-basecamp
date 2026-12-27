@@ -2,10 +2,12 @@
 
 #include "../app/lcn/OwnRulesFiles.h"
 
+#include <chrono>
 #include <ctime>
 #include <fstream>
 #include <iterator>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #if defined(_WIN32)
@@ -40,6 +42,17 @@ std::optional<Bytes> read(const fs::path& p) {
 void drop(const fs::path& p) {
     std::error_code ec;
     fs::remove(p, ec);
+}
+
+// On Windows a file cannot be removed while a program has it open and does not share that. Basecamp closes this one right
+// after it has read it, but a virus scanner or an indexer can have it for a moment. Elsewhere another try does no harm.
+std::error_code removeWithPatience(const fs::path& p) {
+    std::error_code ec;
+    for (int more = 40;; --more) {
+        fs::remove(p, ec);
+        if (!ec || more == 0) return ec;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
 }
 
 std::string now() {
@@ -255,7 +268,7 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
 
     // The shell takes the facts that it finds for this start's. Those of the start before go before the rules change, so
     // that they are never beside others, wherever this start ends.
-    if (fs::remove(factsFile, ec); ec) return refuse("cannot remove " + factsFile.string() + ": " + ec.message());
+    if (ec = removeWithPatience(factsFile); ec) return refuse("cannot remove " + factsFile.string() + ": " + ec.message());
 
     std::string kept;
     if (plan.keepReplaced) {

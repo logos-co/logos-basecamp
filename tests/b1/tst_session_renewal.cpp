@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,6 +17,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace logos::launcher;
@@ -1456,6 +1458,14 @@ void factsThatCannotBeWritten() {
     r = k.renew(Package{.build = 2});
     assert(r.refused.find("cannot remove " + (k.dir / facts).string()) == 0u && !r.busy && r.said.empty());
     assert(k.get("daemon-config.cbor") == held && k.get("basecamp-mark.cbor") == mark && !fs::exists(k.dir / "basecamp-mark-next.cbor"));
+    // What is in the way goes a moment later, as a scanner on Windows does.
+    std::thread scanner([&k, &facts] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        fs::remove(k.dir / facts / "in-the-way");
+    });
+    r = k.renew(Package{.build = 2});
+    scanner.join();
+    assert(r.refused.empty() && k.told().denied.empty());
 }
 
 // An app that was there before, with a version of its contract that nobody can read: the facts alone keep it closed.
