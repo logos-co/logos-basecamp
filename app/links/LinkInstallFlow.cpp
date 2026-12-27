@@ -773,6 +773,19 @@ void LinkInstallFlow::handOver(const QStringList& names)
     });
 }
 
+void LinkInstallFlow::setInstalled(QVariantMap& item) const
+{
+    const QString name = item.value(QStringLiteral("name")).toString();
+    item.insert(key("state"), kInstalled);
+    item.insert(key("reason"), QString());
+    item.insert(key("error"), QString());
+    item.insert(key("fraction"), 1.0);
+    item.insert(key("iconSource"), m_host.installedIcon(name));
+    // Come with another app, it may be at the release that one needs.
+    const QString version = m_host.installedVersion(name);
+    if (!version.isEmpty()) item.insert(key("version"), shortText(version, 32));
+}
+
 void LinkInstallFlow::batchEnded(bool ok, const QString& error, const QVariantList& results)
 {
     QHash<QString, QVariantMap> byName;
@@ -793,14 +806,13 @@ void LinkInstallFlow::batchEnded(bool ok, const QString& error, const QVariantLi
             reason = QStringLiteral("handoff");
             why = error.left(200);
             if (!m_host.installedVersion(n).isEmpty()) to = kInstalled;
-        } else if (outcome == QLatin1String("installed")) {
+        } else if (outcome == QLatin1String("installed") || outcome == QLatin1String("installed_already")) {
+            // Already: it came with another app of the batch, or from
+            // elsewhere since the dialog offered it.
             to = kInstalled;
         } else if (outcome == QLatin1String("cancelled")) {
             to = kSkipped;
             reason = QStringLiteral("cancelled");
-        } else if (outcome == QLatin1String("installed_already")) {
-            to = kSkipped;
-            reason = kInstalled;
         } else if (outcome == QLatin1String("not_listed") || outcome == QLatin1String("unavailable")) {
             reason = outcome;
         } else if (outcome == QLatin1String("failed")) {
@@ -810,11 +822,13 @@ void LinkInstallFlow::batchEnded(bool ok, const QString& error, const QVariantLi
             reason = QStringLiteral("unknown");
             if (!m_host.installedVersion(n).isEmpty()) to = kInstalled;
         }
-        item.insert(key("state"), to);
-        item.insert(key("reason"), to == kInstalled ? QString() : reason);
-        item.insert(key("error"), to == kInstalled ? QString() : why);
-        item.insert(key("fraction"), to == kInstalled ? 1.0 : item.value(QStringLiteral("fraction")).toDouble());
-        if (to == kInstalled) item.insert(key("iconSource"), m_host.installedIcon(n));
+        if (to == kInstalled) {
+            setInstalled(item);
+        } else {
+            item.insert(key("state"), to);
+            item.insert(key("reason"), reason);
+            item.insert(key("error"), why);
+        }
         v = item;
     }
     progress.insert(key("items"), items);
@@ -971,8 +985,7 @@ void LinkInstallFlow::installedChanged()
         const QString state = item.value(QStringLiteral("state")).toString();
         if (phase == kWorking && (state == kWaiting || state == kInstalling)
             && !m_host.installedVersion(name).isEmpty()) {
-            item.insert(key("state"), kInstalled);
-            item.insert(key("fraction"), 1.0);
+            setInstalled(item);
             changed = true;
         }
         // An app's icon is known once Basecamp has read the installed copy,

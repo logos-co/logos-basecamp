@@ -331,6 +331,7 @@ private slots:
     void aDownloadsProgressSendsNoRows();
     void aSharedPackageCountsForTheFirstThatNeedsIt();
     void hiddenInstallsEndInANotice();
+    void anAppThatCameWithAnotherIsInstalled();
     void theNoticeSaysTheRepositoryWasEnabled();
     void cancelWhileWorkingHides();
     void openOnlyWhatIsInstalled();
@@ -1508,6 +1509,48 @@ void TestLinkInstallFlow::hiddenInstallsEndInANotice()
     QCOMPARE(outcome.value(QStringLiteral("chosen")).toInt(), 1);
     QCOMPARE(outcome.value(QStringLiteral("only")).toString(), QStringLiteral("B_UI"));
     QCOMPARE(outcome.value(QStringLiteral("ok")).toBool(), false);
+}
+
+// a_ui needs b_ui, and the link names both: b_ui came with a_ui, so App
+// Manager has nothing left to do for it. It was asked for, and it is there.
+void TestLinkInstallFlow::anAppThatCameWithAnotherIsInstalled()
+{
+    for (const bool hidden : {false, true}) {
+        Fake fake;
+        fake.serveStandardRepository();
+        fake.deferHandOff = true;
+        fake.outcomes.insert(QStringLiteral("b_ui"), QStringLiteral("installed_already"));
+        LinkInstallFlow flow(fake.host());
+        QSignalSpy notices(&flow, &LinkInstallFlow::ended);
+        QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+        QVERIFY(flow.confirm({QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+        if (hidden) flow.hide();
+        fake.installed.insert(QStringLiteral("b_ui"), QStringLiteral("0.0.9"));
+        fake.icons.insert(QStringLiteral("b_ui"), QStringLiteral("file:///b.png"));
+        if (!hidden) {
+            // Seen on disk while a_ui still installs: there, and at which release.
+            flow.installedChanged();
+            QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("installed"));
+            QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("version")).toString(), QStringLiteral("0.0.9"));
+        }
+        fake.pendingHandOff();
+        if (hidden) {
+            QCOMPARE(notices.count(), 1);
+            const QVariantMap outcome = notices.first().at(0).toMap();
+            QCOMPARE(outcome.value(QStringLiteral("ok")).toBool(), true);
+            QCOMPARE(outcome.value(QStringLiteral("chosen")).toInt(), 2);
+            QCOMPARE(outcome.value(QStringLiteral("installed")).toInt(), 2);
+            continue;
+        }
+        const QVariantMap b = itemOf(flow, QStringLiteral("b_ui"));
+        QCOMPARE(b.value(QStringLiteral("state")).toString(), QStringLiteral("installed"));
+        QCOMPARE(b.value(QStringLiteral("reason")).toString(), QString());
+        QCOMPARE(b.value(QStringLiteral("fraction")).toDouble(), 1.0);
+        QCOMPARE(b.value(QStringLiteral("iconSource")).toString(), QStringLiteral("file:///b.png"));
+        // The release that is there, not the one the dialog offered.
+        QCOMPARE(b.value(QStringLiteral("version")).toString(), QStringLiteral("0.0.9"));
+        QVERIFY(flow.openApp(QStringLiteral("b_ui")));
+    }
 }
 
 // Added long ago and disabled: the notice mustn't say it was added.

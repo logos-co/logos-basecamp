@@ -216,6 +216,8 @@ private:
     void carryOut(const QStringList& names, bool add, bool enable);
     void handOver(const QStringList& names);
     void batchEnded(bool ok, const QString& error, const QVariantList& results);
+    // `item` is on disk: as what is there.
+    void setInstalled(QVariantMap& item) const;
     // Stops a read under way; its answer would be dropped anyway.
     void abortFetch();
     void finish();
