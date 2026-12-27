@@ -188,6 +188,10 @@ IntentDialog {
         readonly property bool enabled: !!d.repository.enabled
         readonly property string repoName: d.repository.displayName || d.repository.host || ""
         readonly property int maxApps: 20
+        // What a row on its way out shows: the list it is in is shorter now.
+        readonly property var none: ({
+                name: ""
+            })
         // Four and a half rows show; a cut row says the list goes on.
         readonly property int rowHeight: Theme.controls.listRow.subtitleHeight
 
@@ -709,20 +713,23 @@ IntentDialog {
                     // Four and a half of its rows: a cut row says the list goes on.
                     Layout.preferredHeight: count > 0 ? Math.min(contentHeight, 4.5 * contentHeight / count) : 0
                     visible: root.phase === "ready"
-                    model: d.apps
+                    // How many, not the apps: each check's answer is a new
+                    // list, and it would build every row again, under the
+                    // pointer and back at the top.
+                    model: d.apps.length
                     interactive: contentHeight > height
                     clip: true
                     spacing: Theme.spacing.small
 
                     delegate: LinkInstallAppRow {
-                        required property var modelData
+                        required property int index
 
                         width: ListView.view.width
-                        app: modelData
-                        ticked: d.checks[modelData.name] === true
+                        app: d.apps[index] || d.none
+                        ticked: d.checks[app.name] === true
                         minimumRowHeight: d.rowHeight
-                        onToggled: d.toggle(modelData.name)
-                        onDetailsRequested: d.openDrill(modelData.name)
+                        onToggled: d.toggle(app.name)
+                        onDetailsRequested: d.openDrill(app.name)
                     }
                 }
             }
@@ -847,16 +854,18 @@ IntentDialog {
                 }
 
                 Repeater {
-                    model: root.phase === "working" || root.phase === "results" ? d.items : []
+                    // As the apps above: a download's bytes are a new list,
+                    // many times a second.
+                    model: root.phase === "working" || root.phase === "results" ? d.items.length : 0
 
                     delegate: LinkInstallResultCard {
-                        required property var modelData
+                        required property int index
 
                         Layout.fillWidth: true
-                        item: modelData
+                        item: d.items[index] || d.none
                         // One app: the footer's main button opens it.
                         showsOpen: !d.openOnResults
-                        onOpenRequested: root.openRequested(modelData.name)
+                        onOpenRequested: root.openRequested(item.name)
                     }
                 }
             }

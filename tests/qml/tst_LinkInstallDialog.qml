@@ -939,6 +939,92 @@ TestCase {
         dlg.destroy();
     }
 
+    // A download reports many times a second. The button the person pressed
+    // is still there when they let go, and so is what they opened.
+    function test_a_click_survives_the_progress_that_comes_during_it_data() {
+        return [
+            { tag: "Open", button: "linkInstallItemOpen_a_ui" },
+            { tag: "Details", button: "linkInstallItemDetails_c_ui" }
+        ];
+    }
+
+    function test_a_click_survives_the_progress_that_comes_during_it(data) {
+        var at = received => ({
+                    phase: "working",
+                    repository: testCase.repo,
+                    apps: [],
+                    progress: {
+                        step: "installing",
+                        hidden: false,
+                        items: [
+                            { name: "a_ui", displayName: "A", state: "installed" },
+                            { name: "c_ui", displayName: "C", state: "failed", reason: "error", error: "download failed" },
+                            { name: "b_ui", displayName: "B", state: "installing", received: received, total: 1000 }
+                        ]
+                    }
+                });
+        var dlg = openWith(at(10));
+        waitFor(dlg, data.button);
+        waitForRendering(testCase);
+        mousePress(find(dlg, data.button));
+        dlg.progress = at(20).progress;
+        dlg.progress = at(30).progress;
+        mouseRelease(find(dlg, data.button));
+        if (data.tag === "Open") {
+            compare(openSpy.count, 1);
+            compare(openSpy.signalArguments[0][0], "a_ui");
+        } else {
+            compare(find(dlg, "linkInstallItemDetails_c_ui").text, "Hide details");
+            dlg.progress = at(40).progress;
+            compare(find(dlg, "linkInstallItemDetails_c_ui").text, "Hide details");
+            verify(find(dlg, "linkInstallItemError_c_ui").visible);
+        }
+        compare(find(dlg, "linkInstallItemProgress_b_ui").value, data.tag === "Open" ? 30 : 40);
+        dlg.destroy();
+    }
+
+    // Nothing opened on one link's results is open on the next one's.
+    function test_details_opened_stay_with_their_link() {
+        var results = {
+            phase: "results",
+            repository: testCase.repo,
+            apps: [],
+            progress: { step: "", items: [{ name: "c_ui", displayName: "C", state: "failed", reason: "error", error: "x" }] }
+        };
+        var dlg = openWith(results);
+        waitFor(dlg, "linkInstallItemDetails_c_ui").clicked();
+        verify(find(dlg, "linkInstallItemError_c_ui").visible);
+        show(dlg, { phase: "loading", repository: { host: "apps.example.org" } });
+        show(dlg, results);
+        compare(waitFor(dlg, "linkInstallItemDetails_c_ui").text, "Details");
+        dlg.destroy();
+    }
+
+    // Basecamp's check answers ten apps at a time: the tick being clicked
+    // meanwhile, and how far the list was scrolled, stay.
+    function test_the_list_stays_while_apps_are_checked() {
+        var apps = checked => {
+            var out = [];
+            for (var i = 0; i < 12; ++i)
+                out.push({ name: "app_" + i, displayName: "App " + i, version: "1.0.0", size: 1024, status: "available",
+                           checked: false, trust: i < checked ? { status: "unsigned" } : { pending: true }, packages: [] });
+            return out;
+        };
+        var dlg = openWith(readyState(apps(0), false));
+        waitFor(dlg, "linkInstallAppCheck_app_1");
+        waitForRendering(testCase);
+        mousePress(find(dlg, "linkInstallAppCheck_app_1"));
+        show(dlg, readyState(apps(10), false));
+        mouseRelease(find(dlg, "linkInstallAppCheck_app_1"));
+        compare(dlg.checkedNames, ["app_1"]);
+        compare(find(dlg, "linkInstallAppTrust_app_1").text, "Not signed: nobody vouches for it");
+        var list = find(dlg, "linkInstallApps");
+        list.contentY = 100;
+        show(dlg, readyState(apps(12), false));
+        compare(list.contentY, 100);
+        dlg.destroy();
+    }
+
     // A second link while this one installs: the dialog says, in plain
     // words, why the new one didn't open, and keeps saying it on the results.
     function test_another_link_while_installing_says_why_it_did_not_open() {
