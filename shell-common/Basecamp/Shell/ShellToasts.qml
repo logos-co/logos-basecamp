@@ -85,7 +85,7 @@ Item {
         y: d.toastY(height)
         width: d.toastWidth
         severity: LogosNotice.Error
-        title: qsTr("Link could not be opened")
+        title: qsTr("Couldn't open the link")
     }
 
     // Shown every time: an app switch without a click needs saying.
@@ -105,5 +105,7 @@ Item {
         x: d.toastX(width)
         y: d.toastY(height)
         width: d.toastWidth
+        // Names of what didn't install take longer to read than one line.
+        duration: severity === LogosNotice.Success ? 6000 : 12000
     }
 }

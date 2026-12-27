@@ -129,6 +129,8 @@ public:
     //               "not_repository", "index_missing", "index_address",
     //               "not_index", "includes" (it merges other catalogues,
     //               which a link doesn't install from yet)
+    //   canRetry    unreachable: reading it again may go better (not when the
+    //               server answers with something Basecamp won't read)
     //   anotherLink a second link came while this one was open, and wasn't
     //               opened
     //   single      the link named one app
@@ -177,7 +179,8 @@ public:
     // Opens `name`, only an app this dialog shows as installed, and the
     // dialog goes: it closes, or while others still install it hides.
     Q_INVOKABLE bool openApp(const QString& name);
-    // Applications to the front; the results close.
+    // Applications to the front; the dialog closes, unless it still reads or
+    // installs.
     Q_INVOKABLE void showApplications();
 
     // What Basecamp sees while the installs run: a package's bytes, and that
@@ -193,10 +196,10 @@ signals:
     void stateChanged();
     void progressChanged();
     // The installs ended while the dialog was hidden, for a notice: {ok,
-    // repository (its name as shown), repositoryOnly, repositoryError,
-    // repositoryErrorDetail, chosen, installed, notInstalled (names as
-    // shown), only (the app's name as shown, when one was chosen)}. `ok`:
-    // everything chosen installed.
+    // repository (its name as shown), enabled (it was added already, and
+    // disabled), repositoryOnly, repositoryError, repositoryErrorDetail,
+    // chosen, installed, notInstalled (names as shown), only (the app's name
+    // as shown, when one was chosen)}. `ok`: everything chosen installed.
     void ended(const QVariantMap& outcome);
     // A link start() didn't open: "address" or "busy".
     void refused(const QString& reason);

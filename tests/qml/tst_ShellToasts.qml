@@ -144,6 +144,24 @@ TestCase {
         verify(toasts.toastRect.width > toasts.linkInstallEnded.width);
     }
 
+    // The design system's four seconds are for a line; which apps didn't
+    // install takes longer to read, and there is nothing to go back to.
+    function test_what_did_not_install_stays_up_long_enough_to_read() {
+        var toasts = createTemporaryObject(toastsComp, testCase);
+        toasts.showLinkInstallEnded("Installed A", "", true);
+        compare(toasts.linkInstallEnded.duration, toasts.switched.duration);
+        toasts.showLinkInstallEnded("Installed 1 of 4 apps from Example Apps",
+                                    "Not installed: B, C, D. Applications says why.", false);
+        verify(toasts.linkInstallEnded.duration >= 10000,
+               toasts.linkInstallEnded.duration + " ms for a list of names");
+    }
+
+    function test_a_link_error_has_the_dialogs_words() {
+        var toasts = createTemporaryObject(toastsComp, testCase);
+        toasts.showLinkFailed("No app can open this link.");
+        compare(toasts.linkFailed.title, "Couldn't open the link");
+    }
+
     // Still one at a time, whichever comes last.
     function test_a_link_install_and_the_others_replace_each_other() {
         var toasts = createTemporaryObject(toastsComp, testCase);

@@ -44,6 +44,7 @@ QJsonObject package(const QString& name, const QJsonArray& versions)
 // trust check, and a log of every change the flow asked for.
 struct Fake {
     QHash<QString, QByteArray> bodies;      // url -> body; absent = unreachable
+    QString unread = QStringLiteral("timeout");   // why an absent one is
     // A read held until answered by hand (pendingFetch), and the reads aborted.
     bool deferFetch = false;
     std::function<void()> pendingFetch;
@@ -97,7 +98,7 @@ struct Fake {
             const QString u = url.toString();
             log << QStringLiteral("fetch ") + u;
             auto answer = [this, u, maxBytes, done]() {
-                if (!bodies.contains(u)) { done(false, {}, QStringLiteral("timeout"), {}); return; }
+                if (!bodies.contains(u)) { done(false, {}, unread, {}); return; }
                 const QByteArray b = bodies.value(u);
                 if (b.size() > maxBytes) { done(false, {}, QStringLiteral("too_large"), {}); return; }
                 done(true, b, {}, {});
@@ -282,6 +283,8 @@ private slots:
     void iconsComeOnlyFromInstalledCopies();
     void waitsUntilBasecampIsReady();
     void unreachableThenRetry();
+    void retryOnlyWhereItCanHelp_data();
+    void retryOnlyWhereItCanHelp();
     void notARepositoryIsInvalid();
     void indexMustBeHttps();
     void cancelChangesNothing();
@@ -324,12 +327,14 @@ private slots:
     void aDownloadsProgressSendsNoRows();
     void aSharedPackageCountsForTheFirstThatNeedsIt();
     void hiddenInstallsEndInANotice();
+    void theNoticeSaysTheRepositoryWasEnabled();
     void cancelWhileWorkingHides();
     void openOnlyWhatIsInstalled();
     void openClosesTheDialog();
     void carriesTheInstallDialogsWarning();
     void progressCarriesBytesAndTheInstalledIcon();
     void repositoryOnlyAddsAndSaysHowManyApps();
+    void applicationsFromADialogWithNothingToInstall();
     void handOffRefusedFailsEveryApp();
 };
 
@@ -463,6 +468,32 @@ void TestLinkInstallFlow::unreachableThenRetry()
     fake.serveStandardRepository();
     flow.retry();
     QCOMPARE(phaseOf(flow), QStringLiteral("ready"));
+}
+
+// A server that answered with something Basecamp won't read answers the same
+// again.
+void TestLinkInstallFlow::retryOnlyWhereItCanHelp_data()
+{
+    QTest::addColumn<bool>("canRetry");
+    for (const char* reason : {"timeout", "network", "http"}) QTest::newRow(reason) << true;
+    for (const char* reason : {"not_https", "redirect", "too_large"}) QTest::newRow(reason) << false;
+}
+
+void TestLinkInstallFlow::retryOnlyWhereItCanHelp()
+{
+    QFETCH(bool, canRetry);
+    Fake fake;
+    fake.unread = QString::fromLatin1(QTest::currentDataTag());
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {}));
+    QCOMPARE(phaseOf(flow), QStringLiteral("unreachable"));
+    QCOMPARE(flow.state().value(QStringLiteral("reason")).toString(), fake.unread);
+    QCOMPARE(flow.state().value(QStringLiteral("canRetry")).toBool(), canRetry);
+    fake.serveStandardRepository();
+    flow.retry();
+    QCOMPARE(phaseOf(flow), canRetry ? QStringLiteral("ready") : QStringLiteral("unreachable"));
+    // Not a retry's to say on any other screen.
+    if (canRetry) QCOMPARE(flow.state().value(QStringLiteral("canRetry")).toBool(), false);
 }
 
 void TestLinkInstallFlow::notARepositoryIsInvalid()
@@ -1414,6 +1445,26 @@ void TestLinkInstallFlow::hiddenInstallsEndInANotice()
     QCOMPARE(outcome.value(QStringLiteral("ok")).toBool(), false);
 }
 
+// Added long ago and disabled: the notice mustn't say it was added.
+void TestLinkInstallFlow::theNoticeSaysTheRepositoryWasEnabled()
+{
+    for (const bool added : {false, true}) {
+        Fake fake;
+        fake.serveStandardRepository();
+        fake.deferHandOff = true;
+        if (added)
+            fake.repositories = {QVariantMap{{QStringLiteral("url"), kRepo}, {QStringLiteral("enabled"), false}}};
+        LinkInstallFlow flow(fake.host());
+        QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+        QVERIFY(flow.confirm({QStringLiteral("a_ui")}));
+        QSignalSpy notices(&flow, &LinkInstallFlow::ended);
+        flow.hide();
+        fake.pendingHandOff();
+        QCOMPARE(notices.count(), 1);
+        QCOMPARE(notices.first().at(0).toMap().value(QStringLiteral("enabled")).toBool(), added);
+    }
+}
+
 void TestLinkInstallFlow::cancelWhileWorkingHides()
 {
     Fake fake;
@@ -1584,6 +1635,19 @@ void TestLinkInstallFlow::repositoryOnlyAddsAndSaysHowManyApps()
     QCOMPARE(progressOf(flow).value(QStringLiteral("items")).toList().size(), 0);
     flow.showApplications();
     QCOMPARE(fake.changes().last(), QStringLiteral("showApps"));
+    QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
+}
+
+void TestLinkInstallFlow::applicationsFromADialogWithNothingToInstall()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    fake.installed.insert(QStringLiteral("b_ui"), QStringLiteral("0.1.0"));
+    fake.installed.insert(QStringLiteral("c_ui"), QStringLiteral("0.1.0"));
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("b_ui"), QStringLiteral("c_ui")}));
+    flow.showApplications();
+    QCOMPARE(fake.changes(), QStringList{QStringLiteral("showApps")});
     QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
 }
 

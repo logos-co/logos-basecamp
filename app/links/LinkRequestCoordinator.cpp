@@ -122,7 +122,7 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         // problem. The full text goes to the log, which is ours.
         qWarning().noquote() << "LinkRequestCoordinator: refusing" << rawUrl
                              << "—" << request.error;
-        fail(QStringLiteral("A link could not be opened: %1").arg(request.error));
+        fail(QStringLiteral("Couldn't open a link: %1").arg(request.error));
         return;
 
     case LinkUrl::Request::RaiseOnly:
@@ -135,7 +135,7 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
         // (the flow says why) while one installs.
         if (m_raise) m_raise();
         if (!m_addAndInstall) {
-            fail(QStringLiteral("A link could not be opened: installing from a link "
+            fail(QStringLiteral("Couldn't open a link: installing from a link "
                                 "is not available."));
             return;
         }
@@ -149,7 +149,7 @@ void LinkRequestCoordinator::handleUrl(const QString& rawUrl)
     }
 
     if (!m_broker || !m_registry) {
-        fail(QStringLiteral("A link could not be opened: the intent system is "
+        fail(QStringLiteral("Couldn't open a link: the intent system is "
                             "not available."));
         return;
     }
@@ -233,7 +233,7 @@ void LinkRequestCoordinator::onResult(const QString& requestId,
         // link, `not_declared` means "not published to the web" and
         // `unavailable` means "nothing installed, or you were refused" — and
         // the merge of those two is a designed property, not an oversight.
-        fail(QStringLiteral("The link could not be completed."));
+        fail(QStringLiteral("The link couldn't be completed."));
     }
 
     // NOT a resume: drainInbox() emptied the queue when this request started,

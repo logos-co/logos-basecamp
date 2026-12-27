@@ -105,6 +105,14 @@ bool parseObject(const QByteArray& body, QVariantMap* out)
     return true;
 }
 
+// Whether reading the repository again may go better: not when its server
+// answered with something Basecamp won't read (LinkFetch's reasons).
+bool mayPass(const QString& reason)
+{
+    return reason != QLatin1String("not_https") && reason != QLatin1String("redirect")
+           && reason != QLatin1String("too_large");
+}
+
 QString stateName(linkplan::Row::State state)
 {
     switch (state) {
@@ -225,6 +233,7 @@ void LinkInstallFlow::setPhase(const QString& phase, const QString& reason, cons
     m_state.insert(QStringLiteral("phase"), phase);
     m_state.insert(QStringLiteral("reason"), reason);
     m_state.insert(QStringLiteral("detail"), detail);
+    m_state.insert(QStringLiteral("canRetry"), phase == kUnreachable && mayPass(reason));
     emit stateChanged();
 }
 
@@ -837,6 +846,7 @@ void LinkInstallFlow::finish()
         {key("ok"), repositoryError.isEmpty() && installed == chosen},
         {key("repository"), m_state.value(QStringLiteral("repository")).toMap().value(QStringLiteral("displayName"))},
         {key("repositoryOnly"), repositoryOnly},
+        {key("enabled"), progress.value(QStringLiteral("enabled")).toBool()},
         {key("repositoryError"), repositoryError},
         {key("repositoryErrorDetail"), progress.value(QStringLiteral("repositoryErrorDetail"))},
         {key("chosen"), chosen},
@@ -905,7 +915,9 @@ bool LinkInstallFlow::openApp(const QString& name)
 void LinkInstallFlow::showApplications()
 {
     m_host.showApps();
-    if (m_state.value(QStringLiteral("phase")).toString() == kResults) cancel();
+    // The results, or a dialog with nothing left to install.
+    const QString phase = m_state.value(QStringLiteral("phase")).toString();
+    if (phase == kResults || phase == kReady) cancel();
 }
 
 void LinkInstallFlow::packageProgress(const QString& name, qint64 received, qint64 total)
@@ -975,7 +987,7 @@ void LinkInstallFlow::installedChanged()
 
 void LinkInstallFlow::retry()
 {
-    if (m_state.value(QStringLiteral("phase")).toString() != kUnreachable) return;
+    if (!m_state.value(QStringLiteral("canRetry")).toBool()) return;
     ++m_epoch;
     abortFetch();
     read();
