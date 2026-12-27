@@ -114,6 +114,30 @@ Access accessOf(const fs::path& dir, PSID self) {
     return out;
 }
 
+// Whether the name stands for another place: a symbolic link, a junction, or where another disk comes in. A folder that
+// OneDrive keeps has a mark too, and is itself.
+bool isLink(const fs::path& path) {
+    WIN32_FIND_DATAW found{};
+    const HANDLE h = ::FindFirstFileW(path.c_str(), &found);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    ::FindClose(h);
+    return (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && IsReparseTagNameSurrogate(found.dwReserved0);
+}
+
+// The place that a link stands for, with no other link in it. Empty when it is not there.
+fs::path endOf(const fs::path& link) {
+    const HANDLE h = ::CreateFileW(link.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring out(32768, L'\0');
+    const DWORD n = ::GetFinalPathNameByHandleW(h, out.data(), static_cast<DWORD>(out.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    ::CloseHandle(h);
+    if (n == 0 || n >= out.size()) return {};
+    out.resize(n);
+    if (out.starts_with(L"\\\\?\\UNC\\")) return L"\\\\" + out.substr(8);
+    return out.starts_with(L"\\\\?\\") ? out.substr(4) : out;
+}
+
 std::string because(DWORD error) { return std::error_code(static_cast<int>(error), std::system_category()).message(); }
 
 }  // namespace
@@ -137,9 +161,18 @@ std::string ownFolder(const fs::path& given) {
     PSID const self = reinterpret_cast<const TOKEN_USER*>(own.account.data())->User.Sid;
     const Access now = accessOf(dir, self);
     if (now.error != ERROR_SUCCESS) return "the rights of " + name + " cannot be read: " + because(now.error);
+    if (isLink(dir)) {
+        // The rights above are the link's own: who may let it lead elsewhere. Those of the folder behind it count as well.
+        if (!now.owner.empty() || !now.writer.empty())
+            return name + " is a link that another account (" + (now.owner.empty() ? now.writer : now.owner) + ") can change. Choose another folder.";
+        const fs::path end = endOf(dir);
+        if (end.empty()) return name + " is a link, and what it leads to cannot be opened. Choose another folder.";
+        if (!end.has_filename() || isLink(end)) return name + " leads to the top of another disk. Choose a folder on that disk.";
+        return ownFolder(end);
+    }
     if (!now.owner.empty() || !now.writer.empty()) {
-        // Only an empty one can be removed, so nothing of anybody else's gets into the new one. Of a link it would take the link.
-        if (!(there & FILE_ATTRIBUTE_REPARSE_POINT) && ::RemoveDirectoryW(dir.c_str()) && ::CreateDirectoryW(dir.c_str(), &attributes))
+        // Only an empty one can be removed, so nothing of anybody else's gets into the new one.
+        if (::RemoveDirectoryW(dir.c_str()) && ::CreateDirectoryW(dir.c_str(), &attributes))
             return "";
         if (!now.owner.empty())
             return name + " belongs to another account (" + now.owner + "), which can change what is in it. Choose another folder.";

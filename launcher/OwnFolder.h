@@ -22,6 +22,7 @@ namespace logos::launcher {
 // lies in a folder that others could write is not trusted by making the folder private now:
 //   - one that others can write, or that belongs to another account, is made anew if it is empty, and refused if it is not;
 //   - of any other one the list is narrowed to this account.
+// A link is followed: the account has to have both to itself, the link and the folder that it leads to.
 // The system's own accounts (SYSTEM, Administrators) have every right anyway and do not count as others.
 std::string ownFolder(const std::filesystem::path& dir);
 

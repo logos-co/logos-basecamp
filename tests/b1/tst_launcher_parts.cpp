@@ -201,14 +201,26 @@ void test_own_folder() {
         fs::remove_all(open);
     }
 
-    // A link to a folder of others stays a link, and the folder is not used.
+    // A link of one's own: the folder that it leads to is what counts, and the link stays one.
     const fs::path target = top / "target", link = top / "link";
     fs::create_directories(target);
-    give(target, lists[0]);
     const std::wstring junction = L"mklink /J \"" + link.wstring() + L"\" \"" + target.wstring() + L"\" >nul";
     assert(::_wsystem(junction.c_str()) == 0);
-    assert(!ownFolder(link).empty());
-    assert((::GetFileAttributesW(link.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) && fs::is_directory(target));
+    const auto stillALink = [&] { return (::GetFileAttributesW(link.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) != 0; };
+    give(target, L"D:" + mine + L"(A;OICI;FRFX;;;BU)");
+    assert(ownFolder(link).empty() && named(target) == alone && stillALink());
+    give(target, lists[0]);   // others can write it, and it is empty
+    assert(ownFolder(link).empty() && named(target) == alone && stillALink());
+    write(target / "file");
+    give(target, lists[0]);
+    assert(ownFolder(link).find("something is in it already") != std::string::npos && stillALink());
+    fs::remove_all(target);
+    assert(ownFolder(link).find("cannot be opened") != std::string::npos);
+    // One that others can let lead elsewhere.
+    fs::create_directories(target);
+    const std::wstring open = L"icacls \"" + link.wstring() + L"\" /grant *S-1-5-11:(M) /L >nul";
+    assert(::_wsystem(open.c_str()) == 0);
+    assert(ownFolder(link).find("is a link that another account") != std::string::npos);
 
     write(top / "file");
     assert(ownFolder(top / "file").find("not a folder") != std::string::npos);
