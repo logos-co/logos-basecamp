@@ -200,8 +200,9 @@ signals:
     // The installs ended while the dialog was hidden, for a notice: {ok,
     // repository (its name as shown), enabled (it was added already, and
     // disabled), repositoryOnly, repositoryError, repositoryErrorDetail,
-    // chosen, installed, notInstalled (names as shown), only (the app's name
-    // as shown, when one was chosen)}. `ok`: everything chosen installed.
+    // chosen, installed, notInstalled ([{name, as shown, and reason, the
+    // item's}]), only (the app's name as shown, when one was chosen)}. `ok`:
+    // everything chosen installed.
     void ended(const QVariantMap& outcome);
     // A link start() didn't open: "address" or "busy".
     void refused(const QString& reason);

@@ -1711,14 +1711,24 @@ TestCase {
         var w = Words.ended({ ok: true, repository: "Example Apps", chosen: 1, installed: 1, only: "A", notInstalled: [] });
         compare(w.title, "Installed A");
         compare(w.message, "");
-        w = Words.ended({ ok: false, repository: "Example Apps", chosen: 1, installed: 0, only: "A", notInstalled: ["A"] });
+        w = Words.ended({ ok: false, repository: "Example Apps", chosen: 1, installed: 0, only: "A", notInstalled: [{ name: "A", reason: "error" }] });
         compare(w.title, "Couldn't install A");
         compare(w.message, "Not installed: A. Applications says why.");
         w = Words.ended({ ok: true, repository: "Example Apps", chosen: 3, installed: 3, notInstalled: [] });
         compare(w.title, "Installed 3 apps from Example Apps");
-        w = Words.ended({ ok: false, repository: "Example Apps", chosen: 3, installed: 1, notInstalled: ["B", "C"] });
+        w = Words.ended({ ok: false, repository: "Example Apps", chosen: 3, installed: 1, notInstalled: [{ name: "B", reason: "error" }, { name: "C", reason: "error" }] });
         compare(w.title, "Installed 1 of 3 apps from Example Apps");
         compare(w.message, "Not installed: B, C. Applications says why.");
+        // Applications knows only of the installs it tried.
+        var why = reasons => Words.ended({ ok: false, repository: "Example Apps", chosen: 4, installed: 0,
+                                           notInstalled: reasons.map((r, i) => ({ name: "ABCD"[i], reason: r })) }).message;
+        compare(why(["not_listed"]), "The repository didn't list A.");
+        compare(why(["unavailable"]), "Can't install on this system: A.");
+        compare(why(["handoff", "handoff"]), "Not installed: A, B. Applications couldn't start installing.");
+        compare(why(["unknown"]), "Not installed: A. Applications didn't say how it ended.");
+        compare(why(["cancelled"]), "Not installed: A.");
+        compare(why(["not_listed", "error", "not_listed", "error"]),
+                "The repository didn't list A, C. Not installed: B, D. Applications says why.");
         w = Words.ended({ ok: true, repository: "Example Apps", repositoryOnly: true });
         compare(w.title, "Example Apps added");
         w = Words.ended({ ok: true, repository: "Example Apps", repositoryOnly: true, enabled: true });

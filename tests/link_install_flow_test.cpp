@@ -257,6 +257,12 @@ QVariantMap itemOf(const LinkInstallFlow& flow, const QString& name)
     return {};
 }
 
+// One of ended()'s `notInstalled`.
+QVariantMap notInstalled(const QString& shownAs, const QString& reason)
+{
+    return {{QStringLiteral("name"), shownAs}, {QStringLiteral("reason"), reason}};
+}
+
 QVariantMap progressOf(const LinkInstallFlow& flow)
 {
     return flow.progress();
@@ -332,6 +338,7 @@ private slots:
     void aDownloadsProgressSendsNoRows();
     void aSharedPackageCountsForTheFirstThatNeedsIt();
     void hiddenInstallsEndInANotice();
+    void theNoticeKnowsWhyEachDidNotInstall();
     void anAppThatCameWithAnotherIsInstalled();
     void theNoticeSaysTheRepositoryWasEnabled();
     void cancelWhileWorkingHides();
@@ -1528,7 +1535,8 @@ void TestLinkInstallFlow::hiddenInstallsEndInANotice()
     QCOMPARE(outcome.value(QStringLiteral("ok")).toBool(), false);   // not everything installed
     QCOMPARE(outcome.value(QStringLiteral("chosen")).toInt(), 2);
     QCOMPARE(outcome.value(QStringLiteral("installed")).toInt(), 1);
-    QCOMPARE(outcome.value(QStringLiteral("notInstalled")).toStringList(), QStringList{QStringLiteral("B_UI")});
+    QCOMPARE(outcome.value(QStringLiteral("notInstalled")).toList(),
+             QVariantList{notInstalled(QStringLiteral("B_UI"), QStringLiteral("error"))});
     QCOMPARE(outcome.value(QStringLiteral("repository")).toString(), QStringLiteral("Example Apps"));
     QCOMPARE(outcome.value(QStringLiteral("only")).toString(), QString());
     QCOMPARE(phaseOf(flow), QStringLiteral("idle"));
@@ -1543,6 +1551,30 @@ void TestLinkInstallFlow::hiddenInstallsEndInANotice()
     QCOMPARE(outcome.value(QStringLiteral("chosen")).toInt(), 1);
     QCOMPARE(outcome.value(QStringLiteral("only")).toString(), QStringLiteral("B_UI"));
     QCOMPARE(outcome.value(QStringLiteral("ok")).toBool(), false);
+}
+
+// Each with why: one the repository never listed didn't get to Applications,
+// so the notice can't send anyone there for the reason.
+void TestLinkInstallFlow::theNoticeKnowsWhyEachDidNotInstall()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    fake.catalogLists.removeAll(QStringLiteral("c_ui"));
+    fake.deferHandOff = true;
+    fake.outcomes.insert(QStringLiteral("a_ui"), QStringLiteral("not_listed"));
+    fake.outcomes.insert(QStringLiteral("b_ui"), QStringLiteral("failed"));
+    LinkInstallFlow flow(fake.host());
+    const QStringList all{QStringLiteral("a_ui"), QStringLiteral("b_ui"), QStringLiteral("c_ui")};
+    QVERIFY(flow.start(kRepo, all));
+    QVERIFY(flow.confirm(all));
+    QSignalSpy notices(&flow, &LinkInstallFlow::ended);
+    flow.hide();
+    fake.pendingHandOff();
+    QCOMPARE(notices.count(), 1);
+    QCOMPARE(notices.first().at(0).toMap().value(QStringLiteral("notInstalled")).toList(),
+             (QVariantList{notInstalled(QStringLiteral("A_UI"), QStringLiteral("not_listed")),
+                           notInstalled(QStringLiteral("B_UI"), QStringLiteral("error")),
+                           notInstalled(QStringLiteral("C_UI"), QStringLiteral("not_listed"))}));
 }
 
 // a_ui needs b_ui, and the link names both: b_ui came with a_ui, so App

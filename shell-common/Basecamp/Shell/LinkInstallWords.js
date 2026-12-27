@@ -25,11 +25,31 @@ function ended(outcome) {
         title = (o.ok ? qsTr("Installed %1") : qsTr("Couldn't install %1")).arg(o.only || "");
     else
         title = o.ok ? qsTr("Installed %n apps from %1", "", chosen).arg(repo) : Installer.Stages.fill(qsTr("Installed %1 of %n apps from %2", "", chosen), o.installed || 0, repo);
-    const missing = o.notInstalled || [];
+    // Those that ended alike in one sentence, in the order they were chosen.
+    const missing = o.ok ? [] : (o.notInstalled || []);
+    const reasons = missing.map(m => m.reason).filter((r, i, all) => all.indexOf(r) === i);
     return {
         title: title,
-        message: o.ok || missing.length === 0 ? "" : qsTr("Not installed: %1. Applications says why.").arg(missing.join(", "))
+        message: reasons.map(r => notInstalled(r).arg(missing.filter(m => m.reason === r).map(m => m.name).join(", "))).join(" ")
     };
+}
+
+// Why apps (%1) aren't there, in a toast. Applications has the reason only for
+// an install that failed there.
+function notInstalled(reason) {
+    switch (reason) {
+    case "error":
+        return qsTr("Not installed: %1. Applications says why.");
+    case "not_listed":
+        return qsTr("The repository didn't list %1.");
+    case "unavailable":
+        return qsTr("Can't install on this system: %1.");
+    case "handoff":
+        return qsTr("Not installed: %1. Applications couldn't start installing.");
+    case "unknown":
+        return qsTr("Not installed: %1. Applications didn't say how it ended.");
+    }
+    return qsTr("Not installed: %1.");
 }
 
 // Why a link wasn't opened (LinkInstallFlow::refused()'s reason), for a toast.

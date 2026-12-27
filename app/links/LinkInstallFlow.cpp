@@ -851,7 +851,7 @@ void LinkInstallFlow::finish()
     const QString repositoryError = progress.value(QStringLiteral("repositoryError")).toString();
     const bool repositoryOnly = progress.value(QStringLiteral("repositoryOnly")).toBool();
     int chosen = 0, installed = 0;
-    QStringList notInstalled;
+    QVariantList notInstalled;
     QString only;
     for (const QVariant& v : progress.value(QStringLiteral("items")).toList()) {
         const QVariantMap item = v.toMap();
@@ -863,7 +863,7 @@ void LinkInstallFlow::finish()
         ++chosen;
         only = item.value(QStringLiteral("displayName")).toString();
         if (state == kInstalled) ++installed;
-        else notInstalled << item.value(QStringLiteral("displayName")).toString();
+        else notInstalled << QVariantMap{{key("name"), only}, {key("reason"), reason}};
     }
     const QVariantMap outcome{
         {key("ok"), repositoryError.isEmpty() && installed == chosen},
