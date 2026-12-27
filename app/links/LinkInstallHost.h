@@ -2,6 +2,7 @@
 
 #include "LinkFetch.h"
 #include "LinkInstallFlow.h"
+#include "ModuleCallFailure.h"
 
 #include <functional>
 
@@ -51,7 +52,10 @@ public:
     };
     struct Timing {
         int fetchMs = 20 * 1000;              // each read, in all
-        int repositoryChangeMs = 60 * 1000;   // an add or turn-on, answered
+        // An add or turn-on, answered. PackageCoordinator answers it itself,
+        // at kRepositoryChangeMs at the latest: this is only for one whose
+        // module never started, and never the first to give up.
+        int repositoryChangeMs = kRepositoryChangeMs + 30 * 1000;
         int catalogPollMs = 500;
         int catalogRefreshAt = 20;            // polls before asking for a refresh, once
         int catalogPolls = 120;               // polls before answering with what is listed

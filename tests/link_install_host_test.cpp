@@ -6,6 +6,7 @@
 // is polled until it lists the apps; the batch goes to App Manager as
 // Basecamp's apps.install_batch.
 
+#include "ModuleCallFailure.h"
 #include "links/LinkInstallHost.h"
 
 #include <QSet>
@@ -79,6 +80,7 @@ private slots:
     void addEndsOnItsOwnAnswer();
     void addFailureCarriesTheModulesWords();
     void addEndsAtItsDeadlineOnce();
+    void theDeadlineOutlastsTheModulesOwn();
     void turningOnWaitsForSetEnabled();
     void catalogIsPolledUntilItListsTheApps();
     void catalogAnswersWithWhatItHasAtTheDeadline();
@@ -135,6 +137,14 @@ void TestLinkInstallHost::addEndsAtItsDeadlineOnce()
     // A late answer from the module is not a second one.
     host.repositoryOperationCompleted(QStringLiteral("add"), kRepo, true, {});
     QCOMPARE(a.count, 1);
+}
+
+// PackageCoordinator gives the module kRepositoryChangeMs and then answers
+// itself. Giving up before that says a repository couldn't be added which
+// Settings then shows as added.
+void TestLinkInstallHost::theDeadlineOutlastsTheModulesOwn()
+{
+    QVERIFY(LinkInstallHost::Timing{}.repositoryChangeMs > kRepositoryChangeMs);
 }
 
 void TestLinkInstallHost::turningOnWaitsForSetEnabled()
