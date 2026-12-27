@@ -50,6 +50,8 @@ set(LAUNCHER_SOURCES
     main.cpp
     StartupNotice.h
     StartupNotice.cpp
+    SystemText.h
+    SystemText.cpp
 )
 if(APPLE)
     list(APPEND LAUNCHER_SOURCES
@@ -79,7 +81,9 @@ target_link_libraries(LogosBasecamp PRIVATE
 if(WIN32)
     # Windows GUI subsystem (00000002): zero console window flash on launch (NC-P6-12).
     set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE ON)
-    target_link_libraries(LogosBasecamp PRIVATE ws2_32 advapi32 bcrypt user32)
+    target_link_libraries(LogosBasecamp PRIVATE ws2_32 advapi32 bcrypt shell32 user32)
+    enable_language(RC)
+    target_sources(LogosBasecamp PRIVATE Utf8Program.rc)
 elseif(APPLE)
     target_link_libraries(LogosBasecamp PRIVATE "-framework AppKit" "-framework Carbon")
 elseif(UNIX)

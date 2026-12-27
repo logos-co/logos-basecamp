@@ -42,12 +42,16 @@ let
   # `lcn_trusted_qt_host_v1` in `lcn-qt-host.exe`'s PE export table + install `liblcn-qt-host.dll.a`
   # so `main_ui.dll` (`BASECAMP_LINK_DESIGN_SYSTEM=OFF`) resolves the single in-process `ThemeStore`
   # directly from `lcn-qt-host.exe` on Windows PE (matching Linux/macOS `ENABLE_EXPORTS ON`) [B2-C2].
+  # And its code page is UTF-8, as the launcher's [G1464].
   qtHostWin = logos-qt-host.packages.x86_64-linux.qt-host-windows.overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
+      cp ${../launcher/Utf8Program.rc} Utf8Program.rc
       substituteInPlace CMakeLists.txt \
         --replace-fail \
           'install(TARGETS lcn-qt-host RUNTIME DESTINATION ''${CMAKE_INSTALL_BINDIR})' \
           'target_link_options(lcn-qt-host PRIVATE -Wl,--export-all-symbols)
+    enable_language(RC)
+    target_sources(lcn-qt-host PRIVATE Utf8Program.rc)
     install(TARGETS lcn-qt-host RUNTIME DESTINATION ''${CMAKE_INSTALL_BINDIR} ARCHIVE DESTINATION ''${CMAKE_INSTALL_LIBDIR})'
     '';
   });
@@ -668,6 +672,29 @@ PY
             sub_name, sub_hex = read_subsystem(exe)
             if sub_hex.lower() != "0x2":
                 fail(f"bin/{gui_name} subsystem is {sub_name} ({sub_hex}), expected 0x2 (GUI)")
+
+        # 5a. [G1464] The code page of every program is UTF-8: without that, a person whose folder has an accent or
+        #     another script cannot start Basecamp.
+        def utf8_program(pe: Path):
+            kinds = subprocess.check_output(["llvm-readobj", "--coff-resources", str(pe)], text=True)
+            return "MANIFEST (ID 24)" in kinds and re.search(
+                rb"<activeCodePage[^>]*>UTF-8</activeCodePage>", pe.read_bytes()) is not None
+
+        # These come from core and logosd, which give them theirs in their next rounds: then the name leaves this list.
+        without = {
+            "bin/logosctl.exe", "bin/logosd.exe",
+            "libexec/logos-core/logos-module-host.exe", "libexec/logos-core/logos_keyholder.exe",
+            "libexec/logos-core/logos_remote.exe",
+        }
+        for pe in (p for p in pe_files if p.suffix.lower() == ".exe"):
+            rel = pe.relative_to(bundle).as_posix()
+            if utf8_program(pe) == (rel in without):
+                fail(f"{rel} has a UTF-8 manifest now: take it off the list here" if rel in without
+                     else f"{rel} has no manifest that makes its code page UTF-8 (launcher/Utf8Program.rc)")
+        other = Path("another-code-page.exe")   # the same program, asking for another one
+        other.write_bytes((bin_dir / "LogosBasecamp.exe").read_bytes().replace(b">UTF-8<", b">UTF-7<"))
+        if utf8_program(other):
+            fail("the check of the code page takes a program that asks for another one")
 
         # 6. `lcn-qt-host.exe` PE Export Table retention (`P6-C3`).
         qt_host_exps = read_exports(bin_dir / "lcn-qt-host.exe")

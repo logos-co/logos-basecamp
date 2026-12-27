@@ -17,6 +17,7 @@
 #include "OwnDaemon.h"
 #include "RenewSession.h"
 #include "StartupNotice.h"
+#include "SystemText.h"
 #include "lcn/DaemonCtlClient.h"
 
 #include <lcn/stubcheck.h>
@@ -72,25 +73,8 @@ namespace fs = std::filesystem;
 namespace {
 
 #if defined(_WIN32)
-std::wstring utf8ToWide(const std::string& s) {
-    if (s.empty()) return {};
-    const int need = ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
-    if (need <= 0) return {};
-    std::wstring out(static_cast<std::size_t>(need), L'\0');
-    ::MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), need);
-    return out;
-}
-
-std::string wideToUtf8(const std::wstring& w) {
-    if (w.empty()) return {};
-    const int need = ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
-                                           nullptr, 0, nullptr, nullptr);
-    if (need <= 0) return {};
-    std::string out(static_cast<std::size_t>(need), '\0');
-    ::WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()),
-                          out.data(), need, nullptr, nullptr);
-    return out;
-}
+using logos::launcher::utf8ToWide;
+using logos::launcher::wideToUtf8;
 
 struct WinSelfOnlySec {
     SECURITY_DESCRIPTOR sd{};
@@ -467,8 +451,8 @@ bool ensureDir0700(const fs::path& dir) {
 }
 
 std::string envOr(const char* name, const std::string& fallback) {
-    if (const char* v = std::getenv(name); v && *v) return std::string(v);
-    return fallback;
+    const auto v = logos::launcher::environmentVariable(name);
+    return v && !v->empty() ? *v : fallback;
 }
 
 // What a start did, for the person: in the terminal and in the session's logs.
@@ -557,7 +541,7 @@ std::string lastLine(const fs::path& log) {
 
 }  // namespace
 
-static int startBasecamp(int argc, char** argv) {
+static int startBasecamp(const std::vector<std::string>& args) {
 #if !defined(_WIN32)
     std::signal(SIGCHLD, SIG_DFL);   // ignored, as some programs leave it: no command's end could be read
 #endif
@@ -593,14 +577,14 @@ static int startBasecamp(int argc, char** argv) {
     std::string linkUrl;
     std::set<std::string> startFresh;
 
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
+    for (std::size_t i = 0; i < args.size(); ++i) {
+        const std::string arg = args[i];
         auto needNext = [&](const char* flag) -> std::string {
-            if (i + 1 >= argc) {
+            if (i + 1 >= args.size()) {
                 std::cerr << "LogosBasecamp: missing value for " << flag << "\n";
                 std::exit(2);
             }
-            return argv[++i];
+            return args[++i];
         };
         if (arg == "--help" || arg == "-h") {
             printUsage();
@@ -663,7 +647,7 @@ static int startBasecamp(int argc, char** argv) {
     // [B1-B, G1269] Capture cold-start `kAEGetURL` (`basecamp://`) delivered by LaunchServices
     // when opened as a `.app` bundle, so it is delivered via stdin (`url=@-`) before exiting.
     if (linkUrl.empty() && !configOnly && !relaunchUiGroupMode &&
-        std::getenv("LOGOS_LAUNCHER_NO_AE") == nullptr) {
+        !logos::launcher::environmentVariable("LOGOS_LAUNCHER_NO_AE")) {
         if (auto aeUrl = logos::launcher::captureMacColdStartUrl(150)) {
             linkUrl = std::move(*aeUrl);
         }
@@ -1641,9 +1625,8 @@ static int startBasecamp(int argc, char** argv) {
         // fallback so Qt picks XCB/XWayland cleanly instead of qFatal on missing libqwayland.
         {
             bool forwardQpa = true;
-            if (const char* qpa = std::getenv("QT_QPA_PLATFORM")) {
-                std::string v(qpa);
-                std::string low = v;
+            if (const auto qpa = logos::launcher::environmentVariable("QT_QPA_PLATFORM")) {
+                std::string low = *qpa;
                 for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
                 if (low.rfind("wayland", 0) == 0 &&
                     low.find("xcb") == std::string::npos &&
@@ -1787,8 +1770,7 @@ static int startBasecamp(int argc, char** argv) {
     // In an AppImage the launcher stays in its terminal while the logosd that it began runs, so that Ctrl+C there
     // ends the session. The mount does not need it: the AppImage's runtime unmounts once nobody holds its pipe any
     // more, and logosd inherits that pipe. So a closed terminal ends the launcher alone, and the session goes on.
-    const char* appImageEnv = std::getenv("APPIMAGE");
-    if (ownDaemon.running() && appImageEnv != nullptr && appImageEnv[0] != '\0') {
+    if (ownDaemon.running() && !envOr("APPIMAGE", "").empty()) {
         logos::launcher::leaveHangupAlone();
         notice = {};   // of a link: the window is there, and at the session's end it would come too late
         while (!stopped() && ownDaemon.running()) {
@@ -1804,7 +1786,7 @@ static int startBasecamp(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
-    const int code = startBasecamp(argc, argv);
+    const int code = startBasecamp(logos::launcher::programArguments(argc, argv));
     // Only now, while nothing is held any more: another start need not wait until the person has read it.
     const auto self = selfExecutablePath();
     logos::launcher::showNotice(notice, self ? fs::path(*self).parent_path() : fs::path());
