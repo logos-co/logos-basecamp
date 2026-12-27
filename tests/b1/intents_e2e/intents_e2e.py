@@ -633,10 +633,7 @@ def basecamp():
 
 
 def keep_the_rules():
-    """The rules of prepare() for the next starts, which take over only what is in the person's own file. A Basecamp without
-    its reader keeps what is in the configuration."""
-    if not os.path.exists(APP + "/bin/own-rules-reader" + EXE):
-        return
+    """The rules of prepare() for the next starts, which take over only what is in the person's own file."""
     with open(SESS + "/own-changes", "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
         for app in (APPS, PACKAGES):
             rule = f"policy add-rule --kind=allow --subject-instance=lcn_call --contract={app}"
@@ -681,6 +678,7 @@ class WebServer:
             def log_request(self, code="-", size="-"):
                 asked.append((self.path, int(code)))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+        self.server.shutdown_request = self.server.close_request   # the Python for Windows here has no socket.shutdown
         self.address = "http://127.0.0.1:%d/" % self.server.server_port
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
@@ -717,21 +715,20 @@ def test():
         must("module", "start", "intents_module", "--instance", "intents")
 
     if WINDOWS:
-        @step("a package that has nothing for Windows is listed as such, and an install of it leaves nothing")
+        @step("a package that has nothing for Windows is refused without a sheet, and its row says so from then on")
         def _():
-            r = row(PACKAGES, LINUX_ONLY)
-            print("  ", {k: r[k] for k in ("row_action", "not_available_reason", "installed")})
-            assert (r["row_action"], r["not_available_reason"], r["installed"]) == (5, 3, False), r   # NotAvailable, PlatformMismatch
+            # The catalogue names no systems, so nobody knows it before the package is looked into.
+            def shows():
+                r = row(PACKAGES, LINUX_ONLY)
+                return r["row_action"], r["not_available_reason"], r["installed"]
+            assert shows() == (0, 0, False), row(PACKAGES, LINUX_ONLY)      # Install
+            got = call(PACKAGES, "request_install", {"package": LINUX_ONLY})
+            print("  ", got)
+            assert "incompatible-platform" in got["failure"]["message"], got
+            assert shows() == (5, 3, False), row(PACKAGES, LINUX_ONLY)      # NotAvailable, PlatformMismatch
+            assert not sheets("Install") and not files_below(SESS + "/state/modules", LINUX_ONLY)
             assert row(PACKAGES, PROBE_APP)["not_available_reason"] == 0, row(PACKAGES, PROBE_APP)
-            # The list has no button for it. Asked for all the same, as another program could:
-            ask(PACKAGES, "request_install", LINUX_ONLY)
-            time.sleep(1)
-            if sheets("Install"):
-                answer("Install", "yes")
-            state, words = settled(PACKAGES, LINUX_ONLY)
-            print(f"   {state}: {words}")
-            assert state == 5 and words, (state, words)
-            assert not row(PACKAGES, LINUX_ONLY)["installed"] and not files_below(SESS + "/state/modules", LINUX_ONLY)
+            assert not row(APPS, LINUX_ONLY), "App Manager lists what it could not look into as an app"
 
     @step("App Manager: an install that fails after the yes leaves nothing, and the other manager's request comes next")
     def _():
@@ -825,7 +822,7 @@ def test():
         had, programs, backend = ready(), {pid: program_of(pid) for pid in processes()}, probe_instance()
         if FORM_B:
             ui = window_group()
-            assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and programs[ui["host_pid"]] == "lcn-qt-host", (ui, programs)
+            assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and program_of(ui["host_pid"]) == "lcn-qt-host", ui
         must("module", "stop", PROBE, "--instance", backend)
         ended = until(10, "the backend's process ends", lambda: set(programs) - processes(), every=0.3)
         assert [programs[pid] for pid in ended] == ["logos-module-host"], (ended, programs)
@@ -906,7 +903,7 @@ def test():
         install(SHIPPED, APPS)
         print("   asked of the server:", web.asked)
         assert [code for _, code in web.asked if code in (200, 206)], web.asked
-        web.server.shutdown()
+        # It goes on answering: after the next start App Manager looks into the packages again.
 
     @step("Basecamp again: the app is still there, and opens")
     def _():
