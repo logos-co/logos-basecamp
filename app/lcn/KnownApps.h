@@ -47,6 +47,7 @@ public:
         No,
         Rule,       // a rule of the person's is for a contract of it, and was made without this version
         Contract,   // the same, but the last start saw this version and could not read its contract
+        Version,    // a rule of the person's is for another version of its contract, and no start makes one for this version
         Facts,      // what the rules cover cannot be read, and it was installed in this run, or nobody can say when. Also where
                     // what is installed cannot be read, and only the app's package is known
         List,       // a rule is for a contract of that name, and what is installed cannot be read

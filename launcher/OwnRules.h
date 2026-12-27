@@ -121,9 +121,10 @@ struct OwnRules {
 OwnRules ownRules(const OwnRulesInput& in);
 
 // The contracts of apps that a deny is about, by the contract's name, with every root that the rules were made with. An app
-// that comes with another one is not covered before the next start.
+// that comes with another one is not covered before the next start. `follow`: this start made the rules from the person's
+// lines, for each version that it knows. Else a deny is for the versions that it names, and no start covers another one.
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
-                                                             const std::vector<KnownApp>& apps);
+                                                             const std::vector<KnownApp>& apps, bool follow);
 
 // The modules that a rule lets something control, by the name alone (G295). True: the next start takes the rule out where
 // the app is gone.

@@ -1468,32 +1468,41 @@ void factsThatCannotBeWritten() {
     assert(r.refused.empty() && k.told().denied.empty());
 }
 
-// A session with the app chat, whose contract is denied to the shell. `listed` writes the shell's list of the apps anew.
-struct WithChat : OnDisk {
-    const std::string old = standin::Reader::root(8), unread = standin::Reader::root(9);
-    WithChat() {
-        reader.emplace();
-        renew(Package{});
-        listed(old);
-        put("known-contracts/" + old + ".lcnbd", Bytes{1});
-        installed("1");
-        rule("deny");
-        const auto r = renew(Package{});
-        assert(r.refused.empty() && notCovered(r) == 0 && told().denied.at("chat_ui") == std::set<std::string>{old});
-    }
-    void listed(const std::string& root) {
-        put("known-apps.cbor", logos::ownrules::encodeApps({{"chat", "1", std::string(96u, 'a'), true, {"chat_ui"}, {{"chat_ui", root}}}}));
+// A session with the app chat. `listed` writes the shell's list of the apps anew: the versions in their order, the last one
+// is installed.
+struct HasChat : OnDisk {
+    const std::string old = standin::Reader::root(8);
+    void listed(const std::vector<std::string>& roots) {
+        std::vector<logos::ownrules::SeenApp> apps;
+        for (std::size_t n = 1; n <= roots.size(); ++n)
+            apps.push_back({"chat", std::to_string(n), std::string(96u, 'a'), n == roots.size(), {"chat_ui"}, {{"chat_ui", roots[n - 1u]}}});
+        put("known-apps.cbor", logos::ownrules::encodeApps(apps));
     }
     void installed(const std::string& version) {
         shown = R"({"result":{"instances":[{"instance":"m-1-7","module":"chat_ui","package":{"package":"chat","version":")" + version +
                 R"("},"providers":[],"permission_settings":null,"configuration":null}]}})";
     }
+    static std::ptrdiff_t notCovered(const RenewSession::Outcome& r) {
+        return std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("chat does not open") == 0u; });
+    }
+};
+
+// Its contract is denied to the shell.
+struct WithChat : HasChat {
+    const std::string unread = standin::Reader::root(9);
+    WithChat() {
+        reader.emplace();
+        renew(Package{});
+        listed({old});
+        put("known-contracts/" + old + ".lcnbd", Bytes{1});
+        installed("1");
+        rule("deny");
+        const auto r = renew(Package{});
+        assert(r.refused.empty() && notCovered(r) == 0 && told().denied.at("chat_ui") == std::set<std::string>{old} && told().follow);
+    }
     void rule(const std::string& kind) {
         const std::string line = "policy add-rule --kind=" + kind + " --subject-instance=shell --action=call --contract=chat_ui\n";
         put("own-changes", Bytes(line.begin(), line.end()));
-    }
-    static std::ptrdiff_t notCovered(const RenewSession::Outcome& r) {
-        return std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("chat does not open") == 0u; });
     }
 };
 
@@ -1502,11 +1511,52 @@ void anAppThatNoRuleCovers() {
     // The list was lost and made anew: it has the new version alone, so the name in the line is one that the reader does
     // not know. The app is told nevertheless, at each start.
     WithChat d;
-    d.listed(d.unread);
+    d.listed({d.unread});
     for (int n = 0; n < 2; ++n) {
         const auto r = d.renew(Package{});
         assert(r.refused.empty() && WithChat::notCovered(r) == 1 && d.told().denied.at("chat_ui") == std::set<std::string>{d.old});
     }
+}
+
+// Windows, until the reader is there: nobody makes a rule for another version of the contract. The app stays closed over
+// every start while the rule is there, also where the contract's description can be read.
+void aDenyForAnotherVersion() {
+    using Roots = std::set<std::string>;
+    const std::string next = standin::Reader::root(9);
+    HasChat d;
+    d.renew(Package{});
+    d.listed({d.old});
+    d.put("known-contracts/" + d.old + ".lcnbd", Bytes{1});
+    d.installed("1");
+    d.byHand("deny", "shell", 8);
+    auto r = d.renew(Package{});
+    assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.at("chat_ui") == Roots{d.old} && !d.told().follow);
+
+    d.listed({d.old, next});
+    d.put("known-contracts/" + next + ".lcnbd", Bytes{1});
+    d.installed("2");
+    for (std::uint8_t build = 1; build < 4u; ++build)
+        for (int again = 0; again < 2; ++again) {
+            r = d.renew(Package{.build = build});
+            assert(r.refused.empty() && HasChat::notCovered(r) == 1 && d.told().denied.at("chat_ui") == Roots{d.old});
+            EQ(d.denies("discover"), "shell" + (build == 1u ? "" : "_g" + std::to_string(build)) + "@08 ");
+            assert(std::any_of(r.said.begin(), r.said.end(), [&next](const std::string& s) { return s.find("(--contract=" + next + ")") != std::string::npos; }));
+        }
+    // The two ways that the words name. Given again for this version: it opens, with both rules.
+    const Bytes one = d.get("daemon-config.cbor");
+    d.byHand("deny", "shell_g3", 9);
+    r = d.renew(Package{.build = 3});
+    assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.at("chat_ui") == Roots({d.old, next}));
+    EQ(d.denies("discover"), std::string("shell_g3@08 shell_g3@09 "));
+    // Taken out.
+    Value c = *logos::sdk::cbor::decode(one);
+    std::erase_if(c.find_mut("policy")->find_mut("rules")->items(), [](const Value& rule) {
+        const Value* actions = rule.find("scopes") ? rule.find("scopes")->items().front().find("actions") : nullptr;
+        return rule.find("kind")->text_view() == "deny" && actions && actions->items().front().text_view() == "discover";
+    });
+    d.put("daemon-config.cbor", logos::sdk::cbor::encode(c));
+    r = d.renew(Package{.build = 3});
+    assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.empty() && d.denies("discover").empty());
 }
 
 // Without the facts an app opens that was installed before, whatever version it has by now. So where a rule forbids
@@ -1515,7 +1565,7 @@ void aDenyNeedsTheFacts() {
     const std::string facts = "own-changes-state.cbor";
     const std::vector<std::function<void(WithChat&)>> states = {
         [](WithChat&) {},
-        [](WithChat& d) { d.listed(d.unread); },
+        [](WithChat& d) { d.listed({d.unread}); },
         [](WithChat& d) { fs::remove(d.dir / "known-apps.cbor"); },   // the shell makes it anew in this run
         [](WithChat& d) { d.installed("2"); },                        // updated after the shell's last look
         [](WithChat& d) { d.shown = R"({"result":{"instances":[]}})"; },   // installed, and never set up
@@ -1737,6 +1787,7 @@ int main() {
     theRulesOnDisk();
     factsThatCannotBeWritten();
     anAppThatNoRuleCovers();
+    aDenyForAnotherVersion();
     aDenyNeedsTheFacts();
     anEndAmongTheRules();
     aSessionInUse();

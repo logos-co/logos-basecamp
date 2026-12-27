@@ -400,7 +400,8 @@ OwnRules ownRules(const OwnRulesInput& in) {
     return out;
 }
 
-std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps) {
+std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
+                                                             bool follow) {
     std::map<std::string, std::string> nameOf;   // by root
     for (const KnownApp& a : apps)
         for (const auto& [name, root] : a.contracts) nameOf.emplace(root, name);
@@ -418,6 +419,7 @@ std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<O
         for (const std::string& root : roots)
             if (const auto it = nameOf.find(root); it != nameOf.end()) out[it->second].insert(root);
     }
+    if (!follow) return out;
     // Also the versions that such a rule leaves alone: one of a kept rule, or a method that a new version does not have.
     // Else their app would never open again.
     for (const KnownApp& a : apps)

@@ -87,6 +87,9 @@ StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceName
             case KnownApps::Held::Contract:
                 return StartHeld{app, QStringLiteral("One of your rules is for %1, but Basecamp cannot read what this version of it offers. "
                                                      "It does not open while the rule is there.")};
+            case KnownApps::Held::Version:
+                return StartHeld{app, QStringLiteral("One of your rules is for another version of %1. To open this version, take the rule out with "
+                                                     "logosctl, or give it again for this version, and restart Basecamp.")};
             case KnownApps::Held::Facts:
                 return StartHeld{app, QStringLiteral("Basecamp cannot see whether one of your rules is for %1. Restart Basecamp to open it.")};
             case KnownApps::Held::List:

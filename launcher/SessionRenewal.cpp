@@ -885,12 +885,16 @@ Renewal planRenewal(const RenewalInput& in) {
             if (in.own && !g.record.key.empty()) out.mark.own.push_back(g.record);
             if (g.record.leftOut) out.refusedOwn.push_back(g.shown);
         }
-        out.denied = deniedContracts(out.own.given, out.apps);
+        out.follow = in.own.has_value();
+        out.denied = deniedContracts(out.own.given, out.apps, out.follow);
         for (const KnownApp& a : out.apps)
             for (const auto& [name, root] : a.contracts)
                 if (const auto it = out.denied.find(name); a.there && it != out.denied.end() && it->second.count(root) == 0u)
-                    out.uncovered.push_back(a.origin.package + " does not open: what its version of the contract " + name +
-                                            " says cannot be read, so your rules for " + name + " do not cover it");
+                    out.uncovered.push_back(
+                        a.origin.package + " does not open: " +
+                        (out.follow ? "what its version of the contract " + name + " says cannot be read, so your rules for " + name + " do not cover it"
+                                    : "your rules for the contract " + name + " are for another version of it. Take them out with logosctl, "
+                                      "or give them again for this version (--contract=" + root + "), and restart Logos Basecamp"));
     };
     out.mark.held = finish(settings, rulesGiven());
     out.write = out.mark.held != in.held;

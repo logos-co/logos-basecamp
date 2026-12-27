@@ -180,6 +180,7 @@ Bytes RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& 
     state.taken = static_cast<std::uint32_t>(plan.taken.size());
     state.gone = static_cast<std::uint32_t>(plan.rulesByHand);
     state.backAgain = static_cast<std::uint32_t>(plan.backAgain.size());
+    state.follow = plan.follow;
     state.denied = plan.denied;
     state.controlled = controlledModules(plan.own.given);
     Bytes bytes;

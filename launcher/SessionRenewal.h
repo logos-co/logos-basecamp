@@ -99,12 +99,13 @@ struct Renewal {
     // The person's own access rules. `addToOwn` goes into the file before the configuration is set: deny rules that
     // somebody gave the session in another way.
     OwnRules own;
+    bool follow = true;                    // the rules are made from the person's lines, so a version that comes later gets them
     std::map<std::string, std::set<std::string>> denied;   // deniedContracts()
     std::vector<KnownApp> apps;            // what the reader of the store and `known-apps` gave, if a line needed it
     std::vector<OwnBlock> addToOwn;
     std::vector<std::string> taken;        // the lines in it
     std::vector<std::string> refusedOwn;   // rules that logosd's own check does not take; they do not hold
-    std::vector<std::string> uncovered;    // apps that the shell holds back, since nobody can read what their contract says
+    std::vector<std::string> uncovered;    // apps that the shell holds back, since no rule could be made for their contract
     std::vector<std::string> byName;       // a line for each rule that had to be kept whole and can be said with names now
     std::vector<std::string> gone;         // rules that allow something and that no package wrote: they do not hold any more
     std::vector<std::string> backAgain;    // the package's own that somebody had taken out, each as the deny line for it
@@ -134,7 +135,7 @@ struct RenewalInput {
     // Every app that the session has or had; asked only for a rule that names one. `names`: this package's.
     std::function<std::optional<std::vector<KnownApp>>(const OwnNames& names, std::string* why)> apps;
     // The person's own rules (OwnRulesReader.h). Without a reader the file is not looked at, and a deny that somebody gave
-    // the session is carried over as it stands.
+    // the session is carried over as it stands. It does not follow an update of the app then, so the app stays closed.
     struct OwnReader {
         // The lines of the file, and after them those of `add`. `names`: this package's.
         std::function<std::optional<std::vector<OwnLine>>(const OwnNames& names, const std::vector<OwnBlock>& add, std::string* why)> lines;

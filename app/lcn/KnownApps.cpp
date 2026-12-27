@@ -257,6 +257,7 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
         for (const auto& [name, root] : one.app.contracts) {
             const auto covered = m_facts->denied.find(name);
             if (covered == m_facts->denied.end() || covered->second.count(root) != 0u) continue;
+            if (!m_facts->follow) return {Held::Version, one.app.package};
             if (inThisRun) return {Held::Rule, one.app.package};
             out = {Held::Contract, one.app.package};
         }

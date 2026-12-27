@@ -300,6 +300,9 @@ Matches `launcher/main.cpp`:
   - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
 - **"Left out, since this version does not take what was set", after an update:**
   - What a person set on a built-in part (`logosctl config stage`, `permissions set`, or in Settings) goes over to the updated one, one key or permission at a time. This version does not know the named one, or takes other values for it. For a setting the version's own value holds now, and a permission is denied. Set it again if you need it. A later version that takes the former value has it back.
+- **"One of your rules is for another version of …" (Windows):**
+  - A rule that forbids something about an app names one version of the app's contract. On Linux and macOS each start makes it anew for the versions that came since. On Windows nothing does that yet, so an app that came with another version of its contract stays closed while the rule is there.
+  - `logs\launcher.log` names the app, the contract and its root. While Basecamp runs, take the rule out (`logosctl --session-dir <dir> policy show`, then `policy remove-rule --index <n>`), or give it again for this version (`policy add-rule --kind deny … --contract <root>`). Then restart Basecamp.
 - **"The settings of … cannot be read":**
   - An update reads them before it changes anything, so that no restriction is lost. The message has `logosctl`'s reason; `logosctl --session-dir <dir> state show` gives the same answer.
 - **"logosd ended", after an update:**

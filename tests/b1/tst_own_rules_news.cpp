@@ -81,6 +81,14 @@ void whichStartIsHeldBack() {
     assert(held && held->app == QLatin1String("logos-chat-ui"));
     assert(held->ofTheOpened() == QLatin1String("One of your rules is for this app. Restart Basecamp to open it."));
     assert(held->byName() == QLatin1String("One of your rules is for logos-chat-ui. Restart Basecamp to open it."));
+    // Where no start makes the rules anew, the words promise nothing of a restart alone.
+    rules.follow = false;
+    s.facts(rules);
+    assert(logos::lcn::guardOf(s.apps(), kNames)(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {})->byName() ==
+           QLatin1String("One of your rules is for another version of logos-chat-ui. To open this version, take the rule out with logosctl, or give "
+                         "it again for this version, and restart Basecamp."));
+    rules.follow = true;
+    s.facts(rules);
     // The Runtime's list of modules has no package.
     assert(guard(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {}));
     assert(!guard(QStringLiteral("mail-1"), QStringLiteral("mail"), {}, {}));

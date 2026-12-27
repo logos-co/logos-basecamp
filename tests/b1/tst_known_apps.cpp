@@ -91,10 +91,11 @@ struct Session {
         index();
         return folder;
     }
-    void rules(const std::map<std::string, std::set<std::string>>& denied) {
+    void rules(const std::map<std::string, std::set<std::string>>& denied, bool follow = true) {
         State s;
         s.at = "today";
         s.denied = denied;
+        s.follow = follow;
         put(dir / kMark, {1});
         put(dir / kState, encodeState(s));
     }
@@ -251,6 +252,14 @@ void whichAppIsHeld() {
     // A rule for a contract whose former version nobody knows any more holds it too.
     s.rules({{"chat", {}}});
     assert(s.apps(start).held("logos-chat-ui", "1.0.0", "chat").held == Held::Contract);
+
+    // Rules that no start makes anew: another start helps neither the version of this run nor one from before.
+    s.rules({{"chat", {root(8)}}}, false);
+    for (const std::int64_t when : {120'000, -120'000}) {
+        later(when);
+        assert(s.apps(start).held("logos-chat-ui", "2.0.0", "chat").held == Held::Version);
+        assert(s.apps(start).held("logos-chat-ui", "1.0.0", "chat").held == Held::No);
+    }
 
     // By its module: the answer has the app's name.
     assert(s.apps(start).held("", "", "chat").package == "logos-chat-ui");

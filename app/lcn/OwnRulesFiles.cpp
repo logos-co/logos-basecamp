@@ -138,6 +138,7 @@ Bytes encodeState(const State& s) {
         entry("back_again", Value::uint(s.backAgain)),
         entry("controlled", Value::map(std::move(controlled))),
         entry("denied", Value::map(std::move(denied))),
+        entry("follow", Value::boolean(s.follow)),
         entry("form", Value::uint(kForm)),
         entry("gone", Value::uint(s.gone)),
         entry("refused", Value::uint(s.lasting.refused)),
@@ -148,7 +149,7 @@ Bytes encodeState(const State& s) {
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     const auto v = logos::sdk::cbor::decode(bytes);
     if (!v) return std::nullopt;
-    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "form", "gone", "refused", "taken"});
+    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "refused", "taken"});
     file.require(file.count("form") == kForm);
     State s;
     s.at = file.text("at");
@@ -164,6 +165,9 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     s.taken = file.count("taken");
     s.gone = file.count("gone");
     s.backAgain = file.count("back_again");
+    const Value* follow = v->find("follow");
+    file.require(follow && follow->is(Kind::Bool));
+    s.follow = follow && follow->is(Kind::Bool) && follow->as_bool();
     for (const Entry& e : file.entries("denied")) {
         if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Array)) return std::nullopt;
         auto& roots = s.denied[std::string(e.key.text_view())];

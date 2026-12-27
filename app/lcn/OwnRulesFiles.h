@@ -68,6 +68,8 @@ struct State {
     std::uint32_t taken = 0;       // forbids something and was not in `own-changes`: it is there now
     std::uint32_t gone = 0;        // allowed something and was not in `own-changes`: it does not hold any more
     std::uint32_t backAgain = 0;   // rules of Basecamp that somebody had taken out
+    // Whether a start makes the rules anew for a version of an app that comes later. Else they stay as they were given.
+    bool follow = true;
     // The contracts of apps that a rule of the person's forbids something about, by name, with every version that the
     // launcher knew when it made the rules. One with another root came later, and no rule covers it yet.
     std::map<std::string, std::set<std::string>> denied;
