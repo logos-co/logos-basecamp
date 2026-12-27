@@ -28,16 +28,7 @@ New-Item -ItemType Directory -Force $sess, $user | Out-Null
 # 1. Cross-compiled Windows unit tests (P6-C6 peer SID + stdin pipe, O11 dialog, Form B quit wire)
 if ($TestsDir -ne "") {
     Write-Host "=== 1. Native Windows B1 unit tests (P6-C6, O11, Form B) ==="
-    foreach ($t in @("tst_link_activation.exe", "tst_trusted_dialogs.exe", "tst_form_b_trusted_dialog.exe")) {
-        $srcExe = Join-Path $TestsDir $t
-        if (-not (Test-Path $srcExe)) { throw "Missing test binary: $srcExe" }
-        $dstExe = Join-Path $binDir $t
-        Copy-Item -Force $srcExe $dstExe
-        Write-Host "--- Running $t ---"
-        $env:QT_QPA_PLATFORM = "offscreen"
-        & $dstExe
-        if ($LASTEXITCODE -ne 0) { throw "$t failed with exit code $LASTEXITCODE" }
-    }
+    & (Join-Path $PSScriptRoot "run-basecamp-win-units.ps1") -BundleDir $BundleDir -TestsDir $TestsDir -WorkDir (Join-Path $WorkDir "units")
 }
 
 # 2. Live Windows Form B "ui" group launch via LogosBasecamp.exe
