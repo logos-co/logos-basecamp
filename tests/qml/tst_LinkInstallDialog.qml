@@ -214,9 +214,15 @@ TestCase {
         return out;
     }
 
+    // The flow's `state`, and its `progress` in the state for brevity.
+    function show(dlg, state) {
+        dlg.progress = state.progress || ({});
+        dlg.linkState = state;
+    }
+
     function openWith(state) {
         var dlg = make();
-        dlg.linkState = state;
+        show(dlg, state);
         tryVerify(function () {
             return dlg.opened;
         }, 3000);
@@ -242,9 +248,9 @@ TestCase {
         compare(dlg.title, "Opening a link");
         verify(find(dlg, "linkInstallSpinner").visible);
         compare(shownButtons(dlg), ["Cancel"]);
-        dlg.linkState = {
+        show(dlg, {
             phase: "idle"
-        };
+        });
         tryVerify(function () {
             return !dlg.visible;
         }, 3000);
@@ -337,7 +343,7 @@ TestCase {
         verify(!button(dlg, "linkInstallConfirm").enabled);
         verify(!button(dlg, "linkInstallRepositoryOnly").enabled);
         state = readyState([testCase.appA], true);
-        dlg.linkState = state;
+        show(dlg, state);
         verify(button(dlg, "linkInstallConfirm").enabled);
         dlg.destroy();
     }
@@ -598,7 +604,7 @@ TestCase {
         waitFor(dlg, "linkInstallApp_a_ui");
         compare(waitFor(dlg, "linkInstallRepositoryTitle").text, "Repository");
         compare(waitFor(dlg, "linkInstallAppsTitle").text, "App");
-        dlg.linkState = readyState([testCase.appA, testCase.appC], false);
+        show(dlg, readyState([testCase.appA, testCase.appC], false));
         tryCompare(find(dlg, "linkInstallAppsTitle"), "text", "Apps");
         var results = {
             phase: "results",
@@ -616,16 +622,16 @@ TestCase {
                 ]
             }
         };
-        dlg.linkState = results;
+        show(dlg, results);
         compare(waitFor(dlg, "linkInstallResultRepositoryTitle").text, "Repository");
         compare(waitFor(dlg, "linkInstallResultAppsTitle").text, "App");
         verify(!find(dlg, "linkInstallRepositoryTitle").visible);
         // Only the apps part: no titles.
-        dlg.linkState = Object.assign({}, results, {
+        show(dlg, Object.assign({}, results, {
             progress: Object.assign({}, results.progress, {
                 added: false
             })
-        });
+        }));
         tryVerify(function () {
             return !find(dlg, "linkInstallResultAppsTitle").visible;
         }, 2000, "no lone title");
@@ -825,13 +831,13 @@ TestCase {
         var dlg = openWith(working);
         waitFor(dlg, "linkInstallItemState_a_ui");
         verify(!find(dlg, "linkInstallAnotherLink").visible);
-        dlg.linkState = Object.assign({}, working, {
+        show(dlg, Object.assign({}, working, {
             anotherLink: true
-        });
+        }));
         var notice = waitFor(dlg, "linkInstallAnotherLink");
         compare(notice.message, "Another link was opened. Open it again once this install is done.");
         // Done installing: the link can be opened again now.
-        dlg.linkState = Object.assign({}, working, {
+        show(dlg, Object.assign({}, working, {
             phase: "results",
             anotherLink: true,
             progress: {
@@ -845,7 +851,7 @@ TestCase {
                     }
                 ]
             }
-        });
+        }));
         tryCompare(find(dlg, "linkInstallAnotherLink"), "message", "Another link was opened while this was installing. Open it again now.");
         verify(find(dlg, "linkInstallAnotherLink").visible);
         compare(dismissedSpy.count, 0);
@@ -860,9 +866,9 @@ TestCase {
         var dlg = openWith(ready);
         waitFor(dlg, "linkInstallApp_a_ui");
         verify(!find(dlg, "linkInstallAnotherLink").visible);
-        dlg.linkState = Object.assign({}, ready, {
+        show(dlg, Object.assign({}, ready, {
             anotherLink: true
-        });
+        }));
         var notice = waitFor(dlg, "linkInstallAnotherLink");
         compare(notice.message, "Another link was opened. Open it again once you've answered this one.");
         compare(find(dlg, "linkInstallSourceName").text, "Example Apps");
@@ -897,18 +903,18 @@ TestCase {
             host: "other.example",
             displayName: "Other Apps"
         });
-        dlg.linkState = {
+        show(dlg, {
             phase: "loading",
             repository: {
                 url: other.url,
                 host: other.host
             }
-        };
+        });
         verify(dlg.visible);
         compare(dlg.title, "Opening a link");
-        dlg.linkState = readyState([Object.assign({}, testCase.appB, {
+        show(dlg, readyState([Object.assign({}, testCase.appB, {
                 checked: true
-            })], true, other);
+            })], true, other));
         compare(dlg.title, "Install B?");
         compare(find(dlg, "linkInstallSourceName").text, "Other Apps");
         compare(dlg.checkedNames, ["b_ui"]);
@@ -1166,9 +1172,9 @@ TestCase {
         // The backend closes it: its phase goes back to idle (see
         // link_install_flow_test openClosesTheDialog), and the dialog goes
         // without a second answer.
-        dlg.linkState = {
+        show(dlg, {
             phase: "idle"
-        };
+        });
         tryVerify(function () {
             return !dlg.visible;
         }, 2000, "closed after Open");
@@ -1360,7 +1366,7 @@ TestCase {
         var dlg = openWith(readyState([testCase.appA], false, many));
         var line = waitFor(dlg, "linkInstallUnlisted");
         verify(line.text.indexOf("2950 more apps") === 0, line.text);
-        dlg.linkState = readyState([testCase.appA], false);
+        show(dlg, readyState([testCase.appA], false));
         tryVerify(function () {
             return !find(dlg, "linkInstallUnlisted").visible;
         }, 2000, "none left out, nothing said");

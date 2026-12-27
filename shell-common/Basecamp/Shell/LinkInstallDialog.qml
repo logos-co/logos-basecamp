@@ -27,9 +27,9 @@ import Basecamp.Installer
 // card (Open for those installed, the reason for the rest). Hide lets the
 // installs go on in Applications, and a toast says how they ended.
 //
-// DATA IN, SIGNALS OUT (G4). `linkState` is LinkInstallFlow::state(); the
-// dialog opens while its phase is anything but "idle" and closes when it goes
-// back. It decides nothing: the button sends the ticked names, and the backend
+// DATA IN, SIGNALS OUT (G4). `linkState` and `progress` are LinkInstallFlow's
+// (backend.linkInstall); the dialog opens while the phase is anything but
+// "idle" and closes when it goes back. It decides nothing: the button sends the ticked names, and the backend
 // checks them again against what it offered.
 //
 // EVERY STRING HERE IS EITHER BASECAMP'S OR LABELLED AS THE REPOSITORY'S (G1).
@@ -44,6 +44,9 @@ IntentDialog {
     property var linkState: ({
             phase: "idle"
         })
+    // How the installs go, apart from the rest: it changes with every
+    // download's bytes, and the app rows needn't be built again for that.
+    property var progress: ({})
     readonly property string phase: (linkState && linkState.phase) || "idle"
     // For tests: the names the button would send.
     readonly property var checkedNames: d.checkedNames
@@ -58,7 +61,7 @@ IntentDialog {
     signal applicationsRequested
 
     // The words for what the backend reports outside the dialog, so they
-    // live with the rest (G11). `outcome` is linkInstallEnded's: {ok,
+    // live with the rest (G11). `outcome` is LinkInstallFlow::ended()'s: {ok,
     // repository, repositoryOnly, repositoryError, repositoryErrorDetail,
     // chosen, installed, notInstalled, only}. Returns {title, message}.
     function endedWords(outcome) {
@@ -88,7 +91,8 @@ IntentDialog {
         };
     }
 
-    // Why a link wasn't opened (linkInstallRefused's reason), for a toast.
+    // Why a link wasn't opened (LinkInstallFlow::refused()'s reason), for a
+    // toast.
     function refusalWords(reason) {
         switch (reason) {
         case "address":
@@ -214,7 +218,7 @@ IntentDialog {
 
         readonly property var repository: (root.linkState && root.linkState.repository) || ({})
         readonly property var apps: (root.linkState && root.linkState.apps) || []
-        readonly property var progress: (root.linkState && root.linkState.progress) || ({})
+        readonly property var progress: root.progress || ({})
         readonly property var items: d.progress.items || []
         readonly property bool hidden: !!d.progress.hidden
         readonly property bool added: !!d.repository.added

@@ -29,8 +29,14 @@
 // and their results, but the person may hide it and the installs go on, so
 // the work is not the view's. Every module call it needs comes in through
 // Host, so the whole of it is tested without modules.
+//
+// It is also the link dialog's part of Basecamp's API: the shell reads it as
+// `backend.linkInstall`, shows `state` and `progress`, and answers with its
+// methods.
 class LinkInstallFlow : public QObject {
     Q_OBJECT
+    Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap progress READ progress NOTIFY progressChanged)
 public:
     // What the flow asks of Basecamp. Every member must be set.
     struct Host {
@@ -144,34 +150,35 @@ public:
     //               "upgrade" or "downgrade") or "outside"; `optional` the
     //               names of packages it can also use
     //   judging     some app's trust is still being checked
-    //   progress    in working and results: {step ("adding", "listing",
-    //               "installing", ""), hidden, repositoryOnly, added,
-    //               repositoryError ("", "timeout" or "failed"),
-    //               repositoryErrorDetail, items: [{name, displayName,
-    //               version, state, reason, error, fraction, received, total,
-    //               iconSource}]}; state "waiting", "installing",
-    //               "installed", "failed" or "skipped"; `iconSource` is the
-    //               installed copy's icon
     QVariantMap state() const { return m_state; }
+    // In working and results, else {}: {step ("adding", "listing",
+    // "installing", ""), hidden, repositoryOnly, added, repositoryError ("",
+    // "timeout" or "failed"), repositoryErrorDetail, items: [{name,
+    // displayName, version, state, reason, error, fraction, received, total,
+    // iconSource}]}; state "waiting", "installing", "installed", "failed" or
+    // "skipped"; `iconSource` is the installed copy's icon. Apart from
+    // `state`: a download reports here many times a second, and the lists
+    // don't go to the dialog again for it.
+    QVariantMap progress() const { return m_progress; }
 
     // The person's click, with the names checked. False when refused (G3): a
     // name the dialog did not offer as available, one whose trust is not
     // judged, more than kMaxLinkApps, not `ready`, or nothing to do. Nothing
     // happens then.
-    bool confirm(const QStringList& names);
+    Q_INVOKABLE bool confirm(const QStringList& names);
     // Escape or Cancel: before the click nothing changes; while working it
     // hides the dialog; on the results it closes them.
-    void cancel();
+    Q_INVOKABLE void cancel();
     // `unreachable` only: read the repository again.
-    void retry();
+    Q_INVOKABLE void retry();
     // While working: the dialog goes, the installs go on, and a notice says
     // how they ended.
     void hide();
     // Opens `name`, only an app this dialog shows as installed, and the
     // dialog goes: it closes, or while others still install it hides.
-    bool openApp(const QString& name);
+    Q_INVOKABLE bool openApp(const QString& name);
     // Applications to the front; the results close.
-    void showApplications();
+    Q_INVOKABLE void showApplications();
 
     // What Basecamp sees while the installs run: a package's bytes, and that
     // the installed packages (or the apps among them) were read again.
@@ -184,6 +191,7 @@ public:
 
 signals:
     void stateChanged();
+    void progressChanged();
     // The installs ended while the dialog was hidden, for a notice: {ok,
     // repository (its name as shown), repositoryOnly, repositoryError,
     // repositoryErrorDetail, chosen, installed, notInstalled (names as
@@ -211,10 +219,11 @@ private:
     // there was nothing to hide.
     bool setHidden();
     void setProgress(const QVariantMap& progress);
-    QVariantMap progress() const { return m_state.value(QStringLiteral("progress")).toMap(); }
+    void setIdle();
 
     Host m_host;
     QVariantMap m_state;
+    QVariantMap m_progress;
     QString m_url;             // the link's, normalised: what is read
     QString m_repositoryUrl;   // what Basecamp has it under: as added, else m_url
     QStringList m_requested;

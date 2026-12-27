@@ -250,15 +250,14 @@ QString phaseOf(const LinkInstallFlow& flow)
 
 QVariantMap itemOf(const LinkInstallFlow& flow, const QString& name)
 {
-    for (const QVariant& v : flow.state().value(QStringLiteral("progress")).toMap()
-                                 .value(QStringLiteral("items")).toList())
+    for (const QVariant& v : flow.progress().value(QStringLiteral("items")).toList())
         if (v.toMap().value(QStringLiteral("name")).toString() == name) return v.toMap();
     return {};
 }
 
 QVariantMap progressOf(const LinkInstallFlow& flow)
 {
-    return flow.state().value(QStringLiteral("progress")).toMap();
+    return flow.progress();
 }
 
 QStringList namesOf(const QVariantList& rows)
@@ -322,6 +321,7 @@ private slots:
     void detailsComeFromTheIndex();
     void resultsSayWhatHappenedToEachApp();
     void progressFollowsDownloadsAndWhatIsInstalled();
+    void aDownloadsProgressSendsNoRows();
     void aSharedPackageCountsForTheFirstThatNeedsIt();
     void hiddenInstallsEndInANotice();
     void cancelWhileWorkingHides();
@@ -1284,6 +1284,22 @@ void TestLinkInstallFlow::progressFollowsDownloadsAndWhatIsInstalled()
     fake.pendingHandOff();
     QCOMPARE(phaseOf(flow), QStringLiteral("results"));
     QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("installed"));
+}
+
+// Every chunk of a download reports here: the dialog's lists (each app with
+// each package it brings) aren't sent again for it.
+void TestLinkInstallFlow::aDownloadsProgressSendsNoRows()
+{
+    Fake fake;
+    fake.serveStandardRepository();
+    fake.deferHandOff = true;
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("a_ui")}));
+    QSignalSpy rows(&flow, &LinkInstallFlow::stateChanged);
+    for (int i = 1; i <= 100; ++i) flow.packageProgress(QStringLiteral("a_ui"), i, 100);
+    QCOMPARE(rows.count(), 0);
+    QVERIFY(itemOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("fraction")).toDouble() > 0.8);
 }
 
 // An installed copy no app of the link can use: what would come in its place

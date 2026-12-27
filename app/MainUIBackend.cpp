@@ -16,7 +16,7 @@
 #include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
 #include "links/LinkInstallFlow.h"
-#include "links/LinkInstallHost.h"
+#include "links/LinkInstallWiring.h"
 #include "UIPluginPresenter.h"
 #include "intents/IntentsModuleHost.h"
 #include "AppsModel.h"
@@ -518,6 +518,7 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
 // The services first: their hosts read the managers, which emit as they go.
 MainUIBackend::~MainUIBackend()
 {
+    delete m_linkInstall;
     delete m_home;
     delete m_settings;
     delete m_frame;
@@ -587,6 +588,7 @@ void MainUIBackend::beginShutdown()
 QObject* MainUIBackend::settings() const { return m_settings; }
 QObject* MainUIBackend::home() const { return m_home; }
 QObject* MainUIBackend::frame() const { return m_frame; }
+QObject* MainUIBackend::linkInstall() const { return m_linkInstall; }
 
 // --- Manager delegations ---------------------------------------------------
 //
@@ -773,100 +775,17 @@ void MainUIBackend::wireIntents()
         });
     }
 
-    wireLinkInstall();
+    // Links that add a repository and install apps (#626); without a catalogue
+    // there is nothing to install from.
+    if (m_hostProfile.packageCatalog && m_packageCoordinator && m_uiPluginManager) {
+        m_linkInstall = makeLinkInstallFlow(m_packageCoordinator, m_uiPluginManager, m_frame, m_intentsHost, this);
+        m_linkRequests->setAddAndInstallHandler([this](const QString& repository, const QStringList& apps) {
+            m_linkInstall->start(repository, apps);
+        });
+    }
 
     rebuildIntentRegistry();
     m_intentRegistryBootstrapped = true;
-}
-
-// ── Links that add a repository and install apps ────────────────────────────
-//
-// #626. The flow is LinkInstallFlow's and its waits LinkInstallHost's; this
-// hands them Basecamp's calls.
-void MainUIBackend::wireLinkInstall()
-{
-    if (!m_hostProfile.packageCatalog || !m_packageCoordinator) return;   // nothing to install from
-
-    PackageCoordinator* packages = m_packageCoordinator;
-    LinkInstallHost::Needs needs;
-    needs.whenCatalogLoaded = [packages](std::function<void()> then) { packages->whenCatalogLoaded(std::move(then)); };
-    needs.repositories = [packages]() { return packages->repositories(); };
-    needs.installedVersion = [packages](const QString& name) { return packages->installedVersionOf(name); };
-    needs.installedIcon = [this](const QString& name) {
-        return m_uiPluginManager ? m_uiPluginManager->pluginIconUrl(name) : QString();
-    };
-    needs.judge = [packages](const QVariantMap& plans, std::function<void(const QVariantMap&)> done) {
-        packages->judgeLinkApps(plans, std::move(done));
-    };
-    needs.addRepository = [packages](const QString& url) { packages->addRepository(url); };
-    needs.enableRepository = [packages](const QString& url) { packages->setRepositoryEnabled(url, true); };
-    needs.catalogLists = [packages](const QString& url, const QString& name) { return packages->catalogLists(url, name); };
-    needs.refreshCatalogs = [packages]() { packages->refreshCatalogs(); };
-    needs.approve = [packages](const QString& url, const QVariantMap& shown) { packages->approveLinkInstalls(url, shown); };
-    needs.revoke = [packages](const QString& url) { packages->revokeLinkApproval(url); };
-    // Basecamp's own request, not a link's (asLink false): the person
-    // confirmed in Basecamp's dialog, and App Manager takes a batch only from
-    // Basecamp. The deep-link invariant (a link submits under its own name)
-    // holds for the link itself; see docs/app-to-app-intents.md.
-    needs.request = [this](const QString& intent, const QVariantMap& params,
-                           std::function<void(const QVariantMap&)> done) {
-        if (!m_intentsHost) {
-            done({{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("unavailable")}});
-            return;
-        }
-        m_intentsHost->shellRequest(intent, params, /*asLink=*/false, std::move(done));
-    };
-    needs.showApps = [this]() { m_frame->goTo(ShellSection::AppManager); };
-    needs.openApp = [packages](const QString& name) { packages->openApp(name, {}, true); };
-
-    m_linkHost = new LinkInstallHost(std::move(needs), this);
-    connect(packages, &PackageCoordinator::repositoryOperationCompleted,
-            m_linkHost, &LinkInstallHost::repositoryOperationCompleted);
-    m_linkInstall = new LinkInstallFlow(m_linkHost->host(), this);
-    reemit(m_linkInstall, &LinkInstallFlow::stateChanged, this, &MainUIBackend::linkInstallChanged);
-    reemit(m_linkInstall, &LinkInstallFlow::ended, this, &MainUIBackend::linkInstallEnded);
-    reemit(m_linkInstall, &LinkInstallFlow::refused, this, &MainUIBackend::linkInstallRefused);
-    // What Basecamp sees of the installs, for the dialog's progress.
-    connect(packages, &PackageCoordinator::packageDownloadProgress,
-            m_linkInstall, &LinkInstallFlow::packageProgress);
-    connect(packages, &PackageCoordinator::installedPackagesRead,
-            m_linkInstall, [this]() { m_linkInstall->installedChanged(); });
-    if (m_uiPluginManager)
-        connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
-                m_linkInstall, &LinkInstallFlow::installedChanged);
-    m_linkRequests->setAddAndInstallHandler([this](const QString& repository, const QStringList& apps) {
-        m_linkInstall->start(repository, apps);
-    });
-}
-
-QVariantMap MainUIBackend::linkInstall() const
-{
-    return m_linkInstall ? m_linkInstall->state() : QVariantMap{{QStringLiteral("phase"), QStringLiteral("idle")}};
-}
-
-bool MainUIBackend::confirmLinkInstall(const QStringList& names)
-{
-    return m_linkInstall && m_linkInstall->confirm(names);
-}
-
-void MainUIBackend::dismissLinkInstall()
-{
-    if (m_linkInstall) m_linkInstall->cancel();
-}
-
-bool MainUIBackend::openLinkInstallApp(const QString& name)
-{
-    return m_linkInstall && m_linkInstall->openApp(name);
-}
-
-void MainUIBackend::showApplicationsFromLink()
-{
-    if (m_linkInstall) m_linkInstall->showApplications();
-}
-
-void MainUIBackend::retryLinkInstall()
-{
-    if (m_linkInstall) m_linkInstall->retry();
 }
 
 int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& intent,

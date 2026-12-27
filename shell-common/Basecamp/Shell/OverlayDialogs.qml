@@ -178,12 +178,34 @@ Item {
     // (#626): its state in, the answers out.
     LinkInstallDialog {
         id: linkInstallDialog
-        linkState: backend.linkInstall
-        onConfirmed: function(names) { backend.confirmLinkInstall(names); }
-        onDismissed: backend.dismissLinkInstall()
-        onRetryRequested: backend.retryLinkInstall()
-        onOpenRequested: function(name) { backend.openLinkInstallApp(name); }
-        onApplicationsRequested: backend.showApplicationsFromLink()
+
+        // LinkInstallFlow; null in a Basecamp without a package catalogue,
+        // where nothing ever opens this.
+        readonly property var service: backend.linkInstall
+
+        linkState: service ? service.state : ({ phase: "idle" })
+        progress: service ? service.progress : ({})
+        onConfirmed: function(names) { service.confirm(names); }
+        onDismissed: service.cancel()
+        onRetryRequested: service.retry()
+        onOpenRequested: function(name) { service.openApp(name); }
+        onApplicationsRequested: service.showApplications()
+    }
+
+    Connections {
+        target: linkInstallDialog.service
+
+        // The installs a link started ended while its dialog was hidden: the
+        // backend says what happened, the dialog words it.
+        function onEnded(outcome) {
+            const words = linkInstallDialog.endedWords(outcome);
+            shellToasts.showLinkInstallEnded(words.title, words.message, !!outcome.ok);
+        }
+
+        // A link the flow wouldn't open, and why, in the dialog's words.
+        function onRefused(reason) {
+            shellToasts.showLinkFailed(linkInstallDialog.refusalWords(reason));
+        }
     }
 
     ConfirmationDialog {
@@ -231,18 +253,6 @@ Item {
 
         function onLinkFailed(reason) {
             shellToasts.showLinkFailed(reason);
-        }
-
-        // The installs a link started ended while its dialog was hidden: the
-        // backend says what happened, the dialog words it.
-        function onLinkInstallEnded(outcome) {
-            const words = linkInstallDialog.endedWords(outcome);
-            shellToasts.showLinkInstallEnded(words.title, words.message, !!outcome.ok);
-        }
-
-        // A link the flow wouldn't open, and why, in the dialog's words.
-        function onLinkInstallRefused(reason) {
-            shellToasts.showLinkFailed(linkInstallDialog.refusalWords(reason));
         }
 
         function onIntentInstallOffered(intent, candidates, details) {

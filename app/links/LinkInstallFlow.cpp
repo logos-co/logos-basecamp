@@ -210,6 +210,7 @@ bool LinkInstallFlow::start(const QString& repositoryUrl, const QStringList& app
         {QStringLiteral("apps"), QVariantList{}},
     };
     emit stateChanged();
+    setProgress({});   // of the results it replaced
 
     const quint64 epoch = m_epoch;
     QPointer<LinkInstallFlow> self(this);
@@ -227,6 +228,13 @@ void LinkInstallFlow::setPhase(const QString& phase, const QString& reason, cons
     emit stateChanged();
 }
 
+void LinkInstallFlow::setIdle()
+{
+    m_state = {{QStringLiteral("phase"), kIdle}};
+    emit stateChanged();
+    setProgress({});
+}
+
 void LinkInstallFlow::abortFetch()
 {
     if (const auto abort = std::exchange(m_abortFetch, {})) abort();
@@ -234,8 +242,9 @@ void LinkInstallFlow::abortFetch()
 
 void LinkInstallFlow::setProgress(const QVariantMap& progress)
 {
-    m_state.insert(QStringLiteral("progress"), progress);
-    emit stateChanged();
+    if (progress == m_progress) return;
+    m_progress = progress;
+    emit progressChanged();
 }
 
 void LinkInstallFlow::read()
@@ -652,7 +661,8 @@ bool LinkInstallFlow::confirm(const QStringList& picked)
                              {key("state"), kSkipped}, {key("reason"), status},
                              {key("error"), QString()}, {key("fraction"), 0.0}};
     }
-    m_state.insert(key("progress"), QVariantMap{
+    ++m_epoch;
+    setProgress({
         {key("step"), add || enable ? QStringLiteral("adding") : QStringLiteral("installing")},
         {key("hidden"), false},
         {key("repositoryOnly"), names.isEmpty()},
@@ -662,7 +672,6 @@ bool LinkInstallFlow::confirm(const QStringList& picked)
         {key("repositoryErrorDetail"), QString()},
         {key("items"), items},
     });
-    ++m_epoch;
     setPhase(kWorking);
     carryOut(names, add, enable);
     return true;
@@ -688,7 +697,7 @@ void LinkInstallFlow::carryOut(const QStringList& names, bool add, bool enable)
                 v = item;
             }
             progress.insert(key("items"), items);
-            self->m_state.insert(key("progress"), progress);
+            self->setProgress(progress);
             self->finish();
             return;
         }
@@ -793,7 +802,7 @@ void LinkInstallFlow::batchEnded(bool ok, const QString& error, const QVariantLi
         v = item;
     }
     progress.insert(key("items"), items);
-    m_state.insert(key("progress"), progress);
+    setProgress(progress);
     finish();
 }
 
@@ -801,7 +810,7 @@ void LinkInstallFlow::finish()
 {
     QVariantMap progress = this->progress();
     progress.insert(key("step"), QString());
-    m_state.insert(key("progress"), progress);
+    setProgress(progress);
     if (!progress.value(QStringLiteral("hidden")).toBool()) {
         setPhase(kResults);
         return;
@@ -837,8 +846,7 @@ void LinkInstallFlow::finish()
     };
     qInfo().noquote() << "LinkInstallFlow: ended while hidden:" << installed << "of" << chosen << "installed"
                       << (repositoryError.isEmpty() ? QString() : QStringLiteral("; the repository: ") + repositoryError);
-    m_state = {{QStringLiteral("phase"), kIdle}};
-    emit stateChanged();
+    setIdle();
     emit ended(outcome);
 }
 
@@ -853,8 +861,7 @@ void LinkInstallFlow::cancel()
     if (phase != kResults) qInfo().noquote() << "LinkInstallFlow: cancelled" << m_url;
     ++m_epoch;
     abortFetch();
-    m_state = {{QStringLiteral("phase"), kIdle}};
-    emit stateChanged();
+    setIdle();
 }
 
 void LinkInstallFlow::hide()

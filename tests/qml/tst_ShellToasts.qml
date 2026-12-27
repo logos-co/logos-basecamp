@@ -32,14 +32,33 @@ TestCase {
     // reaches ShellToasts, worded by the link dialog.
     property var backend: QtObject {
         signal linkFailed(string reason)
-        signal linkInstallEnded(var outcome)
-        signal linkInstallRefused(string reason)
-        property var linkInstall: ({ phase: "idle" })
+        property var linkInstall: testCase.linkService
         property var frame: QtObject {
             function sectionApp(section) { return "" }
         }
         function displayNameFor(name) { return name }
         function setOverlayActive(active) {}
+    }
+
+    // LinkInstallFlow, as the overlay uses it: what it shows, what it was asked.
+    property var linkService: QtObject {
+        property var state: ({ phase: "idle" })
+        property var progress: ({})
+        property var calls: []
+        signal ended(var outcome)
+        signal refused(string reason)
+        function confirm(names) { calls.push("confirm " + names.join(",")) }
+        function cancel() { calls.push("cancel") }
+        function retry() { calls.push("retry") }
+        function openApp(name) { calls.push("open " + name) }
+        function showApplications() { calls.push("applications") }
+    }
+
+    function init() {
+        testCase.linkService.calls = [];
+        testCase.linkService.progress = {};
+        testCase.linkService.state = { phase: "idle" };
+        testCase.backend.linkInstall = testCase.linkService;
     }
 
     Component {
@@ -147,21 +166,53 @@ TestCase {
         verify(overlay);
         compare(overlay.toastRect.width, 0);
 
-        testCase.backend.linkInstallEnded({ ok: true, repository: "Example Apps", chosen: 1,
-                                            installed: 1, only: "A", notInstalled: [] });
+        testCase.linkService.ended({ ok: true, repository: "Example Apps", chosen: 1,
+                                     installed: 1, only: "A", notInstalled: [] });
         var ended = findChild(overlay, "linkInstallToast");
         verify(ended && ended.shown, "no toast for how the link's installs ended");
         compare(ended.title, "Installed A");
         verify(overlay.toastRect.width > ended.width,
                "the install toast is outside the overlay's toastRect: ShellCore never shows it over the apps");
 
-        testCase.backend.linkInstallRefused("busy");
+        testCase.linkService.refused("busy");
         var refused = findChild(overlay, "linkFailedToast");
         verify(refused && refused.shown, "no toast for a refused link");
         compare(refused.message,
                 "Apps from another link are still installing. Open this link again when they're done.");
         verify(!ended.shown, "the install toast is still up under the refusal");
         verify(overlay.toastRect.width > refused.width);
+    }
+
+    // The link dialog's service: its state and progress in, each answer out.
+    function test_the_overlay_wires_the_link_dialog_to_its_service() {
+        var overlay = createTemporaryObject(overlayComp, testCase);
+        var dlg = findChild(overlay, "linkInstallDialog");
+        verify(dlg);
+        compare(dlg.phase, "idle");
+        testCase.linkService.state = { phase: "loading", repository: { host: "apps.example.org" } };
+        compare(dlg.phase, "loading");
+        tryVerify(function () { return dlg.opened; });
+        testCase.linkService.progress = { hidden: false, items: [{ name: "a_ui", state: "installing" }] };
+        compare(dlg.progress.items.length, 1);
+
+        dlg.confirmed(["a_ui", "b_ui"]);
+        dlg.retryRequested();
+        dlg.openRequested("a_ui");
+        dlg.applicationsRequested();
+        dlg.dismissed();
+        compare(testCase.linkService.calls,
+                ["confirm a_ui,b_ui", "retry", "open a_ui", "applications", "cancel"]);
+        testCase.linkService.state = { phase: "idle" };
+        tryVerify(function () { return !dlg.visible; });
+    }
+
+    // A Basecamp without a package catalogue has no link installs.
+    function test_the_overlay_without_a_link_service() {
+        testCase.backend.linkInstall = null;
+        var overlay = createTemporaryObject(overlayComp, testCase);
+        verify(overlay);
+        compare(findChild(overlay, "linkInstallDialog").phase, "idle");
+        compare(overlay.anyDialogOpen, false);
     }
 
     function test_toasts_stay_in_the_content_area_data() {
