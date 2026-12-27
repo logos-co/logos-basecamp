@@ -215,14 +215,17 @@ IntentDialog {
         // one not ticked may still be waiting; it holds nothing up.
         readonly property bool judging: d.checkedApps.some(a => !a.trust || a.trust.pending === true)
         // The install dialog's "Dependency changes", for everything ticked:
-        // each app, then each package it brings that installs, once.
+        // each app, then each package it brings that installs, once. All of
+        // what the click approves: two releases of one package, needed by two
+        // apps, are two rows (G10).
         readonly property var changes: {
             const seen = {};
             const out = [];
             const add = function (row) {
-                if (seen[row.name])
+                const release = [row.name, row.version || "", row.rootHash || ""].join("\n");
+                if (seen[release])
                     return;
-                seen[row.name] = true;
+                seen[release] = true;
                 out.push(row);
             };
             for (let i = 0; i < d.checkedApps.length; ++i) {
@@ -230,6 +233,8 @@ IntentDialog {
                 add({
                     name: a.name,
                     version: a.version,
+                    rootHash: a.rootHash,
+                    size: a.size,
                     action: "install",
                     trust: a.trust && !a.trust.pending ? a.trust : undefined
                 });
@@ -281,9 +286,14 @@ IntentDialog {
                 const n = d.checkedApps[i].notice || {};
                 needsPrompt = needsPrompt || n.needsPrompt === true;
                 blocked = blocked || n.blocked === true;
+                // The notice names packages, not versions: another release
+                // of one adds to it only what is said of that one alone.
+                const said = p => JSON.stringify(Object.assign({}, p, {
+                        version: ""
+                    }));
                 const pkgs = n.packages || [];
                 for (let j = 0; j < pkgs.length; ++j)
-                    if (!packages.some(p => p.name === pkgs[j].name))
+                    if (!packages.some(p => said(p) === said(pkgs[j])))
                         packages.push(pkgs[j]);
                 const pubs = n.publishers || [];
                 for (let j = 0; j < pubs.length; ++j) {
@@ -312,32 +322,12 @@ IntentDialog {
         // keeps Done as the main one (G2).
         readonly property bool openOnResults: root.phase === "results" && !d.progress.repositoryOnly && d.items.length === 1 && d.items[0].state === "installed"
 
-        // What the ticked apps download: each app, and each package that
-        // installs with one, once.
-        readonly property var download: {
-            const seen = {};
-            let packages = 0;
-            let size = 0;
-            for (let i = 0; i < d.apps.length; ++i) {
-                const a = d.apps[i];
-                if (a.status !== "available" || d.checks[a.name] !== true)
-                    continue;
-                size += a.size || 0;
-                const pkgs = a.packages || [];
-                for (let j = 0; j < pkgs.length; ++j) {
-                    const p = pkgs[j];
-                    if (!d.downloads(p) || seen[p.name])
-                        continue;
-                    seen[p.name] = true;
-                    ++packages;
-                    size += p.size || 0;
-                }
-            }
-            return {
-                packages: packages,
-                size: size
-            };
-        }
+        // What the click downloads: every row of `changes`, of which the
+        // ticked apps are one each.
+        readonly property var download: ({
+                packages: d.changes.length - d.count,
+                size: d.changes.reduce((sum, row) => sum + (row.size || 0), 0)
+            })
 
         readonly property string summary: {
             const parts = [];

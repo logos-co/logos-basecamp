@@ -412,6 +412,7 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
             if (r.name == n) continue;
             QVariantMap pkg{{key("name"), r.name}, {key("state"), stateName(r.state)}};
             if (!r.version.isEmpty()) pkg.insert(key("version"), shortText(r.version, 32));
+            if (downloads(pkg)) pkg.insert(key("rootHash"), r.rootHash);
             if (r.state == linkplan::Row::State::Change) {
                 pkg.insert(key("from"), shortText(r.from, 32));
                 pkg.insert(key("action"), r.older ? QStringLiteral("downgrade") : QStringLiteral("upgrade"));
@@ -426,6 +427,7 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
             {key("name"), n},
             {key("displayName"), app.shown},
             {key("version"), shortText(app.manifest.value(QStringLiteral("version")), 32)},
+            {key("rootHash"), app.entry.value(QStringLiteral("rootHash")).toString()},
             {key("size"), size},
             {key("downloadSize"), download},
             {key("description"), shortText(app.manifest.value(QStringLiteral("description")), 400)},

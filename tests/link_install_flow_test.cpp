@@ -317,6 +317,7 @@ private slots:
     void dependenciesComeAtTheVersionAskedFor();
     void whatItReplacesIsAChange();
     void anIndexOfTooManyReleasesIsNotRead();
+    void eachAppSaysWhichReleaseItBrings();
     void anIndexThatTakesTooLongIsNotRead();
     void anAppAfterTheWorkIsDoneIsNotCalledTooLarge();
     void judgedChunksAreOfferedAsTheyCome();
@@ -1399,6 +1400,39 @@ void TestLinkInstallFlow::anIndexOfTooManyReleasesIsNotRead()
     QVERIFY(flow.start(kRepo, {}));
     QCOMPARE(phaseOf(flow), QStringLiteral("unreachable"));
     QCOMPARE(flow.state().value(QStringLiteral("reason")).toString(), QStringLiteral("too_large"));
+}
+
+// Two apps need two releases of lib_module: each says its own, and which
+// build it is, so the dialog can list both.
+void TestLinkInstallFlow::eachAppSaysWhichReleaseItBrings()
+{
+    const auto lib = [](const QString& v) {
+        QJsonObject release = version(QStringLiteral("lib_module"), v, QStringLiteral("core"));
+        release.insert(QStringLiteral("rootHash"), QStringLiteral("hash-of-") + v);
+        return release;
+    };
+    const auto app = [](const QString& name, const QString& range) {
+        QJsonObject release = version(name, QStringLiteral("1.0.0"), QStringLiteral("ui_qml"),
+            QJsonObject{{QStringLiteral("dependencies"),
+                         QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("lib_module")},
+                                                {QStringLiteral("version"), range}}}}});
+        release.insert(QStringLiteral("rootHash"), QStringLiteral("hash-of-") + name);
+        return package(name, {release});
+    };
+    Fake fake;
+    fake.serve({app(QStringLiteral("a_ui"), QStringLiteral("<2.0.0")), app(QStringLiteral("b_ui"), QStringLiteral(">=2.0.0")),
+                package(QStringLiteral("lib_module"), {lib(QStringLiteral("2.0.0")), lib(QStringLiteral("1.4.0"))})});
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+    for (const auto& [name, v] : {std::pair{"a_ui", "1.4.0"}, std::pair{"b_ui", "2.0.0"}}) {
+        const QVariantMap row = rowOf(flow, QLatin1String(name));
+        QCOMPARE(row.value(QStringLiteral("rootHash")).toString(), QStringLiteral("hash-of-") + QLatin1String(name));
+        const QVariantList packages = row.value(QStringLiteral("packages")).toList();
+        QCOMPARE(packages.size(), 1);
+        QCOMPARE(packages.first().toMap().value(QStringLiteral("version")).toString(), QLatin1String(v));
+        QCOMPARE(packages.first().toMap().value(QStringLiteral("rootHash")).toString(),
+                 QStringLiteral("hash-of-") + QLatin1String(v));
+    }
 }
 
 // Reading the versions is all the work one link may ask for: which release is

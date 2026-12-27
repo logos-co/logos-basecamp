@@ -173,6 +173,21 @@ TestCase {
         return null;
     }
 
+    // Every item of that name, top to bottom.
+    function findAll(node, name) {
+        if (!node)
+            return [];
+        var out = node.objectName === name ? [node] : [];
+        var kids = [];
+        for (var i = 0; node.children && i < node.children.length; ++i)
+            kids.push(node.children[i]);
+        if (node.contentItem && kids.indexOf(node.contentItem) < 0)
+            kids.push(node.contentItem);
+        for (var j = 0; j < kids.length; ++j)
+            out = out.concat(findAll(kids[j], name));
+        return out.sort((a, b) => a.mapToItem(null, 0, 0).y - b.mapToItem(null, 0, 0).y);
+    }
+
     // The visible one: a page pushed and popped leaves none behind, but a
     // repeated delegate can be on its way out.
     function find(dlg, name) {
@@ -1252,6 +1267,60 @@ TestCase {
         compare(waitFor(dlg, "linkInstallReplaces").message,
                 "B needs another version of lib_module than the one you have. Basecamp asks before it replaces anything.");
         compare(find(dlg, "linkInstallSummary").text, "Adds 1 repository · installs 1 app and 1 package it needs · 3.0 KB");
+        dlg.destroy();
+    }
+
+    function bringing(app, packages, notice) {
+        return Object.assign({}, app, { checked: true, packages: packages, rootHash: "hash-of-" + app.name,
+                                        notice: notice || {} });
+    }
+
+    // A needs an older lib_module and B a newer one: the click covers both,
+    // so both are in the list, counted and downloaded.
+    function test_two_releases_of_one_package_are_two_rows() {
+        var older = { name: "lib_module", version: "1.4.0", rootHash: "h1", size: 1024, state: "install" };
+        var newer = { name: "lib_module", version: "2.0.0", rootHash: "h2", size: 1024, state: "install" };
+        var dlg = openWith(readyState([bringing(testCase.appA, [older]), bringing(testCase.appB, [newer])], false));
+        waitFor(dlg, "linkInstall.change.lib_module");
+        waitForRendering(testCase);
+        compare(findAll(dlg.contentItem, "linkInstall.change.lib_module").map(r => r.text),
+                ["lib_module (Example Apps)  v1.4.0", "lib_module (Example Apps)  v2.0.0"]);
+        compare(find(dlg, "linkInstallSummary").text, "Adds 1 repository · installs 2 apps and 2 packages they need · 6.0 KB");
+        // The same release for both is one, also as another build's twin isn't.
+        show(dlg, readyState([bringing(testCase.appA, [older]), bringing(testCase.appB, [older])], false));
+        compare(findAll(dlg.contentItem, "linkInstall.change.lib_module").length, 1);
+        compare(find(dlg, "linkInstallSummary").text, "Adds 1 repository · installs 2 apps and 1 package they need · 5.0 KB");
+        var rebuilt = Object.assign({}, older, { rootHash: "h9" });
+        show(dlg, readyState([bringing(testCase.appA, [older]), bringing(testCase.appB, [rebuilt])], false));
+        compare(findAll(dlg.contentItem, "linkInstall.change.lib_module").length, 2);
+        dlg.destroy();
+    }
+
+    // A needs B, and both are ticked: B is one of the two apps, not a package
+    // besides.
+    function test_an_app_another_needs_is_counted_once() {
+        var b = { name: "b_ui", version: "0.1.0", rootHash: "hash-of-b_ui", size: 2048, state: "install" };
+        var dlg = openWith(readyState([bringing(testCase.appA, [b]), bringing(testCase.appB, [])], false));
+        waitFor(dlg, "linkInstall.change.b_ui");
+        compare(findAll(dlg.contentItem, "linkInstall.change.b_ui").length, 1);
+        compare(find(dlg, "linkInstallSummary").text, "Adds 1 repository · installs 2 apps · 4.0 KB");
+        dlg.destroy();
+    }
+
+    // Each release's own warning, and the same one said once.
+    function test_the_warning_covers_every_release() {
+        var older = { name: "lib_module", version: "1.4.0", rootHash: "h1", size: 1024, state: "install" };
+        var newer = { name: "lib_module", version: "2.0.0", rootHash: "h2", size: 1024, state: "install" };
+        var warns = (version, status) => ({ needsPrompt: true, blocked: false, publishers: [],
+                                            packages: [{ name: "lib_module", version: version, status: status }] });
+        var dlg = openWith(readyState([bringing(testCase.appA, [older], warns("1.4.0", "unsigned")),
+                                       bringing(testCase.appB, [newer], warns("2.0.0", "unknown"))], false));
+        var warning = waitFor(dlg, "installTrust.warning");
+        verify(warning.message.indexOf("Not signed: lib_module") >= 0, warning.message);
+        verify(warning.message.indexOf("Couldn't check who signed it: lib_module") >= 0, warning.message);
+        show(dlg, readyState([bringing(testCase.appA, [older], warns("1.4.0", "unsigned")),
+                              bringing(testCase.appB, [newer], warns("2.0.0", "unsigned"))], false));
+        verify(warning.message.indexOf("lib_module, lib_module") < 0, warning.message);
         dlg.destroy();
     }
 

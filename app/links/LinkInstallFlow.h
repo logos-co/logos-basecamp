@@ -137,9 +137,10 @@ public:
     //   repository  {url, host, name, displayName, description, homepage,
     //               added, enabled, sameNameAs, appCount, unlisted};
     //               `unlisted`: its apps beyond kMaxListedApps, not listed
-    //   apps        [{name, displayName, version, size, downloadSize,
-    //               description, homepage, releasedAt, platforms, status,
-    //               checked, trust, blockedBy, problem, packages, optional}];
+    //   apps        [{name, displayName, version, rootHash, size,
+    //               downloadSize, description, homepage, releasedAt,
+    //               platforms, status, checked, trust, blockedBy, problem,
+    //               packages, optional}];
     //               status "available", "installed", "no_build", "not_found",
     //               "not_app" or "blocked"; `trust` {pending: true} until
     //               judged; `notice` {needsPrompt, blocked, packages,
@@ -147,11 +148,11 @@ public:
     //               judged; `problem`, when Basecamp can't plan it
     //               (linkplan::Plan: "too_large", "too_much", "unreadable"):
     //               blocked, with nothing to judge; `packages` [{name,
-    //               version, size, state, from, action, trust}] with state
-    //               "install", "have",
-    //               "change" (it replaces the installed `from`: `action`
-    //               "upgrade" or "downgrade") or "outside"; `optional` the
-    //               names of packages it can also use
+    //               version, rootHash, size, state, from, action, trust}],
+    //               each app's own release of it, with state "install",
+    //               "have", "change" (it replaces the installed `from`:
+    //               `action` "upgrade" or "downgrade") or "outside";
+    //               `optional` the names of packages it can also use
     //   judging     some app's trust is still being checked
     QVariantMap state() const { return m_state; }
     // In working and results, else {}: {step ("adding", "listing",
