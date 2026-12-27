@@ -1478,14 +1478,15 @@ struct HasChat : OnDisk {
             apps.push_back({"chat", std::to_string(n), std::string(96u, 'a'), n == roots.size(), {"chat_ui"}, {{"chat_ui", roots[n - 1u]}}});
         put("known-apps.cbor", logos::ownrules::encodeApps(apps));
     }
-    // The first version, with the contract that a rule is for, and one that calls its own chat2, by this key.
-    void renamedSince(char key, const std::string& other) {
+    // The first version, with the contract that a rule is for, and one that calls its own chat2, by this key. That one can say
+    // that it is the first version too.
+    void renamedSince(char key, const std::string& other, const char* version = "2") {
         const auto app = [](const char* version, char by, bool there, const char* name, const std::string& root) {
             return logos::ownrules::SeenApp{"chat", version, std::string(96u, by), there, {name}, {{name, root}}};
         };
-        put("known-apps.cbor", logos::ownrules::encodeApps({app("1", 'a', false, "chat_ui", old), app("2", key, true, "chat2", other)}));
+        put("known-apps.cbor", logos::ownrules::encodeApps({app("1", 'a', false, "chat_ui", old), app(version, key, true, "chat2", other)}));
         put("known-contracts/" + other + ".lcnbd", Bytes{1});
-        installed("2");
+        installed(version);
         shown.replace(shown.find("chat_ui"), 7u, "chat2");
     }
     // The second version with the name that the first one had, and another module.
@@ -1638,6 +1639,19 @@ void aDenyForAnotherName() {
         // Another publisher's app of that package.
         d.renamedSince('b', next);
         assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 0);
+        // It came again under the version text of the former one.
+        d.renamedSince('a', next, "1");
+        assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 1);
+        // The very contract under another name: the rule has its root and goes on, by the former name and by the new one.
+        d.renamedSince('a', d.old);
+        r = d.renew(Package{.build = 3});
+        assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.at("chat_ui").count(d.old) == 1u);
+        if (withReader) {
+            d.put("own-changes", line("chat2"));
+            r = d.renew(Package{.build = 3});
+            assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.at("chat2").count(d.old) == 1u);
+            d.put("own-changes", line("chat_ui"));
+        }
         d.renamedSince('a', next);
         assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 1);
         // The former version left the list. Basecamp starts and says that the rule has no app.

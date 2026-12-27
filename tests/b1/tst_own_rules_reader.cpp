@@ -127,6 +127,13 @@ void whichAppsThereAre() {
     f.list({{"chat", "1", kKey, false, {"chat_ui"}, {}}, {"chat", "1", kOtherKey, false, {"chat_ui"}, {}}});
     f.instances = {there("m-1-1", "chat_ui", "chat", "1")};
     EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui; chat/bb- chat_ui; chat/+ chat_ui; "));
+    // One key and two contents under one version: the one that the list calls installed, else the newest.
+    for (const bool installed : {true, false}) {
+        f.list({{"chat", "1", kKey, installed, {"chat_ui"}, {{"chat_ui", root(8)}}}, {"chat", "1", kKey, false, {"chat_ui"}, {{"chat_ui", root(9)}}}});
+        EQ(told(*r.apps(kNames, &why)), installed ? std::string("chat/aa+ chat_ui chat_ui=08; chat/aa- chat_ui chat_ui=09; ")
+                                                  : std::string("chat/aa- chat_ui chat_ui=08; chat/aa+ chat_ui chat_ui=09; "));
+    }
+    f.list({{"chat", "1", kKey, false, {"chat_ui"}, {}}, {"chat", "1", kOtherKey, false, {"chat_ui"}, {}}});
     // An app under the name of a part of Basecamp is none.
     f.instances = {there("m-1-1", "intents_module", "chat", "1")};
     EQ(told(*r.apps(kNames, &why)), std::string("chat/aa- chat_ui; chat/bb- chat_ui; "));

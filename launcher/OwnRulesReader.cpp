@@ -121,7 +121,8 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
     }
     for (const InstanceState& i : *there) {
         if (!isWord(i.package) || isBuiltIn(i.module)) continue;
-        // The list may have several keys for one version. The one that it calls installed is meant, or the only one.
+        // The list may have several keys for one version, and several contents. The one that it calls installed is meant, or else
+        // the newest, if all are of one key.
         std::vector<std::size_t> fit, installed;
         for (std::size_t a = 0; a < seen.size(); ++a) {
             if (seen[a].package != i.package || seen[a].version != i.version ||
@@ -131,7 +132,8 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
             if (seen[a].installed) installed.push_back(a);
         }
         if (installed.size() == 1u) out[installed.front()].there = true;
-        else if (fit.size() == 1u) out[fit.front()].there = true;
+        else if (!fit.empty() && std::all_of(fit.begin(), fit.end(), [&](std::size_t a) { return seen[a].signer == seen[fit.front()].signer; }))
+            out[fit.back()].there = true;
         else if (isWord(i.module)) out.push_back({{i.package, {}}, {i.module}, {}, true, {}});   // nobody says who signed it
     }
     std::set<std::string> inTable;

@@ -336,13 +336,18 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     none of that name. That is so on every system, over each start, until the person changes the rule or takes it out. The
     window and `logs/launcher.log` name the rule, the former name and the present ones. The same package with another key is
     another app.
+  - The version is in the app's own record too, so it does not decide either: a package that comes again under the same version
+    with other modules or contracts is another entry of the list, and the former one stays.
+  - A contract that has another name and the same root is not held: a rule names the root, so it goes on for that contract.
   - The same holds for a rule that forbids something and names a module of the app: as the one that asks, that is asked, that is
     started or stopped, or that Runtime Control is asked about. A rule that allows something holds nothing: without its name it
     gives the app less. Nor does a rule for a module of Basecamp's own or of the system.
   - Where the rule can name the package in place of the module, the window and the log have that line too, to be copied: it goes
     on whatever the app's modules are called. Runtime Control's targets are modules alone, so for those there is none.
-  - **The limit:** a version that keeps the module `chat` and adds a module `chat2` is not held. A rule by a module's name is for
-    that module and no other. To block a whole app, a rule names its package.
+  - **The limits.** A version that keeps the module or the contract `chat` and adds `chat2` is not held: a rule is for that
+    module or contract and no other. To block a whole app, a rule names its package. A version without any contract is held as a
+    renamed one is. Where the Package Manager's records cannot be read and only the module's name is known, a renamed version is
+    seen at the next start.
   - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
     start, until the rule is taken out or given again for that version.
   - Facts that are there and cannot be read hold every app until the next start, which writes them again. That is so for

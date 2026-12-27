@@ -9,6 +9,7 @@
 // this account's own file, no link, no rights for others, a bound on the size, and nothing in it that is not known here.
 // No Qt: both use it.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -35,7 +36,8 @@ inline constexpr std::size_t kMostBytes = 1u << 20u;
 // the list unreadable. A new form of it has to read this one: where it cannot be read, a start can end (RenewSession.h).
 inline constexpr std::size_t kMostListBytes = 4u << 20u, kMostModules = 256u, kLongestModule = 64u, kLongestPackage = 128u;
 
-// One app by one package, version and key. An app stays in the list when it is gone.
+// One app by one package, version and key, with these modules and contracts: a package that comes again under the same version text
+// and has others is another entry. An app stays in the list when it is gone.
 struct SeenApp {
     std::string package, version;
     std::string signer;       // the publisher's key in hex; empty: nobody verified it
@@ -43,6 +45,9 @@ struct SeenApp {
     std::vector<std::string> modules;
     std::map<std::string, std::string> contracts;   // by the name of the module that provides it: the root in hex
     bool operator==(const SeenApp&) const = default;
+    bool isEntryOf(const SeenApp& o) const {   // installed or not
+        return package == o.package && version == o.version && signer == o.signer && modules == o.modules && contracts == o.contracts;
+    }
     bool fitsTheList() const;
 };
 Bytes encodeApps(const std::vector<SeenApp>& apps);
@@ -103,12 +108,15 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes);
 
 // The names under which `before` has a contract that a rule is about (`denied`) and `now` has none: two versions of one app, by
 // package and key. The name comes from the app's own record, so the contract can be there under another one, which no rule
-// covers.
+// covers. Not lost is one whose very content is there under another name: a rule has the root, so it goes on for that one.
 inline std::vector<std::string> namesLost(const std::map<std::string, std::string>& before, const std::map<std::string, std::string>& now,
                                           const std::map<std::string, std::set<std::string>>& denied) {
     std::vector<std::string> out;
-    for (const auto& [name, root] : before)
-        if (denied.count(name) != 0u && now.count(name) == 0u) out.push_back(name);
+    for (const auto& [name, root] : before) {
+        const auto rules = denied.find(name);
+        if (rules == denied.end() || now.count(name) != 0u) continue;
+        if (std::none_of(now.begin(), now.end(), [&rules](const auto& c) { return rules->second.count(c.second) != 0u; })) out.push_back(name);
+    }
     return out;
 }
 

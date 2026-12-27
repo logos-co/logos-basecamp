@@ -433,6 +433,53 @@ void anAppWithAnotherNameForIt() {
     }
 }
 
+// A package that comes again under the same version text, with other names: the former names stay in the list.
+void theSameVersionWithOtherNames() {
+    const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call --contract=intents_module";
+    for (const bool follow : {true, false})
+        for (const bool byModule : {false, true})
+            for (const bool goneBetween : {false, true}) {
+                Session s;
+                const auto held = [&s, &app] { return s.apps(0).held(app, "1.0.0", "chat2"); };
+                if (byModule) s.modules = {{"chat", "", "", line}};
+                s.rules(byModule ? std::map<std::string, std::set<std::string>>{} : std::map<std::string, std::set<std::string>>{{"chat", {root(8)}}}, follow);
+                s.install(app, "1.0.0", "chat", 8);
+                s.apps(0).look();
+                if (goneBetween) {
+                    s.records.clear();
+                    s.index();
+                    s.apps(0).look();
+                    EQ(s.list(), "logos-chat-ui 1.0.0 a- chat=08; ");
+                }
+                s.update(app, "1.0.0", "chat2", 9);
+                for (int looks = 0; looks < 2; ++looks) assert(held().held == Held::Renamed && held().name == "chat");
+                EQ(s.list(), "logos-chat-ui 1.0.0 a- chat=08; logos-chat-ui 1.0.0 a+ chat2=09; ");
+                // The former one again: its entry is the installed one, and comes last.
+                s.update(app, "1.0.0", "chat", 8);
+                assert(s.apps(0).held(app, "1.0.0", "chat").held == Held::No);
+                EQ(s.list(), "logos-chat-ui 1.0.0 a- chat2=09; logos-chat-ui 1.0.0 a+ chat=08; ");
+            }
+}
+
+// The very contract under another name. A rule has its root, so it goes on, and the person has nothing to change.
+void aContractWithAnotherNameAlone() {
+    const std::string app = "logos-chat-ui";
+    for (const bool follow : {true, false}) {
+        Session s;
+        const auto held = [&s, &app] { return s.apps(0).held(app, "2.0.0", "chat2").held; };
+        s.rules({{"chat", {root(8)}}}, follow);
+        s.install(app, "1.0.0", "chat", 8);
+        s.apps(0).look();
+        s.update(app, "2.0.0", "chat2", 8);
+        assert(held() == Held::No);
+        // One of the rules for that name has the root, or none has it.
+        s.rules({{"chat", {root(7), root(8)}}}, follow);
+        assert(held() == Held::No);
+        s.rules({{"chat", {root(7)}}}, follow);
+        assert(held() == Held::Renamed);
+    }
+}
+
 // The same where the rule names a module, also one without a contract.
 void anAppWithAnotherNameForAModule() {
     const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call --contract=intents_module";
@@ -510,6 +557,8 @@ int main() {
     anAppThatIsTooLarge();
     whichAppIsHeld();
     anAppWithAnotherNameForIt();
+    theSameVersionWithOtherNames();
+    aContractWithAnotherNameAlone();
     anAppWithAnotherNameForAModule();
     std::cout << "tst_known_apps: ALL PASSED\n";
 }

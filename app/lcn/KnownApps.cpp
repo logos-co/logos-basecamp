@@ -152,9 +152,9 @@ std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector
     for (SeenApp& a : known) a.installed = false;
     for (const Installed& one : now) {
         if (!one.app.fitsTheList()) continue;
-        const auto same = [&one](const SeenApp& a) {
-            return a.package == one.app.package && a.version == one.app.version && a.signer == one.app.signer;
-        };
+        // The version is what the app's record says, as its names are. With other names it is another entry, and the former one
+        // stays: else a package that comes again under the same version would take the names away that a rule is for.
+        const auto same = [&one](const SeenApp& a) { return a.isEntryOf(one.app); };
         const auto there = std::find_if(known.begin(), known.end(), same);
         const auto was = std::find_if(before.begin(), before.end(), same);
         if (there != known.end() && was->installed) {
@@ -279,10 +279,8 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
             continue;
         }
         // Where each rule was matched, the names below say all.
-        const bool isListed = m_facts->lasting.unmatched == 0u || std::any_of(m_listed.begin(), m_listed.end(), [&one](const SeenApp& a) {
-            return a.package == one.app.package && a.version == one.app.version && a.signer == one.app.signer && a.modules == one.app.modules &&
-                   a.contracts == one.app.contracts;
-        });
+        const bool isListed = m_facts->lasting.unmatched == 0u ||
+                              std::any_of(m_listed.begin(), m_listed.end(), [&one](const SeenApp& a) { return a.isEntryOf(one.app); });
         if (!isListed) out = {Held::Unlisted, one.app.package};
         // No start helps here, so it comes before what a start can cure.
         for (const SeenApp& a : m_listed) {

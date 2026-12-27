@@ -273,6 +273,28 @@ def test():
         with running(session, APP):         # and it was the rule that refused
             may_ask(session, True, *(roots - old))
 
+    @step("a deny on an app's own contract: with another name for it the app does not open, until the line has that name")
+    def _(session):
+        renamed = "One of your rules is for a contract that own-rules-probe had in another version."
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        write(session, ITS_OWN)
+        with running(session, APP):
+            may_ask(session, False)
+            remove(session, FIRST)
+            install(session, RENAMED)
+            is_held(session, renamed, WORKER)
+            for words in (f"The rule is for the contract: {BACKEND}", f"This version has: {WORKER}"):
+                assert shell_said(session, words), words
+        with running(session, APP):
+            is_held(session, renamed, WORKER)
+            may_ask(session, True, module=WORKER)         # no rule covers it, so it has to be held
+        write(session, ITS_OWN.replace(BACKEND, WORKER))
+        with running(session, APP):
+            opens(session, WORKER)
+            may_ask(session, False, module=WORKER)
+
     @step("a deny that names the app's module: with another name for it the app does not open, and the line for its package goes on")
     def _(session):
         by_package = f"{RULE} --kind=allow --subject-package={NAME} {ASKS} --method=register_handler"
