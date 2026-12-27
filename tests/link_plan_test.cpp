@@ -89,7 +89,11 @@ private slots:
     void tooManyPackagesInOne();
     void eachPackageIsReadOnce();
     void aVersionOfAnyLengthIsNotRead();
+    void aRangeCostsWhatItHolds();
+    void sortingCostsWhatItReads();
+    void theWorkIsBounded_data();
     void theWorkIsBounded();
+    void aLargeRepositoryIsPlanned();
 };
 
 void TestLinkPlan::theHighestReleaseIsTheBest()
@@ -359,35 +363,115 @@ void TestLinkPlan::aVersionOfAnyLengthIsNotRead()
     QCOMPARE(rowsIn(r.plan(QStringLiteral("a_ui")), State::Install), QStringList{QStringLiteral("a_ui 1.0.0")});
 }
 
-// Within every other bound, and still a lot of work: each app needs as many
-// packages as it may, each by a range of its own that only the oldest of its
-// many releases is in. One Planner stops; it doesn't stall Basecamp.
+// Reading a version is a regular expression's work, and a range is as many of
+// them as it lists: 128 characters hold 43.
+void TestLinkPlan::aRangeCostsWhatItHolds()
+{
+    const auto workFor = [](const QString& range) {
+        Repository r;
+        r.add(QStringLiteral("a_ui"), QStringLiteral("1.0.0"), {needs(QStringLiteral("lib"), range)})
+            .add(QStringLiteral("lib"), QStringLiteral("1.0.0"));
+        Planner planner = r.planner();
+        planner.plan(QStringLiteral("a_ui"));
+        return planner.work();
+    };
+    const int one = workFor(QStringLiteral("1"));
+    QVERIFY(one >= 2 * linkplan::kReadWork);   // the release's version, and the range's
+    const QString alternatives = QStringLiteral("1||").repeated(42) + QLatin1Char('1');
+    QVERIFY(alternatives.size() <= linkplan::kMaxVersionChars);
+    QCOMPARE(workFor(alternatives) - one, 42 * linkplan::kReadWork);
+    QCOMPARE(workFor(QStringLiteral(" 1  1\t1 || 1 ")) - one, 3 * linkplan::kReadWork);
+    // Nothing to read: no range, and the versions are plain numbers.
+    QVERIFY(workFor({}) < linkplan::kReadWork);
+}
+
+// Sorting a package's releases reads each version too, unless it is plain
+// numbers.
+void TestLinkPlan::sortingCostsWhatItReads()
+{
+    const auto workFor = [](const QString& suffix, int count) {
+        Repository r;
+        for (int i = 0; i < count; ++i) r.add(QStringLiteral("a_ui"), QStringLiteral("1.%1.0").arg(i) + suffix);
+        Planner planner = r.planner();
+        planner.best(QStringLiteral("a_ui"));
+        return planner.work();
+    };
+    QCOMPARE(workFor(QStringLiteral("-rc.1"), 40) - workFor({}, 40), 40 * linkplan::kReadWork);
+    // As many as an index may list: read when they are plain numbers.
+    QVERIFY(workFor({}, linkplan::kMaxReleases) < linkplan::kMaxWork / 10);
+}
+
+void TestLinkPlan::theWorkIsBounded_data()
+{
+    // One app (or more) within every other bound: `modules` packages of
+    // `releases` releases, each needed by a range of its own.
+    QTest::addColumn<int>("apps");
+    QTest::addColumn<int>("releases");
+    QTest::addColumn<QString>("suffix");
+    QTest::addColumn<QString>("range");
+    QTest::newRow("many ranges") << 60 << 100 << QString() << QStringLiteral("<1.1.%1");
+    QTest::newRow("long ranges, alternatives") << 1 << 150 << QString()
+                                               << QStringLiteral("<1||").repeated(29) + QStringLiteral("<1.0.%1");
+    QTest::newRow("long ranges, together") << 1 << 150 << QString()
+                                           << QStringLiteral("<2 ").repeated(39) + QStringLiteral("<1.0.%1");
+    QTest::newRow("pre-releases to sort") << 1 << 150 << QStringLiteral("-rc.1") << QStringLiteral("<1.0.%1");
+}
+
+// Within every other bound, and still a lot of work: one Planner stops, and
+// says so; it doesn't stall Basecamp.
 void TestLinkPlan::theWorkIsBounded()
 {
+    QFETCH(int, apps);
+    QFETCH(int, releases);
+    QFETCH(QString, suffix);
+    QFETCH(QString, range);
     Repository r;
-    const int modules = linkplan::kMaxDependencies, releases = 100, apps = 60;
+    const int modules = linkplan::kMaxDependencies;
     for (int m = 0; m < modules; ++m)
         for (int v = 0; v < releases; ++v)
-            r.add(QStringLiteral("m_%1").arg(m), QStringLiteral("1.%1.0").arg(v));
+            r.add(QStringLiteral("m_%1").arg(m), QStringLiteral("1.%1.0").arg(v) + suffix);
     for (int a = 0; a < apps; ++a) {
         QVariantList all;
-        for (int m = 0; m < modules; ++m)
-            all << needs(QStringLiteral("m_%1").arg(m), QStringLiteral("<1.1.%1").arg(a * modules + m));
+        for (int m = 0; m < modules; ++m) all << needs(QStringLiteral("m_%1").arg(m), range.arg(a * modules + m));
         r.add(QStringLiteral("app_%1").arg(a), QStringLiteral("1.0.0"), all);
     }
+    r.add(QStringLiteral("small_ui"), QStringLiteral("1.0.0"));
     Planner planner = r.planner();
     QElapsedTimer clock;
     clock.start();
-    int planned = 0, refused = 0;
-    for (int a = 0; a < apps; ++a) {
-        const Plan plan = planner.plan(QStringLiteral("app_%1").arg(a));
-        if (plan.problem.isEmpty()) ++planned;
-        else if (plan.problem == QStringLiteral("too_large")) ++refused;
+    QStringList problems;
+    for (int a = 0; a < apps; ++a) problems << planner.plan(QStringLiteral("app_%1").arg(a)).problem;
+    const int work = planner.work();
+    // Once it is all done, nothing more is, and an app that needs nothing is
+    // not said to need too much.
+    problems << planner.plan(QStringLiteral("small_ui")).problem;
+    qInfo() << work << "of" << linkplan::kMaxWork << "in" << clock.elapsed() << "ms";
+    QVERIFY(planner.spent());
+    QCOMPARE(problems.last(), QStringLiteral("too_much"));
+    QVERIFY(!problems.contains(QStringLiteral("too_large")));
+    QCOMPARE(planner.work(), work);
+    QVERIFY(planner.best(QStringLiteral("small_ui")).isEmpty());
+}
+
+// More than any repository today, and planned: 200 packages of 40
+// releases, a tenth of them pre-releases, and 50 apps that need ten each.
+void TestLinkPlan::aLargeRepositoryIsPlanned()
+{
+    Repository r;
+    for (int m = 0; m < 200; ++m)
+        for (int v = 0; v < 40; ++v)
+            r.add(QStringLiteral("m_%1").arg(m),
+                  QStringLiteral("1.%1.0").arg(v) + (v % 10 == 9 ? QStringLiteral("-rc.1") : QString()));
+    for (int a = 0; a < 50; ++a) {
+        QVariantList all;
+        for (int n = 0; n < 10; ++n)
+            all << needs(QStringLiteral("m_%1").arg((a * 7 + n) % 200), QStringLiteral(">=1.%1.0").arg(n));
+        r.add(QStringLiteral("app_%1").arg(a), QStringLiteral("1.0.0"), all);
     }
-    qInfo() << planned << "planned," << refused << "refused in" << clock.elapsed() << "ms";
-    QCOMPARE(planned + refused, apps);
-    QVERIFY(refused > 0);
-    QVERIFY2(clock.elapsed() < 10000, qPrintable(QString::number(clock.elapsed())));
+    Planner planner = r.planner();
+    for (int m = 0; m < 200; ++m) planner.best(QStringLiteral("m_%1").arg(m));
+    for (int a = 0; a < 50; ++a) QCOMPARE(planner.plan(QStringLiteral("app_%1").arg(a)).rows.size(), 11);
+    QVERIFY(!planner.spent());
 }
 
 QTEST_GUILESS_MAIN(TestLinkPlan)

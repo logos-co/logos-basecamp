@@ -145,9 +145,10 @@ public:
     //               judged; `notice` {needsPrompt, blocked, packages,
     //               publishers}, the install dialog's warning for it, once
     //               judged; `problem`, when Basecamp can't plan it
-    //               (linkplan::Plan: "too_large", "unreadable"): blocked, with
-    //               nothing to judge; `packages` [{name, version, size, state,
-    //               from, action, trust}] with state "install", "have",
+    //               (linkplan::Plan: "too_large", "too_much", "unreadable"):
+    //               blocked, with nothing to judge; `packages` [{name,
+    //               version, size, state, from, action, trust}] with state
+    //               "install", "have",
     //               "change" (it replaces the installed `from`: `action`
     //               "upgrade" or "downgrade") or "outside"; `optional` the
     //               names of packages it can also use

@@ -134,7 +134,15 @@ function appLine(app) {
 }
 
 function unplanned(problem) {
-    return problem === "too_large" ? qsTr("Needs more packages than a link can install") : qsTr("Basecamp can't read what it needs");
+    switch (problem) {
+    case "too_large":
+        return qsTr("Needs more packages than a link can install");
+    case "too_much":
+        // The repository's packages took all the checking one link gets, this
+        // app's own or others' before it.
+        return qsTr("Not checked: this repository takes too long to check");
+    }
+    return qsTr("Basecamp can't read what it needs");
 }
 
 function status(code) {

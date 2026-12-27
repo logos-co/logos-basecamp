@@ -1260,6 +1260,7 @@ TestCase {
     function test_an_app_basecamp_cannot_plan_says_why_data() {
         return [
             { tag: "too_large", says: "Needs more packages than a link can install" },
+            { tag: "too_much", says: "Not checked: this repository takes too long to check" },
             { tag: "unreadable", says: "Basecamp can't read what it needs" }
         ];
     }

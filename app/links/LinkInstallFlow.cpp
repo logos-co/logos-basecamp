@@ -389,6 +389,11 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
         const QString shown = shortText(manifest.value(QStringLiteral("display_name")), 64);
         appsByName.insert(it.key(), {entry, manifest, shown.isEmpty() ? it.key() : shown});
     }
+    // Reading the versions alone was more than a link may ask for.
+    if (planner.spent()) {
+        setPhase(kUnreachable, QStringLiteral("too_large"));
+        return;
+    }
     const auto isApp = [&appsByName](const QString& n) { return appsByName.contains(n); };
 
     m_plans.clear();

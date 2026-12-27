@@ -13,6 +13,40 @@ namespace {
 
 QString text(const QVariantMap& m, const char* key) { return m.value(QLatin1String(key)).toString(); }
 
+// A version that is just its three numbers, as nearly all are: read without
+// the regular expression every other costs (kReadWork).
+std::optional<logos::semver::version> plainVersion(const QString& version)
+{
+    uint64_t parts[3] = {};
+    int at = 0, digits = 0;
+    for (const QChar c : version) {
+        if (c == QLatin1Char('.')) {
+            if (digits == 0 || ++at > 2) return std::nullopt;
+            digits = 0;
+            continue;
+        }
+        if (c < QLatin1Char('0') || c > QLatin1Char('9')) return std::nullopt;
+        if (digits > 0 && parts[at] == 0) return std::nullopt;   // 01
+        if (++digits > 15) return std::nullopt;
+        parts[at] = parts[at] * 10 + uint64_t(c.unicode() - '0');
+    }
+    if (at != 2 || digits == 0) return std::nullopt;
+    return logos::semver::version(parts[0], parts[1], parts[2]);
+}
+
+// How many versions a range holds, at most: each is read when it is.
+int versionsIn(const QString& range)
+{
+    int count = 0;
+    bool in = false;
+    for (const QChar c : range) {
+        const bool between = c.isSpace() || c == QLatin1Char('|');
+        if (!between && !in) ++count;
+        in = !between;
+    }
+    return count;
+}
+
 } // namespace
 
 const Row* Plan::row(const QString& name) const
@@ -56,7 +90,7 @@ std::vector<Planner::Release>& Planner::releasesOf(const QString& name)
     std::vector<Ranked> ranked;
     const QVariantList listed = m_releases(name);
     for (const QVariant& v : listed) {
-        if (ranked.size() >= size_t(kMaxReleases)) break;
+        if (ranked.size() >= size_t(kMaxReleases) || !spend(1)) break;
         const QVariantMap entry = v.toMap();
         const QVariantMap manifest = entry.value(QStringLiteral("manifest")).toMap();
         // Another package's release under this name, or one the download
@@ -75,7 +109,12 @@ std::vector<Planner::Release>& Planner::releasesOf(const QString& name)
         ranked.push_back(std::move(r));
     }
     if (ranked.size() > 1) {
-        for (Ranked& r : ranked) r.number = logos::semver::parse_lenient(r.release.version.toStdString());
+        for (Ranked& r : ranked) {
+            r.number = plainVersion(r.release.version);
+            if (r.number) continue;
+            if (!spend(kReadWork)) break;
+            r.number = logos::semver::parse_lenient(r.release.version.toStdString());
+        }
         // package_downloader's order: SemVer precedence, one that is no
         // version below every one that is, then the latest released.
         std::stable_sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
@@ -86,6 +125,8 @@ std::vector<Planner::Release>& Planner::releasesOf(const QString& name)
         });
     }
     std::vector<Release>& releases = m_byName[name];
+    // Not all read, not in order: which is the best isn't known.
+    if (spent()) return releases;
     releases.reserve(ranked.size());
     for (Ranked& r : ranked) releases.push_back(std::move(r.release));
     return releases;
@@ -109,6 +150,7 @@ void Planner::read(Release& release)
         release.problem = QStringLiteral("too_large");
         return;
     }
+    if (!spend(int(listed.size()))) return;
     QSet<Need> seen;
     for (const QVariant& v : listed) {
         Need need;
@@ -142,12 +184,13 @@ void Planner::read(Release& release)
 
 bool Planner::inRange(const QString& version, const QString& range)
 {
+    if (!spend(1)) return false;
     if (range.isEmpty()) return true;
-    if (version.size() > kMaxVersionChars || !spend(1)) return false;
+    if (version.size() > kMaxVersionChars) return false;
     const QPair<QString, QString> key{version, range};
     const auto known = m_inRange.constFind(key);
     if (known != m_inRange.constEnd()) return *known;
-    if (!spend(kRangeWork)) return false;
+    if (!spend((1 + versionsIn(range)) * kReadWork)) return false;
     const bool in = logos::semver::satisfies(version.toStdString(), range.toStdString());
     m_inRange.insert(key, in);
     return in;
@@ -155,6 +198,7 @@ bool Planner::inRange(const QString& version, const QString& range)
 
 bool Planner::suits(const Release& release, const Need& need)
 {
+    if (!spend(1)) return false;
     if (!need.repositoryUrl.isEmpty() && need.repositoryUrl != m_repositoryUrl) return false;
     if (!need.rootHash.isEmpty() && need.rootHash != release.rootHash) return false;
     if (!need.signer.isEmpty() && need.signer != release.signer) return false;
@@ -180,6 +224,7 @@ bool Planner::walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& 
         return true;
     };
     std::vector<Release>& own = releasesOf(app);
+    if (spent()) return refuse(QStringLiteral("too_much"));
     if (own.empty()) return refuse(QStringLiteral("not_listed"));
 
     QHash<QString, Placed> placed;
@@ -188,7 +233,7 @@ bool Planner::walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& 
         placed.insert(name, {plan.rows.size(), &release, {}});
         plan.rows << Row{name, state, release.version, release.rootHash,
                          release.entry.value(QStringLiteral("size")).toLongLong(), from};
-        if (!from.isEmpty())
+        if (!from.isEmpty() && spend(2 * kReadWork))
             plan.rows.last().older =
                 logos::semver::compare(release.version.toStdString(), from.left(kMaxVersionChars).toStdString()) < 0;
         queue << &release;
@@ -198,10 +243,11 @@ bool Planner::walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& 
     for (qsizetype head = 0; head < queue.size(); ++head) {
         Release& release = *queue.at(head);
         read(release);
+        if (spent()) return refuse(QStringLiteral("too_much"));
         if (!release.problem.isEmpty()) return refuse(release.problem);
         if (head == 0) plan.optional = release.optional;
         for (const Need& need : std::as_const(release.needs)) {
-            if (!spend(1)) return refuse(QStringLiteral("too_large"));
+            if (!spend(1)) return refuse(QStringLiteral("too_much"));
             if (need.name == app) continue;   // the app itself is what was asked for
             QSet<Need>& asks = asked[need.name];
             const bool fresh = !asks.contains(need);
@@ -212,7 +258,7 @@ bool Planner::walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& 
                 const bool holds = !fresh || (at->release ? suits(*at->release, need)
                                               : at->installed.isEmpty() || inRange(at->installed, need.range));
                 if (holds) continue;
-                if (spent()) return refuse(QStringLiteral("too_large"));
+                if (spent()) return refuse(QStringLiteral("too_much"));
                 return false;   // picked before this need was known
             }
             if (plan.rows.size() >= kMaxPackages) return refuse(QStringLiteral("too_large"));
@@ -230,7 +276,7 @@ bool Planner::walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& 
             const auto pick = std::find_if(releases.begin(), releases.end(), [&](const Release& r) {
                 return std::all_of(asks.cbegin(), asks.cend(), [&](const Need& n) { return suits(r, n); });
             });
-            if (spent()) return refuse(QStringLiteral("too_large"));
+            if (spent()) return refuse(QStringLiteral("too_much"));
             if (pick == releases.end()) {
                 placed.insert(need.name, {plan.rows.size(), nullptr, {}});
                 plan.rows << Row{need.name, Row::State::Outside};

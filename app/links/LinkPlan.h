@@ -40,10 +40,12 @@ inline constexpr int kMaxDependencies = 64;
 inline constexpr int kMaxPackages = 100;
 // A version or a range longer than this is not read.
 inline constexpr int kMaxVersionChars = 128;
-// All of one Planner's work: a dependency looked at counts 1, a range read
-// kRangeWork. Past it, every plan is too large.
-inline constexpr int kMaxWork = 200000;
-inline constexpr int kRangeWork = 20;
+// All of one Planner's work, in units of about a microsecond: looking at one
+// thing (a release, a need of one) counts 1, reading one version kReadWork. A
+// range holds many versions, and reading it reads each. Past it, nothing more
+// is planned.
+inline constexpr int kReadWork = 250;
+inline constexpr int kMaxWork = 300000;
 
 // An installed package's; an empty version when it isn't installed.
 struct Copy {
@@ -71,7 +73,9 @@ struct Plan {
     // Why there is no plan, or "":
     //   "not_listed"  the repository has no release of the app
     //   "unreadable"  a release lists a dependency that can't be read
-    //   "too_large"   it needs more than the bounds allow
+    //   "too_large"   it needs more packages than the bounds allow
+    //   "too_much"    the repository, up to here, took all of kMaxWork: that
+    //                 says nothing about this app
     QString problem;
     // The app, then what it needs, nearest first.
     QList<Row> rows;
@@ -96,9 +100,13 @@ public:
 
     Planner(QString repositoryUrl, Releases releases, Installed installed);
 
-    // The best release of `name`, as the index has it; {} if none.
+    // The best release of `name`, as the index has it; {} if none, or once
+    // spent().
     QVariantMap best(const QString& name);
     Plan plan(const QString& app);
+    // The work done, and whether that is all this Planner does (kMaxWork).
+    int work() const { return m_work; }
+    bool spent() const { return m_work > kMaxWork; }
 
 private:
     // What one release asks of another package.
@@ -131,14 +139,14 @@ private:
     };
 
     std::vector<Release>& releasesOf(const QString& name);
-    static void read(Release& release);
+    void read(Release& release);
     bool inRange(const QString& version, const QString& range);
     bool suits(const Release& release, const Need& need);
     // One pass; false when a need ruled out a release already picked, and
     // `asked` now holds it: another pass picks with it.
     bool walk(const QString& app, QHash<QString, QSet<Need>>& asked, Plan& plan);
-    bool spend(int work) { return (m_work += work) <= kMaxWork; }
-    bool spent() const { return m_work > kMaxWork; }
+    // Asked before the work is done: false is not to do it.
+    bool spend(int work) { return !spent() && (m_work += work) <= kMaxWork; }
 
     const QString m_repositoryUrl;
     const Releases m_releases;

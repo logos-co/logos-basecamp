@@ -317,6 +317,8 @@ private slots:
     void dependenciesComeAtTheVersionAskedFor();
     void whatItReplacesIsAChange();
     void anIndexOfTooManyReleasesIsNotRead();
+    void anIndexThatTakesTooLongIsNotRead();
+    void anAppAfterTheWorkIsDoneIsNotCalledTooLarge();
     void judgedChunksAreOfferedAsTheyCome();
     void readsTheIndexTheDownloaderReads();
     void approvalEndsWithTheBatch();
@@ -1396,6 +1398,52 @@ void TestLinkInstallFlow::anIndexOfTooManyReleasesIsNotRead()
     QVERIFY(flow.start(kRepo, {}));
     QCOMPARE(phaseOf(flow), QStringLiteral("unreachable"));
     QCOMPARE(flow.state().value(QStringLiteral("reason")).toString(), QStringLiteral("too_large"));
+}
+
+// Reading the versions is all the work one link may ask for: which release is
+// the newest isn't known, so no app is shown at one.
+void TestLinkInstallFlow::anIndexThatTakesTooLongIsNotRead()
+{
+    QJsonArray releases;
+    for (int i = 0; i <= linkplan::kMaxWork / linkplan::kReadWork; ++i)
+        releases.append(version(QStringLiteral("a_ui"), QStringLiteral("1.0.%1-rc.1").arg(i), QStringLiteral("ui_qml")));
+    QVERIFY(releases.size() < linkplan::kMaxReleases);
+    Fake fake;
+    fake.serve({package(QStringLiteral("a_ui"), releases)});
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui")}));
+    QCOMPARE(phaseOf(flow), QStringLiteral("unreachable"));
+    QCOMPARE(flow.state().value(QStringLiteral("reason")).toString(), QStringLiteral("too_large"));
+    QCOMPARE(flow.state().value(QStringLiteral("canRetry")).toBool(), false);
+}
+
+// One app takes all the work a link may ask for: the next isn't planned
+// either, and that isn't said to be its own doing.
+void TestLinkInstallFlow::anAppAfterTheWorkIsDoneIsNotCalledTooLarge()
+{
+    QJsonArray packages, needs, releases;
+    const auto module = [](int m) { return QStringLiteral("m_%1").arg(m); };
+    for (int m = 0; m < linkplan::kMaxDependencies; ++m) {
+        needs.append(QJsonObject{{QStringLiteral("name"), module(m)},
+                                 {QStringLiteral("version"), QStringLiteral("<1||").repeated(29) + QStringLiteral("<1.0.%1").arg(m)}});
+        QJsonArray all;
+        for (int v = 0; v < 20; ++v)
+            all.append(version(module(m), QStringLiteral("1.%1.0").arg(v), QStringLiteral("core")));
+        packages.append(package(module(m), all));
+    }
+    packages.append(package(QStringLiteral("a_ui"), {version(QStringLiteral("a_ui"), QStringLiteral("1.0.0"),
+        QStringLiteral("ui_qml"), QJsonObject{{QStringLiteral("dependencies"), needs}})}));
+    packages.append(package(QStringLiteral("b_ui"), {version(QStringLiteral("b_ui"), QStringLiteral("1.0.0"),
+        QStringLiteral("ui_qml"))}));
+    Fake fake;
+    fake.serve(packages);
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+    for (const char* app : {"a_ui", "b_ui"}) {
+        const QVariantMap row = rowOf(flow, QLatin1String(app));
+        QCOMPARE(row.value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
+        QCOMPARE(row.value(QStringLiteral("problem")).toString(), QStringLiteral("too_much"));
+    }
 }
 
 // Two apps need lib_module, and they install in the order they were sent: it
