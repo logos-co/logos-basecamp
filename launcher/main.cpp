@@ -39,8 +39,10 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <random>
@@ -495,6 +497,20 @@ void logFailure(const fs::path& sessionDir, const std::string& msg, bool allowGu
     if (allowGuiAlert) notice = {title, msg};
 }
 
+// The session of this start, as soon as it is known.
+std::string startedSession;
+
+// An exception that nothing took: a start never ends without a word. Into the log only where its folder is, for the
+// same reason as above.
+void tellUnexpected(const std::string& what) {
+    const std::string msg = "an unexpected error ended the start: " + what;
+    const fs::path logsDir = fs::path(startedSession) / "logs";
+    std::error_code ec;
+    if (!startedSession.empty() && fs::is_directory(logsDir, ec)) logLines(logsDir, {msg});
+    else std::cerr << "LogosBasecamp: " << msg << "\n";
+    notice = {"Logos Basecamp could not start", msg};
+}
+
 const char* packageVersion() {
 #ifdef BASECAMP_VERSION
     if (*BASECAMP_VERSION != '\0') return BASECAMP_VERSION;
@@ -665,6 +681,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
         return 2;
     }
 
+    startedSession = sessionDir;
     const auto exeOpt = selfExecutablePath();
     if (!exeOpt) {
         logFailure(sessionDir, "unable to determine LogosBasecamp executable path");
@@ -1361,6 +1378,13 @@ static int startBasecamp(const std::vector<std::string>& args) {
         if (!ownDaemon.stop(logosctlPath.string(), sessPath.string()))
             std::cerr << "LogosBasecamp: logosd has not ended in time; it goes on stopping by itself\n";
     };
+    const struct AtException {   // main() tells it
+        std::function<void()> end;
+        ~AtException() {
+            if (std::uncaught_exceptions() == 0) return;
+            try { end(); } catch (...) {}
+        }
+    } atException{endOwnDaemon};
     // Until its logosd answers, it writes to a file of this start's own: the log of a session that runs stays.
     const fs::path logsDir = sessPath / "logs";
     const fs::path startLog = logsDir / ("logosd-starting-" + std::to_string(currentPid()) + ".log");
@@ -1786,7 +1810,14 @@ static int startBasecamp(const std::vector<std::string>& args) {
 }
 
 int main(int argc, char** argv) {
-    const int code = startBasecamp(logos::launcher::programArguments(argc, argv));
+    int code = 1;
+    try {
+        code = startBasecamp(logos::launcher::programArguments(argc, argv));
+    } catch (const std::exception& e) {
+        tellUnexpected(e.what());
+    } catch (...) {
+        tellUnexpected("nothing more is known");
+    }
     // Only now, while nothing is held any more: another start need not wait until the person has read it.
     const auto self = selfExecutablePath();
     logos::launcher::showNotice(notice, self ? fs::path(*self).parent_path() : fs::path());

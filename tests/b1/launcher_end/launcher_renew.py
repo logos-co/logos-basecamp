@@ -14,7 +14,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, HELD, WORK, Session, main, step, until   # noqa: E402
+from launcher_end import APP, HELD, WORK, Session, main, step, until, window_into   # noqa: E402
 
 LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
@@ -413,14 +413,7 @@ def test():
         before = held(session)
         session.app = package(2)
         shown = os.path.join(WORK, "shown")
-        more = {}
-        if sys.platform == "linux":   # who clicked an icon gets it in a window; macOS and Windows have their own
-            notice = session.app + "/bin/basecamp-notice"
-            os.remove(notice)
-            with open(notice, "w") as f:
-                f.write(f'#!/bin/sh\n{{ echo "$1"; cat; }} > {shown}\n')
-            os.chmod(notice, 0o755)
-            more = {"QT_QPA_PLATFORM": "", "DISPLAY": ":0"}
+        more = window_into(session.app, shown)   # who clicked an icon gets it in a window
         with session.start(**more) as s:
             assert s.exit(30) == 1 and "newer Logos Basecamp" in s.said(), s.said()
             if more:
