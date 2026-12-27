@@ -16,6 +16,7 @@
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
+#include "OwnFolder.h"
 #include "RenewSession.h"
 #include "StartupNotice.h"
 #include "SystemText.h"
@@ -58,7 +59,6 @@ void blake3_hasher_finalize(const lcn_blake3_hasher_storage* self, std::uint8_t*
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#include <aclapi.h>
 #include <bcrypt.h>
 #else
 #include <fcntl.h>
@@ -79,51 +79,7 @@ namespace {
 using logos::launcher::utf8ToWide;
 using logos::launcher::wideToUtf8;
 
-struct WinSelfOnlySec {
-    SECURITY_DESCRIPTOR sd{};
-    SECURITY_ATTRIBUTES sa{};
-    PACL acl = nullptr;
-    std::vector<std::uint8_t> tokBuf;
-    bool valid = false;
-
-    WinSelfOnlySec() {
-        HANDLE tok = nullptr;
-        if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &tok)) return;
-        DWORD needed = 0;
-        ::GetTokenInformation(tok, TokenUser, nullptr, 0, &needed);
-        if (needed == 0) {
-            ::CloseHandle(tok);
-            return;
-        }
-        tokBuf.resize(needed);
-        if (!::GetTokenInformation(tok, TokenUser, tokBuf.data(), needed, &needed)) {
-            ::CloseHandle(tok);
-            return;
-        }
-        ::CloseHandle(tok);
-        auto* tu = reinterpret_cast<TOKEN_USER*>(tokBuf.data());
-        if (!tu || !tu->User.Sid) return;
-        EXPLICIT_ACCESS_W ea{};
-        ea.grfAccessPermissions = GENERIC_ALL;
-        ea.grfAccessMode = SET_ACCESS;
-        ea.grfInheritance = SUB_CONTAINERS_AND_OBJECTS_INHERIT;
-        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-        ea.Trustee.TrusteeType = TRUSTEE_IS_USER;
-        ea.Trustee.ptstrName = reinterpret_cast<LPWSTR>(tu->User.Sid);
-        if (::SetEntriesInAclW(1, &ea, nullptr, &acl) != ERROR_SUCCESS) return;
-        if (!::InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION)) return;
-        if (!::SetSecurityDescriptorDacl(&sd, TRUE, acl, FALSE)) return;
-        if (!::SetSecurityDescriptorControl(&sd, SE_DACL_PROTECTED, SE_DACL_PROTECTED)) return;
-        sa.nLength = sizeof(sa);
-        sa.lpSecurityDescriptor = &sd;
-        sa.bInheritHandle = FALSE;
-        valid = true;
-    }
-
-    ~WinSelfOnlySec() {
-        if (acl) ::LocalFree(acl);
-    }
-};
+using logos::launcher::OwnAccessList;
 
 unsigned long currentPid() {
     return static_cast<unsigned long>(::GetCurrentProcessId());
@@ -181,16 +137,10 @@ std::optional<std::string> readFileText(const fs::path& p) {
 
 std::string generateUuidV4();
 
-#if defined(_WIN32)
-std::string writeFault;   // why the last file was not replaced; logFailure tells it, once
-#endif
+std::string fault;   // why the last folder is not used, or on Windows the last file not replaced; logFailure tells it, once
 
 // After a step that went on without a file that it could not write.
-void forgetWriteFault() {
-#if defined(_WIN32)
-    writeFault.clear();
-#endif
-}
+void forgetWriteFault() { fault.clear(); }
 
 // [B1A-R6, WS6-4] Atomic owner-only file write:
 //   - POSIX: O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC + fsync + rename.
@@ -199,8 +149,8 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
     const fs::path tmp = p.string() + ".tmp." + std::to_string(currentPid()) + "." + generateUuidV4().substr(0, 8);
 #if defined(_WIN32)
     (void)mode;
-    writeFault.clear();
-    WinSelfOnlySec sec;
+    fault.clear();
+    OwnAccessList sec;
     if (!sec.valid) return false;
     const std::wstring tmpW = utf8ToWide(tmp.string());
     const std::wstring dstW = utf8ToWide(p.string());
@@ -238,7 +188,7 @@ bool writeFileAtomic(const fs::path& p, const std::vector<std::uint8_t>& bytes, 
             continue;
         }
         ::DeleteFileW(tmpW.c_str());
-        writeFault = p.string() + " could not be replaced: " +
+        fault = p.string() + " could not be replaced: " +
                      (held ? "another program has it open, or this account may not (Windows error " : "Windows error ") +
                      std::to_string(error) + (held ? ")" : "");
         return false;
@@ -455,26 +405,8 @@ std::string generateUuidV4() {
 }
 
 bool ensureDir0700(const fs::path& dir) {
-    std::error_code ec;
-    fs::create_directories(dir, ec);
-    if (ec) return false;
-#if defined(_WIN32)
-    WinSelfOnlySec sec;
-    if (!sec.valid) return false;
-    std::wstring wdir = utf8ToWide(dir.string());
-    const DWORD r = ::SetNamedSecurityInfoW(
-        wdir.data(),
-        SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-        nullptr,
-        nullptr,
-        sec.acl,
-        nullptr);
-    return r == ERROR_SUCCESS;
-#else
-    ::chmod(dir.c_str(), 0700);
-    return true;
-#endif
+    fault = logos::launcher::ownFolder(dir);
+    return fault.empty();
 }
 
 std::string envOr(const char* name, const std::string& fallback) {
@@ -486,7 +418,7 @@ std::string envOr(const char* name, const std::string& fallback) {
 void logLines(const fs::path& logsDir, const std::vector<std::string>& lines) {
     if (lines.empty()) return;
     std::ofstream out;
-    if (ensureDir0700(logsDir)) out.open(logsDir / "launcher.log", std::ios::app);
+    if (logos::launcher::ownFolder(logsDir).empty()) out.open(logsDir / "launcher.log", std::ios::app);
     char when[32] = "";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* utc = std::gmtime(&now)) std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ ", utc);
@@ -512,10 +444,8 @@ logos::launcher::Notice notice;
 
 void logFailure(const fs::path& sessionDir, std::string msg, bool allowGuiAlert = true,
                 const char* title = "Logos Basecamp could not start") {
-#if defined(_WIN32)
-    if (!writeFault.empty()) msg += "\n" + writeFault;
-    writeFault.clear();
-#endif
+    if (!fault.empty()) msg += "\n" + fault;
+    fault.clear();
     std::cerr << "LogosBasecamp: " << msg << "\n";
     // Only into a session that is one: a directory with nothing but a log could not become one any more.
     std::error_code ec;

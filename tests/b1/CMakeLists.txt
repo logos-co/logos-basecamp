@@ -85,8 +85,11 @@ endif()
 add_test(NAME tst_session_renewal COMMAND tst_session_renewal)
 
 # 1a'. tst_launcher_parts: small parts that a whole start does not show (pure C++)
-add_executable(tst_launcher_parts tst_launcher_parts.cpp ../../launcher/SystemText.cpp)
+add_executable(tst_launcher_parts tst_launcher_parts.cpp ../../launcher/OwnFolder.cpp ../../launcher/SystemText.cpp)
 target_include_directories(tst_launcher_parts PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher")
+if(WIN32)
+    target_link_libraries(tst_launcher_parts PRIVATE advapi32)
+endif()
 add_test(NAME tst_launcher_parts COMMAND tst_launcher_parts)
 
 # 1b. tst_own_rules: the person's own access rules when apps come and go (pure C++)

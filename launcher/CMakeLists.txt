@@ -49,6 +49,8 @@ endif()
 
 set(LAUNCHER_SOURCES
     main.cpp
+    OwnFolder.h
+    OwnFolder.cpp
     StartupNotice.h
     StartupNotice.cpp
     SystemText.h

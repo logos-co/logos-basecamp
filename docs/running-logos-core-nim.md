@@ -301,6 +301,9 @@ Matches `launcher/main.cpp`:
   - macOS limits `sockaddr_un.sun_path` to 104 bytes and Windows to 108 bytes. Use a short `--session-dir` (e.g., `/tmp/lcn-bc/s` on macOS or `%LOCALAPPDATA%\lcn-bc\s` on Windows).
 - **Managed mode refuses to start ("holds files but no runtime state"):**
   - The session directory is non-empty without `state/store/runtime-state.cbor`. Basecamp never deletes unknown files; move the directory aside or pass a fresh `--session-dir`.
+- **"… can be changed by another account …, and something is in it already" (Windows):**
+  - The folder of the session or of Basecamp's data gives other accounts of the computer the right to write, and it is not empty. Basecamp does not start on it, since another account could have put something there. A new or an empty folder is made private by itself.
+  - Choose another folder. Or, if everything in it is yours, run the two `icacls` commands that the message names. They take away the rights of all other accounts, for the folder and what is in it.
 - **"This session was last used by a newer Logos Basecamp":**
   - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
 - **"Left out, since this version does not take what was set", after an update:**
