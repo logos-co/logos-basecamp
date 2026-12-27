@@ -3,7 +3,7 @@
 # this script is in; copy it to the Windows machine.
 #
 # The test presses the keys of the computer's own keyboard, so somebody has to be logged in, with the screen unlocked, and
-# has to leave the computer alone for the ten minutes that it takes. It may be started from elsewhere, over SSH for example, by
+# has to leave the computer alone for the ten minutes or so that it takes; after -Minutes it is ended. It may be started from elsewhere, over SSH for example, by
 # the same account: then a task of that account runs it on that desktop, and is deleted afterwards.
 # The exit code is 0 when every step passed. Only programs of the package are ended.
 param(
@@ -34,7 +34,7 @@ $line = "@`"$python`" -I -u -X utf8 `"$PSScriptRoot\intents_e2e.py`" `"$Package`
 $task = $null
 if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) {
     $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-    $task = "lcn-apps-test"
+    $task = "lcn-apps-test-$PID"   # a name of its own: one that a killed run left does not stand in the way
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument "/c `"$steps`""
     $as = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited
     Register-ScheduledTask -TaskName $task -Action $action -Principal $as | Out-Null

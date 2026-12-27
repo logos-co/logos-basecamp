@@ -161,7 +161,10 @@ std::string ownFolder(const fs::path& given, bool takes) {
         DWORD unopened = ERROR_SUCCESS;
         const fs::path end = endOf(dir, unopened);
         if (end.empty()) return name + " is a link, and what it leads to cannot be opened: " + because(unopened) + ". " + kAnother;
-        if (!end.has_filename() || isLink(end).value_or(true)) return name + " leads to the top of another disk. Choose a folder on that disk.";
+        const std::optional<bool> again = isLink(end);
+        if (end.has_filename() && !again && !isOnDiskWithoutLists(end))
+            return "Windows does not say whether " + wideToUtf8(end.wstring()) + " is a link. " + kAnother;
+        if (!end.has_filename() || again.value_or(false)) return name + " leads to the top of another disk. Choose a folder on that disk.";
         return ownFolder(end, takes);
     }
     if (now.othersCanChange()) {

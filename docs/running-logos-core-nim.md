@@ -284,7 +284,7 @@ Matches `launcher/main.cpp`:
 
 | Flag | Description |
 |---|---|
-| `--session-dir <dir>` | Override the `logosd` session directory (External Local mode or custom Managed session) |
+| `--session-dir <dir>` | Override the `logosd` session directory (External Local mode or custom Managed session). Keep it, and the user data directory, out of a folder that a cloud service syncs: other computers write there |
 | `--user-dir <dir>` | Override the Basecamp user data directory. On Windows this has to be a folder on a disk with NTFS, and Basecamp takes the rights of all other accounts away, for the folder and what is in it. One that has other things in it than Basecamp's is refused (section 9) |
 | `--node-mode, --mode <mode>` | Connection mode: `managed` (default), `external`, or `remote` |
 | `--remote-endpoint <addr>` | Remote `logosd` endpoint (`remote` mode) |
