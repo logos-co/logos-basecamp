@@ -9,30 +9,10 @@
 }:
 
 let
-  inherit (pkgs) lib;
-  probe = version: more: mkLogosAppLgxPackage {
+  probe = import ./probe-app.nix {
+    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders intentsRoot;
     packageName = "own-rules-probe";
-    inherit version;
-    src = "${src}/tests/b1/intents_e2e/probe";
-    moduleName = "intents_probe_backend";
-    contractFile = pkgs.writeTextDir "intents_probe_backend.cddl" (
-      # The path itself: "${src}" would have to be in the store before `nix flake check --no-build` can read it.
-      builtins.readFile (src + "/tests/b1/intents_e2e/probe/intents_probe_backend.cddl")
-      + lib.optionalString more ''
-
-        intents_probe_backend.more_request = {}
-
-        intents_probe_backend.more_response = {
-          ? number: uint32,
-        }
-      '') + "/intents_probe_backend.cddl";
-    backendRequires = [ { schemaRootHex = intentsRoot; cardinality = "single"; } ];
-    viewModuleName = "intents_probe_view";
-    qmlDir = "${src}/tests/b1/intents_e2e/probe/qml";
     title = "Own Rules Probe";
-    cmakeFlags = [ "-DLOGOS_CLIENTS_DIR=${intentsClientHeaders}" ]
-      ++ lib.optional more "-DCMAKE_CXX_FLAGS=-DINTENTS_PROBE_MORE";
-    runConform = false;
   };
 in
 pkgs.runCommand "own-rules-apps" { nativeBuildInputs = [ lcnPkg ]; } ''

@@ -253,6 +253,21 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\run-launcher-w
 The second one starts Basecamp for persons whose folder has a space, an accent or Cyrillic letters. `-ManifestsBeside`
 is for the programs that the `ucrt-gate` lists as having no UTF-8 manifest yet.
 
+Installing, opening, managing and removing apps has a test of its own, with the package that the installer put in place. Build its
+folder, copy it to the Windows machine and run it there:
+
+```bash
+nix build '.#packages.x86_64-windows.win-apps-test' -L
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File run-basecamp-win-apps.ps1
+```
+
+It has the steps of the Linux check `intents-e2e-test` and presses keys as a person does. So somebody has to be logged in with the
+screen unlocked, and has to leave the computer alone while it runs. It takes a new folder, `-WorkDir`, and leaves the person's own
+session alone.
+
 ### Live QML Inspector (`app-inspector` + `logos-qt-mcp`)
 
 ```bash

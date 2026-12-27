@@ -299,6 +299,14 @@
         ];
       };
 
+      # The catalogue of the test of what the apps ask, also for Windows.
+      intentsE2ECatalogOf = { system, ... }@args: import ./nix/intents-e2e-catalog.nix ({
+        src = ./.;
+        mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
+        intentsClientHeaders = basecamp-installer-common.packages.${system}.clientHeaders;
+        intentsRoot = lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
+      } // removeAttrs args [ "system" ]);
+
       forAllSystems = f: lib.genAttrs systems (system:
         let
           # [G1142] hostPkgs: root nixpkgs follows logos-qt-host's, and this asserts its Qt.
@@ -815,10 +823,8 @@ PY
           };
 
           intentsE2ETestOf = args: import ./nix/intents-e2e-test.nix ({
-            inherit pkgs src lcnPkg appOpenmetricsUiQ5;
-            mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
-            intentsClientHeaders = installerClientHeaders;
-            intentsRoot = pkgs.lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
+            inherit pkgs src;
+            catalog = intentsE2ECatalogOf { inherit system pkgs lcnPkg appOpenmetricsUiQ5; };
           } // args);
           intentsE2ETest = intentsE2ETestOf { appPkg = app; };
           intentsFormBE2ETest = intentsE2ETestOf { appPkg = appFormB; name = "intents-form-b-e2e-test"; };
@@ -1370,6 +1376,19 @@ PY
             intentsModule = (windowsOf logos-intents-module).intents-module;
             inherit appPackageManagerUiQ5 appAppManagerUiQ5;
             preinstalledQ5Apps = [ appPackageManagerUiQ5 appAppManagerUiQ5 ];
+          } // {
+            # Copied to a Windows machine and run there with the installed package (tests/windows/run-basecamp-win-apps.ps1).
+            win-apps-test = import ./nix/windows-apps-test.nix {
+              pkgs = nixpkgs.legacyPackages.x86_64-linux;
+              src = ./.;
+              catalog = intentsE2ECatalogOf {
+                system = "x86_64-linux";
+                pkgs = hostPkgs;
+                lcnPkg = logos-core-nim.packages.x86_64-linux.lcn-pkg;
+                appOpenmetricsUiQ5 = (windowsOf openmetrics-ui).app-lgx;
+                windowsPkgs = hostPkgsWin;
+              };
+            };
           };
       };
 

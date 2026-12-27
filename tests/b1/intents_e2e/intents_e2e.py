@@ -1,9 +1,12 @@
-"""What the apps ask through intents_module, in a whole Basecamp on an X server: who may ask, what the
-person is shown, and what their answer does. Run by nix/intents-e2e-test.nix.
+"""What the apps ask through intents_module, in a whole Basecamp with its window: who may ask, what the
+person is shown, and what their answer does. Run by nix/intents-e2e-test.nix, and on Windows by
+tests/windows/run-basecamp-win-apps.ps1.
 
     python3 -I intents_e2e.py <Basecamp package> <catalog directory> <work directory>
 
-Needs Xvfb, openbox and xdotool on PATH. The person is the X server's keyboard: a sheet takes only that.
+The person is a keyboard: a sheet takes only that. On Linux it is an X server's, and Xvfb, openbox and xdotool have to be on
+PATH. On Windows it is the computer's own, so somebody has to be logged in with the screen unlocked, and leave it alone.
+There the package is used where it is, as the installer put it.
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
 import gzip
@@ -17,18 +20,24 @@ import subprocess
 import sys
 import threading
 import time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
+WINDOWS = os.name == "nt"
 PACKAGE, CATALOG, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
 APP, SESS, USER = (os.path.join(WORK, d) for d in ("app", "sess", "user"))
+if WINDOWS:
+    APP = PACKAGE
+EXE = ".exe" if WINDOWS else ""
 CONFIG = os.path.join(SESS, "daemon-config.cbor")
 STORE = SESS + "/state/local-store/"
 # Form B: every view in the shell's own process, and an installed one only after a sheet of its own.
-FORM_B = not os.path.exists(PACKAGE + "/bin/lcn-qt-view-host")
+FORM_B = WINDOWS or not os.path.exists(PACKAGE + "/bin/lcn-qt-view-host")
 
 APPS, PACKAGES, PROBE = "app_manager_ui_backend", "package_manager_ui_backend", "intents_probe_backend"
 SHIPPED = "openmetrics-ui"           # an app as its repository builds it
 SHIPPED_VIEW = "openmetrics_ui_view"
-PROBE_APP = "intents-probe-app"      # the test's own, in two versions
+PROBE_APP = "intents-probe-app"      # the test's own, in two versions with different contracts
+LINUX_ONLY = "linux-only-app"        # in the catalogue for Windows
 # The window's list of what runs is looked at every 2 s, and it takes three reloads: a start may be slower.
 HELD_BACK_S = 9.0
 # Without the shell's events a request is seen only by a look every 15 s.
@@ -38,9 +47,10 @@ VIEW_TIMEOUT_S = 30.0
 
 env = {k: v for k, v in os.environ.items()
        if k not in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORMTHEME", "LCN_QT_QML_DIR", "LCN_QT_PLUGINS_DIR", "WAYLAND_DISPLAY")}
-env.update(HOME=os.path.join(WORK, "home"), QT_QPA_PLATFORM="xcb", LOGOS_NO_SCHEME_REGISTER="1",
-           QML_IMPORT_PATH="", QML2_IMPORT_PATH="",
+env.update(HOME=os.path.join(WORK, "home"), LOGOS_NO_SCHEME_REGISTER="1", QML_IMPORT_PATH="", QML2_IMPORT_PATH="",
            QT_FORCE_STDERR_LOGGING="1")   # else Qt writes to the journal where there is one, and nowhere here
+if not WINDOWS:
+    env["QT_QPA_PLATFORM"] = "xcb"
 results = []
 
 
@@ -92,12 +102,13 @@ def encode(v):
 # ── the command line, and what it is asked for ──────────────────────────────
 
 def run(*args, **kw):
-    return subprocess.run(args, env=env, stdin=subprocess.DEVNULL, text=True, timeout=kw.pop("timeout", 90), **kw)
+    return subprocess.run(args, env=env, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                          timeout=kw.pop("timeout", 90), **kw)
 
 
 def ctl(*args, timeout=60):
     """(exit code, the answer, its text)"""
-    r = run(APP + "/bin/logosctl", "--session-dir", SESS, "--json", "--timeout", f"{timeout}s", *args,
+    r = run(APP + "/bin/logosctl" + EXE, "--session-dir", SESS, "--json", "--timeout", f"{timeout}s", *args,
             capture_output=True, timeout=timeout + 30)
     text = (r.stdout + r.stderr).strip()
     try:
@@ -135,6 +146,14 @@ def runs(module):
     return any(m["module"] == module and m["state"] == "ready" for m in modules().values())
 
 
+def program_of(pid):
+    """The name of the program that a process runs, without .exe."""
+    if WINDOWS:
+        file = run("powershell", "-NoProfile", "-Command", f"(Get-Process -Id {int(pid)}).Path", capture_output=True).stdout.strip()
+        return file.rsplit("\\", 1)[-1].removesuffix(".exe")
+    return os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+
+
 def row(manager, name):
     """The package's row in a manager's list."""
     method = "apps_snapshot" if manager == APPS else "packages_snapshot"
@@ -160,23 +179,168 @@ def open_managers():
 # ── the person ──────────────────────────────────────────────────────────────
 
 SHARE = "Trust App to Share Window"   # Form B's question
+MAIN_WINDOW = "Logos Basecamp"
+
+
+class OnXServer:
+    """A screen, a window manager and a keyboard of the test's own."""
+
+    def __init__(self):
+        read, write = os.pipe()
+        self.screen = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x820x24", "-extension", "GLX",
+                                        "-nolisten", "tcp"], pass_fds=[write], stderr=open(WORK + "/xvfb.log", "w"))
+        os.close(write)
+        env["DISPLAY"] = ":" + os.read(read, 16).decode().strip()
+        self.windows = subprocess.Popen(["openbox"], env=env, stderr=open(WORK + "/openbox.log", "w"))
+
+    def end(self):
+        for p in (self.windows, self.screen):
+            p.send_signal(signal.SIGTERM)
+            p.wait()
+
+    def find(self, title):
+        return run("xdotool", "search", "--onlyvisible", "--name", title, capture_output=True).stdout.split()
+
+    def title(self, window):
+        return run("xdotool", "getwindowname", window, capture_output=True).stdout.strip()
+
+    def close(self, window):   # as by the button in its title
+        run("xdotool", "windowquit", window, check=True)
+
+    def press(self, window, keys):
+        run("xdotool", "windowactivate", "--sync", window, check=True)
+        run("xdotool", "key", "--delay", "80", *keys, check=True)
+
+    def picture(self, file):
+        if shutil.which("import"):
+            run("import", "-window", "root", file)
+
+
+class OnWindows:
+    """The desktop and the keyboard of whoever is logged in. It looks at the package's own windows and at no other one."""
+
+    KEYS = {"space": 0x20, "Tab": 0x09, "shift": 0x10, "alt": 0x12}
+
+    def __init__(self):
+        import ctypes
+        import ctypes.wintypes as w
+        self.c, self.u, self.k = ctypes, ctypes.WinDLL("user32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+        self.each = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+        for name, result, *args in (("GetWindowTextW", ctypes.c_int, w.HWND, w.LPWSTR, ctypes.c_int),
+                                    ("IsWindowVisible", w.BOOL, w.HWND), ("SetForegroundWindow", w.BOOL, w.HWND),
+                                    ("GetForegroundWindow", w.HWND), ("EnumWindows", w.BOOL, self.each, w.LPARAM),
+                                    ("PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
+                                    ("GetWindowThreadProcessId", w.DWORD, w.HWND, w.LPDWORD),
+                                    ("SendInput", w.UINT, w.UINT, ctypes.c_void_p, ctypes.c_int)):
+            f = getattr(self.u, name)
+            f.restype, f.argtypes = result, list(args)
+        for name, result, *args in (("OpenProcess", w.HANDLE, w.DWORD, w.BOOL, w.DWORD), ("CloseHandle", w.BOOL, w.HANDLE),
+                                    ("QueryFullProcessImageNameW", w.BOOL, w.HANDLE, w.DWORD, w.LPWSTR, w.LPDWORD)):
+            f = getattr(self.k, name)
+            f.restype, f.argtypes = result, list(args)
+
+        class Key(ctypes.Structure):
+            _fields_ = [("vk", w.WORD), ("scan", w.WORD), ("flags", w.DWORD), ("time", w.DWORD), ("extra", ctypes.c_size_t)]
+
+        class Input(ctypes.Structure):   # as long as with the mouse's part, which is the longest
+            _fields_ = [("type", w.DWORD), ("key", Key), ("rest", ctypes.c_ubyte * 8)]
+        self.Key, self.Input = Key, Input
+        assert self.u.GetForegroundWindow(), "nobody is logged in, or the screen is locked"
+
+    def end(self):
+        pass
+
+    def is_ours(self, window):
+        pid, size, file = self.c.c_ulong(), self.c.c_ulong(1024), self.c.create_unicode_buffer(1024)
+        self.u.GetWindowThreadProcessId(window, self.c.byref(pid))
+        process = self.k.OpenProcess(0x1000, False, pid.value)   # PROCESS_QUERY_LIMITED_INFORMATION
+        if not process:
+            return False
+        known = self.k.QueryFullProcessImageNameW(process, 0, file, self.c.byref(size))
+        self.k.CloseHandle(process)
+        return bool(known) and file.value.lower().startswith(PACKAGE.lower() + "\\")
+
+    def find(self, title):
+        found = []
+
+        def look(window, _):
+            if self.u.IsWindowVisible(window) and self.is_ours(window) and re.search(title, self.title(window)):
+                found.append(window)
+            return True
+        self.u.EnumWindows(self.each(look), 0)
+        return found
+
+    def title(self, window):
+        text = self.c.create_unicode_buffer(512)
+        self.u.GetWindowTextW(window, text, 512)
+        return text.value
+
+    def close(self, window):
+        assert self.u.PostMessageW(window, 0x0010, 0, 0)   # WM_CLOSE
+
+    def key(self, name, up):
+        one = self.Input(type=1, key=self.Key(vk=self.KEYS[name], flags=2 if up else 0))
+        assert self.u.SendInput(1, self.c.byref(one), self.c.sizeof(one)) == 1, "Windows takes no keys"
+
+    def press(self, window, keys):
+        for _ in range(20):
+            if self.u.GetForegroundWindow() == window:
+                break
+            self.key("alt", False)   # Windows lets only the program that had the last key put a window in front
+            self.u.SetForegroundWindow(window)
+            self.key("alt", True)
+            time.sleep(0.1)
+        for key in keys:
+            # Before each one: a key must never go to another window.
+            assert self.u.GetForegroundWindow() == window, f"{self.title(window)!r} is not in front"
+            parts = key.split("+")
+            for part in parts:
+                self.key(part, False)
+            for part in reversed(parts):
+                self.key(part, True)
+            time.sleep(0.08)
+
+    def picture(self, file):
+        """Each window by itself, as it draws itself: nothing else of the desktop is in it."""
+        windows = ", ".join(str(int(w)) for w in self.find("."))
+        if not windows:
+            return
+        script = """
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -Namespace Test -Name Window -MemberDefinition '
+              public struct Rect { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out Rect r);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr w, IntPtr dc, uint flags);'
+            [void][Test.Window]::SetProcessDPIAware()
+            $n = 0
+            foreach ($w in WINDOWS) {
+              $r = New-Object Test.Window+Rect
+              if (-not [Test.Window]::GetWindowRect([IntPtr]$w, [ref]$r) -or $r.Right -le $r.Left -or $r.Bottom -le $r.Top) { continue }
+              $p = New-Object Drawing.Bitmap ($r.Right - $r.Left), ($r.Bottom - $r.Top)
+              $g = [Drawing.Graphics]::FromImage($p); $dc = $g.GetHdc()
+              [void][Test.Window]::PrintWindow([IntPtr]$w, $dc, 2)
+              $g.ReleaseHdc($dc); $p.Save('FILE' + $n + '.png'); $n++
+            }""".replace("WINDOWS", windows).replace("FILE", file.removesuffix(".png") + "-")
+        run("powershell", "-NoProfile", "-Command", script, capture_output=True)
+
+
+person = None
 
 
 def sheets(word):
     """The shell's sheets on the screen that ask about `word` ("Install", "Uninstall", SHARE, ...)."""
-    title = f"Basecamp .* {word}" + ("" if word == SHARE else " Package")
-    return run("xdotool", "search", "--onlyvisible", "--name", title, capture_output=True).stdout.split()
+    return person.find(f"Basecamp .* {word}" + ("" if word == SHARE else " Package"))
 
 
 def answer(word, what):
     window = until(20, f"the sheet to {word.lower()}", lambda: sheets(word))[-1]
     keys = {"no": ["space"],                                     # Cancel has the focus
             "yes": ["Tab", "space"] if word in ("Install", SHARE) else ["shift+Tab", "space"]}
-    run("xdotool", "windowactivate", "--sync", window, check=True)
-    if what == "closed":                                         # as by the button in its title
-        run("xdotool", "windowquit", window, check=True)
+    if what == "closed":
+        person.close(window)
     else:
-        run("xdotool", "key", "--delay", "80", *keys[what], check=True)
+        person.press(window, keys[what])
     until(10, f"the sheet to {word.lower()} goes after \"{what}\"", lambda: window not in sheets(word))
 
 
@@ -205,6 +369,21 @@ def ask(manager, method, name, word=None, **more):
     start = time.monotonic()
     if word:
         shown(word, f"the sheet of {method}", start)
+
+
+def install(name, manager=PACKAGES, **more):
+    """A person's install in a manager's screen, and their yes."""
+    ask(manager, "request_install", name, "Install", **more)
+    answer("Install", "yes")
+    assert settled(manager, name)[0] == 2, row(manager, name)
+    until(30, name + " is installed", lambda: row(manager, name)["installed"], every=0.5)
+
+
+def uninstall(name, manager=PACKAGES):
+    ask(manager, "request_uninstall", name, "Uninstall")
+    answer("Uninstall", "yes")
+    assert settled(manager, name)[0] == 2, row(manager, name)
+    until(30, name + " is not installed", lambda: not row(manager, name)["installed"], every=0.5)
 
 
 def open_app():
@@ -281,22 +460,12 @@ def window_group():
     return next(g for g in must("group", "ls")["groups"] if g["name"] == "ui")
 
 
-def may_share_the_window():
-    """The question about an installed app, each of its answers, and what the daemon hears of them."""
-    record = next(p for p in must("package", "list")["packages"] if p["identity"]["package"] == SHIPPED)
-    signer, root = record["signer"]["public_key"], record["manifest_commitment"]["value_root"]
-    assert signer == open(CATALOG + "/pubkey.hex").read().strip(), signer
-
-    def nothing_admitted():
-        ui = window_group()
-        assert ui["runtime_admissions"] == [] and not runs(SHIPPED_VIEW), ui
-        return ui["host_pid"]
-
+def heard_by_the_daemon(signer, root, nothing_admitted):
+    """Three answers, and what the daemon hears of each; the window's process before the last."""
     daemon = Admissions(bytes.fromhex(root), spoil=1)
     try:
         shown(SHARE, "the question", open_app())
-        if shutil.which("import"):
-            run("import", "-window", "root", os.path.join(WORK, "question.png"))
+        person.picture(os.path.join(WORK, "question.png"))
         answer(SHARE, "no")
         time.sleep(1)
         assert not daemon.seen, daemon.seen
@@ -316,13 +485,37 @@ def may_share_the_window():
     for asked in daemon.seen:
         print("   asked of the daemon:", {k: v.hex() if isinstance(v, bytes) else v for k, v in asked.items()})
         assert (asked["module"], asked["signer"].hex(), asked["expected_manifest_root"].hex()) == (SHIPPED_VIEW, signer, root)
+    return host
+
+
+def may_share_the_window():
+    """The question about an installed app, each of its answers, and what the daemon hears of them."""
+    record = next(p for p in must("package", "list")["packages"] if p["identity"]["package"] == SHIPPED)
+    signer, root = record["signer"]["public_key"], record["manifest_commitment"]["value_root"]
+    assert signer == open(CATALOG + "/pubkey.hex").read().strip(), signer
+
+    def nothing_admitted():
+        ui = window_group()
+        assert ui["runtime_admissions"] == [] and not runs(SHIPPED_VIEW), ui
+        return ui["host_pid"]
+
+    if WINDOWS:   # Python has no AF_UNIX there, so nobody listens to what the daemon is asked
+        shown(SHARE, "the question", open_app())
+        person.picture(os.path.join(WORK, "question.png"))
+        answer(SHARE, "no")
+        time.sleep(1)
+        host = nothing_admitted()
+        shown(SHARE, "the question", open_app())
+        answer(SHARE, "yes")
+    else:
+        host = heard_by_the_daemon(signer, root, nothing_admitted)
     until(60, "the app in the window that was started again",
           lambda: (g := window_group())["host_alive"] and g["host_pid"] != host and runs("basecamp_shell") and runs(SHIPPED_VIEW), every=0.3)
     ui = window_group()
     assert [(a["module"], a["signer"]) for a in ui["runtime_admissions"]] == [(SHIPPED_VIEW, signer)], ui
     assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]], ui
     shown_again = time.monotonic()
-    until(30, "the window", lambda: run("xdotool", "search", "--onlyvisible", "--name", "Logos Basecamp", capture_output=True).stdout.split())
+    until(30, "the window", lambda: person.find(MAIN_WINDOW))
     print(f"   its window is there {time.monotonic() - shown_again:.1f} s after the app runs")
     open_managers()   # the window that was started again has only the app open
 
@@ -354,24 +547,25 @@ def step(name):
             print(f"   {type(e).__name__}: {e}")
             pictures(name)
         results.append((name, ok))
+        if WINDOWS and ok:
+            person.picture(os.path.join(WORK, f"step-{len(results):02}.png"))
         print(f"   {'ok' if ok else 'FAILED'} ({time.monotonic() - start:.1f} s)", flush=True)
     return wrap
 
 
 def pictures(name):
-    if shutil.which("import"):
-        run("import", "-window", "root", os.path.join(WORK, f"failed-{len(results):02}.png"))
-    titles = run("xdotool", "search", "--onlyvisible", "--name", ".", capture_output=True).stdout.split()
-    print("   on the screen:", [run("xdotool", "getwindowname", w, capture_output=True).stdout.strip() for w in titles])
+    person.picture(os.path.join(WORK, f"failed-{len(results):02}.png"))
+    print("   on the screen:", [person.title(w) for w in person.find(".")])
 
 
 def prepare():
     """A session with a second intents_module: started first, and running before the shell's own one is."""
-    shutil.copytree(PACKAGE, APP, symlinks=True)
-    run("chmod", "-R", "u+w", APP, check=True)
+    if not WINDOWS:
+        shutil.copytree(PACKAGE, APP, symlinks=True)
+        run("chmod", "-R", "u+w", APP, check=True)
     for d in (USER, env["HOME"]):
         os.makedirs(d, exist_ok=True)
-    run(APP + "/bin/LogosBasecamp", "--config-only", "--session-dir", SESS, "--user-dir", USER, "--node-mode", "managed",
+    run(APP + "/bin/LogosBasecamp" + EXE, "--config-only", "--session-dir", SESS, "--user-dir", USER, "--node-mode", "managed",
         "--development-trust", check=True)
     config, _ = decode(open(CONFIG, "rb").read())
     for entries in [v for v in config.values() if isinstance(v, list)]:
@@ -393,7 +587,7 @@ def prepare():
              "--contract", f"@{APP}/share/logos-basecamp/builtins/{ui}/{ui}_view/backend.lcnbd",
              "--provider-module", app, "--action", "discover,establish-route,renew-route,call,subscribe-event")
     must("trust", "anchor", "add", "--kid", "intents-e2e-key", "--key", open(CATALOG + "/pubkey.hex").read().strip(),
-         "--development", SHIPPED, PROBE_APP)
+         "--development", SHIPPED, PROBE_APP, *([LINUX_ONLY] if WINDOWS else []))
     os.makedirs(STORE, exist_ok=True)
     for name in os.listdir(CATALOG + "/objects"):
         shutil.copyfile(f"{CATALOG}/objects/{name}", STORE + name)
@@ -410,15 +604,81 @@ def archive_of(view):
 
 
 def shell_log():
-    return "".join(open(os.path.join(d, f), errors="replace").read()
+    return "".join(open(os.path.join(d, f), encoding="utf-8", errors="replace").read()
                    for d, _, files in os.walk(SESS + "/logs") for f in files)
+
+
+def files_below(folder, *names):
+    """The files there whose path has one of `names` in it."""
+    return [f for d, _, files in os.walk(folder) for f in (os.path.join(d, name) for name in files)
+            if any(name in f[len(folder):] for name in names)]
+
+
+def basecamp():
+    """Basecamp, as by a click on its icon."""
+    run(APP + "/bin/LogosBasecamp" + EXE, "--session-dir", SESS, "--user-dir", USER, "--development-trust",
+        "--timeout-ms", "60000", check=True, timeout=120)
+
+
+def keep_the_rules():
+    """The rules of prepare() for the next starts, which take over only what is in the person's own file. A Basecamp without
+    its reader keeps what is in the configuration."""
+    if not os.path.exists(APP + "/bin/own-rules-reader" + EXE):
+        return
+    with open(SESS + "/own-changes", "w", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+        for app in (APPS, PACKAGES):
+            rule = f"policy add-rule --kind=allow --subject-instance=lcn_call --contract={app}"
+            f.write(f"{rule} --action=discover\n"
+                    f"{rule} --provider-module={app} --action=establish-route,renew-route,call,subscribe-event\n")
+
+
+def stop():
+    must("daemon", "stop", "--wait", timeout=90)
+
+
+def started_again():
+    """Both managers open, as in the first start."""
+    basecamp()
+    open_managers()
+    if modules()["intents"]["state"] != "ready":
+        must("module", "start", "intents_module", "--instance", "intents")
+    for app in (APPS, PACKAGES):
+        until(30, "the catalog in " + app, lambda: row(app, SHIPPED) and row(app, PROBE_APP), every=0.5)
+
+
+class WebServer:
+    """Has the catalogue's objects, and keeps what it was asked for."""
+
+    def __init__(self):
+        self.asked = asked = []
+
+        class Answers(SimpleHTTPRequestHandler):
+            def __init__(self, *args):
+                super().__init__(*args, directory=CATALOG + "/objects")
+
+            def log_request(self, code="-", size="-"):
+                asked.append((self.path, int(code)))
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Answers)
+        self.address = "http://127.0.0.1:%d/" % self.server.server_port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def newer_catalog(by, address=None):
+    """The file of the same catalogue, newer `by` that much; with `address`, a web server has the packages."""
+    whole, _ = decode(open(CATALOG + "/catalog.cbor", "rb").read())
+    whole["sequence"] += by
+    for source in (entry["source"] for entry in whole["entries"] if address):
+        assert source["storage"] == "local", source
+        source.update(storage="https", object=(address + source["object"].hex()).encode())
+    file = os.path.join(WORK, f"newer-{by}.cbor")
+    open(file, "wb").write(encode(whole))
+    return file
 
 
 def test():
     prepare()
     must("daemon", "start", "--wait-ready", timeout=60)
-    run(APP + "/bin/LogosBasecamp", "--session-dir", SESS, "--user-dir", USER, "--development-trust",
-        "--timeout-ms", "60000", check=True, timeout=120)
+    basecamp()
     window = time.monotonic()
     must("catalog", "reload", "--storage", "local", "--file", CATALOG + "/catalog.cbor")
 
@@ -433,6 +693,23 @@ def test():
         assert modules()["intents"]["state"] != "ready", "nothing holds intents back"
         print(f"   held back for {time.monotonic() - window:.1f} s")
         must("module", "start", "intents_module", "--instance", "intents")
+
+    if WINDOWS:
+        @step("a package that has nothing for Windows is listed as such, and an install of it leaves nothing")
+        def _():
+            r = row(PACKAGES, LINUX_ONLY)
+            print("  ", {k: r[k] for k in ("row_action", "not_available_reason", "installed")})
+            assert (r["row_action"], r["not_available_reason"], r["installed"]) == (5, 3, False), r   # NotAvailable, PlatformMismatch
+            assert row(PACKAGES, PROBE_APP)["not_available_reason"] == 0, row(PACKAGES, PROBE_APP)
+            # The list has no button for it. Asked for all the same, as another program could:
+            ask(PACKAGES, "request_install", LINUX_ONLY)
+            time.sleep(1)
+            if sheets("Install"):
+                answer("Install", "yes")
+            state, words = settled(PACKAGES, LINUX_ONLY)
+            print(f"   {state}: {words}")
+            assert state == 5 and words, (state, words)
+            assert not row(PACKAGES, LINUX_ONLY)["installed"] and not files_below(SESS + "/state/modules", LINUX_ONLY)
 
     @step("App Manager: an install that fails after the yes leaves nothing, and the other manager's request comes next")
     def _():
@@ -488,6 +765,11 @@ def test():
         assert "Timed out waiting for " + SHIPPED not in shell_log()
         assert shell_log().count(panel) == 1 and runs("basecamp_shell")
 
+    @step("a view that was stopped runs again by command")
+    def _():
+        must("module", "start", SHIPPED_VIEW)
+        until(30, SHIPPED_VIEW + " runs again", lambda: runs(SHIPPED_VIEW), every=0.2)
+
     @step("Package Manager: install, and a sheet that is closed; then yes")
     def _():
         ask(PACKAGES, "request_install", PROBE_APP, "Install", version="1.0.0")
@@ -509,6 +791,18 @@ def test():
         stage, text = probe("invoke_intent")
         assert stage == "answer" and "not-declared" in text, (stage, text)
         assert not sheets("Install"), "a sheet for a request that was refused"
+
+    @step("the backend runs in a process of its own, the view in the window's")
+    def _():
+        until(30, "both run", lambda: runs(SHIPPED_VIEW) and runs(PROBE), every=0.5)
+        hosts = {h.get("module"): h["pid"] for h in must("host-stats")["hosts"]}
+        assert program_of(hosts[PROBE]) == "logos-module-host", program_of(hosts[PROBE])
+        others = [m for m, pid in hosts.items() if pid == hosts[PROBE] and m != PROBE]
+        assert not others, others
+        if FORM_B:
+            ui = window_group()
+            assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and ui["host_pid"] != hosts[PROBE], ui
+            assert program_of(ui["host_pid"]) == "lcn-qt-host", program_of(ui["host_pid"])
 
     @step("an upgrade is refused at once, without a sheet")
     def _():
@@ -564,6 +858,69 @@ def test():
         if FORM_B:
             assert window_group()["runtime_admissions"] == [], "still trusted with the window"
 
+    @step("Basecamp again: nothing of the removed apps is left, and one comes from a web server")
+    def _():
+        keep_the_rules()
+        stop()
+        must("daemon", "config", "module-config", "https_fetch", "--patch-json", '{"allow_insecure_loopback_for_tests": true}')
+        started_again()
+        left = files_below(SESS + "/state", SHIPPED_VIEW, PROBE, SHIPPED, PROBE_APP)
+        assert not left, left[:5]
+        web = WebServer()
+        must("catalog", "reload", "--storage", "local", "--file", newer_catalog(1, web.address))
+        until(30, "the catalog in " + APPS, lambda: row(APPS, SHIPPED), every=0.5)
+        install(SHIPPED, APPS)
+        print("   asked of the server:", web.asked)
+        assert [code for _, code in web.asked if code in (200, 206)], web.asked
+        web.server.shutdown()
+
+    @step("Basecamp again: the app is still there, and opens")
+    def _():
+        stop()
+        started_again()
+        assert row(APPS, SHIPPED)["installed"], row(APPS, SHIPPED)
+        open_app()
+        if FORM_B:
+            until(20, "the question", lambda: sheets(SHARE), every=0.1)
+            answer(SHARE, "yes")
+        until(60, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW) and runs("basecamp_shell"), every=0.3)
+
+    if WINDOWS:
+        @step("a rule against an app: a version with another contract stays closed, also after two starts, until the rule is out")
+        def _():
+            words = f"One of your rules is for another version of {PROBE_APP}."
+
+            def stays_closed():
+                before = shell_log().count(words)
+                link("basecamp://app/" + PROBE_APP)
+                until(20, "the shell says why", lambda: shell_log().count(words) > before, every=0.3)
+                assert not sheets(SHARE) and not runs("intents_probe_view"), modules()
+
+            # Nothing makes the person's rules anew there, so this start reads the rules as they are.
+            must("catalog", "reload", "--storage", "local", "--file", newer_catalog(2))
+            open_managers()
+            install(PROBE_APP, version="1.0.0")
+            rule = ["--kind", "deny", "--subject-instance", "lcn_call", "--action", "call", "--method", "answer",
+                    "--contract", "@" + files_below(SESS + "/state", "intents_probe_view" + os.sep + "backend.lcnbd")[0]]
+            shutil.copyfile(rule[-1][1:], WORK + "/first.lcnbd")
+            rule[-1] = f"@{WORK}/first.lcnbd"
+            must("policy", "add-rule", *rule)
+            stop()
+            started_again()
+            uninstall(PROBE_APP)
+            install(PROBE_APP, version="1.1.0")
+            stays_closed()
+            for _ in range(2):
+                stop()
+                started_again()
+                stays_closed()
+            must("policy", "remove-rule", *rule)
+            stop()
+            started_again()
+            link("basecamp://app/" + PROBE_APP)
+            answer(SHARE, "yes")
+            until(60, "the app runs", lambda: runs("intents_probe_view") and runs("basecamp_shell"), every=0.3)
+
     @step("the shell heard intents_module's events")
     def _():
         log = shell_log()
@@ -575,18 +932,14 @@ def test():
 
     @step("everything ends, and nothing crashed")
     def _():
-        must("daemon", "stop", "--wait", timeout=90)
+        stop()
         assert "ended unexpectedly" not in shell_log()
 
 
 def main():
     os.makedirs(WORK, exist_ok=True)
-    read, write = os.pipe()
-    screen = subprocess.Popen(["Xvfb", "-displayfd", str(write), "-screen", "0", "1280x820x24", "-extension", "GLX",
-                               "-nolisten", "tcp"], pass_fds=[write], stderr=open(WORK + "/xvfb.log", "w"))
-    os.close(write)
-    env["DISPLAY"] = ":" + os.read(read, 16).decode().strip()
-    windows = subprocess.Popen(["openbox"], env=env, stderr=open(WORK + "/openbox.log", "w"))
+    global person
+    person = OnWindows() if WINDOWS else OnXServer()
     try:
         test()
     finally:
@@ -596,9 +949,7 @@ def main():
                 print(line[:400])
         if os.path.exists(CONFIG):
             ctl("daemon", "stop", "--wait", timeout=60)
-        for p in (windows, screen):
-            p.send_signal(signal.SIGTERM)
-            p.wait()
+        person.end()
     failed = [name for name, ok in results if not ok]
     print(f"{len(results) - len(failed)} of {len(results)} steps passed")
     for name in failed:
