@@ -1453,6 +1453,35 @@ void factsThatCannotBeWritten() {
     assert(k.get("daemon-config.cbor") == held && k.get("basecamp-mark.cbor") == mark && !fs::exists(k.dir / "basecamp-mark-next.cbor"));
 }
 
+// An app that was there before, with a version of its contract that nobody can read: the facts alone keep it closed.
+void anAppThatNoRuleCovers() {
+    const std::string old = standin::Reader::root(8), unread = standin::Reader::root(9);
+    const auto notCovered = [](const RenewSession::Outcome& r) {
+        return std::count_if(r.said.begin(), r.said.end(), [](const std::string& s) { return s.find("chat does not open") == 0u; });
+    };
+    OnDisk d;
+    d.reader.emplace();
+    d.renew(Package{});
+    const auto listed = [&d](const std::string& root) {
+        d.put("known-apps.cbor", logos::ownrules::encodeApps({{"chat", "1", std::string(96u, 'a'), true, {"chat_ui"}, {{"chat_ui", root}}}}));
+    };
+    listed(old);
+    d.put("known-contracts/" + old + ".lcnbd", Bytes{1});
+    d.shown = R"({"result":{"instances":[{"instance":"m-1-7","module":"chat_ui","package":{"package":"chat","version":"1"},)"
+              R"("providers":[],"permission_settings":null,"configuration":null}]}})";
+    const std::string line = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=chat_ui\n";
+    d.put("own-changes", Bytes(line.begin(), line.end()));
+    auto r = d.renew(Package{});
+    assert(r.refused.empty() && notCovered(r) == 0);
+    // The list was lost and made anew: it has the new version alone, so the name in the line is one that the reader does
+    // not know. The app is told nevertheless, at each start.
+    listed(unread);
+    for (int n = 0; n < 2; ++n) {
+        r = d.renew(Package{});
+        assert(r.refused.empty() && notCovered(r) == 1 && d.told().denied.at("chat_ui") == std::set<std::string>{old});
+    }
+}
+
 // Wherever a start ends: no logosd runs without the deny, it is written down once, and the shell's facts are those of the
 // rules that run.
 void anEndAmongTheRules() {
@@ -1637,6 +1666,7 @@ int main() {
     theWayBackOnDisk();
     theRulesOnDisk();
     factsThatCannotBeWritten();
+    anAppThatNoRuleCovers();
     anEndAmongTheRules();
     aSessionInUse();
     std::cout << "tst_session_renewal: ALL PASSED\n";

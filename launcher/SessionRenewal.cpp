@@ -425,7 +425,10 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
     std::set<std::uint64_t> oneVersion;
     for (const OwnLine& l : own.lines)
         if (l.oneVersion) oneVersion.insert(l.number);
-    if (std::any_of(own.lines.begin(), own.lines.end(), [](const OwnLine& l) { return !l.names.empty(); })) {
+    // Also for a name that nothing here knows any more: the app may be there, with a contract that nobody can read.
+    if (std::any_of(own.lines.begin(), own.lines.end(), [](const OwnLine& l) {
+            return !l.names.empty() || std::any_of(l.faults.begin(), l.faults.end(), [](const OwnLine::Fault& f) { return f.kind == "unknown"; });
+        })) {
         auto apps = in.apps ? in.apps(now, &why) : std::vector<KnownApp>{};
         if (!apps) return unreadable();
         own.apps = std::move(*apps);
