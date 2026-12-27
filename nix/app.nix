@@ -254,6 +254,9 @@ WRAPPER_EOF
       for f in "${httpsFetchModule}/lib/"liblogos_https_fetch_module*.${ext}; do
         [ -f "$f" ] && cp -L "$f" "$out/lib/logos-core/"
       done
+      # Without it the module does not start: it takes a configuration.
+      cp -L "${httpsFetchModule}/configuration-declaration.cbor" \
+        "$out/lib/logos-core/logos_https_fetch_module.configuration-declaration.cbor"
     ''}
 
     ${pkgs.lib.optionalString (!useMockBackend && intentsModule != null) ''

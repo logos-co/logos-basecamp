@@ -782,7 +782,8 @@ PY
 
         # 10. What installing and managing apps takes. The launcher leaves out what is not there, without a word.
         lib_core = bundle / "lib/logos-core"
-        for name in ("liblogos_https_fetch_module.dll", "liblogos_intents_module.dll",
+        for name in ("liblogos_https_fetch_module.dll", "logos_https_fetch_module.configuration-declaration.cbor",
+                     "liblogos_intents_module.dll",
                      "logos_intents_module.configuration-declaration.cbor", "logos_intents_module.lcnbd", "logos_intents_module.root"):
             if not (lib_core / name).is_file():
                 fail(f"missing lib/logos-core/{name}: no app can be installed or opened")

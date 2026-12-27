@@ -976,7 +976,13 @@ static int startBasecamp(const std::vector<std::string>& args) {
     bool wiredHttpsFetch = false;
     {
         const fs::path hfLib = resolveCompanionLib("logos_https_fetch_module");
+        const fs::path hfDeclPath = prefix / "lib" / "logos-core" / "logos_https_fetch_module.configuration-declaration.cbor";
         if (fs::exists(hfLib)) {
+            auto hfDecl = fs::exists(hfDeclPath) ? readFileBytes(hfDeclPath) : std::nullopt;
+            if (!hfDecl || hfDecl->empty()) {   // the module would fail at its first use, long after the start
+                logFailure(sessionDir, "cannot read the configuration declaration of https_fetch_module: " + hfDeclPath.string());
+                return 1;
+            }
             if (auto hfHash = blake3File(hfLib)) {
                 logos::launcher::CompanionModuleSpec hf;
                 hf.instance = "https_fetch";
@@ -986,6 +992,9 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 hf.placement = "process";
                 hf.autoStart = false;
                 hf.stateAssignment = "https_fetch";
+                hf.configDeclaration = std::move(*hfDecl);
+                // Every setting has a default. An empty one has to be there all the same.
+                hf.provisioned = [](const logos::builtin::InstanceNames&) { return logos::sdk::cbor::Value::map({}); };
                 spec.extraModules.push_back(std::move(hf));
                 if (spec.packageManager.has_value()) {
                     spec.packageManager->extraStorageBindings.emplace_back("https", "https_fetch");

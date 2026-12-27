@@ -6,6 +6,8 @@
   mkdir -p "$out/lib/logos-core"
   ${lib.optionalString (httpsFetchModule != null) ''
     cp -L "${httpsFetchModule}/lib/liblogos_https_fetch_module.${ext}" "$out/lib/logos-core/"
+    cp -L "${httpsFetchModule}/configuration-declaration.cbor" \
+      "$out/lib/logos-core/logos_https_fetch_module.configuration-declaration.cbor"
   ''}
   ${lib.optionalString (intentsModule != null) ''
     cp -L "${intentsModule}/lib/liblogos_intents_module.${ext}" "$out/lib/logos-core/"

@@ -577,8 +577,11 @@ doc = json.loads(sys.argv[1])
 by_inst = {m["instance"]: m for m in doc["result"]["modules"]}
 assert "intents" in by_inst and by_inst["intents"]["state"] == "ready", by_inst.get("intents")
 assert "https_fetch" in by_inst, list(by_inst.keys())
-print("Verified B1A-R11 companions: intents (ready) and https_fetch present in live session!")
 PY
+  # `https_fetch` starts at its first use, so a module that cannot start shows only when it is started.
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module start https_fetch_module --instance https_fetch \
+    | python3 -c 'import json, sys; r = json.load(sys.stdin); assert r["result"]["state"] == "ready", r'
+  echo "Verified B1A-R11 companions: intents and https_fetch are ready in the live session!"
 
   # 4c. [B1A-R10, B1A-R9] Open `b1_probe_app` THROUGH THE SHELL via `basecamp://app/b1_probe_app`
   #     (proving PackageCoordinator Q5 discovery -> LinkRequestCoordinator -> MainUIBackend ->
