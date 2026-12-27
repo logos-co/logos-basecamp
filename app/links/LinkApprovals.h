@@ -50,8 +50,17 @@ public:
     void revoke(const QString& repositoryUrl);
     // Whether `app` from `repositoryUrl` is approved, and that isn't used yet.
     bool holds(const QString& app, const QString& repositoryUrl, qint64 nowMs) const;
-    // What was shown for `app`, its approval used up; {} if none.
-    Shown take(const QString& app, const QString& repositoryUrl, qint64 nowMs);
+    // What was shown for `app`, its approval used up; {} if none. `click` is
+    // the approve() it comes from, for stands().
+    struct Taken {
+        Shown shown;
+        quint64 click = 0;
+    };
+    Taken take(const QString& app, const QString& repositoryUrl, qint64 nowMs);
+    // Whether that very click still approves: its batch wasn't answered, no
+    // later click for that repository took its place, and kMaxHoldMs isn't
+    // over. Checking what was taken takes time; asked again before it installs.
+    bool stands(const QString& repositoryUrl, quint64 click, qint64 nowMs) const;
 
     // Why the click doesn't cover `now`, or "" when it does:
     //   "not_shown"  nothing was shown for it
@@ -74,6 +83,8 @@ private:
     struct Approval {
         QVariantMap shownByApp;
         qint64 until = 0;
+        quint64 click = 0;
     };
     QHash<QString, Approval> m_approvals;
+    quint64 m_clicks = 0;
 };

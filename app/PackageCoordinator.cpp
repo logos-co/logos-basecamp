@@ -2925,7 +2925,7 @@ void PackageCoordinator::confirmAsApproved(const QString& name, const QString& r
 {
     qInfo().noquote() << "PackageCoordinator:" << name << "was approved in a link's dialog; checking it is the same";
     // Used up whatever comes of it: a second ask is a new one.
-    const LinkApprovals::Shown shown =
+    const LinkApprovals::Taken taken =
         m_linkApprovals.take(name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
     const QString dispatchId = m_pendingInstallRequestId;
     auto over = std::make_shared<bool>(false);
@@ -2937,7 +2937,7 @@ void PackageCoordinator::confirmAsApproved(const QString& name, const QString& r
     };
     // A check that never ends shows the dialog instead.
     QTimer::singleShot(30 * 1000, this, [askInstead]() { askInstead(QStringLiteral("not checked in time")); });
-    whenReadyToJudge([self, name, repositoryUrl, asked, dispatchId, shown, over, askInstead]() {
+    whenReadyToJudge([self, name, repositoryUrl, asked, dispatchId, taken, over, askInstead]() {
         // Withdrawn or answered meanwhile: nothing to answer.
         if (*over || !self || self->m_pendingInstallRequestId != dispatchId) return;
         const auto installed = [self](const QString& n) { return self->installedCopyOf(n); };
@@ -2952,8 +2952,13 @@ void PackageCoordinator::confirmAsApproved(const QString& name, const QString& r
         const Judged judged = self->judgeRows(name, rows, [self](const QVariantMap& row) {
             return self->catalogueVersionsOf(row);
         });
-        QString why = LinkApprovals::notCovered(shown, {plan, judged.trust, judged.approved}, installed);
+        QString why = LinkApprovals::notCovered(taken.shown, {plan, judged.trust, judged.approved}, installed);
         if (why.isEmpty() && LinkApprovals::asksForMore(plan, asked)) why = QStringLiteral("asked for more");
+        // The wait above can outlast the batch: answered, its dialog has said
+        // that this one didn't install.
+        if (why.isEmpty()
+            && !self->m_linkApprovals.stands(repositoryUrl, taken.click, QDateTime::currentMSecsSinceEpoch()))
+            why = QStringLiteral("approval gone");
         if (!why.isEmpty()) {
             askInstead(why);
             return;

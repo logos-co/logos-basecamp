@@ -95,7 +95,7 @@ bool LinkApprovals::asksForMore(const linkplan::Plan& plan, const logos::Install
 void LinkApprovals::approve(const QString& repositoryUrl, const QVariantMap& shownByApp, qint64 nowMs)
 {
     if (repositoryUrl.isEmpty() || shownByApp.isEmpty()) return;
-    m_approvals.insert(repositoryUrl, {shownByApp, nowMs + kMaxHoldMs});
+    m_approvals.insert(repositoryUrl, {shownByApp, nowMs + kMaxHoldMs, ++m_clicks});
 }
 
 void LinkApprovals::revoke(const QString& repositoryUrl)
@@ -109,8 +109,15 @@ bool LinkApprovals::holds(const QString& app, const QString& repositoryUrl, qint
     return !app.isEmpty() && it != m_approvals.constEnd() && it->until >= nowMs && it->shownByApp.contains(app);
 }
 
-LinkApprovals::Shown LinkApprovals::take(const QString& app, const QString& repositoryUrl, qint64 nowMs)
+LinkApprovals::Taken LinkApprovals::take(const QString& app, const QString& repositoryUrl, qint64 nowMs)
 {
     if (!holds(app, repositoryUrl, nowMs)) return {};
-    return m_approvals[repositoryUrl].shownByApp.take(app).toMap();
+    Approval& approval = m_approvals[repositoryUrl];
+    return {approval.shownByApp.take(app).toMap(), approval.click};
+}
+
+bool LinkApprovals::stands(const QString& repositoryUrl, quint64 click, qint64 nowMs) const
+{
+    const auto it = m_approvals.constFind(repositoryUrl);
+    return it != m_approvals.constEnd() && it->click == click && it->until >= nowMs;
 }

@@ -127,6 +127,7 @@ private slots:
     void isForItsRepositoryOnly();
     void revokeEndsIt();
     void aNewOneReplacesTheOld();
+    void whatWasTakenStandsWhileItsClickDoes();
     void endsAtTheBackstop();
 };
 
@@ -361,9 +362,9 @@ void TestLinkApprovals::holdsOncePerApp()
     LinkApprovals approvals;
     approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}}, 0);
     QVERIFY(approvals.holds(QStringLiteral("a_ui"), kRepo, 1));
-    QCOMPARE(approvals.take(QStringLiteral("a_ui"), kRepo, 1), shown());
+    QCOMPARE(approvals.take(QStringLiteral("a_ui"), kRepo, 1).shown, shown());
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), kRepo, 2));
-    QVERIFY(approvals.take(QStringLiteral("a_ui"), kRepo, 2).isEmpty());
+    QVERIFY(approvals.take(QStringLiteral("a_ui"), kRepo, 2).shown.isEmpty());
     QVERIFY(approvals.holds(QStringLiteral("b_ui"), kRepo, 2));
     QVERIFY(!approvals.holds(QStringLiteral("c_ui"), kRepo, 2));
 }
@@ -384,7 +385,7 @@ void TestLinkApprovals::revokeEndsIt()
     approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
     approvals.revoke(kRepo);
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), kRepo, 1));
-    QVERIFY(approvals.take(QStringLiteral("a_ui"), kRepo, 1).isEmpty());
+    QVERIFY(approvals.take(QStringLiteral("a_ui"), kRepo, 1).shown.isEmpty());
 }
 
 void TestLinkApprovals::aNewOneReplacesTheOld()
@@ -394,6 +395,32 @@ void TestLinkApprovals::aNewOneReplacesTheOld()
     approvals.approve(kRepo, {{QStringLiteral("b_ui"), shown()}}, 1);
     QVERIFY(!approvals.holds(QStringLiteral("a_ui"), kRepo, 2));
     QVERIFY(approvals.holds(QStringLiteral("b_ui"), kRepo, 2));
+}
+
+// Taken, and then checked for up to half a minute: what was taken is good only
+// while the click it came from still approves.
+void TestLinkApprovals::whatWasTakenStandsWhileItsClickDoes()
+{
+    LinkApprovals approvals;
+    const QVariantMap both{{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}};
+    approvals.approve(kRepo, both, 0);
+    const LinkApprovals::Taken first = approvals.take(QStringLiteral("a_ui"), kRepo, 1);
+    QVERIFY(approvals.stands(kRepo, first.click, 2));
+    // The others of its batch being taken changes nothing.
+    QCOMPARE(approvals.take(QStringLiteral("b_ui"), kRepo, 2).click, first.click);
+    QVERIFY(approvals.stands(kRepo, first.click, 3));
+    QVERIFY(!approvals.stands(QStringLiteral("https://other.example.org/logos-repo.json"), first.click, 3));
+    QVERIFY(!approvals.stands(kRepo, first.click, LinkApprovals::kMaxHoldMs + 1));
+
+    // App Manager answered the batch: the dialog has said how it ended.
+    approvals.revoke(kRepo);
+    QVERIFY(!approvals.stands(kRepo, first.click, 4));
+    // Another click for the same repository isn't the one it was taken from.
+    approvals.approve(kRepo, both, 5);
+    QVERIFY(!approvals.stands(kRepo, first.click, 6));
+    QVERIFY(approvals.stands(kRepo, approvals.take(QStringLiteral("a_ui"), kRepo, 6).click, 7));
+    // Nothing taken, nothing stands.
+    QVERIFY(!approvals.stands(kRepo, LinkApprovals::Taken{}.click, 7));
 }
 
 void TestLinkApprovals::endsAtTheBackstop()

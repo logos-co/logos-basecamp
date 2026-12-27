@@ -95,6 +95,24 @@ private slots:
         QCOMPARE(everything().count(QStringLiteral("judgePlan(")), 1);
     }
 
+    // An install a link's dialog approved is checked first, for as long as the
+    // catalogue takes: App Manager may answer the batch meanwhile, and the
+    // dialog then says that it didn't install. The last thing before it
+    // installs is whether that same click still approves.
+    void an_approval_is_looked_at_again_before_it_installs()
+    {
+        const QString body = bodyOf(QStringLiteral("confirmAsApproved"));
+        const int taken = body.indexOf(QStringLiteral("m_linkApprovals.take("));
+        const int waited = body.indexOf(QStringLiteral("whenReadyToJudge("));
+        const int stands = body.indexOf(QStringLiteral("m_linkApprovals.stands(repositoryUrl, taken.click,"));
+        const int goes = body.indexOf(QStringLiteral("confirmInstallGate(name)"));
+        QVERIFY(taken >= 0);
+        QVERIFY(waited > taken);
+        QVERIFY(stands > waited);
+        QVERIFY(goes > stands);
+        QVERIFY(body.mid(stands, goes - stands).contains(QStringLiteral("askInstead(")));
+    }
+
     // The install words go by Logos's own index: the names are judged with the
     // repository list's default, and a catalog read with no list read yet
     // reads it, before the names.
