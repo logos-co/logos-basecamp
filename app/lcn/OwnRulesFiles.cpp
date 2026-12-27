@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <set>
 #include <string_view>
 #include <utility>
 
@@ -228,25 +229,33 @@ std::string forThePackage(const std::string& rule, const std::string& module, co
         to = std::min(rule.find(' ', from), rule.size());
         words.push_back(rule.substr(from, to - from));
     }
-    const auto valueOf = [&words](std::size_t i, const std::string& option) -> std::optional<std::string> {
-        if (words[i].rfind(option + "=", 0) == 0) return words[i].substr(option.size() + 1u);
-        return words[i] == option && i + 1u < words.size() ? std::optional(words[i + 1u]) : std::nullopt;
-    };
-    bool changed = false, hasPackage = false;
-    for (std::size_t i = 0; i < words.size(); ++i) hasPackage = hasPackage || valueOf(i, "--subject-package");
+    // The reader puts the values of an option that comes twice together, takes `:` for `=`, and joins the parts of the subject by
+    // "and". A line that is written so gets none: with one word changed it could be for less, or for another app.
+    const auto valueOf = [&words](std::size_t i) { return words[i].find('=') == std::string::npos && i + 1u < words.size() ? words[i + 1u] : words[i].substr(words[i].find('=') + 1u); };
+    std::set<std::string> subject;
     std::string out;
+    bool changed = false;
     for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string name = words[i].substr(0, words[i].find_first_of("=:"));
         std::string word = words[i];
-        for (const char* option : {"--subject-module", "--provider-module", "--target-module", "--module"}) {
-            const auto names = valueOf(i, option);
-            if (!names || ("," + *names + ",").find("," + module + ",") == std::string::npos) continue;
-            if (*names != module || option != std::string("--subject-module")) return {};   // several can be of several packages
-            if (word.find('=') == std::string::npos) ++i;
-            word = hasPackage ? std::string() : "--subject-package=" + package;
-            changed = true;
-            break;
+        if (name.rfind("--", 0) == 0) {
+            if (name.size() < word.size() && word[name.size()] == ':') return {};
+            if (name.rfind("--subject-", 0) == 0 && !subject.insert(name).second) return {};
+            if (name == "--subject-instance" || name == "--subject-runtime") return {};
+            if (name == "--subject-package" && valueOf(i) != package) return {};
+            const bool others = name == "--provider-module" || name == "--target-module" || name == "--module";
+            if (others && ("," + valueOf(i) + ",").find("," + module + ",") != std::string::npos) return {};
+            if (name == "--subject-module") {
+                if (valueOf(i) != module) return {};   // several can be of several packages
+                if (word.find('=') == std::string::npos) ++i;
+                word = "--subject-package=" + package;
+                changed = true;
+            } else if (name == "--subject-package") {   // it is there once, in the module's place
+                if (word.find('=') == std::string::npos) ++i;
+                continue;
+            }
         }
-        if (!word.empty()) out += (out.empty() ? "" : " ") + word;
+        out += (out.empty() ? "" : " ") + word;
     }
     return changed ? out : std::string();
 }

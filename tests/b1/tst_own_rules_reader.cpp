@@ -287,6 +287,16 @@ void theLineForThePackage() {
                              "--subject-module=chat,mail", "--subject-module=mail", "--subject-module=chatter", "--subject-instance=chat",
                              "--subject-module=\"chat\"", "--subject-module=chat --provider-module=chat,mail", "--subject-module"})
         EQ(line(none), "");
+    // The reader joins what comes twice, and takes a colon too. One word changed would make such a line another one.
+    for (const char* other : {"--subject-module=chat --subject-module=mail --contract=x", "--subject-module=chat --subject-module chat",
+                              "--subject-module:chat --contract=x", "--subject-module:chat --provider-module=chat --contract=x",
+                              "--subject-module=chat --provider-module:chat --contract=x", "--scope:runtime-control --subject-module=chat",
+                              "--subject-module=chat --subject-package=logos-chat-ui,mail-app", "--subject-module=chat --subject-package=mail-app",
+                              "--subject-package=logos-chat-ui --subject-package=mail-app --subject-module=chat",
+                              // One instance of the app, and an app of another computer.
+                              "--subject-module=chat --subject-instance=chat-1", "--subject-runtime=r --subject-module=chat"})
+        EQ(line(other), "");
+    EQ(line("--subject-package logos-chat-ui --subject-module chat --contract=x:y"), "--subject-package=logos-chat-ui --contract=x:y");
     // A rule without a line, and a package's name that would be more than a word of it.
     EQ(logos::ownrules::forThePackage("{\"kind\":\"deny\",\"subject\":{\"modules\":[\"chat\"]}}", "chat", "logos-chat-ui"), "");
     for (const char* package : {"", "a b", "a\n", "a\" --kind=allow"}) EQ(line("--subject-module=chat", package), "");

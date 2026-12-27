@@ -256,6 +256,9 @@ void theBoundOfTheList() {
     second.app = large(1, 40'000u);
     const auto without = withInstalled({known[0], known[2]}, {first, second});
     assert(without.size() == 2u && without[0] == first.app && without[1] == known[2]);
+
+    // The records have one app twice, and the list did not have it.
+    assert(withInstalled({}, {first, first}) == std::vector<SeenApp>{first.app});
 }
 
 // A package with a record that no list can hold: the list and the start stay as they are.

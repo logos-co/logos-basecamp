@@ -157,7 +157,7 @@ std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector
         const auto same = [&one](const SeenApp& a) { return a.isEntryOf(one.app); };
         const auto there = std::find_if(known.begin(), known.end(), same);
         const auto was = std::find_if(before.begin(), before.end(), same);
-        if (there != known.end() && was->installed) {
+        if (there != known.end() && was != before.end() && was->installed) {
             *there = one.app;
             continue;
         }
