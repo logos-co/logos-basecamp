@@ -97,20 +97,22 @@ bool isOnDiskWithoutLists(const fs::path& dir) {
 
 // What gives the person a folder of their own with all that is in this one. It is shown and never run: only the person knows whose
 // the things are. It copies, since `icacls /T` goes through a link in the folder, also with /L, and would change owner and rights
-// of what is behind it. A copy leaves links out, belongs to who makes it, and asks for no more than the right to read.
+// of what is behind it. A copy leaves links out, belongs to who makes it, and asks for no more than the right to read. It is one
+// line that ends at the first failure: `ren` fails while a file in the folder is open, and `icacls` would then narrow the folder
+// that is there, with all that others put into it.
 std::string commands(const fs::path& dir, PSID self) {
     const std::string name = wideToUtf8(dir.wstring());
     std::error_code ec;
     fs::path before = dir;
     before += "-before";
     for (int i = 2; fs::exists(before, ec); ++i) before = dir, before += "-before-" + std::to_string(i);
-    return "\nren \"" + name + "\" \"" + wideToUtf8(before.filename().wstring()) + "\"\n"
-           "mkdir \"" + name + "\"\n"
-           "icacls \"" + name + "\" /inheritance:r /grant:r \"*" + access::sidText(self) + ":(OI)(CI)F\"\n"
+    return "\nren \"" + name + "\" \"" + wideToUtf8(before.filename().wstring()) + "\" && "
+           "mkdir \"" + name + "\" && "
+           "icacls \"" + name + "\" /inheritance:r /grant:r \"*" + access::sidText(self) + ":(OI)(CI)F\" && "
            "robocopy \"" + wideToUtf8(before.wstring()) + "\" \"" + name + "\" /E /XJ /R:0";
 }
-constexpr const char* kCopy = " run these four commands, not as an administrator, and start again. They copy it, without links that are in it, into a "
-                              "folder of your own; the one that is there now stays beside it:";
+constexpr const char* kCopy = " run this line in a command prompt, not as an administrator, and start again. It copies what is there, without links that are "
+                              "in it, into a folder of your own; the one that is there now stays beside it:";
 
 enum class Made { Yes, No, Open };
 

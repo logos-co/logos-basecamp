@@ -397,8 +397,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - The launcher gives an access list to what it makes itself, with this account as the owner. An empty folder that others
     can write is made anew.
   - A folder with something in it that others can write, or that another account owns, is refused. The message has the
-    options for another folder, and four commands that copy what is in it into a folder of the person's own. The commands
-    are shown and never run: only the person knows whose the things in it are. One that others may only read is narrowed,
+    options for another folder, and a line of four commands that copies what is in it into a folder of the person's own and
+    ends at the first that fails: a folder that cannot be renamed, since a file in it is open, stays as it is. The line is
+    shown and never run: only the person knows whose the things in it are. One that others may only read is narrowed,
     since nobody else can have written there.
   - The commands copy, and do not change owner and list where the things are: `icacls /T` goes through a link in the folder,
     with `/L` too, and changes what is behind it (tried on Windows 11). A copy leaves links out and the former folder as it

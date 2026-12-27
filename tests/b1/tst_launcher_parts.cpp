@@ -144,23 +144,22 @@ std::wstring named(const fs::path& p) {
     return out;
 }
 
-// The four commands of a refusal, run as cmd runs them. What was there stays beside it, and is removed here.
+// The line of a refusal, run as cmd runs it: its last command's exit code.
+int runTheLineOf(const std::string& why) {
+    const std::size_t at = why.find("\nren ");
+    assert(at != std::string::npos && why.find('\n', at + 1) == std::string::npos);
+    const std::string line = "\"(" + why.substr(at + 1) + ") >nul 2>nul\"";   // cmd takes the outer quotation marks away
+    return ::_wsystem(logos::launcher::utf8ToWide(line).c_str());
+}
+
+fs::path beside(fs::path dir) { return dir += "-before"; }
+
+// And what was there stays beside it, and is removed here.
 void runTheCommandsOf(const std::string& why, const fs::path& dir) {
-    std::size_t at = why.find("\nren ");
-    for (int i = 0; i < 4; ++i) {
-        assert(at != std::string::npos);
-        const std::size_t end = why.find('\n', at + 1);
-        // cmd takes the outer quotation marks away
-        const std::string line = "\"" + why.substr(at + 1, end == std::string::npos ? end : end - at - 1) + " >nul\"";
-        const int code = ::_wsystem(logos::launcher::utf8ToWide(line).c_str());
-        const bool ran = i < 3 ? code == 0 : code == 1;   // robocopy's 1: all that it should copy is copied
-        if (!ran) std::cerr << "exit " << code << ": " << line << "\n";
-        assert(ran);
-        at = end;
-    }
-    assert(at == std::string::npos);
-    fs::path before = dir;
-    before += "-before";
+    const int code = runTheLineOf(why);
+    if (code != 1) std::cerr << "exit " << code << ": " << why << "\n";
+    assert(code == 1);   // robocopy's: all that it should copy is copied
+    const fs::path before = beside(dir);
     assert(fs::exists(before));
     fs::remove(before / "out");   // the link of a row: remove_all would remove what is behind it
     fs::remove_all(before);
@@ -252,6 +251,23 @@ void test_own_folder() {
         fs::remove_all(open);
     }
 
+    // A file in it is open, and the others have their right from the folder above, as on a second disk: the line changes nothing.
+    const fs::path shared = top / "shared", data = shared / "data";
+    fs::create_directories(shared);
+    give(shared, L"D:" + mine + L"(A;OICI;0x1301bf;;;AU)");
+    fs::create_directories(data);
+    write(data / "file");
+    {
+        const std::ifstream open(data / "file");
+        const std::wstring list = named(data);
+        const std::string why = ownFolder(data);
+        assert(open && says(why, "something is in it already") && runTheLineOf(why) != 0);
+        assert(named(data) == list && fs::exists(data / "file") && !fs::exists(beside(data)));
+    }
+    runTheCommandsOf(ownFolder(data), data);
+    assert(taken(data) && named(data / "file") == alone);
+    fs::remove_all(shared);
+
     // Another account's, as in a profile that somebody else copied. Only an administrator can give a folder away, so a usual account
     // has no such row.
     const fs::path copied = top / "copied";
@@ -320,14 +336,15 @@ void test_own_folder() {
 
     // A folder on a disk without access lists. Nothing of it stays, and nothing of what was missing above it.
     if (const auto disk = environmentVariable("LOGOS_TST_DISK_WITHOUT_LISTS")) {
-        const fs::path there = logos::launcher::utf8ToWide(*disk);
+        const fs::path there = fs::path(logos::launcher::utf8ToWide(*disk)) / "logos-basecamp-tst-launcher-parts";
+        assert(!fs::exists(there));   // what is on the disk is not this test's
         for (const fs::path& p : {there / "new", there / "a" / "b"})
-            assert(says(ownFolder(p), "on a disk that does not keep whose a folder is") && !fs::exists(p) && !fs::exists(there / "a"));
+            assert(says(ownFolder(p), "on a disk that does not keep whose a folder is") && !fs::exists(there));
         fs::create_directories(there / "old");
         assert(says(ownFolder(there / "old"), "on a disk that does not keep") && fs::exists(there / "old"));
         write(there / "old" / "file");
         assert(says(ownFolder(there / "old"), "on a disk that does not keep") && fs::exists(there / "old" / "file"));
-        fs::remove_all(there / "old");
+        fs::remove_all(there);
     } else {
         std::cout << "[LEFT OUT] a disk without access lists: LOGOS_TST_DISK_WITHOUT_LISTS names none\n";
     }
