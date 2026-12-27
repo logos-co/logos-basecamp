@@ -209,6 +209,7 @@ The shell's entire contract is `IShellHost`: a `QWidget*` out, the named operati
 | `settings` | QObject | Settings' part of Basecamp's API (`SettingsService`) |
 | `home` | QObject | Home's part (`HomeService`) |
 | `frame` | QObject | The frame's part (`FrameService`): open apps, the app in front, the section shown, launcher apps |
+| `linkInstall` | QObject | The link dialog's part (`LinkInstallFlow`): what an install link asks for, how its installs go, and the person's answers; null without a package catalog |
 | `appsModel` | QAbstractItemModel | Catalog rows with their installed state |
 | `appsLoading` | bool | True until the first catalog fetch has finished |
 | `onboardingRequired`, `online`, `storageState`, `storageError` | bool / QString | First-run onboarding and the offline and Storage notices |
