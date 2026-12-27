@@ -213,6 +213,7 @@ try {
     }
 } finally {
     foreach ($f in $beside + $bare) { Remove-Item -Force -LiteralPath $f -ErrorAction SilentlyContinue }
+    foreach ($f in $beside) { (Get-Item -LiteralPath ($f -replace '\.manifest$', '')).LastWriteTime = Get-Date }   # there is none again
     Remove-Item -Recurse -Force -LiteralPath $WorkDir -ErrorAction SilentlyContinue
 }
 

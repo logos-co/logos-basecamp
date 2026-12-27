@@ -172,6 +172,12 @@ jobs:
           nix build .#packages.x86_64-windows.symbol-gate -L
           nix build .#packages.x86_64-windows.symbol-gate-negative -L
 
+      # No release while a program of the package lacks the UTF-8 manifest: a person whose folder has an accent
+      # would get a Basecamp without modules (G1464).
+      - name: UTF-8 manifests, for a release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+        run: nix build .#packages.x86_64-windows.ucrt-gate-release -L
+
       # The installer is the only Windows artifact. It builds bin-bundle-dir
       # transitively, so dropping the separate bundle + zip steps costs no
       # coverage: the two assertions the zip step carried -- that the tree was

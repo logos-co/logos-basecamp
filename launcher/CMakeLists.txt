@@ -19,6 +19,7 @@ find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_BLAKE3_DIR}/lib" R
 add_library(basecamp_launcher_core STATIC
     DaemonConfigBuilder.h
     DaemonConfigBuilder.cpp
+    AtException.h
     LinkDelivery.h
     LinkDelivery.cpp
     OwnDaemon.h

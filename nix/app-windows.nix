@@ -321,7 +321,7 @@ PY
   };
 
   # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_own_rules.exe`,
-  #    `tst_own_rules_reader.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
+  #    `tst_own_rules_reader.exe`, `tst_launcher_parts.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`, `tst_view_verifier.exe`) for native execution on Windows 11.
   winTests = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-b1-tests-windows";
     version = common.version;
@@ -357,7 +357,7 @@ PY
     '';
     buildPhase = ''
       runHook preBuild
-      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
+      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_launcher_parts tst_trusted_dialogs tst_form_b_trusted_dialog tst_view_verifier
       runHook postBuild
     '';
     installPhase = ''
@@ -367,6 +367,7 @@ PY
          build/tst_session_renewal.exe \
          build/tst_own_rules.exe \
          build/tst_own_rules_reader.exe \
+         build/tst_launcher_parts.exe \
          build/tst_trusted_dialogs.exe \
          build/tst_form_b_trusted_dialog.exe \
          build/tst_view_verifier.exe \
@@ -555,7 +556,8 @@ PY
 
   # 11. Build-time UCRT, closed-set PE import, `libexec/logos-core/` Qt-free isolation, GUI
   #     subsystem, PE export table, and `bin/trusted-native.list` digest gate [P6-C2, P6-C3, NC-WS64-1, NC-WS64-2].
-  mkUcrtGate = { bundle, label ? "" }:
+  # `withoutUtf8`: the programs that have no manifest of the UTF-8 code page yet [G1464].
+  mkUcrtGate = { bundle, label ? "", withoutUtf8 ? [ ] }:
     hostPkgs.runCommand "logos-basecamp-windows-ucrt-gate${label}"
       {
         nativeBuildInputs = [
@@ -680,12 +682,9 @@ PY
             return "MANIFEST (ID 24)" in kinds and re.search(
                 rb"<activeCodePage[^>]*>UTF-8</activeCodePage>", pe.read_bytes()) is not None
 
-        # These come from core and logosd, which give them theirs in their next rounds: then the name leaves this list.
-        without = {
-            "bin/logosctl.exe", "bin/logosd.exe",
-            "libexec/logos-core/logos-module-host.exe", "libexec/logos-core/logos_keyholder.exe",
-            "libexec/logos-core/logos_remote.exe",
-        }
+        without = set(json.loads("""${builtins.toJSON withoutUtf8}"""))
+        for name in sorted(without - {p.relative_to(bundle).as_posix() for p in pe_files}):
+            fail(f"{name} is listed as a program without a UTF-8 manifest, and is not in the package")
         for pe in (p for p in pe_files if p.suffix.lower() == ".exe"):
             rel = pe.relative_to(bundle).as_posix()
             if utf8_program(pe) == (rel in without):
@@ -768,7 +767,20 @@ PY
         PY
       '';
 
-  ucrtGate = mkUcrtGate { bundle = binBundleDir; };
+  ucrtGate = mkUcrtGate {
+    bundle = binBundleDir;
+    # These come from core and logosd, which give them theirs in their next rounds: then the name leaves this list.
+    withoutUtf8 = [
+      "bin/logosctl.exe"
+      "bin/logosd.exe"
+      "libexec/logos-core/logos-module-host.exe"
+      "libexec/logos-core/logos_keyholder.exe"
+      "libexec/logos-core/logos_remote.exe"
+    ];
+  };
+
+  # For a release. While a program lacks the manifest, no module comes up for a person whose folder has an accent [G1464].
+  ucrtGateRelease = mkUcrtGate { bundle = binBundleDir; label = "-release"; };
 
   # 12. Windows PE symbol & single-image gate (`symbol-gate` + `symbol-gate-negative`).
   mkWinSymbolGate = { negativeControl ? false }:
@@ -890,6 +902,7 @@ in
   app = binBundleDir;
   bin-bundle-dir = binBundleDir;
   ucrt-gate = ucrtGate;
+  ucrt-gate-release = ucrtGateRelease;
   symbol-gate = symbolGate;
   symbol-gate-negative = symbolGateNegative;
   bin-installer = binInstaller;

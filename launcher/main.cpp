@@ -12,6 +12,7 @@
 //   4. Wait for `"shell"` window readiness (`wait_window`), deliver any cold-start `basecamp://` link
 //      strictly over stdin (`logosctl call ... open_link url=@-`, NEVER `argv`), and exit 0 immediately!
 
+#include "AtException.h"
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
@@ -181,8 +182,15 @@ std::optional<std::string> readFileText(const fs::path& p) {
 std::string generateUuidV4();
 
 #if defined(_WIN32)
-std::string writeFault;   // why the last file was not replaced; logFailure tells it
+std::string writeFault;   // why the last file was not replaced; logFailure tells it, once
 #endif
+
+// After a step that went on without a file that it could not write.
+void forgetWriteFault() {
+#if defined(_WIN32)
+    writeFault.clear();
+#endif
+}
 
 // [B1A-R6, WS6-4] Atomic owner-only file write:
 //   - POSIX: O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC + fsync + rename.
@@ -476,8 +484,9 @@ std::string envOr(const char* name, const std::string& fallback) {
 
 // What a start did, for the person: in the terminal and in the session's logs.
 void logLines(const fs::path& logsDir, const std::vector<std::string>& lines) {
-    if (lines.empty() || !ensureDir0700(logsDir)) return;
-    std::ofstream out(logsDir / "launcher.log", std::ios::app);
+    if (lines.empty()) return;
+    std::ofstream out;
+    if (ensureDir0700(logsDir)) out.open(logsDir / "launcher.log", std::ios::app);
     char when[32] = "";
     const std::time_t now = std::time(nullptr);
     if (const std::tm* utc = std::gmtime(&now)) std::strftime(when, sizeof when, "%Y-%m-%dT%H:%M:%SZ ", utc);
@@ -505,6 +514,7 @@ void logFailure(const fs::path& sessionDir, std::string msg, bool allowGuiAlert 
                 const char* title = "Logos Basecamp could not start") {
 #if defined(_WIN32)
     if (!writeFault.empty()) msg += "\n" + writeFault;
+    writeFault.clear();
 #endif
     std::cerr << "LogosBasecamp: " << msg << "\n";
     // Only into a session that is one: a directory with nothing but a log could not become one any more.
@@ -517,13 +527,15 @@ void logFailure(const fs::path& sessionDir, std::string msg, bool allowGuiAlert 
     if (allowGuiAlert) notice = {title, msg};
 }
 
-// The session of this start, as soon as it is known.
+// The session of this start, as soon as it is known, and the log of the logosd that an exception ended.
 std::string startedSession;
+std::string endedDaemonsLog;
 
-// An exception that nothing took: a start never ends without a word. Into the log only where its folder is, for the
-// same reason as above.
+// An exception that nothing took: a start never ends without a word. Into a log only where the folder for logs is there: that
+// is a session, as above, and it needs no look at the store, which may be what cannot be read.
 void tellUnexpected(const std::string& what) {
-    const std::string msg = "an unexpected error ended the start: " + what;
+    const std::string msg = "an unexpected error ended the start: " + what +
+                            (endedDaemonsLog.empty() ? "" : "\nlogosd's log: " + endedDaemonsLog);
     const fs::path logsDir = fs::path(startedSession) / "logs";
     std::error_code ec;
     if (!startedSession.empty() && fs::is_directory(logsDir, ec)) logLines(logsDir, {msg});
@@ -1398,13 +1410,6 @@ static int startBasecamp(const std::vector<std::string>& args) {
         if (!ownDaemon.stop(logosctlPath.string(), sessPath.string()))
             std::cerr << "LogosBasecamp: logosd has not ended in time; it goes on stopping by itself\n";
     };
-    const struct AtException {   // main() tells it
-        std::function<void()> end;
-        ~AtException() {
-            if (std::uncaught_exceptions() == 0) return;
-            try { end(); } catch (...) {}
-        }
-    } atException{endOwnDaemon};
     // Until its logosd answers, it writes to a file of this start's own: the log of a session that runs stays.
     const fs::path logsDir = sessPath / "logs";
     const fs::path startLog = logsDir / ("logosd-starting-" + std::to_string(currentPid()) + ".log");
@@ -1514,6 +1519,11 @@ static int startBasecamp(const std::vector<std::string>& args) {
         [](const fs::path& p, const std::vector<std::uint8_t>& bytes) { return writeFileAtomic(p, bytes, 0600); },
         ensureDir0700,
     });
+    // main() tells it. After `renewal`, so that logosd has ended before another start may go on.
+    const logos::launcher::AtException atException([&] {
+        endOwnDaemon();
+        if (keepStartLog("logosd-starting.log")) endedDaemonsLog = (logsDir / "logosd-starting.log").string();
+    });
     logos::launcher::ShellAddress shell;
     const auto findShell = [&] {
         const auto mark = renewal.mark();
@@ -1599,6 +1609,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
             return 1;
         }
         if (!renewed.busy) {
+            forgetWriteFault();
             logLines(logsDir, renewed.said);
             parts = renewed.parts;
             leftOut = renewed.leftOut;
@@ -1712,6 +1723,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
             const auto stRes = logos::launcher::runPosixProcess(stCmd);
             if (stRes.exitCode == 0) {
                 renewal.answered();
+                forgetWriteFault();
                 renewal.unlock();
                 lastStatusOut = stRes.stdOut;
                 const std::size_t pos = stRes.stdOut.find("\"instance\":\"" + shell.instance + "\"");
@@ -1753,7 +1765,9 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 // is just ending. Then this start's takes its place.
                 const std::string why = lastLine(startLog);
                 if (why.find("holds this session") == std::string::npos) {
-                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why + renewal.goBack(why));
+                    const std::string back = renewal.goBack(why);
+                    forgetWriteFault();
+                    return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why + back);
                 }
                 const auto now = std::chrono::steady_clock::now();
                 if (now > heldUntil) {
