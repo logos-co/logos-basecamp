@@ -76,8 +76,9 @@ private slots:
         QVERIFY(loaded >= 0);
         QVERIFY(read > loaded);
         // Everything that judges a plan waits for them, then asks the one
-        // judge: the install dialog and the link dialog.
-        for (const char* function : {"assessPlanTrust", "judgeLinkApps"}) {
+        // judge: the install dialog, the link dialog, and the gate that
+        // answers for it.
+        for (const char* function : {"assessPlanTrust", "judgeLinkApps", "confirmAsApproved"}) {
             const QString body = bodyOf(QLatin1String(function));
             QVERIFY2(!body.isEmpty(), function);
             const int waited = body.indexOf(QStringLiteral("whenReadyToJudge("));

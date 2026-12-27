@@ -131,13 +131,18 @@ public:
     //               `unlisted`: its apps beyond kMaxListedApps, not listed
     //   apps        [{name, displayName, version, size, downloadSize,
     //               description, homepage, releasedAt, platforms, status,
-    //               checked, trust, blockedBy, packages}]; status
-    //               "available", "installed", "no_build", "not_found",
+    //               checked, trust, blockedBy, problem, packages, optional}];
+    //               status "available", "installed", "no_build", "not_found",
     //               "not_app" or "blocked"; `trust` {pending: true} until
     //               judged; `notice` {needsPrompt, blocked, packages,
     //               publishers}, the install dialog's warning for it, once
-    //               judged; `packages` [{name, version, size, state, trust}]
-    //               with state "install", "have" or "outside"
+    //               judged; `problem`, when Basecamp can't plan it
+    //               (linkplan::Plan: "too_large", "unreadable"): blocked, with
+    //               nothing to judge; `packages` [{name, version, size, state,
+    //               from, action, trust}] with state "install", "have",
+    //               "change" (it replaces the installed `from`: `action`
+    //               "upgrade" or "downgrade") or "outside"; `optional` the
+    //               names of packages it can also use
     //   judging     some app's trust is still being checked
     //   progress    in working and results: {step ("adding", "listing",
     //               "installing", ""), hidden, repositoryOnly, added,

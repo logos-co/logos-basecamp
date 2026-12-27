@@ -2,7 +2,10 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QStringList>
+
+#include <algorithm>
 
 namespace {
 
@@ -13,7 +16,7 @@ QString text(const QVariantMap& m, const char* key)
 
 // A plan row as what installs: the release, where from, and who signed it
 // (or the file's digest, for an unsigned one).
-QString planKey(const QVariantMap& row)
+QString releaseOf(const QVariantMap& row)
 {
     const QJsonObject o{{QStringLiteral("name"), text(row, "name")},
                         {QStringLiteral("version"), text(row, "version")},
@@ -25,56 +28,68 @@ QString planKey(const QVariantMap& row)
     return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
 }
 
-QStringList planKeys(const QVariantList& plan)
+// What a summary() warns about: that it asks, each package not trusted (and
+// how), each publisher not trusted yet (and whose name it uses).
+QSet<QString> warnings(const QVariantMap& trust)
 {
-    QStringList out;
-    for (const QVariant& r : plan) out << planKey(r.toMap());
-    out.sort();
-    return out;
-}
-
-// What a summary() warns about: whether it asks, each package not trusted
-// (and how), each publisher not trusted yet (and whose name it uses).
-QString warnings(const QVariantMap& trust)
-{
-    QStringList packages, publishers;
+    QSet<QString> out;
+    if (trust.value(QStringLiteral("needsPrompt")).toBool()) out << QStringLiteral("asks");
     for (const QVariant& v : trust.value(QStringLiteral("packages")).toList()) {
         const QVariantMap p = v.toMap();
-        packages << QStringList{text(p, "name"), text(p, "version"), text(p, "status"), text(p, "did")}
-                        .join(QLatin1Char('\n'));
+        out << QStringList{QStringLiteral("package"), text(p, "name"), text(p, "version"), text(p, "status"),
+                           text(p, "did")}.join(QLatin1Char('\n'));
     }
     for (const QVariant& v : trust.value(QStringLiteral("publishers")).toList()) {
         const QVariantMap p = v.toMap();
-        publishers << QStringList{text(p, "did"), text(p, "impersonates")}.join(QLatin1Char('\n'));
+        out << QStringList{QStringLiteral("publisher"), text(p, "did"), text(p, "impersonates")}
+                   .join(QLatin1Char('\n'));
     }
-    packages.sort();
-    publishers.sort();
-    return QStringList{trust.value(QStringLiteral("needsPrompt")).toBool() ? QStringLiteral("asks")
-                                                                            : QStringLiteral("quiet"),
-                       packages.join(QLatin1Char('\t')), publishers.join(QLatin1Char('\t'))}
-        .join(QLatin1Char('|'));
+    return out;
 }
 
 } // namespace
 
-QString LinkApprovals::differs(const Shown& shown, const QVariantList& changes, const QVariantMap& trust,
-                               const QVariantMap& approval)
+QString LinkApprovals::notCovered(const Shown& shown, const Now& now, const linkplan::Planner::Installed& installed)
 {
+    using State = linkplan::Row::State;
     const QVariantList shownPlan = shown.value(QStringLiteral("plan")).toList();
     const QVariantMap shownTrust = shown.value(QStringLiteral("trust")).toMap();
     if (shownPlan.isEmpty() || shownTrust.isEmpty()) return QStringLiteral("not_shown");
-    if (trust.value(QStringLiteral("blocked")).toBool()) return QStringLiteral("blocked");
-    if (!trust.value(QStringLiteral("outsideDependencies")).toList().isEmpty()) return QStringLiteral("outside");
-    for (const QVariant& c : changes) {
-        const QString action = text(c.toMap(), "action");
-        // A new package, or one already on disk as planned: nothing installed changes.
-        if (action != QLatin1String("install") && action != QLatin1String("installed"))
-            return QStringLiteral("action");
+    if (!now.plan.problem.isEmpty() || now.plan.rows.isEmpty()) return QStringLiteral("unplanned");
+    const auto any = [&now](State state) {
+        return std::any_of(now.plan.rows.cbegin(), now.plan.rows.cend(),
+                           [state](const linkplan::Row& r) { return r.state == state; });
+    };
+    if (any(State::Outside)) return QStringLiteral("outside");
+    if (any(State::Change)) return QStringLiteral("change");
+    if (now.trust.value(QStringLiteral("blocked")).toBool()) return QStringLiteral("blocked");
+
+    QHash<QString, QVariantMap> waiting;   // shown, by release, and not seen coming yet
+    for (const QVariant& r : shownPlan) waiting.insert(releaseOf(r.toMap()), r.toMap());
+    bool itself = false;
+    for (const QVariant& r : now.approved) {
+        if (!waiting.remove(releaseOf(r.toMap()))) return QStringLiteral("plan");
+        itself = itself || text(r.toMap(), "name") == now.plan.rows.first().name;
     }
-    const QVariantList plan = approval.value(QStringLiteral("plan")).toList();
-    if (plan.isEmpty() || planKeys(plan) != planKeys(shownPlan)) return QStringLiteral("plan");
-    if (warnings(trust) != warnings(shownTrust)) return QStringLiteral("trust");
+    if (!itself) return QStringLiteral("plan");
+    for (const QVariantMap& r : std::as_const(waiting)) {
+        const linkplan::Copy copy = installed(text(r, "name"));
+        if (copy.rootHash.isEmpty() || copy.rootHash != text(r, "rootHash") || copy.version != text(r, "version"))
+            return QStringLiteral("plan");
+    }
+    if (!warnings(shownTrust).contains(warnings(now.trust))) return QStringLiteral("trust");
     return {};
+}
+
+bool LinkApprovals::asksForMore(const linkplan::Plan& plan, const logos::InstallChoices& asked)
+{
+    for (auto it = asked.selection.cbegin(); it != asked.selection.cend(); ++it)
+        if (it.value().toBool()) return true;   // nothing optional is ever planned
+    for (auto it = asked.pins.cbegin(); it != asked.pins.cend(); ++it) {
+        const linkplan::Row* r = plan.row(it.key());
+        if (!r || r->version != it.value().toString()) return true;
+    }
+    return false;
 }
 
 void LinkApprovals::approve(const QString& repositoryUrl, const QVariantMap& shownByApp, qint64 nowMs)

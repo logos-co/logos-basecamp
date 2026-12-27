@@ -1,4 +1,4 @@
-// srcdeps: links/LinkInstallHost.cpp links/LinkInstallFlow.cpp links/LinkFetch.cpp links/LinkUrl.cpp
+// srcdeps: links/LinkInstallHost.cpp links/LinkInstallFlow.cpp links/LinkPlan.cpp links/LinkFetch.cpp links/LinkUrl.cpp
 //
 // LinkInstallFlow's Host in the app (#626): the waits between a link
 // dialog's click and App Manager's answer, with Basecamp's calls faked. A

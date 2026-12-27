@@ -1,5 +1,6 @@
 #include "LinkInstallFlow.h"
 
+#include "LinkPlan.h"
 #include "LinkUrl.h"
 
 #include <QDebug>
@@ -41,7 +42,7 @@ QString key(const char* k) { return QString::fromLatin1(k); }
 // (the package name, the address), never instead of it, and never at length.
 QString shortText(const QVariant& v, int max)
 {
-    QString s = v.toString().simplified();
+    QString s = v.toString().left(16 * max).simplified();   // no work on a text of any length
     if (s.size() > max) s = s.left(max - 1) + QChar(0x2026);
     return s;
 }
@@ -57,26 +58,6 @@ QString httpsAddress(const QVariant& v)
         || !url.userInfo().isEmpty())
         return {};
     return url.toString(QUrl::FullyEncoded);
-}
-
-// Major.minor.patch, numerically; anything after is ignored. Enough to pick
-// the newest of a package's versions the way a person reads them. The install
-// itself resolves its version through package_downloader, and App Manager
-// shows that one.
-bool newerThan(const QString& a, const QString& b)
-{
-    const auto parts = [](const QString& v) {
-        QList<int> out;
-        const QString core = v.section(QLatin1Char('-'), 0, 0).section(QLatin1Char('+'), 0, 0);
-        for (const QString& p : core.split(QLatin1Char('.')))
-            out.append(p.toInt());
-        while (out.size() < 3) out.append(0);
-        return out;
-    };
-    const QList<int> pa = parts(a), pb = parts(b);
-    for (int i = 0; i < 3; ++i)
-        if (pa.at(i) != pb.at(i)) return pa.at(i) > pb.at(i);
-    return false;
 }
 
 // The OS this Basecamp runs on, as variant keys start ("linux-amd64").
@@ -115,19 +96,6 @@ bool noBuildForThisOs(const QVariantMap& manifest)
     return true;
 }
 
-// A manifest's dependencies by name: entries are names or {name, version}.
-QStringList dependenciesOf(const QVariantMap& manifest)
-{
-    QStringList out;
-    for (const QVariant& d : manifest.value(QStringLiteral("dependencies")).toList()) {
-        const QString n = d.typeId() == QMetaType::QVariantMap
-                              ? d.toMap().value(QStringLiteral("name")).toString()
-                              : d.toString();
-        if (LinkUrl::isValidAppName(n) && !out.contains(n)) out << n;
-    }
-    return out;
-}
-
 bool parseObject(const QByteArray& body, QVariantMap* out)
 {
     QJsonParseError error{};
@@ -135,6 +103,25 @@ bool parseObject(const QByteArray& body, QVariantMap* out)
     if (error.error != QJsonParseError::NoError || !doc.isObject()) return false;
     *out = doc.object().toVariantMap();
     return true;
+}
+
+QString stateName(linkplan::Row::State state)
+{
+    switch (state) {
+    case linkplan::Row::State::Install: return QStringLiteral("install");
+    case linkplan::Row::State::Have: return QStringLiteral("have");
+    case linkplan::Row::State::Change: return QStringLiteral("change");
+    case linkplan::Row::State::Outside: break;
+    }
+    return QStringLiteral("outside");
+}
+
+// What a download of `row` (a package as shown) brings: a new package, or one
+// in place of the installed.
+bool downloads(const QVariantMap& row)
+{
+    const QString state = row.value(QStringLiteral("state")).toString();
+    return state == QLatin1String("install") || state == QLatin1String("change");
 }
 
 bool unsure(const QString& status)
@@ -351,106 +338,110 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
             sameNameAs = otherDisplay.isEmpty() ? otherName : otherDisplay;
     }
 
-    // ── Every package, at its newest version ────────────────────────────
-    struct Entry {
-        QVariantMap newest;     // the index's entry
-        QVariantMap manifest;
-        QVariantList versions;  // all of its entries, for Basecamp's trust check
-    };
-    QHash<QString, Entry> byName;
+    // ── Every package it lists, and what each app would bring ───────────
+    QHash<QString, QVariantList> releases;   // the index's entries of a package
+    qsizetype listed = 0;
     for (const QVariant& p : packages) {
         const QVariantMap pkg = p.toMap();
         const QString pkgName = pkg.value(QStringLiteral("name")).toString();
-        if (!LinkUrl::isValidAppName(pkgName) || byName.contains(pkgName)) continue;
-        Entry e;
-        e.versions = pkg.value(QStringLiteral("versions")).toList();
-        for (const QVariant& v : std::as_const(e.versions)) {
-            const QVariantMap version = v.toMap();
-            const QString number = version.value(QStringLiteral("manifest")).toMap()
-                                       .value(QStringLiteral("version")).toString();
-            if (e.newest.isEmpty()
-                || newerThan(number, e.manifest.value(QStringLiteral("version")).toString())) {
-                e.newest = version;
-                e.manifest = version.value(QStringLiteral("manifest")).toMap();
-            }
+        if (!LinkUrl::isValidAppName(pkgName) || releases.contains(pkgName)) continue;
+        const QVariantList versions = pkg.value(QStringLiteral("versions")).toList();
+        listed += versions.size();
+        if (listed > linkplan::kMaxReleases) {
+            setPhase(kUnreachable, QStringLiteral("too_large"));
+            return;
         }
-        if (!e.newest.isEmpty()) byName.insert(pkgName, e);
+        if (!versions.isEmpty()) releases.insert(pkgName, versions);
     }
-    const auto isApp = [&byName](const QString& n) {
-        return byName.contains(n)
-               && byName.value(n).manifest.value(QStringLiteral("type")).toString() == QStringLiteral("ui_qml");
+    // The gate plans with it too, over Basecamp's own catalogue: what is shown
+    // here is what is checked there.
+    linkplan::Planner planner(
+        m_repositoryUrl, [&releases](const QString& n) { return releases.value(n); },
+        [this](const QString& n) { return linkplan::Copy{m_host.installedVersion(n), {}}; });
+    struct App {
+        QVariantMap entry;     // the index's, of its best release
+        QVariantMap manifest;
+        QString shown;         // the name it is shown under
     };
+    QHash<QString, App> appsByName;
+    for (auto it = releases.cbegin(); it != releases.cend(); ++it) {
+        const QVariantMap entry = planner.best(it.key());
+        const QVariantMap manifest = entry.value(QStringLiteral("manifest")).toMap();
+        if (manifest.value(QStringLiteral("type")).toString() != QLatin1String("ui_qml")) continue;
+        const QString shown = shortText(manifest.value(QStringLiteral("display_name")), 64);
+        appsByName.insert(it.key(), {entry, manifest, shown.isEmpty() ? it.key() : shown});
+    }
+    const auto isApp = [&appsByName](const QString& n) { return appsByName.contains(n); };
 
-    // What installing `app` brings: from this repository what isn't installed
-    // (and what that brings), what is installed already, and what this
-    // repository doesn't have (another repository may; the install asks).
-    const auto packagesOf = [this, &byName](const QString& app) {
-        QVariantList out;
-        QStringList seen{app};
-        QStringList queue = dependenciesOf(byName.value(app).manifest);
-        while (!queue.isEmpty()) {
-            const QString n = queue.takeFirst();
-            if (seen.contains(n)) continue;
-            seen << n;
-            const QString have = m_host.installedVersion(n);
-            if (!have.isEmpty()) {
-                out << QVariantMap{{key("name"), n}, {key("version"), shortText(have, 32)},
-                                   {key("state"), QStringLiteral("have")}};
-            } else if (byName.contains(n)) {
-                const Entry& e = byName[n];
-                out << QVariantMap{{key("name"), n},
-                                   {key("version"), shortText(e.manifest.value(QStringLiteral("version")), 32)},
-                                   {key("size"), e.newest.value(QStringLiteral("size")).toLongLong()},
-                                   {key("state"), QStringLiteral("install")}};
-                queue << dependenciesOf(e.manifest);
-            } else {
-                out << QVariantMap{{key("name"), n}, {key("state"), QStringLiteral("outside")}};
-            }
-        }
-        return out;
-    };
-
+    m_plans.clear();
     const auto appRow = [&](const QString& n) {
-        const Entry& e = byName[n];
-        const QString shown = shortText(e.manifest.value(QStringLiteral("display_name")), 64);
+        const App app = appsByName.value(n);
         QString status = kAvailable;
         if (!m_host.installedVersion(n).isEmpty()) status = kInstalled;
-        else if (noBuildForThisOs(e.manifest)) status = kNoBuild;
-        const QVariantList brings = packagesOf(n);
-        const qint64 size = e.newest.value(QStringLiteral("size")).toLongLong();
+        else if (noBuildForThisOs(app.manifest)) status = kNoBuild;
+        // What installing it brings. Nothing is planned for one that can't be
+        // installed from here.
+        const linkplan::Plan plan = status == kAvailable ? planner.plan(n) : linkplan::Plan{};
+        const qint64 size = app.entry.value(QStringLiteral("size")).toLongLong();
         qint64 download = size;
-        for (const QVariant& p : brings) download += p.toMap().value(QStringLiteral("size")).toLongLong();
+        QVariantList brings;
+        for (const linkplan::Row& r : plan.rows) {
+            if (r.name == n) continue;
+            QVariantMap pkg{{key("name"), r.name}, {key("state"), stateName(r.state)}};
+            if (!r.version.isEmpty()) pkg.insert(key("version"), shortText(r.version, 32));
+            if (r.state == linkplan::Row::State::Change) {
+                pkg.insert(key("from"), shortText(r.from, 32));
+                pkg.insert(key("action"), r.older ? QStringLiteral("downgrade") : QStringLiteral("upgrade"));
+            }
+            if (downloads(pkg)) {
+                pkg.insert(key("size"), r.size);
+                download += r.size;
+            }
+            brings << pkg;
+        }
         QVariantMap row{
             {key("name"), n},
-            {key("displayName"), shown.isEmpty() ? n : shown},
-            {key("version"), shortText(e.manifest.value(QStringLiteral("version")), 32)},
+            {key("displayName"), app.shown},
+            {key("version"), shortText(app.manifest.value(QStringLiteral("version")), 32)},
             {key("size"), size},
             {key("downloadSize"), download},
-            {key("description"), shortText(e.manifest.value(QStringLiteral("description")), 400)},
-            {key("homepage"), httpsAddress(e.manifest.value(QStringLiteral("homepage")))},
-            {key("releasedAt"), shortText(e.newest.value(QStringLiteral("releasedAt")), 40)},
-            {key("platforms"), platformsOf(e.manifest)},
+            {key("description"), shortText(app.manifest.value(QStringLiteral("description")), 400)},
+            {key("homepage"), httpsAddress(app.manifest.value(QStringLiteral("homepage")))},
+            {key("releasedAt"), shortText(app.entry.value(QStringLiteral("releasedAt")), 40)},
+            {key("platforms"), platformsOf(app.manifest)},
             {key("packages"), brings},
-            {key("status"), status},
+            {key("optional"), plan.optional},
         };
-        // Judged by Basecamp below; until then it is not installable (G2).
-        if (status == kAvailable) row.insert(key("trust"), QVariantMap{{key("pending"), true}});
+        if (!plan.problem.isEmpty()) {
+            // Not planned is not known: nothing to judge, and not offered (G2).
+            status = kBlocked;
+            row.insert(key("problem"), plan.problem);
+            row.insert(key("blockedBy"), n);
+        } else if (status == kAvailable) {
+            // Judged by Basecamp below; until then it is not installable (G2).
+            row.insert(key("trust"), QVariantMap{{key("pending"), true}});
+            QVariantList judge;
+            for (const QVariant& r : plan.resolved(m_repositoryUrl)) {
+                QVariantMap release = r.toMap();
+                release.insert(key("versions"), releases.value(release.value(QStringLiteral("name")).toString()));
+                judge << release;
+            }
+            m_plans.insert(n, judge);
+        }
+        row.insert(key("status"), status);
         // Decoration: only an installed copy's own icon, never the index's.
         if (status == kInstalled) row.insert(key("iconSource"), m_host.installedIcon(n));
         return row;
     };
     const auto missing = [&](const QString& n) {
         return QVariantMap{{key("name"), n}, {key("displayName"), n},
-                           {key("status"), byName.contains(n) ? kNotApp : kNotFound}};
+                           {key("status"), releases.contains(n) ? kNotApp : kNotFound}};
     };
 
-    int appCount = 0;
+    const int appCount = int(appsByName.size());
     QStringList others;
-    for (auto it = byName.cbegin(); it != byName.cend(); ++it)
-        if (isApp(it.key())) {
-            ++appCount;
-            if (!m_requested.contains(it.key())) others << it.key();
-        }
+    for (auto it = appsByName.cbegin(); it != appsByName.cend(); ++it)
+        if (!m_requested.contains(it.key())) others << it.key();
 
     QVariantList rows;
     const bool single = m_requested.size() == 1;
@@ -464,13 +455,9 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
     }
     if (!single) {
         // Sorted by what is shown before any row is built: building one reads
-        // what is installed and walks its dependencies.
-        const auto shownName = [&byName](const QString& n) {
-            const QString shown = shortText(byName.value(n).manifest.value(QStringLiteral("display_name")), 64);
-            return shown.isEmpty() ? n : shown;
-        };
-        std::sort(others.begin(), others.end(), [&shownName](const QString& a, const QString& b) {
-            const int c = shownName(a).compare(shownName(b), Qt::CaseInsensitive);
+        // what is installed and plans what it brings.
+        std::sort(others.begin(), others.end(), [&appsByName](const QString& a, const QString& b) {
+            const int c = appsByName[a].shown.compare(appsByName[b].shown, Qt::CaseInsensitive);
             return c != 0 ? c < 0 : a < b;
         });
         for (const QString& n : std::as_const(others)) {
@@ -510,26 +497,12 @@ void LinkInstallFlow::build(const QVariantMap& descriptor, const QVariantList& p
 
     // ── Basecamp's own trust check, for each app as it would install ────
     // Checked apps first: they are what a click would install.
-    m_plans.clear();
     m_toJudge.clear();
     QStringList later;
     for (const QVariant& r : std::as_const(rows)) {
         const QVariantMap row = r.toMap();
         if (row.value(QStringLiteral("status")).toString() != kAvailable) continue;
         const QString app = row.value(QStringLiteral("name")).toString();
-        const auto planRow = [&](const QString& n) {
-            const Entry& e = byName[n];
-            return QVariantMap{{key("name"), n},
-                               {key("version"), e.manifest.value(QStringLiteral("version"))},
-                               {key("rootHash"), e.newest.value(QStringLiteral("rootHash"))},
-                               {key("repositoryUrl"), m_repositoryUrl},
-                               {key("versions"), e.versions}};
-        };
-        QVariantList plan{planRow(app)};
-        for (const QVariant& p : row.value(QStringLiteral("packages")).toList())
-            if (p.toMap().value(QStringLiteral("state")).toString() == QLatin1String("install"))
-                plan << planRow(p.toMap().value(QStringLiteral("name")).toString());
-        m_plans.insert(app, plan);
         (row.value(QStringLiteral("checked")).toBool() ? m_toJudge : later) << app;
     }
     m_toJudge << later;
@@ -662,10 +635,14 @@ bool LinkInstallFlow::confirm(const QStringList& picked)
                              {key("state"), kWaiting}, {key("reason"), QString()},
                              {key("error"), QString()}, {key("fraction"), 0.0}};
         m_packageOwner.insert(n, n);
-        for (const QVariant& p : row.value(QStringLiteral("packages")).toList())
-            if (p.toMap().value(QStringLiteral("state")).toString() == QLatin1String("install"))
-                m_packageOwner.insert(p.toMap().value(QStringLiteral("name")).toString(), n);
     }
+    // A package several of them need comes with the first, as they install in
+    // this order.
+    for (const QString& n : std::as_const(names))
+        for (const QVariant& p : rowByName(rows, n).value(QStringLiteral("packages")).toList()) {
+            const QString package = p.toMap().value(QStringLiteral("name")).toString();
+            if (downloads(p.toMap()) && !m_packageOwner.contains(package)) m_packageOwner.insert(package, n);
+        }
     for (const QString& n : std::as_const(m_requested)) {
         const QVariantMap row = rowByName(rows, n);
         const QString status = row.value(QStringLiteral("status")).toString();

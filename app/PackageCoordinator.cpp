@@ -1109,33 +1109,24 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
             const QString repositoryUrl = params.value(QStringLiteral("repositoryUrl")).toString();
             const bool localFile = logos::trust::requestsLocalFile(params);
             self->beginConfirmationTrust(name, version, localFile, params, requesterName);
-            self->resolveDepChangesThen(name, repositoryUrl, localFile, installsNewestReleases(requesterName),
-                                        logos::installChoicesFrom(params, name, version),
-                [self, name, version, requesterName, dispatchId, repositoryUrl, localFile](bool resolved,
-                                                                  const QVariantList& changes) {
-                    if (!self) return;
-                    // A link's dialog approved it: answered once its trust is in.
-                    if (resolved && !localFile
-                        && self->linkApproves(name, repositoryUrl, requesterName)) {
-                        self->m_linkGate = {dispatchId, name, version, changes, requesterName};
-                        qInfo().noquote() << "PackageCoordinator:" << name
-                                          << "was approved in a link's dialog; checking its trust";
-                        self->settleLinkGate();
-                        QPointer<PackageCoordinator> again(self);
-                        // A trust check that never ends shows the dialog instead.
-                        QTimer::singleShot(30 * 1000, self, [again, dispatchId]() {
-                            if (!again || again->m_linkGate.dispatchId != dispatchId) return;
-                            const LinkGate gate = std::exchange(again->m_linkGate, {});
-                            if (again->m_pendingInstallRequestId == dispatchId) again->showLinkGateDialog(gate);
-                        });
-                        return;
-                    }
-                    emit self->installGateConfirmationRequested(name, version, changes, requesterName,
-                                                               self->requesterIsBundled(requesterName),
-                                                               resolved, dispatchId);
-                    // The dialog opens on the trust known so far; the rest follows.
-                    if (self->m_gateTrust.name == name) self->emitTrust();
-                });
+            const logos::InstallChoices choices = logos::installChoicesFrom(params, name, version);
+            const auto ask = [self, name, version, choices, requesterName, dispatchId, repositoryUrl, localFile]() {
+                if (!self) return;
+                self->resolveDepChangesThen(name, repositoryUrl, localFile, installsNewestReleases(requesterName),
+                                            choices,
+                    [self, name, version, requesterName, dispatchId](bool resolved, const QVariantList& changes) {
+                        if (!self) return;
+                        emit self->installGateConfirmationRequested(name, version, changes, requesterName,
+                                                                   self->requesterIsBundled(requesterName),
+                                                                   resolved, dispatchId);
+                        // The dialog opens on the trust known so far; the rest follows.
+                        if (self->m_gateTrust.name == name) self->emitTrust();
+                    });
+            };
+            if (!localFile && self->linkApprovalHolds(name, repositoryUrl, requesterName))
+                self->confirmAsApproved(name, repositoryUrl, choices, ask);
+            else
+                ask();
         });
         return;
     }
@@ -2883,7 +2874,6 @@ void PackageCoordinator::publishTrust(int epoch, const QVariantMap& trust, const
     }
     m_gateTrust.plannedOn.removeDuplicates();
     emitTrust();
-    settleLinkGate();
 }
 
 // ── Installs a link started ─────────────────────────────────────────────────
@@ -2920,8 +2910,8 @@ void PackageCoordinator::revokeLinkApproval(const QString& repositoryUrl)
     m_linkApprovals.revoke(repositoryUrl);
 }
 
-bool PackageCoordinator::linkApproves(const QString& name, const QString& repositoryUrl,
-                                      const QString& requester) const
+bool PackageCoordinator::linkApprovalHolds(const QString& name, const QString& repositoryUrl,
+                                           const QString& requester) const
 {
     // Only the installer app Basecamp hands a batch to asks under it: the
     // Applications slot, whichever app holds it.
@@ -2930,40 +2920,52 @@ bool PackageCoordinator::linkApproves(const QString& name, const QString& reposi
     return m_linkApprovals.holds(name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
 }
 
-void PackageCoordinator::settleLinkGate()
+void PackageCoordinator::confirmAsApproved(const QString& name, const QString& repositoryUrl,
+                                           const logos::InstallChoices& asked, std::function<void()> ask)
 {
-    if (m_linkGate.dispatchId.isEmpty()) return;
-    // Withdrawn or answered meanwhile: nothing to answer.
-    if (m_pendingInstallRequestId != m_linkGate.dispatchId) {
-        m_linkGate = {};
-        return;
-    }
-    const TrustVerdict& t = m_gateTrust;
-    if (t.name != m_linkGate.name || t.about != m_linkGate.dispatchId
-        || t.trust.isEmpty() || t.trust.value(QStringLiteral("pending")).toBool())
-        return;   // publishTrust() comes back here
-    const LinkGate gate = std::exchange(m_linkGate, {});
-    const QString repositoryUrl = m_gateParams.value(QStringLiteral("repositoryUrl")).toString();
-    QString why = QStringLiteral("approval gone");
-    if (linkApproves(gate.name, repositoryUrl, gate.requester)) {
-        const LinkApprovals::Shown shown =
-            m_linkApprovals.take(gate.name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
-        why = LinkApprovals::differs(shown, gate.changes, t.trust, t.approval);
-    }
-    if (!why.isEmpty()) {
-        qInfo().noquote() << "PackageCoordinator:" << gate.name << "needs the install dialog after all:" << why;
-        showLinkGateDialog(gate);
-        return;
-    }
-    qInfo().noquote() << "PackageCoordinator: installing" << gate.name << "as the link's dialog showed it";
-    confirmInstallGate(gate.name);
-}
-
-void PackageCoordinator::showLinkGateDialog(const LinkGate& gate)
-{
-    emit installGateConfirmationRequested(gate.name, gate.version, gate.changes, gate.requester,
-                                          requesterIsBundled(gate.requester), true, gate.dispatchId);
-    if (m_gateTrust.name == gate.name) emitTrust();
+    qInfo().noquote() << "PackageCoordinator:" << name << "was approved in a link's dialog; checking it is the same";
+    // Used up whatever comes of it: a second ask is a new one.
+    const LinkApprovals::Shown shown =
+        m_linkApprovals.take(name, repositoryUrl, QDateTime::currentMSecsSinceEpoch());
+    const QString dispatchId = m_pendingInstallRequestId;
+    auto over = std::make_shared<bool>(false);
+    QPointer<PackageCoordinator> self(this);
+    const auto askInstead = [self, name, dispatchId, over, ask](const QString& why) {
+        if (std::exchange(*over, true) || !self || self->m_pendingInstallRequestId != dispatchId) return;
+        qInfo().noquote() << "PackageCoordinator:" << name << "needs the install dialog after all:" << why;
+        ask();
+    };
+    // A check that never ends shows the dialog instead.
+    QTimer::singleShot(30 * 1000, this, [askInstead]() { askInstead(QStringLiteral("not checked in time")); });
+    whenReadyToJudge([self, name, repositoryUrl, asked, dispatchId, shown, over, askInstead]() {
+        // Withdrawn or answered meanwhile: nothing to answer.
+        if (*over || !self || self->m_pendingInstallRequestId != dispatchId) return;
+        const auto installed = [self](const QString& n) { return self->installedCopyOf(n); };
+        linkplan::Planner planner(
+            repositoryUrl,
+            [self, repositoryUrl](const QString& n) {
+                return self->m_versionsByRepoAndName.value(catalogKey(repositoryUrl, n));
+            },
+            installed);
+        const linkplan::Plan plan = planner.plan(name);
+        const QVariantList rows = plan.resolved(repositoryUrl);
+        const Judged judged = self->judgeRows(name, rows, [self](const QVariantMap& row) {
+            return self->catalogueVersionsOf(row);
+        });
+        QString why = LinkApprovals::notCovered(shown, {plan, judged.trust, judged.approved}, installed);
+        if (why.isEmpty() && LinkApprovals::asksForMore(plan, asked)) why = QStringLiteral("asked for more");
+        if (!why.isEmpty()) {
+            askInstead(why);
+            return;
+        }
+        *over = true;
+        qInfo().noquote() << "PackageCoordinator: installing" << name << "as the link's dialog showed it";
+        QStringList plannedOn;
+        for (const linkplan::Row& r : plan.rows) plannedOn << r.name;
+        const int epoch = self->beginTrust(name);
+        self->publishTrust(epoch, judged.trust, {{QStringLiteral("plan"), judged.approved}}, plannedOn);
+        self->confirmInstallGate(name);
+    });
 }
 
 // ── Approved for later ───────────────────────────────────────────────────

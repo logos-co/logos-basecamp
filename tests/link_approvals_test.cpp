@@ -1,9 +1,9 @@
-// srcdeps: links/LinkApprovals.cpp
+// srcdeps: links/LinkApprovals.cpp links/LinkPlan.cpp links/LinkUrl.cpp
 //
 // What a link dialog's click approves (#626): the install dialog is skipped
-// only for exactly what that dialog showed, and the approval lives only while
-// its batch does. Every way the planned install can differ from what was
-// shown must send it to the install dialog.
+// only when what would install now is within what that dialog showed, and the
+// approval lives only while its batch does. Every way the install can differ
+// from what was shown must send it to the install dialog.
 
 #include "links/LinkApprovals.h"
 
@@ -56,16 +56,35 @@ LinkApprovals::Shown shown()
     return {{QStringLiteral("plan"), plan()}, {QStringLiteral("trust"), trust()}};
 }
 
-QVariantList changes(const QString& moduleAction = QStringLiteral("install"))
+using State = linkplan::Row::State;
+
+linkplan::Row brings(const QString& name, State state)
 {
-    return {QVariantMap{{QStringLiteral("name"), QStringLiteral("a_ui")}, {QStringLiteral("action"), QStringLiteral("install")}},
-            QVariantMap{{QStringLiteral("name"), QStringLiteral("a_module")}, {QStringLiteral("action"), moduleAction}},
-            QVariantMap{{QStringLiteral("name"), QStringLiteral("have_module")}, {QStringLiteral("action"), QStringLiteral("installed")}}};
+    linkplan::Row r;
+    r.name = name;
+    r.state = state;
+    return r;
 }
 
-QVariantMap approval(const QVariantList& rows = plan())
+// The install planned now: the app, its module, and one installed already.
+linkplan::Plan planned(State module = State::Install)
 {
-    return {{QStringLiteral("plan"), rows}};
+    linkplan::Plan p;
+    p.rows = {brings(QStringLiteral("a_ui"), State::Install), brings(QStringLiteral("a_module"), module),
+              brings(QStringLiteral("have_module"), State::Have)};
+    return p;
+}
+
+LinkApprovals::Now now(const QVariantList& approved = plan(), const QVariantMap& judged = trust())
+{
+    return {planned(), judged, approved};
+}
+
+linkplan::Copy nothingInstalled(const QString&) { return {}; }
+
+QString notCovered(const LinkApprovals::Now& n, const LinkApprovals::Shown& s = shown())
+{
+    return LinkApprovals::notCovered(s, n, nothingInstalled);
 }
 
 QVariantList withRow(int i, const QString& key, const QVariant& value)
@@ -84,79 +103,89 @@ class TestLinkApprovals : public QObject
 {
     Q_OBJECT
 private slots:
-    void sameAsShownSkipsTheDialog();
+    void asShownIsCovered();
     void rowOrderDoesNotMatter();
-    void nothingShownAsksAgain();
-    void blockedOrOutsideAsksAgain();
-    void changingWhatIsInstalledAsksAgain_data();
-    void changingWhatIsInstalledAsksAgain();
-    void anotherReleaseAsksAgain_data();
-    void anotherReleaseAsksAgain();
-    void anotherSetOfPackagesAsksAgain();
-    void aWarningNotShownAsksAgain();
+    void nothingShownAsks();
+    void blockedAsks();
+    void whatTheRepositoryLacksAsks();
+    void replacingWhatIsInstalledAsks();
+    void whatCannotBePlannedAsks();
+    void anotherReleaseAsks_data();
+    void anotherReleaseAsks();
+    void aPackageNotShownAsks();
+    void theAppItselfMustBeInIt();
+    void aShownPackageNowOnDiskIsCovered();
+    void aShownPackageThatIsNotComingAsks_data();
+    void aShownPackageThatIsNotComingAsks();
+    void aWarningNotShownAsks();
+    void aWarningGoneIsCovered();
+    void picksInApplicationsAsk();
 
-    void anApprovalHoldsOncePerApp();
-    void anApprovalIsForItsRepositoryOnly();
-    void revokeEndsTheApproval();
-    void aNewApprovalReplacesTheOld();
-    void anApprovalEndsAtTheBackstop();
+    void holdsOncePerApp();
+    void isForItsRepositoryOnly();
+    void revokeEndsIt();
+    void aNewOneReplacesTheOld();
+    void endsAtTheBackstop();
 };
 
-void TestLinkApprovals::sameAsShownSkipsTheDialog()
+void TestLinkApprovals::asShownIsCovered()
 {
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval()), QString());
+    QCOMPARE(notCovered(now()), QString());
 }
 
 void TestLinkApprovals::rowOrderDoesNotMatter()
 {
     QVariantList reversed = plan();
     std::reverse(reversed.begin(), reversed.end());
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(reversed)), QString());
+    QCOMPARE(notCovered(now(reversed)), QString());
 }
 
-void TestLinkApprovals::nothingShownAsksAgain()
+void TestLinkApprovals::nothingShownAsks()
 {
-    QCOMPARE(LinkApprovals::differs({}, changes(), trust(), approval()), QStringLiteral("not_shown"));
+    QCOMPARE(notCovered(now(), {}), QStringLiteral("not_shown"));
     LinkApprovals::Shown noTrust = shown();
     noTrust.remove(QStringLiteral("trust"));
-    QCOMPARE(LinkApprovals::differs(noTrust, changes(), trust(), approval()), QStringLiteral("not_shown"));
+    QCOMPARE(notCovered(now(), noTrust), QStringLiteral("not_shown"));
 }
 
-void TestLinkApprovals::blockedOrOutsideAsksAgain()
+void TestLinkApprovals::blockedAsks()
 {
     QVariantMap blocked = trust();
     blocked.insert(QStringLiteral("blocked"), true);
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), blocked, approval()), QStringLiteral("blocked"));
-    QVariantMap outside = trust();
-    outside.insert(QStringLiteral("outsideDependencies"), QVariantList{QStringLiteral("elsewhere_module")});
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), outside, approval()), QStringLiteral("outside"));
+    QCOMPARE(notCovered(now(plan(), blocked)), QStringLiteral("blocked"));
 }
 
-void TestLinkApprovals::changingWhatIsInstalledAsksAgain_data()
+void TestLinkApprovals::whatTheRepositoryLacksAsks()
 {
-    QTest::addColumn<QString>("action");
-    // App Manager installs dependencies at their newest release: one the
-    // dialog listed as installed can be upgraded, replaced or re-fetched.
-    QTest::newRow("upgrade") << QStringLiteral("upgrade");
-    QTest::newRow("downgrade") << QStringLiteral("downgrade");
-    QTest::newRow("reinstall") << QStringLiteral("reinstall");
-    QTest::newRow("unresolved") << QStringLiteral("error");
-    QTest::newRow("unknown word") << QStringLiteral("replace");
+    LinkApprovals::Now n = now();
+    n.plan = planned(State::Outside);
+    QCOMPARE(notCovered(n), QStringLiteral("outside"));
 }
 
-void TestLinkApprovals::changingWhatIsInstalledAsksAgain()
+// An upgrade or a downgrade of something installed stops what runs on it: the
+// install dialog says so.
+void TestLinkApprovals::replacingWhatIsInstalledAsks()
 {
-    QFETCH(QString, action);
-    QCOMPARE(LinkApprovals::differs(shown(), changes(action), trust(), approval()), QStringLiteral("action"));
+    LinkApprovals::Now n = now();
+    n.plan = planned(State::Change);
+    QCOMPARE(notCovered(n), QStringLiteral("change"));
 }
 
-void TestLinkApprovals::anotherReleaseAsksAgain_data()
+void TestLinkApprovals::whatCannotBePlannedAsks()
+{
+    LinkApprovals::Now n = now();
+    n.plan = {};
+    QCOMPARE(notCovered(n), QStringLiteral("unplanned"));
+    n.plan = planned();
+    n.plan.problem = QStringLiteral("too_large");
+    QCOMPARE(notCovered(n), QStringLiteral("unplanned"));
+}
+
+void TestLinkApprovals::anotherReleaseAsks_data()
 {
     QTest::addColumn<QVariantList>("rows");
     QTest::newRow("another version") << withRow(0, QStringLiteral("version"), QStringLiteral("1.1.0"));
     QTest::newRow("another root hash") << withRow(0, QStringLiteral("rootHash"), QStringLiteral("h9"));
-    // An honest repository with both indexUrl and indexUrls, or one whose
-    // includes merge another catalogue under its URL.
     QTest::newRow("another repository") << withRow(1, QStringLiteral("repositoryUrl"),
                                                    QStringLiteral("https://other.example.org/logos-repo.json"));
     QTest::newRow("another signer") << withRow(0, QStringLiteral("signer"), QStringLiteral("did:jwk:publisher-b"));
@@ -165,38 +194,79 @@ void TestLinkApprovals::anotherReleaseAsksAgain_data()
     QTest::newRow("an optional package") << withRow(1, QStringLiteral("optional"), true);
 }
 
-void TestLinkApprovals::anotherReleaseAsksAgain()
+void TestLinkApprovals::anotherReleaseAsks()
 {
     QFETCH(QVariantList, rows);
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(rows)), QStringLiteral("plan"));
+    QCOMPARE(notCovered(now(rows)), QStringLiteral("plan"));
 }
 
-void TestLinkApprovals::anotherSetOfPackagesAsksAgain()
+void TestLinkApprovals::aPackageNotShownAsks()
 {
     QVariantList more = plan();
     more << row(QStringLiteral("deep_module"), QStringLiteral("1.0.0"), QStringLiteral("h3"));
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(more)), QStringLiteral("plan"));
-    QVariantList fewer = plan();
-    fewer.removeLast();
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval(fewer)), QStringLiteral("plan"));
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), trust(), approval({})), QStringLiteral("plan"));
+    QCOMPARE(notCovered(now(more)), QStringLiteral("plan"));
+    // Twice the same is not what was shown either.
+    QVariantList twice = plan();
+    twice << twice.last();
+    QCOMPARE(notCovered(now(twice)), QStringLiteral("plan"));
 }
 
-void TestLinkApprovals::aWarningNotShownAsksAgain()
+void TestLinkApprovals::theAppItselfMustBeInIt()
+{
+    QCOMPARE(notCovered(now({})), QStringLiteral("plan"));
+    QCOMPARE(notCovered(now({plan().last()})), QStringLiteral("plan"));
+}
+
+// Two apps of one batch need a_module. The first brought it: for the second,
+// what installs is what was shown without it.
+void TestLinkApprovals::aShownPackageNowOnDiskIsCovered()
+{
+    QVariantMap left = trust();
+    left.insert(QStringLiteral("packages"), QVariantList{left.value(QStringLiteral("packages")).toList().first()});
+    LinkApprovals::Now n = now({plan().first()}, left);
+    n.plan = planned(State::Have);
+    const auto installed = [](const QString& name) {
+        return name == QStringLiteral("a_module")
+                   ? linkplan::Copy{QStringLiteral("2.0.0"), QStringLiteral("h2")} : linkplan::Copy{};
+    };
+    QCOMPARE(LinkApprovals::notCovered(shown(), n, installed), QString());
+}
+
+void TestLinkApprovals::aShownPackageThatIsNotComingAsks_data()
+{
+    QTest::addColumn<QString>("version");
+    QTest::addColumn<QString>("rootHash");
+    QTest::newRow("not on disk") << QString() << QString();
+    QTest::newRow("on disk at another version") << QStringLiteral("2.0.1") << QStringLiteral("h7");
+    QTest::newRow("on disk as another build") << QStringLiteral("2.0.0") << QStringLiteral("h7");
+    QTest::newRow("on disk, the build unknown") << QStringLiteral("2.0.0") << QString();
+}
+
+void TestLinkApprovals::aShownPackageThatIsNotComingAsks()
+{
+    QFETCH(QString, version);
+    QFETCH(QString, rootHash);
+    const auto installed = [&](const QString& name) {
+        return name == QStringLiteral("a_module") ? linkplan::Copy{version, rootHash} : linkplan::Copy{};
+    };
+    QCOMPARE(LinkApprovals::notCovered(shown(), now({plan().first()}), installed), QStringLiteral("plan"));
+}
+
+void TestLinkApprovals::aWarningNotShownAsks()
 {
     // The dialog showed everything trusted; the publisher was dropped since.
     LinkApprovals::Shown quiet = shown();
     quiet.insert(QStringLiteral("trust"), QVariantMap{{QStringLiteral("needsPrompt"), false},
                                                       {QStringLiteral("packages"), QVariantList{}},
                                                       {QStringLiteral("publishers"), QVariantList{}}});
-    QCOMPARE(LinkApprovals::differs(quiet, changes(), trust(), approval()), QStringLiteral("trust"));
+    QCOMPARE(notCovered(now(), quiet), QStringLiteral("trust"));
 
     // A publisher that now uses a trusted publisher's name.
     QVariantMap impersonating = trust();
     impersonating.insert(QStringLiteral("publishers"),
                          QVariantList{QVariantMap{{QStringLiteral("did"), kKey},
                                                   {QStringLiteral("impersonates"), QStringLiteral("Logos")}}});
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), impersonating, approval()), QStringLiteral("trust"));
+    QCOMPARE(notCovered(now(plan(), impersonating)), QStringLiteral("trust"));
 
     // Same package, another reason it isn't trusted.
     QVariantMap other = trust();
@@ -205,10 +275,46 @@ void TestLinkApprovals::aWarningNotShownAsksAgain()
     first.insert(QStringLiteral("status"), QStringLiteral("unknown"));
     packages[0] = first;
     other.insert(QStringLiteral("packages"), packages);
-    QCOMPARE(LinkApprovals::differs(shown(), changes(), other, approval()), QStringLiteral("trust"));
+    QCOMPARE(notCovered(now(plan(), other)), QStringLiteral("trust"));
 }
 
-void TestLinkApprovals::anApprovalHoldsOncePerApp()
+// The person approved it as untrusted; that its publisher is trusted now
+// takes nothing back.
+void TestLinkApprovals::aWarningGoneIsCovered()
+{
+    const QVariantMap quiet{{QStringLiteral("needsPrompt"), false},
+                            {QStringLiteral("blocked"), false},
+                            {QStringLiteral("packages"), QVariantList{}},
+                            {QStringLiteral("publishers"), QVariantList{}}};
+    QCOMPARE(notCovered(now(plan(), quiet)), QString());
+}
+
+// App Manager sends what its details page holds for the app: a version picked
+// there, an optional package ticked. Neither was in the link's dialog.
+void TestLinkApprovals::picksInApplicationsAsk()
+{
+    linkplan::Plan plan = planned();
+    plan.rows[0].version = QStringLiteral("1.0.0");
+    plan.rows[1].version = QStringLiteral("2.0.0");
+    const auto asks = [&plan](const QVariantMap& params, const QString& version = QStringLiteral("1.0.0")) {
+        return LinkApprovals::asksForMore(plan, logos::installChoicesFrom(params, QStringLiteral("a_ui"), version));
+    };
+    const auto versions = [](const QString& name, const QString& version) {
+        return QVariantMap{{QStringLiteral("versions"), QVariantMap{{name, version}}}};
+    };
+    const auto optional = [](bool taken) {
+        return QVariantMap{{QStringLiteral("optional"), QVariantMap{{QStringLiteral("extra"), taken}}}};
+    };
+    QVERIFY(!asks({}));
+    QVERIFY(asks({}, QStringLiteral("0.9.0")));
+    QVERIFY(!asks(versions(QStringLiteral("a_module"), QStringLiteral("2.0.0"))));
+    QVERIFY(asks(versions(QStringLiteral("a_module"), QStringLiteral("1.9.0"))));
+    QVERIFY(asks(versions(QStringLiteral("extra"), QStringLiteral("1.0.0"))));
+    QVERIFY(!asks(optional(false)));
+    QVERIFY(asks(optional(true)));
+}
+
+void TestLinkApprovals::holdsOncePerApp()
 {
     LinkApprovals approvals;
     approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}, {QStringLiteral("b_ui"), shown()}}, 0);
@@ -220,7 +326,7 @@ void TestLinkApprovals::anApprovalHoldsOncePerApp()
     QVERIFY(!approvals.holds(QStringLiteral("c_ui"), kRepo, 2));
 }
 
-void TestLinkApprovals::anApprovalIsForItsRepositoryOnly()
+void TestLinkApprovals::isForItsRepositoryOnly()
 {
     LinkApprovals approvals;
     approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
@@ -228,7 +334,7 @@ void TestLinkApprovals::anApprovalIsForItsRepositoryOnly()
     QVERIFY(!approvals.holds(QString(), kRepo, 1));
 }
 
-void TestLinkApprovals::revokeEndsTheApproval()
+void TestLinkApprovals::revokeEndsIt()
 {
     // App Manager answered the batch (or the hand-off failed): an app it
     // didn't get to, clicked in Applications later, asks as always.
@@ -239,7 +345,7 @@ void TestLinkApprovals::revokeEndsTheApproval()
     QVERIFY(approvals.take(QStringLiteral("a_ui"), kRepo, 1).isEmpty());
 }
 
-void TestLinkApprovals::aNewApprovalReplacesTheOld()
+void TestLinkApprovals::aNewOneReplacesTheOld()
 {
     LinkApprovals approvals;
     approvals.approve(kRepo, {{QStringLiteral("a_ui"), shown()}}, 0);
@@ -248,7 +354,7 @@ void TestLinkApprovals::aNewApprovalReplacesTheOld()
     QVERIFY(approvals.holds(QStringLiteral("b_ui"), kRepo, 2));
 }
 
-void TestLinkApprovals::anApprovalEndsAtTheBackstop()
+void TestLinkApprovals::endsAtTheBackstop()
 {
     // A long batch keeps it (no ten-minute cut partway); an answer that
     // never comes doesn't keep it for ever.

@@ -148,15 +148,16 @@ public:
     // ── Installs a link started (#626) ──
     //
     // The person's one click in the link dialog approves, for each app it
-    // installs from `repositoryUrl`, exactly what that dialog showed of it
-    // (LinkApprovals::Shown: judgeLinkApps()'s plan and verdict). App Manager's
-    // confirm_install for one of them, once, from the Applications slot, is
-    // answered as the install dialog's Continue would be, but only when what
-    // it would install now is what was shown (LinkApprovals::differs()).
-    // Anything else shows the install dialog as always (G10). The approval lives
-    // while App Manager installs the batch: revokeLinkApproval() when it
-    // answers or the hand-off fails. Nothing is remembered beyond it, and no
-    // publisher is trusted by it.
+    // installs from `repositoryUrl`, what that dialog showed of it
+    // (LinkApprovals::Shown: judgeLinkApps()'s plan and verdict). App
+    // Manager's confirm_install for one of them, once, from the Applications
+    // slot, is planned as the dialog planned it (linkplan::Planner) and
+    // answered as the install dialog's Continue would be, but only when that
+    // plan is within what was shown (LinkApprovals::notCovered()). Anything
+    // else shows the install dialog as always (G10). The approval lives while
+    // App Manager installs the batch: revokeLinkApproval() when it answers or
+    // the hand-off fails. Nothing is remembered beyond it, and no publisher is
+    // trusted by it.
     void approveLinkInstalls(const QString& repositoryUrl, const QVariantMap& shownByApp);
     void revokeLinkApproval(const QString& repositoryUrl);
     // Basecamp's catalog lists `name` from `repositoryUrl`.
@@ -165,6 +166,11 @@ public:
         return m_versionsByRepoAndName.contains(catalogKey(repositoryUrl, name));
     }
     QString installedVersionOf(const QString& name) const { return m_installedVersionByName.value(name); }
+    // What is installed of a package, {} when it isn't.
+    linkplan::Copy installedCopyOf(const QString& name) const
+    {
+        return {m_installedVersionByName.value(name), m_installedHashByName.value(name)};
+    }
     // The install dialog's trust check, for apps a link offers from a
     // repository that may not be added yet: `plans` is {app: [{name, version,
     // rootHash, repositoryUrl, versions}]}, the app first, then what it would
@@ -796,22 +802,14 @@ private:
         std::function<void()> judgeAgain;
     };
     TrustVerdict m_gateTrust;
-    // The link dialogs' approvals, and the confirm_install one of them is
-    // answering while its trust is judged.
     LinkApprovals m_linkApprovals;
-    struct LinkGate {
-        QString dispatchId;
-        QString name;
-        QString version;
-        QVariantList changes;
-        QString requester;
-    };
-    LinkGate m_linkGate;
-    // An approval of `name` from `repositoryUrl`, asked by the Applications slot.
-    bool linkApproves(const QString& name, const QString& repositoryUrl, const QString& requester) const;
-    // Answer m_linkGate once its trust is in, or show its dialog.
-    void settleLinkGate();
-    void showLinkGateDialog(const LinkGate& gate);
+    // One for `name` from `repositoryUrl` holds, and the Applications slot asks.
+    bool linkApprovalHolds(const QString& name, const QString& repositoryUrl, const QString& requester) const;
+    // The confirm_install on hold, for an app a link's dialog approved: it is
+    // answered when that covers what would install now; otherwise `ask` shows
+    // the install dialog.
+    void confirmAsApproved(const QString& name, const QString& repositoryUrl, const logos::InstallChoices& asked,
+                           std::function<void()> ask);
     logos::trust::PublisherKeyring* m_publisherKeyring = nullptr;
     void configureTrust();
     // The dispatch id of the confirmation on screen for `name`, or empty.

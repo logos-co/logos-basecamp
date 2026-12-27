@@ -1,4 +1,4 @@
-// srcdeps: links/LinkInstallFlow.cpp links/LinkUrl.cpp
+// srcdeps: links/LinkInstallFlow.cpp links/LinkPlan.cpp links/LinkUrl.cpp
 //
 // "Add this repository and install these apps" from a link
 // (#626), against a fake Basecamp.
@@ -9,8 +9,10 @@
 // show.
 
 #include "links/LinkInstallFlow.h"
+#include "links/LinkPlan.h"
 #include "links/LinkUrl.h"
 
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -213,6 +215,15 @@ struct Fake {
         installed.insert(QStringLiteral("have_module"), QStringLiteral("3.0.0"));
     }
 
+    // A repository of these packages, and nothing else.
+    void serve(const QJsonArray& packages)
+    {
+        bodies.insert(kRepo, QJsonDocument(QJsonObject{{QStringLiteral("name"), QStringLiteral("example-apps")},
+                                                       {QStringLiteral("indexUrl"), kIndex}}).toJson());
+        bodies.insert(kIndex, QJsonDocument(QJsonObject{{QStringLiteral("packages"), packages}})
+                                  .toJson(QJsonDocument::Compact));
+    }
+
     // One more app in the standard repository's index.
     void addApp(const QString& name)
     {
@@ -248,6 +259,13 @@ QVariantMap itemOf(const LinkInstallFlow& flow, const QString& name)
 QVariantMap progressOf(const LinkInstallFlow& flow)
 {
     return flow.state().value(QStringLiteral("progress")).toMap();
+}
+
+QStringList namesOf(const QVariantList& rows)
+{
+    QStringList out;
+    for (const QVariant& r : rows) out << r.toMap().value(QStringLiteral("name")).toString();
+    return out;
 }
 
 } // namespace
@@ -290,6 +308,11 @@ private slots:
     void trustIsPerAppNotPerRepository();
     void noPlanToApproveIsNotOffered();
     void aHugeRepositoryIsBounded();
+    void aDenseDependencyGraphIsBounded();
+    void anAppThatNeedsTooMuchIsBlocked();
+    void dependenciesComeAtTheVersionAskedFor();
+    void whatItReplacesIsAChange();
+    void anIndexOfTooManyReleasesIsNotRead();
     void judgedChunksAreOfferedAsTheyCome();
     void readsTheIndexTheDownloaderReads();
     void approvalEndsWithTheBatch();
@@ -299,6 +322,7 @@ private slots:
     void detailsComeFromTheIndex();
     void resultsSayWhatHappenedToEachApp();
     void progressFollowsDownloadsAndWhatIsInstalled();
+    void aSharedPackageCountsForTheFirstThatNeedsIt();
     void hiddenInstallsEndInANotice();
     void cancelWhileWorkingHides();
     void openOnlyWhatIsInstalled();
@@ -834,13 +858,6 @@ QVariantMap verdict(const QString& status, const QString& publisher = {})
     return v;
 }
 
-QStringList namesOf(const QVariantList& rows)
-{
-    QStringList out;
-    for (const QVariant& r : rows) out << r.toMap().value(QStringLiteral("name")).toString();
-    return out;
-}
-
 } // namespace
 
 void TestLinkInstallFlow::trustIsBasecampsOwnCheck()
@@ -851,18 +868,19 @@ void TestLinkInstallFlow::trustIsBasecampsOwnCheck()
                                                              verdict(QStringLiteral("untrusted"), QStringLiteral("Acme"))));
     LinkInstallFlow flow(fake.host());
     QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
-    // Each app installable here is judged as it would be installed: itself,
-    // then what it downloads from this repository, never what is installed
-    // already or what this repository doesn't have.
+    // Each app installable here is judged as it would be installed: what it
+    // downloads from this repository, in the order it would install, itself
+    // last; never what is installed already or what this repository doesn't
+    // have.
     QVERIFY(fake.judgedPlans.contains(QStringLiteral("a_ui")));
     QVERIFY(fake.judgedPlans.contains(QStringLiteral("b_ui")));
     QVERIFY(!fake.judgedPlans.contains(QStringLiteral("plan9_ui")));
     const QVariantList plan = fake.judgedPlans.value(QStringLiteral("a_ui")).toList();
-    QCOMPARE(namesOf(plan), (QStringList{QStringLiteral("a_ui"), QStringLiteral("a_module"), QStringLiteral("deep_module")}));
-    const QVariantMap first = plan.first().toMap();
-    QCOMPARE(first.value(QStringLiteral("version")).toString(), QStringLiteral("1.10.0"));
-    QCOMPARE(first.value(QStringLiteral("repositoryUrl")).toString(), kRepo);
-    QCOMPARE(first.value(QStringLiteral("versions")).toList().size(), 2);
+    QCOMPARE(namesOf(plan), (QStringList{QStringLiteral("deep_module"), QStringLiteral("a_module"), QStringLiteral("a_ui")}));
+    const QVariantMap itself = plan.last().toMap();
+    QCOMPARE(itself.value(QStringLiteral("version")).toString(), QStringLiteral("1.10.0"));
+    QCOMPARE(itself.value(QStringLiteral("repositoryUrl")).toString(), kRepo);
+    QCOMPARE(itself.value(QStringLiteral("versions")).toList().size(), 2);
     // The verdict on the row is Basecamp's, not the index's say.
     QCOMPARE(rowOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("trust")).toMap()
                  .value(QStringLiteral("status")).toString(), QStringLiteral("untrusted"));
@@ -940,6 +958,91 @@ void TestLinkInstallFlow::aHugeRepositoryIsBounded()
     QCOMPARE(calls, LinkInstallFlow::kMaxListedApps / LinkInstallFlow::kJudgeChunk);
     QCOMPARE(fake.judgedPlans.size(), LinkInstallFlow::kMaxListedApps);
     QCOMPARE(flow.state().value(QStringLiteral("judging")).toBool(), false);
+}
+
+// Reading a link's index is all a page needs to have Basecamp do this work,
+// on the GUI thread: every one of 800 apps needing the 799 others is refused,
+// not walked.
+void TestLinkInstallFlow::aDenseDependencyGraphIsBounded()
+{
+    const int count = 800;
+    const auto nameOf = [](int i) { return QStringLiteral("app_%1").arg(i, 3, 10, QLatin1Char('0')); };
+    QJsonArray packages;
+    for (int i = 0; i < count; ++i) {
+        QJsonArray needs;
+        for (int j = 0; j < count; ++j)
+            if (j != i) needs.append(nameOf(j));
+        packages.append(package(nameOf(i), {version(nameOf(i), QStringLiteral("1.0.0"), QStringLiteral("ui_qml"),
+                                                    QJsonObject{{QStringLiteral("dependencies"), needs}})}));
+    }
+    Fake fake;
+    fake.serve(packages);
+    QVERIFY(fake.bodies.value(kIndex).size() < LinkInstallFlow::kMaxIndexBytes);   // it is read at all
+    LinkInstallFlow flow(fake.host());
+    QElapsedTimer clock;
+    clock.start();
+    QVERIFY(flow.start(kRepo, {}));
+    const qint64 took = clock.elapsed();
+    qInfo() << "read, planned and listed in" << took << "ms";
+    QCOMPARE(phaseOf(flow), QStringLiteral("ready"));
+    for (const QVariant& r : flow.state().value(QStringLiteral("apps")).toList()) {
+        QCOMPARE(r.toMap().value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
+        QCOMPARE(r.toMap().value(QStringLiteral("problem")).toString(), QStringLiteral("too_large"));
+        QVERIFY(r.toMap().value(QStringLiteral("packages")).toList().isEmpty());
+    }
+    QVERIFY(fake.judgeCalls.isEmpty());
+    QVERIFY2(took < 5000, qPrintable(QString::number(took)));
+}
+
+// Too large to plan: shown, with why, and never offered.
+void TestLinkInstallFlow::anAppThatNeedsTooMuchIsBlocked()
+{
+    // Each module needs the next: 400 packages, one dependency each.
+    QJsonArray packages;
+    const auto module = [](int i) { return QStringLiteral("m_%1").arg(i); };
+    packages.append(package(QStringLiteral("deep_ui"), {version(QStringLiteral("deep_ui"), QStringLiteral("1.0.0"),
+        QStringLiteral("ui_qml"), QJsonObject{{QStringLiteral("dependencies"), QJsonArray{module(0)}}})}));
+    packages.append(package(QStringLiteral("fine_ui"), {version(QStringLiteral("fine_ui"), QStringLiteral("1.0.0"),
+        QStringLiteral("ui_qml"))}));
+    for (int i = 0; i < 400; ++i)
+        packages.append(package(module(i), {version(module(i), QStringLiteral("1.0.0"), QStringLiteral("core"),
+            QJsonObject{{QStringLiteral("dependencies"), QJsonArray{module(i + 1)}}})}));
+    Fake fake;
+    fake.serve(packages);
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("deep_ui"), QStringLiteral("fine_ui")}));
+    const QVariantMap deep = rowOf(flow, QStringLiteral("deep_ui"));
+    QCOMPARE(deep.value(QStringLiteral("status")).toString(), QStringLiteral("blocked"));
+    QCOMPARE(deep.value(QStringLiteral("problem")).toString(), QStringLiteral("too_large"));
+    QCOMPARE(deep.value(QStringLiteral("checked")).toBool(), false);
+    QCOMPARE(rowOf(flow, QStringLiteral("fine_ui")).value(QStringLiteral("status")).toString(),
+             QStringLiteral("available"));
+    QVERIFY(!flow.confirm({QStringLiteral("deep_ui")}));
+    QVERIFY(fake.changes().isEmpty());
+}
+
+// The version a manifest asks for is the one shown and judged, as Basecamp
+// would resolve it, not simply the newest.
+void TestLinkInstallFlow::dependenciesComeAtTheVersionAskedFor()
+{
+    const auto core = [](const QString& v) {
+        return version(QStringLiteral("lib_module"), v, QStringLiteral("core"));
+    };
+    Fake fake;
+    fake.serve({package(QStringLiteral("x_ui"), {version(QStringLiteral("x_ui"), QStringLiteral("1.0.0"),
+                    QStringLiteral("ui_qml"), QJsonObject{{QStringLiteral("dependencies"), QJsonArray{
+                        QJsonObject{{QStringLiteral("name"), QStringLiteral("lib_module")},
+                                    {QStringLiteral("version"), QStringLiteral("~1.2.0")}}}}})}),
+                package(QStringLiteral("lib_module"), {core(QStringLiteral("2.0.0")), core(QStringLiteral("1.2.4")),
+                                                       core(QStringLiteral("1.2.5-rc.1")), core(QStringLiteral("1.2.0"))})});
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("x_ui")}));
+    const QVariantList brings = rowOf(flow, QStringLiteral("x_ui")).value(QStringLiteral("packages")).toList();
+    QCOMPARE(brings.size(), 1);
+    QCOMPARE(brings.first().toMap().value(QStringLiteral("version")).toString(), QStringLiteral("1.2.4"));
+    const QVariantList judged = fake.judgedPlans.value(QStringLiteral("x_ui")).toList();
+    QCOMPARE(namesOf(judged), (QStringList{QStringLiteral("lib_module"), QStringLiteral("x_ui")}));
+    QCOMPARE(judged.first().toMap().value(QStringLiteral("version")).toString(), QStringLiteral("1.2.4"));
 }
 
 // While some apps are still being judged, those judged already can be
@@ -1181,6 +1284,73 @@ void TestLinkInstallFlow::progressFollowsDownloadsAndWhatIsInstalled()
     fake.pendingHandOff();
     QCOMPARE(phaseOf(flow), QStringLiteral("results"));
     QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("installed"));
+}
+
+// An installed copy no app of the link can use: what would come in its place
+// is said, and judged with the rest. "Already have" would be a guess, and the
+// install would stop at the install dialog with no word why.
+void TestLinkInstallFlow::whatItReplacesIsAChange()
+{
+    const auto needs = [](const QString& range) {
+        return QJsonObject{{QStringLiteral("dependencies"),
+                            QJsonArray{QJsonObject{{QStringLiteral("name"), QStringLiteral("lib_module")},
+                                                   {QStringLiteral("version"), range}}}}};
+    };
+    const auto lib = [](const QString& v) { return version(QStringLiteral("lib_module"), v, QStringLiteral("core")); };
+    Fake fake;
+    fake.serve({package(QStringLiteral("up_ui"), {version(QStringLiteral("up_ui"), QStringLiteral("1.0.0"), QStringLiteral("ui_qml"), needs(QStringLiteral("^2.0.0")))}),
+                package(QStringLiteral("down_ui"), {version(QStringLiteral("down_ui"), QStringLiteral("1.0.0"), QStringLiteral("ui_qml"), needs(QStringLiteral("~1.0.0")))}),
+                package(QStringLiteral("fine_ui"), {version(QStringLiteral("fine_ui"), QStringLiteral("1.0.0"), QStringLiteral("ui_qml"), needs(QStringLiteral("^1.0.0")))}),
+                package(QStringLiteral("lib_module"), {lib(QStringLiteral("1.0.3")), lib(QStringLiteral("1.4.0")), lib(QStringLiteral("2.1.0"))})});
+    fake.installed.insert(QStringLiteral("lib_module"), QStringLiteral("1.2.0"));
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {}));
+    const auto lib_ = [&flow](const QString& app) {
+        return rowOf(flow, app).value(QStringLiteral("packages")).toList().first().toMap();
+    };
+    QCOMPARE(lib_(QStringLiteral("up_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("change"));
+    QCOMPARE(lib_(QStringLiteral("up_ui")).value(QStringLiteral("action")).toString(), QStringLiteral("upgrade"));
+    QCOMPARE(lib_(QStringLiteral("up_ui")).value(QStringLiteral("from")).toString(), QStringLiteral("1.2.0"));
+    QCOMPARE(lib_(QStringLiteral("up_ui")).value(QStringLiteral("version")).toString(), QStringLiteral("2.1.0"));
+    QCOMPARE(rowOf(flow, QStringLiteral("up_ui")).value(QStringLiteral("downloadSize")).toInt(), 2 * 2048);
+    QCOMPARE(namesOf(fake.judgedPlans.value(QStringLiteral("up_ui")).toList()),
+             (QStringList{QStringLiteral("lib_module"), QStringLiteral("up_ui")}));
+    QCOMPARE(lib_(QStringLiteral("down_ui")).value(QStringLiteral("action")).toString(), QStringLiteral("downgrade"));
+    QCOMPARE(lib_(QStringLiteral("down_ui")).value(QStringLiteral("version")).toString(), QStringLiteral("1.0.3"));
+    QCOMPARE(lib_(QStringLiteral("fine_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("have"));
+    QVERIFY(!lib_(QStringLiteral("fine_ui")).contains(QStringLiteral("action")));
+}
+
+void TestLinkInstallFlow::anIndexOfTooManyReleasesIsNotRead()
+{
+    QJsonArray releases;
+    for (int i = 0; i <= linkplan::kMaxReleases; ++i)
+        releases.append(QJsonObject{{QStringLiteral("manifest"), QJsonObject{{QStringLiteral("version"), QStringLiteral("1.0.%1").arg(i)}}}});
+    Fake fake;
+    fake.serve({package(QStringLiteral("a_ui"), releases)});
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {}));
+    QCOMPARE(phaseOf(flow), QStringLiteral("unreachable"));
+    QCOMPARE(flow.state().value(QStringLiteral("reason")).toString(), QStringLiteral("too_large"));
+}
+
+// Two apps need lib_module, and they install in the order they were sent: it
+// comes with the first, not the last.
+void TestLinkInstallFlow::aSharedPackageCountsForTheFirstThatNeedsIt()
+{
+    const QJsonObject needsLib{{QStringLiteral("dependencies"), QJsonArray{QStringLiteral("lib_module")}}};
+    Fake fake;
+    fake.serve({package(QStringLiteral("a_ui"), {version(QStringLiteral("a_ui"), QStringLiteral("1.0.0"), QStringLiteral("ui_qml"), needsLib)}),
+                package(QStringLiteral("b_ui"), {version(QStringLiteral("b_ui"), QStringLiteral("1.0.0"), QStringLiteral("ui_qml"), needsLib)}),
+                package(QStringLiteral("lib_module"), {version(QStringLiteral("lib_module"), QStringLiteral("1.0.0"), QStringLiteral("core"))})});
+    fake.catalogLists = QStringList{QStringLiteral("a_ui"), QStringLiteral("b_ui")};
+    fake.deferHandOff = true;
+    LinkInstallFlow flow(fake.host());
+    QVERIFY(flow.start(kRepo, {QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+    QVERIFY(flow.confirm({QStringLiteral("a_ui"), QStringLiteral("b_ui")}));
+    flow.packageProgress(QStringLiteral("lib_module"), 10, 100);
+    QCOMPARE(itemOf(flow, QStringLiteral("a_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("installing"));
+    QCOMPARE(itemOf(flow, QStringLiteral("b_ui")).value(QStringLiteral("state")).toString(), QStringLiteral("waiting"));
 }
 
 void TestLinkInstallFlow::hiddenInstallsEndInANotice()
