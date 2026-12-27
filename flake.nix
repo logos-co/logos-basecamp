@@ -35,7 +35,7 @@
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/24921106bbaeccf0a1e8d989848e62826a3cbcf8";
+      url = "github:logos-co/logosd-nim/35e39c477d4fc95aeb2a1b424f5ebdd206b0f851";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 

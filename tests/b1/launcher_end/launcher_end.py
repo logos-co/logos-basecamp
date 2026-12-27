@@ -90,7 +90,7 @@ class Session:
         """This session's logosd processes; what they started is remembered for `nothing_left`."""
         ps = processes()
         found = [p for p, (_, c) in ps.items() if "/logosd " in c
-                 and re.search(r"--session-dir[ =](\S+)", c + " ")[1] == self.dir]
+                 and self.dir in re.findall(r"--session-dir[ =](\S+)", c + " ")]
         for d in found:
             self.seen.update((p, ps[p][1]) for p in tree(d, ps))
         return found
