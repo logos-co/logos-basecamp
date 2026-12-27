@@ -3,6 +3,8 @@ import QtQuick.Controls
 import Logos.Theme
 import Logos.Controls
 
+import "LinkInstallWords.js" as LinkWords
+
 // Global dialog layer hosted in a transparent top-level QQuickWidget
 // (ShellCore::m_overlayWidget). Keeps the ContentViews-scoped layer
 // from being the only place these dialogs can render — the user can now
@@ -196,15 +198,15 @@ Item {
         target: linkInstallDialog.service
 
         // The installs a link started ended while its dialog was hidden: the
-        // backend says what happened, the dialog words it.
+        // service says what happened, LinkInstallWords.js words it.
         function onEnded(outcome) {
-            const words = linkInstallDialog.endedWords(outcome);
+            const words = LinkWords.ended(outcome);
             shellToasts.showLinkInstallEnded(words.title, words.message, !!outcome.ok);
         }
 
-        // A link the flow wouldn't open, and why, in the dialog's words.
+        // A link the flow wouldn't open, and why.
         function onRefused(reason) {
-            shellToasts.showLinkFailed(linkInstallDialog.refusalWords(reason));
+            shellToasts.showLinkFailed(LinkWords.refusal(reason));
         }
     }
 

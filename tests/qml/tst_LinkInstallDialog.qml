@@ -4,6 +4,7 @@ import Logos.Controls
 import Logos.Theme
 
 import "../../shell-common/Basecamp/Shell"
+import "../../shell-common/Basecamp/Shell/LinkInstallWords.js" as Words
 import "FitChecks.js" as FitChecks
 
 // The link dialog (#626), instantiated for
@@ -1520,32 +1521,32 @@ TestCase {
 
     function test_how_hidden_installs_ended_in_words() {
         var dlg = make();
-        var w = dlg.endedWords({ ok: true, repository: "Example Apps", chosen: 1, installed: 1, only: "A", notInstalled: [] });
+        var w = Words.ended({ ok: true, repository: "Example Apps", chosen: 1, installed: 1, only: "A", notInstalled: [] });
         compare(w.title, "Installed A");
         compare(w.message, "");
-        w = dlg.endedWords({ ok: false, repository: "Example Apps", chosen: 1, installed: 0, only: "A", notInstalled: ["A"] });
+        w = Words.ended({ ok: false, repository: "Example Apps", chosen: 1, installed: 0, only: "A", notInstalled: ["A"] });
         compare(w.title, "Couldn't install A");
         compare(w.message, "Not installed: A. Applications says why.");
-        w = dlg.endedWords({ ok: true, repository: "Example Apps", chosen: 3, installed: 3, notInstalled: [] });
+        w = Words.ended({ ok: true, repository: "Example Apps", chosen: 3, installed: 3, notInstalled: [] });
         compare(w.title, "Installed 3 apps from Example Apps");
-        w = dlg.endedWords({ ok: false, repository: "Example Apps", chosen: 3, installed: 1, notInstalled: ["B", "C"] });
+        w = Words.ended({ ok: false, repository: "Example Apps", chosen: 3, installed: 1, notInstalled: ["B", "C"] });
         compare(w.title, "Installed 1 of 3 apps from Example Apps");
         compare(w.message, "Not installed: B, C. Applications says why.");
-        w = dlg.endedWords({ ok: true, repository: "Example Apps", repositoryOnly: true });
+        w = Words.ended({ ok: true, repository: "Example Apps", repositoryOnly: true });
         compare(w.title, "Example Apps added");
-        w = dlg.endedWords({ ok: true, repository: "Example Apps", repositoryOnly: true, enabled: true });
+        w = Words.ended({ ok: true, repository: "Example Apps", repositoryOnly: true, enabled: true });
         compare(w.title, "Example Apps enabled");
-        w = dlg.endedWords({ ok: false, repository: "Example Apps", enabled: true, repositoryError: "failed", repositoryErrorDetail: "" });
+        w = Words.ended({ ok: false, repository: "Example Apps", enabled: true, repositoryError: "failed", repositoryErrorDetail: "" });
         compare(w.title, "Couldn't enable Example Apps");
         compare(w.message, "Nothing was installed.");
-        w = dlg.endedWords({ ok: false, repository: "Example Apps", repositoryError: "timeout", repositoryErrorDetail: "" });
+        w = Words.ended({ ok: false, repository: "Example Apps", repositoryError: "timeout", repositoryErrorDetail: "" });
         compare(w.title, "Couldn't add Example Apps");
         compare(w.message, "Nothing was installed. It took too long.");
-        w = dlg.endedWords({ ok: false, repository: "Example Apps", repositoryError: "failed", repositoryErrorDetail: "no route" });
+        w = Words.ended({ ok: false, repository: "Example Apps", repositoryError: "failed", repositoryErrorDetail: "no route" });
         compare(w.message, "Nothing was installed. No route.");
-        compare(dlg.refusalWords("address"), "Basecamp can't use the repository address in that link.");
-        compare(dlg.refusalWords("something else"), "Basecamp couldn't open the link.");
-        compare(dlg.refusalWords("busy"), "Apps from another link are still installing. Open this link again when they're done.");
+        compare(Words.refusal("address"), "Basecamp can't use the repository address in that link.");
+        compare(Words.refusal("something else"), "Basecamp couldn't open the link.");
+        compare(Words.refusal("busy"), "Apps from another link are still installing. Open this link again when they're done.");
         dlg.destroy();
     }
 
