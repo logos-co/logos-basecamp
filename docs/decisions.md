@@ -157,6 +157,19 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     - Verified live in `nix/b1-e2e-test.nix` with a compiled+merged 2-module `b1_probe_app@1.0.0` (`libb1_probe_backend.so` + `b1_probe_view`), asserting `Main.qml` `Backend.ping({ echo: "form-a" })` -> `b1_probe_backend.stats` returns `{ pings: 1, last_echo: "form-a" }` over S1, plus planted negative control `NC-B1A-R9` proving `pings` stays `0` if `grant-provider-access` is omitted.
   - **Q5 `PackageCoordinator` discovery (`B1A-R10`):** `PackageCoordinator::loadFromLiveDaemon()` discovers installed Q5/B2 packages carrying a verified `<view_module>/view.cbor` (`ViewPackageVerifier::inspectVerifiedViewFolder` using `O_NOFOLLOW` + `lcn_view_kit_core`), joined with Runtime Control `list_modules`, tagging publisher `title` as `displayNameUntrusted: true` and pairing `<backend_module>` so `basecamp://app/<pkg>` opens through `MainUIBackend` -> `PluginLoader` -> `FormASurfaceHost`.
   - **Companion modules & Form A density (`B1A-R11`):** Wired staged `liblogos_https_fetch_module.so` (`instance: "https_fetch"`, `package_manager.storage` `"https"`) and `liblogos_intents_module.so` (`instance: "intents"`, `autoStart: true`, `spec.intentsPolicy`, live `IntentsModuleHost` over `"shell"`'s S1 `RouteSet`), and forwarded `ShellHostAdapter::setViewDensity` to `FormAViewManager::setDensity`. Built-in `preinstalledApps` UI apps cut over to Q5 view packages in Wave 3 (`B2`).
+    - **`https_fetch` starts with Basecamp and declares its contracts** (decision, planning, 2026-12-27; before, no app could be
+      installed from a web address in a managed session, and no test saw it). The Package Manager asks for a route to the module and
+      never starts it, so `autoStart` is true on every system. And `logosd` keeps a provider record only for a module that declares a
+      contract, so the launcher takes `primary_contract` and `implements` from the module's own description,
+      `logos_https_fetch_module.lcnbd`, which every package has beside the library. Without that file no session starts, as without
+      the module's configuration declaration.
+    - Basecamp needs the module for nothing else. If its library is missing, if it cannot start or if a rule of the person's forbids
+      it, the session opens and apps come from the local store; only an install from a web address is refused. A module that crashed
+      is started again by `logosd`. It opens no connection and looks up no name before somebody asks it for an address.
+    - A session that an older package made gets both with the update. A rule and a permission that the person set on the module stay.
+      The module has a state now, which moves with each update. Where the person does not let it run, that takes a core that can
+      move a state twice without a start in between (core G1427): with one that cannot, the second such update does not open.
+    - Verified by `launcher-web-install-test`: five new sessions, each with an install right after the window is there.
 - **Status:** built & verified (Stage B1-A Linux).
 
 ### G1280–G1284: Wave 3 lock & B1 integration of all 7 multi-module Q5 UI app `.lgx` packages (`B2-C1`–`B2-C5`)

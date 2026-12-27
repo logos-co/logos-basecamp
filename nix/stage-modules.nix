@@ -8,6 +8,7 @@
     cp -L "${httpsFetchModule}/lib/liblogos_https_fetch_module.${ext}" "$out/lib/logos-core/"
     cp -L "${httpsFetchModule}/configuration-declaration.cbor" \
       "$out/lib/logos-core/logos_https_fetch_module.configuration-declaration.cbor"
+    cp -L "${httpsFetchModule}/https_fetch_module.lcnbd" "$out/lib/logos-core/logos_https_fetch_module.lcnbd"
   ''}
   ${lib.optionalString (intentsModule != null) ''
     cp -L "${intentsModule}/lib/liblogos_intents_module.${ext}" "$out/lib/logos-core/"

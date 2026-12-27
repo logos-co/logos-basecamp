@@ -323,6 +323,42 @@ struct ParsedLcnbdContract {
 
 // Decodes a `.lcnbd` binding description and extracts the `"primary"` (or `"interface"` fallback)
 // document's 32-byte contract root plus bare method & event subtree roots (never hand-typed!).
+// The contracts of a module, by its description: its own, and the interfaces that it implements. logosd keeps no provider record
+// for a module that declares none, and no route goes to it.
+struct DeclaredContracts {
+    std::array<std::uint8_t, 32> primary{};
+    std::vector<std::array<std::uint8_t, 32>> interfaces;
+};
+
+std::optional<DeclaredContracts> declaredContracts(const fs::path& lcnbdPath) {
+    const auto bytes = readFileBytes(lcnbdPath);
+    if (!bytes) return std::nullopt;
+    const auto description = logos::sdk::cbor::decode(*bytes);
+    const auto* docs = description && description->is(logos::sdk::cbor::Kind::Map) ? description->find("documents") : nullptr;
+    if (!docs || !docs->is(logos::sdk::cbor::Kind::Array)) return std::nullopt;
+    DeclaredContracts out;
+    bool primary = false;
+    for (const auto& doc : docs->items()) {
+        if (!doc.is(logos::sdk::cbor::Kind::Map)) continue;
+        const auto* place = doc.find("place");
+        const auto* root = doc.find("root");
+        if (!place || !place->is(logos::sdk::cbor::Kind::Text) || !root || !root->is(logos::sdk::cbor::Kind::Bytes) ||
+            root->data().size() != 32) {
+            continue;
+        }
+        std::array<std::uint8_t, 32> r{};
+        std::memcpy(r.data(), root->data().data(), 32);
+        if (place->text_view() == "primary") {
+            out.primary = r;
+            primary = true;
+        } else if (place->text_view() == "interface") {
+            out.interfaces.push_back(r);
+        }
+    }
+    if (!primary || out.interfaces.empty()) return std::nullopt;
+    return out;
+}
+
 std::optional<ParsedLcnbdContract> parseLcnbdContract(const fs::path& lcnbdPath) {
     auto bytes = readFileBytes(lcnbdPath);
     if (!bytes) return std::nullopt;
@@ -912,68 +948,41 @@ static int startBasecamp(const std::vector<std::string>& args) {
         if (fs::exists(lsLib) && fs::exists(lsDeclPath) && fs::exists(lsDescPath)) {
             auto lsHash = blake3File(lsLib);
             auto lsDecl = readFileBytes(lsDeclPath);
-            auto lsDescBytes = readFileBytes(lsDescPath);
-            if (lsHash && lsDecl && lsDescBytes) {
-                if (auto descVal = logos::sdk::cbor::decode(*lsDescBytes);
-                    descVal && descVal->is(logos::sdk::cbor::Kind::Map)) {
-                    std::optional<std::array<std::uint8_t, 32>> lsPrimary;
-                    std::vector<std::array<std::uint8_t, 32>> lsImpls;
-                    if (const auto* docs = descVal->find("documents");
-                        docs && docs->is(logos::sdk::cbor::Kind::Array)) {
-                        for (const auto& doc : docs->items()) {
-                            if (!doc.is(logos::sdk::cbor::Kind::Map)) continue;
-                            const auto* place = doc.find("place");
-                            const auto* root = doc.find("root");
-                            if (!place || !place->is(logos::sdk::cbor::Kind::Text) ||
-                                !root || !root->is(logos::sdk::cbor::Kind::Bytes) ||
-                                root->data().size() != 32) {
-                                continue;
-                            }
-                            std::array<std::uint8_t, 32> r{};
-                            std::memcpy(r.data(), root->data().data(), 32);
-                            if (place->text_view() == "primary") {
-                                lsPrimary = r;
-                            } else if (place->text_view() == "interface") {
-                                lsImpls.push_back(r);
-                            }
-                        }
-                    }
-                    if (lsPrimary && !lsImpls.empty()) {
-                        logos::launcher::CompanionModuleSpec ls;
-                        ls.instance = "local_store";
-                        ls.module = "lcn_local_store";
-                        ls.libPath = lsLib.string();
-                        ls.blake3Hash = *lsHash;
-                        ls.placement = "process";
-                        ls.autoStart = true;
-                        ls.stateAssignment = "local_store";
-                        ls.primaryContract = *lsPrimary;
-                        ls.implements = std::move(lsImpls);
-                        ls.configDeclaration = std::move(*lsDecl);
-                        ls.provisioned = [root = localStoreDir.string()](const logos::builtin::InstanceNames&) {
-                            return logos::sdk::cbor::Value::map({
-                                logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("root"),
-                                                        logos::sdk::cbor::Value::text(root)},
-                            });
-                        };
-                        spec.extraModules.push_back(std::move(ls));
-                        wiredLocalStore = true;
+            auto lsContracts = declaredContracts(lsDescPath);
+            if (lsHash && lsDecl && lsContracts) {
+                logos::launcher::CompanionModuleSpec ls;
+                ls.instance = "local_store";
+                ls.module = "lcn_local_store";
+                ls.libPath = lsLib.string();
+                ls.blake3Hash = *lsHash;
+                ls.placement = "process";
+                ls.autoStart = true;
+                ls.stateAssignment = "local_store";
+                ls.primaryContract = lsContracts->primary;
+                ls.implements = std::move(lsContracts->interfaces);
+                ls.configDeclaration = std::move(*lsDecl);
+                ls.provisioned = [root = localStoreDir.string()](const logos::builtin::InstanceNames&) {
+                    return logos::sdk::cbor::Value::map({
+                        logos::sdk::cbor::Entry{logos::sdk::cbor::Value::text("root"),
+                                                logos::sdk::cbor::Value::text(root)},
+                    });
+                };
+                spec.extraModules.push_back(std::move(ls));
+                wiredLocalStore = true;
 
-                        logos::launcher::PackageManagerSpec pm;
-                        pm.state = "pm";
-                        pm.storageName = "local";
-                        pm.storageInstance = "local_store";
-                        pm.catalogDigest = emptyCatalogHash;
-                        pm.allowRuntimePins = true;
-                        if (fs::exists(pmLib)) {
-                            if (auto pmHash = blake3File(pmLib)) {
-                                pm.libPath = pmLib.string();
-                                pm.libHash = *pmHash;
-                            }
-                        }
-                        spec.packageManager = std::move(pm);
+                logos::launcher::PackageManagerSpec pm;
+                pm.state = "pm";
+                pm.storageName = "local";
+                pm.storageInstance = "local_store";
+                pm.catalogDigest = emptyCatalogHash;
+                pm.allowRuntimePins = true;
+                if (fs::exists(pmLib)) {
+                    if (auto pmHash = blake3File(pmLib)) {
+                        pm.libPath = pmLib.string();
+                        pm.libHash = *pmHash;
                     }
                 }
+                spec.packageManager = std::move(pm);
             }
         }
     }
@@ -985,10 +994,16 @@ static int startBasecamp(const std::vector<std::string>& args) {
     {
         const fs::path hfLib = resolveCompanionLib("logos_https_fetch_module");
         const fs::path hfDeclPath = prefix / "lib" / "logos-core" / "logos_https_fetch_module.configuration-declaration.cbor";
+        const fs::path hfDescPath = prefix / "lib" / "logos-core" / "logos_https_fetch_module.lcnbd";
         if (fs::exists(hfLib)) {
             auto hfDecl = fs::exists(hfDeclPath) ? readFileBytes(hfDeclPath) : std::nullopt;
             if (!hfDecl || hfDecl->empty()) {   // the module would fail at its first use, long after the start
                 logFailure(sessionDir, "cannot read the configuration declaration of https_fetch_module: " + hfDeclPath.string());
+                return 1;
+            }
+            auto hfContracts = declaredContracts(hfDescPath);
+            if (!hfContracts) {   // it would run, and the Package Manager would find nobody to ask
+                logFailure(sessionDir, "cannot read the description of https_fetch_module: " + hfDescPath.string());
                 return 1;
             }
             if (auto hfHash = blake3File(hfLib)) {
@@ -998,8 +1013,10 @@ static int startBasecamp(const std::vector<std::string>& args) {
                 hf.libPath = hfLib.string();
                 hf.blake3Hash = *hfHash;
                 hf.placement = "process";
-                hf.autoStart = false;
+                hf.autoStart = true;   // nothing starts it at its first use, and the Package Manager's routes to it are refused till it runs
                 hf.stateAssignment = "https_fetch";
+                hf.primaryContract = hfContracts->primary;
+                hf.implements = std::move(hfContracts->interfaces);
                 hf.configDeclaration = std::move(*hfDecl);
                 // Every setting has a default. An empty one has to be there all the same.
                 hf.provisioned = [](const logos::builtin::InstanceNames&) { return logos::sdk::cbor::Value::map({}); };

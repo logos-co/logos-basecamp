@@ -257,6 +257,7 @@ WRAPPER_EOF
       # Without it the module does not start: it takes a configuration.
       cp -L "${httpsFetchModule}/configuration-declaration.cbor" \
         "$out/lib/logos-core/logos_https_fetch_module.configuration-declaration.cbor"
+      cp -L "${httpsFetchModule}/https_fetch_module.lcnbd" "$out/lib/logos-core/logos_https_fetch_module.lcnbd"
     ''}
 
     ${pkgs.lib.optionalString (!useMockBackend && intentsModule != null) ''

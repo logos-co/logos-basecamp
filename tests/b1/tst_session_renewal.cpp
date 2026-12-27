@@ -40,6 +40,7 @@ struct Package {
     std::uint8_t build = 1;
     std::set<std::string> same = {};        // built-ins whose bytes are those of build 1
     std::set<std::string> without = {};     // built-ins that it does not have
+    std::set<std::string> waits = {};       // built-ins that it has and does not start
     std::uint8_t catalog = 0x70;
     std::uint8_t contract = 7;              // the root of what intents offers
 
@@ -63,7 +64,7 @@ struct Package {
             m.libPath = at + "/lib/" + name + ".so";
             m.blake3Hash = digest(name);
             m.stateAssignment = name;
-            m.autoStart = true;
+            m.autoStart = waits.count(name) == 0u;
             m.configDeclaration = {0xA0};
             m.provisioned = [name = std::string(name)](const InstanceNames& n) {
                 return Value::map({Entry{Value::text("presenter"), Value::text(n.present(name))}});
@@ -320,6 +321,29 @@ void anotherPath() {
     EQ(std::string(s.config().find("runtime")->find("runtime_instance_id")->text_view()), std::string("of-the-session"));
     // Nothing had to be moved: what is stored was not even looked at.
     assert(s.asked == 0);
+}
+
+// A package that starts a built-in which the one before it only had, with other bytes or the same: the session starts it too, by its
+// present name. A rule of the person's on it stays.
+void aBuiltInThatIsNowStarted() {
+    for (const std::uint8_t build : {1, 2}) {
+        const auto started = [](const Session& s) {
+            const Value config = s.config();
+            std::string all;
+            for (const Value& v : config.find("orchestration")->find("start")->items()) all += std::string(v.text_view()) + " ";
+            return all;
+        };
+        Session s(Package{.waits = {"https_fetch"}});
+        EQ(started(s), std::string("shell intents local_store "));
+        const Value deny = Value::map({Entry{Value::text("kind"), Value::text("deny")}, Entry{Value::text("scopes"), Value::array({})},
+                                       Entry{Value::text("subject"), Value::map({Entry{Value::text("modules"), Value::array({Value::text("https_fetch_module")})}})}});
+        s.edit([&deny](Value& c) { c.find_mut("policy")->find_mut("rules")->items().push_back(deny); });
+        assert(s.start(Package{.at = "/p2", .build = build}).write);
+        EQ(started(s), std::string(build == 1 ? "shell intents local_store https_fetch " : "shell_g2 intents_g2 local_store_g2 https_fetch_g2 "));
+        const Value config = s.config();
+        const auto& rules = config.find("policy")->find("rules")->items();
+        assert(std::count(rules.begin(), rules.end(), deny) == 1);
+    }
 }
 
 void threePackagesInARow() {
@@ -2065,6 +2089,7 @@ void aSessionInUse() {
 
 int main() {
     anotherPath();
+    aBuiltInThatIsNowStarted();
     threePackagesInARow();
     onlyWhatChangedIsRenewed();
     anUpdateThatDidNotFinish();

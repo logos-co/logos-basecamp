@@ -18,6 +18,7 @@ from launcher_end import APP, HELD, WORK, Session, main, step, until, window_int
 
 LINK_META = "/share/logos-basecamp/contracts/basecamp_shell_link_meta.json"
 BUILT_INS = ("shell", "intents", "local_store", "https_fetch")
+WITH_A_STATE = ("https_fetch", "intents", "local_store")
 
 # The core's N-1: a state that has moved, and whose new instance has not run yet, cannot move again. Once the core can do
 # it, this is True, and the steps need no look at that moment any more.
@@ -142,8 +143,9 @@ def starts(session, app, generation):
         listed = modules(session)
         for b in ("shell", "intents", "local_store"):
             assert listed[b + suffix]["state"] == "ready", listed
+        until(30, "it starts", lambda: modules(session)["https_fetch" + suffix]["state"] == "ready")
     assert instances(session) == {b: b + suffix for b in BUILT_INS}, instances(session)
-    assert states(session) == ["intents" + suffix, "local_store" + suffix], states(session)
+    assert states(session) == [b + suffix for b in WITH_A_STATE], states(session)
     assert not os.path.exists(session.dir + "/basecamp-mark-next.cbor")
 
 
@@ -253,7 +255,8 @@ def test():
         with running(session, APP):
             assert value("shell", "window_width") is None
             session.ctl("config", "stage", "shell", "--patch-json", '{"window_width": 1111}')
-            session.ctl("permissions", "set", "https_fetch", "--clear")
+            # Of one that has never run: a state cannot move twice to a part that does not start (N-1).
+            session.ctl("permissions", "set", "app_manager_ui_backend", "--clear")
         own = value("intents")
         assert "app_manager_ui_backend" in own, own
         session.ctl("daemon", "config", "module-config", "intents",
@@ -261,13 +264,13 @@ def test():
         for n in (2, 3):
             starts(session, package(n), n)
             assert sorted(value(f"intents_g{n}")) == sorted([f"{b}_g{n}" for b in own] + [mine]), value(f"intents_g{n}")
-            assert permissions(f"https_fetch_g{n}") == [], permissions(f"https_fetch_g{n}")
+            assert permissions(f"app_manager_ui_backend_g{n}") == [], permissions(f"app_manager_ui_backend_g{n}")
             assert value(f"shell_g{n}", "window_width") == 1111, value(f"shell_g{n}", "window_width")
-            assert any("Kept as it was set: the permission logos-core-nim.host-ambient of https_fetch, the setting "
+            assert any("Kept as it was set: the permission logos-core-nim.host-ambient of app_manager_ui_backend, the setting "
                        "confirm_requesters of intents, the setting window_width of shell" in line
                        for line in logged(session)[-4:]), logged(session)
         with running(session, package(3)):   # and that is what the Runtime has
-            assert '"permissions":[]' in session.ctl_out("--json", "permissions", "get", "https_fetch_g3").replace(" ", ""), session.told
+            assert '"permissions":[]' in session.ctl_out("--json", "permissions", "get", "app_manager_ui_backend_g3").replace(" ", ""), session.told
             now = decoded(bytes.fromhex(result(session, "config", "get", "shell_g3")["state"]["current"]["value"]))[0]
             assert now["window_width"] == 1111, now
         # A package that takes shorter names only. Its module would not start with that, so the start ends before.
@@ -283,12 +286,12 @@ def test():
         after_set(session)
         until(10, "nothing runs", lambda: not session.daemons())
         assert sorted(value("intents_g4")) == sorted(f"{b}_g4" for b in own), value("intents_g4")
-        assert permissions("https_fetch_g4") == [] and left_out() == [("intents", "confirm_requesters")], left_out()
+        assert permissions("app_manager_ui_backend_g4") == [] and left_out() == [("intents", "confirm_requesters")], left_out()
         # The next one takes them again. No state has moved yet, so what has one keeps the name that waits for it.
         with running(session, package(5)):
             listed = modules(session)
             assert all(listed[i]["state"] == "ready" for i in ("shell_g5", "intents_g4", "local_store_g4")), listed
-        assert states(session) == ["intents_g4", "local_store_g4"], states(session)
+        assert states(session) == [b + "_g4" for b in WITH_A_STATE], states(session)
         assert mine in value("intents_g4") and left_out() == [], (value("intents_g4"), left_out())
 
     @step("a value that no start takes keeps nothing else out, and nothing that the person set")
@@ -326,7 +329,7 @@ def test():
         with session.start(HOLD="wait_window", HOLD_S=60) as s:
             s.held()
             session.daemon()
-            until(20, "both run", lambda: has_run(session, "intents_g2") and has_run(session, "local_store_g2"))
+            until(20, "all run", lambda: all(has_run(session, b + "_g2") for b in WITH_A_STATE))
             session.killed(s)
 
     def with_states_moved_and_unrun(session):
@@ -367,7 +370,7 @@ def test():
                 session.nothing_left()
                 # The state is where the running name is, and under that one alone.
                 now = instances(session)
-                assert states(session) == [now["intents"], now["local_store"]], (now, states(session))
+                assert states(session) == [now[b] for b in WITH_A_STATE], (now, states(session))
 
     @step("logosd refuses the new configuration: the former one is back")
     def _(session):

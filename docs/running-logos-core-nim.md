@@ -323,6 +323,8 @@ Matches `launcher/main.cpp`:
   - `--user-dir` names a folder that holds something else, as Documents would. Basecamp would take the rights of all other accounts away there, so it asks for a folder of its own. If all of it is Basecamp's data after all, the commands of the message copy it into a folder of its own.
 - **"… is on a disk that does not keep whose a folder is" (Windows):**
   - A memory stick with exFAT or FAT32, or some network folders: every account that can use the disk could change Basecamp's data. Choose a folder on a disk with NTFS.
+- **An app from a web address does not install, "the route to the binding's provider is not established":**
+  - The module that downloads, `https_fetch`, does not run. `logosctl module list` has its state and why it failed. A rule or a permission that was set on it stays, also with an update. Apps of the local store install without it.
 - **"This session was last used by a newer Logos Basecamp":**
   - The session's stored state has a form that this package cannot read. Nothing was changed. Start the newer package, or pass another `--session-dir`.
 - **"Left out, since this version does not take what was set", after an update:**

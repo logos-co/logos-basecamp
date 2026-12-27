@@ -1,6 +1,7 @@
 # The app of the intents test (tests/b1/intents_e2e/probe) for tests/b1/launcher_end/launcher_own_rules_apps.py:
 # 1.0.0; 1.1.0 with a contract that has a method more; 1.2.0 with the first contract, signed with another key; 1.3.0 with another
 # name for its module and its contract; 1.4.0 with that name for its module, and the first contract.
+# `web.cbor` is a catalog whose one entry, 1.0.0, comes from a web server of this computer: the test puts its port in place of 99999.
 { pkgs
 , src
 , mkLogosAppLgxPackage
@@ -36,4 +37,9 @@ pkgs.runCommand "own-rules-apps" { nativeBuildInputs = [ lcnPkg ]; } ''
   pack 1.3.0 one ${probeWith { renamed = true; } "1.3.0" false}
   pack 1.4.0 one ${probeWith { renamed = true; keepsContract = true; } "1.4.0" false}
   lcn-pkg repo-sync --dir:repo --storage:local --sequence:2 --objects-dir:"$out/objects" --out:"$out/catalog.cbor"
+  mkdir "$out/web"
+  cp repo/1.0.0.lgx "$out/web/"
+  lcn-pkg catalog-from --storage:https --sequence:3 --out:"$out/web.cbor" \
+    --entry:repo/1.0.0.lgx="$(printf http://127.0.0.1:99999/1.0.0.lgx | od -An -v -tx1 | tr -d ' \n')"
+  grep -qa 'http://127.0.0.1:99999/1.0.0.lgx' "$out/web.cbor"
 ''

@@ -901,12 +901,9 @@ def test():
         assert not left, left[:5]
         web = WebServer()
         use_catalog(newer_catalog(1, web.address))
-        print("   https_fetch:", modules()["https_fetch"]["state"])
-        if modules()["https_fetch"]["state"] != "ready":
-            must("module", "start", "https_fetch_module", "--instance", "https_fetch")
+        assert modules()["https_fetch"]["state"] == "ready", "it starts with Basecamp: " + str(modules()["https_fetch"])
         has_the_catalog(APPS)
-        # The Package Manager asks for a refused route again after a pause, which grows to a minute.
-        install(SHIPPED, APPS, within=75)
+        install(SHIPPED, APPS)
         print("   asked of the server:", web.asked)
         assert [code for _, code in web.asked if code in (200, 206)], web.asked
         web.server.shutdown()

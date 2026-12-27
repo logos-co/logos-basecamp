@@ -845,6 +845,9 @@ PY
           launcherOwnRulesAppsTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = app; name = "launcher-own-rules-apps-test"; script = "launcher_own_rules_apps";
             args = [ "${ownRulesApps}" "${b1E2ETest.storeDriver}/bin/b1_store_driver" ]; };
+          launcherWebInstallTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = app; name = "launcher-web-install-test"; script = "launcher_web_install";
+            args = [ "${ownRulesApps}" "${b1E2ETest.storeDriver}/bin/b1_store_driver" ]; };
           launcherRenewFormBTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = appFormB; name = "launcher-renew-form-b-test"; script = "launcher_renew"; };
 
@@ -1073,6 +1076,7 @@ PY
           launcher-renew-form-b-test = launcherRenewFormBTest;
           launcher-own-rules-test = launcherOwnRulesTest;
           launcher-own-rules-apps-test = launcherOwnRulesAppsTest;
+          launcher-web-install-test = launcherWebInstallTest;
           direct-static-modules = directStaticModules;
           bin-appimage = nix-bundle-appimage.lib.${system}.mkAppImage {
             drv = appDistributed;
@@ -1474,6 +1478,7 @@ PY
         launcher-renew-form-b-test = self.packages.${system}.launcher-renew-form-b-test;
         launcher-own-rules-test = self.packages.${system}.launcher-own-rules-test;
         launcher-own-rules-apps-test = self.packages.${system}.launcher-own-rules-apps-test;
+        launcher-web-install-test = self.packages.${system}.launcher-web-install-test;
         direct-static-modules = self.packages.${system}.direct-static-modules;
         bin-appimage = self.packages.${system}.bin-appimage;
         # [LFB-C1..C4] Linux non-Wayland Form B gates, bundles, and live E2E check
