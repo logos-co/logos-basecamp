@@ -69,6 +69,7 @@ TestCase {
                                      [{ refused: 1 }, "does not take one of your rules"], [{ refused: 2 }, "does not take 2 of your rules"],
                                      [{ taken: 1 }, "It is in own-changes now, and holds."], [{ taken: 2 }, "They are in own-changes now, and hold."],
                                      [{ gone: 1 }, "It does not hold any more."], [{ gone: 2 }, "They do not hold any more."],
+                                     [{ unmatched: 1 }, "It holds no app back."], [{ unmatched: 2 }, "They hold no app back."],
                                      [{ backAgain: 1 }, "is there again"], [{ backAgain: 2 }, "are there again"]]) {
             const lines = OwnRules.lines(facts([], more), 0)
             compare(lines.length, 2)
@@ -89,7 +90,8 @@ TestCase {
         const f = { readable: false, folder: "SESSION" }
         compare(OwnRules.title(f), "Your own rules")
         compare(OwnRules.lines(f, 3).length, 1)
-        verify(OwnRules.lines(f, 3)[0].indexOf("after a restart of Basecamp") > 0)
+        verify(OwnRules.lines(f, 3)[0].indexOf("An app that you install now opens after a restart of Basecamp") > 0)
+        verify(OwnRules.lines(Object.assign({ allWait: true }, f), 3)[0].indexOf("Your apps open after a restart of Basecamp") > 0)
     }
 
     Component {

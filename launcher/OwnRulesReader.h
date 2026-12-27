@@ -34,6 +34,9 @@ public:
     RenewalInput::OwnReader functions();
     // Every app that the session has or had. What the list says of an app that is there counts only for its key.
     std::optional<std::vector<KnownApp>> apps(const OwnNames& builtIns, std::string* why);
+    // Of the last apps(): why the list of the session's apps was not used, although it is there; and whether it is.
+    const std::string& listFault() const { return listFault_; }
+    bool listIsThere() const { return listIsThere_; }
     // Adds to the file what lines() was given last. `changed`: somebody wrote the file since.
     bool add(const std::vector<OwnBlock>& blocks, bool* changed, std::string* why);
 
@@ -57,7 +60,8 @@ private:
     std::optional<OwnNames> names_;          // of the last lines()
     std::optional<std::string> digest_;      // of the file as lines() read it
     std::set<std::string> unusable_;         // roots of descriptions that the reader does not take
-    std::string listFault_;                  // why known-apps.cbor was not used
+    std::string listFault_;                  // why known-apps.cbor was not used, although it is there
+    bool listIsThere_ = true;
     std::vector<std::uint8_t> noRules_;      // a policy without any, as logosctl writes it
 };
 

@@ -1559,6 +1559,85 @@ void aDenyForAnotherVersion() {
     assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().denied.empty() && d.denies("discover").empty());
 }
 
+// The same, where the list of the apps does not have the version that the rule is for. Then nobody can tell which app it is,
+// and the person hears of it at each start. Where the list is there and cannot be used, the session does not start.
+void aDenyThatMatchesNoApp() {
+    const auto told = [](const RenewSession::Outcome& r, const std::string& what) {
+        return std::count_if(r.said.begin(), r.said.end(), [&what](const std::string& s) { return s.find(what) != std::string::npos; });
+    };
+    HasChat d;
+    d.renew(Package{});
+    d.listed({d.old});
+    d.installed("1");
+    d.byHand("deny", "shell", 8);
+    auto r = d.renew(Package{});
+    const std::string theRule = "forbids something about the contract " + d.old;
+    assert(r.refused.empty() && told(r, theRule) == 0 && d.told().lasting.unmatched == 0u);
+
+    d.listed({standin::Reader::root(9)});
+    for (int again = 0; again < 2; ++again) {
+        r = d.renew(Package{});
+        assert(r.refused.empty() && told(r, theRule + ", which none of the apps") == 1 && told(r, "holds no app back:\n  {\"kind\":\"deny\"") == 1);
+        assert(d.told().lasting.unmatched == 1u && d.told().denied.empty());
+    }
+    fs::remove(d.dir / "known-apps.cbor");
+    r = d.renew(Package{});
+    assert(r.refused.empty() && told(r, "the list of this session's apps is not there") == 1 && d.told().lasting.unmatched == 1u);
+
+    const std::vector<std::pair<std::function<void()>, std::string>> faults = {
+        {[&d] { d.put("known-apps.cbor", Bytes{1}); }, "has another form"},
+        {[&d] { d.put("known-apps.cbor", Bytes(logos::ownrules::kMostListBytes + 1u)); }, "large"},
+#if !defined(_WIN32)
+        {[&d] {
+             d.listed({d.old});
+             fs::permissions(d.dir / "known-apps.cbor", fs::perms::others_write, fs::perm_options::add);
+         },
+         "changed by others"},
+#endif
+    };
+    for (const auto& [make, words] : faults) {
+        make();
+        const Bytes config = d.get("daemon-config.cbor"), mark = d.get("basecamp-mark.cbor"), facts = d.get("own-changes-state.cbor");
+        r = d.renew(Package{.build = 2});
+        assert(!r.busy && r.refused.find("known-apps.cbor") != std::string::npos && r.refused.find(words) != std::string::npos);
+        assert(r.refused.find("(contract " + d.old + ")") != std::string::npos && r.refused.find("with logosctl") != std::string::npos);
+        assert(d.get("daemon-config.cbor") == config && d.get("basecamp-mark.cbor") == mark && d.get("own-changes-state.cbor") == facts);
+    }
+    // As the message says: without the list it starts.
+    fs::remove(d.dir / "known-apps.cbor");
+    assert(d.renew(Package{.build = 2}).refused.empty());
+
+    // With a reader too: a line that has the contract by its root. One that has the name follows, so it always has a match.
+    HasChat e;
+    e.reader.emplace();
+    e.renew(Package{});
+    const auto write = [&e](const std::string& contract) {
+        const std::string line = "policy add-rule --kind=deny --subject-instance=shell --action=call --contract=" + contract + "\n";
+        e.put("own-changes", Bytes(line.begin(), line.end()));
+    };
+    write(e.old);
+    r = e.renew(Package{});
+    assert(r.refused.empty() && told(r, theRule) == 1 && e.told().lasting.unmatched == 1u);
+    e.listed({e.old});
+    e.installed("1");
+    r = e.renew(Package{});
+    assert(r.refused.empty() && told(r, theRule) == 0 && e.told().lasting.unmatched == 0u);
+    assert(e.told().denied == (std::map<std::string, std::set<std::string>>{{"chat_ui", {e.old}}}));
+    write("intents_module");
+    for (const std::uint8_t contract : {7, 8}) {   // also when Basecamp's own contract has another version since
+        r = e.renew(Package{.build = contract, .contract = contract});
+        assert(r.refused.empty() && told(r, "forbids something about the contract") == 0 && e.told().lasting.unmatched == 0u);
+    }
+
+    // Without such a rule the list is made anew by the shell, and nobody waits: also where one is for a part of Basecamp's.
+    HasChat other;
+    other.renew(Package{});
+    other.byHand("deny", "shell", 7);
+    other.put("known-apps.cbor", Bytes{1});
+    r = other.renew(Package{});
+    assert(r.refused.empty() && told(r, "forbids something about the contract") == 0 && other.told().lasting.unmatched == 0u);
+}
+
 // Without the facts an app opens that was installed before, whatever version it has by now. So where a rule forbids
 // something about an app's contract, no start goes on without them. It does not matter what the launcher knows of the apps.
 void aDenyNeedsTheFacts() {
@@ -1788,6 +1867,7 @@ int main() {
     factsThatCannotBeWritten();
     anAppThatNoRuleCovers();
     aDenyForAnotherVersion();
+    aDenyThatMatchesNoApp();
     aDenyNeedsTheFacts();
     anEndAmongTheRules();
     aSessionInUse();

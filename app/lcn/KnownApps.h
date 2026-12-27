@@ -26,8 +26,10 @@ struct Installed {
 std::optional<std::uint64_t> installedSequence(const std::filesystem::path& pmState, std::string& why);
 std::optional<std::vector<Installed>> readInstalled(const std::filesystem::path& pmState, std::string& why);
 
-// The list with what is installed now. The newest is last. What is gone stays, up to the size that the file may have.
-std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now);
+// The list with what is installed now. The newest is last. What is gone stays, up to the size that the file may have; then the
+// oldest goes first, but none with a contract of these roots. An app that does not fit the list (SeenApp) is not in it. The
+// list can still be too large, with very many apps.
+std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now, const std::set<std::string>& keep = {});
 
 // Any thread. In a session that Basecamp's launcher does not keep there are no such rules, so this does nothing there.
 class KnownApps {
@@ -48,9 +50,11 @@ public:
         Rule,       // a rule of the person's is for a contract of it, and was made without this version
         Contract,   // the same, but the last start saw this version and could not read its contract
         Version,    // a rule of the person's is for another version of its contract, and no start makes one for this version
-        Facts,      // what the rules cover cannot be read, and it was installed in this run, or nobody can say when. Also where
-                    // what is installed cannot be read, and only the app's package is known
+        Facts,      // what the rules cover cannot be read, although it is written down. Or it is not written down, and the app was
+                    // installed in this run, or nobody can say when. Also where what is installed cannot be read, and only
+                    // the app's package is known
         List,       // a rule is for a contract of that name, and what is installed cannot be read
+        Unlisted,   // a rule is for a contract that no app of the list has, and this app is not in the list: it can be the one
     };
     struct Answer {
         Held held = Held::No;
@@ -61,6 +65,8 @@ public:
 
     // What the person's rules do in this run; nullopt where nobody can say.
     std::optional<State> facts() const;
+    // It is written down and cannot be read: a start of the launcher writes it again, and no app opens until then.
+    bool factsAreUnfit() const { return m_unfit; }
 
 private:
     void lookLocked();
@@ -71,9 +77,11 @@ private:
     const Write m_write;
     const Log m_log;
     std::optional<State> m_facts;
+    bool m_unfit = false;
     mutable std::mutex m_mu;
     std::optional<std::uint64_t> m_sequence;
     std::vector<Installed> m_installed;
+    std::vector<SeenApp> m_listed;   // the list as it is on the disk
     bool m_readable = true;   // whether m_installed is of now
     std::string m_fault;   // the last one, so that it is said once
 };

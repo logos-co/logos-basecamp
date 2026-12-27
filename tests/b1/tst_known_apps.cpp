@@ -68,18 +68,20 @@ struct Session {
     }
     // An app with a view and one module that others can call.
     fs::path install(const std::string& package, const std::string& version, const std::string& module, std::uint8_t of,
-                     const std::string& key = kKey, const std::string& local = "data/one.lcnbd") {
+                     const std::string& key = kKey, const std::string& local = "data/one.lcnbd", const std::vector<std::string>& more = {}) {
         const std::string rid = std::string(31u, '0') + "0123456789abcdef"[records.size()];
         const fs::path folder = pm / "install" / "r" / rid;
         fs::remove_all(folder);
         put(folder / "a" / "data" / "one.lcnbd", description(of));
+        const auto contract = [of] { return field("primary_contract", Value::map({field("schema_root", ofHex(root(of)))})); };
+        std::vector<Value> modules{Value::map({field("module", Value::text(module)), contract()}),
+                                   Value::map({field("module", Value::text(module + "_view"))})};
+        for (const std::string& name : more) modules.push_back(Value::map({field("module", Value::text(name)), contract()}));
         std::vector<Entry> fields{
             field("artifacts", Value::array({Value::map({field("id", Value::text("bd")), field("local_path", Value::text(local))}),
                                              Value::map({field("id", Value::text("lib")), field("local_path", Value::text("lib/x.so"))})})),
             field("identity", Value::map({field("package", Value::text(package)), field("version", Value::text(version))})),
-            field("modules", Value::array({Value::map({field("module", Value::text(module)),
-                                                       field("primary_contract", Value::map({field("schema_root", ofHex(root(of)))}))}),
-                                           Value::map({field("module", Value::text(module + "_view"))})})),
+            field("modules", Value::array(std::move(modules))),
         };
         if (!key.empty()) fields.push_back(field("signer", Value::map({field("public_key", ofHex(key))})));
         const Bytes record = logos::sdk::cbor::encode(Value::map(std::move(fields)));
@@ -91,11 +93,12 @@ struct Session {
         index();
         return folder;
     }
-    void rules(const std::map<std::string, std::set<std::string>>& denied, bool follow = true) {
+    void rules(const std::map<std::string, std::set<std::string>>& denied, bool follow = true, std::uint32_t unmatched = 0) {
         State s;
         s.at = "today";
         s.denied = denied;
         s.follow = follow;
+        s.lasting.unmatched = unmatched;
         put(dir / kMark, {1});
         put(dir / kState, encodeState(s));
     }
@@ -111,7 +114,7 @@ struct Session {
     std::string list() {
         Bytes b;
         std::string why, out;
-        assert(readPrivate(dir / kKnownApps, b, why) == Found::Yes);
+        assert(readPrivate(dir / kKnownApps, b, why, kMostListBytes) == Found::Yes);
         const auto all = decodeApps(b);
         for (const SeenApp& a : all.value()) {
             out += a.package + " " + a.version + " " + a.signer.substr(0, 1) + (a.installed ? "+" : "-");
@@ -209,17 +212,75 @@ void whatIsNotAsItShouldBe() {
     assert(now && now->size() == 1u && now->front().descriptions.empty());
 }
 
+// An app of this many modules, each with a contract, all with the longest names. `n` tells one version from another.
+SeenApp large(int n, std::size_t modules = kMostModules, std::size_t length = kLongestModule) {
+    SeenApp a{"p" + std::to_string(n), "1", kKey, false, {}, {}};
+    for (std::size_t m = 0; m < modules; ++m) {
+        std::string name = std::to_string(m);
+        name.insert(0, length - name.size(), 'm');
+        a.modules.push_back(name);
+        a.contracts[name] = root(static_cast<std::uint8_t>(m));
+    }
+    a.contracts.begin()->second = std::string(60u, '0') + std::to_string(1000 + n);
+    return a;
+}
+
 void theBoundOfTheList() {
     std::vector<SeenApp> known;
-    const std::string many(1000u, 'x');
-    for (int i = 0; i < 1100; ++i) known.push_back({"p" + std::to_string(i), many, kKey, i == 0, {}, {}});
+    for (int i = 0; i < 120; ++i) known.push_back(large(i));
+    known[0].installed = true;
     Installed first, second;
     first.app = known[0];
-    second.app = {"p1", many, kKey, true, {}, {}};
-    const auto all = withInstalled(known, {first, second});
-    // The oldest that is gone goes first; what is there stays, and so do the newer ones.
-    assert(encodeApps(all).size() <= kMostBytes && all.size() < known.size() && all.size() > 800u);
-    assert(all.front() == first.app && all[1].package != "p2" && all[all.size() - 2u].package == "p1099" && all.back() == second.app);
+    second.app = large(1);
+    second.app.installed = true;
+    // The oldest that is gone goes first. What is there stays, the newer ones, and one that a rule names.
+    const auto all = withInstalled(known, {first, second}, {known[2].contracts.begin()->second});
+    const Bytes bytes = encodeApps(all);
+    assert(bytes.size() <= kMostListBytes && bytes.size() > kMostListBytes * 9u / 10u);
+    assert(all.front() == first.app && all[1].package == "p2" && all[2].package != "p3" && all[all.size() - 2u].package == "p119" && all.back() == second.app);
+    // What is written can be read, up to the last byte.
+    assert(decodeApps(bytes) == all);
+
+    // One app cannot fill the list, whatever its record says, nor push another out.
+    assert(large(1).fitsTheList() && !large(1, kMostModules + 1u).fitsTheList() && !large(1, 1u, kLongestModule + 1u).fitsTheList());
+    second.app = large(1, 40'000u);
+    const auto without = withInstalled({known[0], known[2]}, {first, second});
+    assert(without.size() == 2u && without[0] == first.app && without[1] == known[2]);
+}
+
+// A package with a record that no list can hold: the list and the start stay as they are.
+void anAppThatIsTooLarge() {
+    Session s;
+    s.install("logos-chat-ui", "1.0.0", "chat", 8);
+    std::vector<std::string> many;
+    for (int m = 0; m < 40'000; ++m) many.push_back("a_module_with_a_name_as_long_as_the_package_manager_takes_" + std::to_string(10'000 + m));
+    s.rules({});
+    const std::int64_t start = nowMs() + 60'000;
+    s.apps(start).look();
+    const std::string before = s.list();
+    s.install("large", "1.0.0", "large", 9, kKey, "data/one.lcnbd", many);
+    KnownApps apps = s.apps(start);
+    apps.look();
+    EQ(s.list(), before);
+    assert(s.log.size() == 1u && s.log[0].find("so many modules") != std::string::npos && s.log[0].find(": large.") != std::string::npos);
+    assert(apps.held("large", "1.0.0", "large").held == Held::No);
+    // Nor does another look read it all again.
+    fs::remove_all(s.pm / "install" / "r");
+    apps.look();
+    assert(s.log.size() == 1u);
+    s.records.clear();
+    s.install("logos-chat-ui", "1.0.0", "chat", 8);
+    s.install("large", "1.0.0", "large", 9, kKey, "data/one.lcnbd", many);
+    // A rule with a contract that no app of the list has can be for this one. Not for one that the list has.
+    s.rules({}, false, 1u);
+    assert(s.apps(start).held("large", "1.0.0", "large").held == Held::Unlisted && s.apps(start).held("", "", many[0]).held == Held::Unlisted);
+    assert(s.apps(start).held("logos-chat-ui", "1.0.0", "chat").held == Held::No);
+    // One that was matched is not.
+    s.rules({{"chat", {root(8)}}}, false);
+    assert(s.apps(start).held("large", "1.0.0", "large").held == Held::No);
+    // Its own contract is looked at in the record itself, so the size hides nothing.
+    s.rules({{"large", {root(7)}}}, false);
+    assert(s.apps(start).held("large", "1.0.0", "large").held == Held::Version);
 }
 
 void whichAppIsHeld() {
@@ -271,8 +332,14 @@ void whichAppIsHeld() {
     KnownApps blind = s.apps(start);
     assert(s.log.size() == 1u && s.log[0].find("is not there") != std::string::npos && !blind.facts());
     assert(blind.held("logos-chat-ui", "2.0.0", "chat").held == Held::Facts && blind.held("mail", "2.0.0", "mail").held == Held::No);
+    // Written down and not to be read, as another package writes it: no app opens, whenever it came. Each part of Basecamp does.
     Session::put(s.dir / kState, {1});
-    assert(s.apps(start).held("logos-chat-ui", "2.0.0", "chat").held == Held::Facts);
+    KnownApps other = s.apps(start);
+    assert(!blind.factsAreUnfit() && other.factsAreUnfit() && !other.facts());
+    for (const char* version : {"1.0.0", "2.0.0"}) assert(other.held("logos-chat-ui", version, "chat").held == Held::Facts);
+    assert(other.held("mail", "2.0.0", "mail").held == Held::Facts && other.held("", "", "mail").held == Held::Facts);
+    assert(other.held("", "", "storage_module").held == Held::No);
+    assert(s.log.back().find("No app opens before the next start") != std::string::npos);
     // The Package Manager's records cannot be read: an app that was not seen before waits, one that was does not.
     s.records.erase(s.records.begin() + 2);
     s.index();
@@ -294,11 +361,11 @@ void whichAppIsHeld() {
     assert(neither.held("", "", "mail").package == "mail");
 
     // A session that Basecamp's launcher does not keep: nothing is held, and nothing is written into it.
-    Session other;
-    other.install("chess", "1.0.0", "chess", 11);
-    KnownApps foreign = other.apps(0);
+    Session unkept;
+    unkept.install("chess", "1.0.0", "chess", 11);
+    KnownApps foreign = unkept.apps(0);
     foreign.look();
-    assert(!foreign.isKept() && foreign.held("chess", "1.0.0", "chess").held == Held::No && other.writes == 0 && other.log.empty());
+    assert(!foreign.isKept() && foreign.held("chess", "1.0.0", "chess").held == Held::No && unkept.writes == 0 && unkept.log.empty());
 }
 
 }  // namespace
@@ -307,6 +374,7 @@ int main() {
     theListOfApps();
     whatIsNotAsItShouldBe();
     theBoundOfTheList();
+    anAppThatIsTooLarge();
     whichAppIsHeld();
     std::cout << "tst_known_apps: ALL PASSED\n";
 }

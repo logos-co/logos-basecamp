@@ -309,6 +309,7 @@ void theFiles() {
     assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Yes && out.size() == logos::ownrules::kMostBytes);
     f.put("one", std::string(logos::ownrules::kMostBytes + 1u, 'x'));
     assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Unfit && why.find("one") != std::string::npos);
+    assert(logos::ownrules::readPrivate(f.dir / "one", out, why, logos::ownrules::kMostListBytes) == Found::Yes);
     fs::create_directories(f.dir / "folder");
     assert(logos::ownrules::readPrivate(f.dir / "folder", out, why) == Found::Unfit);
 #if !defined(_WIN32)
@@ -328,6 +329,21 @@ void theFiles() {
     assert(::chmod(f.dir.c_str(), 0700) == 0);
     fs::create_directory_symlink(f.dir, f.dir / "itself");
     assert(logos::ownrules::readPrivate(f.dir / "itself" / "one", out, why) == Found::Unfit);
+#else
+    // Whoever can change the file, or the folder that it is in. One that may only read it does no harm.
+    f.put("one", "abc");
+    const auto icacls = [](const fs::path& p, const std::wstring& how) {
+        assert(::_wsystem((L"icacls \"" + p.wstring() + L"\" " + how + L" >nul").c_str()) == 0);
+    };
+    for (const fs::path& open : {f.dir / "one", f.dir}) {
+        icacls(open, L"/grant *S-1-5-11:(RX)");
+        assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Yes);
+        icacls(open, L"/grant *S-1-5-11:(M)");
+        assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Unfit);
+        assert(why.find(open.string() + " is not a ") == 0u && why.find("that this account alone can change (") != std::string::npos);
+        icacls(open, L"/remove *S-1-5-11");
+        assert(logos::ownrules::readPrivate(f.dir / "one", out, why) == Found::Yes);
+    }
 #endif
 
     const auto description = [](const char* place, std::size_t size) {

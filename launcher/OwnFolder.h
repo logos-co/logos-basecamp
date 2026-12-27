@@ -5,13 +5,7 @@
 #include <string>
 
 #if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-
-#include <cstdint>
-#include <vector>
+#include "../app/lcn/OwnAccess.h"
 #endif
 
 namespace logos::launcher {
@@ -37,7 +31,7 @@ struct OwnAccessList {
     SECURITY_DESCRIPTOR sd{};
     SECURITY_ATTRIBUTES sa{};
     PACL acl = nullptr;
-    std::vector<std::uint8_t> account;   // a TOKEN_USER
+    access::Self self;
     bool valid = false;
 };
 #endif

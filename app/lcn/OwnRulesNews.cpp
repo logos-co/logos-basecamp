@@ -52,10 +52,11 @@ QVariantMap lastingOf(const State& s) {
                             {QStringLiteral("several"), a.several},
                             {QStringLiteral("unknown"), a.unknown},
                             {QStringLiteral("former"), a.former}};
-    if (apps.isEmpty() && s.lasting.asBefore == 0u && s.lasting.refused == 0u) return {};
+    if (apps.isEmpty() && s.lasting.asBefore + s.lasting.refused + s.lasting.unmatched == 0u) return {};
     return {{QStringLiteral("apps"), apps},
             {QStringLiteral("asBefore"), s.lasting.asBefore},
-            {QStringLiteral("refused"), s.lasting.refused}};
+            {QStringLiteral("refused"), s.lasting.refused},
+            {QStringLiteral("unmatched"), s.lasting.unmatched}};
 }
 
 QVariantMap named(QVariantMap facts, const QString& sessionDir) {
@@ -89,12 +90,15 @@ StartGuard guardOf(std::shared_ptr<KnownApps> apps, logos::builtin::InstanceName
                                                      "It does not open while the rule is there.")};
             case KnownApps::Held::Version:
                 return StartHeld{app, QStringLiteral("One of your rules is for another version of %1. To open this version, take the rule out with "
-                                                     "logosctl, or give it again for this version, and restart Basecamp.")};
+                                                     "logosctl, or give it again for this version (logs/launcher.log says how), and restart Basecamp.")};
             case KnownApps::Held::Facts:
                 return StartHeld{app, QStringLiteral("Basecamp cannot see whether one of your rules is for %1. Restart Basecamp to open it.")};
             case KnownApps::Held::List:
                 return StartHeld{app, QStringLiteral("One of your rules is for %1, but Basecamp cannot read which version of it is installed. "
                                                      "Try again, or restart Basecamp.")};
+            case KnownApps::Held::Unlisted:
+                return StartHeld{app, QStringLiteral("Basecamp does not know which app one of your rules is for, and cannot list what %1 offers. "
+                                                     "It does not open while that rule is there. logs/launcher.log names the rule.")};
         }
         return std::nullopt;
     };
@@ -114,7 +118,8 @@ QString whyNotSetUp(const KnownApps& apps, const QString& module, const QString&
 QVariantMap ownRulesNow(const KnownApps& apps, const QString& sessionDir) {
     if (!apps.isKept()) return {};
     const auto facts = apps.facts();
-    return named(facts ? lastingOf(*facts) : QVariantMap{{QStringLiteral("readable"), false}}, sessionDir);
+    return named(facts ? lastingOf(*facts) : QVariantMap{{QStringLiteral("readable"), false}, {QStringLiteral("allWait"), apps.factsAreUnfit()}},
+                 sessionDir);
 }
 
 QVariantMap ownRulesNews(const KnownApps& apps, const QString& sessionDir, QSettings& told) {

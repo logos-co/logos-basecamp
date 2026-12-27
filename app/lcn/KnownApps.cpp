@@ -146,10 +146,11 @@ std::optional<std::vector<Installed>> readInstalled(const fs::path& pmState, std
     return out;
 }
 
-std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now) {
+std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now, const std::set<std::string>& keep) {
     std::vector<SeenApp> before = known;
     for (SeenApp& a : known) a.installed = false;
     for (const Installed& one : now) {
+        if (!one.app.fitsTheList()) continue;
         const auto same = [&one](const SeenApp& a) {
             return a.package == one.app.package && a.version == one.app.version && a.signer == one.app.signer;
         };
@@ -162,11 +163,15 @@ std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector
         if (there != known.end()) known.erase(there);
         known.push_back(one.app);
     }
-    while (encodeApps(known).size() > kMostBytes) {
-        const auto gone = std::find_if(known.begin(), known.end(), [](const SeenApp& a) { return !a.installed; });
-        if (gone == known.end()) break;
-        known.erase(gone);
-    }
+    const auto mayGo = [&keep](const SeenApp& a) {
+        return !a.installed && std::none_of(a.contracts.begin(), a.contracts.end(), [&keep](const auto& c) { return keep.count(c.second) != 0u; });
+    };
+    std::size_t size = encodeApps(known).size();
+    std::erase_if(known, [&](const SeenApp& a) {   // the oldest first
+        if (size <= kMostListBytes || !mayGo(a)) return false;
+        size -= encodeApps({a}).size() - encodeApps({}).size();
+        return true;
+    });
     return known;
 }
 
@@ -179,9 +184,11 @@ KnownApps::KnownApps(fs::path session, fs::path pmState, std::int64_t runSinceMs
     const Found found = readPrivate(m_session / kState, bytes, why);
     if (found == Found::Yes) m_facts = decodeState(bytes);
     if (m_facts) return;
+    m_unfit = found != Found::No;
     if (found == Found::No) why = (m_session / kState).string() + " is not there";
     if (found == Found::Yes) why = (m_session / kState).string() + " has another form than this Logos Basecamp knows";
-    m_log(why + ". An app that is installed now opens after the next start of Logos Basecamp");
+    m_log(why + (m_unfit ? ". No app opens before the next start of Logos Basecamp"
+                         : ". An app that is installed now opens after the next start of Logos Basecamp"));
 }
 
 void KnownApps::look() {
@@ -215,9 +222,9 @@ void KnownApps::lookLocked() {
     Bytes bytes;
     std::vector<SeenApp> known;
     const fs::path file = m_session / kKnownApps;
-    const Found found = readPrivate(file, bytes, why);
+    const Found found = readPrivate(file, bytes, why, kMostListBytes);
     if (found == Found::Yes) {
-        if (auto all = decodeApps(bytes)) known = std::move(*all);
+        if (auto all = decodeApps(bytes)) m_listed = known = std::move(*all);
         else m_log(file.string() + " has another form than this Logos Basecamp knows. It is made anew");
     } else if (found == Found::Unfit) {
         m_log(why + ". The list of the apps of this session is made anew");
@@ -230,17 +237,31 @@ void KnownApps::lookLocked() {
             const auto content = read(description->second, why);
             if (!content || !m_write(contractFile(m_session, root), *content)) unwritten = contractFile(m_session, root).string();
         }
-    const Bytes list = encodeApps(withInstalled(std::move(known), m_installed));
-    if ((found != Found::Yes || list != bytes) && !m_write(file, list)) unwritten = file.string();
+    std::string unlisted;
+    for (const Installed& one : m_installed)
+        if (!one.app.fitsTheList()) unlisted += (unlisted.empty() ? "" : ", ") + one.app.package.substr(0, kLongestPackage);
+    if (!unlisted.empty()) unlisted = "The list of apps does not take an app with so many modules or with such names: " + unlisted;
+    std::set<std::string> keep;
+    if (m_facts)
+        for (const auto& [name, roots] : m_facts->denied) keep.insert(roots.begin(), roots.end());
+    auto next = withInstalled(std::move(known), m_installed, keep);
+    const Bytes list = encodeApps(next);
+    // Nobody could read it. The one that is there stays, and what it lacks is not listed.
+    if (list.size() > kMostListBytes) unlisted = "The list of apps is full, so it does not take a new one: " + file.string();
+    else if (found == Found::Yes && list == bytes) m_listed = std::move(next);
+    else if (m_write(file, list)) m_listed = std::move(next);
+    else unwritten = file.string();
     // Not written: the next look tries again.
     if (unwritten.empty()) m_sequence = sequence;
     else m_sequence.reset();
-    fault(unwritten.empty() ? std::string() : "cannot write " + unwritten);
+    fault(!unwritten.empty() ? "cannot write " + unwritten
+          : !unlisted.empty() ? unlisted + ". Such an app does not open while one of your own rules is for a contract that no app of the list has"
+                              : std::string());
 }
 
 KnownApps::Answer KnownApps::held(const std::string& package, const std::string& version, const std::string& module) {
     std::lock_guard<std::mutex> lock(m_mu);
-    if (!m_kept || (m_facts && m_facts->denied.empty())) return {};   // no rule is about a contract of an app
+    if (!m_kept || (m_facts && m_facts->denied.empty() && m_facts->lasting.unmatched == 0u)) return {};   // no rule is about a contract of an app
     lookLocked();
     Answer out;
     std::string found;
@@ -251,9 +272,15 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
         found = one.app.package;
         const bool inThisRun = one.atMs >= m_runSinceMs;
         if (!m_facts) {
-            if (inThisRun) return {Held::Facts, one.app.package};
+            if (inThisRun || m_unfit) return {Held::Facts, one.app.package};
             continue;
         }
+        // Where each rule was matched, the names below say all.
+        const bool isListed = m_facts->lasting.unmatched == 0u || std::any_of(m_listed.begin(), m_listed.end(), [&one](const SeenApp& a) {
+            return a.package == one.app.package && a.version == one.app.version && a.signer == one.app.signer && a.modules == one.app.modules &&
+                   a.contracts == one.app.contracts;
+        });
+        if (!isListed) out = {Held::Unlisted, one.app.package};
         for (const auto& [name, root] : one.app.contracts) {
             const auto covered = m_facts->denied.find(name);
             if (covered == m_facts->denied.end() || covered->second.count(root) != 0u) continue;

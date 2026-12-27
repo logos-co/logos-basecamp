@@ -109,7 +109,7 @@ std::wstring numberOf(PSID sid) {
 std::wstring self() {
     const logos::launcher::OwnAccessList own;
     assert(own.valid);
-    return numberOf(reinterpret_cast<const TOKEN_USER*>(own.account.data())->User.Sid);
+    return numberOf(own.self.sid());
 }
 
 // Gives a folder or file the list that `sddl` describes; "D:NO_ACCESS_CONTROL" is none at all.

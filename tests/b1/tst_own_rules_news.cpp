@@ -86,7 +86,7 @@ void whichStartIsHeldBack() {
     s.facts(rules);
     assert(logos::lcn::guardOf(s.apps(), kNames)(QStringLiteral("chat-1"), QStringLiteral("chat"), {}, {})->byName() ==
            QLatin1String("One of your rules is for another version of logos-chat-ui. To open this version, take the rule out with logosctl, or give "
-                         "it again for this version, and restart Basecamp."));
+                         "it again for this version (logs/launcher.log says how), and restart Basecamp."));
     rules.follow = true;
     s.facts(rules);
     // The Runtime's list of modules has no package.
@@ -185,6 +185,12 @@ void whatTheWindowIsToldAndWhen() {
     s.facts(facts);
     news = ownRulesNews(*s.apps(), s.dir, told);
     assert(news.value(QStringLiteral("refused")).toInt() == 1 && news.value(QStringLiteral("apps")).toList().size() == 1);
+    facts.lasting.refused = 0;
+    facts.lasting.apps.clear();
+    facts.lasting.unmatched = 1;
+    s.facts(facts);
+    news = ownRulesNews(*s.apps(), s.dir, told);
+    assert(news.value(QStringLiteral("unmatched")).toInt() == 1 && news.value(QStringLiteral("apps")).toList().isEmpty());
     facts.at = "five";
     facts.backAgain = 1;
     s.facts(facts);
@@ -199,12 +205,16 @@ void whatTheWindowIsToldAndWhen() {
     facts.at = "seven";
     facts.backAgain = 0;
     s.facts(facts);
-    assert(ownRulesNews(*s.apps(), s.dir, told).value(QStringLiteral("refused")).toInt() == 1);
+    assert(ownRulesNews(*s.apps(), s.dir, told).value(QStringLiteral("unmatched")).toInt() == 1);
 
+    // Written down in another form: every app waits.
+    put(s.dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kState), {1});
+    assert(ownRulesNow(*s.apps(), s.dir).value(QStringLiteral("allWait")) == QVariant(true));
     // Without facts it is said each time, since the hold is there each time. A session of nobody's launcher has no rules.
     assert(QFile::remove(s.dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kState)));
     assert(ownRulesNews(*s.apps(), s.dir, told).value(QStringLiteral("readable")) == QVariant(false));
     assert(ownRulesNow(*s.apps(), s.dir).value(QStringLiteral("readable")) == QVariant(false));
+    assert(ownRulesNow(*s.apps(), s.dir).value(QStringLiteral("allWait")) == QVariant(false));
     assert(QFile::remove(s.dir + QStringLiteral("/") + QLatin1String(logos::ownrules::kMark)));
     assert(ownRulesNews(*s.apps(), s.dir, told).isEmpty() && ownRulesNow(*s.apps(), s.dir).isEmpty());
 }

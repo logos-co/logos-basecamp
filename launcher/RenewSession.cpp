@@ -173,10 +173,11 @@ bool RenewSession::keepContracts(const ForOwnRules& own, std::map<std::string, s
     return true;
 }
 
-Bytes RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& said) const {
+Bytes RenewSession::tellOwnRules(const Renewal& plan, bool listIsThere, std::vector<std::string>& said) const {
     ownrules::State state;
     state.at = now();
-    state.lasting = {plan.own.news, plan.own.asBefore, static_cast<std::uint32_t>(plan.refusedOwn.size())};
+    state.lasting = {plan.own.news, plan.own.asBefore, static_cast<std::uint32_t>(plan.refusedOwn.size()),
+                     static_cast<std::uint32_t>(plan.unmatched.size())};
     state.taken = static_cast<std::uint32_t>(plan.taken.size());
     state.gone = static_cast<std::uint32_t>(plan.rulesByHand);
     state.backAgain = static_cast<std::uint32_t>(plan.backAgain.size());
@@ -199,6 +200,12 @@ Bytes RenewSession::tellOwnRules(const Renewal& plan, std::vector<std::string>& 
                        "To forbid what it allows, put this into own-changes:\n  " + line);
     said.insert(said.end(), plan.byName.begin(), plan.byName.end());
     said.insert(said.end(), plan.uncovered.begin(), plan.uncovered.end());
+    for (const UnmatchedDeny& d : plan.unmatched)
+        said.push_back("A rule of yours forbids something about the contract " + d.root + ", which " +
+                       (listIsThere ? "none of the apps that this session has or had provides"
+                                    : "Logos Basecamp cannot match to an app, since the list of this session's apps is not there (" +
+                                          (session_ / ownrules::kKnownApps).string() + ")") +
+                       ". So it holds no app back:\n  " + d.shown);
     said.insert(said.end(), plan.own.notes.begin(), plan.own.notes.end());
     const Bytes facts = ownrules::encodeState(state);
     if (before && before->lasting == state.lasting) return facts;   // it was said when it became so
@@ -249,6 +256,16 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
 
     const Renewal plan = planRenewal(in);
     if (!plan.refused.empty()) return refuse(plan.refused);
+    // Another version of the app that the rule is for would open, and nobody could say that it is one.
+    if (!plan.unmatched.empty() && !reader.listFault().empty()) {
+        std::string rules;
+        for (const UnmatchedDeny& d : plan.unmatched) rules += "\n  " + d.shown + "\n  (contract " + d.root + ")";
+        return refuse("The list of this session's apps is not used: " + reader.listFault() +
+                      ".\nWithout it Logos Basecamp cannot tell which app this rule of yours is for, so that app could open:" + rules +
+                      "\nNothing was changed. " + (plan.follow ? "Put # before the line in own-changes" : "Take the rule out with logosctl") +
+                      " and start again. Or remove the list: it is made anew from the "
+                      "apps that are installed, and the rule holds back none that it cannot find there.");
+    }
     // Before the configuration, so that a deny is never in neither of the two.
     if (bool changed = false; !plan.addToOwn.empty() && !reader.add(plan.addToOwn, &changed, &why)) {
         out.busy = changed;
@@ -257,7 +274,7 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
     }
     out.names = plan.mark.names;
     std::vector<std::string> ofTheRules;   // said once the rules are those of this start
-    const Bytes mark = encodeMark(plan.mark), facts = tellOwnRules(plan, ofTheRules);
+    const Bytes mark = encodeMark(plan.mark), facts = tellOwnRules(plan, reader.listIsThere(), ofTheRules);
     const fs::path factsFile = session_ / ownrules::kState;
     if (!plan.write) {
         if (read(session_ / kMark) != mark && !files_.write(session_ / kMark, mark))

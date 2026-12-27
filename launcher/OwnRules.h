@@ -107,6 +107,7 @@ struct OwnRules {
         bool first = false;   // it has never applied, and the person wrote it: what is wrong with it stops the start
         OwnRecord record;     // what it gives now, and what the mark keeps
         std::set<std::string> contracts;   // that it names, also one that nothing here knows any more
+        std::set<std::string> former{};    // of a deny: roots that it was for at an earlier start and is not now
         bool asBefore = false;   // it cannot be read any more, and gives what it gave last
     };
     using News = logos::ownrules::State::ForApp;
@@ -125,6 +126,15 @@ OwnRules ownRules(const OwnRulesInput& in);
 // lines, for each version that it knows. Else a deny is for the versions that it names, and no start covers another one.
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given,
                                                              const std::vector<KnownApp>& apps, bool follow);
+
+// A deny on a contract that neither an app nor this Basecamp has, as far as anybody here knows, and that has no name either.
+// It holds no app back: which one it is for cannot be told.
+struct UnmatchedDeny {
+    std::string root;    // of the contract, in hex
+    std::string shown;   // the rule in words
+};
+std::vector<UnmatchedDeny> unmatchedDenies(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
+                                           const std::map<std::string, std::string>& basecamps);
 
 // The modules that a rule lets something control, by the name alone (G295). True: the next start takes the rule out where
 // the app is gone.

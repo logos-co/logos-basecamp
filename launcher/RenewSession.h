@@ -69,7 +69,8 @@ private:
     // Keeps the descriptions of the package's contracts in the session: a rule may name them when another package runs it.
     bool keepContracts(const ForOwnRules& own, std::map<std::string, std::string>& roots, std::string* why);
     // The facts for the shell. What a person should know of them goes into `said`, by what the facts of the start before say.
-    Bytes tellOwnRules(const Renewal& plan, std::vector<std::string>& said) const;
+    // `listIsThere`: the list of the session's apps.
+    Bytes tellOwnRules(const Renewal& plan, bool listIsThere, std::vector<std::string>& said) const;
 
     std::filesystem::path session_;
     std::string logosctl_;

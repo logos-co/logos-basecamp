@@ -10,7 +10,7 @@ function title(facts) {
     const gone = apps.filter(a => a.stay + a.wait > 0).length
     if (gone > 0 && gone === apps.length)
         return gone === 1 ? qsTr("One of your apps is not installed, but has rules") : qsTr("%1 apps are not installed, but have rules").arg(gone)
-    return apps.length + (facts.asBefore || 0) + (facts.refused || 0) > 0 ? qsTr("Some of your own rules do less than they say") : qsTr("Your own rules")
+    return apps.length + (facts.asBefore || 0) + (facts.refused || 0) + (facts.unmatched || 0) > 0 ? qsTr("Some of your own rules do less than they say") : qsTr("Your own rules")
 }
 
 // Two sentences at most for one app: what forbids, and what allows.
@@ -37,7 +37,8 @@ function lines(facts, most) {
     if (!facts || facts.readable === undefined)
         return []
     if (facts.readable === false)
-        return [qsTr("Basecamp cannot read what your rules cover. An app that you install now opens after a restart of Basecamp.")]
+        return [facts.allWait ? qsTr("Basecamp cannot read what your rules cover. Your apps open after a restart of Basecamp.")
+                              : qsTr("Basecamp cannot read what your rules cover. An app that you install now opens after a restart of Basecamp.")]
     const out = []
     const apps = facts.apps || []
     const shown = apps.slice(0, most > 0 ? most : apps.length)
@@ -50,6 +51,9 @@ function lines(facts, most) {
     if (facts.refused > 0)
         out.push(facts.refused === 1 ? qsTr("logosd does not take one of your rules, so it does not hold.")
                                      : qsTr("logosd does not take %1 of your rules, so they do not hold.").arg(facts.refused))
+    if (facts.unmatched > 0)
+        out.push(facts.unmatched === 1 ? qsTr("One of your rules forbids something about a contract that none of your apps has. It holds no app back. logs/launcher.log names the contract.")
+                                       : qsTr("%1 of your rules forbid something about a contract that none of your apps has. They hold no app back. logs/launcher.log names the contracts.").arg(facts.unmatched))
     if (facts.taken > 0)
         out.push(facts.taken === 1 ? qsTr("A rule that forbids something was set by hand. It is in own-changes now, and holds.")
                                    : qsTr("%1 rules that forbid something were set by hand. They are in own-changes now, and hold.").arg(facts.taken))

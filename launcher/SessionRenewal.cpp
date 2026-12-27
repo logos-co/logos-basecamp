@@ -425,10 +425,9 @@ std::string findOwnRules(const RenewalInput& in, const Value& held, const std::v
     std::set<std::uint64_t> oneVersion;
     for (const OwnLine& l : own.lines)
         if (l.oneVersion) oneVersion.insert(l.number);
-    // Also for a name that nothing here knows any more: the app may be there, with a contract that nobody can read.
-    if (std::any_of(own.lines.begin(), own.lines.end(), [](const OwnLine& l) {
-            return !l.names.empty() || std::any_of(l.faults.begin(), l.faults.end(), [](const OwnLine::Fault& f) { return f.kind == "unknown"; });
-        })) {
+    // Also for a line in which the reader finds no app's name: it can have a contract by its root alone, or a name that nothing
+    // here knows any more, and the app may be there, with a contract that nobody can read.
+    if (!own.lines.empty()) {
         auto apps = in.apps ? in.apps(now, &why) : std::vector<KnownApp>{};
         if (!apps) return unreadable();
         own.apps = std::move(*apps);
@@ -887,6 +886,7 @@ Renewal planRenewal(const RenewalInput& in) {
         }
         out.follow = in.own.has_value();
         out.denied = deniedContracts(out.own.given, out.apps, out.follow);
+        out.unmatched = unmatchedDenies(out.own.given, out.apps, in.contracts);
         for (const KnownApp& a : out.apps)
             for (const auto& [name, root] : a.contracts)
                 if (const auto it = out.denied.find(name); a.there && it != out.denied.end() && it->second.count(root) == 0u)

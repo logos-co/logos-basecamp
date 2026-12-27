@@ -323,3 +323,47 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   said above for `José Núñez`, and all eight modules are ready in a plain folder.
 - **Status:** built. Open until core's and logosd's programs have the manifest: then the list of `ucrt-gate` gets empty, and
   the same script passes without `-ManifestsBeside`.
+
+### G1470: A rule of the person's that nobody can match, and an app that it could be for
+- **Kind:** decision (planning, 2026-12-27, after Fable's review of the hold, HD-1 and HD-2) · **Specs:** none.
+- **Why:** a rule names a contract by its root. Which app has that root stands in the session's list of apps
+  (`known-apps.cbor`), and what the rules cover in the shell's facts (`own-changes-state.cbor`). Without the reader of
+  `own-changes`, as on Windows today, both decide whether an app that a rule forbids something stays closed. What an app
+  writes into its own record must not decide it.
+- **Decision.**
+  - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
+    start, until the rule is taken out or given again for that version.
+  - Facts that are there and cannot be read hold every app until the next start, which writes them again. Facts that are
+    not there hold what is installed in this run, as before.
+  - The list may have 4 MiB, and one app in it 256 modules with names as long as the Package Manager takes them. What does
+    not fit is not written, so the shell can always read again what it wrote. The oldest version that is gone goes first,
+    but none with a contract that a rule names.
+  - A rule for a contract that no app of the list has is named at each start in `logs/launcher.log`, with the root. An app
+    that is not in the list does not open while there is such a rule.
+  - Where the list is there and cannot be used, and there is such a rule, Basecamp does not start. The message names the
+    rule and both ways out.
+- **Verification:** `tst_known_apps`, `tst_session_renewal` and `tst_own_rules_news`, on Linux, macOS and Windows.
+- **Status:** built.
+
+### G1471: What the Windows package has to hold for apps
+- **Kind:** decision (planning, 2026-12-27) · **Specs:** none.
+- **Why:** the launcher leaves out a built-in module that is not in the package, without a word. A package without the
+  download module or a manager would come up and look right.
+- **Decision.** The Windows package has `https_fetch_module`, `intents_module`, the App Manager and the Package Manager,
+  built with the package's own compiler. `ucrt-gate` names each file that they need, with the digest of each manager's
+  program, and the build fails without one.
+- **Status:** built.
+
+### G1472: Whose the session's files are, on Windows
+- **Kind:** decision (planning, 2026-12-27, RM-1 of the review of the rules reader) · **Specs:** none.
+- **Why:** Windows has no mode that says who may write to a file. A folder that others can write must not be made private
+  without a word and then be trusted, since what they put there stays.
+- **Decision.**
+  - The launcher gives an access list to what it makes itself. An empty folder that others can write is made anew.
+  - A folder with something in it that others can write, or that another account owns, is refused, with the commands that
+    cure it. One that others may only read is narrowed, since nobody else can have written there.
+  - Of a link both count: the link itself and what it leads to.
+  - The launcher and the shell read the two files of G1470 only where this account alone can change the file and its
+    folder. SYSTEM, Administrators and TrustedInstaller are no others: they have every right on the computer anyway.
+- **Verification:** `tst_launcher_parts` and `tst_own_rules_reader`, on Windows.
+- **Status:** built.

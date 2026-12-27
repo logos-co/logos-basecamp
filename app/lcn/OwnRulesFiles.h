@@ -30,6 +30,10 @@ inline constexpr const char* kKnownApps = "known-apps.cbor";
 inline constexpr const char* kState = "own-changes-state.cbor";
 inline constexpr const char* kContracts = "known-contracts";
 inline constexpr std::size_t kMostBytes = 1u << 20u;
+// The list may be larger. Whoever makes an app decides what stands in it, so what one app can add has a bound too: the names
+// are as long as the Package Manager lets them be, and that bound has no number of modules. With both, no app can make
+// the list unreadable. A new form of it has to read this one: where it cannot be read, a start can end (RenewSession.h).
+inline constexpr std::size_t kMostListBytes = 4u << 20u, kMostModules = 256u, kLongestModule = 64u, kLongestPackage = 128u;
 
 // One app by one package, version and key. An app stays in the list when it is gone.
 struct SeenApp {
@@ -39,6 +43,7 @@ struct SeenApp {
     std::vector<std::string> modules;
     std::map<std::string, std::string> contracts;   // by the name of the module that provides it: the root in hex
     bool operator==(const SeenApp&) const = default;
+    bool fitsTheList() const;
 };
 Bytes encodeApps(const std::vector<SeenApp>& apps);
 std::optional<std::vector<SeenApp>> decodeApps(std::span<const std::uint8_t> bytes);
@@ -60,6 +65,7 @@ struct State {
         std::map<std::string, ForApp> apps;
         std::uint32_t asBefore = 0;   // this version cannot read them any more, and what they gave last holds
         std::uint32_t refused = 0;    // logosd's check does not take them
+        std::uint32_t unmatched = 0;  // they forbid something about a contract that no app of the list has: they hold none back
         bool operator==(const Lasting&) const = default;
     };
     std::string at;   // when; it tells one start from another
@@ -82,8 +88,9 @@ Bytes encodeState(const State& state);
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes);
 
 enum class Found { Yes, No, Unfit };
-// `why` has the path in it. On Windows the folder's access list stands in for the rights and the owner.
-Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why);
+// `why` has the path in it. On Windows the access lists stand in for the rights: no other account can change the file or its
+// folder, but one that may read them does no harm.
+Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why, std::size_t most = kMostBytes);
 
 // The root of the contract that a description (`.lcnbd`) is of, in hex, as the file says it.
 std::optional<std::string> primaryRoot(std::span<const std::uint8_t> description);

@@ -8,10 +8,7 @@
 #include <utility>
 
 #if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
+#include "OwnAccess.h"
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -87,6 +84,13 @@ Value texts(const auto& all) {
 
 }  // namespace
 
+bool SeenApp::fitsTheList() const {
+    const auto isShort = [](const std::string& name) { return name.size() <= kLongestModule; };
+    return package.size() <= kLongestPackage && version.size() <= kLongestPackage && modules.size() <= kMostModules &&
+           contracts.size() <= kMostModules && std::all_of(modules.begin(), modules.end(), isShort) &&
+           std::all_of(contracts.begin(), contracts.end(), [&isShort](const auto& c) { return isShort(c.first); });
+}
+
 Bytes encodeApps(const std::vector<SeenApp>& apps) {
     std::vector<Value> all;
     for (const SeenApp& a : apps) {
@@ -143,13 +147,14 @@ Bytes encodeState(const State& s) {
         entry("gone", Value::uint(s.gone)),
         entry("refused", Value::uint(s.lasting.refused)),
         entry("taken", Value::uint(s.taken)),
+        entry("unmatched", Value::uint(s.lasting.unmatched)),
     }));
 }
 
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     const auto v = logos::sdk::cbor::decode(bytes);
     if (!v) return std::nullopt;
-    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "refused", "taken"});
+    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "refused", "taken", "unmatched"});
     file.require(file.count("form") == kForm);
     State s;
     s.at = file.text("at");
@@ -162,6 +167,7 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     }
     s.lasting.asBefore = file.count("as_before");
     s.lasting.refused = file.count("refused");
+    s.lasting.unmatched = file.count("unmatched");
     s.taken = file.count("taken");
     s.gone = file.count("gone");
     s.backAgain = file.count("back_again");
@@ -184,24 +190,45 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
 }
 
 #if defined(_WIN32)
-Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why) {
+Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why, std::size_t most) {
+    const access::Self self;
+    const auto notOurs = [&self, &why](const std::filesystem::path& what, HANDLE open, const char* kind) {
+        const auto rights = self.sid() ? access::accessOf(open, self.sid()) : access::Access{ERROR_ACCESS_DENIED, {}, {}, false};
+        if (rights.error != ERROR_SUCCESS) why = "the rights of " + what.string() + " cannot be read: Windows error " + std::to_string(rights.error);
+        else if (rights.othersCanChange()) why = what.string() + kind + " that this account alone can change (" + rights.who() + " can)";
+        else return false;
+        return true;
+    };
+    const auto notOpened = [&why](const std::filesystem::path& what) {
+        const DWORD e = ::GetLastError();
+        why = what.string() + " cannot be opened: Windows error " + std::to_string(e);
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? Found::No : Found::Unfit;
+    };
+    // Who can write into the folder can replace the file. Where the folder is a link, what it leads to counts.
+    const std::filesystem::path folder = file.parent_path();
+    const HANDLE f = ::CreateFileW(folder.wstring().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return notOpened(folder);
+    const bool unfit = notOurs(folder, f, " is not a folder");
+    ::CloseHandle(f);
+    if (unfit) return Found::Unfit;
     const HANDLE h = ::CreateFileW(file.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                    FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE) {
-        const DWORD e = ::GetLastError();
-        why = file.string() + " cannot be opened: Windows error " + std::to_string(e);
-        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? Found::No : Found::Unfit;
+    if (h == INVALID_HANDLE_VALUE) return notOpened(file);
+    if (notOurs(file, h, " is not a file")) {
+        ::CloseHandle(h);
+        return Found::Unfit;
     }
     BY_HANDLE_FILE_INFORMATION info{};
     const bool regular = ::GetFileType(h) == FILE_TYPE_DISK && ::GetFileInformationByHandle(h, &info) &&
                          (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE)) == 0;
-    Bytes all(kMostBytes + 1u);
+    Bytes all(most + 1u);
     std::size_t size = 0;
     bool read = regular;
     for (DWORD got = 1; read && got != 0 && size < all.size(); size += got)
         read = ::ReadFile(h, all.data() + size, static_cast<DWORD>(all.size() - size), &got, nullptr) != 0;
     ::CloseHandle(h);
-    if (!read || size > kMostBytes) {
+    if (!read || size > most) {
         why = file.string() + (!regular ? " is not a regular file" : !read ? " cannot be read" : " is too large");
         return Found::Unfit;
     }
@@ -210,7 +237,7 @@ Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& wh
     return Found::Yes;
 }
 #else
-Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why) {
+Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& why, std::size_t most) {
     const auto unfit = [&why](const std::filesystem::path& what, const std::string& how) {
         why = what.string() + how;
         return Found::Unfit;
@@ -226,7 +253,7 @@ Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& wh
         if (errno == ENOENT) return Found::No;
         return unfit(file, errno == ELOOP ? " is a link" : std::string(" cannot be opened: ") + std::strerror(errno));
     }
-    Bytes all(kMostBytes + 1u);
+    Bytes all(most + 1u);
     std::size_t size = 0;
     std::string wrong;
     if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) wrong = " is not a regular file";
@@ -239,7 +266,7 @@ Found readPrivate(const std::filesystem::path& file, Bytes& out, std::string& wh
         if (got > 0) size += static_cast<std::size_t>(got);
     }
     ::close(fd);
-    if (wrong.empty() && size > kMostBytes) wrong = " is larger than " + std::to_string(kMostBytes) + " bytes";
+    if (wrong.empty() && size > most) wrong = " is larger than " + std::to_string(most) + " bytes";
     if (!wrong.empty()) return unfit(file, wrong);
     all.resize(size);
     out = std::move(all);

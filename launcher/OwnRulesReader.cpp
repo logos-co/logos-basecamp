@@ -97,8 +97,9 @@ std::optional<std::vector<KnownApp>> OwnRulesReader::apps(const OwnNames& builtI
     Bytes bytes;
     std::vector<ownrules::SeenApp> seen;
     listFault_.clear();
-    const auto found = ownrules::readPrivate(session_ / ownrules::kKnownApps, bytes, listFault_);
-    if (found == ownrules::Found::No) listFault_.clear();
+    const auto found = ownrules::readPrivate(session_ / ownrules::kKnownApps, bytes, listFault_, ownrules::kMostListBytes);
+    listIsThere_ = found != ownrules::Found::No;
+    if (!listIsThere_) listFault_.clear();
     if (found == ownrules::Found::Yes) {
         if (auto all = ownrules::decodeApps(bytes)) seen = std::move(*all);
         else listFault_ = (session_ / ownrules::kKnownApps).string() + " has another form than this Logos Basecamp knows";

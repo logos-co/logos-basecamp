@@ -366,6 +366,8 @@ OwnRules ownRules(const OwnRulesInput& in) {
             // extend an earlier one, and the app then serves both.
             now.record.rules.clear();
             for (const Value& r : rules) now.record.rules.push_back(logos::sdk::cbor::encode(r));
+            now.former = rootsOf(last);
+            for (const std::string& root : rootsOf(now.record.rules)) now.former.erase(root);
             for (Bytes& r : last)
                 if (std::find(now.record.rules.begin(), now.record.rules.end(), r) == now.record.rules.end())
                     now.record.rules.push_back(std::move(r));
@@ -400,6 +402,34 @@ OwnRules ownRules(const OwnRulesInput& in) {
     return out;
 }
 
+namespace {
+
+std::vector<Bytes> deniesOf(const OwnRules::Given& g) {
+    std::vector<Bytes> denies;
+    std::copy_if(g.record.rules.begin(), g.record.rules.end(), std::back_inserter(denies), [](const Bytes& bytes) {
+        const auto rule = logos::sdk::cbor::decode(bytes);
+        return rule && textOf(rule->find("kind")) == "deny";
+    });
+    return denies;
+}
+
+}  // namespace
+
+std::vector<UnmatchedDeny> unmatchedDenies(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
+                                           const std::map<std::string, std::string>& basecamps) {
+    std::set<std::string> known;
+    for (const auto& [name, root] : basecamps) known.insert(root);
+    for (const KnownApp& a : apps)
+        for (const auto& [name, root] : a.contracts) known.insert(root);
+    std::vector<UnmatchedDeny> out;
+    for (const OwnRules::Given& g : given) {
+        if (g.record.leftOut || !g.contracts.empty()) continue;
+        for (const std::string& root : rootsOf(deniesOf(g)))
+            if (known.count(root) == 0u && g.former.count(root) == 0u) out.push_back({root, g.shown});
+    }
+    return out;
+}
+
 std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
                                                              bool follow) {
     std::map<std::string, std::string> nameOf;   // by root
@@ -408,11 +438,7 @@ std::map<std::string, std::set<std::string>> deniedContracts(const std::vector<O
     std::map<std::string, std::set<std::string>> out;
     for (const OwnRules::Given& g : given) {
         if (g.record.leftOut) continue;
-        std::vector<Bytes> denies;
-        std::copy_if(g.record.rules.begin(), g.record.rules.end(), std::back_inserter(denies), [](const Bytes& bytes) {
-            const auto rule = logos::sdk::cbor::decode(bytes);
-            return rule && textOf(rule->find("kind")) == "deny";
-        });
+        const std::vector<Bytes> denies = deniesOf(g);
         const auto roots = rootsOf(denies);
         if (!denies.empty())
             for (const std::string& name : g.contracts) out[name].insert(roots.begin(), roots.end());

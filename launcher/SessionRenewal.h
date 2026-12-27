@@ -101,6 +101,7 @@ struct Renewal {
     OwnRules own;
     bool follow = true;                    // the rules are made from the person's lines, so a version that comes later gets them
     std::map<std::string, std::set<std::string>> denied;   // deniedContracts()
+    std::vector<UnmatchedDeny> unmatched;  // unmatchedDenies()
     std::vector<KnownApp> apps;            // what the reader of the store and `known-apps` gave, if a line needed it
     std::vector<OwnBlock> addToOwn;
     std::vector<std::string> taken;        // the lines in it

@@ -311,6 +311,11 @@ Matches `launcher/main.cpp`:
 - **"One of your rules is for another version of …" (Windows):**
   - A rule that forbids something about an app names one version of the app's contract. On Linux and macOS each start makes it anew for the versions that came since. On Windows nothing does that yet, so an app that came with another version of its contract stays closed while the rule is there.
   - `logs\launcher.log` names the app, the contract and its root. While Basecamp runs, take the rule out (`logosctl --session-dir <dir> policy show`, then `policy remove-rule --index <n>`), or give it again for this version (`policy add-rule --kind deny … --contract <root>`). Then restart Basecamp.
+- **"A rule of yours forbids something about the contract …", or the same in Settings:**
+  - No app that this session has or had provides a contract with that root, so the rule holds no app back. Take it out, or give it again for the right contract. If the app is there and its rule is still wanted, the list of the session's apps (`known-apps.cbor`) lost the version that the rule is for.
+  - "The list of this session's apps is not used", and Basecamp does not start: with such a rule nobody can tell which app it is for. The message names the rule and both ways out.
+- **"Basecamp cannot read what your rules cover. Your apps open after a restart of Basecamp.":**
+  - Another version of Basecamp wrote `own-changes-state.cbor`, or the file is damaged. The next start writes it again.
 - **"The settings of … cannot be read":**
   - An update reads them before it changes anything, so that no restriction is lost. The message has `logosctl`'s reason; `logosctl --session-dir <dir> state show` gives the same answer.
 - **"logosd ended", after an update:**
