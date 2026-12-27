@@ -93,14 +93,14 @@ endif()
 add_test(NAME tst_launcher_parts COMMAND tst_launcher_parts)
 
 # 1b. tst_own_rules: the person's own access rules when apps come and go (pure C++)
-add_executable(tst_own_rules tst_own_rules.cpp ../../launcher/OwnRules.cpp)
+add_executable(tst_own_rules tst_own_rules.cpp ../../launcher/OwnRules.cpp ../../app/lcn/OwnRulesFiles.cpp)
 target_include_directories(tst_own_rules PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
 )
 target_link_libraries(tst_own_rules PRIVATE LogosSdk::sdk)
 if(WIN32)
-    target_link_libraries(tst_own_rules PRIVATE bcrypt)
+    target_link_libraries(tst_own_rules PRIVATE advapi32 bcrypt)
 endif()
 add_test(NAME tst_own_rules COMMAND tst_own_rules)
 

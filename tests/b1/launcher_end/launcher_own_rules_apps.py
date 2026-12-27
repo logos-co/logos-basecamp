@@ -21,6 +21,7 @@ from launcher_renew import LINK_META, configuration, instances, logged, modules,
 APPS, DRIVER = (os.path.abspath(a) for a in sys.argv[3:5])
 NAME, BACKEND, VIEW = "own-rules-probe", "intents_probe_backend", "intents_probe_view"
 FIRST, MORE, OTHERS = "1.0.0", "1.1.0", "1.2.0"   # MORE has another contract, OTHERS another key
+RENAMED, WORKER = "1.3.0", "intents_probe_worker"   # the first key's, and what its module is called
 RULE = "policy add-rule"
 ASKS = "--action=establish-route,renew-route,call --contract=intents_module"
 ALLOW = f"{RULE} --kind=allow --subject-module={BACKEND} {ASKS} --method=register_handler"
@@ -32,7 +33,7 @@ env["QT_FORCE_STDERR_LOGGING"] = "1"   # else Qt writes to the journal where the
 
 
 def prepared(session):
-    """A session that trusts both keys and has the three versions in its catalog."""
+    """A session that trusts both keys and has the four versions in its catalog."""
     starts(session, APP, 1)
     for key in ("one", "two"):
         with open(f"{APPS}/{key}.hex") as f:
@@ -81,22 +82,21 @@ def of(session, module):
     return next((m for m in modules(session).values() if m["module"] == module), None)
 
 
-def starts_backend(session):
-    session.ctl("module", "start", BACKEND, "--instance", of(session, BACKEND)["instance"])
-    until(30, "the app runs", lambda: of(session, BACKEND)["state"] == "ready", every=0.3)
+def starts_backend(session, module=BACKEND):
+    session.ctl("module", "start", module, "--instance", of(session, module)["instance"])
+    until(30, "the app runs", lambda: of(session, module)["state"] == "ready", every=0.3)
 
 
-def calls(session, method, request, *more):
-    return result(session, "call", BACKEND, method, "--instance", of(session, BACKEND)["instance"], *more,
-                  "--request", json.dumps(request))
+def calls(session, module, method, request):
+    return result(session, "call", module, method, "--instance", of(session, module)["instance"], "--request", json.dumps(request))
 
 
-def may_register(session):
+def may_register(session, module=BACKEND):
     """Whether intents_module answers the app's register_handler, which only a rule of the person's lets it do."""
-    if of(session, BACKEND)["state"] != "ready":
-        starts_backend(session)
-    number = calls(session, "ask", {"method": "register_handler", "intent": "basecamp.apps.launch"})["number"]
-    got = until(40, "the app's answer", lambda: (a := calls(session, "answer", {}))["done"] and a["number"] == number and a, every=0.3)
+    if of(session, module)["state"] != "ready":
+        starts_backend(session, module)
+    number = calls(session, module, "ask", {"method": "register_handler", "intent": "basecamp.apps.launch"})["number"]
+    got = until(40, "the app's answer", lambda: (a := calls(session, module, "answer", {}))["done"] and a["number"] == number and a, every=0.3)
     print(f"   register_handler: {got['stage']}: {got['text'][:120]}")
     assert got["stage"] == "answer" or got["text"].startswith("NOT_AUTHORISED"), got
     return got["stage"] == "answer"
@@ -110,11 +110,11 @@ def own_roots(session):
                 yield name.removesuffix(".lcnbd")
 
 
-def may_ask(session, answered, root=None):
+def may_ask(session, answered, root=None, module=BACKEND):
     """Whether logosctl's own call of the app's method, by this contract, is answered."""
-    if of(session, BACKEND)["state"] != "ready":
-        starts_backend(session)
-    code = session.ctl("call", BACKEND, "answer", "--instance", of(session, BACKEND)["instance"],
+    if of(session, module)["state"] != "ready":
+        starts_backend(session, module)
+    code = session.ctl("call", module, "answer", "--instance", of(session, module)["instance"],
                        *(("--contract", root) if root else ()), "--request", "{}", check=False)
     assert code == (0 if answered else 4), f"exit {code} for {root}: {session.told}"   # 4: NOT_AUTHORISED
 
@@ -132,7 +132,7 @@ def shell_said(session, words):
                if os.path.isfile(f))
 
 
-def opens(session):
+def opens(session, backend=BACKEND):
     if sys.platform == "darwin":   # there the person is asked first whether the app may share Basecamp's window
         before = shell_said(session, "of your rules is for " + NAME)
         clicks(session)
@@ -140,14 +140,14 @@ def opens(session):
         assert shell_said(session, "of your rules is for " + NAME) == before, "the app is held back"
         return
     clicks(session)
-    until(40, "the app opens", lambda: of(session, VIEW)["state"] == "ready" and of(session, BACKEND)["state"] == "ready", every=0.5)
+    until(40, "the app opens", lambda: of(session, VIEW)["state"] == "ready" and of(session, backend)["state"] == "ready", every=0.5)
 
 
-def is_held(session, words="One of your rules is for own-rules-probe. Restart Basecamp to open it."):
+def is_held(session, words="One of your rules is for own-rules-probe. Restart Basecamp to open it.", backend=BACKEND):
     before = shell_said(session, words)
     clicks(session)
     until(20, "the shell says why", lambda: shell_said(session, words) > before, every=0.3)
-    assert all(of(session, m)["state"] == "unloaded" for m in (BACKEND, VIEW)), modules(session)
+    assert all(of(session, m)["state"] == "unloaded" for m in (backend, VIEW)), modules(session)
 
 
 @contextlib.contextmanager
@@ -273,6 +273,54 @@ def test():
         with running(session, APP):         # and it was the rule that refused
             may_ask(session, True, *(roots - old))
 
+    @step("a deny that names the app's module: with another name for it the app does not open, and the line for its package goes on")
+    def _(session):
+        by_package = f"{RULE} --kind=allow --subject-package={NAME} {ASKS} --method=register_handler"
+        forbid = FORBID.replace("cancel_intent", "register_handler")
+        renamed = "One of your rules is for a module that own-rules-probe had in another version."
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        write(session, by_package)
+        with running(session, APP):
+            assert may_register(session), "the app may not, without a deny"
+        write(session, by_package, forbid)
+        with running(session, APP):
+            assert not may_register(session)
+            opens(session)
+        with running(session, APP):                       # a new start: on macOS the question of opens() still waits in that one
+            remove(session, FIRST)
+            install(session, RENAMED)
+            is_held(session, renamed, WORKER)
+            for words in (f"The rule is for the module: {BACKEND}", f"This version has: {VIEW}, {WORKER}"):
+                assert shell_said(session, words), words
+        with running(session, APP):                       # a start makes the rules anew, and none covers it
+            is_held(session, renamed, WORKER)
+            starts_backend(session, WORKER)               # the person's own door shows what the hold is for
+            assert may_register(session, WORKER), "the deny by the former name covers the new one: nothing had to be held"
+        lines = logged(session)
+        lasting = lines[max(i for i, line in enumerate(lines) if line.startswith("This one is for all of")) + 1].strip()
+        assert shell_said(session, "whatever its modules are called: " + lasting), "the window has another line than the launcher"
+        print("   the log's line:", lasting)
+        assert lasting == forbid.replace(f"--subject-module={BACKEND}", f"--subject-package={NAME}"), lasting
+        write(session, by_package, lasting)
+        with running(session, APP):
+            opens(session, WORKER)
+            assert not may_register(session, WORKER), "the line for the package does not hold"
+        # Where the app is asked, and where it is started, a package's name holds for whatever module it has too.
+        write(session, f"{RULE} --kind=deny --subject-instance=lcn_call --action=call --contract={WORKER} --provider-package={NAME}")
+        with running(session, APP):
+            may_ask(session, False, module=WORKER)
+        write(session, f"{RULE} --kind=deny --subject-instance=logosctl --scope=module-execution --action=start --target-package={NAME}")
+        with running(session, APP):
+            assert of(session, WORKER)["state"] == "unloaded"
+            session.ctl("module", "start", WORKER, "--instance", of(session, WORKER)["instance"], check=False)
+            print("   start, forbidden:", session.told.strip()[-200:])
+            assert of(session, WORKER)["state"] == "unloaded", "started all the same"
+        write(session)
+        with running(session, APP):
+            may_ask(session, True, module=WORKER)
+
     @step("an update of Basecamp with an app and its rules: the rules hold for the new parts, and the app opens")
     def _(session):
         prepared(session)
@@ -305,17 +353,20 @@ def test():
         with running(session, package(2)):   # and with the rule again
             opens(session)
 
-    @step("without the facts of the start, or with some that others can write, an app of this run does not open")
+    @step("without the facts of the start an app of this run does not open, and with some that others can write none does")
     def _(session):
         prepared(session)
         facts = path(session, "own-changes-state.cbor")
         words = "Basecamp cannot see whether one of your rules is for own-rules-probe."
-        for spoil in (f"os.chmod({facts!r}, 0o666)", f"os.remove({facts!r})"):
+        for spoil, none_opens in ((f"os.chmod({facts!r}, 0o666)", True), (f"os.remove({facts!r})", False)):
             with before_logosd(spoil), running(session, APP):
                 install(session, FIRST)
                 is_held(session, words)
             with before_logosd(spoil), running(session, APP):
-                opens(session)              # it was there at the start
+                if none_opens:
+                    is_held(session, words)
+                else:
+                    opens(session)          # it was there at the start
             with running(session, APP):
                 remove(session, FIRST)
 

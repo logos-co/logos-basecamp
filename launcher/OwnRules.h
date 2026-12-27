@@ -138,14 +138,25 @@ struct LostContract {
 };
 std::vector<LostContract> lostContracts(const std::vector<KnownApp>& apps, const std::map<std::string, std::set<std::string>>& denied);
 
-// A deny on a contract that neither an app nor this Basecamp has, as far as anybody here knows, and that has no name either.
-// It holds back no app of the list, since nobody can tell which one it is for. An app that is not in the list stays closed.
+// The modules that a deny names, each with the first rule for it, and the same question about them. `notApps`: the modules of this
+// Basecamp and of the system. No app may have the name of one.
+std::vector<ownrules::ModuleDeny> deniedModules(const std::vector<OwnRules::Given>& given, const std::set<std::string>& notApps);
+struct LostModule {
+    std::string package;
+    ownrules::ModuleDeny deny;
+    std::vector<std::string> names;
+};
+std::vector<LostModule> lostModules(const std::vector<KnownApp>& apps, const std::vector<ownrules::ModuleDeny>& denied);
+
+// A deny on a contract or a module that neither an app nor this Basecamp has, as far as anybody here knows. It holds back no app
+// of the list, since nobody can tell which one it is for. An app that is not in the list stays closed.
 struct UnmatchedDeny {
-    std::string root;    // of the contract, in hex
+    std::string what;    // "contract " and its root in hex, or "module " and its name
     std::string shown;   // the rule in words
 };
+// `basecamps`: the contracts of this Basecamp, by name.
 std::vector<UnmatchedDeny> unmatchedDenies(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
-                                           const std::map<std::string, std::string>& basecamps);
+                                           const std::map<std::string, std::string>& basecamps, const std::set<std::string>& notApps);
 
 // The modules that a rule lets something control, by the name alone (G295). True: the next start takes the rule out where
 // the app is gone.

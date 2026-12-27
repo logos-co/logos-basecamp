@@ -146,7 +146,8 @@ std::optional<std::vector<Installed>> readInstalled(const fs::path& pmState, std
     return out;
 }
 
-std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now, const std::set<std::string>& keep) {
+std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector<Installed>& now, const std::set<std::string>& keep,
+                                   const std::vector<ModuleDeny>& denied) {
     std::vector<SeenApp> before = known;
     for (SeenApp& a : known) a.installed = false;
     for (const Installed& one : now) {
@@ -163,8 +164,9 @@ std::vector<SeenApp> withInstalled(std::vector<SeenApp> known, const std::vector
         if (there != known.end()) known.erase(there);
         known.push_back(one.app);
     }
-    const auto mayGo = [&keep](const SeenApp& a) {
-        return !a.installed && std::none_of(a.contracts.begin(), a.contracts.end(), [&keep](const auto& c) { return keep.count(c.second) != 0u; });
+    const auto mayGo = [&keep, &denied](const SeenApp& a) {
+        return !a.installed && !moduleLost(a.package, a.signer, a.modules, {}, denied) &&
+               std::none_of(a.contracts.begin(), a.contracts.end(), [&keep](const auto& c) { return keep.count(c.second) != 0u; });
     };
     std::size_t size = encodeApps(known).size();
     std::erase_if(known, [&](const SeenApp& a) {   // the oldest first
@@ -244,7 +246,7 @@ void KnownApps::lookLocked() {
     std::set<std::string> keep;
     if (m_facts)
         for (const auto& [name, roots] : m_facts->denied) keep.insert(roots.begin(), roots.end());
-    auto next = withInstalled(std::move(known), m_installed, keep);
+    auto next = withInstalled(std::move(known), m_installed, keep, m_facts ? m_facts->modules : std::vector<ModuleDeny>{});
     const Bytes list = encodeApps(next);
     // Nobody could read it. The one that is there stays, and what it lacks is not listed.
     if (list.size() > kMostListBytes) unlisted = "The list of apps is full, so it does not take a new one: " + file.string();
@@ -261,7 +263,8 @@ void KnownApps::lookLocked() {
 
 KnownApps::Answer KnownApps::held(const std::string& package, const std::string& version, const std::string& module) {
     std::lock_guard<std::mutex> lock(m_mu);
-    if (!m_kept || (m_facts && m_facts->denied.empty() && m_facts->lasting.unmatched == 0u)) return {};   // no rule is about a contract of an app
+    // No rule is about an app.
+    if (!m_kept || (m_facts && m_facts->denied.empty() && m_facts->modules.empty() && m_facts->lasting.unmatched == 0u)) return {};
     lookLocked();
     Answer out;
     std::string found;
@@ -284,12 +287,14 @@ KnownApps::Answer KnownApps::held(const std::string& package, const std::string&
         // No start helps here, so it comes before what a start can cure.
         for (const SeenApp& a : m_listed) {
             if (a.package != one.app.package || a.signer != one.app.signer) continue;
-            const auto lost = namesLost(a.contracts, one.app.contracts, m_facts->denied);
-            if (lost.empty()) continue;
-            const auto rule = m_facts->rules.find(lost.front());
-            out = {Held::Renamed, one.app.package, lost.front(), rule == m_facts->rules.end() ? std::string() : rule->second, {}};
-            for (const auto& [name, root] : one.app.contracts) out.names.push_back(name);
-            return out;
+            if (const auto lost = namesLost(a.contracts, one.app.contracts, m_facts->denied); !lost.empty()) {
+                const auto rule = m_facts->rules.find(lost.front());
+                out = {Held::Renamed, one.app.package, lost.front(), rule == m_facts->rules.end() ? std::string() : rule->second};
+                for (const auto& [name, root] : one.app.contracts) out.names.push_back(name);
+                return out;
+            }
+            if (const ModuleDeny* d = moduleLost(a.package, a.signer, a.modules, one.app.modules, m_facts->modules))
+                return {Held::Renamed, one.app.package, d->module, d->rule, one.app.modules, true, forThePackage(d->rule, d->module, one.app.package)};
         }
         for (const auto& [name, root] : one.app.contracts) {
             const auto covered = m_facts->denied.find(name);

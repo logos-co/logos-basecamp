@@ -254,6 +254,34 @@ void whatIsAdded() {
     EQ(*standin::Program::file((f.dir / "own-changes").string()), std::string("# another\n"));
 }
 
+// The line for a whole package, from one that names a module of it.
+void theLineForThePackage() {
+    const std::string start = "policy add-rule --kind=deny ";
+    const auto line = [&start](const std::string& rest, const std::string& package = "logos-chat-ui") {
+        const std::string all = logos::ownrules::forThePackage(start + rest, "chat", package);
+        assert(all.empty() || all.rfind(start, 0) == 0);
+        return all.empty() ? all : all.substr(start.size());
+    };
+    EQ(line("--subject-module=chat --action=call --contract=intents_module"), "--subject-package=logos-chat-ui --action=call --contract=intents_module");
+    EQ(line("--subject-module chat --action call --contract chat"), "--subject-package=logos-chat-ui --action call --contract chat");
+    EQ(line("--contract=x --provider-module=chat"), "--contract=x --provider-package=logos-chat-ui");
+    for (const char* target : {"--target-module=chat", "--module=chat", "--module chat"})
+        EQ(line(std::string("--scope=module-execution --action=start ") + target), "--scope=module-execution --action=start --target-package=logos-chat-ui");
+    // The line has the package already, in one place or in both.
+    EQ(line("--subject-module=chat --subject-package=logos-chat-ui"), "--subject-package=logos-chat-ui");
+    EQ(line("--subject-module=chat --provider-module=chat"), "--subject-package=logos-chat-ui --provider-package=logos-chat-ui");
+    // Runtime Control takes modules alone as its targets. It can still be asked by a package.
+    EQ(line("--subject-module=chat --scope=runtime-control --method=stop_module"),
+       "--subject-package=logos-chat-ui --scope=runtime-control --method=stop_module");
+    for (const char* none : {"--scope=runtime-control --method=stop_module --target-module=chat", "--target-module chat --scope runtime-control",
+                             "--subject-module=chat,mail", "--subject-module=mail", "--subject-module=chatter", "--subject-instance=chat",
+                             "--subject-module=\"chat\"", "--subject-module=chat --provider-module=chat,mail", "--subject-module"})
+        EQ(line(none), "");
+    // A rule without a line, and a package's name that would be more than a word of it.
+    EQ(logos::ownrules::forThePackage("{\"kind\":\"deny\",\"subject\":{\"modules\":[\"chat\"]}}", "chat", "logos-chat-ui"), "");
+    for (const char* package : {"", "a b", "a\n", "a\" --kind=allow"}) EQ(line("--subject-module=chat", package), "");
+}
+
 void theFiles() {
     const std::vector<SeenApp> apps{{"chat", "1", kKey, true, {"chat_ui"}, {{"chat_ui", root(8)}}}, {"dev", "2", "", false, {}, {}}};
     assert(logos::ownrules::decodeApps(logos::ownrules::encodeApps(apps)) == apps);
@@ -267,6 +295,7 @@ void theFiles() {
     s.backAgain = 12;
     s.denied["chat_ui"] = {root(8), root(9)};
     s.controlled = {{"chat_ui", true}, {"mail", false}};
+    s.modules = {{"chat_ui", "", "", "a rule"}, {"mail", "mail-app", kKey, ""}};
     for (const bool follow : {true, false}) {
         s.follow = follow;
         assert(logos::ownrules::decodeState(logos::ownrules::encodeState(s)) == s);
@@ -278,7 +307,7 @@ void theFiles() {
         return logos::sdk::cbor::encode(v);
     };
     const std::vector<std::function<void(Value&)>> both{
-        [](Value& v) { *v.find_mut("form") = Value::uint(2u); },
+        [](Value& v) { *v.find_mut("form") = Value::uint(3u); },
         [](Value& v) { v.entries().push_back(Entry{Value::text("more"), Value::uint(1u)}); },
         [](Value& v) { v.entries().pop_back(); },
         [](Value& v) { v = Value::array({}); },
@@ -298,6 +327,18 @@ void theFiles() {
     assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [](Value& v) { *v.find_mut("follow") = Value::uint(0u); })));
     for (const Entry& bad : {Entry{Value::text("mail"), Value::uint(1u)}, Entry{Value::text(""), Value::boolean(true)}})
         assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [&bad](Value& v) { *v.find_mut("controlled") = Value::map({bad}); })));
+
+    for (const std::function<void(Value&)>& by : std::vector<std::function<void(Value&)>>{
+             [](Value& d) { *d.find_mut("signer") = Value::text("aa"); }, [](Value& d) { *d.find_mut("module") = Value::text(""); },
+             [](Value& d) { d.entries().pop_back(); }, [](Value& d) { *d.find_mut("rule") = Value::uint(1u); }})
+        assert(!logos::ownrules::decodeState(edited(logos::ownrules::encodeState(s), [&by](Value& v) { by(v.find_mut("modules")->items().front()); })));
+    // What another version wrote, which had no such list: it is not read as "no rule names a module". The list of the apps has kept its form.
+    const Bytes facts = logos::ownrules::encodeState(s), list = logos::ownrules::encodeApps(apps);
+    const auto without = [](Value& v) { std::erase_if(v.entries(), [](const Entry& e) { return e.key.text_view() == "modules"; }); };
+    assert(!logos::ownrules::decodeState(edited(facts, without)));
+    assert(!logos::ownrules::decodeState(edited(facts, [&without](Value& v) { without(v), *v.find_mut("form") = Value::uint(1u); })));
+    assert(!logos::ownrules::decodeState(edited(facts, [](Value& v) { *v.find_mut("form") = Value::uint(1u); })));
+    assert(logos::sdk::cbor::decode(list)->find("form")->arg() == 1u);
 
     Folder f;
     Bytes out;
@@ -363,6 +404,7 @@ int main() {
     moreVersionsThanTheReaderTakes();
     wordsAndRules();
     whatIsAdded();
+    theLineForThePackage();
     theFiles();
     std::cout << "tst_own_rules_reader: ALL PASSED\n";
 }

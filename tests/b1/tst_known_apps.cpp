@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using namespace logos::ownrules;
@@ -106,9 +107,11 @@ struct Session {
         for (const auto& [name, roots] : denied) s.rules[name] = "the rule for " + name;
         s.follow = follow;
         s.lasting.unmatched = unmatched;
+        s.modules = modules;
         put(dir / kMark, {1});
         put(dir / kState, encodeState(s));
     }
+    std::vector<ModuleDeny> modules;   // that the rules name, for the next rules()
     KnownApps apps(std::int64_t runSince) {
         return KnownApps(dir, pm, runSince,
                          [this](const fs::path& p, const Bytes& b) {
@@ -392,7 +395,7 @@ void anAppWithAnotherNameForIt() {
         for (const std::int64_t since : {std::int64_t(0), nowMs() + 60'000}) {
             runSince = since;
             const auto a = held();
-            assert(a.held == Held::Renamed && a.package == app && a.contract == "chat" && a.rule == "the rule for chat");
+            assert(a.held == Held::Renamed && a.package == app && !a.module && a.name == "chat" && a.rule == "the rule for chat" && a.lasting.empty());
             assert(a.names == std::vector<std::string>{"chat2"});
             for (const char* module : {"chat2", "chat2_view"}) assert(held("", module).held == Held::Renamed);
         }
@@ -430,6 +433,74 @@ void anAppWithAnotherNameForIt() {
     }
 }
 
+// The same where the rule names a module, also one without a contract.
+void anAppWithAnotherNameForAModule() {
+    const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call --contract=intents_module";
+    for (const bool follow : {true, false}) {
+        Session s;
+        std::int64_t runSince = 0;
+        const auto held = [&](const std::string& package = "logos-chat-ui", const std::string& module = "chat2") {
+            return s.apps(runSince).held(package, package.empty() ? "" : "2.0.0", module);
+        };
+        const auto rules = [&](std::vector<ModuleDeny> named) {
+            s.modules = std::move(named);
+            s.rules({}, follow);
+        };
+        rules({{"chat", "", "", line}});
+        s.install(app, "1.0.0", "chat", 8);
+        assert(s.apps(runSince).held(app, "1.0.0", "chat").held == Held::No);
+        s.update(app, "2.0.0", "chat2", 9);
+        for (const std::int64_t since : {std::int64_t(0), nowMs() + 60'000}) {
+            runSince = since;
+            const auto a = held();
+            assert(a.held == Held::Renamed && a.module && a.package == app && a.name == "chat" && a.rule == line);
+            assert(a.names == (std::vector<std::string>{"chat2", "chat2_view"}));
+            EQ(a.lasting, "policy add-rule --kind=deny --subject-package=logos-chat-ui --action=call --contract=intents_module");
+            for (const char* module : {"chat2", "chat2_view"}) assert(held("", module).held == Held::Renamed);
+        }
+        // What the rule asks for beside the name: it is not for an app that it never held for.
+        for (const auto& [package, signer, is] : std::vector<std::tuple<std::string, std::string, Held>>{
+                 {app, "", Held::Renamed}, {"mail", "", Held::No}, {"", kKey, Held::Renamed}, {"", kOtherKey, Held::No}, {app, kOtherKey, Held::No}}) {
+            rules({{"chat", package, signer, line}});
+            assert(held().held == is);
+        }
+        // Too long for the facts: the name is there all the same.
+        rules({{"chat", "", "", ""}});
+        assert(held().held == Held::Renamed && held().rule.empty() && held().lasting.empty());
+        // The view has no contract.
+        rules({{"chat_view", "", "", line}});
+        assert(held().held == Held::Renamed && held().name == "chat_view");
+        // The person changes the line, or takes it out.
+        rules({{"chat2", "", "", line}});
+        assert(held().held == Held::No);
+        rules({});
+        assert(held().held == Held::No);
+        rules({{"chat", "", "", line}});
+
+        // A version that has the former name and one more. The rule is for that name and no other.
+        s.update(app, "2.0.0", "chat", 8, kKey, {"chat2"});
+        assert(held().held == Held::No);
+        // Another publisher's app of that package. Where the key is not known, it can be the same one.
+        s.update(app, "2.0.0", "chat2", 9, kOtherKey);
+        assert(held().held == Held::No);
+        // Both are lost: the contract comes first, since the line for the package does not cure that one.
+        s.update(app, "2.0.0", "chat2", 9);
+        s.modules = {{"chat", "", "", line}};
+        s.rules({{"chat", {root(8)}}}, follow);
+        assert(held().held == Held::Renamed && !held().module);
+        rules({{"chat", "", "", line}});
+        assert(held().module);
+        fs::remove(s.dir / kKnownApps);   // the limit, as for a contract
+        assert(held().held == Held::No);
+    }
+    // The version that the rule is for stays in the list, however full that is.
+    std::vector<SeenApp> known;
+    for (int i = 0; i < 120; ++i) known.push_back(large(i));
+    known[2].modules.back() = "chat";
+    const auto has = [&known](const std::vector<SeenApp>& all) { return std::find(all.begin(), all.end(), known[2]) != all.end(); };
+    assert(!has(withInstalled(known, {})) && has(withInstalled(known, {}, {}, {{"chat", "", "", ""}})));
+}
+
 }  // namespace
 
 int main() {
@@ -439,5 +510,6 @@ int main() {
     anAppThatIsTooLarge();
     whichAppIsHeld();
     anAppWithAnotherNameForIt();
+    anAppWithAnotherNameForAModule();
     std::cout << "tst_known_apps: ALL PASSED\n";
 }

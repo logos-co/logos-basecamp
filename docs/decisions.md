@@ -326,7 +326,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 
 ### G1470: A rule of the person's that nobody can match, and an app that it could be for
 - **Kind:** decision (planning, 2026-12-27, after Fable's review of the hold, HD-1 and HD-2) · **Specs:** none.
-- **Why:** a rule names a contract by its root. Which app has that root stands in the session's list of apps
+- **Why:** a rule names a contract by its root, and an app by the name of its module. Which app has that root stands in the session's list of apps
   (`known-apps.cbor`), and what the rules cover in the shell's facts (`own-changes-state.cbor`). Without the reader of
   `own-changes`, as on Windows today, both decide whether an app that a rule forbids something stays closed. What an app
   writes into its own record must not decide it.
@@ -336,18 +336,28 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     none of that name. That is so on every system, over each start, until the person changes the rule or takes it out. The
     window and `logs/launcher.log` name the rule, the former name and the present ones. The same package with another key is
     another app.
+  - The same holds for a rule that forbids something and names a module of the app: as the one that asks, that is asked, that is
+    started or stopped, or that Runtime Control is asked about. A rule that allows something holds nothing: without its name it
+    gives the app less. Nor does a rule for a module of Basecamp's own or of the system.
+  - Where the rule can name the package in place of the module, the window and the log have that line too, to be copied: it goes
+    on whatever the app's modules are called. Runtime Control's targets are modules alone, so for those there is none.
+  - **The limit:** a version that keeps the module `chat` and adds a module `chat2` is not held. A rule by a module's name is for
+    that module and no other. To block a whole app, a rule names its package.
   - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
     start, until the rule is taken out or given again for that version.
-  - Facts that are there and cannot be read hold every app until the next start, which writes them again. Facts that are
-    not there hold what is installed in this run, as before.
+  - Facts that are there and cannot be read hold every app until the next start, which writes them again. That is so for
+    those of a Basecamp that did not write down the modules. Facts that are not there hold what is installed in this run,
+    as before.
   - The list may have 4 MiB, and one app in it 256 modules with names as long as the Package Manager takes them. What does
     not fit is not written, so the shell can always read again what it wrote. The oldest version that is gone goes first,
-    but none with a contract that a rule names.
-  - A rule for a contract that no app of the list has is named at each start in `logs/launcher.log`, with the root. An app
-    that is not in the list does not open while there is such a rule.
+    but none with a contract or a module that a rule names.
+  - A rule for a contract or a module that no app of the list has is named at each start in `logs/launcher.log`, a contract with
+    its root. An app that is not in the list does not open while there is such a rule.
   - Where the list is there and cannot be used, and there is such a rule, Basecamp does not start. The message names the
     rule and both ways out.
-- **Verification:** `tst_known_apps`, `tst_session_renewal` and `tst_own_rules_news`, on Linux, macOS and Windows.
+- **Verification:** `tst_known_apps` and `tst_session_renewal` on Linux, macOS and Windows, `tst_own_rules_news` on Linux and
+  macOS. With a real `logosd`: `launcher-own-rules-apps-test`, also that a rule by the package's name covers a module that came
+  later, in each of the places that can have one.
 - **Status:** built.
 
 ### G1471: What the Windows package has to hold for apps

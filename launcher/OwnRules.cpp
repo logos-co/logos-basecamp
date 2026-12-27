@@ -423,16 +423,66 @@ std::map<std::string, std::string> namesByRoot(const std::vector<KnownApp>& apps
 }  // namespace
 
 std::vector<UnmatchedDeny> unmatchedDenies(const std::vector<OwnRules::Given>& given, const std::vector<KnownApp>& apps,
-                                           const std::map<std::string, std::string>& basecamps) {
-    std::set<std::string> known;
+                                           const std::map<std::string, std::string>& basecamps, const std::set<std::string>& notApps) {
+    std::set<std::string> known, names;
     for (const auto& [name, root] : basecamps) known.insert(root);
-    for (const KnownApp& a : apps)
+    for (const KnownApp& a : apps) {
+        names.insert(a.modules.begin(), a.modules.end());
         for (const auto& [name, root] : a.contracts) known.insert(root);
+    }
     std::vector<UnmatchedDeny> out;
     for (const OwnRules::Given& g : given) {
-        if (g.record.leftOut || !g.contracts.empty()) continue;
+        if (g.record.leftOut || !g.contracts.empty()) continue;   // that a name in a line is not known is said there
         for (const std::string& root : rootsOf(deniesOf(g)))
-            if (known.count(root) == 0u && g.former.count(root) == 0u) out.push_back({root, g.shown});
+            if (known.count(root) == 0u && g.former.count(root) == 0u) out.push_back({"contract " + root, g.shown});
+        std::set<std::string> told;
+        for (const ownrules::ModuleDeny& d : deniedModules({g}, notApps))
+            if (names.count(d.module) == 0u && told.insert(d.module).second) out.push_back({"module " + d.module, g.shown});
+    }
+    return out;
+}
+
+std::vector<ownrules::ModuleDeny> deniedModules(const std::vector<OwnRules::Given>& given, const std::set<std::string>& notApps) {
+    const auto orAny = [](const Value* list, const auto& read) {
+        std::vector<std::string> out;
+        for (const Value& v : itemsOf(list)) out.push_back(read(v));
+        return out.empty() ? std::vector<std::string>{{}} : out;
+    };
+    std::vector<ownrules::ModuleDeny> out;
+    for (const OwnRules::Given& g : given) {
+        if (g.record.leftOut) continue;
+        for (const Bytes& bytes : deniesOf(g)) {
+            auto rule = logos::sdk::cbor::decode(bytes);
+            for (const auto& [selector, bindable] : selectorsOf(*rule)) {
+                const auto packages = orAny(selector->find("packages"), [](const Value& v) { return textOf(&v); });
+                const auto signers = orAny(selector->find("signers"), [](const Value& v) {
+                    return v.is(Kind::Bytes) ? toHex({v.data().begin(), v.data().end()}) : std::string();
+                });
+                for (const Value& m : itemsOf(selector->find("modules")))
+                    for (const std::string& package : packages)
+                        for (const std::string& signer : signers) {
+                            const ownrules::ModuleDeny one{textOf(&m), package, signer, g.shown};
+                            if (notApps.count(one.module) != 0u || one.module.rfind("logos_", 0) == 0) continue;   // the prefix is logosd's
+                            if (std::none_of(out.begin(), out.end(), [&one](const ownrules::ModuleDeny& d) {
+                                    return d.module == one.module && d.package == one.package && d.signer == one.signer;
+                                }))
+                                out.push_back(one);
+                        }
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<LostModule> lostModules(const std::vector<KnownApp>& apps, const std::vector<ownrules::ModuleDeny>& denied) {
+    std::vector<LostModule> out;
+    for (const KnownApp& a : apps) {
+        if (!a.there) continue;
+        std::set<std::string> told;
+        for (const KnownApp& other : apps)
+            if (other.origin == a.origin)
+                if (const auto* d = ownrules::moduleLost(a.origin.package, a.origin.signer, other.modules, a.modules, denied); d && told.insert(d->module).second)
+                    out.push_back({a.origin.package, *d, a.modules});
     }
     return out;
 }

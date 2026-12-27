@@ -197,10 +197,11 @@ struct Reader {
         else if (!option(words, "method").empty()) s.push_back(Entry{Value::text("methods"), Value::array({Value::text(option(words, "method"))})});
         if (const Value v = selector(words, "provider"); !v.entries().empty()) s.push_back(Entry{Value::text("providers"), v});
         if (const Value v = selector(words, "target"); !v.entries().empty()) s.push_back(Entry{Value::text("targets"), v});
-        const auto rule = logos::sdk::cbor::decode(logos::sdk::cbor::encode(
-            Value::map({Entry{Value::text("kind"), Value::text(kind.empty() ? "allow" : kind)},
-                        Entry{Value::text("scopes"), Value::array({Value::map(std::move(s))})},
-                        Entry{Value::text("subject"), selector(words, "subject")}})));
+        std::vector<Entry> all{Entry{Value::text("kind"), Value::text(kind.empty() ? "allow" : kind)},
+                               Entry{Value::text("scopes"), Value::array({Value::map(std::move(s))})},
+                               Entry{Value::text("subject"), selector(words, "subject")}};
+        if (kind == "issue") all.push_back(Entry{Value::text("targets"), selector(words, "recipient")});
+        const auto rule = logos::sdk::cbor::decode(logos::sdk::cbor::encode(Value::map(std::move(all))));
         assert(rule);   // in the order that a policy has its keys
         return *rule;
     }

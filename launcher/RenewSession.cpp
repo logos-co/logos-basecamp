@@ -184,11 +184,16 @@ Bytes RenewSession::tellOwnRules(const Renewal& plan, bool listIsThere, std::vec
     state.follow = plan.follow;
     state.denied = plan.denied;
     std::size_t most = ownrules::kMostRuleBytes;
-    for (const auto& [name, rule] : plan.ruleFor) {
-        if (rule.size() > ownrules::kLongestRule || name.size() + rule.size() > most) continue;
+    const auto fits = [&most](const std::string& name, const std::string& rule) {
+        if (rule.size() > ownrules::kLongestRule || name.size() + rule.size() > most) return false;
         most -= name.size() + rule.size();
-        state.rules.emplace(name, rule);
-    }
+        return true;
+    };
+    for (const auto& [name, rule] : plan.ruleFor)
+        if (fits(name, rule)) state.rules.emplace(name, rule);
+    state.modules = plan.deniedModules;
+    for (ownrules::ModuleDeny& d : state.modules)
+        if (!fits(d.module, d.rule)) d.rule.clear();
     state.controlled = controlledModules(plan.own.given);
     Bytes bytes;
     std::string ignored;
@@ -207,7 +212,7 @@ Bytes RenewSession::tellOwnRules(const Renewal& plan, bool listIsThere, std::vec
     said.insert(said.end(), plan.byName.begin(), plan.byName.end());
     said.insert(said.end(), plan.uncovered.begin(), plan.uncovered.end());
     for (const UnmatchedDeny& d : plan.unmatched)
-        said.push_back("A rule of yours forbids something about the contract " + d.root + ", which " +
+        said.push_back("A rule of yours forbids something about the " + d.what + ", which " +
                        (listIsThere ? "Logos Basecamp finds in none of the apps that it has listed"
                                     : "Logos Basecamp cannot match to an app, since the list of this session's apps is not there (" +
                                           (session_ / ownrules::kKnownApps).string() + ")") +
@@ -265,7 +270,7 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
     // Another version of the app that the rule is for would open, and nobody could say that it is one.
     if (!plan.unmatched.empty() && !reader.listFault().empty()) {
         std::string rules;
-        for (const UnmatchedDeny& d : plan.unmatched) rules += "\n  " + d.shown + "\n  (contract " + d.root + ")";
+        for (const UnmatchedDeny& d : plan.unmatched) rules += "\n  " + d.shown + "\n  (" + d.what + ")";
         return refuse("The list of this session's apps is not used: " + reader.listFault() +
                       ".\nWithout it Logos Basecamp cannot tell which app this rule of yours is for, so that app could open:" + rules +
                       "\nNothing was changed. " + (plan.follow ? "Put # before the line in own-changes" : "Take the rule out with logosctl") +
@@ -336,14 +341,16 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
     // covers that one's contract the facts alone say. What the launcher knows of the apps can be older than what is installed,
     // so it does not decide by that. The next start has nothing to set. It writes them, or stops.
     const std::string unwritten = "cannot write " + factsFile.string();
-    if (plan.denied.empty()) {
+    std::set<std::string> about;
+    for (const auto& [name, roots] : plan.denied) about.insert("contract " + name);
+    for (const ownrules::ModuleDeny& d : plan.deniedModules) about.insert("module " + d.module);
+    if (about.empty()) {
         out.said.push_back(unwritten);
         return out;
     }
     std::string names;
-    for (const auto& [name, roots] : plan.denied) names += (names.empty() ? "" : ", ") + name;
-    return refuse(unwritten + ". Without it an app that one of your own rules forbids could open (" +
-                  (plan.denied.size() == 1u ? "contract " : "contracts ") + names + ")");
+    for (const std::string& what : about) names += (names.empty() ? "" : ", ") + what;
+    return refuse(unwritten + ". Without it an app that one of your own rules forbids could open (" + names + ")");
 }
 
 std::string RenewSession::goBack(std::string_view why) {

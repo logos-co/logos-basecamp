@@ -26,7 +26,8 @@ using logos::sdk::cbor::Value;
 
 namespace {
 
-constexpr std::uint64_t kForm = 1u;
+// Of the list of the apps, and of the facts.
+constexpr std::uint64_t kListForm = 1u, kStateForm = 2u;
 
 Entry entry(std::string_view key, Value value) { return Entry{Value::text(key), std::move(value)}; }
 
@@ -100,14 +101,14 @@ Bytes encodeApps(const std::vector<SeenApp>& apps) {
                                   entry("modules", texts(a.modules)), entry("package", Value::text(a.package)),
                                   entry("signer", Value::text(a.signer)), entry("version", Value::text(a.version))}));
     }
-    return logos::sdk::cbor::encode(Value::map({entry("apps", Value::array(std::move(all))), entry("form", Value::uint(kForm))}));
+    return logos::sdk::cbor::encode(Value::map({entry("apps", Value::array(std::move(all))), entry("form", Value::uint(kListForm))}));
 }
 
 std::optional<std::vector<SeenApp>> decodeApps(std::span<const std::uint8_t> bytes) {
     const auto v = logos::sdk::cbor::decode(bytes);
     if (!v) return std::nullopt;
     Fields file(*v, {"apps", "form"});
-    file.require(file.count("form") == kForm);
+    file.require(file.count("form") == kListForm);
     std::vector<SeenApp> out;
     for (const Value& item : file.items("apps")) {
         Fields f(item, {"contracts", "installed", "modules", "package", "signer", "version"});
@@ -129,6 +130,7 @@ std::optional<std::vector<SeenApp>> decodeApps(std::span<const std::uint8_t> byt
 
 Bytes encodeState(const State& s) {
     std::vector<Entry> apps, controlled, denied, rules;
+    std::vector<Value> modules;
     for (const auto& [name, a] : s.lasting.apps)
         apps.push_back(entry(name, Value::map({entry("another", Value::uint(a.another)), entry("former", Value::uint(a.former)),
                                                entry("one_version", Value::uint(a.oneVersion)), entry("several", Value::uint(a.several)), entry("stay", Value::uint(a.stay)),
@@ -136,6 +138,9 @@ Bytes encodeState(const State& s) {
     for (const auto& [name, restartHelps] : s.controlled) controlled.push_back(entry(name, Value::boolean(restartHelps)));
     for (const auto& [name, roots] : s.denied) denied.push_back(entry(name, texts(roots)));
     for (const auto& [name, rule] : s.rules) rules.push_back(entry(name, Value::text(rule)));
+    for (const ModuleDeny& d : s.modules)
+        modules.push_back(Value::map({entry("module", Value::text(d.module)), entry("package", Value::text(d.package)),
+                                      entry("rule", Value::text(d.rule)), entry("signer", Value::text(d.signer))}));
     return logos::sdk::cbor::encode(Value::map({
         entry("apps", Value::map(std::move(apps))),
         entry("as_before", Value::uint(s.lasting.asBefore)),
@@ -144,8 +149,9 @@ Bytes encodeState(const State& s) {
         entry("controlled", Value::map(std::move(controlled))),
         entry("denied", Value::map(std::move(denied))),
         entry("follow", Value::boolean(s.follow)),
-        entry("form", Value::uint(kForm)),
+        entry("form", Value::uint(kStateForm)),
         entry("gone", Value::uint(s.gone)),
+        entry("modules", Value::array(std::move(modules))),
         entry("refused", Value::uint(s.lasting.refused)),
         entry("rules", Value::map(std::move(rules))),
         entry("taken", Value::uint(s.taken)),
@@ -156,9 +162,9 @@ Bytes encodeState(const State& s) {
 std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
     const auto v = logos::sdk::cbor::decode(bytes);
     if (!v) return std::nullopt;
-    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "refused", "rules", "taken",
-                     "unmatched"});
-    file.require(file.count("form") == kForm);
+    Fields file(*v, {"apps", "as_before", "at", "back_again", "controlled", "denied", "follow", "form", "gone", "modules", "refused", "rules",
+                     "taken", "unmatched"});
+    file.require(file.count("form") == kStateForm);
     State s;
     s.at = file.text("at");
     for (const Entry& e : file.entries("apps")) {
@@ -189,11 +195,69 @@ std::optional<State> decodeState(std::span<const std::uint8_t> bytes) {
         if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Text)) return std::nullopt;
         s.rules.emplace(e.key.text_view(), e.value.text_view());
     }
+    for (const Value& item : file.items("modules")) {
+        Fields f(item, {"module", "package", "rule", "signer"});
+        ModuleDeny d{f.text("module"), f.text("package"), f.text("signer"), f.text("rule")};
+        f.require(!d.module.empty() && (d.signer.empty() || isHex(d.signer, 96u)));
+        if (!f.ok()) return std::nullopt;
+        s.modules.push_back(std::move(d));
+    }
     for (const Entry& e : file.entries("controlled")) {
         if (!e.key.is(Kind::Text) || e.key.text_view().empty() || !e.value.is(Kind::Bool)) return std::nullopt;
         s.controlled.emplace(e.key.text_view(), e.value.as_bool());
     }
     return file.ok() ? std::optional(std::move(s)) : std::nullopt;
+}
+
+const ModuleDeny* moduleLost(const std::string& package, const std::string& signer, const std::vector<std::string>& before,
+                             const std::vector<std::string>& now, const std::vector<ModuleDeny>& denied) {
+    const auto has = [](const std::vector<std::string>& all, const std::string& name) { return std::find(all.begin(), all.end(), name) != all.end(); };
+    const auto it = std::find_if(denied.begin(), denied.end(), [&](const ModuleDeny& d) {
+        return has(before, d.module) && !has(now, d.module) && (d.package.empty() || d.package == package) &&
+               (d.signer.empty() || signer.empty() || d.signer == signer);   // an unknown key can be this one
+    });
+    return it == denied.end() ? nullptr : &*it;
+}
+
+std::string forThePackage(const std::string& rule, const std::string& module, const std::string& package) {
+    // An app chooses the name of its package. One that would be more than a word of the line gives no line.
+    const char* const plain = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+    if (package.empty() || package.find_first_not_of(plain) != std::string::npos || rule.rfind("policy add-rule ", 0) != 0) return {};
+    std::vector<std::string> words;   // an option and its value, as `--name=value` or in two words
+    for (std::size_t from = 0, to = 0; from < rule.size(); from = to + 1u) {
+        to = std::min(rule.find(' ', from), rule.size());
+        words.push_back(rule.substr(from, to - from));
+    }
+    const auto valueOf = [&words](std::size_t i, const std::string& option) -> std::optional<std::string> {
+        if (words[i].rfind(option + "=", 0) == 0) return words[i].substr(option.size() + 1u);
+        return words[i] == option && i + 1u < words.size() ? std::optional(words[i + 1u]) : std::nullopt;
+    };
+    const auto given = [&](const std::string& option, const std::string& value) {
+        for (std::size_t i = 0; i < words.size(); ++i)
+            if (const auto v = valueOf(i, option); v && (value.empty() || *v == value)) return true;
+        return false;
+    };
+    static const std::vector<std::pair<std::string, std::string>> kPlaces{{"--subject-module", "--subject-package"},
+                                                                          {"--provider-module", "--provider-package"},
+                                                                          {"--target-module", "--target-package"},
+                                                                          {"--module", "--target-package"}};
+    bool changed = false;
+    std::string out;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        std::string word = words[i];
+        for (const auto& [option, instead] : kPlaces) {
+            const auto names = valueOf(i, option);
+            if (!names || ("," + *names + ",").find("," + module + ",") == std::string::npos) continue;
+            // Several modules can be of several packages.
+            if (*names != module || (instead == "--target-package" && given("--scope", "runtime-control"))) return {};
+            if (word.find('=') == std::string::npos) ++i;
+            word = given(instead, {}) ? std::string() : instead + "=" + package;
+            changed = true;
+            break;
+        }
+        if (!word.empty()) out += (out.empty() ? "" : " ") + word;
+    }
+    return changed ? out : std::string();
 }
 
 #if defined(_WIN32)

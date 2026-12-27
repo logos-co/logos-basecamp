@@ -886,7 +886,10 @@ Renewal planRenewal(const RenewalInput& in) {
         }
         out.follow = in.own.has_value();
         out.denied = deniedContracts(out.own.given, out.apps, out.follow);
-        out.unmatched = unmatchedDenies(out.own.given, out.apps, in.contracts);
+        std::set<std::string> notApps{"lcn_call", "basecamp_view"};
+        for (const Value& m : itemsOf(first.find("modules"))) notApps.insert(textOf(m.find("module")));
+        out.deniedModules = deniedModules(out.own.given, notApps);
+        out.unmatched = unmatchedDenies(out.own.given, out.apps, in.contracts, notApps);
         for (const KnownApp& a : out.apps)
             for (const auto& [name, root] : a.contracts)
                 if (const auto it = out.denied.find(name); a.there && it != out.denied.end() && it->second.count(root) == 0u)
@@ -896,14 +899,21 @@ Renewal planRenewal(const RenewalInput& in) {
                                     : "your rules for the contract " + name + " are for another version of it. Take them out with logosctl, "
                                       "or give them again for this version (--contract=" + root + "), and restart Logos Basecamp"));
         out.ruleFor = rulesOfDenied(out.own.given, out.apps);
-        for (const LostContract& l : lostContracts(out.apps, out.denied)) {
+        const auto lost = [&out](const std::string& package, const std::string& what, const std::vector<std::string>& names, const std::string& rule) {
             std::string has;
-            for (const std::string& name : l.names) has += (has.empty() ? "" : ", ") + name;
-            out.uncovered.push_back(l.package + " does not open: your rules for the contract " + l.name + " are for one that another version of it had. "
-                                    "This version has none of that name, but " + (has.empty() ? "no other either" : "these: " + has) +
-                                    ". Nobody can tell whether it is one of them now. " +
-                                    (out.follow ? "Change the rules in own-changes or put # before them" : "Take them out with logosctl") +
-                                    ", and restart Logos Basecamp. The first of them:\n  " + out.ruleFor[l.name]);
+            for (const std::string& name : names) has += (has.empty() ? "" : ", ") + name;
+            return package + " does not open: your rules for the " + what + " are for one that another version of it had. "
+                   "This version has none of that name, but " + (has.empty() ? "no other either" : "these: " + has) +
+                   ". Nobody can tell whether it is one of them now. " +
+                   (out.follow ? "Change the rules in own-changes or put # before them" : "Take them out with logosctl") +
+                   ", and restart Logos Basecamp. The first of them:\n  " + rule;
+        };
+        for (const LostContract& l : lostContracts(out.apps, out.denied))
+            out.uncovered.push_back(lost(l.package, "contract " + l.name, l.names, out.ruleFor[l.name]));
+        for (const LostModule& l : lostModules(out.apps, out.deniedModules)) {
+            const std::string lasting = ownrules::forThePackage(l.deny.rule, l.deny.module, l.package);
+            out.uncovered.push_back(lost(l.package, "module " + l.deny.module, l.names, l.deny.rule) +
+                                    (lasting.empty() ? "" : "\nThis one is for all of " + l.package + ", whatever its modules are called:\n  " + lasting));
         }
     };
     out.mark.held = finish(settings, rulesGiven());

@@ -1488,6 +1488,41 @@ struct HasChat : OnDisk {
         installed("2");
         shown.replace(shown.find("chat_ui"), 7u, "chat2");
     }
+    // The second version with the name that the first one had, and another module.
+    void withBoth(const std::string& other) {
+        const auto app = [this](const char* version, bool there, std::vector<std::string> modules) {
+            return logos::ownrules::SeenApp{"chat", version, std::string(96u, 'a'), there, std::move(modules), {{"chat_ui", old}}};
+        };
+        put("known-apps.cbor", logos::ownrules::encodeApps({app("1", false, {"chat_ui"}), app("2", true, {"chat_ui", "chat2"})}));
+        put("known-contracts/" + other + ".lcnbd", Bytes{1});
+        installed("2");
+    }
+    // The person's rule: a line of the file, or with logosctl where nothing reads that.
+    void rule(const std::string& line) {
+        if (reader) return put("own-changes", Bytes(line.begin(), line.end()));
+        Value c = *logos::sdk::cbor::decode(get("daemon-config.cbor"));
+        without = get("daemon-config.cbor");
+        std::vector<std::string> words;
+        std::stringstream in(line);
+        for (std::string w; in >> w;) words.push_back(w == "--contract=intents_module" ? "--contract=" + standin::Reader::root(7) : w);
+        std::string why;
+        auto& rules = c.find_mut("policy")->find_mut("rules")->items();
+        rules.push_back(*standin::Reader{}.gives(words, &why));
+        rules = DaemonConfigBuilder::sortCanonicalSet(std::move(rules));
+        put("daemon-config.cbor", logos::sdk::cbor::encode(c));
+    }
+    void noRule() {
+        if (reader) return put("own-changes", Bytes{'#', '\n'});
+        // As logosctl leaves it: the rules that Basecamp's own package wrote.
+        Value c = *logos::sdk::cbor::decode(get("daemon-config.cbor"));
+        const Value before = *logos::sdk::cbor::decode(without);
+        std::erase_if(c.find_mut("policy")->find_mut("rules")->items(), [&before](const Value& rule) {
+            const auto& all = before.find("policy")->find("rules")->items();
+            return rule.find("kind")->text_view() == "deny" && std::none_of(all.begin(), all.end(), [&rule](const Value& r) { return r == rule; });
+        });
+        put("daemon-config.cbor", logos::sdk::cbor::encode(c));
+    }
+    Bytes without;
     void installed(const std::string& version) {
         shown = R"({"result":{"instances":[{"instance":"m-1-7","module":"chat_ui","package":{"package":"chat","version":")" + version +
                 R"("},"providers":[],"permission_settings":null,"configuration":null}]}})";
@@ -1639,6 +1674,106 @@ void aDenyForAnotherName() {
     d.renamedSince('a', next);
     const auto r = d.renew(Package{});
     assert(HasChat::notCovered(r) == 1 && d.told().rules.empty() && d.told().denied.count("chat_ui") == 1u && says(r, "xxx --contract=chat_ui"));
+}
+
+// The same where a rule names the module: who asks, who is asked, and what is started or controlled. A deny has no other place.
+void aDenyThatNamesAModule() {
+    const std::string next = standin::Reader::root(9);
+    const auto says = [](const RenewSession::Outcome& r, const std::string& what) {
+        return std::count_if(r.said.begin(), r.said.end(), [&what](const std::string& s) { return s.find(what) != std::string::npos; });
+    };
+    struct Row {
+        std::string rule, forAll;   // the line, and the one for the whole package
+    };
+    const std::vector<Row> rows{
+        {"--subject-module=chat_ui --action=call --contract=intents_module", "--subject-package=chat --action=call --contract=intents_module"},
+        {"--subject-instance=shell --action=call --contract=intents_module --provider-module=chat_ui",
+         "--subject-instance=shell --action=call --contract=intents_module --provider-package=chat"},
+        {"--subject-instance=shell --scope=module-execution --action=start --target-module=chat_ui",
+         "--subject-instance=shell --scope=module-execution --action=start --target-package=chat"},
+        {"--subject-instance=shell --scope=runtime-control --method=stop_module --target-module=chat_ui", ""},
+    };
+    // What gives the app something, or somebody something over it, takes that away when the name is gone. It holds nothing back.
+    const std::vector<std::string> allows{
+        "--kind=allow --subject-module=chat_ui --action=call --contract=intents_module",
+        "--kind=allow --subject-instance=shell --scope=module-execution --action=start --target-module=chat_ui",
+        "--kind=issue --subject-instance=shell --action=call --contract=intents_module --recipient-module=chat_ui",
+    };
+    const std::string start = "policy add-rule ";
+    for (const bool withReader : {true, false}) {
+        const auto prepared = [&](HasChat& d, const std::string& rule) {
+            if (withReader) d.reader.emplace();
+            d.renew(Package{});
+            d.listed({d.old});
+            d.put("known-contracts/" + d.old + ".lcnbd", Bytes{1});
+            d.installed("1");
+            d.rule(rule);
+            const auto r = d.renew(Package{});
+            assert(r.refused.empty() && HasChat::notCovered(r) == 0);
+        };
+        for (const Row& row : rows) {
+            HasChat d;
+            prepared(d, start + "--kind=deny " + row.rule);
+            assert(d.told().modules.size() == 1u && d.told().modules[0].module == "chat_ui" && d.told().lasting.unmatched == 0u);
+            d.renamedSince('a', next);
+            for (std::uint8_t build = 1; build < 4u; ++build)
+                for (int again = 0; again < 2; ++again) {
+                    const auto r = d.renew(Package{.build = build});
+                    assert(r.refused.empty() && HasChat::notCovered(r) == 1 && d.told().modules.size() == 1u);
+                    assert(says(r, "your rules for the module chat_ui are") == 1 && says(r, "none of that name, but these: chat2.") == 1);
+                    assert(says(r, withReader ? "The first of them:\n  " + start + "--kind=deny " + row.rule : "The first of them:\n  {\"kind\":\"deny\"") == 1);
+                    const bool line = withReader && !row.forAll.empty();
+                    assert(says(r, "whatever its modules are called") == (line ? 1 : 0));
+                    assert(!line || says(r, "called:\n  " + start + "--kind=deny " + row.forAll) == 1);
+                }
+            // A version that has the former name again, and one more.
+            d.withBoth(next);
+            assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 0);
+            d.renamedSince('b', next);   // another publisher's
+            assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 0);
+            d.renamedSince('a', next);
+            assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 1);
+            // Changed to the line for the package, and taken out.
+            if (withReader && !row.forAll.empty()) {
+                d.rule(start + "--kind=deny " + row.forAll);
+                const auto r = d.renew(Package{.build = 3});
+                assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().modules.empty());
+                d.rule(start + "--kind=deny " + row.rule);
+                assert(HasChat::notCovered(d.renew(Package{.build = 3})) == 1);
+            }
+            d.noRule();
+            const auto r = d.renew(Package{.build = 3});
+            assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().modules.empty());
+        }
+        for (const std::string& allow : allows) {
+            if (!withReader) break;   // without one no rule that allows something goes on
+            HasChat d;
+            prepared(d, start + allow);
+            d.renamedSince('a', next);
+            const auto r = d.renew(Package{});
+            assert(r.refused.empty() && HasChat::notCovered(r) == 0 && d.told().modules.empty());
+        }
+        // A module of Basecamp's own is no app's.
+        HasChat own;
+        prepared(own, start + "--kind=deny --subject-module=intents_module --scope=runtime-control --method=stop_module --target-module=intents_module");
+        assert(own.told().modules.empty() && own.told().lasting.unmatched == 0u);
+    }
+    // Nobody knows which app had the module: without a reader the start says so, as for a contract.
+    HasChat d;
+    d.renew(Package{});
+    d.listed({next});
+    d.installed("1");
+    d.rule(start + "--kind=deny --subject-module=talk --action=call --contract=intents_module");
+    const auto r = d.renew(Package{});
+    assert(r.refused.empty() && d.told().lasting.unmatched == 1u && says(r, "forbids something about the module talk, which Logos Basecamp finds in none") == 1);
+    d.put("known-apps.cbor", Bytes{1});
+    const auto unread = d.renew(Package{});
+    assert(unread.refused.find("The list of this session's apps is not used") == 0u && unread.refused.find("(module talk)") != std::string::npos);
+    fs::remove(d.dir / "known-apps.cbor");
+    // Without the facts the shell would open such an app, so the start needs them.
+    d.full = "own-changes-state.cbor";
+    EQ(d.renew(Package{.build = 2}).refused, "cannot write " + (d.dir / d.full).string() +
+                                                 ". Without it an app that one of your own rules forbids could open (module talk)");
 }
 
 // The same, where the list of the apps does not have the version that the rule is for. Then nobody can tell which app it is,
@@ -1951,6 +2086,7 @@ int main() {
     anAppThatNoRuleCovers();
     aDenyForAnotherVersion();
     aDenyForAnotherName();
+    aDenyThatNamesAModule();
     aDenyThatMatchesNoApp();
     aDenyNeedsTheFacts();
     anEndAmongTheRules();
