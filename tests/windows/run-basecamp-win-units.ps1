@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
     [Parameter(Mandatory = $true)][string]$TestsDir,
-    [string]$WorkDir = "$env:TEMP\logos-basecamp-units",
+    [string]$WorkDir = "$env:TEMP\logos-basecamp-units-$PID",   # made here, and removed at the end
     [string]$DiskWithoutLists = ""   # a folder on an exFAT or FAT32 disk, for the rows of tst_launcher_parts that need one
 )
 
@@ -13,8 +13,8 @@ $programs = @("tst_link_activation", "tst_session_renewal", "tst_own_rules", "ts
 $more = Get-ChildItem $TestsDir -Filter "tst_*.exe" | Where-Object { $programs -notcontains $_.BaseName }
 if ($more) { throw "Not in this script's list: $($more.Name -join ', ')" }
 
-Remove-Item -Recurse -Force $WorkDir -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force $WorkDir | Out-Null
+if (Test-Path -LiteralPath $WorkDir) { throw "$WorkDir is there already. Take another -WorkDir, or remove it first." }
+New-Item -ItemType Directory $WorkDir | Out-Null
 $failed = @()
 try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
@@ -34,7 +34,7 @@ try {
         if ($code -ne 0) { $failed += $t }
     }
 } finally {
-    Remove-Item -Recurse -Force $WorkDir -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force -LiteralPath $WorkDir -ErrorAction SilentlyContinue
 }
 if ($failed) { throw "Failed: $($failed -join ', ')" }
 Write-Host "=== $($programs.Count) TEST PROGRAMS PASSED ==="
