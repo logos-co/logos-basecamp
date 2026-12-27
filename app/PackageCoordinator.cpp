@@ -2891,44 +2891,20 @@ void PackageCoordinator::publishTrust(int epoch, const QVariantMap& trust, const
 void PackageCoordinator::judgeLinkApps(const QVariantMap& plans, std::function<void(const QVariantMap&)> done)
 {
     QPointer<PackageCoordinator> self(this);
-    withInstalledAndTrustedKeys([self, plans, done]() {
+    whenReadyToJudge([self, plans, done]() {
         if (!self) return;
-        self->whenCatalogLoaded([self, plans, done]() {
-            if (!self) return;
-            self->readLogosNames([self, plans, done]() {
-                if (!self) return;
-                // The link's repository is judged by its own index, which the
-                // flow read: not Basecamp's catalog, which may not have it yet.
-                const auto versionsOf = [](const QVariantMap& row) {
-                    return row.value(QStringLiteral("versions")).toList();
-                };
-                QVariantMap out;
-                for (auto it = plans.cbegin(); it != plans.cend(); ++it) {
-                    const QVariantList typed = logos::trust::withTypes(it.value().toList(), versionsOf);
-                    const QList<logos::trust::Package> packages = logos::trust::judgePlan(
-                        it.key(), typed,
-                        [self](const QVariantMap& row) {
-                            const QString n = row.value(QStringLiteral("name")).toString();
-                            return depAction(self->m_installedVersionByName.value(n),
-                                             row.value(QStringLiteral("version")).toString(),
-                                             self->m_installedHashByName.value(n),
-                                             row.value(QStringLiteral("rootHash")).toString())
-                                == QLatin1String("installed");
-                        },
-                        versionsOf,
-                        [self](const QVariantMap& row) {
-                            return self->installedRecord(row.value(QStringLiteral("name")).toString());
-                        },
-                        logos::trust::trustedDids(self->m_publisherKeyring->keys()),
-                        logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, typed),
-                        self->officialNames());
-                    QVariantMap summary = self->trustSummary(it.key(), packages);
-                    summary.insert(QStringLiteral("plan"), logos::trust::approvedPlan(it.key(), typed, packages));
-                    out.insert(it.key(), summary);
-                }
-                done(out);
+        QVariantMap out;
+        for (auto it = plans.cbegin(); it != plans.cend(); ++it) {
+            // The link's repository is judged by its own index, which the
+            // flow read: not Basecamp's catalog, which may not have it yet.
+            const Judged judged = self->judgeRows(it.key(), it.value().toList(), [](const QVariantMap& row) {
+                return row.value(QStringLiteral("versions")).toList();
             });
-        });
+            QVariantMap summary = judged.trust;
+            summary.insert(QStringLiteral("plan"), judged.approved);
+            out.insert(it.key(), summary);
+        }
+        done(out);
     });
 }
 
@@ -3212,6 +3188,49 @@ void PackageCoordinator::emitTrust()
     emit installTrustUpdated(m_gateTrust.name, m_gateTrust.trust);
 }
 
+void PackageCoordinator::whenReadyToJudge(std::function<void()> then)
+{
+    QPointer<PackageCoordinator> self(this);
+    withInstalledAndTrustedKeys([self, then]() {
+        if (!self) return;
+        self->whenCatalogLoaded([self, then]() {
+            if (!self) return;
+            // Read again for each plan: the read after the last catalogue load
+            // may have failed, and package_downloader learns names from App
+            // Manager's reads too.
+            self->readLogosNames(then);
+        });
+    });
+}
+
+QVariantList PackageCoordinator::catalogueVersionsOf(const QVariantMap& row) const
+{
+    return m_versionsByRepoAndName.value(catalogKey(row.value(QStringLiteral("repositoryUrl")).toString(),
+                                                    row.value(QStringLiteral("name")).toString()));
+}
+
+PackageCoordinator::Judged PackageCoordinator::judgeRows(
+    const QString& name, const QVariantList& rows,
+    const std::function<QVariantList(const QVariantMap&)>& versionsOf) const
+{
+    // Which rows are apps, for the backend each would run.
+    const QVariantList typed = logos::trust::withTypes(rows, versionsOf);
+    const QList<logos::trust::Package> packages = logos::trust::judgePlan(
+        name, typed,
+        [this](const QVariantMap& row) {
+            const QString n = row.value(QStringLiteral("name")).toString();
+            return depAction(m_installedVersionByName.value(n), row.value(QStringLiteral("version")).toString(),
+                             m_installedHashByName.value(n), row.value(QStringLiteral("rootHash")).toString())
+                == QLatin1String("installed");
+        },
+        versionsOf,
+        [this](const QVariantMap& row) { return installedRecord(row.value(QStringLiteral("name")).toString()); },
+        logos::trust::trustedDids(m_publisherKeyring->keys()),
+        logos::trust::reservedFor(m_bundledNames, m_installedPackagesCache, typed),
+        officialNames());
+    return {trustSummary(name, packages), logos::trust::approvedPlan(name, rows, packages)};
+}
+
 void PackageCoordinator::assessPlanTrust(const QString& name, const QVariantList& resolved)
 {
     const int epoch = beginTrust(name);
@@ -3219,49 +3238,16 @@ void PackageCoordinator::assessPlanTrust(const QString& name, const QVariantList
     m_gateTrust.judgeAgain = [self, name, resolved]() {
         if (self) self->assessPlanTrust(name, resolved);
     };
-    withInstalledAndTrustedKeys([self, name, resolved, epoch]() {
+    whenReadyToJudge([self, name, resolved, epoch]() {
         if (!self) return;
-        self->whenCatalogLoaded([self, name, resolved, epoch]() {
-            if (!self) return;
-            // Read again for each plan: the read after the last catalogue load
-            // may have failed, and package_downloader learns names from App
-            // Manager's reads too.
-            self->readLogosNames([self, name, resolved, epoch]() {
-                if (!self) return;
-                const auto versionsOf = [self](const QVariantMap& row) {
-                    return self->m_versionsByRepoAndName.value(
-                        catalogKey(row.value(QStringLiteral("repositoryUrl")).toString(),
-                                   row.value(QStringLiteral("name")).toString()));
-                };
-                // Which rows are apps, for the backend each would run.
-                const QVariantList typed = logos::trust::withTypes(resolved, versionsOf);
-                const QList<logos::trust::Package> packages = logos::trust::judgePlan(
-                    name, typed,
-                    [self](const QVariantMap& row) {
-                        const QString n = row.value(QStringLiteral("name")).toString();
-                        return depAction(self->m_installedVersionByName.value(n),
-                                         row.value(QStringLiteral("version")).toString(),
-                                         self->m_installedHashByName.value(n),
-                                         row.value(QStringLiteral("rootHash")).toString())
-                            == QLatin1String("installed");
-                    },
-                    versionsOf,
-                    [self](const QVariantMap& row) {
-                        return self->installedRecord(row.value(QStringLiteral("name")).toString());
-                    },
-                    logos::trust::trustedDids(self->m_publisherKeyring->keys()),
-                    logos::trust::reservedFor(self->m_bundledNames, self->m_installedPackagesCache, typed),
-                    self->officialNames());
-                QStringList plannedOn{name};
-                for (const QVariant& v : resolved) plannedOn << v.toMap().value(QStringLiteral("name")).toString();
-                QVariantMap trust = self->trustSummary(name, packages);
-                trust.insert(QStringLiteral("outsideDependencies"), self->outsideDependencies(name, resolved));
-                self->publishTrust(epoch, trust,
-                                   {{QStringLiteral("plan"),
-                                     logos::trust::approvedPlan(name, resolved, packages)}},
-                                   plannedOn);
-            });
+        const Judged judged = self->judgeRows(name, resolved, [self](const QVariantMap& row) {
+            return self->catalogueVersionsOf(row);
         });
+        QStringList plannedOn{name};
+        for (const QVariant& v : resolved) plannedOn << v.toMap().value(QStringLiteral("name")).toString();
+        QVariantMap trust = judged.trust;
+        trust.insert(QStringLiteral("outsideDependencies"), self->outsideDependencies(name, resolved));
+        self->publishTrust(epoch, trust, {{QStringLiteral("plan"), judged.approved}}, plannedOn);
     });
 }
 

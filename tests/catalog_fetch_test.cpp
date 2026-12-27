@@ -12,8 +12,8 @@
 class CatalogFetchTest : public QObject {
     Q_OBJECT
 
-    // A PackageCoordinator function's body, without comments.
-    static QString bodyOf(const QString& function, const QString& returnType = QStringLiteral("void"))
+    // PackageCoordinator.cpp, or one of its functions' bodies, without comments.
+    static QString everything()
     {
         const QString app = QFileInfo(QStringLiteral(__FILE__)).absolutePath() + QStringLiteral("/../app");
         QFile file(app + QStringLiteral("/PackageCoordinator.cpp"));
@@ -22,6 +22,12 @@ class CatalogFetchTest : public QObject {
         text.remove(QRegularExpression(QStringLiteral(R"(/\*.*?\*/)"),
                                        QRegularExpression::DotMatchesEverythingOption));
         text.remove(QRegularExpression(QStringLiteral(R"(//[^\n]*)")));
+        return text;
+    }
+
+    static QString bodyOf(const QString& function, const QString& returnType = QStringLiteral("void"))
+    {
+        const QString text = everything();
         const int from = text.indexOf(returnType + QStringLiteral(" PackageCoordinator::") + function + QLatin1Char('('));
         if (from < 0) return QString();
         const int to = text.indexOf(QStringLiteral("\n}\n"), from);
@@ -63,16 +69,29 @@ private slots:
     // catalogue load may have failed, leaving none held.
     void a_plan_is_judged_by_the_names_read_for_it()
     {
-        const QString body = bodyOf(QStringLiteral("assessPlanTrust"));
-        QVERIFY(!body.isEmpty());
-        const int loaded = body.indexOf(QStringLiteral("whenCatalogLoaded("));
-        const int read = body.indexOf(QStringLiteral("readLogosNames("));
-        const int judged = body.indexOf(QStringLiteral("judgePlan("));
+        // What a plan is judged by, in order: the catalogue, then the names.
+        const QString ready = bodyOf(QStringLiteral("whenReadyToJudge"));
+        const int loaded = ready.indexOf(QStringLiteral("whenCatalogLoaded("));
+        const int read = ready.indexOf(QStringLiteral("readLogosNames(then)"));
         QVERIFY(loaded >= 0);
         QVERIFY(read > loaded);
-        QVERIFY(judged > read);
-        QCOMPARE(body.count(QStringLiteral("officialNames()")), 1);
-        QVERIFY(body.indexOf(QStringLiteral("officialNames()")) > judged);
+        // Everything that judges a plan waits for them, then asks the one
+        // judge: the install dialog and the link dialog.
+        for (const char* function : {"assessPlanTrust", "judgeLinkApps"}) {
+            const QString body = bodyOf(QLatin1String(function));
+            QVERIFY2(!body.isEmpty(), function);
+            const int waited = body.indexOf(QStringLiteral("whenReadyToJudge("));
+            QVERIFY2(waited >= 0, function);
+            QCOMPARE(body.count(QStringLiteral("judgeRows(")), 1);
+            QVERIFY2(body.indexOf(QStringLiteral("judgeRows(")) > waited, function);
+            QVERIFY2(!body.contains(QStringLiteral("officialNames()")), function);
+        }
+        // It reads the names held when it judges, and no one else judges.
+        const QString judge = bodyOf(QStringLiteral("judgeRows"), QStringLiteral("PackageCoordinator::Judged"));
+        QVERIFY(!judge.isEmpty());
+        QCOMPARE(judge.count(QStringLiteral("officialNames()")), 1);
+        QVERIFY(judge.indexOf(QStringLiteral("officialNames()")) > judge.indexOf(QStringLiteral("judgePlan(")));
+        QCOMPARE(everything().count(QStringLiteral("judgePlan(")), 1);
     }
 
     // The install words go by Logos's own index: the names are judged with the

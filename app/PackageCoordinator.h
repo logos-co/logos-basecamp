@@ -821,6 +821,20 @@ private:
                       const QStringList& plannedOn = {});
     void emitTrust();
     void assessPlanTrust(const QString& name, const QVariantList& resolved);
+    // Runs `then` once what a plan is judged by is read: what is installed,
+    // the keyring, the catalogue, and Logos's names.
+    void whenReadyToJudge(std::function<void()> then);
+    // The one judge of a plan's rows, for the install dialog, the gate and the
+    // link dialog alike, so they can't differ: `versionsOf(row)` are the
+    // entries of the repository the row comes from.
+    struct Judged {
+        QVariantMap trust;       // trustSummary()
+        QVariantList approved;   // logos::trust::approvedPlan()
+    };
+    Judged judgeRows(const QString& name, const QVariantList& rows,
+                     const std::function<QVariantList(const QVariantMap&)>& versionsOf) const;
+    // Basecamp's own catalogue's entries for a row.
+    QVariantList catalogueVersionsOf(const QVariantMap& row) const;
     // The plan's dependencies its app's repository doesn't provide, for the
     // dialog (utils/OutsideDependencies.h); logs the build each is bound to.
     QVariantList outsideDependencies(const QString& name, const QVariantList& resolved) const;
