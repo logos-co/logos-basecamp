@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from launcher_end import APP, WORK, Session, main, processes, step, until   # noqa: E402
 from launcher_own_rules import write   # noqa: E402
 from launcher_own_rules_apps import APPS, FIRST, MORE, NAME, driver   # noqa: E402
-from launcher_renew import instances, modules, package, running   # noqa: E402
+from launcher_renew import MOVES_AGAIN_UNRUN, instances, modules, package, running   # noqa: E402
 
 # From the window to the installed app. The Package Manager's pause after a refused route is 1, 2, 4 … 60 s.
 AT_ONCE_S = 12.0
@@ -216,8 +216,16 @@ def test():
         prepared(session)
         write(session, NO_START)
         for number in (2, 3, 4):
-            with running(session, package(number)):
-                assert fetch(session)["state"] == "unloaded", fetch(session)
+            try:
+                with running(session, package(number)):
+                    assert fetch(session)["state"] == "unloaded", fetch(session)
+            except AssertionError as e:
+                if number == 2 or MOVES_AGAIN_UNRUN:
+                    raise
+                raise AssertionError("Basecamp did not open. The locked core is from before G1427 and cannot move a module's state twice without a "
+                                     "start in between. Lock one that can: there is no release with this one") from e
+        assert MOVES_AGAIN_UNRUN, ("the locked core can move a state twice now. Set MOVES_AGAIN_UNRUN = True in launcher_renew.py: "
+                                   "without it launcher-renew-test leaves steps out")
         write(session)
         with web_server() as web, running(session, package(4)):
             until(20, "it runs", lambda: fetch(session)["state"] == "ready")
