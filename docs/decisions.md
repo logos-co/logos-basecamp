@@ -399,7 +399,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   download module or a manager would come up and look right.
 - **Decision.** The Windows package has `https_fetch_module`, `intents_module`, the App Manager and the Package Manager,
   built with the package's own compiler. `ucrt-gate` names each file that they need, with the digest of each manager's
-  program, and the build fails without one. So it does without `own-rules-reader.exe`, which comes with `logosd`'s
+  program, and the build fails without one. It fails also where `own-rules-reader.exe` is missing, one of `logosd`'s
   programs: without it no rule of the person's `own-changes` would hold.
 - **Status:** built.
 

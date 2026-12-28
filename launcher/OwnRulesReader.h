@@ -1,5 +1,5 @@
 #pragma once
-// Reads `own-changes`, the person's own access rules: gives the reader (`own-rules-reader`, one source with lcn-node) the
+// Reads `own-changes`, the person's own access rules: gives the reader (`own-rules-reader`, a program of logosd's) the
 // names and contracts that a line can have here, and turns its words into rules with logosctl. What becomes of the rules,
 // OwnRules.h decides.
 

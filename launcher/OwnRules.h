@@ -2,7 +2,7 @@
 // The person's own access rules, `own-changes` in the session's folder: what each line gives in this start, and what the
 // session's configuration has that nobody wrote there.
 //
-// A small program that lcn-node shares with Basecamp reads the file and knows logosctl's options (OwnRulesReader.h). Here is
+// A small program of logosd's reads the file and knows logosctl's options (OwnRulesReader.h). Here is
 // what is Basecamp's alone: apps come and go. An allow is for the app that it was written for, by package and key; a deny
 // stays, whoever has the name. A line stops a start only if it has never applied.
 // Values in, values out: no file is read here and no program run.
