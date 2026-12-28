@@ -1717,7 +1717,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
                     // its new start: no logosd starts it by itself.
                     if (slice.find("\"intent\":\"stopped\"") != std::string::npos) {
                         const auto began = startShell();
-                        if (began.exitCode != 0) notStarted = logos::launcher::saidBy(began);
+                        notStarted = began.exitCode != 0 ? logos::launcher::saidBy(began) : std::string();
                     }
                     // After a crash or a power cut the shell's record says so until the orchestrator has started it
                     // again: that error is the last logosd's, not this one's.

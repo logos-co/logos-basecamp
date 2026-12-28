@@ -231,7 +231,7 @@ struct CtlReply {
     bool ok = false;
     bool is_rc_error = false;
     bool is_refused = false;
-    bool no_answer = false;   // it was sent, and what came of it is not known
+    bool no_answer = false;   // it may have been sent, and what came of it is not known
     std::string deployment;
     std::uint8_t rc_code = 0;
     std::string error_reason;
