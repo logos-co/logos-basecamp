@@ -145,7 +145,7 @@ User Q5 apps are installed as signed multi-module `.lgx` packages through `logos
 2. Install via Basecamp's **Package Manager** or **App Manager**:
    - `ViewPackageVerifier` validates the format-1 view stub digest (`liblcn_stubcheck`), `view.cbor`, and QML resources (`O_NOFOLLOW`) before installation commits.
    - `StoreOrder` installs the package, pins `<app>_backend` (`sandbox` on Linux/macOS, `process` on Windows) and `<app>_view` (`sandbox` on Linux Form A, `process` on Form B), creates both module instances, applies `D1` `configure-module-install` on `<app>_view` (protected `resource_folder` + `"surface"` channel in Form A, zero `host_channels` in Form B), and issues the `Option A2` `grant-provider-access` route grant from `<app>_view` to `<app>_backend`.
-3. **Form B first-open trust step (macOS, Windows, and Linux Form B):** Opening a newly installed third-party app shows **`TrustedWindowShareDialog`**. Approving admits `<app>_view` into host group `"ui"` (`D2` `admit-group-member`) and relaunches `"ui"` cleanly via `LogosBasecamp --relaunch-ui-group` (leaving `logosd` and running backends intact).
+3. **Form B first-open trust step (macOS, Windows, and Linux Form B):** Opening a newly installed third-party app shows **`TrustedWindowShareDialog`**. Approving admits `<app>_view` into host group `"ui"` (`D2` `admit-group-member`) and relaunches `"ui"` cleanly via `LogosBasecamp --relaunch-ui-group`, on Windows by `logosd` itself (leaving `logosd` and running backends intact). The window closes and comes back with the app open. If it is not back within a minute, start Logos Basecamp again.
 
 ### Step 4: Launch Basecamp Against a Session
 
@@ -299,7 +299,7 @@ Matches `launcher/main.cpp`:
 | `--no-wait-window` | Skip `basecamp_shell.wait_window` RPC after `logosd` becomes ready |
 | `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" |
 | `--config-only` | Write `daemon-config.cbor` and `trust.cbor` and exit `0` |
-| `--relaunch-ui-group` | Wait for Form B host group `"ui"` to stop, run `logosctl module start basecamp_shell --instance shell`, wait for `wait_window`, and deliver an optional `basecamp://` link |
+| `--relaunch-ui-group` | Wait for Form B host group `"ui"` to stop, run `logosctl module start basecamp_shell --instance shell`, wait for `wait_window`, and deliver an optional `basecamp://` link. Not used on Windows (G1474) |
 | `--help, -h` | Print CLI usage |
 
 ---
@@ -311,7 +311,7 @@ Matches `launcher/main.cpp`:
 - **View stub rejected at load (`is not on the trusted-native list ... and is not a view stub`):**
   - The format-1 view stub was modified, stripped, or built for a different platform. Rebuild with `lcn-view-kit` (`dontStrip`/`dontPatchELF`/`dontFixDarwinDylibNames`) so the stub bytes match `lcn-viewstub digest`.
 - **Form B third-party view refuses to start:**
-  - Third-party views require explicit admission into host group `"ui"` via `TrustedWindowShareDialog` (`D2` `admit-group-member`) followed by a `"ui"` group restart (`--relaunch-ui-group`). Inspect group state with `logosctl --session-dir <dir> group ls ui`.
+  - Third-party views require explicit admission into host group `"ui"` via `TrustedWindowShareDialog` (`D2` `admit-group-member`) followed by a `"ui"` group restart (`--relaunch-ui-group`; on Windows `logosctl group stop ui --start-again` does the same by hand). Inspect group state with `logosctl --session-dir <dir> group ls ui`.
 - **macOS or Windows `unix socket path too long` errors:**
   - macOS limits `sockaddr_un.sun_path` to 104 bytes and Windows to 108 bytes. Use a short `--session-dir` (e.g., `/tmp/lcn-bc/s` on macOS or `%LOCALAPPDATA%\lcn-bc\s` on Windows).
 - **Managed mode refuses to start ("holds files but no runtime state"):**

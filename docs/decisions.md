@@ -420,3 +420,24 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   disk, and those for a link need a program that was not started over SSH: Windows lets none of these follow a link that a
   usual account made. The test says which it leaves out.
 - **Status:** built.
+
+### G1474: On Windows, `logosd` starts the window again after an app was let into it
+- **Kind:** decision (planning, 2026-12-28, after Fable's reading of the way) · **Specs:** none. `logosd`'s part is in its `docs/DAEMON.md`.
+- **Why:** an app that a person lets share the window is loaded when the window starts, so the window has to restart. The helper that did
+  it (`LogosBasecamp --relaunch-ui-group`) is a child of the window's own program, and on Windows core ends all of a host's children with
+  it. So the window closed and did not come back.
+- **Decision.**
+  - The shell asks `logosd` to stop the group `ui` and to start its first member again (`stop-group` with `start_again`), first
+    in the usual way and, if the window's program does not end, by force. `logosd` goes on when the asking window is gone.
+  - The next window opens the app by itself. The one that ends leaves the app's name in the session's folder
+    (`open-after-restart.cbor`), private to the account. The next one reads it once and removes it before it does anything, takes no
+    name that is older than a minute, and does with it what a `basecamp://app/` link does: it opens an app that is installed and
+    allowed, and is never a yes.
+  - The dialog says before the yes, on every system, that the window closes and comes back, and what to do if it does not.
+  - Where `logosd` refuses, nothing is stopped: the window stays, the file goes, and the window says why and what to do.
+  - Linux and macOS keep the helper for now. The build option `BASECAMP_RESTART_BY_LOGOSD` takes the new way there, for the tests.
+- **Limits.** Whether the new window comes to the front is Windows' decision; the old one gives its right to do so away before it ends. With an
+  older `logosd`, which does not know the option, the window stays and says so.
+- **Verification:** `tst_known_apps` (the file: once, a minute, another's, another form) and `tst_link_activation` (the request and the answer) on
+  macOS. The runs on Linux and Windows, and the restart itself on Windows, follow.
+- **Status:** built.

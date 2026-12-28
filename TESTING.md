@@ -205,7 +205,7 @@ chmod 0600 "$SESS/state/local-store/"*
   `configure-module-install`, and `Option A2` `grant-provider-access` from `<app>_view` to `<app>_backend`).
 - **On Form B (macOS, Windows, Linux `.#app-form-b`):** Clicking a newly installed third-party app opens
   **`TrustedWindowShareDialog`**. Approving admits `<app>_view` to group `"ui"` (`D2` `admit-group-member`) and
-  restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group`, keeping `logosd` and running backends alive.
+  restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group` (on Windows `logosd` does it, G1474), keeping `logosd` and running backends alive.
 - **Inspect & modify live state without restarting `logosd`:**
   ```bash
   ./out-basecamp/bin/logosctl --session-dir "$SESS" status

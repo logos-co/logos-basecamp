@@ -130,7 +130,8 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
 - Starts or attaches to `logosd`, starts `basecamp_shell` (`module start basecamp_shell --instance shell`), delivers
   any `basecamp://` link via `LinkDelivery` (`logosctl call ... url=@-`), and exits once the shell window is ready.
 - Handles `--relaunch-ui-group` on Form B platforms so `basecamp_shell` can atomically restart the `"ui"` host group
-  after admitting a newly trusted view without disturbing `logosd` or running backend modules.
+  after admitting a newly trusted view without disturbing `logosd` or running backend modules. Not used on Windows, where the
+  helper would end with the window: `logosd` starts the group again (G1474).
 
 ### 2. Shell Module (`shell/` + `app/`)
 
@@ -149,7 +150,7 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
     socketpair and enforces `wl_shm` `SIGBUS` handling and trusted-dialog keyboard focus revocation.
   - In **Form B**, queries `getExecutionSummaryPackageAsync` (fail-closed) and `queryUiGroupAsync`, opens
     `TrustedWindowShareDialog` for unadmitted views, runs `D2` `admit-group-member` + detached
-    `LogosBasecamp --relaunch-ui-group`, and attaches/detaches in-process surfaces synchronously
+    `LogosBasecamp --relaunch-ui-group` (on Windows `stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
     (`Qt::DirectConnection`) before releasing `FormBSurfaceHandle`.
 - **`ViewPackageVerifier`, `StoreOrder`, `UninstallOrder`:** Validates Q5 `.lgx` packages prior to installation
   (format-1 stub hash, `QmlChecker`, refusal of package defaults for `qt_view.config`) and performs confirmed installs

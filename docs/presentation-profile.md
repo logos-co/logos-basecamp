@@ -104,7 +104,8 @@ Basecamp ships two coexisting Linux builds:
   view package that declares one.
 - On Form B platforms (macOS, Windows, and Linux Form B), admitting a newly trusted app into `ui` records the member
   via `admit-group-member` and relaunches only the `ui` host group (`LogosBasecamp --relaunch-ui-group` +
-  `stop-group("ui")`), leaving `logosd` and running backend modules untouched. Upgrading a trusted view needs no host
+  `stop-group("ui")`), leaving `logosd` and running backend modules untouched. On Windows, `logosd` itself starts the group
+  again (`stop-group` with `start_again`, G1474). Upgrading a trusted view needs no host
   group restart, since each installed version has its own folder.
 
 ## 3. The trusted dialogs [G1179]
