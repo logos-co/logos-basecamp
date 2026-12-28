@@ -859,6 +859,13 @@ PY
             appPkg = appFormB;
           };
 
+          offlineCatalogueE2ETest = import ./nix/offline-catalogue-e2e-test.nix {
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime basecampInstallerCommon
+                    lcnQtGuard lcnQtHost lcnViewKit lcnQtEmbed qtHostPkg shellModuleStatic lcnPkg catalogue;
+            inherit (b1E2ETest) storeDriver;
+            appPkg = app;
+          };
+
           qmlTests = import ./nix/qml-tests.nix {
             inherit pkgs common src logosSdkCpp logosViewModule
                     basecampInstallerCommon logosDesignSystem;
@@ -1067,6 +1074,7 @@ PY
             };
           b1-e2e-test = b1E2ETest;
           b2-e2e-test = b2E2ETest;
+          offline-catalogue-e2e-test = offlineCatalogueE2ETest;
           intents-e2e-test = intentsE2ETest;
           intents-form-b-e2e-test = intentsFormBE2ETest;
           launcher-end-test = launcherEndTest;
@@ -1469,6 +1477,7 @@ PY
         host-sonames-gate-negative = self.packages.${system}.host-sonames-gate-negative;
         b1-e2e-test = self.packages.${system}.b1-e2e-test;
         b2-e2e-test = self.packages.${system}.b2-e2e-test;
+        offline-catalogue-e2e-test = self.packages.${system}.offline-catalogue-e2e-test;
         intents-e2e-test = self.packages.${system}.intents-e2e-test;
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
         launcher-end-test = self.packages.${system}.launcher-end-test;
