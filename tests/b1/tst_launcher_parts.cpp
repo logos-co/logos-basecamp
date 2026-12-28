@@ -406,7 +406,7 @@ void test_own_folder() {
 
 std::string utf8(const fs::path& p) { return logos::launcher::wideToUtf8(p.wstring()); }
 
-// A folder with a mark of its own that is no link, as OneDrive's. The bit 0x10000000 lets it have things in it.
+// A folder with a mark that is no link, and that Windows does not hide as it does OneDrive's. The bit 0x10000000 lets it have things in it.
 bool marked(const fs::path& dir) {
     const HANDLE h = ::CreateFileW(dir.c_str(), GENERIC_WRITE, 7, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
     REPARSE_GUID_DATA_BUFFER mark{};
@@ -463,6 +463,21 @@ void test_own_place() {
     give(program, closed);
     assert(fault(package).empty());
 
+    // One that is marked itself, and one that is a link: the rights are not the cause there.
+    const fs::path aside = package / "bin" / "aside.exe";
+    fs::rename(program, aside);
+    write(program);
+    assert(marked(program) && says(fault(package), "One of its programs, " + utf8(program) + ", is a link or carries another program's mark"));
+    assert(::DeleteFileW(program.c_str()));
+    if (::CreateSymbolicLinkW(program.c_str(), aside.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        assert(says(fault(package), "One of its programs, " + utf8(program) + ", is a link or carries another program's mark"));
+        assert(::DeleteFileW(program.c_str()));
+    } else {
+        std::cout << "[LEFT OUT] a program that is a link: this account may not make one\n";
+    }
+    fs::rename(aside, program);
+    assert(fault(package).empty());
+
     // By a link, and by a letter of `subst`: the words have the real folder.
     const fs::path link = top / "link";
     linked(L"/J", link, tools);
@@ -479,14 +494,7 @@ void test_own_place() {
         assert(says(session(link / "a" / "s"), "--session-dir \"" + utf8(tools / "a" / "s") + "\""));
         // The session of --user-dir, which is a link itself.
         assert(says(folderFault({link / "session", "session", "--user-dir", link, true}), "--user-dir \"" + utf8(tools) + "\""));
-        assert(data(link / "d").empty());
-        // The same link in a folder that others can change: they could let it lead elsewhere.
-        const fs::path loose = top / "loose";
-        fs::create_directories(loose);
-        linked(L"/J", loose / "link", tools);
-        give(loose, open);
-        assert(says(data(loose / "link" / "d"), "able to change " + utf8(loose) + ","));
-        fs::remove(loose / "link");
+        assert(says(data(link / "a" / "d"), utf8(link) + " is a link. Name the real folder: --user-dir \"" + utf8(tools / "a" / "d") + "\""));
         give(tools, open);
         assert(says(fault(link / "Logos Basecamp"), "able to change " + utf8(tools) + ",") && says(data(link / "d"), "able to change " + utf8(tools) + ","));
         give(tools, closed);
@@ -508,7 +516,8 @@ void test_own_place() {
     assert(closedBySubst.empty() && says(openBySubst, "able to change " + utf8(tools) + ","));
 
     // Windows' long form of a name is the same folder.
-    assert(says(session(fs::path(L"\\\\?\\" + (tools / "s").wstring())), "able to change " + utf8(tools) + ","));
+    for (const wchar_t* start : {L"\\\\?\\", L"\\\\.\\"})
+        assert(says(session(fs::path(start + (tools / "s").wstring())), "able to change " + utf8(tools) + ","));
 
     // On another computer. Its name is of the kind that no computer has, and nothing is asked over the network.
     const fs::path share = L"\\\\computer.invalid\\share\\folder";
@@ -521,8 +530,10 @@ void test_own_place() {
     std::error_code unreachable;
     if (fs::exists(overThere, unreachable)) {
         const std::string why = session(overThere / "s"), ofData = data(overThere / "d");
+        const std::string inOpen = session(overThere / "tools" / "s"), dataInOpen = data(overThere / "tools" / "d");
         assert(::DefineDosDeviceW(DDD_REMOVE_DEFINITION, drive.c_str(), nullptr));
         assert(says(why, "It has to be on a disk of this computer") && ofData.empty());
+        assert(says(inOpen, "is a folder of another computer.") && dataInOpen.empty());
     } else {
         assert(::DefineDosDeviceW(DDD_REMOVE_DEFINITION, drive.c_str(), nullptr));
         std::cout << "[LEFT OUT] a letter for a folder of another computer: this account cannot open this computer's own over the network\n";
@@ -535,12 +546,13 @@ void test_own_place() {
     }
     give(tools, closed);
     assert(session(tools / "a" / "s").empty() && data(tools / "a" / "s").empty());
+    for (const wchar_t* start : {L"\\\\?\\", L"\\\\.\\"}) assert(session(fs::path(start + (tools / "s").wstring())).empty());
 
     // A folder with a mark that is no link.
     const fs::path cloud = top / "cloud";
     fs::create_directories(cloud);
-    assert(marked(cloud) && logos::launcher::placeOf(cloud, true).kind == logos::launcher::Place::Own);
-    assert(!logos::launcher::placeOf(cloud, true).said.empty() && setupFault(cloud, false, above).empty());
+    assert(marked(cloud) && fault(cloud).empty() && data(cloud / "d").empty() && setupFault(cloud, false, above).empty());
+    assert(says(session(cloud / "s"), utf8(cloud) + " carries another program's mark, and logosd keeps no session in such a folder. Choose another folder with --session-dir"));
     assert(::RemoveDirectoryW(cloud.c_str()));
 
     // The setup program. A question makes nothing.
@@ -576,6 +588,15 @@ void test_own_place() {
         fs::create_directories(there);
         assert(says(fault(there), words) && says(setupFault(there, true, above), words));
         fs::remove_all(there);
+    }
+    // A disk without a letter: its folder's real name goes through the one where it comes in.
+    if (const auto disk = environmentVariable("LOGOS_TST_DISK_AT_A_FOLDER")) {
+        const fs::path there = logos::launcher::utf8ToWide(*disk);
+        const std::string words = utf8(there) + " is where a disk comes in that has no letter. Give the disk a letter";
+        assert(says(session(there / "s"), words) && says(data(there / "d"), words) && says(setupFault(there / "p", true, above), words));
+        assert(says(fault(there), words) && !fs::exists(there / "p"));
+    } else {
+        std::cout << "[LEFT OUT] a disk without a letter: LOGOS_TST_DISK_AT_A_FOLDER names none\n";
     }
     assert(logos::launcher::liesIn(package / "s", package) && logos::launcher::liesIn(L"C:\\Tools\\", L"c:\\tools") && logos::launcher::liesIn(L"C:\\a", L"C:\\"));
     assert(!logos::launcher::liesIn(L"C:\\Tools-2", L"C:\\Tools") && !logos::launcher::liesIn(tools, package));

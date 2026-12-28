@@ -254,9 +254,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\run-launcher-w
 
 The second one starts Basecamp for persons whose folder has a space, an accent or Cyrillic letters. `-ManifestsBeside`
 is for the programs that the `ucrt-gate` lists as having no UTF-8 manifest yet. It also puts copies of the package where other
-accounts could change it. `-SecondDisk` and `-DiskWithoutLists` name a disk with NTFS and one with exFAT for more of these rows.
+accounts could change it. `-SecondDisk` and `-DiskWithoutLists` name a disk with NTFS and one with exFAT for more of these rows. The unit
+programs' script takes `-DiskWithoutLists` too, and `-DiskAtFolder` for the folder at which a disk without a letter comes in.
 
-The setup program has a script of its own. It takes a setup program with another name, so that an installed Basecamp stays as it is:
+The setup program has a script of its own. (What it makes above the chosen folder stays after a removal, empty and for the person alone.) It takes a setup program with another name, so that an installed Basecamp stays as it is:
 
 ```bash
 nix build '.#packages.x86_64-windows.test-installer' -L

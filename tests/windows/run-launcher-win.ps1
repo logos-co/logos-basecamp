@@ -297,11 +297,17 @@ try {
             Remove-Item -Recurse -Force -LiteralPath $made -ErrorAction SilentlyContinue
         }
     }
-    Row "a package behind a link" {
+    Row "a package and data behind a link" {
         $link = Join-Path $WorkDir "link"
         New-Item -ItemType Junction -Path $link -Target $BundleDir | Out-Null
         $script:packages += $link
-        try { Refused $link @("Basecamp cannot start through the link $link. ", "from the real folder: $BundleDir.") } finally { [IO.Directory]::Delete($link) }
+        try {
+            Refused $link @("Basecamp cannot start through the link $link. ", "from the real folder: $BundleDir.")
+            [IO.Directory]::Delete($link)
+            New-Item -ItemType Directory (Join-Path $base "real") | Out-Null
+            New-Item -ItemType Junction -Path $link -Target (Join-Path $base "real") | Out-Null
+            Refused $BundleDir @("Basecamp cannot keep its data in $link\u. $link is a link.", "--user-dir `"$base\real\u`"") "$base\s" "$link\u"
+        } finally { [IO.Directory]::Delete($link) }
     }
     if ($DiskWithoutLists) {
         Row "a package on a disk without access lists" {

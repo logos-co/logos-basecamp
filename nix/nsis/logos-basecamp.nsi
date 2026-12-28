@@ -206,8 +206,8 @@ Var FolderText
     StrCpy $FolderSays "none"
     StrCpy $FolderText ""
     InitPluginsDir
-    SetOutPath "$PLUGINSDIR"
-    File "${FOLDERHELPER}"
+    ; Not by SetOutPath: a folder that is the current one cannot be removed at the end.
+    File "/oname=$PLUGINSDIR\install-folder.exe" "${FOLDERHELPER}"
     Delete "$PLUGINSDIR\folder.txt"
     ClearErrors
     ExecWait '"$PLUGINSDIR\install-folder.exe" ${HOW} "$PLUGINSDIR\folder.txt" "$INSTDIR"' $0
@@ -242,7 +242,9 @@ Function DirectoryPageLeave
         MessageBox MB_ICONEXCLAMATION "$FolderText"
         Abort
     ${EndIf}
+    ; Not for the usual folder: a new account has no "Programs" there yet.
     ${If} $FolderText != ""
+    ${AndIf} $INSTDIR != "$LOCALAPPDATA\Programs\${APPNAME}"
         MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
             "These folders are not there yet: $FolderText$\r$\n$\r$\nThe setup program makes them. \
 Only your account can use them then, and the computer's administrators." IDOK made

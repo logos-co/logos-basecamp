@@ -14,11 +14,13 @@ namespace logos::launcher {
 // The first folder, from the top of the disk down to `dir`, that the core does not accept, and why.
 struct Place {
     enum Kind {
-        Own,        // nobody else can change it. Also where the core cannot say, see placeOf
+        Own,        // nobody else can change it
         Others,     // `which` can be changed by others, or belongs to another account
         Link,       // `which` leads elsewhere; without it the place is in order, at `real`
+        Mounted,    // at `which` a disk comes in that has no letter, so there is no name without it
+        Marked,     // `which` carries another program's mark. The core does not look into it, and logosd takes no session there
         NoLists,    // the disk does not keep whose a file is
-        Elsewhere,  // on another computer, by its name: "\\computer\share"
+        Elsewhere,  // on another computer: "\\computer\share", or a letter that stands for it
     };
     Kind kind = Own;
     std::filesystem::path which;
@@ -27,13 +29,11 @@ struct Place {
 };
 
 // `mayAdd`: whether others may put something into `dir` counts too. Above it that never counts: everybody may at the top of C:\.
-// A folder with a mark that is no link, as OneDrive's, is one that the core does not look into. That is no finding: logosd says
-// what it thinks of the programs in it.
 Place placeOf(const std::filesystem::path& dir, bool mayAdd);
 
 // The package in `top`: "" if Basecamp can start from there, else why not, for the person. The folder stands for what is in it, since
 // unpacking and copying give each file the rights of the place; of `programs`, by the very names that logosd gets, each is asked
-// that is there.
+// that is there. A marked folder is no fault: logosd takes programs in it that are not marked themselves.
 // `alsoHolds`: the session or the data lie in it too.
 std::string packageFault(const std::filesystem::path& top, const std::vector<std::string>& programs, bool alsoHolds);
 
@@ -43,8 +43,8 @@ struct Kept {
     std::string what;               // "session", "data"
     std::string option;             // that names it, or
     std::filesystem::path named;    // the folder that it lies in: --user-dir alone names the session's too
-    // logosd's: it takes no session behind a link or on another computer. For the data a link in a safe place does no harm, and who
-    // may change what on another computer is that one's matter.
+    // logosd's: it takes no session on another computer or in a marked folder. The data may lie there: who may change what on
+    // another computer is that one's matter. Behind a link neither may: whoever can change the link could show it other data.
     bool forLogosd = true;
 };
 // The folders above it: "", or why Basecamp does not keep it there. The folder itself is ownFolder's.

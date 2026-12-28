@@ -31,11 +31,13 @@ std::vector<fs::path> downTo(const fs::path& dir) {
     return out;
 }
 
-// Not what OneDrive marks: that is no other place.
-bool isMarkedOnly(const fs::path& p) {
+// A link, or what another program has marked. Of the marks of OneDrive and its like Windows tells an ordinary program nothing.
+bool isMarked(const fs::path& p) {
     const DWORD is = ::GetFileAttributesW(p.c_str());
-    return is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_REPARSE_POINT) && !isLink(p).value_or(true);
+    return is != INVALID_FILE_ATTRIBUTES && (is & FILE_ATTRIBUTE_REPARSE_POINT);
 }
+
+bool startsLong(const std::wstring& p) { return p.starts_with(L"\\\\?\\") || p.starts_with(L"\\\\.\\"); }
 
 // By Windows' own rules: std::filesystem here takes "\\computer\share" for a folder at the top of the current disk.
 fs::path whole(const fs::path& given) {
@@ -43,12 +45,14 @@ fs::path whole(const fs::path& given) {
     const DWORD n = ::GetFullPathNameW(given.c_str(), static_cast<DWORD>(out.size()), out.data(), nullptr);
     if (n == 0 || n >= out.size()) return given;
     out.resize(n);
-    if (out.starts_with(L"\\\\?\\") && out.size() > 6 && out[5] == L':') out.erase(0, 4);   // the long form of a folder of this computer
+    if (startsLong(out) && out.size() > 6 && out[5] == L':') out.erase(0, 4);   // the long form of "C:\a"
     while (out.size() > 3 && out.back() == L'\\') out.pop_back();
     return out;
 }
 
-bool isElsewhere(const fs::path& p) { return p.native().starts_with(L"\\\\"); }
+bool isElsewhere(const fs::path& p) {
+    return p.native().starts_with(L"\\\\?\\UNC\\") || (p.native().starts_with(L"\\\\") && !startsLong(p.native()));
+}
 
 std::string noDrive(const fs::path& dir) {
     if (!dir.has_root_directory() || ::GetDriveTypeW(dir.root_path().c_str()) != DRIVE_NO_ROOT_DIR) return "";
@@ -57,6 +61,7 @@ std::string noDrive(const fs::path& dir) {
 
 constexpr const char* kNoLists = " is on a disk that does not keep whose a file is, as with exFAT and FAT32, so every account could change what is in it.";
 constexpr const char* kElsewhere = " is a folder of another computer.";
+constexpr const char* kMounted = " is where a disk comes in that has no letter. Give the disk a letter, or take another folder.";
 constexpr const char* kCopyIt = " Or copy the folder into your own user folder and start it there. Do not move it: a moved folder keeps its rights.";
 
 // A folder of `dir`'s way, `at`, is `real` in truth: `dir`'s real name.
@@ -84,8 +89,9 @@ Place placeOf(const fs::path& given, bool mayAdd) {
     for (const fs::path& p : way) {
         if (refused(p, mayAdd && p == way.back()).empty()) continue;
         out.which = p;
-        if (!local && isLink(p).value_or(false)) out.kind = Place::Link;
-        else if (isMarkedOnly(p)) out.kind = Place::Own;
+        if (isLink(p).value_or(false)) out.kind = local ? Place::Mounted : Place::Link;   // a real name has no link in it
+        else if (isElsewhere(out.real)) out.kind = Place::Elsewhere;
+        else if (isMarked(p)) out.kind = Place::Marked;
         else out.kind = isOnDiskWithoutLists(p) ? Place::NoLists : Place::Others;
         return out;
     }
@@ -102,7 +108,8 @@ std::string packageFault(const fs::path& given, const std::vector<std::string>& 
     const std::string cannot = "Basecamp cannot start from " + text(top) + ". ";
     const std::string stays = alsoHolds ? "" : " Your apps and data are in another place and stay.";
     switch (place.kind) {
-    case Place::Own: break;
+    case Place::Own: case Place::Marked: break;
+    case Place::Mounted: return cannot + text(place.which) + kMounted + stays;
     case Place::Link:
         return "Basecamp cannot start through the link " + text(place.which) + ". " +
                (place.real.empty() ? "Start it from the folder that the link leads to." : "Start it from the real folder: " + text(place.real) + ".");
@@ -116,9 +123,11 @@ std::string packageFault(const fs::path& given, const std::vector<std::string>& 
     }
     for (const std::string& program : programs) {
         char why[1024] = "";
-        std::error_code ec;
-        if (!fs::exists(utf8ToWide(program), ec)) continue;
+        if (::GetFileAttributesW(utf8ToWide(program).c_str()) == INVALID_FILE_ATTRIBUTES) continue;   // not there
         if (lcn_win_check_program_file(program.c_str(), why, sizeof why) >= 0) continue;
+        if (isMarked(utf8ToWide(program)))
+            return cannot + "One of its programs, " + program + ", is a link or carries another program's mark, and logosd runs none that does. "
+                   "Copy the folder into your own user folder and start it there." + stays + " (" + why + ")";
         return cannot + "Other accounts of this computer may be able to change one of its programs, " + program + ". Delete the folder and install "
                "Basecamp again." + stays + " (" + why + ")";
     }
@@ -134,15 +143,20 @@ std::string folderFault(const Kept& kept) {
     std::error_code ec;
     fs::path above = dir.parent_path();
     while (above.has_relative_path() && !fs::exists(above, ec)) above = above.parent_path();
-    Place place = placeOf(above, false);
-    if (place.kind == Place::Link && !kept.forLogosd && !place.real.empty()) place = placeOf(place.which.parent_path(), false);
+    const Place place = placeOf(above, false);
     switch (place.kind) {
     case Place::Own: break;
+    case Place::Marked:
+        if (kept.forLogosd) return cannot + text(place.which) + " carries another program's mark, and logosd keeps no session in such a folder." + another + " (" + place.said + ")";
+        break;
+    case Place::Mounted: return cannot + text(place.which) + kMounted;
     case Place::Link:
         return cannot + text(place.which) + " is a link. " +
                (place.real.empty() ? "Name the folder that it leads to with " + kept.option + "."
                                    : "Name the real folder: " + kept.option + " \"" + text(realOf(named, above, place.real)) + "\"");
-    case Place::Elsewhere: return cannot + "It" + kElsewhere + another;
+    case Place::Elsewhere:
+        if (kept.forLogosd) return cannot + "It" + kElsewhere + another;
+        break;
     case Place::NoLists: return cannot + "It" + kNoLists + another;
     case Place::Others: return cannot + mayBeOthers(place.which) + ", and could take the folder away." + another + " (" + place.said + ")";
     }
@@ -172,7 +186,8 @@ std::string setupFault(const fs::path& given, bool makes, std::vector<fs::path>&
     while (from.has_relative_path() && !fs::exists(from, ec)) missing.insert(missing.begin(), from), from = from.parent_path();
     const Place place = placeOf(from, there);
     switch (place.kind) {
-    case Place::Own: break;
+    case Place::Own: case Place::Marked: break;
+    case Place::Mounted: return cannot + text(place.which) + kMounted;
     case Place::Link:
         return cannot + text(place.which) + " is a link. " +
                (place.real.empty() ? "Choose the folder that it leads to." : "Choose the real folder: " + text(realOf(dir, from, place.real)));

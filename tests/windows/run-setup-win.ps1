@@ -64,9 +64,12 @@ function Ends([int]$seconds, [string]$file, [string]$arguments, [hashtable]$more
 function Run-Setup([string]$to, [bool]$alone = $false) {
     if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
     # /D is the last one, and without quotation marks, whatever is in it.
+    $before = @(Get-ChildItem $env:TEMP -Force -Filter "ns*.tmp" | ForEach-Object Name)
     $code = Ends 300 $Setup $(if ($to) { "/S /D=$to" } else { "/S" }) @{} $alone
     $said = if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log, [Text.Encoding]::Unicode).Trim() } else { "" }
     Write-Host "   exit $code $said"
+    $left = @(Get-ChildItem $env:TEMP -Force -Filter "ns*.tmp" | Where-Object { $before -notcontains $_.Name })
+    Need (-not $left) "the setup program left $($left.Name -join ', ') in $env:TEMP"
     @{ code = $code; said = $said }
 }
 function Uninstall([string]$from) {
@@ -103,7 +106,7 @@ try {
         if (Test-Path -LiteralPath $top) { throw "$top is there already" }
         try {
             Row "a folder that is not there, on $disk" {
-                $end = Run-Setup "$top\Programs\$name"
+                $end = Run-Setup "$top\Programs\$name\"   # with a backslash at the end, as a person may type it
                 Need ($end.code -eq 0) "it did not install"
                 foreach ($p in $top, "$top\Programs", "$top\Programs\$name") { Is-Closed $p }
                 Runs "$top\Programs\$name"

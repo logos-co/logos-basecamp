@@ -518,8 +518,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     could start before: a private package below an open folder, where whoever may rename that folder can put another package in its
     place, and a package behind a link. The message names the open folder, or the real one behind the link.
   - The folders above the person's data are asked as well. Nobody else can read or change the data there, but could take the folder away,
-    or put an earlier one back. A link above them is no fault if it lies in a safe place itself, and a folder of another computer is that
-    computer's matter. `logosd` takes no session behind a link or on another computer, nor a program from there, and Basecamp says so.
+    or put an earlier one back. So a link above them is refused too, with the real folder's name: whoever can change the link could show
+    Basecamp other data. A folder of another computer is that computer's matter. They are asked once more after they are made.
+  - `logosd` takes no session behind a link, on another computer or in a folder that carries another program's mark, and no program that is a
+    link or carries one. Basecamp says each of these in its own words. OneDrive's marks are no hindrance: Windows hides them from ordinary
+    programs, and Basecamp starts from such a folder and keeps session and data there.
   - The setup program makes the folder that the person chose, and those missing above it, for this account, SYSTEM and Administrators from
     their first moment, and says on the folder page which ones it makes above. A folder that is there keeps its rights, which are the person's;
     if others can change it, another one has to be chosen. A silent run ends with exit code 3, and the reason is in
@@ -531,10 +534,14 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - The place stands for what is in it, since unpacking and copying give each file the rights of the folder. A single file or folder that was moved
     in with open rights is found only if it is one of the programs; a library, `trusted-native.list` or a contract is not. Only this
     account or an administrator can bring that about.
-  - A folder with a mark that is no link, as OneDrive's, is not looked into by the core. The launcher goes on there.
+  - A folder with a mark that Windows shows and that is no link is not looked into by the core, nor is what lies below it. The launcher goes on
+    there with the package and the data, and the setup program takes one that is there without a look at its rights.
+  - A disk that comes in at a folder and has no letter is refused, since there is no name for it without that folder.
   - A setup program that was started with another account's password makes the folder for that account.
   - It is no protection from a launcher that was replaced.
-- **Verification:** `tst_launcher_parts` (each place, by a link and by a letter of `subst` too, and what is made), `run-launcher-win.ps1` (copies of
-  the package in a new folder directly under `C:\` and on a second disk, with a twin that starts for each refusal), `run-setup-win.ps1` (the setup
-  program, silent, under a name of its own).
-- **Status:** building.
+- **Verification:** on Windows 11, over SSH and so as an administrator: `tst_launcher_parts` (each place, by a link and by a letter of `subst` too,
+  and what is made), `run-launcher-win.ps1` (copies of the package in a new folder directly under `C:\` and on a second disk, with a twin that
+  starts for each refusal; red with the package before), `run-setup-win.ps1` (the setup program, silent, under a name of its own). Once by hand:
+  the package, a session and data in a folder that Windows' Cloud Files API keeps, as OneDrive's. A usual account and the folder page of the
+  setup program come with the live test on the desktop. Linux and macOS: the launcher's tests, for what it shares with them.
+- **Status:** built.

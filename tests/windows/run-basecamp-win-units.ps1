@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
     [Parameter(Mandatory = $true)][string]$TestsDir,
     [string]$WorkDir = "$env:LOCALAPPDATA\logos-basecamp-units-$PID",   # made here, and removed at the end; in a folder of the person's own
-    [string]$DiskWithoutLists = ""   # a folder on an exFAT or FAT32 disk, for the rows of tst_launcher_parts that need one
+    [string]$DiskWithoutLists = "",  # a folder on an exFAT or FAT32 disk, and
+    [string]$DiskAtFolder = ""       # the folder at which a disk without a letter comes in, for the rows of tst_launcher_parts that need one
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,6 +31,7 @@ try {
     $env:BASECAMP_TEST_Q5_STAGE_DIR = Join-Path $TestsDir "view-package\stage"
     $env:BASECAMP_TEST_QT_VIEW_DECL_CBOR = Join-Path $TestsDir "view-package\qt_view_config.decl.cbor"
     $env:LOGOS_TST_DISK_WITHOUT_LISTS = if ($DiskWithoutLists) { $DiskWithoutLists } else { $null }
+    $env:LOGOS_TST_DISK_AT_A_FOLDER = if ($DiskAtFolder) { $DiskAtFolder } else { $null }
     foreach ($t in $programs) {
         Copy-Item (Join-Path $TestsDir "$t.exe") (Join-Path $WorkDir "bin")
         Write-Host "--- $t ---"

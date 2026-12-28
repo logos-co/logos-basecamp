@@ -840,7 +840,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
         return nodeMode != "managed" ? "" : logos::launcher::folderFault(
             {sessPath, "session", byUserDir ? "--user-dir" : "--session-dir", byUserDir ? fs::path(userDir) : sessPath, true});
     };
-    std::string place = logos::launcher::folderFault({userDir, "data", "--user-dir", userDir, false});
+    const auto datasPlace = [&] { return logos::launcher::folderFault({userDir, "data", "--user-dir", userDir, false}); };
+    std::string place = datasPlace();
     if (place.empty() && !sessionInside) place = sessionsPlace();
     if (!place.empty()) {
         logFailure(sessionDir, place, !configOnly);
@@ -853,7 +854,9 @@ static int startBasecamp(const std::vector<std::string>& args) {
         return 1;
     }
 #if defined(_WIN32)
-    if (sessionInside) place = sessionsPlace();
+    // Once more, since another account could have made a folder above it in between. Of the session's logosd says it.
+    place = datasPlace();
+    if (place.empty() && sessionInside) place = sessionsPlace();
     if (!place.empty()) {
         logFailure(sessionDir, place, !configOnly);
         return 1;
