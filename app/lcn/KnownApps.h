@@ -12,6 +12,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,9 +42,9 @@ public:
     // `runSinceMs`: when this logosd started, since 1970. Without the launcher's facts it says what was installed in this run.
     KnownApps(std::filesystem::path session, std::filesystem::path pmState, std::int64_t runSinceMs, Write write, Log log);
 
-    // The installed apps, by package, that have a module or a contract which no other version of the list had, while a rule of the
-    // person's is for another one of that app and so not for this one. `news`: those that came since the last look() that said it.
-    // The log has the rule.
+    // The installed apps, by package, that have a module or a contract which no other version of the list had and no rule of the
+    // person's names, while one is for another one of that app. `news`: those that came since the last look() that said it. The log
+    // has the rule, once for each of these objects: logosd's log is a new one at each start of it.
     struct Grown {
         std::vector<std::string> now, news;
     };
@@ -97,6 +98,7 @@ private:
     std::vector<SeenApp> m_listed;   // the list as it is on the disk
     bool m_readable = true;   // whether m_installed is of now
     Grown m_grown;
+    std::set<std::string> m_loggedGrown;   // what the log has of them
     std::string m_fault;   // the last one, so that it is said once
 };
 

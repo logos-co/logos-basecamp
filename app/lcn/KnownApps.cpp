@@ -83,7 +83,8 @@ std::string inOneLine(const std::vector<std::string>& names) {
     return names.size() > kMost ? out + " and " + std::to_string(names.size() - kMost) + " more" : out;
 }
 
-// A version has a module or a contract that no other one of the list had, and a rule of the person's is for another one of that app.
+// A version has a module or a contract that no other one of the list had and no rule names, and a rule of the person's is for another
+// one of that app.
 // The app opens: a rule is for the name in it. So nothing forbids the new one anything, and this says so.
 std::vector<std::string> newBesideARule(const std::vector<SeenApp>& listed, const SeenApp& now, const State& facts) {
     std::vector<std::string> out, modules, contracts;
@@ -97,10 +98,11 @@ std::vector<std::string> newBesideARule(const std::vector<SeenApp>& listed, cons
         for (const auto& [name, root] : a.contracts) hadContracts.insert(name);
     }
     if (!another) return out;
+    const auto isNamed = [&](const std::string& module) { return moduleLost(now.package, now.signer, {module}, {}, facts.modules) != nullptr; };
     for (const std::string& name : now.modules)
-        if (hadModules.count(name) == 0u) modules.push_back(name);
+        if (hadModules.count(name) == 0u && !isNamed(name)) modules.push_back(name);
     for (const auto& [name, root] : now.contracts)
-        if (hadContracts.count(name) == 0u) contracts.push_back(name);
+        if (hadContracts.count(name) == 0u && facts.denied.count(name) == 0u) contracts.push_back(name);
     const auto say = [&out, &now](const std::string& what, const std::vector<std::string>& names, const std::string& of, const std::string& rule,
                                   const std::string& lasting) {
         out.push_back(inOneLine({now.package}) + " " + inOneLine({now.version}) + " has something new, the " + what + " " + inOneLine(names) +
@@ -307,18 +309,18 @@ void KnownApps::lookLocked() {
             auto its = newBesideARule(known, one.app, *m_facts);
             if (its.empty()) continue;
             m_grown.now.push_back(one.app.package);
-            if (std::any_of(known.begin(), known.end(), [&one](const SeenApp& a) { return a.isEntryOf(one.app); })) continue;   // said already
-            news.push_back(one.app.package);
-            std::move(its.begin(), its.end(), std::back_inserter(lines));
+            std::copy_if(std::make_move_iterator(its.begin()), std::make_move_iterator(its.end()), std::back_inserter(lines),
+                         [this](const std::string& line) { return m_loggedGrown.count(line) == 0u; });
+            if (std::none_of(known.begin(), known.end(), [&one](const SeenApp& a) { return a.isEntryOf(one.app); })) news.push_back(one.app.package);
         }
     auto next = withInstalled(std::move(known), m_installed, keep, m_facts ? m_facts->modules : std::vector<ModuleDeny>{});
     const Bytes list = encodeApps(next);
     // Nobody could read it. The one that is there stays, and what it lacks is not listed.
     if (list.size() > kMostListBytes) unlisted = "The list of apps is full, so it does not take a new one: " + file.string();
-    else if (found == Found::Yes && list == bytes) m_listed = std::move(next);
-    else if (m_write(file, list)) {
+    else if ((found == Found::Yes && list == bytes) || m_write(file, list)) {
         m_listed = std::move(next);
-        for (const std::string& line : lines) m_log(line);
+        for (const std::string& line : lines)
+            if (m_loggedGrown.insert(line).second) m_log(line);
         m_grown.news.insert(m_grown.news.end(), news.begin(), news.end());
     } else unwritten = file.string();
     // Not written: the next look tries again.

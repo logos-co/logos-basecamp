@@ -144,6 +144,18 @@ def opens(session, backend=BACKEND):
     until(40, "the app opens", lambda: of(session, VIEW)["state"] == "ready" and of(session, backend)["state"] == "ready", every=0.5)
 
 
+def does_not_start(session, backend):
+    """The window starts an app as `logosctl` does, so a rule against that start is for both. The app is not held back for it."""
+    before, refused = shell_said(session, "of your rules is for " + NAME), shell_said(session, f"start_module failed for {backend}")
+    clicks(session)
+    if sys.platform == "darwin":   # there the window may be older than the app, and a person is asked for its restart
+        time.sleep(3)
+    else:
+        until(20, "the window's start is refused too", lambda: shell_said(session, f"start_module failed for {backend}") > refused, every=0.3)
+    assert shell_said(session, "of your rules is for " + NAME) == before, "the app is held back"
+    assert of(session, backend)["state"] == "unloaded", modules(session)
+
+
 def is_held(session, words="One of your rules is for own-rules-probe. Restart Basecamp to open it.", backend=BACKEND):
     before = shell_said(session, words)
     clicks(session)
@@ -394,10 +406,11 @@ def test():
         write(session, lasting)
         with running(session, APP):
             is_refused(WORKER)
-            opens(session, WORKER)                        # the rule is for logosctl, not for the window
+            does_not_start(session, WORKER)
         write(session)
         with running(session, APP):
             starts_backend(session, WORKER)               # and it was the rule that refused
+            opens(session, WORKER)
 
     @step("a version that has a module more than the one before, and a rule for another one of the app: it opens, and the log says it")
     def _(session):

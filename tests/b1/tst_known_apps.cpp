@@ -485,7 +485,7 @@ void aContractWithAnotherNameAlone() {
 }
 
 // The same where the rule names a module, also one without a contract.
-// A version that keeps the name of a rule and brings another one beside it: it opens, and the log says it once.
+// A version that keeps the name of a rule and brings another one beside it: it opens, and each window's log says it once.
 void aVersionThatBringsMore() {
     const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call";
     const auto said = [](Session& s) {
@@ -515,14 +515,24 @@ void aVersionThatBringsMore() {
         const auto first = shell.look(), later = shell.look();
         assert(first.now == std::vector<std::string>{app} && first.news == first.now && later.now == first.now && later.news.empty());
     }
-    EQ(said(s), byModule + line + "\nThis one says the same of every module of the app, whatever it is called, and of a package of that name from another publisher too: "
-                                  "policy add-rule --kind=deny --subject-package=logos-chat-ui --action=call");
+    const std::string whole = byModule + line + "\nThis one says the same of every module of the app, whatever it is called, and of a package of that name "
+                              "from another publisher too: policy add-rule --kind=deny --subject-package=logos-chat-ui --action=call";
+    EQ(said(s), whole);
     assert(opens(s, "2.0.0"));
+    EQ(said(s), whole);   // the next window, whose log is a new one
     for (const bool stays : {true, false}) {   // over a restart, and not with the line for the package, which names no module
         if (!stays) s.modules.clear();
         s.rules({});
         const auto after = s.apps(0).look();
         assert(after.now == (stays ? std::vector<std::string>{app} : std::vector<std::string>{}) && after.news.empty());
+        EQ(said(s), stays ? whole : "");
+    }
+    // Who gives a rule for the new one too has done what there is to do. One for that name in another app is none.
+    for (const bool same : {true, false}) {
+        s.modules = {{"chat", "", "", line}, {"chat2", same ? "" : "mail-app", "", line + "2"}};
+        s.rules({});
+        assert(s.apps(0).look().now.empty() == same);
+        EQ(said(s), same ? "" : whole);
     }
     s.modules = {{"chat", "", "", line}};
     s.rules({});
@@ -530,7 +540,7 @@ void aVersionThatBringsMore() {
     assert(s.apps(0).look().now.empty());
     s.update(app, "2.0.0", "chat", 9, kKey, {"chat2"});
     assert(opens(s, "2.0.0"));
-    EQ(said(s), "");   // once
+    EQ(said(s), whole);
     // By a contract, and a rule that is about what others do with the app.
     fs::remove(s.dir / kKnownApps);
     s.modules.clear();
@@ -540,6 +550,9 @@ void aVersionThatBringsMore() {
         assert(opens(s, version));
     }
     EQ(said(s), byContract + "the rule for chat\n" + kForTheNamedOne);
+    s.rules({{"chat", {root(9)}}, {"chat2", {root(10)}}});
+    assert(s.apps(0).look().now.empty());
+    EQ(said(s), "");
     // Another publisher's app of that package, a rule for another app, and no rule: nothing to say.
     for (const int which : {0, 1, 2}) {
         fs::remove(s.dir / kKnownApps);

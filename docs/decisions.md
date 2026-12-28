@@ -369,8 +369,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     There the window and the log say that such a rule is for what it names, and that a new version is to be looked at.
   - **The limits.** A version that keeps the module or the contract `chat` and adds `chat2` is not held: a rule is for
     that module or contract and no other. What `chat2` does is covered by a rule that names the package as its subject;
-    what it provides is not. The shell says it: in the notice that also has the apps that are gone, on the page Permissions as long
-    as it is so, and once in `logs/logosd.log`, there with the rule and the line for the package where there is one.
+    what it provides is not. The shell says it: in the notice that also has the apps that are gone, on the page Permissions until a
+    rule names the new one too, and once for each window in `logs/logosd.log`, there with the rule and the line for the package where
+    there is one.
     An interface that an app implements is in no list, so a rule on an interface holds nothing back. A version without any contract is held as a renamed one is. Where the Package Manager's records
     cannot be read and only the module's name is known, a renamed version is seen at the next start.
   - Without a reader a rule is for the versions of a contract that it names. An app with another version is held, at each
