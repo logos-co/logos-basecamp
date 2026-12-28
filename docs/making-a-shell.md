@@ -73,7 +73,8 @@ test shell's `TestShellView`, `TestShellFrame` and `Basecamp.TestShell`.
 
    It asks Basecamp through `api()` (`open`, `close`, `bringToFront`, `go`) and
    never calls the host. It says which QML view is in front, for the shortcuts
-   (`viewInFront()`, `viewInFrontChanged`), and where notices float
+   and for the keyboard after a dialog or the first run's setup, if what had it
+   is gone (`viewInFront()`, `viewInFrontChanged`), and where notices float
    (`contentArea()`); `layoutHelp()` may put help for its layout under
    Settings → Appearance. Name it `<Name>Frame`: the boundary test checks every
    `*Frame.h/.cpp` of a shell for the core's parts, the host and the backend,

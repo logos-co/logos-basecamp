@@ -58,23 +58,29 @@ TestCase {
     }
 
     Component { id: pageComp; WelcomePage { home: testCase.home } }
+
+    // The keys the page leaves to its window.
+    QtObject { id: escaped; property int count: 0 }
+    Keys.onEscapePressed: ++escaped.count
     Component { id: searchComp; AppsFilterProxy {} }
 
-    function initTestCase() {
-        const rows = []
-        for (const n of ["Wallet", "Chat", "Storage", "Notes", "Mail", "Swap", "Calendar"])
-            rows.push(app(n.toLowerCase() + "_ui", n, "ui_qml"))
+    function setCatalog(names) {
+        const rows = names.map(n => app(n.toLowerCase() + "_ui", n, "ui_qml"))
         rows.push(app("waku_module", "Waku", "core"))
+        rows.push(app("mesh_module", "Mesh", "core"))
         apps.setCatalog(rows)
     }
+    readonly property var catalogNames: ["Wallet", "Chat", "Storage", "Notes", "Mail", "Swap", "Calendar"]
 
     function init() {
         failOnWarning(/Binding loop/)
         // Nothing but `home`: no global backend to fall back on.
         failOnWarning(/ReferenceError|TypeError/)
         home.asked = []
+        escaped.count = 0
         home.catalogAvailable = true
         apps.uninstallAll()
+        setCatalog(catalogNames)
     }
 
     function cleanup() {
@@ -301,6 +307,314 @@ TestCase {
         page.clearSearch()
         waitForRendering(page)
         verify(!find(page, "welcomePage.searchResults").visible)
+    }
+
+    // ── The keyboard ──
+
+    // The results with the ring around them, which Enter opens, by name;
+    // "+N" for "show all".
+    function marked(page) {
+        const out = []
+        const walk = (item) => {
+            if (!item.visible) return
+            if (item.appData || item.objectName === "welcomePage.showAll") {
+                if (find(item, "keyboardRing").visible) out.push(item.appData ? item.appData.name : "+N")
+                return
+            }
+            for (let i = 0; i < item.children.length; ++i) walk(item.children[i])
+        }
+        walk(find(page, "welcomePage.searchResults"))
+        return out
+    }
+
+    // Typed as a person does, so the keys go where the focus is.
+    function type(page, text) {
+        tryVerify(() => find(page, "welcomePage.search").textInput.activeFocus)
+        for (const c of text) keyClick(c)
+        waitForRendering(page)
+    }
+
+    // Down and Up go through the results as they are read, the apps' row and
+    // then the packages', one at a time, and stop at either end. The focus
+    // stays in the search, so one can type on.
+    function test_down_and_up_go_through_the_results() {
+        const page = makePage(1280)
+        type(page, "a")
+        const names = ["calendar_ui", "chat_ui", "mail_ui", "storage_ui", "swap_ui", "wallet_ui", "waku_module"]
+        compare(marked(page), [names[0]], "the best match, before any key")
+        for (let i = 1; i < names.length; ++i) {
+            keyClick(Qt.Key_Down)
+            compare(marked(page), [names[i]])
+        }
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["waku_module"], "the end")
+        for (let i = names.length - 2; i >= 0; --i) {
+            keyClick(Qt.Key_Up)
+            compare(marked(page), [names[i]])
+        }
+        keyClick(Qt.Key_Up)
+        compare(marked(page), [names[0]], "the start")
+        for (const m of [Qt.ControlModifier, Qt.AltModifier, Qt.ShiftModifier]) {
+            keyClick(Qt.Key_Down, m)
+            compare(marked(page), [names[0]], "a shortcut's Down")
+        }
+        keyClick(Qt.Key_Down, Qt.KeypadModifier)   // macOS sends the arrows so
+        compare(marked(page), [names[1]])
+        verify(find(page, "welcomePage.search").textInput.activeFocus)
+    }
+
+    // Enter does what a click on the marked result does.
+    function test_enter_opens_the_marked_result() {
+        const page = makePage(1280)
+        type(page, "a")
+        keyClick(Qt.Key_Return)
+        compare(home.asked, ["refreshCatalog", "openApp calendar_ui " + repo], "the best match")
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Enter)
+        compare(home.asked[2], "openApp chat_ui " + repo)
+        for (let i = 0; i < 5; ++i) keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        compare(home.asked[3], "installPackage waku_module " + repo, "Basecamp asks first, as for a click")
+        compare(home.asked.length, 4)
+    }
+
+    function test_enter_without_a_result_asks_nothing() {
+        const page = makePage(1280)
+        type(page, "")
+        keyClick(Qt.Key_Return)
+        compare(home.asked, [], "nothing typed")
+        type(page, "zzz")
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        compare(home.asked, ["refreshCatalog"], "nothing found")
+    }
+
+    // "+N" is a result too, after the tiles that fit.
+    function test_the_keyboard_reaches_show_all() {
+        const page = makePage(390)
+        type(page, "a")
+        const shown = find(page, "welcomePage.results.apps").slots
+        for (let i = 0; i < shown; ++i) keyClick(Qt.Key_Down)
+        compare(marked(page), ["+N"])
+        keyClick(Qt.Key_Return)
+        compare(home.asked[home.asked.length - 1], "showAllResults app a")
+    }
+
+    // A window too short for the results: the page follows the marked one.
+    function test_the_marked_result_is_in_view() {
+        Theme.viewWidth = 390
+        const page = createTemporaryObject(pageComp, testCase, { width: 390, height: 300 })
+        waitForRendering(page)
+        const flick = find(page, "welcomePage.scroller").contentItem
+        type(page, "a")
+        const inView = (name) => {
+            const row = find(page, "welcomePage.results." + name)
+            const y = row.mapToItem(page, 0, 0).y
+            return y >= -0.5 && y + row.height <= page.height + 0.5
+        }
+        for (let i = 0; i < 12 && marked(page)[0] !== "waku_module"; ++i) keyClick(Qt.Key_Down)
+        tryVerify(() => inView("packages"), 1000, "the packages' row, at " + flick.contentY)
+        keyClick(Qt.Key_Up)
+        tryVerify(() => inView("apps"), 1000, "the apps' row, at " + flick.contentY)
+        keyClick(Qt.Key_Down)
+        type(page, "k")
+        compare(flick.contentY, 0, "typing goes back to the search")
+    }
+
+    // Another query, or a chip, is another list: its best match again.
+    function test_other_results_start_at_their_best_match() {
+        const page = makePage(1280)
+        type(page, "a")
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        type(page, "l")
+        compare(marked(page), ["calendar_ui"])
+        keyClick(Qt.Key_Backspace)
+        keyClick(Qt.Key_Backspace)
+        type(page, "e")
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        find(page, "welcomePage.filterPackages").clicked()
+        compare(marked(page), ["mesh_module"])
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["waku_module"])
+    }
+
+    // The catalog can still be loading: the result chosen stays marked as
+    // others come before it. Gone, or behind "+N", it leaves nothing marked
+    // for Enter to open, until the next key.
+    function test_the_catalog_loads_around_the_chosen_result() {
+        const page = makePage(1280)
+        type(page, "a")
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["mail_ui"])
+        setCatalog(catalogNames.concat(["Atlas"]))
+        home.asked = []
+        keyClick(Qt.Key_Return)   // before the row is laid out again
+        waitForRendering(page)
+        compare(marked(page), ["mail_ui"])
+        keyClick(Qt.Key_Return)
+        compare(home.asked, ["openApp mail_ui " + repo, "openApp mail_ui " + repo])
+        setCatalog(catalogNames.filter(n => n !== "Calendar"))
+        waitForRendering(page)
+        compare(marked(page), ["mail_ui"], "one before it has gone")
+
+        setCatalog(catalogNames.filter(n => n !== "Mail"))
+        waitForRendering(page)
+        compare(marked(page), [])
+        home.asked = []
+        keyClick(Qt.Key_Return)
+        compare(home.asked, [])
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["calendar_ui"])
+        keyClick(Qt.Key_Down)
+
+        const before = marked(page)[0]
+        setCatalog(catalogNames.concat(["Atlas", "Amber", "Anchor", "Arena", "Audio", "Aria", "Alarm"]))
+        waitForRendering(page)
+        compare(before, "chat_ui")
+        compare(marked(page), [])
+        keyClick(Qt.Key_Return)
+        compare(home.asked, [])
+    }
+
+    // Nor does it move the mark when its row isn't shown.
+    function test_an_app_that_comes_leaves_the_chosen_package() {
+        const page = makePage(1280)
+        type(page, "e")
+        find(page, "welcomePage.filterPackages").clicked()
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["waku_module"])
+        setCatalog(catalogNames.concat(["Ember"]))
+        waitForRendering(page)
+        compare(marked(page), ["waku_module"])
+    }
+
+    // Results in another order, or other ones: nothing is marked either.
+    function test_other_rows_mark_nothing() {
+        const page = makePage(1280)
+        const results = () => find(page, "welcomePage.results.apps").results
+        type(page, "a")
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["chat_ui"])
+        apps.setCatalog(catalogNames.map(n => app(n.toLowerCase() + "_ui", n === "Wallet" ? "A Wallet" : n, "ui_qml")))
+        waitForRendering(page)
+        compare(find(page, "welcomePage.results.apps").held, -1, "sorted again")
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["wallet_ui"])
+        results().sourceModel = null
+        results().sourceModel = apps
+        waitForRendering(page)
+        compare(marked(page), [])
+    }
+
+    // Until one is chosen, the best match, also when it comes later.
+    function test_the_best_match_is_marked_when_it_comes() {
+        setCatalog(["Chat"])
+        const page = makePage(1280)
+        type(page, "a")
+        compare(marked(page), ["chat_ui"])
+        setCatalog(["Chat", "Atlas"])
+        waitForRendering(page)
+        compare(marked(page), ["atlas_ui"])
+
+        // Down with nothing to go through yet chooses nothing.
+        apps.setCatalog([])
+        waitForRendering(page)
+        keyClick(Qt.Key_Down)
+        compare(marked(page), [])
+        setCatalog(catalogNames)
+        waitForRendering(page)
+        compare(marked(page), ["calendar_ui"])
+    }
+
+    // Held down, Enter asks once.
+    function test_enter_held_asks_once() {
+        const page = makePage(1280)
+        type(page, "a")
+        home.asked = []
+        keyPress(Qt.Key_Return)
+        for (let i = 0; i < 3; ++i) heldKey.repeat(page, Qt.Key_Return)
+        keyRelease(Qt.Key_Return)
+        compare(home.asked, ["openApp calendar_ui " + repo])
+    }
+
+    // The marked tile says what Enter would do, as one under the mouse, and
+    // a screen reader has its name.
+    function test_the_marked_tile_says_what_it_does() {
+        const page = makePage(1280)
+        type(page, "a")
+        const row = find(page, "welcomePage.results.apps")
+        const calendar = tile(row, "calendar_ui"), chat = tile(row, "chat_ui")
+        verify(find(calendar, "appGridStateBadge").visible)
+        verify(!find(chat, "appGridStateBadge").visible)
+        compare(calendar.Accessible.name, "Calendar")
+        verify(calendar.Accessible.selected)
+        verify(!chat.Accessible.selected)
+    }
+
+    // Esc clears the search; with nothing to clear it is the window's.
+    function test_esc_clears_the_search() {
+        const page = makePage(1280)
+        type(page, "a")
+        find(page, "welcomePage.filterPackages").clicked()
+        keyClick(Qt.Key_Escape)
+        compare(find(page, "welcomePage.search").text, "")
+        verify(!find(page, "welcomePage.searchResults").visible)
+        verify(!escaped.count, "the page's own")
+        type(page, "a")
+        compare(marked(page), ["calendar_ui"], "the chip is cleared too")
+        keyClick(Qt.Key_Escape)
+        keyClick(Qt.Key_Escape)
+        compare(escaped.count, 1, "the window's")
+    }
+
+    // Left and come back to (the shell clears it as it goes), the page starts
+    // at its search, not at the card that was pressed.
+    function test_a_cleared_page_starts_at_its_search() {
+        const page = makePage(1280)
+        const card = find(page, "welcomePage.discoverApplications")
+        card.forceActiveFocus()
+        tryVerify(() => card.activeFocus)
+        page.clearSearch()
+        verify(find(page, "welcomePage.search").textInput.activeFocus)
+    }
+
+    // Wherever the focus is on the page, typing goes into the search. A
+    // button keeps its own keys, and a shortcut's letter isn't typing.
+    function test_typing_anywhere_searches() {
+        const page = makePage(1280)
+        const card = find(page, "welcomePage.discoverApplications")
+        const field = find(page, "welcomePage.search")
+        card.forceActiveFocus()
+        tryVerify(() => card.activeFocus)
+        keyClick(Qt.Key_Space)
+        compare(home.asked, ["discoverApps"], "Space presses the card")
+        compare(field.text, "")
+        keyClick(Qt.Key_W, Qt.ControlModifier)
+        compare(field.text, "")
+        verify(card.activeFocus)
+        keyClick("w")
+        keyClick("A", Qt.ShiftModifier)
+        compare(field.text, "wA")
+        verify(field.textInput.activeFocus)
+        card.forceActiveFocus()
+        keyClick("q", Qt.ControlModifier | Qt.AltModifier)
+        compare(field.text, "wAq", "AltGr, as Windows sends it")
+    }
+
+    // A result is marked only while Enter would open it: on a chip, Enter is
+    // the chip's. Down goes back to the results, where they were left.
+    function test_nothing_is_marked_while_a_chip_has_the_focus() {
+        const page = makePage(1280)
+        type(page, "a")
+        keyClick(Qt.Key_Down)
+        find(page, "welcomePage.filterApps").forceActiveFocus()
+        compare(marked(page), [])
+        keyClick(Qt.Key_Down)
+        compare(marked(page), ["chat_ui"])
+        verify(find(page, "welcomePage.search").textInput.activeFocus)
     }
 
     // No catalogue: nothing to search or discover.

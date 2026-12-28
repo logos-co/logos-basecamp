@@ -478,6 +478,29 @@ private slots:
     // Explicit rebind
     // -----------------------------------------------------------------
 
+    // Qt can match a view's QML shortcut together with its mirror. Scanned
+    // again (after a dialog), one press still runs it once.
+    void aRescannedShortcutRunsOnce()
+    {
+        QWidget host;
+        auto* layout = new QVBoxLayout(&host);
+        QQuickWidget* pane = makePane(
+            "import QtQuick\n"
+            "Item { id: root; property int hits: 0\n"
+            "  Shortcut { sequence: \"Ctrl+K\"; onActivated: root.hits++ } }", &host);
+        layout->addWidget(pane);
+        ShortcutBridge bridge(&host, [pane] { return pane; });
+        host.show();
+        host.activateWindow();
+        QVERIFY(QTest::qWaitForWindowActive(&host));
+        for (int press = 1; press <= 4; ++press) {
+            bridge.rebindDeferred();
+            pump();
+            QTest::keyClick(&host, Qt::Key_K, Qt::ControlModifier);
+            QCOMPARE(pane->rootObject()->property("hits").toInt(), press);
+        }
+    }
+
     void rebindDeferredPicksUpLateShortcuts()
     {
         QWidget host;

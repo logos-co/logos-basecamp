@@ -16,6 +16,21 @@ ItemDelegate {
     property int labelSize: Theme.typography.subtitleText
     signal appClicked(string name, string repositoryUrl)
 
+    Accessible.name: d.displayName
+    Accessible.selected: root.highlighted
+
+    // Where the keyboard is among the search's results: the design system's
+    // focus ring, around the tile it is in.
+    component KeyboardRing: Rectangle {
+        objectName: "keyboardRing"
+        anchors.fill: parent
+        anchors.margins: -(Theme.spacing.tiny + border.width)
+        radius: Theme.spacing.radiusXlarge - anchors.margins
+        color: "transparent"
+        border.width: Theme.size.focusWidth
+        border.color: Theme.palette.focus
+    }
+
     QtObject {
         id: d
 
@@ -51,9 +66,12 @@ ItemDelegate {
         readonly property bool saysCannot:
             d.blocked && d.isInstalled && d.installStatus !== InstallStatus.Installed
 
+        // Under the mouse, or where the keyboard is (`highlighted`): either
+        // way the tile says what opening it would do.
+        readonly property bool pointedAt: root.hovered || root.highlighted
         readonly property real tileOpacity:
             !d.isAvailable            ? 0.35
-            : (d.isInstalled || root.hovered) ? 1.0 : 0.55
+            : (d.isInstalled || d.pointedAt) ? 1.0 : 0.55
 
         readonly property int tileSize: root.tileSize
 
@@ -93,6 +111,8 @@ ItemDelegate {
                     interactive: false
                 }
 
+                KeyboardRing { visible: root.highlighted }
+
                 LogosBadge {
                     id: stateBadge
                     objectName: "appGridStateBadge"
@@ -101,7 +121,7 @@ ItemDelegate {
                     anchors.bottomMargin: Theme.spacing.tiny
                     visible: d.saysNotAvailable || d.saysCannot
                              || (d.installStatus !== InstallStatus.Installed
-                                 && (d.isInstalled || root.hovered))
+                                 && (d.isInstalled || d.pointedAt))
                     text: d.saysNotAvailable ? Stages.actionWord(Types.RowAction.NotAvailable)
                         : d.saysCannot       ? Stages.blockedWord(d.statusAction)
                                              : Stages.actionWord(d.statusAction)

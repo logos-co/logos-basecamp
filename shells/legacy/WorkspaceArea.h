@@ -78,6 +78,7 @@ private:
     void updateQmlPluginActiveStates();
     void syncWelcomeVisibility();
     void clearWelcomeSearch();
+    void focusWelcome();
     QString moduleNameForTab(const QTabBar* tabBar, int index) const;
     bool isWelcomeTab(const QTabBar* tabBar, int index) const;
 

@@ -22,6 +22,7 @@ Item {
     function clearSearch() {
         searchField.text = ""
         d.typeFilter = ""
+        searchField.textInput.forceActiveFocus()
     }
 
     // `sequence`, not `sequences`: Qt 6.9's nativeText reads only `sequence`.
@@ -78,6 +79,77 @@ Item {
             (typeFilter !== "package" ? appsRow.matches : 0)
             + (typeFilter !== "app" ? packagesRow.matches : 0) === 0
 
+        // ─── The keyboard ───
+        // The result Enter opens, counted through the rows shown as they are
+        // read: the best match, until Down or Up chooses one. The one chosen
+        // stays marked as the catalog loads around it; gone, or behind "+N",
+        // it leaves none (-1), so Enter never opens one nobody marked. Marked
+        // only while the search has the focus, where Enter is the search's.
+        property bool chosen: false
+        readonly property int stops: appsRow.stops + packagesRow.stops
+        readonly property int current: {
+            if (!searchField.textInput.activeFocus || stops === 0) return -1
+            if (!chosen) return 0
+            if (appsRow.held >= 0) return appsRow.held
+            return packagesRow.held >= 0 ? appsRow.stops + packagesRow.held : -1
+        }
+        onQueryChanged: {
+            chosen = false
+            scroller.contentItem.contentY = 0   // back to the search
+        }
+        onTypeFilterChanged: chosen = false
+
+        function choose(stop) {
+            chosen = true
+            appsRow.hold(stop)
+            packagesRow.hold(stop - appsRow.stops)
+        }
+
+        // Keys nothing on the page has taken: the search leaves Enter, Down,
+        // Up and Esc, and a button all but its own.
+        function handleKey(event) {
+            const input = searchField.textInput
+            const plain = !(event.modifiers & ~Qt.KeypadModifier)
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                if (current < 0 || event.isAutoRepeat) return
+                if (current < appsRow.stops) appsRow.open(current)
+                else packagesRow.open(current - appsRow.stops)
+                event.accepted = true
+                return
+            }
+            if (event.key === Qt.Key_Escape) {
+                if (searchField.text === "") return
+                root.clearSearch()
+            } else if (stops > 0 && plain && (event.key === Qt.Key_Down || event.key === Qt.Key_Up)) {
+                // From elsewhere on the page, back to where it was first.
+                if (input.activeFocus)
+                    choose(Math.max(0, Math.min(current + (event.key === Qt.Key_Down ? 1 : -1), stops - 1)))
+                input.forceActiveFocus()
+                show(current < appsRow.stops ? appsRow : packagesRow)
+            } else if (!input.activeFocus && isTyping(event)) {
+                input.insert(input.length, event.text)
+            } else {
+                return
+            }
+            input.forceActiveFocus()
+            event.accepted = true
+        }
+
+        // Scrolls a row into a window too short for it.
+        function show(row) {
+            const flick = scroller.contentItem
+            const top = row.mapToItem(flick.contentItem, 0, 0).y
+            flick.contentY = Math.min(top, Math.max(flick.contentY, top + row.height - flick.height))
+        }
+
+        // A character the search would take itself: not a shortcut's, but
+        // AltGr's, which Windows sends as Ctrl+Alt.
+        function isTyping(event) {
+            const ctrl = event.modifiers & Qt.ControlModifier, alt = event.modifiers & Qt.AltModifier
+            return !(event.modifiers & Qt.MetaModifier) && (alt || !ctrl)
+                && /^[^\x00-\x20\x7f]/.test(event.text)
+        }
+
         readonly property int greetingToSearch: phone ? Theme.spacing.xlarge : 40
         readonly property int searchFieldHeight: 54
         readonly property int filterButtonSize: 50
@@ -115,6 +187,8 @@ Item {
         id: scroller
         objectName: "welcomePage.scroller"
 
+        // A focus scope: without it the search's own `focus` ends here.
+        focus: true
         anchors.fill: parent
         visible: root.catalogAvailable
         contentHeight: column.implicitHeight + d.topMargin + Theme.spacing.xxlarge
@@ -127,6 +201,8 @@ Item {
             // change height while typing, and centring made the page jump.
             ColumnLayout {
                 id: column
+
+                Keys.onPressed: (event) => d.handleKey(event)
 
                 anchors.top: parent.top
                 anchors.topMargin: d.topMargin
@@ -308,6 +384,7 @@ Item {
                         iconSource: LogosIcons.dashboard
                         results: d.appResults
                         active: d.typeFilter === "" || d.typeFilter === "app"
+                        current: d.current
 
                         onActivated: (name, repo) => root.home.openApp(name, repo)
                         onShowAll: root.home.showAllResults("app", d.query)
@@ -319,6 +396,7 @@ Item {
                         iconSource: LogosIcons.modules
                         results: d.packageResults
                         active: d.typeFilter === "" || d.typeFilter === "package"
+                        current: d.current - appsRow.stops
 
                         onActivated: (name, repo, status) =>
                             status === InstallStatus.NotInstalled
@@ -386,6 +464,8 @@ Item {
         property url iconSource
         property var results: null
         property bool active: true
+        // The stop the keyboard is at, if it is in this row.
+        property int current: -1
 
         signal activated(string moduleName, string repositoryUrl, int installStatus)
         signal showAll()
@@ -395,6 +475,41 @@ Item {
             row.matches > d.resultCapacity ? Math.max(1, d.resultCapacity - 1)
                                            : d.resultCapacity
         readonly property int overflow: Math.max(0, row.matches - row.slots)
+        // Where the keyboard stops: each tile shown, then "show all".
+        readonly property int stops: row.active ? tiles.shown + (row.overflow > 0 ? 1 : 0) : 0
+        // The stop held, wherever others move it; -1 for none on screen.
+        readonly property int held: heldMore ? (row.overflow > 0 ? tiles.shown : -1)
+                                             : heldMatch < tiles.shown ? heldMatch : -1
+        property int heldMatch: -1
+        property bool heldMore: false
+
+        // `stop` may be the other row's: it holds none here then, nor in a
+        // row that isn't shown.
+        function hold(stop) {
+            const here = stop >= 0 && stop < row.stops
+            heldMore = here && stop === tiles.shown
+            heldMatch = here && !heldMore ? stop : -1
+        }
+
+        function open(stop) {
+            tiles.forceLayout()   // the rows may have just changed
+            const result = stop < tiles.shown ? tiles.itemAtIndex(stop) : moreChip
+            result.clicked()
+        }
+
+        Connections {
+            target: row.results
+
+            function onRowsInserted(parent, first, last) {
+                if (row.heldMatch >= first) row.heldMatch += last - first + 1
+            }
+            function onRowsRemoved(parent, first, last) {
+                if (row.heldMatch > last) row.heldMatch -= last - first + 1
+                else if (row.heldMatch >= first) row.heldMatch = -1
+            }
+            function onLayoutChanged() { row.heldMatch = -1 }
+            function onModelReset() { row.heldMatch = -1 }
+        }
 
         Layout.fillWidth: true
         spacing: d.resultGap
@@ -431,6 +546,7 @@ Item {
                 tileSize: d.resultTileSize
                 labelSize: Theme.typography.secondaryText
                 appData: model
+                highlighted: index === row.current
 
                 onAppClicked:         (name, repo) => row.activated(name, repo,
                                                                      model.installStatus)
@@ -456,6 +572,8 @@ Item {
                     radius: Theme.spacing.radiusXlarge
                     color: moreChip.isActive ? Theme.palette.surfaceInteractiveHover
                                              : Theme.palette.surface
+
+                    AppGridDelegate.KeyboardRing { visible: row.current === tiles.shown }
 
                     ColumnLayout {
                         anchors.centerIn: parent
