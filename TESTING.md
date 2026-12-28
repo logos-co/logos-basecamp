@@ -203,9 +203,9 @@ chmod 0600 "$SESS/state/local-store/"*
 - **In the UI:** Open **Package Manager** or **App Manager** in the sidebar and click **Install**. Basecamp runs
   `ViewPackageVerifier` + `StoreOrder` (`package install`, split placement pin, `create_module`, `D1`
   `configure-module-install`, and `Option A2` `grant-provider-access` from `<app>_view` to `<app>_backend`).
-- **On Form B (macOS, Windows, Linux `.#app-form-b`):** Clicking a newly installed third-party app opens
-  **`TrustedWindowShareDialog`**. Approving admits `<app>_view` to group `"ui"` (`D2` `admit-group-member`) and
-  restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group` (on Windows `logosd` does it, G1474), keeping `logosd` and running backends alive.
+- **On Form B (macOS, Windows, Linux `.#app-form-b`):** The install admits `<app>_view` to group `"ui"` (`D2`
+  `admit-group-member`, `G1476`). A window that was started before the install cannot take the app yet: opening it says
+  that the window has to restart (**`WindowRestartDialog`**, "Not now" or "Restart window"). The yes restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group` (on Windows `logosd` does it, G1474), keeping `logosd` and running backends alive.
 - **Inspect & modify live state without restarting `logosd`:**
   ```bash
   ./out-basecamp/bin/logosctl --session-dir "$SESS" status

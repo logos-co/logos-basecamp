@@ -16,10 +16,10 @@ Basecamp is designed to:
 - Host modular apps packaged as multi-module Q5 `.lgx` bundles, where each app pairs a sandboxed Qt-free backend
   module (`<app>_backend`) with a declarative QML view module (`<app>_view`) containing zero Qt6 libraries
 - Isolate view surfaces per platform: multi-process sandboxed views over an embedded Wayland compositor on Linux
-  Form A (default), or an explicitly operator-admitted shared `"ui"` host group on macOS, Windows, and opt-in Linux
+  Form A (default), or a shared `"ui"` host group that an app joins by its install on macOS, Windows, and opt-in Linux
   Form B (`#app-form-b`)
-- Present trusted, window-modal Qt Widgets dialogs for package confirmations, publisher trust, window-share trust
-  (Form B), file pickers/save targets, intent choosers, and backend secret prompts (`consent_prompt`)
+- Present trusted, window-modal Qt Widgets dialogs for package confirmations, publisher trust, a restart of the
+  window (Form B), file pickers/save targets, intent choosers, and backend secret prompts (`consent_prompt`)
 - Restrict QML view engines with `LcnQt::guard` as a second line of defense alongside OS process confinement
 - Distribute self-contained portable bundles across Linux (AppImage / bundle dir), macOS (`.app` bundle), and Windows
   (UCRT bundle dir / NSIS installer)
@@ -78,9 +78,10 @@ Basecamp has a single runtime unit: the **Logos module**, supervised by `logosd`
    - Opening an app starts its `<app>_backend` (if not already running) and its `<app>_view` instance via `logosd`.
    - On **Linux Form A**, `logosd` spawns an isolated, Landlock/seccomp-confined `lcn-qt-view-host` and hands both
      `basecamp_shell` and the view host a `"surface"` socketpair.
-   - On **Form B** (macOS, Windows, Linux Form B), `basecamp_shell` checks whether the view is admitted to the `"ui"`
-     host group. If not yet admitted, it opens `TrustedWindowShareDialog`; upon explicit approval, it calls
-     `admit-group-member` and relaunches only the `"ui"` host group while `logosd` and backends stay running.
+   - On **Form B** (macOS, Windows, Linux Form B), the approved install admits the view to the `"ui"` host group, and its
+     sheet says what an app in the window's program can do. `basecamp_shell` admits an installed view that is no member yet
+     when it is opened. If the running window is older than the app, it asks for a restart (`WindowRestartDialog`) and
+     relaunches only the `"ui"` host group while `logosd` and backends stay running.
 3. **Active Interaction:** QML interacts with `<app>_backend` strictly through `Logos.View 1.0` (`Backend` properties,
    async `ViewCall` methods, `ViewListModel` snapshot+delta lists) and with shell-mediated host services (`Host`
    file picker, save target, image provider). Secrets never enter QML — backends invoke `consent_prompt` directly on

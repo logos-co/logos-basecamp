@@ -2,7 +2,7 @@
 
 This directory holds the C++20 shell backend, view surface managers (`app/views/`: `FormAViewManager`,
 `FormBViewManager`, `FilePick`), `logosd` control-plane integration (`app/lcn/`), trusted Widgets dialogs
-(`app/dialogs/`: `ConsentPromptDialog`, `SecretInputWidget`, `TrustedWindowShareDialog`, install/uninstall/intent
+(`app/dialogs/`: `ConsentPromptDialog`, `SecretInputWidget`, `WindowRestartDialog`, install/uninstall/intent
 dialogs), `intents_module` presenter (`app/intents/`), and `basecamp://` link handling (`app/links/`) linked into the
 `basecamp_shell` module (`shell/`).
 

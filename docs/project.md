@@ -68,7 +68,7 @@ logos-basecamp/
 │   │   ├── IntentsModuleHost.{h,cpp}   # Claims intents_module, pulls pending intents, dispatches choosers
 │   │   └── IntentsEventFeed.{h,cpp}    # Event-driven + 15 s fallback polling of list_pending_intents
 │   ├── links/                          # Deep-link parsing, coordination & OS scheme registration
-│   ├── dialogs/                        # Trusted Qt Widgets dialogs (ConsentPromptDialog, SecretInputWidget, TrustedWindowShareDialog, TrustedInstall/Uninstall/IntentChooser/Approval/Notice dialogs)
+│   ├── dialogs/                        # Trusted Qt Widgets dialogs (ConsentPromptDialog, SecretInputWidget, WindowRestartDialog, TrustedInstall/Uninstall/IntentChooser/Approval/Notice dialogs)
 │   └── utils/                          # Logging, InstallTrust, PublisherKeyring, HostProfile, PlanBasis
 ├── src/                                # main_ui Qt plugin (Qt-only, zero Logos runtime symbols)
 │   ├── MainShellView.{h,cpp}           # IShellView plugin entry point
@@ -130,7 +130,7 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
 - Starts or attaches to `logosd`, starts `basecamp_shell` (`module start basecamp_shell --instance shell`), delivers
   any `basecamp://` link via `LinkDelivery` (`logosctl call ... url=@-`), and exits once the shell window is ready.
 - Handles `--relaunch-ui-group` on Form B platforms so `basecamp_shell` can atomically restart the `"ui"` host group
-  after admitting a newly trusted view without disturbing `logosd` or running backend modules. Not used on Windows, where the
+  for an app that is new to the running window, without disturbing `logosd` or running backend modules. Not used on Windows, where the
   helper would end with the window: `logosd` starts the group again (G1474).
 
 ### 2. Shell Module (`shell/` + `app/`)
@@ -148,9 +148,9 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
 - **`FormAViewManager` / `FormBViewManager`:** Manages view surface lifecycles:
   - In **Form A**, embeds Wayland surfaces received by `FormACompositor` over the Runtime-created `"surface"`
     socketpair and enforces `wl_shm` `SIGBUS` handling and trusted-dialog keyboard focus revocation.
-  - In **Form B**, queries `getExecutionSummaryPackageAsync` (fail-closed) and `queryUiGroupAsync`, opens
-    `TrustedWindowShareDialog` for unadmitted views, runs `D2` `admit-group-member` + detached
-    `LogosBasecamp --relaunch-ui-group` (on Windows `stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
+  - In **Form B**, queries `getExecutionSummaryPackageAsync` (fail-closed) and `queryUiGroupAsync`, runs `D2`
+    `admit-group-member` for an installed view that is no member yet (G1476), shows `WindowRestartDialog` where the running window is
+    older than the app, restarts it with a detached `LogosBasecamp --relaunch-ui-group` (on Windows `stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
     (`Qt::DirectConnection`) before releasing `FormBSurfaceHandle`.
 - **`ViewPackageVerifier`, `StoreOrder`, `UninstallOrder`:** Validates Q5 `.lgx` packages prior to installation
   (format-1 stub hash, `QmlChecker`, refusal of package defaults for `qt_view.config`) and performs confirmed installs

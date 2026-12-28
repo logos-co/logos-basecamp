@@ -23,7 +23,7 @@ deployment owes for "any selected presentation profile and its platform integrat
 |---|---|---|---|---|---|
 | Form | A: each view in a Qt view host of its own (`lcn-qt-view-host`) | B: views in the shared `ui` host (`lcn-qt-host --group ui`) | B: views in the shared `ui` host | B: views in the shared `ui` host | not covered by this release |
 | Shell | `lcn-qt-host`, `process` placement; its Wayland compositor (`FormACompositor`) takes each view's display | `lcn-qt-host --group ui`, `process` placement, host group `ui` | `lcn-qt-host --group ui`, `process` placement, host group `ui` | `lcn-qt-host --group ui`, `process` placement, host group `ui` | `direct_static` |
-| Third-party view | `sandbox` placement; a view whose sandbox cannot be set up does not run [SPEC SECURITY l.214] | in `ui` when the operator trusts the app; otherwise it does not open | in `ui` when the operator trusts the app; otherwise it does not open | in `ui` when the operator trusts the app; otherwise it does not open | `direct_static` |
+| Third-party view | `sandbox` placement; a view whose sandbox cannot be set up does not run [SPEC SECURITY l.214] | in `ui`, by the person's yes to its install | in `ui`, by the person's yes to its install | in `ui`, by the person's yes to its install | `direct_static` |
 | Backend | `sandbox` | `sandbox` | `sandbox` | `process`, third-party included: core has no `sandbox` on Windows | `direct_static` |
 
 - **"It does not open" is Basecamp's refusal, not the view's failure.** A module must not require sharing a process
@@ -102,16 +102,16 @@ Basecamp ships two coexisting Linux builds:
   protected configuration (`logosctl configure-module-install`). Nothing else supplies it (profile §2.3): Basecamp
   accepts no package default for `qt_view.config` [SPEC CONFIGURATION l.134], and `ViewPackageVerifier` refuses a
   view package that declares one.
-- On Form B platforms (macOS, Windows, and Linux Form B), admitting a newly trusted app into `ui` records the member
-  via `admit-group-member` and relaunches only the `ui` host group (`LogosBasecamp --relaunch-ui-group` +
+- On Form B platforms (macOS, Windows, and Linux Form B), the install of an app records its view as a member of `ui`
+  via `admit-group-member` [G1476]. A window that was started before that takes the app only after a restart of the `ui` host group (`LogosBasecamp --relaunch-ui-group` +
   `stop-group("ui")`), leaving `logosd` and running backend modules untouched. On Windows, `logosd` itself starts the group
-  again (`stop-group` with `start_again`, G1474). Upgrading a trusted view needs no host
+  again (`stop-group` with `start_again`, G1474). Upgrading a view needs no host
   group restart, since each installed version has its own folder.
 
 ## 3. The trusted dialogs [G1179]
 
-- **Which:** approvals of grants and permissions; install, upgrade, and uninstall confirmations, including the Form B
-  step "trust this app to share Basecamp's window" (`TrustedWindowShareDialog`); secret prompts (`consent_prompt`);
+- **Which:** approvals of grants and permissions; install, upgrade, and uninstall confirmations; the Form B notice that
+  the window has to restart for a new app (`WindowRestartDialog`), which asks for no trust; secret prompts (`consent_prompt`);
   the file picker and the save dialog (profile §8); the intents chooser.
 - **Secret prompts** are the shell's provider of the `consent_prompt` interface contract (`logos-ui-contracts`,
   `docs/CONSENT-PROMPT.md`): a backend asks, the shell shows, and the secret goes back to that backend only, in a
@@ -151,7 +151,7 @@ Basecamp ships two coexisting Linux builds:
 
 The amendment says that an approval presentation SHOULD NOT be a member of a host group. **On macOS, Windows, and
 Linux Form B (`#app-form-b`), Basecamp departs from it**: `basecamp_shell`, which holds every trusted dialog, shares
-the `ui` host group with the views the operator trusts. That keeps one window without off-screen rendering or a nested
+the `ui` host group with the views of the installed apps. That keeps one window without off-screen rendering or a nested
 Wayland compositor.
 
 - **What can control the dialogs there:**
@@ -163,10 +163,13 @@ Wayland compositor.
     Basecamp itself would extend that to every member of `ui`, which runs under Basecamp's name); on Linux Form B
     under X11 by any same-user X11 client sending input;
   - on Windows, every app's backend, since backends there are not sandboxed.
-- **So "trust this app to share Basecamp's window"** (`TrustedWindowShareDialog`) says, in plain words, that the app
-  can do anything Basecamp can, including approving and installing in the person's name and reading the passwords typed
-  into Basecamp. On Windows the install step says the same of every app, whether or not it has a view, and declining
-  the trust step there only keeps the view from opening.
+- **So the install sheet says it** [G1476], since the yes to the install is the person's consent and nothing asks again: in plain
+  words, that the app's screen can do everything the person can do on the computer, including approving and installing in the
+  person's name and reading the passwords typed into Basecamp. On Windows it says the same of the whole app, whether or not it has a view.
+- **What keeps an app out of the window:** a deny rule of the person's, or uninstalling it. Not `logosctl group remove ui`: opening the
+  app admits it again, and opening it by a link does so too. A member that the daemon's configuration lists cannot be removed that way at all.
+- **Condition for a release** [G1476]: no release that offers apps goes out without that sheet. An app that was installed with `logosctl`
+  is admitted when it is opened, and no sheet was shown for it.
 - **Linux Form A (default) does not depart:** `basecamp_shell` is in no host group, and each view runs in its own
   sandboxed `lcn-qt-view-host` process, reaching the shell only through its Runtime-wired surface channel.
 - A separate consent module, outside `ui`, would close the first item on Form B platforms and only that; it is not in

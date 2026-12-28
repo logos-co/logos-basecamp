@@ -215,6 +215,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Status:** built & verified (`tst_link_activation` Form B/D2 wire & `--relaunch-ui-group` suite + planted negative control NC 2 + `clang++ -x objective-c++ -fsyntax-only -fobjc-arc` on `macos_launcher.mm`).
 
 ### G1273: Stage B1-B `TrustedWindowShareDialog`, `FormBViewManager`, `FormBSurfaceHost`, and `stop-group("ui")` Quit
+- **Changed by G1476 (2026-12-28):** the trust question and its dialog are gone. The install is the consent.
 - **Kind:** decision (Phase 5 B1-B, `Q4-C1`, `G1109`, `G1263`, `G1266`).
 - **Decision:**
   - Added `app/dialogs/TrustedWindowShareDialog.{h,cpp}`: window-modal Qt Widgets dialog (`Qt::WindowModal`, `open()`, Cancel default, `configureTrustedDialog` -> `lcn::qt::trustDialog`, authenticated identity separated from `Qt::PlainText`/`Qt::NoTextInteraction` untrusted app title) explaining shared-window/shared-process trust before admitting a third-party view into group `"ui"`.
@@ -448,4 +449,33 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   older `logosd`, which does not know the option, the window stays and says so.
 - **Verification:** `tst_known_apps` (the file: once, a minute, another's, another form) and `tst_link_activation` (the request and the answer) on
   macOS. The runs on Linux and Windows, and the restart itself on Windows, follow.
+- **Status:** built.
+
+### G1476: Installing an app is the consent to run it in Basecamp's window
+- **Kind:** decision (owner, 2026-12-28: the install of a package counts as the consent to run it; planning; Fable's
+  review of the design) · **Specs:** none. The amendment on shared Module Hosts leaves the way of admission to the operator.
+- **Replaces** the question "Trust this app to share Logos Basecamp's window?" of G1273, on macOS, Windows and Linux Form B. Linux Form A never had it.
+- **Decision.**
+  - The approved install gets a last step: it admits each view module of the package to the host group `ui`, with the signer and the
+    manifest root that the sheet was about. `logosd` compares both with the package that is there. The step starts nothing.
+  - If that step fails, the app is installed all the same, and the log has the reason. Opening the app admits it, without a question.
+  - The shell keeps no list of its own. `logosd`'s and core's answers say what comes next (`shell/SharedWindowOpening.h`): a member before is
+    started; for one that is new to the running window, or that core refuses because the window's program "predates the group's current
+    definition", a notice says that the window has to restart. It asks when, not whether the app is trusted. "Not now" is the default.
+  - An app that the restart was for gets an error and no second notice.
+  - A start that the Module Loader ended is tried once more, since a new admission can overtake a start. Core answers such a start with
+    the state `error` and no reason, so the shell reads the class `loader-realization-failed` from the list of modules.
+  - The install sheet says what an app in the window's program can do, on macOS and Linux Form B. On Windows it said so already, of the whole
+    app. Its words are fixed by the build and not by the package, and the sheet grows before a line of them is hidden.
+    It also names the key that signed the inspected package, which only the former question did.
+- **What keeps an app out of the window:** a deny rule of the person's, or uninstalling. `logosctl group remove` does not: opening the app admits it
+  again, also by a link, and a member that the configuration lists cannot be removed at run time.
+- **Condition for a release:** none that offers apps goes out without the new sheet. An app installed with `logosctl`, or by a build before this
+  one, is admitted at its opening, and no sheet with these words was shown for it. No Basecamp on the new core has been released before.
+- **Limits.** An app that is new to a running window still needs the restart, which closes the other open apps. That goes when core takes a new member
+  into a running host. The included apps get a way without it before that.
+- **Verification:** `store_order_test` (the order, a failing last step), `tst_form_b_trusted_dialog` (every answer of the opening, the notice),
+  `tst_trusted_dialogs` (the sheet's words, and that all of them show), `b2-form-b-e2e-test` (six installs admit six views and start none; a view
+  that was taken out; a program that is older; the restart), `intents-form-b-e2e-test` (a person's "Not now" and "Restart window", and a daemon
+  that refuses).
 - **Status:** built.
