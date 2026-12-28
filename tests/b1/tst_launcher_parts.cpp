@@ -4,6 +4,9 @@
 #include "AtException.h"
 #include "OwnFolder.h"
 #include "SystemText.h"
+#if defined(_WIN32)
+#include "OwnPlace.h"
+#endif
 
 #include <cassert>
 #include <cstdlib>
@@ -13,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -21,6 +25,7 @@
 #include <windows.h>
 #include <aclapi.h>
 #include <sddl.h>
+#include <winioctl.h>
 #endif
 
 using logos::launcher::AtException;
@@ -196,9 +201,9 @@ void test_own_folder() {
     const std::wstring system = L"(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     const fs::path top = freshFolder("own-Jos\u00e9");
 
-    // One that is not there, two levels down. What is made in it later has the same list.
+    // One that is not there, two levels down. What is made in it later has the same list, and what is made above it.
     const fs::path made = top / "a" / "b";
-    assert(taken(made) && named(made) == alone && ownerOf(made) == me);
+    assert(taken(made) && named(made) == alone && ownerOf(made) == me && named(made.parent_path()) == alone);
     write(made / "file");
     assert(named(made / "file") == alone);
     assert(taken(made) && taken(made / "") && fs::exists(made / "file"));
@@ -398,6 +403,185 @@ void test_own_folder() {
     fs::remove_all(top);
     std::cout << "[PASS] test_own_folder\n";
 }
+
+std::string utf8(const fs::path& p) { return logos::launcher::wideToUtf8(p.wstring()); }
+
+// A folder with a mark of its own that is no link, as OneDrive's. The bit 0x10000000 lets it have things in it.
+bool marked(const fs::path& dir) {
+    const HANDLE h = ::CreateFileW(dir.c_str(), GENERIC_WRITE, 7, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    REPARSE_GUID_DATA_BUFFER mark{};
+    mark.ReparseTag = 0x10001234;
+    mark.ReparseGuid = {0x5b2d0f3a, 0x71c4, 0x4a7e, {0x9d, 0x11, 0x2c, 0x5e, 0x8f, 0x60, 0x3b, 0xa7}};
+    DWORD got = 0;
+    const BOOL done = ::DeviceIoControl(h, FSCTL_SET_REPARSE_POINT, &mark, REPARSE_GUID_DATA_BUFFER_HEADER_SIZE, nullptr, 0, &got, nullptr);
+    ::CloseHandle(h);
+    return done;
+}
+
+// [G1480] The places of the package, the session, the data, and what the setup program makes.
+void test_own_place() {
+    using logos::launcher::folderFault;
+    using logos::launcher::packageFault;
+    using logos::launcher::setupFault;
+    const std::wstring me = self(), mine = L"(A;OICI;FA;;;" + me + L")";
+    const std::wstring closed = L"D:" + mine + L"(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", open = closed + L"(A;OICI;0x1301bf;;;AU)";   // as directly under C:
+    const fs::path top = freshFolder("place-Jos\u00e9"), tools = top / "tools", package = tools / "Logos Basecamp", program = package / "bin" / "logosd.exe";
+    fs::create_directories(program.parent_path());
+    write(program);
+    give(top, closed);
+    const std::vector<std::string> programs{utf8(program), utf8(package / "bin" / "not-there.exe")};
+    const auto fault = [&](const fs::path& p) { return packageFault(p, programs, false); };
+    if (const std::string why = fault(package); !why.empty()) {
+        std::cerr << "This test wants a TEMP that others cannot change: " << why << "\n";
+        assert(false);
+    }
+
+    // Open from above; private itself, below one that others can change; the package's own folder. The first from the top is named.
+    give(tools, open);
+    for (int i = 0; i < 2; ++i) {
+        const std::string why = fault(package);
+        assert(says(why, "Basecamp cannot start from " + utf8(package) + ". ") && says(why, "able to change " + utf8(tools) + ","));
+        assert(says(why, "Do not move it") && says(why, "stay. (") && says(why, "writable by others"));
+        assert(packageFault(package, programs, true).find("stay. (") == std::string::npos);
+        give(package, closed);
+    }
+    give(tools, closed);
+    assert(fault(package).empty() && fault(package / "").empty());
+    give(package, open);
+    assert(says(fault(package), "able to change " + utf8(package) + ","));
+    // Others may put something into it, no more. Of a folder above that does not count: so it is at the top of C:\\.
+    give(package, closed + L"(A;;0x2;;;BU)");
+    assert(says(fault(package), "able to change " + utf8(package) + ","));
+    give(package, closed);
+    give(tools, closed + L"(A;;0x6;;;BU)");
+    assert(fault(package).empty());
+    give(tools, closed);
+
+    // One program that was moved in with its rights, say.
+    give(program, open);
+    assert(says(fault(package), "one of its programs, " + utf8(program) + "."));
+    give(program, closed);
+    assert(fault(package).empty());
+
+    // By a link, and by a letter of `subst`: the words have the real folder.
+    const fs::path link = top / "link";
+    linked(L"/J", link, tools);
+    DWORD shutOff = ERROR_SUCCESS;
+    const bool follows = !logos::launcher::endOf(link, shutOff).empty();
+    assert(follows || shutOff == 448);   // ERROR_UNTRUSTED_MOUNT_POINT: below Windows' SSH service, see above
+    const std::string byLink = fault(link / "Logos Basecamp");
+    assert(says(byLink, "cannot start through the link " + utf8(link) + "."));
+    assert(says(byLink, follows ? "from the real folder: " + utf8(package) + "." : "from the folder that the link leads to."));
+    const auto session = [&](const fs::path& p) { return folderFault({p, "session", "--session-dir", p, true}); };
+    const auto data = [&](const fs::path& p) { return folderFault({p, "data", "--user-dir", p, false}); };
+    assert(says(session(link / "s"), utf8(link) + " is a link."));
+    if (follows) {
+        assert(says(session(link / "a" / "s"), "--session-dir \"" + utf8(tools / "a" / "s") + "\""));
+        // The session of --user-dir, which is a link itself.
+        assert(says(folderFault({link / "session", "session", "--user-dir", link, true}), "--user-dir \"" + utf8(tools) + "\""));
+        assert(data(link / "d").empty());
+        // The same link in a folder that others can change: they could let it lead elsewhere.
+        const fs::path loose = top / "loose";
+        fs::create_directories(loose);
+        linked(L"/J", loose / "link", tools);
+        give(loose, open);
+        assert(says(data(loose / "link" / "d"), "able to change " + utf8(loose) + ","));
+        fs::remove(loose / "link");
+        give(tools, open);
+        assert(says(fault(link / "Logos Basecamp"), "able to change " + utf8(tools) + ",") && says(data(link / "d"), "able to change " + utf8(tools) + ","));
+        give(tools, closed);
+    } else {
+        std::cout << "[LEFT OUT] what is behind a link: Windows lets nothing below the SSH service follow it\n";
+    }
+    fs::remove(link);
+    wchar_t letter = L'Z';
+    while (letter > L'D' && (::GetLogicalDrives() >> (letter - L'A') & 1u)) --letter;
+    const std::wstring drive = std::wstring(1, letter) + L":";
+    assert(says(session(fs::path(drive + L"\\") / "a" / "s"), "on a drive that is not there"));
+    std::vector<fs::path> above;
+    assert(says(setupFault(fs::path(drive + L"\\") / "a", false, above), "on a drive that is not there"));
+    assert(::_wsystem((L"subst " + drive + L" \"" + tools.wstring() + L"\"").c_str()) == 0);
+    const std::string closedBySubst = fault(fs::path(drive + L"\\") / "Logos Basecamp");
+    give(tools, open);
+    const std::string openBySubst = fault(fs::path(drive + L"\\") / "Logos Basecamp");
+    assert(::_wsystem((L"subst " + drive + L" /d").c_str()) == 0);
+    assert(closedBySubst.empty() && says(openBySubst, "able to change " + utf8(tools) + ","));
+
+    // Windows' long form of a name is the same folder.
+    assert(says(session(fs::path(L"\\\\?\\" + (tools / "s").wstring())), "able to change " + utf8(tools) + ","));
+
+    // On another computer. Its name is of the kind that no computer has, and nothing is asked over the network.
+    const fs::path share = L"\\\\computer.invalid\\share\\folder";
+    assert(data(share).empty() && says(session(share), "Basecamp cannot keep its session in " + utf8(share) + ". It is a folder of another computer."));
+    assert(says(fault(share), "is a folder of another computer. Copy it") && says(setupFault(share, true, above), "is a folder of another computer."));
+    // By a letter that stands for one: this computer by its own network name, which only an administrator can open.
+    const std::wstring drives = L"\\\\localhost\\" + top.wstring().substr(0, 1) + L"$";
+    assert(::DefineDosDeviceW(0, drive.c_str(), drives.c_str()));
+    const fs::path overThere = fs::path(drive + L"\\") / top.relative_path();
+    std::error_code unreachable;
+    if (fs::exists(overThere, unreachable)) {
+        const std::string why = session(overThere / "s"), ofData = data(overThere / "d");
+        assert(::DefineDosDeviceW(DDD_REMOVE_DEFINITION, drive.c_str(), nullptr));
+        assert(says(why, "It has to be on a disk of this computer") && ofData.empty());
+    } else {
+        assert(::DefineDosDeviceW(DDD_REMOVE_DEFINITION, drive.c_str(), nullptr));
+        std::cout << "[LEFT OUT] a letter for a folder of another computer: this account cannot open this computer's own over the network\n";
+    }
+
+    // The session's and the data's folders above. Nothing is made for a question.
+    for (const fs::path& p : {tools / "s", tools / "a" / "s"}) {
+        assert(says(session(p), "able to change " + utf8(tools) + ",") && says(session(p), "with --session-dir"));
+        assert(says(data(p), "with --user-dir") && !fs::exists(p) && !fs::exists(tools / "a"));
+    }
+    give(tools, closed);
+    assert(session(tools / "a" / "s").empty() && data(tools / "a" / "s").empty());
+
+    // A folder with a mark that is no link.
+    const fs::path cloud = top / "cloud";
+    fs::create_directories(cloud);
+    assert(marked(cloud) && logos::launcher::placeOf(cloud, true).kind == logos::launcher::Place::Own);
+    assert(!logos::launcher::placeOf(cloud, true).said.empty() && setupFault(cloud, false, above).empty());
+    assert(::RemoveDirectoryW(cloud.c_str()));
+
+    // The setup program. A question makes nothing.
+    const fs::path chosen = tools / "Programs" / "Logos Basecamp";
+    fs::remove_all(tools / "Programs");
+    assert(setupFault(chosen, false, above).empty() && above == std::vector<fs::path>{tools / "Programs"} && !fs::exists(tools / "Programs"));
+    give(tools, open);
+    assert(says(setupFault(chosen, true, above), "able to change " + utf8(tools) + ",") && !fs::exists(tools / "Programs"));
+    give(tools, closed);
+    assert(setupFault(chosen, true, above).empty() && above.size() == 1);
+    for (const fs::path& p : {chosen.parent_path(), chosen}) {
+        const std::wstring is = named(p);
+        std::size_t accounts = 0;
+        for (const std::wstring& a : {me + L" ", std::wstring(L"S-1-5-18 "), std::wstring(L"S-1-5-32-544 ")}) assert(is.find(a) != std::wstring::npos), accounts += a.size();
+        assert(is.size() == accounts && ownerOf(p) == me);
+    }
+    write(chosen / "file");
+    assert(named(chosen / "file") == named(chosen) && setupFault(chosen, true, above).empty() && above.empty() && fs::exists(chosen / "file"));
+    assert(packageFault(chosen, {utf8(chosen / "file")}, false).empty());
+    // One that is there keeps its rights, and is not taken when others can change it.
+    give(chosen, open);
+    const std::wstring before = named(chosen);
+    assert(says(setupFault(chosen, true, above), "able to change " + utf8(chosen) + ",") && named(chosen) == before && fs::exists(chosen / "file"));
+    give(chosen, closed + L"(A;;0x2;;;BU)");   // no more than put something into it
+    assert(says(setupFault(chosen, true, above), "able to change " + utf8(chosen) + ","));
+    assert(says(setupFault(chosen / "file", true, above), "is not a folder"));
+
+    if (const auto disk = environmentVariable("LOGOS_TST_DISK_WITHOUT_LISTS")) {
+        const fs::path there = fs::path(logos::launcher::utf8ToWide(*disk)) / "logos-basecamp-tst-launcher-parts";
+        assert(!fs::exists(there));
+        const std::string words = "on a disk that does not keep whose a file is";
+        assert(says(session(there), words) && says(data(there), words) && says(setupFault(there, true, above), words) && !fs::exists(there));
+        fs::create_directories(there);
+        assert(says(fault(there), words) && says(setupFault(there, true, above), words));
+        fs::remove_all(there);
+    }
+    assert(logos::launcher::liesIn(package / "s", package) && logos::launcher::liesIn(L"C:\\Tools\\", L"c:\\tools") && logos::launcher::liesIn(L"C:\\a", L"C:\\"));
+    assert(!logos::launcher::liesIn(L"C:\\Tools-2", L"C:\\Tools") && !logos::launcher::liesIn(tools, package));
+    fs::remove_all(top);
+    std::cout << "[PASS] test_own_place\n";
+}
 #else
 void test_own_folder() {
     const fs::path top = freshFolder("own");
@@ -436,6 +620,9 @@ int main() {
     test_at_exception();
     test_environment();
     test_own_folder();
+#if defined(_WIN32)
+    test_own_place();
+#endif
     test_whose_data();
     std::cout << "tst_launcher_parts: ALL PASSED\n";
     return 0;

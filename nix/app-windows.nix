@@ -197,6 +197,10 @@ PY
     doCheck = false;
   };
 
+  # The core's C file for Windows, which the launcher asks who may change a folder [G1480]. Of the revision that
+  # `logosd` is built from: its core follows this one in `flake.nix`.
+  coreIoDir = "${logos-core-nim}/src/logos_core/transport/io";
+
   # 6. Windows UCRT zero-Qt `LogosBasecamp.exe` GUI launcher (PE subsystem `00000002`).
   launcherWin = hostPkgsWin.stdenv.mkDerivation {
     pname = "logos-basecamp-launcher-windows";
@@ -214,6 +218,7 @@ PY
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="${logosSdkCpp}" \
         -DBASECAMP_VERSION="${buildInfo.version}" \
+        -DLCN_CORE_IO_DIR="${coreIoDir}" \
         -DLCN_BLAKE3_DIR="${stubcheckWin}"
       runHook postConfigure
     '';
@@ -367,6 +372,7 @@ PY
         -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommonWin};${guardWin};${routeKeeper};${qtEmbedWin};${qtHostWin}" \
         -DLCN_STUBCHECK_DIR="${stubcheckWin}" \
         -DLCN_VIEW_KIT_DIR="${viewKitWin}" \
+        -DLCN_CORE_IO_DIR="${coreIoDir}" \
         -DLCN_QT_HOST_INCLUDE_DIR="${qtHostWin}/include"
       runHook postConfigure
     '';

@@ -47,6 +47,16 @@ if(WIN32)
     target_link_libraries(basecamp_launcher_core PUBLIC ws2_32 advapi32 bcrypt)
 endif()
 
+if(WIN32)
+    # The core's own answer to who may change a file or folder [G1480]: its C file for Windows, of the revision that the lock names
+    # and that logosd is built from. Not to Basecamp's rules for warnings: it is the core's.
+    set(LCN_CORE_IO_DIR "" CACHE PATH "The core's src/logos_core/transport/io")
+    add_library(lcn_core_win STATIC "${LCN_CORE_IO_DIR}/sock_win.c")
+    target_include_directories(lcn_core_win SYSTEM PUBLIC "${LCN_CORE_IO_DIR}")
+    target_link_libraries(lcn_core_win PUBLIC ws2_32 advapi32 version)
+    enable_language(RC)
+endif()
+
 set(LAUNCHER_SOURCES
     main.cpp
     OwnFolder.h
@@ -82,10 +92,11 @@ target_link_libraries(LogosBasecamp PRIVATE
 )
 
 if(WIN32)
+    target_sources(LogosBasecamp PRIVATE OwnPlace.h OwnPlace.cpp)
+    target_link_libraries(LogosBasecamp PRIVATE lcn_core_win)
     # Windows GUI subsystem (00000002): zero console window flash on launch (NC-P6-12).
     set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE ON)
     target_link_libraries(LogosBasecamp PRIVATE ws2_32 advapi32 bcrypt shell32 user32)
-    enable_language(RC)
     target_sources(LogosBasecamp PRIVATE Utf8Program.rc)
 elseif(APPLE)
     target_link_libraries(LogosBasecamp PRIVATE "-framework AppKit" "-framework Carbon")

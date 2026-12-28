@@ -88,7 +88,12 @@ add_test(NAME tst_session_renewal COMMAND tst_session_renewal)
 add_executable(tst_launcher_parts tst_launcher_parts.cpp ../../launcher/OwnFolder.cpp ../../launcher/SystemText.cpp)
 target_include_directories(tst_launcher_parts PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher")
 if(WIN32)
-    target_link_libraries(tst_launcher_parts PRIVATE advapi32)
+    # With the core's own check of folders, as the launcher has it [G1480]
+    set(LCN_CORE_IO_DIR "" CACHE PATH "The core's src/logos_core/transport/io")
+    target_sources(tst_launcher_parts PRIVATE ../../launcher/OwnPlace.cpp "${LCN_CORE_IO_DIR}/sock_win.c")
+    set_source_files_properties("${LCN_CORE_IO_DIR}/sock_win.c" PROPERTIES COMPILE_OPTIONS "-w")
+    target_include_directories(tst_launcher_parts SYSTEM PRIVATE "${LCN_CORE_IO_DIR}")
+    target_link_libraries(tst_launcher_parts PRIVATE ws2_32 advapi32 version)
 endif()
 add_test(NAME tst_launcher_parts COMMAND tst_launcher_parts)
 

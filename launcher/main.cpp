@@ -18,6 +18,9 @@
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
 #include "OwnFolder.h"
+#if defined(_WIN32)
+#include "OwnPlace.h"
+#endif
 #include "RenewSession.h"
 #include "SessionCommands.h"
 #include "StartupNotice.h"
@@ -773,6 +776,20 @@ static int startBasecamp(const std::vector<std::string>& args) {
         return 1;
     }
 
+#if defined(_WIN32)
+    // [G1480] logosd runs no program that another account could change, and says so of a program, in the words of its settings.
+    // Asked before one of them runs.
+    if (nodeMode == "managed") {
+        std::vector<std::string> programs;
+        for (const fs::path& p : {logosdPath, logosctlPath, moduleHostPath, qtHostPath, binDir / "own-rules-reader.exe"}) programs.push_back(p.string());
+        const bool holdsMore = logos::launcher::liesIn(sessionDir, prefix) || logos::launcher::liesIn(userDir, prefix);
+        if (const std::string why = logos::launcher::packageFault(prefix, programs, holdsMore); !why.empty()) {
+            logFailure(sessionDir, why, !configOnly);
+            return 1;
+        }
+    }
+#endif
+
     const auto digestJson = readFileText(shellDigestPath);
     const auto expectedHex = digestJson ? extractJsonStringField(*digestJson, "digest") : std::nullopt;
     const auto expectedHash = expectedHex ? parseHex32(*expectedHex) : std::nullopt;
@@ -814,12 +831,33 @@ static int startBasecamp(const std::vector<std::string>& args) {
     const fs::path pmStateDir = stateDir / "modules" / "pm";
     const fs::path storeStatePath = stateDir / "store" / "runtime-state.cbor";
 
+#if defined(_WIN32)
+    // [G1480] The folders above, before anything is made in them. A session in the person's folder has to wait for that one, which
+    // may be made anew.
+    const bool sessionInside = logos::launcher::liesIn(sessPath, userDir);
+    const auto sessionsPlace = [&] {
+        const bool byUserDir = userDirExplicit && !sessionDirExplicit;
+        return nodeMode != "managed" ? "" : logos::launcher::folderFault(
+            {sessPath, "session", byUserDir ? "--user-dir" : "--session-dir", byUserDir ? fs::path(userDir) : sessPath, true});
+    };
+    std::string place = logos::launcher::folderFault({userDir, "data", "--user-dir", userDir, false});
+    if (place.empty() && !sessionInside) place = sessionsPlace();
+    if (!place.empty()) {
+        logFailure(sessionDir, place, !configOnly);
+        return 1;
+    }
+#endif
     fault = logos::launcher::ownFolder(userDir, !userDirExplicit || logos::launcher::holdsBasecampsData(userDir));
     if (!fault.empty()) {
         logFailure(sessionDir, "failed to create owner-only user directory");
         return 1;
     }
 #if defined(_WIN32)
+    if (sessionInside) place = sessionsPlace();
+    if (!place.empty()) {
+        logFailure(sessionDir, place, !configOnly);
+        return 1;
+    }
     // Of a session that was copied to another place the person is told once, by its top folder: a start looks at others in it too.
     if (nodeMode == "managed" && fs::exists(storeStatePath) && !ensureDir0700(sessPath)) {
         logFailure(sessionDir, "failed to protect session directory " + sessPath.string());
