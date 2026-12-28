@@ -457,19 +457,21 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Replaces** the question "Trust this app to share Logos Basecamp's window?" of G1273, on macOS, Windows and Linux Form B. Linux Form A never had it.
 - **Decision.**
   - The approved install gets a last step: it admits each view module of the package to the host group `ui`, with the signer and the
-    manifest root that the sheet was about. `logosd` compares both with the package that is there. The step starts nothing.
+    manifest root that the sheet was about. `logosd` compares both with the package that is there. The step starts nothing. The install
+    itself ends, and takes the package away again, if it came with another manifest or under another key than the sheet named.
   - If that step fails, the app is installed all the same, and the log has the reason. Opening the app admits it, without a question.
   - The shell keeps no list of its own. `logosd`'s and core's answers say what comes next (`shell/SharedWindowOpening.h`): a member before is
     started; for one that is new to the running window, or that core refuses because the window's program "predates the group's current
     definition", a notice says that the window has to restart. It asks when, not whether the app is trusted. "Not now" is the default.
-  - An app that the restart was for gets an error and no second notice.
+  - An app that the restart was for gets an error and no second notice, until it starts or fails for another reason.
   - A start that the Module Loader ended is tried once more, since a new admission can overtake a start. Core answers such a start with
     the state `error` and no reason, so the shell reads the class `loader-realization-failed` from the list of modules.
   - The install sheet says what an app in the window's program can do, on macOS and Linux Form B. On Windows it said so already, of the whole
     app. Its words are fixed by the build and not by the package, and the sheet grows before a line of them is hidden.
     It also names the key that signed the inspected package, which only the former question did.
 - **What keeps an app out of the window:** a deny rule of the person's, or uninstalling. `logosctl group remove` does not: opening the app admits it
-  again, also by a link, and a member that the configuration lists cannot be removed at run time.
+  again, also by a link, and a member that the configuration lists cannot be removed at run time. Out of the group a view is a module like any
+  other: `logosctl module start` runs it in a program of its own, outside the window. Basecamp starts it only as a member.
 - **Condition for a release:** none that offers apps goes out without the new sheet. An app installed with `logosctl`, or by a build before this
   one, is admitted at its opening, and no sheet with these words was shown for it. No Basecamp on the new core has been released before.
 - **Limits.** An app that is new to a running window still needs the restart, which closes the other open apps. That goes when core takes a new member

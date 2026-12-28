@@ -299,9 +299,12 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     step(InstallStep::Comparing);
     const QJsonObject identity = record->value(QStringLiteral("identity")).toObject();
     const auto installed = commitmentFromJson(record->value(QStringLiteral("manifest_commitment")).toObject(), &err);
+    // One manifest can come under another accepted key (PM l.433, l.542), and the sheet named this one [G1476].
+    const bool otherSigner = !plan.signer.isEmpty()
+        && hexBytes(record->value(QStringLiteral("signer")).toObject().value(QStringLiteral("public_key")), 48) != plan.signer;
     if (identity.value(QStringLiteral("package")).toString() != plan.package
         || identity.value(QStringLiteral("version")).toString() != plan.version || !installed
-        || *installed != plan.approved) {
+        || *installed != plan.approved || otherSigner) {
         out.changedSinceApproval = true;
         if (!added) {
             // Installed before as another build than the one shown: every new try would compare the

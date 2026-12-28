@@ -53,6 +53,7 @@ struct FakeNode {
     std::optional<QJsonObject> installedBefore = QJsonObject{};  // empty: not installed
     QString installedRoot = hex('a', 32);                        // what install_package installs
     QString installedVersion = QStringLiteral("1.2.0");
+    QByteArray installedSigner = QByteArray(48, 's');
     QString installedPackage;   // what install_package's record names; empty: the package asked for
     QString installError;       // install_package fails with this, when set
     QString metaBackend = QStringLiteral("chat_ui_backend");
@@ -90,7 +91,9 @@ struct FakeNode {
                 *err = installError;
                 return std::nullopt;
             }
-            return record(installedPackage.isEmpty() ? p : installedPackage, installedVersion, installedRoot);
+            QJsonObject r = record(installedPackage.isEmpty() ? p : installedPackage, installedVersion, installedRoot);
+            r.insert(QStringLiteral("signer"), QJsonObject{{QStringLiteral("public_key"), QString::fromLatin1(installedSigner.toHex())}});
+            return r;
         };
         o.remove = [this](const QString& p, const QString& v, QString*) {
             calls << QStringLiteral("remove %1@%2").arg(p, v);
@@ -167,6 +170,7 @@ class TestStoreOrder : public QObject {
 private slots:
     void approvedInstallGoesInOrder();
     void theViewsAreLetInLastAndAFailureThereFailsNothing();
+    void anotherSignerThanTheSheetsCreatesNothingAndIsRemoved();
     void aPackageChangedAfterTheSheetCreatesNothingAndIsRemoved();
     void aChangedPackageInstalledBeforeIsLeftAlone();
     void anotherCommitmentModelIsAnotherCommitment();
@@ -235,6 +239,21 @@ void TestStoreOrder::theViewsAreLetInLastAndAFailureThereFailsNothing() {
     changed.installedRoot = hex('b', 32);
     QVERIFY(!runApprovedInstall(changed.ops(), plan()).ok);
     QVERIFY(!changed.admittedFor);
+}
+
+// [G1476] The sheet named the key that signed the package. The same contents under another key are not what the person agreed to.
+void TestStoreOrder::anotherSignerThanTheSheetsCreatesNothingAndIsRemoved() {
+    InstallPlan p = plan();
+    p.signer = QByteArray(48, 's');
+    for (const QByteArray& signer : {QByteArray(48, 't'), QByteArray()}) {   // another one, and a record that names none
+        FakeNode n;
+        n.shared = true;
+        n.installedSigner = signer;
+        const InstallOutcome o = runApprovedInstall(n.ops(), p);
+        QVERIFY(!o.ok && o.changedSinceApproval && o.removedAgain && !n.admittedFor);
+        QCOMPARE(n.calls, (QStringList{QStringLiteral("list chat_ui@1.2.0"), QStringLiteral("install chat_ui@1.2.0"),
+                                       QStringLiteral("remove chat_ui@1.2.0")}));
+    }
 }
 
 void TestStoreOrder::aPackageChangedAfterTheSheetCreatesNothingAndIsRemoved() {

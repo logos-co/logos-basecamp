@@ -311,7 +311,7 @@ Matches `launcher/main.cpp`:
 - **View stub rejected at load (`is not on the trusted-native list ... and is not a view stub`):**
   - The format-1 view stub was modified, stripped, or built for a different platform. Rebuild with `lcn-view-kit` (`dontStrip`/`dontPatchELF`/`dontFixDarwinDylibNames`) so the stub bytes match `lcn-viewstub digest`.
 - **Form B third-party view refuses to start:**
-  - A view runs only as a member of host group `"ui"`. The install admits it, and opening the app does so if the install could not (G1476). A running window that is older than that needs a `"ui"` group restart (`--relaunch-ui-group`; on Windows `logosctl group stop ui --start-again` does the same by hand). Inspect group state with `logosctl --session-dir <dir> group ls ui`.
+  - Basecamp starts a view only as a member of host group `"ui"`. The install admits it, and opening the app does so if the install could not (G1476). A running window that is older than that needs a `"ui"` group restart (`--relaunch-ui-group`; on Windows `logosctl group stop ui --start-again` does the same by hand). Inspect group state with `logosctl --session-dir <dir> group ls ui`.
 - **Keeping an app out of the window:**
   - `logosctl group remove ui <app>_view` does not: opening the app, by a link too, admits it again. Give a deny rule, or uninstall the app.
 - **macOS or Windows `unix socket path too long` errors:**

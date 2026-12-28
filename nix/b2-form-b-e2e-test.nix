@@ -287,15 +287,19 @@ pkgs.runCommand "logos-basecamp-b2-form-b-e2e-test" {
     done
   }
 
-  # What the shell says of an app that it cannot open in this window.
-  wait_restart_due() {
+  shell_said() { cat "$SESS/logs/"* 2>/dev/null | grep -acF "basecamp_shell: $1" || true; }
+
+  wait_shell_says() {
     for _ in $(seq 1 80); do
-      if cat "$SESS/logs/"* 2>/dev/null | grep -aqF "basecamp_shell: $1 opens after a restart of the window"; then return 0; fi
+      if [ "$(shell_said "$1")" -gt 0 ]; then return 0; fi
       sleep 0.25
     done
-    echo "FAIL: the shell does not say that $1 opens after a restart of the window"
+    echo "FAIL: the shell does not say: $1"
     exit 1
   }
+
+  # What the shell says of an app that it cannot open in this window.
+  wait_restart_due() { wait_shell_says "$1 opens after a restart of the window"; }
 
   open_app_link() {
     local out
@@ -741,9 +745,43 @@ PY
   }
   echo "  [OK] Verified G327 + live O4 consent_prompt on both lez_wallet_ui_backend and delivery_demo_backend!"
 
-  echo "== Stage 5: Remove D2 Group Admissions, Clean LIFO Uninstall of ALL 6 Apps & Shutdown =="
+  # [G1476] A window that was restarted for an app does not ask for that restart again. The mark is the file that the window before
+  # it leaves (ReopenApp.h); here the test leaves it, and takes the app out of the group once the new window runs.
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop delivery_demo_view --instance "$DELIV_VIEW" >/dev/null || true
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop lez_wallet_ui_view --instance "$LEZ_VIEW" >/dev/null || true
+  "$BUNDLE/bin/LogosBasecamp" --relaunch-ui-group --session-dir "$SESS" --user-dir "$USER_DIR" --timeout-ms 30000 &
+  RELAUNCH_PID=$!
+  sleep 0.25
+  python3 - "$SESS/open-after-restart.cbor" logos-chat-ui <<'PY'
+import os, sys, time
+app = sys.argv[2].encode()
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, b"\xa2\x63app" + bytes([0x60 + len(app)]) + app + b"\x65at_ms\x1b" + int(time.time() * 1000).to_bytes(8, "big"))
+os.close(fd)
+PY
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group stop ui >/dev/null
+  wait "$RELAUNCH_PID"
+  NEW_QT_HOST_PID=$(find_pids_by_exe "$BUNDLE/bin/lcn-qt-host" | head -n 1 || true)
+  [ -n "$NEW_QT_HOST_PID" ] && [ "$NEW_QT_HOST_PID" != "$QT_HOST_PID" ] || { echo "FAIL: no fresh lcn-qt-host after the second restart"; exit 1; }
+  QT_HOST_PID="$NEW_QT_HOST_PID"
+  assert_single_qt_host_no_view_host "$QT_HOST_PID"
+  test ! -e "$SESS/open-after-restart.cbor" || { echo "FAIL: the new window left the file of the one before it"; exit 1; }
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group remove ui chat_ui_view --signer "$PUBKEY_HEX" >/dev/null
+  DUE_BEFORE=$(shell_said "logos-chat-ui opens after a restart of the window")
+  open_app_link logos-chat-ui
+  wait_shell_says "logos-chat-ui did not open, although Logos Basecamp's window was restarted for it."
+  [ "$(shell_said "logos-chat-ui opens after a restart of the window")" = "$DUE_BEFORE" ] || { echo "FAIL: the shell asks for the same restart again"; exit 1; }
+  assert_unloaded chat_ui_view "''${INSTALLED_VIEW[logos-chat-ui]}"
+  # Another app that is new to the window: the mark is for the one.
+  DUE_BEFORE=$(shell_said "openmetrics-ui opens after a restart of the window")
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group remove ui openmetrics_ui_view --signer "$PUBKEY_HEX" >/dev/null
+  open_app_link openmetrics-ui
+  wait_restart_due openmetrics-ui
+  [ "$DUE_BEFORE" -eq 0 ] || { echo "FAIL: openmetrics-ui was due before"; exit 1; }
+  assert_no_host_crash "the second stop of group ui"
+  echo "  [OK] A window that was restarted for logos-chat-ui does not ask for that again, and asks for another app"
+
+  echo "== Stage 5: Remove D2 Group Admissions, Clean LIFO Uninstall of ALL 6 Apps & Shutdown =="
   for spec in \
     "logos-storage-ui:storage_ui_view" \
     "logos-chat-ui:chat_ui_view" \

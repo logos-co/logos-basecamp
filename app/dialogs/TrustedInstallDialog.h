@@ -34,7 +34,9 @@ struct InstallDialogSpec {
     QStringList requestedPermissions;
     QVariantList depChanges;
     QStringList loadedDependents;
-    QString publisherDescription;  // Untrusted app-supplied text (framed separately)
+    // Untrusted app-supplied text (framed separately). Nothing fills it yet. Before something does, its box needs a fixed height that
+    // scrolls: on a full screen a long text would push lines of the warnings out of sight.
+    QString publisherDescription;
     // [O11, G1318] When true (auto-enabled on Windows, injectable in tests), displays a
     // prominent authenticated plain-words warning that an app's program runs unsandboxed as the
     // current user (`placement: "process"`, `"plain"` host), and separates OS-enforced permissions

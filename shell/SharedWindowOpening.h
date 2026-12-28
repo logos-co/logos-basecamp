@@ -22,6 +22,10 @@ enum class OpeningStep {
     Failed,
 };
 
+// Whether the restart for an app has done its work with this answer: the app starts, or something else is wrong with it. From then on
+// the window is an older one like any other.
+inline constexpr bool endsTheRestart(OpeningStep step) { return step == OpeningStep::Wait || step == OpeningStep::Failed; }
+
 class SharedWindowOpening {
 public:
     // `restartedForIt`: the window before this one was restarted to open this app.

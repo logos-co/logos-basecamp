@@ -390,7 +390,7 @@ public:
                      const lcn_trusted_qt_host_v1_t* hostTable,
                      QString sessionDir,
                      QString userDir,
-                     QString restartedFor,
+                     std::shared_ptr<QString> restartedFor,
                      ClaimedViewFn onClaimed,
                      QObject* parent = nullptr)
         : logos::views::IViewSurfaceHost(parent),
@@ -420,7 +420,7 @@ public:
         m_appName = spec.appName;
         m_backendModule = spec.backendModule;
         m_viewModuleHint = spec.viewModule;
-        m_opening = SharedWindowOpening(!m_restartedFor.isEmpty() && m_restartedFor == m_appName);
+        m_opening = SharedWindowOpening(!m_appName.isEmpty() && *m_restartedFor == m_appName);
         if (!m_formB || !m_runtime) {
             emit surfaceFailed(m_appName, QStringLiteral("Form B view host is unavailable"));
             return;
@@ -583,6 +583,7 @@ private:
     // Installing the app was the consent [G1476]: a view that is not in the window's group yet is let in without a question, by
     // the signer and the contents that the Package Manager has. SharedWindowOpening.h says what the answers mean.
     void letInAndStart(const logos::lcn::HostGroupInfo& groupInfo, const logos::lcn::PackageInspection& seen) {
+        if (!m_runtime) return;   // the window is going
         const auto req = logos::lcn::windowAdmission(m_viewModule, m_viewInstance, seen.signerPublicKey, seen.commitment.valueRoot);
         if (!req) {
             fail(QStringLiteral("The installed app %1 could not be checked: its signer or its contents are not known").arg(m_appName));
@@ -604,9 +605,13 @@ private:
             });
     }
 
-    void fail(const QString& why) { emit surfaceFailed(m_appName, why); }
+    void fail(const QString& why) {
+        qWarning().noquote() << "basecamp_shell:" << why;
+        emit surfaceFailed(m_appName, why);
+    }
 
     void go(OpeningStep step, const QString& why = {}) {
+        if (!m_runtime) return;
         switch (step) {
         case OpeningStep::Start: startAdmittedView(); return;
         case OpeningStep::Wait: return;
@@ -625,8 +630,10 @@ private:
 
     std::function<void(bool ok, const QString& error)> startAnswered() {
         return [self = QPointer<FormBSurfaceHost>(this)](bool ok, const QString& why) {
-            if (!self || !self->m_container || self->m_wasLoaded) return;
-            self->go(self->m_opening.started(ok, why.toStdString()), why);
+            if (!self) return;
+            const OpeningStep next = self->m_opening.started(ok, why.toStdString());
+            if (logos::shell::endsTheRestart(next) && *self->m_restartedFor == self->m_appName) self->m_restartedFor->clear();
+            if (self->m_container && !self->m_wasLoaded) self->go(next, why);
         };
     }
 
@@ -641,6 +648,7 @@ private:
             return;
         }
         m_restartDialog = dlg;
+        // First of all in both answers, and later rather than at once: unload() deletes a notice that it still finds here.
         const auto answered = [this]() {
             if (m_restartDialog) m_restartDialog->deleteLater();
             m_restartDialog = nullptr;
@@ -683,8 +691,9 @@ private:
     // `LogosBasecamp --relaunch-ui-group` BEFORE calling `stop-group("ui")` so the launcher polls until `!host_alive`,
     // restarts `"shell"`, waits for the window, and opens the app. The file only tells the next window which app that was.
     void restartWindow() {
-        (void)logos::lcn::leaveToReopen(logos::lcn::pathOf(m_sessionDir), m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(),
-                                        &logos::lcn::writeWhole);
+        if (!logos::lcn::leaveToReopen(logos::lcn::pathOf(m_sessionDir), m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(),
+                                       &logos::lcn::writeWhole))
+            qWarning().noquote() << "basecamp_shell: the next window is not told that it was restarted for" << m_appName;
         const QString launcher = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LogosBasecamp"));
         QStringList args{QStringLiteral("--relaunch-ui-group"), QStringLiteral("--session-dir"), m_sessionDir};
         if (!m_userDir.isEmpty()) args << QStringLiteral("--user-dir") << m_userDir;
@@ -768,7 +777,7 @@ private:
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QString m_sessionDir;
     QString m_userDir;
-    QString m_restartedFor;   // the app that this window was restarted for
+    std::shared_ptr<QString> m_restartedFor;   // the app that this window was restarted for: the window's, one for all its hosts
     SharedWindowOpening m_opening;
     ClaimedViewFn m_onClaimed;
     QString m_appName;
@@ -1515,7 +1524,7 @@ private:
         // An app that the window before this one was restarted for. The same door as a link (ReopenApp.h).
         if (const auto app = logos::lcn::takeToReopen(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)),
                                                       QDateTime::currentMSecsSinceEpoch())) {
-            m_restartedFor = QString::fromStdString(*app);
+            *m_restartedFor = QString::fromStdString(*app);
 #if defined(LOGOS_RESTART_BY_LOGOSD)   // elsewhere the helper that started this window gives it the link
             m_window->restoreWindow();
             if (const auto [ok, why] = handleLinkUrlOnGui("basecamp://app/" + *app); !ok)
@@ -1690,7 +1699,6 @@ private:
         m_mountedViews.emplace(key, mv);
 
         m_activeAppId = mv.appId;
-        if (m_restartedFor == mv.appId) m_restartedFor.clear();   // it opened: the restart was not in vain
         if (m_formB) {
             m_formB->setActiveView(moduleName, instanceId);
         }
@@ -1769,7 +1777,7 @@ private:
 #endif
 
     std::map<QString, MountedView> m_mountedViews;
-    QString m_restartedFor;
+    std::shared_ptr<QString> m_restartedFor = std::make_shared<QString>();
     std::map<QString, QString> m_moduleAppIds;
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;

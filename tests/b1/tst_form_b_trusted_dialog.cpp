@@ -153,6 +153,11 @@ void testOpeningInTheSharedWindow() {
     assert(after.admitted(false, true) == OpeningStep::RestartInVain);
     assert(after.started(false, older) == OpeningStep::RestartInVain);
     assert(after.admitted(true, true) == OpeningStep::Start && after.started(true, "") == OpeningStep::Wait);
+    // That holds until the app starts or fails for another reason. Another try or the same refusal does not end it.
+    using logos::shell::endsTheRestart;
+    assert(endsTheRestart(OpeningStep::Wait) && endsTheRestart(OpeningStep::Failed));
+    for (const OpeningStep step : {OpeningStep::Start, OpeningStep::StartAgain, OpeningStep::NeedsRestart, OpeningStep::RestartInVain})
+        assert(!endsTheRestart(step));
 
     // How a start that failed is told from one that went well: by the state in its answer.
     const auto answer = [](std::vector<logos::sdk::cbor::Entry> entries) {

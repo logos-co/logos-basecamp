@@ -270,7 +270,7 @@ bool TrustedInstallDialog::event(QEvent* event) {
     const auto type = event->type();
     const bool done = QDialog::event(event);
     // Only after these: an answered sheet is deleted in here (QEvent::DeferredDelete), and is gone when this comes back.
-    if ((type == QEvent::Show || type == QEvent::Resize || type == QEvent::LayoutRequest) && layout()) {
+    if ((type == QEvent::Show || type == QEvent::Resize || type == QEvent::LayoutRequest) && layout() && screen()) {
         const int needed = std::min(layout()->totalHeightForWidth(width()), screen()->availableGeometry().height());
         if (height() < needed) resize(width(), needed);
     }
