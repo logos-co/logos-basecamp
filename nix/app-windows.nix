@@ -390,7 +390,6 @@ PY
          build/tst_trusted_dialogs.exe \
          build/tst_form_b_trusted_dialog.exe \
          build/tst_store_order.exe \
-         ${qt6Win.qtbase}/bin/Qt6Test.dll \
          build/tst_view_verifier.exe \
          build/tst_thread_end.exe \
          "$out/bin/"

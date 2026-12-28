@@ -146,13 +146,11 @@ def opens(session, backend=BACKEND):
 
 def does_not_start(session, backend):
     """The window starts an app as `logosctl` does, so a rule against that start is for both. The app is not held back for it."""
-    before, refused = shell_said(session, "of your rules is for " + NAME), shell_said(session, f"start_module failed for {backend}")
+    refused = f'Failed to load core dependency "{backend}" for "{NAME}"'
+    before, held = shell_said(session, refused), shell_said(session, "of your rules is for " + NAME)
     clicks(session)
-    if sys.platform == "darwin":   # there the window may be older than the app, and a person is asked for its restart
-        time.sleep(3)
-    else:
-        until(20, "the window's start is refused too", lambda: shell_said(session, f"start_module failed for {backend}") > refused, every=0.3)
-    assert shell_said(session, "of your rules is for " + NAME) == before, "the app is held back"
+    until(20, "the window's start is refused too", lambda: shell_said(session, refused) > before, every=0.3)
+    assert shell_said(session, "of your rules is for " + NAME) == held, "the app is held back"
     assert of(session, backend)["state"] == "unloaded", modules(session)
 
 

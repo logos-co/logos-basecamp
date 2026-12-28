@@ -18,7 +18,6 @@ New-Item -ItemType Directory $WorkDir | Out-Null
 $failed = @()
 try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
-    Copy-Item (Join-Path $TestsDir "Qt6Test.dll") (Join-Path $WorkDir "bin")   # the package has no use for it
     $env:QT_QPA_PLATFORM = "offscreen"
     $env:QT_PLUGIN_PATH = Join-Path $BundleDir "lib\qt-6\plugins"   # the copy has `bin` alone
     $env:BASECAMP_TEST_Q5_STAGE_DIR = Join-Path $TestsDir "view-package\stage"
