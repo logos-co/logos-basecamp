@@ -439,8 +439,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   it (`LogosBasecamp --relaunch-ui-group`): it waited until the group had no program and started the window. That failed in two ways, and the
   window closed and did not come back:
   - On Windows core ends all of a host's children with it, and the helper was a child of the window's own program.
-  - On Linux and macOS the helper could be faster than `logosd`, which waited for the same moment, looking every 25 ms. On a busy computer it
-    did not see the group without a program, and at its deadline it ended the new window by force.
+  - On Linux and macOS the helper could be faster than `logosd`, which waited for the same moment, looking every 25 ms. On a busy computer
+    `logosd` missed the short time without a program, and at its deadline it ended the new window by force.
 - **Decision.**
   - The shell asks `logosd` to stop the group `ui` and to start its first member again (`stop-group` with `start_again`), first
     in the usual way and, if the window's program does not end, by force. `logosd` goes on when the asking window is gone.
