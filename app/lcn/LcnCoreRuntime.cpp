@@ -1,6 +1,7 @@
 #include "LcnCoreRuntime.h"
 
 #include "ModuleList.h"
+#include "PackagePages.h"
 #include "ShortSocketDir.h"
 #include "ViewPackageVerifier.h"
 #include "WorkerThreads.h"
@@ -1503,24 +1504,27 @@ QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
 }
 
 QVariantList LcnCoreRuntime::listAvailablePackages(QString* errorOut) const {
-    if (m_uiViews.present) {
-        const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
-            QLatin1String(kShellTargetPackageManager), QStringLiteral("list_packages"), {}, errorOut);
-        return res.value(QStringLiteral("packages")).toList();
-    }
+    if (m_uiViews.present)
+        return everyPackage(
+            [this](const QVariantMap& request, QString* why) {
+                return const_cast<LcnCoreRuntime*>(this)->callShellTarget(QLatin1String(kShellTargetPackageManager),
+                                                                          QStringLiteral("list_packages"), request, why);
+            },
+            errorOut);
     if (!m_cli) {
         if (errorOut) *errorOut = QStringLiteral("lcn_call is not available");
         return {};
     }
-    const LcnCallResult r = m_cli->run(
-        cliCallCommand(QStringLiteral("logos_package_manager"), QStringLiteral("package_manager"),
-                       QStringLiteral("list_packages"), QJsonObject{}),
-        30000);
-    if (!r.ok()) {
-        if (errorOut) *errorOut = r.failureText();
-        return {};
-    }
-    return r.result().toObject().value(QStringLiteral("packages")).toArray().toVariantList();
+    return everyPackage(
+        [this](const QVariantMap& request, QString* why) {
+            const LcnCallResult r = m_cli->run(
+                cliCallCommand(QStringLiteral("logos_package_manager"), QStringLiteral("package_manager"),
+                               QStringLiteral("list_packages"), QJsonObject::fromVariantMap(request)),
+                30000);
+            if (!r.ok()) *why = r.failureText();
+            return r.result().toObject().toVariantMap();
+        },
+        errorOut);
 }
 
 QString LcnCoreRuntime::pmStateDir() const {
