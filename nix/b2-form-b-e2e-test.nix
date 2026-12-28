@@ -3,10 +3,12 @@
 #   - ZERO `lcn-qt-view-host` binary, ZERO `Wayland` / `qtwayland` linkage
 #   - ONE shared `lcn-qt-host --group ui` process running `basecamp_shell` + built-in & admitted Q5 views
 #   - Backends remain `"sandbox"`-placed (`NoNewPrivs=1`, `Seccomp=2`), while Q5 views pin `"process"` (`LFB-C1`)
-#   - Runtime negative control: starting an unadmitted third-party Q5 view BEFORE `D2 group admit` is REFUSED
-#   - `D2 group admit` + real `LogosBasecamp --relaunch-ui-group` brings up all admitted Q5 views in ONE PID
-#     What this does not show: that a person can open an app. The apps are admitted by command here; the
-#     question in the window, its "no" and its "yes" are in intents-form-b-e2e-test.
+#   - An install admits the app's view to `"ui"`, and starts nothing [G1476]
+#   - Runtime negative controls: a view whose admission was taken away is not in `"ui"` until the app is opened, and logosd
+#     REFUSES to start an admitted view in a program that is older. The shell says of both that a restart is due
+#   - Real `LogosBasecamp --relaunch-ui-group` brings up all admitted Q5 views in ONE PID
+#     What this does not show: a person's answers. The notice about the restart, its "Not now" and its
+#     "Restart window" are in intents-form-b-e2e-test.
 #   - Live `G327` remote-mode refusal + live `O4` `consent_prompt` on BOTH `logos-delivery-demo` & `logos-lez-wallet-ui`
 #   - Clean LIFO uninstall of all 6 user Q5 apps + zero orphan processes on shutdown.
 { pkgs
@@ -285,6 +287,57 @@ pkgs.runCommand "logos-basecamp-b2-form-b-e2e-test" {
     done
   }
 
+  # What the shell says of an app that it cannot open in this window.
+  wait_restart_due() {
+    for _ in $(seq 1 80); do
+      if cat "$SESS/logs/"* 2>/dev/null | grep -aqF "basecamp_shell: $1 opens after a restart of the window"; then return 0; fi
+      sleep 0.25
+    done
+    echo "FAIL: the shell does not say that $1 opens after a restart of the window"
+    exit 1
+  }
+
+  open_app_link() {
+    local out
+    out=$(printf 'basecamp://app/%s' "$1" | \
+      "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
+        --instance shell --contract "$LINK_ROOT" url=@-)
+    jq -e '.status == "ok" and .result.accepted == true' <<< "$out" >/dev/null || { echo "FAIL: open_link $1: $out"; exit 1; }
+  }
+
+  # logosd refuses to start $2 of module $1, with the words $3.
+  assert_not_started() {
+    local out rc
+    set +e
+    out=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module start "$1" --instance "$2" 2>&1)
+    rc=$?
+    set -e
+    echo "   module start $2: exit $rc: $out"
+    [ "$rc" -ne 0 ] || { echo "FAIL: logosd started $2"; exit 1; }
+    grep -qF -- "$3" <<< "$out" || { echo "FAIL: another refusal than: $3"; exit 1; }
+    assert_unloaded "$1" "$2"
+  }
+
+  assert_unloaded() {
+    local out
+    out=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module status "$1" --instance "$2")
+    [ "$(jq -r .result.state <<< "$out")" = unloaded ] || { echo "FAIL: $2 is not unloaded: $out"; exit 1; }
+  }
+
+  # Host group `ui` admits exactly the six user views, each by the signer of its package, and none of them runs in it.
+  assert_six_admitted_none_live() {
+    local out
+    out=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group ls)
+    python3 - "$out" "$PUBKEY_HEX" <<'PY'
+import json, sys
+ui = [g for g in json.loads(sys.argv[1])["result"]["groups"] if g["name"] == "ui"][0]
+views = {"storage_ui_view", "chat_ui_view", "openmetrics_ui_view", "blockchain_ui_view", "delivery_demo_view", "lez_wallet_ui_view"}
+admitted = sorted((a["module"], a["signer"]) for a in ui["runtime_admissions"])
+assert admitted == sorted((v, sys.argv[2]) for v in views), ui
+assert not views & {m["module"] for m in ui["live_members"]}, ui
+PY
+  }
+
   assert_single_qt_host_no_view_host() {
     local expected_pid="$1"
     local qpids
@@ -426,7 +479,7 @@ PY
     "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop "$viewMod" --instance "$viewMod" >/dev/null
   done
 
-  echo "== Stage 3: Install ALL 6 User Q5 Apps (Form B), Negative Control Unadmitted Start, D2 Admit + --relaunch-ui-group =="
+  echo "== Stage 3: Install ALL 6 User Q5 Apps (Form B, each admitted by its install), Negative Controls, --relaunch-ui-group =="
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" daemon stop --wait
   for _ in $(seq 1 40); do
     if ! pgrep -f "$SESS" >/dev/null 2>&1; then break; fi
@@ -500,76 +553,34 @@ assert bimpl["strategy"] == "hosted_dynamic" and bimpl["placement"] == "sandbox"
 PY
   done
 
-  # [LFB-C4] Confirm `host_groups.ui.runtime_admissions` is STILL empty right after installing all 6 apps!
-  HG_PRE=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group ls)
-  python3 - "$HG_PRE" <<'PY'
-import json, sys
-doc = json.loads(sys.argv[1])
-ui = [g for g in doc["result"]["groups"] if g["name"] == "ui"][0]
-assert len(ui.get("runtime_admissions", [])) == 0, f"views must NOT be auto-admitted on install: {ui}"
-print("  [OK] Confirmed host_groups.ui.runtime_admissions == 0 after install of all 6 user apps!")
-PY
+  # [G1476] The approved install is the consent: it admitted the views, and started none.
+  assert_six_admitted_none_live
+  echo "  [OK] The six installs admitted exactly their six views to host group 'ui', and started none"
 
-  # [LFB-C4] Runtime negative control A (Shell admission gate):
-  # Opening an unadmitted third-party Q5 app via `basecamp://app/logos-lez-wallet-ui` BEFORE D2
-  # `group admit` MUST NOT start `lez_wallet_ui_view` (nothing here looks at what the window shows
-  # instead), and `lcn-qt-host` stays a single PID!
+  # [LFB-C4] Runtime negative control A: a view whose admission is taken away is out of the group. (To core it is then a module
+  # like any other: started by hand it would run in a program of its own, and never in the window's.)
   LEZ_VIEW="''${INSTALLED_VIEW[logos-lez-wallet-ui]}"
-  UNADM_OPEN=$(printf '%s' "basecamp://app/logos-lez-wallet-ui" | \
-    "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
-      --instance shell --contract "$LINK_ROOT" url=@-)
-  python3 - "$UNADM_OPEN" <<'PY'
-import json, sys
-doc = json.loads(sys.argv[1])
-assert doc["status"] == "ok" and doc["result"]["accepted"] is True, f"Negative control A open_link must reach shell: {doc}"
-PY
-  sleep 1
-  UNADM_STAT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module status lez_wallet_ui_view --instance "$LEZ_VIEW")
-  HG_UNADM=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group ls)
-  python3 - "$UNADM_STAT" "$HG_UNADM" "$LEZ_VIEW" <<'PY'
-import json, sys
-st = json.loads(sys.argv[1])
-hg = json.loads(sys.argv[2])
-inst = sys.argv[3]
-assert st["result"]["state"] == "unloaded", f"unadmitted view must remain unloaded on open_link: {st}"
-ui = [g for g in hg["result"]["groups"] if g["name"] == "ui"][0]
-assert inst not in ui.get("live_members", []), f"unadmitted view entered ui live_members: {ui}"
-PY
+  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group remove ui lez_wallet_ui_view --signer "$PUBKEY_HEX" >/dev/null
+  if (assert_six_admitted_none_live) 2>/dev/null; then echo "FAIL: lez_wallet_ui_view is still in the group"; exit 1; fi
+  echo "  [OK] Negative control A passed: lez_wallet_ui_view is out of the group"
+
+  # [G1476] Opening the app admits it again, without a question of trust. The running program is older than that, so the shell
+  # says that the window has to restart, and starts nothing.
+  open_app_link logos-lez-wallet-ui
+  wait_restart_due logos-lez-wallet-ui
+  assert_six_admitted_none_live
+
+  # [LFB-C4] Runtime negative control B (logosd D2 `allow_solo_fallback: false` + restart-required gate): an admitted view does
+  # not start in a program that is older. The shell knows it by these words (SharedWindowOpening.h).
+  assert_not_started lez_wallet_ui_view "$LEZ_VIEW" "predates the group's current definition"
+  echo "  [OK] Negative control B passed: logosd refused the admitted lez_wallet_ui_view before --relaunch-ui-group"
+
+  # An app that its install admitted: here core's refusal of the start is what tells the shell.
+  open_app_link logos-storage-ui
+  wait_restart_due logos-storage-ui
+  assert_unloaded storage_ui_view "''${INSTALLED_VIEW[logos-storage-ui]}"
   assert_single_qt_host_no_view_host "$QT_HOST_PID"
-  echo "  [OK] Negative control A passed: FormBSurfaceHost refused unadmitted lez_wallet_ui_view on open_link (remained unloaded)"
-
-  # Admit all 6 user Q5 view modules to group `"ui"` via D2 `group admit`!
-  for spec in \
-    "logos-storage-ui:storage_ui_view" \
-    "logos-chat-ui:chat_ui_view" \
-    "openmetrics-ui:openmetrics_ui_view" \
-    "logos-blockchain-ui:blockchain_ui_view" \
-    "logos-delivery-demo:delivery_demo_view" \
-    "logos-lez-wallet-ui:lez_wallet_ui_view"; do
-    IFS=: read -r pkg viewMod <<< "$spec"
-    viewInst="''${INSTALLED_VIEW[$pkg]}"
-    ADMIT_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group admit ui "$viewMod" \
-      --signer "$PUBKEY_HEX" --instance "$viewInst")
-    python3 - "$ADMIT_OUT" "$viewMod" <<'PY'
-import json, sys
-doc = json.loads(sys.argv[1])
-assert doc["status"] == "ok", f"admit {sys.argv[2]} failed: {doc}"
-assert doc["result"]["restart_required"] is True, doc
-PY
-  done
-  echo "  [OK] Admitted all 6 user Q5 view modules to group 'ui' via D2 group admit!"
-
-  # [LFB-C4] Runtime negative control B (logosd D2 `allow_solo_fallback: false` + restart-required gate):
-  # Starting a newly admitted member BEFORE `--relaunch-ui-group` restarts the `"ui"` host MUST be refused by logosd!
-  set +e
-  PRE_RESTART_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module start lez_wallet_ui_view --instance "$LEZ_VIEW" 2>&1)
-  PRE_RESTART_RC=$?
-  set -e
-  if [ "$PRE_RESTART_RC" -eq 0 ]; then
-    echo "FAIL (LFB-C4 negative control B): logosd started admitted view $LEZ_VIEW before ui-group restart! ($PRE_RESTART_OUT)"
-    exit 1
-  fi
-  echo "  [OK] Negative control B passed: logosd refused starting newly admitted lez_wallet_ui_view before --relaunch-ui-group (exit=$PRE_RESTART_RC)"
+  echo "  [OK] The shell says of both apps that they open after a restart of the window"
 
   # Exercise REAL `LogosBasecamp --relaunch-ui-group` (`B1B-R4`) + `logosctl group stop ui`!
   "$BUNDLE/bin/LogosBasecamp" \

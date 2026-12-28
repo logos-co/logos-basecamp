@@ -134,7 +134,7 @@ def shell_said(session, words):
 
 
 def opens(session, backend=BACKEND):
-    if sys.platform == "darwin":   # there the person is asked first whether the app may share Basecamp's window
+    if sys.platform == "darwin":   # there the window may be older than the app, and a person is asked for its restart
         before = shell_said(session, "of your rules is for " + NAME)
         clicks(session)
         time.sleep(3)

@@ -1,8 +1,8 @@
 # What the apps ask through intents_module, end to end: the shell in lcn-qt-host with its window on an X
 # server, a person's answers from that server's keyboard, both managers, an app as its repository builds
 # it, and an app of the test's own that asks for what it may not. The steps are in
-# tests/b1/intents_e2e/intents_e2e.py. With Form B's package the same steps also show the question
-# whether an installed app may share the window, its "no" and its "yes".
+# tests/b1/intents_e2e/intents_e2e.py. With Form B's package the same steps also show that the install lets
+# the app into the window, and the notice about the restart, its "Not now" and its "Restart window".
 { pkgs
 , src
 , catalog

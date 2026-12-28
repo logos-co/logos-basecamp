@@ -30,7 +30,7 @@ if WINDOWS:
 EXE = ".exe" if WINDOWS else ""
 CONFIG = os.path.join(SESS, "daemon-config.cbor")
 STORE = SESS + "/state/local-store/"
-# Form B: every view in the shell's own process, and an installed one only after a sheet of its own.
+# Form B: every view in the shell's own process, and one that was installed since the process began only after a restart.
 FORM_B = WINDOWS or not os.path.exists(PACKAGE + "/bin/lcn-qt-view-host")
 
 APPS, PACKAGES, PROBE = "app_manager_ui_backend", "package_manager_ui_backend", "intents_probe_backend"
@@ -187,7 +187,7 @@ def open_managers():
 
 # ── the person ──────────────────────────────────────────────────────────────
 
-SHARE = "Trust App to Share Window"   # Form B's question
+RESTART = "Restart Window"   # Form B's notice about a new app
 MAIN_WINDOW = "Logos Basecamp"
 
 
@@ -338,14 +338,14 @@ person = None
 
 
 def sheets(word):
-    """The shell's sheets on the screen that ask about `word` ("Install", "Uninstall", SHARE, ...)."""
-    return person.find(f"Basecamp .* {word}" + ("" if word == SHARE else " Package"))
+    """The shell's sheets on the screen that ask about `word` ("Install", "Uninstall", RESTART, ...)."""
+    return person.find(f"Basecamp .* {word}" + ("" if word == RESTART else " Package"))
 
 
 def answer(word, what):
     window = until(20, f"the sheet to {word.lower()}", lambda: sheets(word))[-1]
-    keys = {"no": ["space"],                                     # Cancel has the focus
-            "yes": ["Tab", "space"] if word in ("Install", SHARE) else ["shift+Tab", "space"]}
+    keys = {"no": ["space"],                                     # Cancel has the focus, or "Not now"
+            "yes": ["Tab", "space"] if word in ("Install", RESTART) else ["shift+Tab", "space"]}
     if what == "closed":
         person.close(window)
     else:
@@ -472,60 +472,64 @@ def window_group():
     return next(g for g in must("group", "ls")["groups"] if g["name"] == "ui")
 
 
-def heard_by_the_daemon(signer, root, nothing_admitted):
-    """Three answers, and what the daemon hears of each; the window's process before the last."""
+def signer_and_root():
+    record = next(p for p in must("package", "list")["packages"] if p["identity"]["package"] == SHIPPED)
+    return record["signer"]["public_key"], record["manifest_commitment"]["value_root"]
+
+
+def admitted():
+    return [(a["module"], a["signer"]) for a in window_group()["runtime_admissions"]]
+
+
+def let_in_by_the_install():
+    """The yes to the install was the consent: the app's view may share the window, and nothing was started."""
+    signer, _ = signer_and_root()
+    assert signer == open(CATALOG + "/pubkey.hex").read().strip(), signer
+    assert admitted() == [(SHIPPED_VIEW, signer)] and not runs(SHIPPED_VIEW), window_group()
+
+
+def let_in_by_its_opening():
+    """An app without its admission, as an install leaves it that could not reach the daemon. Its opening asks for it by the
+    installed signer and contents, and what the daemon refuses restarts nothing."""
+    signer, root = signer_and_root()
+    must("group", "remove", "ui", SHIPPED_VIEW, "--signer", signer)
+    assert admitted() == [], window_group()
     daemon = Admissions(bytes.fromhex(root), spoil=1)
     try:
-        shown(SHARE, "the question", open_app())
-        person.picture(os.path.join(WORK, "question.png"))
-        answer(SHARE, "no")
-        time.sleep(1)
-        assert not daemon.seen, daemon.seen
-        host = nothing_admitted()
-
-        shown(SHARE, "the question", open_app())
-        answer(SHARE, "yes")                # for other contents than the installed ones: the daemon refuses
+        open_app()                          # for other contents than the installed ones: the daemon refuses
         until(10, "an admission", lambda: daemon.seen)
-        time.sleep(1)
-        assert nothing_admitted() == host, "the window was started again for a refused admission"
-
-        shown(SHARE, "the question", open_app())
-        answer(SHARE, "yes")
-        until(10, "a second admission", lambda: len(daemon.seen) > 1)
+        time.sleep(2)
+        assert admitted() == [] and not runs(SHIPPED_VIEW) and not sheets(RESTART), window_group()
+        shown(RESTART, "the notice", open_app())
+        assert len(daemon.seen) == 2, daemon.seen
     finally:
         daemon.close()
     for asked in daemon.seen:
         print("   asked of the daemon:", {k: v.hex() if isinstance(v, bytes) else v for k, v in asked.items()})
         assert (asked["module"], asked["signer"].hex(), asked["expected_manifest_root"].hex()) == (SHIPPED_VIEW, signer, root)
-    return host
+    assert admitted() == [(SHIPPED_VIEW, signer)], window_group()
+    answer(RESTART, "no")
 
 
-def may_share_the_window():
-    """The question about an installed app, each of its answers, and what the daemon hears of them."""
-    record = next(p for p in must("package", "list")["packages"] if p["identity"]["package"] == SHIPPED)
-    signer, root = record["signer"]["public_key"], record["manifest_commitment"]["value_root"]
-    assert signer == open(CATALOG + "/pubkey.hex").read().strip(), signer
+def opens_after_a_restart():
+    """A new app and the window that is older than it: "Not now" leaves everything as it is, "Restart window" opens the app."""
+    host = window_group()["host_pid"]
+    shown(RESTART, "the notice", open_app())
+    person.picture(os.path.join(WORK, "notice.png"))
+    answer(RESTART, "no")
+    time.sleep(1)
+    assert window_group()["host_pid"] == host and not runs(SHIPPED_VIEW), window_group()
+    if not WINDOWS:   # Python has no AF_UNIX there, so nobody can listen to what the daemon is asked
+        let_in_by_its_opening()
+        assert window_group()["host_pid"] == host, "the window was started again without a yes"
 
-    def nothing_admitted():
-        ui = window_group()
-        assert ui["runtime_admissions"] == [] and not runs(SHIPPED_VIEW), ui
-        return ui["host_pid"]
-
-    if WINDOWS:   # Python has no AF_UNIX there, so nobody listens to what the daemon is asked
-        shown(SHARE, "the question", open_app())
-        person.picture(os.path.join(WORK, "question.png"))
-        answer(SHARE, "no")
-        time.sleep(1)
-        host = nothing_admitted()
-        shown(SHARE, "the question", open_app())
-        answer(SHARE, "yes")
-    else:
-        host = heard_by_the_daemon(signer, root, nothing_admitted)
+    shown(RESTART, "the notice", open_app())
+    answer(RESTART, "yes")
     until(60, "the app in the window that was started again",
           lambda: (g := window_group())["host_alive"] and g["host_pid"] != host and runs("basecamp_shell") and runs(SHIPPED_VIEW), every=0.3)
     ui = window_group()
-    assert [(a["module"], a["signer"]) for a in ui["runtime_admissions"]] == [(SHIPPED_VIEW, signer)], ui
-    assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]], ui
+    assert admitted() == [(SHIPPED_VIEW, signer_and_root()[0])], ui
+    assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and not sheets(RESTART), ui
     shown_again = time.monotonic()
     until(30, "the window", lambda: person.find(MAIN_WINDOW))
     print(f"   its window is there {time.monotonic() - shown_again:.1f} s after the app runs")
@@ -759,12 +763,16 @@ def test():
         assert settled(PACKAGES, PROBE_APP)[0] in (3, 4), row(PACKAGES, PROBE_APP)
         until(30, "installed", lambda: row(APPS, SHIPPED)["installed"], every=0.5)
         assert any(m["module"] == SHIPPED_VIEW for m in modules().values()), modules()
+        named = re.findall(rf"the sheet to install {SHIPPED} names the key (.*)", shell_log())
+        assert named and all(re.match(r"[0-9A-F]{4}( [0-9A-F]{4}){3}\b", k) for k in named), named   # whom the person is to trust
+        if FORM_B:
+            let_in_by_the_install()
 
     @step("App Manager: Open starts the app")
     def _():
         assert shipped_state() == "unloaded", shipped_state()
-        if FORM_B:   # the shell asks first
-            may_share_the_window()
+        if FORM_B:   # not in a window that is older than the app
+            opens_after_a_restart()
         else:
             start = open_app()
             until(20, SHIPPED_VIEW + " starts", lambda: shipped_state() != "unloaded", every=0.05)
@@ -910,11 +918,11 @@ def test():
         stop()
         started_again()
         assert row(APPS, SHIPPED)["installed"], row(APPS, SHIPPED)
+        host = window_group()["host_pid"] if FORM_B else None
         open_app()
-        if FORM_B:
-            until(20, "the question", lambda: sheets(SHARE), every=0.1)
-            answer(SHARE, "yes")
         until(60, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW) and runs("basecamp_shell"), every=0.3)
+        if FORM_B:   # this window is younger than the install: no notice, and no restart
+            assert window_group()["host_pid"] == host and not sheets(RESTART), window_group()
 
     if WINDOWS:
         @step("a rule against an app: a version with another contract stays closed, also after two starts, until the rule is out")
@@ -925,7 +933,7 @@ def test():
                 before = shell_log().count(words)
                 link("basecamp://app/" + PROBE_APP)
                 until(20, "the shell says why", lambda: shell_log().count(words) > before, every=0.3)
-                assert not sheets(SHARE) and not runs("intents_probe_view"), modules()
+                assert not sheets(RESTART) and not runs("intents_probe_view"), modules()
 
             # Nothing makes the person's rules anew there, so this start reads the rules as they are.
             use_catalog(newer_catalog(2))
@@ -949,7 +957,6 @@ def test():
             stop()
             started_again()
             link("basecamp://app/" + PROBE_APP)
-            answer(SHARE, "yes")
             until(60, "the app runs", lambda: runs("intents_probe_view") and runs("basecamp_shell"), every=0.3)
 
     @step("the shell heard intents_module's events")
