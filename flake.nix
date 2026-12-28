@@ -342,7 +342,7 @@
                 ${pkgs.lib.optionalString pkgs.stdenv.isLinux ''
                   # Unwrap B1-A executables so `logosd` execs native ELFs directly (`lcn-qt-view-host`
                   # runs with empty `env`, zero `/bin/sh` wrapper, zero `QT_QPA_PLATFORMTHEME`).
-                  for binName in LogosBasecamp lcn-qt-host lcn-qt-view-host logosd logosctl own-rules-reader; do
+                  for binName in LogosBasecamp lcn-qt-host lcn-qt-view-host logosd logosctl lcn-pkg own-rules-reader; do
                     if [ -f "$out/bin/.$binName.elf" ]; then
                       mv -f "$out/bin/.$binName.elf" "$out/bin/$binName"
                       chmod 0755 "$out/bin/$binName"
@@ -641,17 +641,6 @@ PY
             (mkQ5BuiltInApp "app_manager_ui" "logos-app-manager-ui" "app_manager_ui_backend" "app_manager_ui_view" appAppManagerUiQ5)
           ];
 
-          preinstalledQ5Apps = [
-            appPackageManagerUiQ5
-            appAppManagerUiQ5
-            appStorageUiQ5
-            appChatUiQ5
-            appOpenmetricsUiQ5
-            appBlockchainUiQ5
-            appDeliveryDemoQ5
-            appLezWalletUiQ5
-          ];
-
           # [G1479] The apps that Basecamp comes without, as an offline catalogue.
           catalogue = import ./nix/catalogue {
             inherit pkgs lcnPkg lcnQtHost lcnViewKit stubPlatform;
@@ -676,12 +665,12 @@ PY
           };
 
           # [B1A-R1, B1-B, B2 Wave 3] Cut over BOTH Linux (Form A) and macOS (Form B shared host group
-          # `"ui"`) `app` / `appDistributed` to the module-shell with Q5 built-in & preinstalled `.lgx`
-          # apps, while keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) until Stage R-B.
+          # `"ui"`) `app` / `appDistributed` to the module-shell with the two built-in Q5 apps,
+          # while keeping Stage-2 as `app-stage2` (`D32` / `P6-C7`) until Stage R-B.
           app = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg shellModule launcherPkg mainUIPluginShell
-                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
-                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+                    logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps;
           };
 
           appInspector = import ./nix/app.nix {
@@ -704,15 +693,15 @@ PY
 
           appDistributed = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg launcherPkg mainUIPluginShell
-                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
-                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+                    logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps;
             shellModule = shellModulePortable;
           };
 
           appFormB = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg mainUIPluginShell
-                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
-                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+                    logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps;
             shellModule = shellModuleFormB;
             launcherPkg = launcherPkgFormB;
             useFormB = true;
@@ -720,8 +709,8 @@ PY
 
           appDistributedFormB = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg mainUIPluginShell
-                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
-                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
+                    logosdPkg logosctlPkg lcnPkg ownRulesReader httpsFetchModule intentsModule
+                    installerClientHeaders lcnViewKit builtInQ5Apps;
             shellModule = shellModuleFormBPortable;
             launcherPkg = launcherPkgFormB;
             useFormB = true;
@@ -858,17 +847,15 @@ PY
 
           b2E2ETest = import ./nix/b2-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
-                    appPackageManagerUiQ5 appAppManagerUiQ5 appStorageUiQ5 appChatUiQ5
-                    appOpenmetricsUiQ5 appBlockchainUiQ5 appDeliveryDemoQ5 appLezWalletUiQ5;
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit;
+            inherit (catalogue) testCatalogue;
             appPkg = app;
           };
 
           b2FormBE2ETest = import ./nix/b2-form-b-e2e-test.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit lcnPkg
-                    appPackageManagerUiQ5 appAppManagerUiQ5 appStorageUiQ5 appChatUiQ5
-                    appOpenmetricsUiQ5 appBlockchainUiQ5 appDeliveryDemoQ5 appLezWalletUiQ5;
+                    basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit;
+            inherit (catalogue) testCatalogue;
             appPkg = appFormB;
           };
 
@@ -1186,7 +1173,7 @@ PY
               appDir="$out/LogosBasecamp.app/Contents"
 
               # [B1B-R3a, B2 Wave 3, STUB-FORMAT.md §6.1] Stage full `share/` (contracts, built-in Q5
-              # apps with untouched format-1 `.view.dylib` stubs, preinstalled `.lgx`, `lcn_local_store`)
+              # apps with untouched format-1 `.view.dylib` stubs, `lcn_local_store`)
               # under `Contents/Resources/share/` so Apple `codesign --strict` (TN2206) seals non-code
               # assets cleanly and `patchelf`/bundler Mach-O rewrites never touch format-1 view stubs.
               rm -rf "$appDir/share" "$appDir/Resources/share"
@@ -1316,6 +1303,7 @@ PY
               ! test -e "$appDir/MacOS/lcn-qt-view-host"
               test -x "$appDir/MacOS/logosd"
               test -x "$appDir/MacOS/logosctl"
+              test -x "$appDir/MacOS/lcn-pkg"
               test -x "$appDir/MacOS/own-rules-reader"
               test -f "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"
               test -x "$appDir/libexec/logos-core/logos-module-host"
@@ -1329,7 +1317,7 @@ PY
               test -f "$appDir/Resources/shell-digest.json"
               test -d "$appDir/Resources/share/logos-basecamp/contracts"
               test -d "$appDir/Resources/share/logos-basecamp/builtins"
-              test -d "$appDir/Resources/share/logos-basecamp/preinstalled"
+              [ -z "$(find "$appDir" -name '*.lgx')" ]
               [ "$(tr -d ' \t\r\n' < "$appDir/Resources/embedder-module")" = "basecamp_shell" ]
               actualShellB3=$(b3sum --no-names "$appDir/lib/logos-core/libbasecamp_shell.dylib")
               grep -qx "basecamp_shell $actualShellB3" "$appDir/Resources/trusted-native.list"

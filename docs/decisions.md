@@ -503,6 +503,29 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   that refuses).
 - **Status:** built.
 
+### G1479: Basecamp comes without apps, and they are in an offline catalogue
+- **Kind:** decision (the owner, 2026-12-28: "all the apps listed there won't come built in with Basecamp. Basecamp is mostly an
+  empty shell"; the form by planning, after Fable's review) · **Specs:** none.
+- **Why:** the package carried eight signed `.lgx` files that nobody could install: each was signed with a key that its build threw away.
+- **Decision.**
+  - Basecamp's package has the App Manager and the Package Manager built in and no `.lgx`. `lcn-pkg` comes beside `logosctl`: the
+    package needs it to read a catalogue before anything in it is trusted.
+  - The offline catalogue is a folder: `catalog.cbor` and `objects/`, as `lcn-pkg repo-sync` writes them, and `README.txt` with the
+    fingerprint of the publisher's key. Each app is one signed package with the variants of all systems.
+  - Its parts are the unsigned stages of the apps, `staged/` in each app's `app-lgx`. Each system builds its own
+    (`catalogue-stages`), and one machine joins and signs them (`make-catalogue`). One system alone works too.
+  - Basecamp is built with one public key, `nix/catalogue/key.pub`. Today it is the test key, `test.pub`, whose private half is in the
+    repository on purpose: everybody can sign with it. A release is not built with it: `release-key.sh` stops the package's build where
+    there is a `VERSION` file, and the release job. The publisher's private key never enters a Nix build, whose inputs everybody on the
+    machine can read.
+  - The number of the catalogue's document is 2 where nothing else is said: a session begins with an empty catalogue of number 1.
+- **Limits.** Nothing in Basecamp reads the folder or `key.pub` yet: today `logosctl` loads a catalogue. The Windows package still carries
+  the `.lgx` files of the two managers and has no `lcn-pkg`; its release is held by the release job alone. Two builds of a catalogue
+  differ in their signatures, which have a random part.
+- **Verification:** `catalogue-test` (the folder, two systems in one package, what is refused), `b2-e2e-test` and `b2-form-b-e2e-test`
+  (the package has no `.lgx`, its own `lcn-pkg` reads the test catalogue, all six apps install from it and open).
+- **Status:** the catalogue and the package are built. The button in the settings, the empty list's words and the release's own key are not.
+
 ### G1480: Basecamp in a folder that others can change, on Windows
 - **Kind:** decision (planning, 2026-12-28; Fable's review of the design) · **Specs:** none.
 - **Why:** a new folder directly under `C:\`, and usually one on a second disk, lets every account that is signed in change what is in it.

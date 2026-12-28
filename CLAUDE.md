@@ -77,6 +77,7 @@ nix build .#qml-debugger-test -L      # QML debugger disabled in release bundles
 
 # Linux Form A & Form B E2E and floor gates (x86_64-linux / aarch64-linux)
 nix build .#b1-e2e-test -L            # Launcher + logosd + basecamp_shell Form A E2E
+nix build .#catalogue-test -L         # Offline catalogue: contents, two systems in one package, refusals [G1479]
 nix build .#b2-e2e-test -L            # Full 8-app Q5 Form A E2E
 nix build .#b2-form-b-e2e-test -L     # Full 8-app Q5 Linux Form B E2E (zero Wayland)
 nix build .#glibc-gate -L             # Ubuntu 26.04 glibc symbol floor

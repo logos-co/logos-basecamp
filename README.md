@@ -15,7 +15,7 @@ For the full architecture — process topology, **Form A** vs. **Form B**, how *
 | **macOS (Apple Silicon, macOS 14.4+)** | **Form B** — shared `lcn-qt-host --group ui` process, sandboxed backends | `.#app`, `.#bin-bundle-dir`, `.#bin-macos-app` |
 | **Windows (`x86_64-windows`, UCRT)** | **Form B** — shared `lcn-qt-host.exe --group ui` process, `process`-placed backends | `.#packages.x86_64-windows.bin-bundle-dir`, `.#packages.x86_64-windows.bin-installer` |
 
-**On Windows, Logos Basecamp cannot limit an app.** The program of an installed app can do everything that you can do on the computer. The install dialog says so. An app can be installed there only if its package has a Windows variant (`windows-x86_64`). Of the apps that come with Basecamp, only the App Manager and the Package Manager have one so far.
+**On Windows, Logos Basecamp cannot limit an app.** The program of an installed app can do everything that you can do on the computer. The install dialog says so. An app can be installed there only if its package has a Windows variant (`windows-x86_64`). Only the App Manager and the Package Manager, which are built in, have one so far.
 
 Basecamp builds against `logos-qt-host`'s pinned Qt **6.12.1** (`LcnQt::guard_widgets`, `Logos::DesignSystem`, and `Logos.ViewKit`).
 
@@ -73,20 +73,37 @@ Portable Linux bundles link only against the closed host-library set verified by
 
 ---
 
-## Included Q5 UI Apps
+## Apps
 
-Basecamp ships **2 built-in system Q5 apps** (verified via `liblcn_stubcheck` at startup) and stages all **8 signed multi-module Q5 `.lgx` apps** under `share/logos-basecamp/preinstalled/`:
+Basecamp comes with **2 built-in apps**, in `share/logos-basecamp/builtins/` (verified via `liblcn_stubcheck` at startup):
 
-| App | Package | Modules (`backend` + `view`) | Built-In / Preinstalled |
-|---|---|---|---|
-| **Package Manager** | `logos-package-manager-ui` | `package_manager_ui_backend` + `package_manager_ui_view` | Built-in (`share/logos-basecamp/builtins/`) + `.lgx` |
-| **App Manager** | `logos-app-manager-ui` | `app_manager_ui_backend` + `app_manager_ui_view` | Built-in (`share/logos-basecamp/builtins/`) + `.lgx` |
-| **Logos Storage (Vault)** | `logos-storage-ui` | `storage_ui_backend` + `storage_ui_view` | Preinstalled `.lgx` |
-| **Logos Delivery Demo** | `logos-delivery-demo` | `delivery_demo_backend` + `delivery_demo_view` | Preinstalled `.lgx` |
-| **Logos Blockchain** | `logos-blockchain-ui` | `blockchain_ui_backend` + `blockchain_ui_view` | Preinstalled `.lgx` |
-| **OpenMetrics** | `openmetrics-ui` | `openmetrics_ui_backend` + `openmetrics_ui_view` | Preinstalled `.lgx` |
-| **Logos Chat** | `logos-chat-ui` | `chat_ui_backend` + `chat_ui_view` | Preinstalled `.lgx` |
-| **LEZ App (Wallet & Explorer)** | `logos-lez-wallet-ui` | `lez_wallet_ui_backend` + `lez_wallet_ui_view` | Preinstalled `.lgx` |
+| App | Package | Modules (`backend` + `view`) |
+|---|---|---|
+| **Package Manager** | `logos-package-manager-ui` | `package_manager_ui_backend` + `package_manager_ui_view` |
+| **App Manager** | `logos-app-manager-ui` | `app_manager_ui_backend` + `app_manager_ui_view` |
+
+Every other app is installed from a catalogue. Six are in the **offline catalogue**, a folder of its own beside Basecamp (G1479):
+
+| App | Package | Modules (`backend` + `view`) |
+|---|---|---|
+| **Logos Storage (Vault)** | `logos-storage-ui` | `storage_ui_backend` + `storage_ui_view` |
+| **Logos Delivery Demo** | `logos-delivery-demo` | `delivery_demo_backend` + `delivery_demo_view` |
+| **Logos Blockchain** | `logos-blockchain-ui` | `blockchain_ui_backend` + `blockchain_ui_view` |
+| **OpenMetrics** | `openmetrics-ui` | `openmetrics_ui_backend` + `openmetrics_ui_view` |
+| **Logos Chat** | `logos-chat-ui` | `chat_ui_backend` + `chat_ui_view` |
+| **LEZ App (Wallet & Explorer)** | `logos-lez-wallet-ui` | `lez_wallet_ui_backend` + `lez_wallet_ui_view` |
+
+```bash
+# For this system, signed with the test key that everybody has: for tests only
+nix build '.#test-catalogue'
+
+# For several systems: the unsigned apps are built on each one, then joined and signed on one machine
+nix build '.#catalogue-stages' -o stages-linux
+nix run '.#make-catalogue' -- --out ./catalogue --pub KEY.pub --key KEY stages-linux/ stages-macos/
+```
+
+Basecamp has no button for it yet: `logosctl` loads the catalogue into a session, as in [TESTING.md](TESTING.md).
+[`scripts/run-full-stack.sh`](scripts/run-full-stack.sh) does it for the test catalogue.
 
 ---
 

@@ -3,6 +3,7 @@
 #   - `bin/lcn-qt-host` + `bin/lcn-qt-view-host` + `libexec/lcn-qt-host/liblcn_qml_adapter.so`
 #   - `lib/logos-core/libbasecamp_shell.so` (real `Window` + `MainUIBackend` + `FormAViewManager` + `ConsentPromptService` + `ViewPackageVerifier`)
 #   - `plugins/main_ui/main_ui.so` = `mainUIPluginShell` (ZERO duplicate `Logos::DesignSystem`, `[B2-C2]`)
+#   - `bin/lcn-pkg`, which reads and checks the packages of an offline catalogue [G1479]
 #   - `bin/own-rules-reader`, which reads the person's own access rules for the launcher
 #   - `bin/logosd`, `bin/logosctl`, `libexec/logos-core/*`, `lib/logos-core/*`, `share/logos-basecamp/contracts/*`
 #   - Single-source shell digest (`bin/trusted-native.list` + `share/logos-basecamp/shell-digest.json`, `[G1270]`).
@@ -15,13 +16,13 @@
 , mainUIPluginShell
 , logosdPkg
 , logosctlPkg
+, lcnPkg
 , ownRulesReader
 , httpsFetchModule ? null
 , intentsModule ? null
 , installerClientHeaders ? null
 , lcnViewKit ? null
 , builtInQ5Apps ? []
-, preinstalledQ5Apps ? []
 , useFormB ? false
 }:
 
@@ -58,6 +59,10 @@ stdenv.mkDerivation {
     runHook preInstall
     set -euo pipefail
 
+    ${pkgs.lib.optionalString common.isRelease ''
+      # A release knows the publisher's own key, never the test key [G1479].
+      bash ${./catalogue}/release-key.sh ${./catalogue}/key.pub
+    ''}
     mkdir -p "$out/bin" "$out/lib" "$out/lib/logos-core" "$out/libexec/logos-core" \
              "$out/libexec/lcn-qt-host" "$out/modules" "$out/plugins/main_ui" \
              "$out/share/logos-basecamp/contracts"
@@ -98,8 +103,9 @@ stdenv.mkDerivation {
     # 5. Stage `logosd`, `logosctl`, `libexec/logos-core/*`, `lib/logos-core/*`, `share/logos-core/*`.
     cp -L "${logosdPkg}/bin/logosd" "$out/bin/logosd"
     cp -L "${logosctlPkg}/bin/logosctl" "$out/bin/logosctl"
+    cp -L "${lcnPkg}/bin/lcn-pkg" "$out/bin/lcn-pkg"
     cp -L "${ownRulesReader}/bin/own-rules-reader" "$out/bin/own-rules-reader"
-    chmod 0755 "$out/bin/logosd" "$out/bin/logosctl" "$out/bin/own-rules-reader"
+    chmod 0755 "$out/bin/logosd" "$out/bin/logosctl" "$out/bin/lcn-pkg" "$out/bin/own-rules-reader"
     if [ -d "${logosdPkg}/libexec/logos-core" ]; then
       cp -aL "${logosdPkg}/libexec/logos-core/." "$out/libexec/logos-core/"
       chmod -R u+w "$out/libexec/logos-core"
@@ -116,8 +122,14 @@ stdenv.mkDerivation {
 
     ${import ./stage-modules.nix {
       inherit (pkgs) lib;
-      inherit ext httpsFetchModule intentsModule builtInQ5Apps preinstalledQ5Apps;
+      inherit ext httpsFetchModule intentsModule builtInQ5Apps;
     }}
+
+    # No app but the two built-in ones: the others come from a catalogue [G1479].
+    if find "$out" -name '*.lgx' | grep .; then
+      echo "FATAL: the package of an app is in Basecamp's own package" >&2
+      exit 1
+    fi
 
     # Enforce ZERO Stage 2 `basecamp-app.cbor` files in B1/B2 bundle!
     if find "$out" -name 'basecamp-app.cbor' | grep -q .; then

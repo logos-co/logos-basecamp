@@ -114,10 +114,10 @@ To run Basecamp alongside live protocol modules (`storage`, `delivery`, `blockch
 # Basecamp (use #app-form-b on Linux for non-Wayland Form B, or #bin-macos-app on macOS)
 nix build github:logos-co/logos-basecamp/logos-core-nim#app -o ./out-basecamp
 
-# Note: all 8 signed Q5 .lgx archives are already staged inside ./out-basecamp/share/logos-basecamp/preinstalled/
-ls ./out-basecamp/share/logos-basecamp/preinstalled/
+# The six user apps as a catalogue for this system, signed with the test key that everybody has (tests only)
+nix build github:logos-co/logos-basecamp/logos-core-nim#test-catalogue -o ./out-catalogue
 
-# Individual Q5 .lgx packages can also be built directly from their forks via #app-lgx:
+# A single Q5 package from its fork: staged/ has the unsigned files; the .lgx is signed with a key that the build throws away
 nix build github:dlipicar/logos-storage-ui/logos-core-nim#app-lgx -o ./out-storage-ui
 nix build github:dlipicar/logos-delivery-demo/logos-core-nim#app-lgx -o ./out-delivery-demo
 nix build github:dlipicar/logos-blockchain-ui/logos-core-nim#app-lgx -o ./out-blockchain-ui
@@ -143,7 +143,7 @@ nix run github:logos-co/logos-node-nim#pack-all -- --key ./dev.key --kid dev --o
 
 User Q5 apps are installed as signed multi-module `.lgx` packages through `logos_package_manager` and `logosctl` (or interactively via the built-in **Package Manager** / **App Manager** apps). On Windows a package needs a Windows variant (`windows-x86_64`), and nothing limits what the program of an installed app can reach there.
 
-1. Publish the signed Q5 `.lgx` archives into `lcn_local_store` (`lcn-pkg repo-sync`) and load the catalog (`logosctl catalog reload --storage local --file <catalog.cbor>`), with the publisher key trusted (`logosctl trust anchor add --development ...` for dev-signed builds).
+1. Copy the catalogue's `objects/` into `<session>/state/local-store/`, trust its key (`logosctl trust anchor add --development ...` for the test key, which is in `nix/catalogue/test.pub`) and load the catalogue (`logosctl catalog reload --storage local --file ./out-catalogue/catalog.cbor`). [TESTING.md](../TESTING.md) has the commands.
 2. Install via Basecamp's **Package Manager** or **App Manager**:
    - `ViewPackageVerifier` validates the format-1 view stub digest (`liblcn_stubcheck`), `view.cbor`, and QML resources (`O_NOFOLLOW`) before installation commits.
    - `StoreOrder` installs the package, pins `<app>_backend` (`sandbox` on Linux/macOS, `process` on Windows) and `<app>_view` (`sandbox` on Linux Form A, `process` on Form B), creates both module instances, applies `D1` `configure-module-install` on `<app>_view` (protected `resource_folder` + `"surface"` channel in Form A, zero `host_channels` in Form B), and issues the `Option A2` `grant-provider-access` route grant from `<app>_view` to `<app>_backend`.

@@ -1,6 +1,6 @@
 # What the packages of all systems stage in the same way, as shell text for a build with `$out` and `set -e`: the two modules
-# from repositories of their own, the built-in apps and the `.lgx` files. `ext`: so, dylib or dll. One that is given has to
-# be whole: a file that is missing stops the build.
+# from repositories of their own and the built-in apps. `ext`: so, dylib or dll. One that is given has to be whole: a file
+# that is missing stops the build. `preinstalledQ5Apps`: only the Windows package still carries `.lgx` files [G1479].
 { lib, ext, httpsFetchModule ? null, intentsModule ? null, builtInQ5Apps ? [ ], preinstalledQ5Apps ? [ ] }:
 ''
   mkdir -p "$out/lib/logos-core"
@@ -28,8 +28,7 @@
     chmod -R u+w "$out/share/logos-basecamp/builtins"
   '') builtInQ5Apps}
 
-  # [B2 Wave 3] The real multi-module Q5 `.lgx` packages (from `app-lgx`), so that the bundle carries every verified Q5 app
-  # archive without raw ELF exposure to `patchelf` / `glibc-gate`.
+  # [B2 Wave 3] The `.lgx` packages (from `app-lgx`) as they are, without raw binaries that a bundler would change.
   ${lib.concatMapStringsSep "\n" (pkgQ5: ''
     mkdir -p "$out/share/logos-basecamp/preinstalled"
     lgxFound=0

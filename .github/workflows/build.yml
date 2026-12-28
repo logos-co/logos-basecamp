@@ -461,6 +461,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: The core can move a state twice
         run: grep -qx 'MOVES_AGAIN_UNRUN = True' tests/b1/launcher_end/launcher_renew.py
+      - name: The catalogue's key is not the test key
+        run: bash nix/catalogue/release-key.sh nix/catalogue/key.pub
 
       - uses: actions/download-artifact@v4
         with:

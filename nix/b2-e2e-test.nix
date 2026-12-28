@@ -21,16 +21,8 @@
 , lcnQtGuard
 , lcnQtHost
 , lcnViewKit
-, lcnPkg
+, testCatalogue
 , appPkg
-, appPackageManagerUiQ5
-, appAppManagerUiQ5
-, appStorageUiQ5
-, appChatUiQ5
-, appOpenmetricsUiQ5
-, appBlockchainUiQ5
-, appDeliveryDemoQ5
-, appLezWalletUiQ5
 }:
 
 let
@@ -128,97 +120,6 @@ EOF
       cp build-driver/b1_store_driver "$out/bin/b1_store_driver"
     '';
   };
-
-  stubPlatform =
-    if stdenv.hostPlatform.system == "x86_64-linux" then "linux-x86_64"
-    else if stdenv.hostPlatform.system == "aarch64-linux" then "linux-aarch64"
-    else "darwin-arm64";
-
-  # Sign all 6 user apps (and verify all 8 `app-lgx` packages' stubs & QML dirs!) into a local-store
-  # catalog signed with one ephemeral SLH-DSA-SHA2-192s key.
-  appsCatalog = stdenv.mkDerivation {
-    pname = "b2-all8-q5-catalog";
-    version = "1.0.0";
-    dontUnpack = true;
-    dontStrip = true;
-    nativeBuildInputs = [
-      pkgs.b3sum
-      pkgs.jq
-      pkgs.python3
-      lcnQtHost
-      lcnViewKit
-      lcnPkg
-    ];
-    buildPhase = ''
-      set -euo pipefail
-      mkdir -p work/repo work/objects
-      lcn-pkg keygen --out:work/b2.key > work/keygen.out
-      grep -oE '[0-9a-fA-F]{96}' work/keygen.out | head -n 1 | tr 'A-F' 'a-f' > work/pubkey.hex
-      test -s work/pubkey.hex || { echo "FAIL: could not extract pubkey"; cat work/keygen.out; exit 1; }
-      PUB_HEX=$(cat work/pubkey.hex)
-
-      cat > work/trust.json <<EOF
-{"anchors":[{"kid":"b2-wave3-key","public_key":"$PUB_HEX","packages":["logos-package-manager-ui","logos-app-manager-ui","logos-storage-ui","logos-chat-ui","openmetrics-ui","logos-blockchain-ui","logos-delivery-demo","logos-lez-wallet-ui"]}]}
-EOF
-
-      verify_and_pack() {
-        local pkg="$1"
-        local viewMod="$2"
-        local drv="$3"
-        local packIntoRepo="$4"
-        test -f "$drv/staged/manifest.cbor" || { echo "FATAL: $pkg missing staged/manifest.cbor" >&2; exit 1; }
-
-        # Verify untouched format-1 view stub digest & logos-qml-check --view-dir on every app!
-        local stub
-        stub=$(find "$drv/staged/variants" -type f -name "lib''${viewMod}.view.*" | head -n 1)
-        test -f "$stub" || { echo "FATAL: $pkg missing stub for $viewMod" >&2; exit 1; }
-        local live_d exp_d
-        live_d=$(b3sum --no-names "$stub")
-        exp_d=$(lcn-viewstub digest --format 1 --platform "${stubPlatform}" "$viewMod")
-        [ "$live_d" = "$exp_d" ] || { echo "FATAL: $pkg $viewMod stub digest mismatch ($live_d != $exp_d)" >&2; exit 1; }
-
-        local vdir
-        vdir=$(find "$drv/staged/variants" -maxdepth 2 -type d -name "$viewMod" | head -n 1)
-        test -d "$vdir" || { echo "FATAL: $pkg missing view dir $viewMod" >&2; exit 1; }
-        logos-qml-check --view-dir "$vdir"
-
-        lcn-pkg sign "$drv/staged/manifest.cbor" --kid:b2-wave3-key --key:work/b2.key --out:"work/$pkg.cose"
-        lcn-pkg lgx pack \
-          --manifest:"$drv/staged/manifest.cbor" \
-          --cose:"work/$pkg.cose" \
-          --variants:"$drv/staged/variants" \
-          --out:"work/$pkg.lgx"
-        lcn-pkg verify "work/$pkg.lgx" --trust:work/trust.json
-        echo "  [OK] verified Q5 app-lgx: $pkg ($viewMod stub=$live_d)"
-        if [ "$packIntoRepo" = "1" ]; then
-          cp "work/$pkg.lgx" "work/repo/$pkg.lgx"
-        fi
-      }
-
-      verify_and_pack "logos-package-manager-ui" "package_manager_ui_view" "${appPackageManagerUiQ5}" 0
-      verify_and_pack "logos-app-manager-ui"     "app_manager_ui_view"     "${appAppManagerUiQ5}"     0
-      verify_and_pack "logos-storage-ui"         "storage_ui_view"         "${appStorageUiQ5}"        1
-      verify_and_pack "logos-chat-ui"            "chat_ui_view"            "${appChatUiQ5}"           1
-      verify_and_pack "openmetrics-ui"           "openmetrics_ui_view"     "${appOpenmetricsUiQ5}"    1
-      verify_and_pack "logos-blockchain-ui"      "blockchain_ui_view"      "${appBlockchainUiQ5}"     1
-      verify_and_pack "logos-delivery-demo"      "delivery_demo_view"      "${appDeliveryDemoQ5}"     1
-      verify_and_pack "logos-lez-wallet-ui"      "lez_wallet_ui_view"      "${appLezWalletUiQ5}"      1
-
-      lcn-pkg repo-sync \
-        --dir:work/repo \
-        --storage:local \
-        --sequence:2 \
-        --objects-dir:work/objects \
-        --out:work/catalog.cbor \
-        --json > work/catalog.json
-      b3sum --no-names work/catalog.cbor > work/catalog.hex
-    '';
-    installPhase = ''
-      mkdir -p "$out/objects"
-      cp -R work/objects/. "$out/objects/"
-      cp work/catalog.cbor work/catalog.hex work/catalog.json work/pubkey.hex "$out/"
-    '';
-  };
 in
 pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   nativeBuildInputs = [
@@ -227,7 +128,6 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
     pkgs.coreutils
     pkgs.findutils
     pkgs.gnugrep
-    pkgs.jq
     pkgs.procps
     pkgs.python3
   ];
@@ -305,15 +205,10 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
     done
   }
 
-  echo "== Stage 1: Verify real B1+B2 bundle layout (all 8 Q5 .lgx + 2 built-in Q5 apps, ZERO Stage 2) =="
-  PRE_COUNT=$(find "$BUNDLE/share/logos-basecamp/preinstalled" -maxdepth 1 -type f -name '*.lgx' | wc -l | tr -d ' ')
-  echo "Staged preinstalled Q5 .lgx count: $PRE_COUNT"
-  [ "$PRE_COUNT" -eq 8 ] || { echo "FAIL: expected 8 preinstalled Q5 .lgx packages, got $PRE_COUNT"; exit 1; }
-  for name in logos-package-manager-ui logos-app-manager-ui logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui; do
-    ls "$BUNDLE/share/logos-basecamp/preinstalled/$name-"*.lgx >/dev/null 2>&1 || {
-      echo "FAIL: missing preinstalled .lgx for $name"; exit 1;
-    }
-  done
+  echo "== Stage 1: Verify real B1+B2 bundle layout (2 built-in Q5 apps, no .lgx, ZERO Stage 2) =="
+  [ -z "$(find "$BUNDLE" -name '*.lgx')" ] || { echo "FAIL: the package of an app is in the bundle [G1479]"; exit 1; }
+  [ "$(ls "$BUNDLE/share/logos-basecamp/builtins" | xargs)" = "app_manager_ui package_manager_ui" ] || {
+    echo "FAIL: not exactly the two managers are built in"; exit 1; }
   if find "$BUNDLE" -name 'basecamp-app.cbor' | grep -q .; then
     echo "FAIL: legacy Stage-2 basecamp-app.cbor leaked into B1+B2 bundle!"
     exit 1
@@ -453,12 +348,15 @@ PY
   assert_no_host_crash "the first stop"
   sleep 0.25
 
-  PUBKEY_HEX=$(tr -d '\r\n' < "${appsCatalog}/pubkey.hex")
-  CAT_HEX=$(tr -d '\r\n' < "${appsCatalog}/catalog.hex")
+  USER_APPS=(logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui)
+  # The bundle's own lcn-pkg reads the catalogue.
+  bash ${./catalogue}/check-catalogue.sh "$BUNDLE/bin/lcn-pkg" ${./catalogue}/test.pub ${testCatalogue} "''${USER_APPS[@]}" \
+    | tee "$WORK/catalogue.txt"
+  read -r KID PUBKEY_HEX < ${./catalogue}/test.pub
+  CAT_HEX=$(b3sum --no-names ${testCatalogue}/catalog.cbor)
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" trust anchor add \
-    --kid b2-wave3-key --key "$PUBKEY_HEX" --development \
-    logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
-  cp -L "${appsCatalog}/objects/"* "$SESS/state/local-store/"
+    --kid "$KID" --key "$PUBKEY_HEX" --development "''${USER_APPS[@]}"
+  cp -L ${testCatalogue}/objects/* "$SESS/state/local-store/"
   chmod 0600 "$SESS/state/local-store/"*
 
   # Relaunch warm session via real `bin/LogosBasecamp`
@@ -481,8 +379,8 @@ PY
     "logos-delivery-demo:delivery_demo_backend:delivery_demo_view" \
     "logos-lez-wallet-ui:lez_wallet_ui_backend:lez_wallet_ui_view"; do
     IFS=: read -r pkg backMod viewMod <<< "$spec"
-    ver=$(jq -r --arg p "$pkg" '.entries[] | select(.package == $p) | .version' "${appsCatalog}/catalog.json")
-    test -n "$ver" || { echo "FAIL: $pkg missing from catalog.json"; exit 1; }
+    ver=$(awk -v p="$pkg" '$1 == p { print $2 }' "$WORK/catalogue.txt")
+    test -n "$ver" || { echo "FAIL: $pkg missing from the catalogue"; exit 1; }
     INSTALLED_VER["$pkg"]="$ver"
 
     echo "-- Installing $pkg@$ver via live production LcnCoreRuntime::runApprovedInstall --"

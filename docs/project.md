@@ -108,12 +108,12 @@ logos-basecamp/
 | **`https-fetch-module`** | Sandboxed HTTPS fetcher used by package catalog and download flows |
 | **`logos-qt-mcp`** | Optional QML Inspector MCP server and test helper for developer debugging |
 
-### Bundled Q5 Apps
+### Q5 Apps
 
-Every desktop build ships 8 multi-module Q5 `.lgx` apps:
+Every desktop build has the two managers built in. The other apps are in the offline catalogue, a folder of its own (G1479):
 
 - **Built-in shell-section apps:** `logos-package-manager-ui` (`package_manager_ui`), `logos-app-manager-ui` (`app_manager_ui`)
-- **Preinstalled user apps:** `logos-storage-ui` (`storage_ui`), `logos-chat-ui` (`chat_ui`), `openmetrics-ui` (`openmetrics_ui`), `logos-blockchain-ui` (`blockchain_ui`), `logos-delivery-demo` (`delivery_demo`), `logos-lez-wallet-ui` (`lez_wallet_ui`)
+- **Apps of the offline catalogue:** `logos-storage-ui` (`storage_ui`), `logos-chat-ui` (`chat_ui`), `openmetrics-ui` (`openmetrics_ui`), `logos-blockchain-ui` (`blockchain_ui`), `logos-delivery-demo` (`delivery_demo`), `logos-lez-wallet-ui` (`lez_wallet_ui`)
 
 ## Core Components
 

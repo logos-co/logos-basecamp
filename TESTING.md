@@ -6,9 +6,10 @@ modules** (`storage`, `lez_rln`, `rln`, `membership_alloc`, `delivery`, `blockch
 step by step by hand — plus how to run the automated verification suites.
 
 > [!NOTE]
-> **Local Development Trust Key:** `scripts/run-full-stack.sh` generates an ephemeral SLH-DSA-SHA2-192s signing key
-> inside `--work-dir` (default `/tmp/lcn-bc`) and registers it with `--development` for that isolated session only.
-> It never modifies your default Basecamp user directory or production trust anchors.
+> **Test Key:** `scripts/run-full-stack.sh` takes the apps from the test catalogue (`.#test-catalogue`). Its key is in
+> this repository, private half too (`nix/catalogue/test.key`), so everybody can sign with it. The script trusts it with
+> `--development` in the session under `--work-dir` (default `/tmp/lcn-bc`) only. It never modifies your default Basecamp
+> user directory or production trust anchors. Do not trust this key in a session that you work with.
 
 ---
 
@@ -43,10 +44,9 @@ step by step by hand — plus how to run the automated verification suites.
 ### What `scripts/run-full-stack.sh` automates
 
 1. Builds Basecamp (`.#app` on macOS and Linux Form A; `.#app-form-b` with `--form-b` on Linux).
-2. Unpacks the 6 user Q5 `.lgx` archives staged in `share/logos-basecamp/preinstalled/`, verifies every format-1 view
-   stub byte-for-byte (`lcn-viewstub emit` + `cmp`) and QML tree (`logos-qml-check --view-dir`), signs them with an
-   ephemeral local key (`lcn-pkg sign` + `lcn-pkg lgx pack` + `lcn-pkg verify`), and indexes them into a local catalog
-   (`lcn-pkg repo-sync`).
+2. Builds the test catalogue with the 6 user Q5 apps (`.#test-catalogue`, or the folder in `CATALOGUE_OUT`) and checks
+   every package in it with Basecamp's own `bin/lcn-pkg verify`. The build has checked each format-1 view stub
+   (`lcn-viewstub digest`) and QML tree (`logos-qml-check --view-dir`).
 3. Generates Basecamp's `--config-only` `daemon-config.cbor` in an isolated `--work-dir` (`$WORK_DIR/s` session dir,
    `$WORK_DIR/u` user dir — kept short for macOS's 104-byte Unix socket limit).
 4. Unless `--apps-only` is set, builds `lcn-node`, `chat-module`, `lez-core-module`, and `lez-indexer-module` from
@@ -59,7 +59,7 @@ step by step by hand — plus how to run the automated verification suites.
    before the shutdown. The lines `[MERGE]` name what the merge leaves out of `lcn-node`'s configuration.
    `logosctl call` keeps the rights that it has with `lcn-node`: in this session the command line can also spend and
    use the node's keys. It still can never open Basecamp's prompt for a secret (`consent_prompt`).
-5. Registers the ephemeral dev key (`logosctl trust anchor add ... --development ...`), copies catalog objects
+5. Registers the test key (`logosctl trust anchor add ... --development ...`), copies catalog objects
    into `<session>/state/local-store/` (`0600`), starts `logosd` + `basecamp_shell`, and loads the catalog
    (`logosctl catalog reload --storage local --file ...`, auto-computing the BLAKE3 digest).
 6. Unless `--no-install` is set, installs all 6 user Q5 apps via `logosctl` (`package install`, split `--placement`
@@ -113,10 +113,10 @@ nix build .#bin-appimage-form-b -o ./out-appimage # Linux Form B AppImage
 nix build .#packages.x86_64-windows.bin-bundle-dir -o ./out-win  # Windows UCRT (from x86_64-linux)
 ```
 
-`./out-basecamp` ships `LogosBasecamp`, `logosd`, `logosctl`, `lcn-qt-host` (+ `lcn-qt-view-host` on Linux Form A),
+`./out-basecamp` ships `LogosBasecamp`, `logosd`, `logosctl`, `lcn-pkg`, `lcn-qt-host` (+ `lcn-qt-view-host` on Linux Form A),
 `libbasecamp_shell`, `main_ui`, `logos-module-host`, companion modules (`logos_package_manager`, `lcn_local_store`,
-`https_fetch`, `intents_module`), both built-in Q5 apps (`package_manager_ui`, `app_manager_ui`), and all 8 signed
-Q5 `.lgx` archives under `./out-basecamp/share/logos-basecamp/preinstalled/`.
+`https_fetch`, `intents_module`) and both built-in Q5 apps (`package_manager_ui`, `app_manager_ui`). It holds no other
+app: those come from a catalogue.
 
 ### Step 2: Quickest Standalone Launch (Managed Mode)
 
@@ -127,46 +127,24 @@ Q5 `.lgx` archives under `./out-basecamp/share/logos-basecamp/preinstalled/`.
 This starts a local `logosd` session with `basecamp_shell` and the two built-in installer apps (`package_manager_ui`
 and `app_manager_ui`), and shuts `logosd` down cleanly when you quit.
 
-### Step 3: Build a Local Catalog of All 6 User Q5 Apps (and Optional Protocol Modules)
+### Step 3: Build the Test Catalogue of All 6 User Q5 Apps
 
-1. **Generate a local dev key (`--out:` colon syntax for `lcn-pkg`):**
-   ```bash
-   mkdir -p /tmp/lcn-bc/repo /tmp/lcn-bc/objects /tmp/lcn-bc/unpack
-   nix run github:logos-co/logos-core-nim#lcn-pkg -- keygen --out:/tmp/lcn-bc/dev.key
-   # Save the printed 96-hex public key into PUB_HEX
-   ```
-2. **Re-sign the 6 preinstalled Q5 `.lgx` apps with that single dev key** (each archive in `preinstalled/` is a
-   `tar.gz` containing `manifest.cbor`, `manifest.cose`, and `variants/`):
-   ```bash
-   for pkg in logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui; do
-     src=$(ls ./out-basecamp/share/logos-basecamp/preinstalled/${pkg}-*.lgx | head -n 1)
-     mkdir -p "/tmp/lcn-bc/unpack/$pkg"
-     tar -xzf "$src" -C "/tmp/lcn-bc/unpack/$pkg"
-     nix run github:logos-co/logos-core-nim#lcn-pkg -- sign \
-       "/tmp/lcn-bc/unpack/$pkg/manifest.cbor" --kid:local-dev-key --key:/tmp/lcn-bc/dev.key \
-       --out:"/tmp/lcn-bc/unpack/$pkg/local.cose"
-     nix run github:logos-co/logos-core-nim#lcn-pkg -- lgx pack \
-       --manifest:"/tmp/lcn-bc/unpack/$pkg/manifest.cbor" \
-       --cose:"/tmp/lcn-bc/unpack/$pkg/local.cose" \
-       --variants:"/tmp/lcn-bc/unpack/$pkg/variants" \
-       --out:"/tmp/lcn-bc/repo/${pkg}.lgx"
-   done
-   ```
-   *(Optional)* To also pack all 10 non-Storage protocol modules into `.lgx` packages:
-   ```bash
-   nix run github:logos-co/logos-node-nim#pack-all -- \
-     --key /tmp/lcn-bc/dev.key --kid local-dev-key --out /tmp/lcn-bc/repo
-   ```
-3. **Build the local catalog index (`repo-sync`):**
-   ```bash
-   nix run github:logos-co/logos-core-nim#lcn-pkg -- repo-sync \
-     --dir:/tmp/lcn-bc/repo \
-     --storage:local \
-     --sequence:1 \
-     --objects-dir:/tmp/lcn-bc/objects \
-     --out:/tmp/lcn-bc/catalog.cbor \
-     --json > /tmp/lcn-bc/catalog.json
-   ```
+```bash
+nix build .#test-catalogue -o ./out-catalogue
+cat ./out-catalogue/README.txt
+
+# Each package's name, version and object, read with Basecamp's own lcn-pkg
+bash nix/catalogue/check-catalogue.sh ./out-basecamp/bin/lcn-pkg nix/catalogue/test.pub ./out-catalogue \
+  logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
+```
+
+*(Optional)* The protocol modules as packages, in a catalogue of their own and signed with a key that you make. A session has
+one catalogue at a time:
+
+```bash
+nix run github:logos-co/logos-core-nim#lcn-pkg -- keygen --out:/tmp/lcn-bc/dev.key
+nix run github:logos-co/logos-node-nim#pack-all -- --key /tmp/lcn-bc/dev.key --kid local-dev-key --out /tmp/lcn-bc/pack
+```
 
 ### Step 4: Initialize Trust, Stage Objects, Launch, and Reload Catalog
 
@@ -186,16 +164,17 @@ rm -rf "$SESS"
 
 # 2. Register trust anchor & stage local-store objects
 mkdir -p "$SESS/state/local-store"
+read -r KID PUB_HEX < nix/catalogue/test.pub
 ./out-basecamp/bin/logosctl --session-dir "$SESS" trust anchor add \
-  --kid local-dev-key --key "$PUB_HEX" --development \
+  --kid "$KID" --key "$PUB_HEX" --development \
   logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
-cp -L /tmp/lcn-bc/objects/* "$SESS/state/local-store/"
+cp -L ./out-catalogue/objects/* "$SESS/state/local-store/"
 chmod 0600 "$SESS/state/local-store/"*
 
-# 3. Start logosd + basecamp_shell and load the local catalog (auto-computes BLAKE3 digest)
+# 3. Start logosd + basecamp_shell and load the catalogue (auto-computes BLAKE3 digest)
 ./out-basecamp/bin/logosctl --session-dir "$SESS" daemon start --wait-ready
 ./out-basecamp/bin/logosctl --session-dir "$SESS" catalog reload \
-  --storage local --file /tmp/lcn-bc/catalog.cbor
+  --storage local --file ./out-catalogue/catalog.cbor
 ```
 
 ### Step 5: Install & Open Apps

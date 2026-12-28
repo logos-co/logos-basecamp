@@ -6,8 +6,9 @@
 # exclusively via first-class `logosctl` commands (no external Python CBOR
 # scripts, no `b3sum` shelling, no `roots.json` scraping).
 #
-# Uses an ephemeral local development signing key inside `--work-dir` (for local
-# testing and development only; never touches default user profiles).
+# The apps come from the test catalogue (`.#test-catalogue`), which is signed with the
+# test key that everybody has: only for a session under `--work-dir`, never for the
+# default user profiles.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,8 +52,7 @@ Paths & Flakes:
   -h, --help            Show this help
 
 Optional Prebuilt Path Env Overrides (for local --override-input builds):
-  BASECAMP_OUT, LCN_NODE_OUT, CHAT_MOD_OUT, LEZ_CORE_OUT, LEZ_IDX_OUT,
-  LCN_PKG, LCN_VIEWSTUB, QML_CHECK, JQ
+  BASECAMP_OUT, CATALOGUE_OUT, LCN_NODE_OUT, CHAT_MOD_OUT, LEZ_CORE_OUT, LEZ_IDX_OUT, JQ
 
 Examples:
   ./scripts/run-full-stack.sh --apps-only
@@ -92,20 +92,15 @@ esac
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 IS_FORM_B=0
-STUB_PLATFORM=""
 BASECAMP_ATTR="app"
 
 if [ "$OS" = "Darwin" ]; then
   IS_FORM_B=1
-  STUB_PLATFORM="darwin-arm64"
-  if [ "$ARCH" = "x86_64" ]; then STUB_PLATFORM="darwin-x86_64"; fi
 elif [ "$OS" = "Linux" ]; then
   if [ "$FORM_B_LINUX" = "1" ]; then
     IS_FORM_B=1
     BASECAMP_ATTR="app-form-b"
   fi
-  STUB_PLATFORM="linux-x86_64"
-  if [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then STUB_PLATFORM="linux-aarch64"; fi
 else
   echo "Error: unsupported OS '$OS' (use tests/windows/run-basecamp-win-e2e.ps1 on Windows)" >&2
   exit 1
@@ -125,7 +120,6 @@ SESS="$WORK_DIR/s"
 USER_DIR="$WORK_DIR/u"
 NODE_DIR="$WORK_DIR/n"
 FILES_DIR="$WORK_DIR/files"
-CAT_DIR="$WORK_DIR/cat"
 BUNDLE_LINK="$WORK_DIR/basecamp-out"
 BLOCKCHAIN_LCNBD="$WORK_DIR/blockchain_module.lcnbd"
 MODE_FILE="$WORK_DIR/mode"
@@ -203,12 +197,9 @@ if [ "$ACTION" = "stop" ]; then
   exit "$rc"
 fi
 
-# Resolve Nix helper binaries (`lcn-pkg`, `lcn-viewstub`, `logos-qml-check`, `jq`).
+# The `jq` of Basecamp's own Nix packages.
 resolve_tools() {
-  if [ -n "${LCN_PKG:-}" ] && [ -x "${LCN_PKG}" ] \
-    && [ -n "${LCN_VIEWSTUB:-}" ] && [ -x "${LCN_VIEWSTUB}" ] \
-    && [ -n "${QML_CHECK:-}" ] && [ -x "${QML_CHECK}" ] \
-    && [ -n "${JQ:-}" ] && [ -x "${JQ}" ]; then
+  if [ -n "${JQ:-}" ] && [ -x "${JQ}" ]; then
     return
   fi
 
@@ -221,13 +212,8 @@ resolve_tools() {
     sys="${nix_arch}-linux"
   fi
   echo "== Resolving Nix tool packages ($sys) =="
-  TOOLS_DIR=$(nix build --no-link --print-out-paths --impure --expr \
-    "let f = builtins.getFlake \"${BASECAMP_FLAKE}\"; pkgs = f.inputs.logos-qt-host.lib.hostPkgsFor \"${sys}\"; in pkgs.symlinkJoin { name = \"bc-stack-tools\"; paths = [ f.inputs.logos-core-nim.packages.\"${sys}\".lcn-pkg f.inputs.logos-qt-host.packages.\"${sys}\".default f.inputs.logos-qt-host.packages.\"${sys}\".lcn-view-kit pkgs.jq ]; }")
-
-  LCN_PKG="$TOOLS_DIR/bin/lcn-pkg"
-  LCN_VIEWSTUB="$TOOLS_DIR/bin/lcn-viewstub"
-  QML_CHECK="$TOOLS_DIR/bin/logos-qml-check"
-  JQ="$TOOLS_DIR/bin/jq"
+  JQ=$(nix build --no-link --print-out-paths --impure --expr \
+    "((builtins.getFlake \"${BASECAMP_FLAKE}\").inputs.logos-qt-host.lib.hostPkgsFor \"${sys}\").jq.bin")/bin/jq
 }
 
 issue_full_grant() {
@@ -561,7 +547,7 @@ mkdir -p "$(dirname -- "$WORK_DIR")"
 mkdir -m 0700 "$WORK_DIR"
 echo "$MODE" > "$MODE_FILE"
 echo "$NETWORK" > "$NETWORK_FILE"
-mkdir -p "$USER_DIR" "$FILES_DIR" "$CAT_DIR/repo" "$CAT_DIR/objects" "$CAT_DIR/unpack"
+mkdir -p "$USER_DIR" "$FILES_DIR"
 
 resolve_tools
 
@@ -575,11 +561,11 @@ CTL="$BASECAMP_OUT/bin/logosctl"
 MODULE_HOST="$BASECAMP_OUT/libexec/logos-core/logos-module-host"
 LINK_ROOT=$(tr -d '\r\n' < "$BASECAMP_OUT/share/logos-basecamp/contracts/basecamp_shell_link.root")
 
-echo "== 2. Building verified local Q5 catalog from preinstalled .lgx packages =="
-"$LCN_PKG" keygen --out:"$CAT_DIR/dev.key" > "$CAT_DIR/keygen.out"
-PUB_HEX=$(grep -oE '[0-9a-fA-F]{96}' "$CAT_DIR/keygen.out" | head -n 1 | tr 'A-F' 'a-f')
-[ -n "$PUB_HEX" ] || { echo "Error: failed to extract 96-hex public key" >&2; cat "$CAT_DIR/keygen.out" >&2; exit 1; }
-
+echo "== 2. Building the test catalogue (.#test-catalogue) and reading it with Basecamp's lcn-pkg =="
+if [ -z "${CATALOGUE_OUT:-}" ]; then
+  CATALOGUE_OUT=$(nix build --no-link --print-out-paths "${BASECAMP_FLAKE}#test-catalogue")
+fi
+read -r KID PUB_HEX < "$REPO_ROOT/nix/catalogue/test.pub"
 USER_APPS=(
   "logos-storage-ui:storage_ui_backend:storage_ui_view"
   "logos-chat-ui:chat_ui_backend:chat_ui_view"
@@ -588,46 +574,10 @@ USER_APPS=(
   "logos-delivery-demo:delivery_demo_backend:delivery_demo_view"
   "logos-lez-wallet-ui:lez_wallet_ui_backend:lez_wallet_ui_view"
 )
-
-cat > "$CAT_DIR/trust.json" <<EOF
-{"anchors":[{"kid":"local-dev-key","public_key":"$PUB_HEX","packages":["logos-storage-ui","logos-chat-ui","openmetrics-ui","logos-blockchain-ui","logos-delivery-demo","logos-lez-wallet-ui"]}]}
-EOF
-
-for spec in "${USER_APPS[@]}"; do
-  IFS=: read -r pkg backMod viewMod <<< "$spec"
-  src_lgx=$(find "$BASECAMP_OUT/share/logos-basecamp/preinstalled" -maxdepth 1 -name "${pkg}-*.lgx" | head -n 1)
-  [ -f "$src_lgx" ] || { echo "Error: missing preinstalled .lgx for $pkg" >&2; exit 1; }
-  u="$CAT_DIR/unpack/$pkg"
-  mkdir -p "$u"
-  tar -xzf "$src_lgx" -C "$u"
-
-  # Verify untouched format-1 stub byte-for-byte + logos-qml-check (TEST-C3).
-  stub=$(find "$u/variants" -type f -name "lib${viewMod}.view.*" | head -n 1)
-  [ -f "$stub" ] || { echo "Error: missing stub for $viewMod in $src_lgx" >&2; exit 1; }
-  "$LCN_VIEWSTUB" emit --format 1 --platform "$STUB_PLATFORM" "$viewMod" -o "$u/expected.stub"
-  cmp -s "$stub" "$u/expected.stub" || { echo "Error: format-1 stub mismatch for $viewMod" >&2; exit 1; }
-  rm -f "$u/expected.stub"
-  vdir=$(find "$u/variants" -maxdepth 2 -type d -name "$viewMod" | head -n 1)
-  [ -d "$vdir" ] || { echo "Error: missing view dir $viewMod in $src_lgx" >&2; exit 1; }
-  "$QML_CHECK" --view-dir "$vdir"
-
-  "$LCN_PKG" sign "$u/manifest.cbor" --kid:local-dev-key --key:"$CAT_DIR/dev.key" --out:"$u/local.cose" >/dev/null
-  "$LCN_PKG" lgx pack \
-    --manifest:"$u/manifest.cbor" \
-    --cose:"$u/local.cose" \
-    --variants:"$u/variants" \
-    --out:"$CAT_DIR/repo/${pkg}.lgx" >/dev/null
-  "$LCN_PKG" verify "$CAT_DIR/repo/${pkg}.lgx" --trust:"$CAT_DIR/trust.json" >/dev/null
-  echo "  [OK] verified & packed $pkg ($viewMod)"
-done
-
-"$LCN_PKG" repo-sync \
-  --dir:"$CAT_DIR/repo" \
-  --storage:local \
-  --sequence:1 \
-  --objects-dir:"$CAT_DIR/objects" \
-  --out:"$CAT_DIR/catalog.cbor" \
-  --json > "$CAT_DIR/catalog.json"
+USER_PACKAGES=("${USER_APPS[@]%%:*}")
+bash "$REPO_ROOT/nix/catalogue/check-catalogue.sh" "$BASECAMP_OUT/bin/lcn-pkg" "$REPO_ROOT/nix/catalogue/test.pub" \
+  "$CATALOGUE_OUT" "${USER_PACKAGES[@]}" > "$WORK_DIR/catalogue.txt"
+sed 's/^/  [OK] /' "$WORK_DIR/catalogue.txt"
 
 echo "== 3. Generating Basecamp session config (--config-only) =="
 "$LAUNCHER" \
@@ -896,9 +846,8 @@ chmod 0700 "$SESS"
 mkdir -p "$SESS/state/modules" "$SESS/state/local-store"
 chmod 0700 "$SESS/state/modules"
 "$CTL" --session-dir "$SESS" trust anchor add \
-  --kid local-dev-key --key "$PUB_HEX" --development \
-  logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
-cp -L "$CAT_DIR/objects/"* "$SESS/state/local-store/"
+  --kid "$KID" --key "$PUB_HEX" --development "${USER_PACKAGES[@]}"
+cp -L "$CATALOGUE_OUT/objects/"* "$SESS/state/local-store/"
 chmod 0600 "$SESS/state/local-store/"*
 
 echo "== 6. Starting logosd & basecamp_shell =="
@@ -908,11 +857,11 @@ ctl_out "$CTL" --session-dir "$SESS" --timeout 90s module wait basecamp_shell --
 ctl_out "$CTL" --session-dir "$SESS" --json call basecamp_shell wait_window \
   --instance shell --contract "$LINK_ROOT" timeout_ms=30000 >/dev/null
 "$CTL" --session-dir "$SESS" catalog reload \
-  --storage local --file "$CAT_DIR/catalog.cbor"
+  --storage local --file "$CATALOGUE_OUT/catalog.cbor"
 
 if [ "$NO_INSTALL" = "1" ]; then
   echo ""
-  echo "Basecamp is running with the local Q5 catalog loaded!"
+  echo "Basecamp is running with the test catalogue loaded!"
   echo "  1. Open Package Manager or App Manager in Basecamp and click Install on any app."
   echo "  2. After installing, run:  $0 --work-dir '$WORK_DIR' --grant-installed"
   echo "  3. Inspect status:         $0 --work-dir '$WORK_DIR' --status"
@@ -929,8 +878,8 @@ declare -a FORM_B_ADMITS=()
 
 for spec in "${USER_APPS[@]}"; do
   IFS=: read -r pkg backMod viewMod <<< "$spec"
-  ver=$("$JQ" -r --arg p "$pkg" '.entries[] | select(.package == $p) | .version' "$CAT_DIR/catalog.json")
-  [ -n "$ver" ] || { echo "Error: $pkg missing from catalog.json" >&2; exit 1; }
+  ver=$(awk -v p="$pkg" '$1 == p { print $2 }' "$WORK_DIR/catalogue.txt")
+  [ -n "$ver" ] || { echo "Error: $pkg missing from the catalogue" >&2; exit 1; }
 
   ctl_out "$CTL" --session-dir "$SESS" package install "$pkg" "$ver" >/dev/null
   backInst=$(ctl_out "$CTL" --session-dir "$SESS" --json module create "$backMod" \

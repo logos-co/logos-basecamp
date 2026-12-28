@@ -308,7 +308,7 @@ flowchart LR
 ```
 
 - **Built-in Q5 apps (`package_manager_ui`, `app_manager_ui`):** Staged in `share/logos-basecamp/builtins/<appId>/` with untouched format-1 view stubs verified fail-closed by `LogosBasecamp` via `liblcn_stubcheck` before starting `logosd`, configured in `daemon-config.cbor` with read-only `logos_package_manager` access (4 read methods + 1 event, zero write methods) and `lcn.storage_fetch` (`stat_object`, `read_object`).
-- **Preinstalled Q5 apps (`share/logos-basecamp/preinstalled/*.lgx`):** All 8 signed Q5 `.lgx` apps ship ready for local catalog staging and live installation: `logos-package-manager-ui`, `logos-app-manager-ui`, `logos-storage-ui`, `logos-delivery-demo`, `logos-blockchain-ui`, `openmetrics-ui`, `logos-chat-ui`, and `logos-lez-wallet-ui` (LEZ App).
+- **All other apps (offline catalogue, `nix/catalogue`):** Basecamp's package holds no `.lgx` on Linux and macOS (G1479). Six apps are in a folder of their own: `catalog.cbor`, `objects/<BLAKE3-256>` and `README.txt` with the fingerprint of the publisher's key. Each is one signed package with the variants of all systems: `logos-storage-ui`, `logos-delivery-demo`, `logos-blockchain-ui`, `openmetrics-ui`, `logos-chat-ui`, and `logos-lez-wallet-ui` (LEZ App). `bin/lcn-pkg`, beside `logosctl`, reads and checks such a folder. The Windows package still carries the `.lgx` files of the two managers.
 - **LIFO Uninstall (`UninstallOrder`):** On uninstall, Basecamp strictly reverses installation order: `D2` `remove-group-member` (Form B) -> `clear-module-install` -> retire `<app>_view` -> retire `<app>_backend` -> revoke auto-grants & clear package pins -> `package remove`.
 
 ---
