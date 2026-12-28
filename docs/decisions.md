@@ -475,7 +475,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Condition for a release:** none that offers apps goes out without the new sheet. An app installed with `logosctl`, or by a build before this
   one, is admitted at its opening, and no sheet with these words was shown for it. No Basecamp on the new core has been released before.
 - **Limits.** An app that is new to a running window still needs the restart, which closes the other open apps. That goes when core takes a new member
-  into a running host. The included apps get a way without it before that.
+  into a running host (its own decision, G1477). The notice says that this is needed once for each app.
 - **Verification:** `store_order_test` (the order, a failing last step), `tst_form_b_trusted_dialog` (every answer of the opening, the notice),
   `tst_trusted_dialogs` (the sheet's words, and that all of them show), `b2-form-b-e2e-test` (six installs admit six views and start none; a view
   that was taken out; a program that is older; the restart), `intents-form-b-e2e-test` (a person's "Not now" and "Restart window", and a daemon

@@ -86,8 +86,9 @@ void testWindowRestartDialog() {
     assert(heading && heading->textFormat() == Qt::PlainText && body && body->textFormat() == Qt::PlainText);
     assert(heading->text() == QStringLiteral("Restart the window to open \"<b>storage</b>\"?"));
     assert(body->text() == QStringLiteral(
-        "This app is new to Logos Basecamp's window, which has to restart once before the app can open. The window closes with all "
-        "open apps, and comes back. If it is not back within a minute, start Logos Basecamp again."));
+        "Logos Basecamp's window has to restart before this app can open for the first time. That is needed only once for each app you "
+        "install. The window closes with all open apps, then comes back and opens this app. If it is not back within a minute, start Logos "
+        "Basecamp again."));
     // It asks for no trust: the install did.
     for (const QLabel* label : dlg.findChildren<QLabel*>()) assert(!label->text().contains(QStringLiteral("trust"), Qt::CaseInsensitive));
 

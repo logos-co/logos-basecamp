@@ -27,8 +27,9 @@ WindowRestartDialog::WindowRestartDialog(const QString& app, QWidget* parent, co
 
     // The minute is also how long the next window opens the app by itself (ReopenApp.h).
     root->addWidget(makePlainLabel(
-        QStringLiteral("This app is new to Logos Basecamp's window, which has to restart once before the app can open. The window closes "
-                       "with all open apps, and comes back. If it is not back within a minute, start Logos Basecamp again."),
+        QStringLiteral("Logos Basecamp's window has to restart before this app can open for the first time. That is needed only once for each "
+                       "app you install. The window closes with all open apps, then comes back and opens this app. If it is not back within "
+                       "a minute, start Logos Basecamp again."),
         this, "windowRestartBody"));
 
     auto* buttons = new QHBoxLayout();
