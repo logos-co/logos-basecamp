@@ -519,7 +519,21 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     there is a `VERSION` file, and the release job. The publisher's private key never enters a Nix build, whose inputs everybody on the
     machine can read.
   - The number of the catalogue's document is 2 where nothing else is said: a session begins with an empty catalogue of number 1.
-  - The stages of all systems can come from one run of `.github/workflows/catalogue-stages.yml`, which a person starts by hand. It signs nothing.
+  - The stages of all systems can come from one run of `.github/workflows/catalogue-stages.yml`. It signs nothing. A tag `catalogue-stages-*`
+    starts it, which nobody pushes before the owner has agreed; GitHub has a button for a file only on the default branch.
+  - Stages say in `COMMIT` what they were built from. `make-catalogue` refuses stages of different commits, stages without that file, and with
+    a key that is not the test key a tree that was not committed. It prints the BLAKE3-256 of each unsigned `manifest.cbor`, and
+    `make-catalogue --list` does that alone. Whoever has the key makes that list twice before signing, of the run's stages and of a build of
+    their own, for the same systems in the same order. The two lists are compared whole: every line is the same, the first one too, which
+    names the commit. The digests alone would also be equal for two commits that differ in something else.
+  - What a cache answers is no build of their own: `nix build --rebuild` has to go to each app's backend and `app-lgx`, since
+    `catalogue-stages` only joins what those made. Two builds of all six apps were equal on x86_64 Linux and on macOS (2026-12-28), but for
+    the signature in the `.lgx`, which nothing here reads.
+  - For aarch64 Linux only GitHub's runner builds, so nothing compares there. The key vouches for what that runner made, and also for the
+    Logos cache that it reads, `public` and `ci`: what one of them has, the runner takes and does not build. The builds of every branch
+    write into `ci`.
+  - Step for the day when the publisher's own key takes the test key's place: its fingerprint goes into a second place as well, which the
+    release job compares with `key.pub`. Until then one changed file changes whom Basecamp trusts.
 - **Decision, the settings** ("Package Repositories", `app/lcn/OfflineCatalogue.*`). "Add an offline catalogue" asks for the folder, and then:
   - copies what the list names into a private folder of the session, and checks the copy alone, with Basecamp's own `lcn-pkg`: every object's
     digest, then every package's signature, and only by the built-in key. A name, a version or a number that the folder says counts for
@@ -527,24 +541,33 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - refuses a package with the name of a part of Basecamp, a list with a lower version of an app that is offered now, and a session where
     the key's name belongs to another key;
   - shows one sheet (`TrustedCatalogueDialog`): the publisher, the fingerprint of the built-in key, every app's name, and that they are
-    trusted from now on. With the test key it says that it is for tests. Nothing is written before the yes;
+    trusted from now on. With the test key it says that it is for tests. Before the yes nothing is written but the private copy: nothing in
+    the store, the trust file or the list;
   - puts the objects into the store, trusts the key for these names, and makes the Package Manager use a list that Basecamp wrote itself. Its
     number is one more than the last. If the Package Manager does not take it, the list from before is in use again, and the page says so.
+    The key stays trusted for these names then too;
+  - keeps the new list where the Package Manager took it late, when nobody waited any more: it takes no lower number after that, so the list
+    from before could not come back. `catalog.kept` says which one it took. The new one is pinned again, and it counts as added.
   - "Remove the catalogue" is an empty list with the next number. Installed apps go on, and the key stays trusted for its names. The page shows
     the `logosctl` command that takes it out, and says that these apps then no longer start. Whoever does that gets the key and the apps back by
     adding the catalogue again, with one yes to the sheet.
   - One change at a time: while a catalogue is added or removed no app is installed or uninstalled and the window keeps its session, and
     adding waits for an install that runs.
   - The field for a repository's address is gone until there is an online catalogue.
-- **Limits.** Only this publisher's packages, and one catalogue in a session. Versions of installed apps are not changed. The Windows package still carries
+- **Limits.** Only this publisher's packages, and one catalogue in a session. Versions of installed apps are not changed. "A lower version" is
+  lower than in the list that the Package Manager took last: after "Remove the catalogue", or after a list without the app, an older one is
+  taken. It protects the list, and no app that is installed. The Windows package still carries
   the `.lgx` files of the two managers and has no `lcn-pkg`; its release is held by the release job alone. Two builds of a catalogue
   differ in their signatures, which have a random part.
 - **Verification:** `catalogue-test` (the folder, two systems in one package, what is refused), `b2-e2e-test` and `b2-form-b-e2e-test`
   (the package has no `.lgx`, its own `lcn-pkg` reads the test catalogue, all six apps install from it and open), `offline_catalogue_test`
   and `offline_catalogue_controller_test` (every refusal, a full disk, the way back, an install that runs, another session),
   `tst_trusted_dialogs` (the sheet), `offline-catalogue-e2e-test` (the window's own button, sheet and answer on a session: added, an app
-  installed and opened, a restart, removed, and a list that the Package Manager does not take).
+  installed and opened, a restart, removed, a list that the Package Manager does not take or takes late, and files that are gone).
 - **Status:** built. The release's own key is not there yet, and the App Manager's words for an empty list are in its own repository.
+  The App Manager that Basecamp has today, `cb10db5`, runs only `tests/qml/startup` of its QML tests. The older ones, `tests/qml/tst_*.qml`,
+  have not run since its `64f076a`, which moved the page and renamed its backend. A commit that cures them waits to go there: it
+  makes them the check `qml-tests` of the App Manager. Basecamp's own checks run none of them.
 
 ### G1480: Basecamp in a folder that others can change, on Windows
 - **Kind:** decision (planning, 2026-12-28; Fable's review of the design) · **Specs:** none.
