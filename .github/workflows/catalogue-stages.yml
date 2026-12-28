@@ -1,0 +1,56 @@
+name: Offline catalogue, unsigned stages
+
+# [G1479] What the offline catalogue is made of, for every system it is for: each app's unsigned `manifest.cbor` and `variants/`.
+# Started by hand and by nothing else. It has no key and no secret, and writes nothing anywhere but the files of its own run.
+#
+# Whoever has the key downloads the three files, unpacks each into a folder of its own, joins and signs them:
+#   nix run .#make-catalogue -- --out CATALOGUE --pub nix/catalogue/key.pub --key KEY {linux-x86_64,linux-aarch64,macos-aarch64}/stages
+# from the commit that the run was for (its number is in each file's `COMMIT`).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  stages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: linux-x86_64
+            runner: ubuntu-latest
+          - system: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - system: macos-aarch64
+            runner: macos-latest
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # No token: the Logos cache is read and nothing is pushed to it.
+      - uses: logos-co/setup-nix-cache-action@v1
+
+      - name: Build the stages
+        run: nix build .#catalogue-stages -L
+
+      # One archive, since an artifact keeps no file modes.
+      - name: Pack them
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          mkdir "$SYSTEM"
+          cp -RL result/. "$SYSTEM/stages"
+          git rev-parse HEAD > "$SYSTEM/COMMIT"
+          tar -czf "catalogue-stages-$SYSTEM.tar.gz" "$SYSTEM"
+          openssl dgst -sha256 "catalogue-stages-$SYSTEM.tar.gz"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalogue-stages-${{ matrix.system }}
+          path: catalogue-stages-${{ matrix.system }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
