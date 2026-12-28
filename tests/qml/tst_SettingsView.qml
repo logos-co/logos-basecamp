@@ -48,6 +48,8 @@ TestCase {
             uiModulesModel: appsModel,
             coreModulesModel: modulesModel,
             downloadSource: "any",
+            offlineCatalogue: { kind: "inUse", step: "", said: "The catalogue was added.",
+                                apps: ["openmetrics_ui 0.2.0", "logos_delivery_demo 0.1.0"] },
             buildVersion: "0.2.0-rc3",
             userDirectory: "/Users/someone-with-a-long-name/Library/Application Support/Logos/LogosBasecampDev",
             buildCommits: ["logos-basecamp", "logos-package-manager-module", "nix-bundle-logos-module-install"]
@@ -297,7 +299,7 @@ TestCase {
         ["appearance.addButton"],
         ["permissions.instanceField", "permissions.inspectButton"],
         ["nodeConnection.modeValue", "nodeConnection.managedButton"],
-        ["repositories.refreshButton", "repositories.addButton",
+        ["repositories.refreshButton", "catalogue.addButton", "catalogue.removeButton",
          "repositories.enableSwitch.https://example.org/community/logos-repo.json",
          "repositories.remove.https://example.org/community/logos-repo.json"],
         ["trustedPublishers.remove.logos", "trustedPublishers.copy.publisher-0123456789abcdef",

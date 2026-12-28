@@ -138,6 +138,10 @@ set(LCN_RUNTIME_SOURCES
     lcn/ViewPackageVerifier.cpp
     lcn/LcnCoreRuntime.h
     lcn/LcnCoreRuntime.cpp
+    lcn/OfflineCatalogue.h
+    lcn/OfflineCatalogue.cpp
+    lcn/CatalogueOps.h
+    lcn/CatalogueOps.cpp
 )
 
 set(TRUSTED_DIALOG_SOURCES
@@ -157,6 +161,8 @@ set(TRUSTED_DIALOG_SOURCES
     dialogs/TrustedApprovalDialog.cpp
     dialogs/TrustedNoticeDialog.h
     dialogs/TrustedNoticeDialog.cpp
+    dialogs/TrustedCatalogueDialog.h
+    dialogs/TrustedCatalogueDialog.cpp
     dialogs/TrustedDialogsController.h
     dialogs/TrustedDialogsController.cpp
 )
@@ -208,6 +214,8 @@ set(PROJECT_SOURCES
     utils/AccessPolicyOption.cpp
     utils/BasecampAppMeta.h
     utils/BasecampAppMeta.cpp
+    utils/CatalogueKey.h
+    utils/CatalogueKey.cpp
     utils/HostProfile.h
     utils/HostProfile.cpp
     utils/BuiltInApps.h
@@ -237,6 +245,7 @@ set(PROJECT_SOURCES
     resources.qrc
 
     ShellHostAdapter.cpp
+    OfflineCatalogueController.cpp
     MainUIBackend.cpp
     ShellIntents.cpp
 
@@ -278,6 +287,7 @@ endif()
 option(LOGOS_PORTABLE_BUILD "Build as a portable/distributed app" OFF)
 option(LOGOS_DISTRIBUTED_BUILD "Build for distribution (DMG/AppImage)" OFF)
 
+include("${REAL_SOURCE_DIR}/utils/CatalogueKey.cmake")
 qt_add_executable(LogosBasecamp
     ${LCN_RUNTIME_SOURCES}
     ${TRUSTED_DIALOG_SOURCES}

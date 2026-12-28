@@ -73,8 +73,14 @@ Item {
 
         // Results come from the catalog, which is fetched the first time
         // something needs it: the first query here, unless something else was.
-        onSearchingChanged: if (searching && typeof backend !== "undefined" && backend !== null)
+        onSearchingChanged: if (searching && typeof backend !== "undefined" && backend !== null) {
                                 backend.requestCatalog()
+                                backend.refreshOfflineCatalogue()
+                            }
+        // No app to install: neither from a catalogue, nor from a repository.
+        readonly property bool nothingOffered:
+            typeof backend !== "undefined" && backend !== null
+            && !!backend.offlineCatalogue && backend.offlineCatalogue.kind === "empty"
         readonly property bool catalogLoading:
             typeof backend !== "undefined" && backend !== null && backend.appsLoading
         readonly property bool noMatches:
@@ -324,7 +330,11 @@ Item {
                         objectName: "welcomePage.noResults"
                         Layout.fillWidth: true
                         visible: d.noMatches && !d.catalogLoading
-                        text: qsTr("No results for \u201C%1\u201D").arg(d.query)
+                        wrapMode: Text.WordWrap
+                        text: d.nothingOffered
+                              ? qsTr("No results for \u201C%1\u201D. There is no app to install yet: add an offline catalogue "
+                                     + "in the settings, under Package Repositories.").arg(d.query)
+                              : qsTr("No results for \u201C%1\u201D").arg(d.query)
                         font.pixelSize: Theme.typography.secondaryText
                         color: Theme.palette.textTertiary
                     }

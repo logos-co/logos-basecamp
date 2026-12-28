@@ -4,6 +4,7 @@
 
 #include "dialogs/ConsentPromptDialog.h"
 #include "dialogs/TrustedApprovalDialog.h"
+#include "dialogs/TrustedCatalogueDialog.h"
 #include "dialogs/TrustedDialogUtil.h"
 #include "dialogs/TrustedInstallDialog.h"
 #include "dialogs/TrustedIntentChooserDialog.h"
@@ -189,6 +190,16 @@ void testAllTrustedDialogsAndFocusRevocation() {
             {QStringLiteral("b1_probe_view")},
             &parentWin,
             &table);
+        assert(dlg.isTrusted());
+        verifyOpenAndClose(&dlg);
+    }
+
+    // [G1479] TrustedCatalogueDialog
+    {
+        logos::dialogs::CatalogueDialogSpec d;
+        d.publisher = QStringLiteral("Logos Basecamp");
+        d.apps = {{QStringLiteral("chat_ui"), QStringLiteral("1.0.0"), {}}};
+        logos::dialogs::TrustedCatalogueDialog dlg(d, &parentWin, &table);
         assert(dlg.isTrusted());
         verifyOpenAndClose(&dlg);
     }
@@ -402,6 +413,89 @@ void testWindowsO11UnsandboxedNotice() {
     std::cout << "[PASS] testWindowsO11UnsandboxedNotice\n";
 }
 
+// [G1479] The sheet for the publisher of an offline catalogue: who, which key, every name, and that it is from now on.
+void testCatalogueSheet() {
+    FakeHostCtx ctx;
+    lcn_trusted_qt_host_v1_t table{};
+    table.version = LCN_TRUSTED_QT_HOST_VERSION;
+    table.size = sizeof(lcn_trusted_qt_host_v1_t);
+    table.host_ctx = &ctx;
+    table.trust_dialog = &hostTrustDialog;
+    table.register_trusted_dialog_observer = &hostRegisterObserver;
+    QWidget parentWin;
+    parentWin.show();
+
+    using App = logos::dialogs::CatalogueDialogSpec::App;
+    logos::dialogs::CatalogueDialogSpec d;
+    d.publisher = QStringLiteral("Logos Basecamp");
+    d.keyName = QStringLiteral("logos-basecamp-1");
+    d.fingerprint = QStringLiteral("7F3A 91C2 0B4D E8A6");
+    for (int i = 0; i < 40; ++i) d.apps.append(App{QStringLiteral("app_%1_ui").arg(i), QStringLiteral("1.0.%1").arg(i), {}});
+    d.apps[1].before = QStringLiteral("0.9.0");
+    d.leaving = {QStringLiteral("mail_ui")};
+
+    const auto textsOf = [](const QDialog& dlg) {
+        QString all;
+        for (const QLabel* l : dlg.findChildren<QLabel*>()) all += l->text() + QLatin1Char('\n');
+        return all;
+    };
+    {
+        logos::dialogs::TrustedCatalogueDialog dlg(d, &parentWin, &table);
+        assertCommonDialogInvariants(&dlg);
+        const QString texts = textsOf(dlg);
+        for (const char* part : {"Publisher: Logos Basecamp (logos-basecamp-1)", "7F3A 91C2 0B4D E8A6", "From now on", "mail_ui", "asks you again"})
+            assert(texts.contains(QString::fromLatin1(part)));
+        assert(!texts.contains(QStringLiteral("first"), Qt::CaseInsensitive));   // a key that was taken out leaves no trace
+        assert(!dlg.findChild<QFrame*>(QStringLiteral("trustedCatalogueForTestsWarning")));
+        auto* apps = dlg.findChild<QListWidget*>(QStringLiteral("trustedCatalogueApps"));
+        assert(apps && apps->count() == 40);   // every one, and no "and more"
+        assert(apps->item(0)->text() == QStringLiteral("app_0_ui 1.0.0"));
+        assert(apps->item(1)->text() == QStringLiteral("app_1_ui 1.0.1 (the list has 0.9.0 now)"));
+        assert(dlg.cancelButton()->isDefault() && !dlg.addButton()->isDefault() && !dlg.addButton()->autoDefault());
+
+        int yes = 0, no = 0;
+        QObject::connect(&dlg, &logos::dialogs::TrustedCatalogueDialog::confirmed, [&yes] { ++yes; });
+        QObject::connect(&dlg, &logos::dialogs::TrustedCatalogueDialog::cancelled, [&no] { ++no; });
+        dlg.open();
+        QApplication::processEvents();
+        // Every line of it can be read.
+        for (const QLabel* l : dlg.findChildren<QLabel*>()) assert(l->height() >= l->heightForWidth(l->width()));
+        dlg.addButton()->click();
+        dlg.reject();
+        assert(yes == 1 && no == 0);
+    }
+    {
+        logos::dialogs::TrustedCatalogueDialog dlg(d, &parentWin, &table);
+        int no = 0;
+        QObject::connect(&dlg, &logos::dialogs::TrustedCatalogueDialog::cancelled, [&no] { ++no; });
+        dlg.open();
+        dlg.cancelButton()->click();
+        dlg.reject();
+        assert(no == 1);
+    }
+    // A key that everybody has is said to be one, and a dialog that is not guarded confirms nothing.
+    d.forTests = true;
+    logos::dialogs::TrustedCatalogueDialog forTests(d, &parentWin, &table);
+    assert(forTests.findChild<QFrame*>(QStringLiteral("trustedCatalogueForTestsWarning")));
+    assert(textsOf(forTests).contains(QStringLiteral("a key that everybody has")));
+    table.trust_dialog = [](void*, void*) -> void* { return nullptr; };
+    logos::dialogs::TrustedCatalogueDialog unguarded(d, &parentWin, &table);
+    assert(!unguarded.isTrusted() && !unguarded.addButton()->isEnabled());
+
+    // The install sheet names the publisher in words beside the key's fingerprint, and only when it is told to.
+    table.trust_dialog = &hostTrustDialog;
+    logos::dialogs::InstallDialogSpec i;
+    i.packageName = QStringLiteral("chat_ui");
+    i.verifiedSignerFingerprint = d.fingerprint;
+    const logos::dialogs::TrustedInstallDialog other(i, &parentWin, &table);
+    assert(!other.findChild<QLabel*>(QStringLiteral("trustedInstallPublisher")));
+    i.verifiedPublisher = QStringLiteral("Logos Basecamp");
+    const logos::dialogs::TrustedInstallDialog own(i, &parentWin, &table);
+    assert(own.findChild<QLabel*>(QStringLiteral("trustedInstallPublisher"))->text() == QStringLiteral("Publisher: Logos Basecamp"));
+    assert(own.findChild<QLabel*>(QStringLiteral("trustedInstallSigner"))->text().contains(d.fingerprint));
+    std::cout << "[PASS] testCatalogueSheet\n";
+}
+
 }  // namespace
 
 // The launcher's window: what comes from files and other programs is shown as it is, and not without end.
@@ -425,6 +519,7 @@ int main(int argc, char** argv) {
     testLauncherNotice();
     testAllTrustedDialogsAndFocusRevocation();
     testWindowsO11UnsandboxedNotice();
+    testCatalogueSheet();
     if (!qEnvironmentVariableIsEmpty("BASECAMP_SOURCE_DIR")) {
         testOverlayDialogsQmlHasZeroDecisionDialogs();
     }

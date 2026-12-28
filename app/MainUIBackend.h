@@ -28,6 +28,7 @@ class UIPluginPresenter;
 class IntentsModuleHost;
 class IntentChooserQueue;
 class ConfirmationQueue;
+class OfflineCatalogueController;
 class ShellIntentEndpoint;
 class ShellIntentChooser;
 class ShellIntentInstaller;
@@ -65,6 +66,7 @@ class ShellIntentInstaller;
 // pointers directly. Navigation is the only behavior that lives on this
 // class itself.
 namespace logos::lcn {
+struct CatalogueOffer;
 class StoreOrderRunner;
 }
 
@@ -135,6 +137,8 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
     Q_PROPERTY(QVariantList trustedPublishers READ trustedPublishers NOTIFY trustedPublishersChanged)
     Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
+    // The settings' "Offline catalogue" [G1479]: OfflineCatalogueController::state().
+    Q_PROPERTY(QVariantMap offlineCatalogue READ offlineCatalogue NOTIFY offlineCatalogueChanged)
     Q_PROPERTY(QString downloadSource READ downloadSource NOTIFY downloadSourceChanged)
     Q_PROPERTY(bool onboardingRequired READ onboardingRequired NOTIFY onboardingRequiredChanged)
     Q_PROPERTY(bool online READ online NOTIFY onlineChanged)
@@ -382,7 +386,13 @@ public slots:
     // Views that read the catalog call this when they show: it is fetched the
     // first time something needs it, not at launch.
     Q_INVOKABLE void requestCatalog();
-    Q_INVOKABLE void addRepository(const QString& url);
+    // The person's own click in the settings, and nothing else: no intent, link or app leads to one of these. The folder
+    // comes from the system's dialog, and the sheet for the publisher answers with answerOfflineCatalogue().
+    Q_INVOKABLE void chooseOfflineCatalogue();
+    Q_INVOKABLE void removeOfflineCatalogue();
+    Q_INVOKABLE void refreshOfflineCatalogue();
+    void answerOfflineCatalogue(bool yes);
+    QVariantMap offlineCatalogue() const;
     Q_INVOKABLE void removeRepository(const QString& url);
     Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
     Q_INVOKABLE void refreshDownloadSource();
@@ -440,6 +450,8 @@ signals:
     // of, or that was not carried out (Fable's F5).
     void startupNoticeRequested(const QString& title, const QString& name,
                                 const QString& message);
+    void offlineCatalogueChanged();
+    void offlineCatalogueOffered(const logos::lcn::CatalogueOffer& offer);
     // The file chooseThemeFile()'s dialog accepted.
     void themeFileChosen(const QUrl& file);
 
@@ -551,6 +563,9 @@ private:
     // capabilities. Called once, after UIPluginManager exists.
     void wireIntents();
     void wireIntentsModule();
+    void wireOfflineCatalogue();
+    // Why the window may not go to another session now; empty when it may.
+    QString nodeChangeRefusal() const;
     void pushInstalledToIntentsModule();
     // intents_module stopped: load it again, and claim the new one.
     void keepIntentsModuleRunning();
@@ -645,6 +660,7 @@ private:
     std::shared_ptr<logos::lcn::StoreOrderRunner> m_storeOrder;
     // intents_module's confirm_install requests, whose approval is the store step (routeAnswer).
     QSet<QString> m_storeOrdered;
+    OfflineCatalogueController* m_offlineCatalogue = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;
     std::unique_ptr<ShellIntentInstaller> m_intentInstaller;

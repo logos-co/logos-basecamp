@@ -77,6 +77,7 @@ Item {
         repositories:        backend.repositories
         repositoriesLoading: backend.repositoriesLoading
         downloadSource:      backend.downloadSource
+        offlineCatalogue:    backend.offlineCatalogue || ({})
         uiModulesModel:      backend.uiModulesModel
         coreModulesModel:    backend.coreModulesModel
         modulesLoading:      backend.modulesLoading
@@ -92,13 +93,16 @@ Item {
                                           settingsView.reportOpenUserDirectoryFailed()
 
         onRepositoryRefreshRequested: backend.refreshCatalogs()
-        onRepositoryAddRequested:     url => backend.addRepository(url)
+        // The one way to a catalogue: the person's click here.
+        onCatalogueAddRequested:      backend.chooseOfflineCatalogue()
+        onCatalogueRemoveRequested:   backend.removeOfflineCatalogue()
         onRepositoryRemoveRequested:  url => backend.removeRepository(url)
         onRepositoryEnabledRequested: (url, e) => backend.setRepositoryEnabled(url, e)
         onDownloadSourceRequested:    source => backend.setDownloadSource(source)
         onRepositoriesBecameVisible: {
             Qt.callLater(backend.refreshRepositories)
             Qt.callLater(backend.refreshDownloadSource)
+            Qt.callLater(backend.refreshOfflineCatalogue)
         }
 
         onTrustedPublisherRemoveRequested:   keyName => backend.removeTrustedPublisher(keyName)

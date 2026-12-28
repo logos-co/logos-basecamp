@@ -26,6 +26,7 @@ find_library(LCN_VIEWSTUB_LIB NAMES lcn_viewstub PATHS "${LCN_STUBCHECK_DIR}/lib
 find_library(LCN_BLAKE3_LIB NAMES lcn_blake3 PATHS "${LCN_STUBCHECK_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 find_library(LCN_VIEW_KIT_CORE_LIB NAMES lcn_view_kit_core PATHS "${LCN_VIEW_KIT_DIR}/lib" NO_DEFAULT_PATH REQUIRED)
 
+include("${BASECAMP_APP}/utils/CatalogueKey.cmake")
 add_executable(phase5_e2e_test
     phase5_e2e_test.cpp
 
@@ -46,6 +47,8 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/lcn/SensitivePrompt.cpp
     ${BASECAMP_APP}/lcn/ViewPackageVerifier.cpp
     ${BASECAMP_APP}/lcn/LcnCoreRuntime.cpp
+    ${BASECAMP_APP}/lcn/OfflineCatalogue.cpp
+    ${BASECAMP_APP}/lcn/CatalogueOps.cpp
 
     ${BASECAMP_APP}/views/IViewSurfaceHost.h
     ${BASECAMP_APP}/views/InProcessQmlSurface.h
@@ -64,6 +67,7 @@ add_executable(phase5_e2e_test
 
     ${BASECAMP_APP}/utils/BasecampAppMeta.cpp
     ${BASECAMP_APP}/utils/BuiltInApps.cpp
+    ${BASECAMP_APP}/utils/CatalogueKey.cpp
     ${BASECAMP_APP}/utils/HostProfile.cpp
     ${BASECAMP_APP}/utils/InstallTrust.cpp
     ${BASECAMP_APP}/utils/InstalledIntegrity.cpp
@@ -81,6 +85,7 @@ add_executable(phase5_e2e_test
     ${BASECAMP_APP}/IntentBroker.cpp
     ${BASECAMP_APP}/IntentChooserQueue.cpp
     ${BASECAMP_APP}/IntentRegistry.cpp
+    ${BASECAMP_APP}/OfflineCatalogueController.cpp
     ${BASECAMP_APP}/MainUIBackend.cpp
     ${BASECAMP_APP}/ModuleCallFailure.cpp
     ${BASECAMP_APP}/ModuleInstanceModel.cpp

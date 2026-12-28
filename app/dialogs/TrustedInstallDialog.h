@@ -30,6 +30,7 @@ struct InstallDialogSpec {
     bool requesterBundled = false;
     QString sourceLabel;
     QString verifiedSignerFingerprint;
+    QString verifiedPublisher;     // in words, only for the key that this Basecamp was built with [G1479]
     QString manifestCommitmentHex;
     QStringList requestedPermissions;
     QVariantList depChanges;

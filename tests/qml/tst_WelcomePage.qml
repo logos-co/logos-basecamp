@@ -40,7 +40,9 @@ TestCase {
         property var appsModel: apps
         property bool appsLoading: false
         property bool packageCatalog: true
+        property var offlineCatalogue: ({ kind: "inUse" })
         function requestCatalog() {}
+        function refreshOfflineCatalogue() {}
     }
 
     Component { id: pageComp; WelcomePage {} }
@@ -96,6 +98,18 @@ TestCase {
         const recents = find(page, "welcomePage.recentApps")
         const bottom = recents.mapToItem(scroller, 0, recents.height).y
         verify(bottom <= scroller.height + 0.5, "the recents' end in view, at " + bottom)
+    }
+
+    // With nothing in the list, a search that finds nothing says where apps come from.
+    function test_no_results_says_what_to_do() {
+        const page = makePage(1280)
+        find(page, "welcomePage.search").text = "nothing-like-this"
+        const text = find(page, "welcomePage.noResults")
+        tryVerify(function() { return text.visible })
+        verify(text.text.indexOf("offline catalogue") < 0, text.text)
+        backend.offlineCatalogue = { kind: "empty" }
+        verify(text.text.indexOf("add an offline catalogue in the settings, under Package Repositories") > 0, text.text)
+        backend.offlineCatalogue = { kind: "inUse" }
     }
 
     function test_fits_data() {

@@ -29,6 +29,7 @@ QVariantList FixtureBackend::buildCommits() const { return m_fixture.value("buil
 QString FixtureBackend::userDirectory() const { return m_fixture.value("userDirectory").toString(); }
 QVariantList FixtureBackend::repositories() const { return m_fixture.value("repositories").toArray().toVariantList(); }
 bool FixtureBackend::repositoriesLoading() const { return m_fixture.value("repositoriesLoading").toBool(); }
+QVariantMap FixtureBackend::offlineCatalogue() const { return m_fixture.value("offlineCatalogue").toObject().toVariantMap(); }
 QString FixtureBackend::downloadSource() const { return m_fixture.value("downloadSource").toString(QStringLiteral("any")); }
 bool FixtureBackend::appsLoading() const { return m_fixture.value("appsLoading").toBool(); }
 bool FixtureBackend::modulesLoading() const { return m_fixture.value("modulesLoading").toBool(); }
@@ -135,10 +136,19 @@ void FixtureBackend::refreshCatalogs()
 // The fixture's catalog is loaded from the start.
 void FixtureBackend::requestCatalog() {}
 
-void FixtureBackend::addRepository(const QString& url)
+void FixtureBackend::chooseOfflineCatalogue()
 {
-    Q_UNUSED(url);
-    qInfo() << "FixtureBackend: addRepository — fixture build, no effect";
+    qInfo() << "FixtureBackend: chooseOfflineCatalogue — fixture build, no effect";
+}
+
+void FixtureBackend::removeOfflineCatalogue()
+{
+    qInfo() << "FixtureBackend: removeOfflineCatalogue — fixture build, no effect";
+}
+
+void FixtureBackend::refreshOfflineCatalogue()
+{
+    qInfo() << "FixtureBackend: refreshOfflineCatalogue — fixture build, no effect";
 }
 
 void FixtureBackend::removeRepository(const QString& url)

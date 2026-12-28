@@ -1,10 +1,13 @@
 #include "TrustedDialogsController.h"
+#include "TrustedCatalogueDialog.h"
 #include "TrustedInstallDialog.h"
 #include "TrustedIntentChooserDialog.h"
 #include "TrustedNoticeDialog.h"
 #include "TrustedUninstallDialog.h"
 
 #include "../MainUIBackend.h"
+#include "../lcn/OfflineCatalogue.h"
+#include "../utils/CatalogueKey.h"
 
 #include <QDebug>
 #include <QDialog>
@@ -56,8 +59,10 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 spec.sourceLabel = source;
                 // The key that signed what is about to be installed: the sheet asks for trust in the one who has it.
                 const QVariantMap trust = std::exchange(m_installTrust, {});
-                if (trust.value(QStringLiteral("name")).toString() == name && trust.value(QStringLiteral("inspected")).toBool())
+                if (trust.value(QStringLiteral("name")).toString() == name && trust.value(QStringLiteral("inspected")).toBool()) {
                     spec.verifiedSignerFingerprint = trust.value(QStringLiteral("signerFingerprint")).toString();
+                    spec.verifiedPublisher = logos::catalogue::publisherOf(trust.value(QStringLiteral("signerPublicKey")).toString());
+                }
                 qInfo().noquote() << "basecamp: the sheet to install" << name << "names the key"
                                   << (spec.verifiedSignerFingerprint.isEmpty() ? QStringLiteral("(none)") : spec.verifiedSignerFingerprint);
                 sayWhatCannotBeLimited(spec);
@@ -254,6 +259,27 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                         });
                 trackAndOpen(dlg);
             });
+
+    // The publisher of an offline catalogue [G1479]. Only the button in the settings leads to it.
+    connect(m_backend, &MainUIBackend::offlineCatalogueOffered, this, [this](const logos::lcn::CatalogueOffer& offer) {
+        CatalogueDialogSpec spec;
+        spec.publisher = logos::catalogue::publisherOf(offer.key.publicKey, offer.key);
+        spec.keyName = offer.key.kid;
+        spec.fingerprint = offer.fingerprint;
+        spec.forTests = offer.key.forTests;
+        for (const auto& app : offer.apps) spec.apps.append(CatalogueDialogSpec::App{app.package, app.version, app.before});
+        spec.leaving = offer.leaving;
+
+        auto* dlg = new TrustedCatalogueDialog(spec, m_parentWindow, m_hostTable);
+        if (!dlg->isTrusted()) {
+            delete dlg;
+            m_backend->answerOfflineCatalogue(false);
+            return;
+        }
+        connect(dlg, &TrustedCatalogueDialog::confirmed, this, [this]() { m_backend->answerOfflineCatalogue(true); });
+        connect(dlg, &TrustedCatalogueDialog::cancelled, this, [this]() { m_backend->answerOfflineCatalogue(false); });
+        trackAndOpen(dlg);
+    });
 
     // 5. Informational error / missing-deps notices (replaces QML notice dialogs).
     connect(m_backend, &MainUIBackend::missingDepsPopupRequested, this,

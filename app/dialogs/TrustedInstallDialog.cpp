@@ -76,6 +76,9 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
                                        this, "trustedInstallSource"));
     }
 
+    if (!spec.verifiedPublisher.isEmpty()) {
+        root->addWidget(makePlainLabel(QStringLiteral("Publisher: %1").arg(spec.verifiedPublisher), this, "trustedInstallPublisher"));
+    }
     if (!spec.verifiedSignerFingerprint.isEmpty()) {
         root->addWidget(makePlainLabel(
             QStringLiteral("Verified signer key: %1").arg(spec.verifiedSignerFingerprint),

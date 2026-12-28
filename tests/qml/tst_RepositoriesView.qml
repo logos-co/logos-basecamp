@@ -97,6 +97,52 @@ TestCase {
         verify(banner.message.indexOf("Some repositories couldn't be refreshed:") === 0, banner.message)
     }
 
+    // The offline catalogue is the one source: what the card says and offers in each state.
+    function test_offline_catalogue_card_data() {
+        return [
+            { tag: "nowhere", catalogue: {}, says: "takes no catalogue from here", add: false, remove: false },
+            { tag: "empty", catalogue: { kind: "empty", apps: [], step: "" }, says: "There is no app to install yet. Download",
+              add: true, remove: false },
+            { tag: "in use", catalogue: { kind: "inUse", apps: ["a_ui 1.0.0", "b_ui 2.0.0"], step: "" },
+              says: "in the App Manager: a_ui 1.0.0, b_ui 2.0.0.", add: true, remove: true },
+            { tag: "not in use", catalogue: { kind: "notInUse", apps: ["a_ui 1.0.0"], step: "" }, says: "Add it once more.",
+              add: true, remove: true },
+            { tag: "waiting", catalogue: { kind: "empty", apps: [], step: "waiting" }, says: "Waiting until the install",
+              add: false, remove: false },
+            { tag: "adding", catalogue: { kind: "inUse", apps: ["a_ui 1.0.0"], step: "adding" }, says: "Adding the catalogue",
+              add: false, remove: false }
+        ]
+    }
+
+    function test_offline_catalogue_card(data) {
+        const view = createTemporaryObject(viewComp, testCase, { catalogue: data.catalogue })
+        const text = findChild(view, "catalogue.text")
+        verify(text.text.indexOf(data.says) >= 0, text.text)
+        compare(findChild(view, "catalogue.addButton").enabled, data.add)
+        const remove = findChild(view, "catalogue.removeButton")
+        compare(remove.visible && remove.enabled, data.remove)
+        verify(!findChild(view, "repositories.urlField"), "no field for an address")
+    }
+
+    function test_offline_catalogue_buttons() {
+        const view = createTemporaryObject(viewComp, testCase, { catalogue: { kind: "inUse", apps: ["a_ui 1.0.0"], step: "" } })
+        catalogueAddSpy.target = view
+        catalogueRemoveSpy.target = view
+        waitForRendering(view)
+        mouseClick(findChild(view, "catalogue.addButton"))
+        compare(catalogueAddSpy.count, 1)
+
+        mouseClick(findChild(view, "catalogue.removeButton"))
+        const confirm = findChild(view, "catalogue.removeConfirm.confirm")
+        tryVerify(function() { return confirm.visible })
+        compare(catalogueRemoveSpy.count, 0, "not without asking")
+        waitForRendering(testCase)
+        mouseClick(confirm)
+        compare(catalogueRemoveSpy.count, 1)
+    }
+
+    SignalSpy { id: catalogueAddSpy; signalName: "catalogueAddRequested" }
+    SignalSpy { id: catalogueRemoveSpy; signalName: "catalogueRemoveRequested" }
     Component { id: viewComp; RepositoriesView { width: 760; height: 600 } }
     SignalSpy { id: removeSpy; signalName: "removeRequested" }
     SignalSpy { id: refreshSpy; signalName: "refreshRequested" }

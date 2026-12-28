@@ -15,9 +15,13 @@ Item {
     // "any", "logos" or "http"; empty hides the selector (a downloader that
     // predates the setting).
     property string downloadSource: ""
+    // The offline catalogue: { kind: "nowhere" | "empty" | "inUse" | "notInUse", apps: ["name version"],
+    // step: "" or what is being done, said: what was done }.
+    property var catalogue: ({})
 
+    signal catalogueAddRequested()
+    signal catalogueRemoveRequested()
     signal refreshRequested()
-    signal addRequested(string url)
     signal removeRequested(string url)
     signal setEnabledRequested(string url, bool enabled)
     signal downloadSourceRequested(string source)
@@ -32,7 +36,6 @@ Item {
         if (success) {
             // A read clears only what a read raised, not a refused change.
             if (operation !== "list" || d.lastErrorFromList) d.lastError = ""
-            if (operation === "add") d.newRepoUrl = ""
             return
         }
         d.lastErrorFromList = operation === "list"
@@ -44,8 +47,27 @@ Item {
 
     QtObject {
         id: d
-        property string newRepoUrl: ""
         property string lastError: ""
+
+        readonly property string catalogueKind: (root.catalogue && root.catalogue.kind) || "nowhere"
+        readonly property var catalogueApps: (root.catalogue && root.catalogue.apps) || []
+        readonly property string catalogueStep: (root.catalogue && root.catalogue.step) || ""
+        readonly property string catalogueText: {
+            switch (catalogueStep) {
+            case "waiting":  return qsTr("Waiting until the install or the removal that is running has ended…")
+            case "checking": return qsTr("Copying and checking the catalogue…")
+            case "asking":   return qsTr("Waiting for your answer…")
+            case "adding":   return qsTr("Adding the catalogue…")
+            case "removing": return qsTr("Removing the catalogue…")
+            }
+            switch (catalogueKind) {
+            case "empty":    return qsTr("There is no app to install yet. Download the offline catalogue of Logos "
+                                         + "Basecamp, unpack it, and choose its folder here.")
+            case "inUse":    return qsTr("You can install these in the App Manager: %1.").arg(catalogueApps.join(qsTr(", ")))
+            case "notInUse": return qsTr("There is a catalogue, but Logos Core does not use it. Add it once more.")
+            }
+            return qsTr("The node that Logos Basecamp is connected to takes no catalogue from here.")
+        }
         property bool lastErrorFromList: false
         // When Refresh last answered, as the time of day.
         property string refreshedAt: ""
@@ -121,7 +143,7 @@ Item {
                         color: Theme.palette.text
                     }
                     LogosText {
-                        text: qsTr("The catalog merges the built-in repository with any repositories you add here.")
+                        text: qsTr("Where the apps come from that you can install.")
                         font.pixelSize: Theme.typography.secondaryText
                         color: Theme.palette.textSecondary
                         wrapMode: Text.WordWrap
@@ -191,6 +213,64 @@ Item {
                 }
             }
 
+            // The offline catalogue: the one source until there is an online one.
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spacing.small
+
+                LogosText {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Offline catalogue")
+                    font.pixelSize: Theme.typography.subtitleText
+                    font.weight: Theme.typography.weightMedium
+                    color: Theme.palette.text
+                }
+                LogosText {
+                    objectName: "catalogue.text"
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: d.catalogueText
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                LogosSelectableText {
+                    objectName: "catalogue.said"
+                    Layout.fillWidth: true
+                    visible: text.length > 0 && d.catalogueStep.length === 0
+                    wrapMode: TextEdit.Wrap
+                    persistentSelection: true
+                    text: (root.catalogue && root.catalogue.said) || ""
+                    font.pixelSize: Theme.typography.secondaryText
+                    color: Theme.palette.textSecondary
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.spacing.tiny
+                    spacing: Theme.spacing.small
+
+                    LogosButton {
+                        objectName: "catalogue.addButton"
+                        text: qsTr("Add an offline catalogue")
+                        enabled: d.catalogueStep.length === 0 && d.catalogueKind !== "nowhere"
+                        implicitWidth: 220
+                        width: Math.min(implicitWidth, parent.width)
+                        implicitHeight: Theme.size.controlLarge
+                        onClicked: root.catalogueAddRequested()
+                    }
+                    LogosButton {
+                        objectName: "catalogue.removeButton"
+                        text: qsTr("Remove the catalogue")
+                        visible: d.catalogueKind === "inUse" || d.catalogueKind === "notInUse"
+                        enabled: d.catalogueStep.length === 0
+                        implicitWidth: 200
+                        width: Math.min(implicitWidth, parent.width)
+                        implicitHeight: Theme.size.controlLarge
+                        onClicked: removeCatalogueDialog.open()
+                    }
+                }
+            }
+
             // Where packages download from.
             ColumnLayout {
                 Layout.fillWidth: true
@@ -232,54 +312,9 @@ Item {
                 }
             }
 
-            // Add a repository form.
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spacing.small
-
-                LogosText {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Add a repository")
-                    font.pixelSize: Theme.typography.subtitleText
-                    font.weight: Theme.typography.weightMedium
-                    color: Theme.palette.text
-                }
-                LogosText {
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    text: qsTr("Paste the URL of a logos-repo.json index.")
-                    font.pixelSize: Theme.typography.secondaryText
-                    color: Theme.palette.textTertiary
-                }
-
-                LogosItemLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Theme.spacing.tiny
-                    minimumContentWidth: 200
-                    spacing: Theme.spacing.small
-
-                    LogosTextField {
-                        id: urlInput
-                        objectName: "repositories.urlField"
-                        placeholderText: qsTr("https://example.com/logos-repo.json")
-                        text: d.newRepoUrl
-                        onTextChanged: if (text !== d.newRepoUrl) d.newRepoUrl = text
-                    }
-                    meta: LogosButton {
-                        objectName: "repositories.addButton"
-                        text: qsTr("Add")
-                        enabled: d.newRepoUrl.trim().length > 0
-                        Layout.fillWidth: true
-                        implicitWidth: 100
-                        implicitHeight: Theme.size.controlLarge
-                        onClicked: root.addRequested(d.newRepoUrl.trim())
-                    }
-                }
-            }
-
-            // Divider below the add form.
+            // Divider above the repositories.
             Rectangle {
+                visible: root.repositories.length > 0
                 Layout.fillWidth: true
                 Layout.bottomMargin: Theme.spacing.medium
                 Layout.preferredHeight: Theme.size.borderWidth
@@ -407,25 +442,44 @@ Item {
                 }
             }
 
-            LogosText {
-                visible: root.repositories.length === 0
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                text: root.loading
-                      ? qsTr("Loading repositories…")
-                      : qsTr("No repositories configured.")
-                color: Theme.palette.textTertiary
-                font.pixelSize: Theme.typography.secondaryText
-            }
-
             Item { Layout.fillHeight: true; Layout.minimumHeight: 1 }
         }
     }
 
+    LogosWarningDialog {
+        id: removeCatalogueDialog
+
+        title: qsTr("Remove the catalogue?")
+        preferredWidth: 420
+
+        message: qsTr("Logos Basecamp then offers no apps to install. The apps that you installed stay, and go on working. "
+                      + "The publisher's key stays trusted for the apps that were in the catalogue. When the catalogue is "
+                      + "removed, this page says how to take the key out too.")
+
+        leftActions: [
+            LogosButton {
+                objectName: "catalogue.removeConfirm.cancel"
+                text: qsTr("Cancel")
+                onClicked: removeCatalogueDialog.close()
+            }
+        ]
+
+        rightActions: [
+            LogosButton {
+                objectName: "catalogue.removeConfirm.confirm"
+                text: qsTr("Remove")
+                variant: LogosButton.Variant.Primary
+                onClicked: {
+                    removeCatalogueDialog.close()
+                    root.catalogueRemoveRequested()
+                }
+            }
+        ]
+    }
+
     // Confirmation for removing the default repository. Removal is a real
-    // delete — the row leaves the list and can only be brought back by
-    // pasting the exact URL into "Add a repository". Disable (toggle) is
-    // the reversible affordance.
+    // delete: the row leaves the list, and there is no field to bring it
+    // back with. Disable (toggle) is the reversible affordance.
     LogosWarningDialog {
         id: removeDefaultDialog
 
@@ -433,10 +487,8 @@ Item {
         preferredWidth: 420
 
         message: qsTr("The default Logos repository provides the official package catalog. "
-                      + "Copy the URL first if you want to restore it later — you can re-add it "
-                      + "by pasting it into the \"Add a repository\" field. If you just want to "
-                      + "stop the default catalog from participating temporarily, disable it "
-                      + "with the toggle instead.")
+                      + "Logos Basecamp cannot add it again. If you only want to leave it out for "
+                      + "a while, turn it off with the switch instead.")
 
         leftActions: [
             LogosButton {

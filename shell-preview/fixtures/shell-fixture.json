@@ -16,6 +16,7 @@
   "appsLoading": false,
   "modulesLoading": false,
   "repositoriesLoading": false,
+  "offlineCatalogue": { "kind": "empty", "apps": [], "step": "", "said": "" },
   "launcherApps": [
     { "name": "package_manager_ui", "displayName": "Package Manager", "iconUrl": "", "hasMissingDeps": false }
   ],

@@ -25,6 +25,7 @@ find_package(BasecampInstallerCommon CONFIG REQUIRED)
 find_package(LcnQtGuard CONFIG REQUIRED)
 
 enable_testing()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../app/utils/CatalogueKey.cmake")
 
 set(BASECAMP_SRC   "${CMAKE_CURRENT_SOURCE_DIR}/../app")
 set(BASECAMP_SHELL "${CMAKE_CURRENT_SOURCE_DIR}/../src")

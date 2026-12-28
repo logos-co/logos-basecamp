@@ -12,6 +12,7 @@ Rectangle {
     property var    repositories:        []
     property bool   repositoriesLoading: false
     property string downloadSource:      ""
+    property var    offlineCatalogue:    ({})
     // Real Qt models (ModuleInstanceModel), owned by MainUIBackend and
     // populated on every uiModulesChanged/coreModulesChanged tick.
     property var    uiModulesModel:      null
@@ -28,7 +29,8 @@ Rectangle {
     property string userDirectory:       ""
 
     signal repositoryRefreshRequested()
-    signal repositoryAddRequested(string url)
+    signal catalogueAddRequested()
+    signal catalogueRemoveRequested()
     signal repositoryRemoveRequested(string url)
     signal repositoryEnabledRequested(string url, bool enabled)
     signal downloadSourceRequested(string source)
@@ -199,9 +201,11 @@ Rectangle {
                 repositories:   root.repositories
                 loading:        root.repositoriesLoading
                 downloadSource: root.downloadSource
+                catalogue:      root.offlineCatalogue
 
                 onRefreshRequested:    root.repositoryRefreshRequested()
-                onAddRequested:        url => root.repositoryAddRequested(url)
+                onCatalogueAddRequested:    root.catalogueAddRequested()
+                onCatalogueRemoveRequested: root.catalogueRemoveRequested()
                 onRemoveRequested:     url => root.repositoryRemoveRequested(url)
                 onSetEnabledRequested: (url, enabled) =>
                                            root.repositoryEnabledRequested(url, enabled)

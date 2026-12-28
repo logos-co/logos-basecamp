@@ -986,22 +986,6 @@ void PackageCoordinator::refreshCatalogs()
     emit repositoryOperationCompleted(QStringLiteral("refresh"), QString(), true, QString());
 }
 
-void PackageCoordinator::addRepository(const QString& url)
-{
-    if (url.trimmed().isEmpty()) {
-        emit repositoryOperationCompleted(QStringLiteral("add"), url, false,
-                                          QStringLiteral("Repository URL cannot be empty"));
-        return;
-    }
-    m_repositories.append(QVariantMap{
-        {QStringLiteral("url"), url.trimmed()},
-        {QStringLiteral("name"), url.trimmed()},
-        {QStringLiteral("enabled"), true},
-    });
-    emit repositoriesChanged();
-    emit repositoryOperationCompleted(QStringLiteral("add"), url, true, QString());
-}
-
 void PackageCoordinator::removeRepository(const QString& url)
 {
     for (int i = 0; i < m_repositories.size(); ++i) {

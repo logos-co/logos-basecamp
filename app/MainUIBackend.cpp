@@ -1,4 +1,6 @@
 #include "MainUIBackend.h"
+#include "OfflineCatalogueController.h"
+#include "lcn/CatalogueOps.h"
 #include "lcn/LcnCoreRuntime.h"
 #ifndef LOGOS_BASECAMP_SHELL_MODULE
 #include "lcn/SensitivePrompt.h"
@@ -36,6 +38,7 @@
 #include "PackageCoordinator.h"
 #include "BuildInfo.h"
 #include "utils/BuiltInApps.h"
+#include "utils/InstallTrust.h"
 #include "utils/InstalledPlacement.h"
 #include "utils/LogosBasecampPaths.h"
 #include "utils/RevealInFileManager.h"
@@ -201,6 +204,7 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
     m_intentBroker->setPresenter(m_intentPresenter);
     wireIntents();
     if (m_intentsHost) wireIntentsModule();
+    wireOfflineCatalogue();
 
     // Forward manager signals into our own signals of the same name. QML
     // binds to these; by funneling through the facade we keep a stable
@@ -848,6 +852,13 @@ int MainUIBackend::deliverShellIntent(const QString& dispatchId, const QString& 
     // One approved change at a time, whichever app asks (ConfirmationQueue).
     if (kPackageConfirmIntents.contains(intent)) {
         if (!m_packageCoordinator) return 0;
+        // Adding an offline catalogue stops the Package Manager twice, and changes what it offers.
+        if (m_offlineCatalogue && m_offlineCatalogue->busy()) {
+            QTimer::singleShot(0, this, [this, dispatchId]() {
+                respondToShellIntent(dispatchId, false, QVariant(), OfflineCatalogueController::busyText());
+            });
+            return 1;
+        }
         // [Fable's (b)] From intents_module the shell makes the change itself, so the sheet is
         // shown for what the Package Manager says the package is now, and only that is installed.
         if (m_storeOrder && m_intentsHost && m_intentsHost->ownsShellDelivery(dispatchId)) {
@@ -1575,7 +1586,6 @@ void MainUIBackend::endModulesLoading()
 void MainUIBackend::refreshRepositories()                                  { m_packageCoordinator->refreshRepositories(); }
 void MainUIBackend::refreshCatalogs()                                      { m_packageCoordinator->refreshCatalogs(); }
 void MainUIBackend::requestCatalog()                                       { m_packageCoordinator->requestCatalog(); }
-void MainUIBackend::addRepository(const QString& url)                      { m_packageCoordinator->addRepository(url); }
 void MainUIBackend::removeRepository(const QString& url)                   { m_packageCoordinator->removeRepository(url); }
 void MainUIBackend::setRepositoryEnabled(const QString& url, bool enabled) { m_packageCoordinator->setRepositoryEnabled(url, enabled); }
 void MainUIBackend::refreshDownloadSource()                                { m_packageCoordinator->refreshDownloadSource(); }
@@ -1661,6 +1671,8 @@ bool MainUIBackend::isRemoteReadOnly() const
 
 QVariantMap MainUIBackend::connectManagedLocal()
 {
+    if (const QString no = nodeChangeRefusal(); !no.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), no}};
     if (!m_coreModuleManager) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("No runtime")}};
     logos::lcn::NodeConnectionConfig cfg;
     cfg.mode = logos::lcn::NodeConnectionMode::ManagedLocal;
@@ -1672,6 +1684,8 @@ QVariantMap MainUIBackend::connectManagedLocal()
 
 QVariantMap MainUIBackend::connectExternalLocal(const QString& sessionDir)
 {
+    if (const QString no = nodeChangeRefusal(); !no.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), no}};
     if (!m_coreModuleManager) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("No runtime")}};
     logos::lcn::NodeConnectionConfig cfg;
     cfg.mode = logos::lcn::NodeConnectionMode::ExternalLocal;
@@ -1685,6 +1699,8 @@ QVariantMap MainUIBackend::connectRemoteFacades(const QString& endpoint,
                                                 const QString& nodeName,
                                                 const QString& runtimeId)
 {
+    if (const QString no = nodeChangeRefusal(); !no.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), no}};
     if (!m_coreModuleManager) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("No runtime")}};
     logos::lcn::NodeConnectionConfig cfg;
     cfg.mode = logos::lcn::NodeConnectionMode::RemoteFacades;
@@ -1780,6 +1796,68 @@ void MainUIBackend::chooseThemeFile()
     dialog->show();
 }
 
+
+// --- The offline catalogue [G1479] ------------------------------------------
+
+void MainUIBackend::wireOfflineCatalogue()
+{
+    const auto node = [this]() { return m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr; };
+    OfflineCatalogueController::Parts parts;
+    parts.catalogue = [node]() -> std::shared_ptr<logos::lcn::OfflineCatalogue> {
+        auto* lcn = node();
+        // A node elsewhere has a session of its own, which is not ours to write.
+        if (!lcn || lcn->isRemoteReadOnly() || lcn->activeSessionDir().isEmpty()) return nullptr;
+        const QStringList reserved = logos::trust::identityNames()
+            + logos::trust::reservedNames({}, logos::builtin::apps());
+        return std::make_shared<logos::lcn::OfflineCatalogue>(
+            lcn->activeSessionDir(), lcn->pmStateDir(), reserved,
+            logos::lcn::catalogueOps(*lcn, logos::lcn::lcnPkgBeside(QCoreApplication::applicationDirPath())));
+    };
+    parts.session = [node]() { auto* lcn = node(); return lcn ? lcn->activeSessionDir() : QString(); };
+    parts.changing = [this]() {
+        return !m_confirmations->onScreen().isEmpty() || m_confirmations->waiting() > 0
+            || !m_confirmations->changing().isEmpty() || (m_storeOrder && m_storeOrder->preparing());
+    };
+    m_offlineCatalogue = new OfflineCatalogueController(std::move(parts), this);
+    connect(m_offlineCatalogue, &OfflineCatalogueController::stateChanged, this, &MainUIBackend::offlineCatalogueChanged);
+    connect(m_offlineCatalogue, &OfflineCatalogueController::offered, this, &MainUIBackend::offlineCatalogueOffered);
+    connect(m_offlineCatalogue, &OfflineCatalogueController::refused, this,
+            [this](const QString& title, const QString& message) {
+                emit startupNoticeRequested(title, tr("Offline catalogue"), message);
+            });
+    connect(m_offlineCatalogue, &OfflineCatalogueController::changed, this, [this]() {
+        refreshTrustedPublishers();
+        refreshCatalogs();
+    });
+}
+
+void MainUIBackend::chooseOfflineCatalogue()
+{
+    if (m_offlineCatalogue->busy()) return;
+    auto* dialog = new QFileDialog(QApplication::activeWindow(), tr("Choose the folder of the offline catalogue"));
+    dialog->setObjectName(QStringLiteral("offlineCatalogue.folderDialog"));
+    dialog->setFileMode(QFileDialog::Directory);
+    dialog->setAcceptMode(QFileDialog::AcceptOpen);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowModality(Qt::WindowModal);
+    connect(dialog, &QFileDialog::fileSelected, this,
+            [this](const QString& path) { m_offlineCatalogue->add(path); });
+    dialog->open();
+}
+
+void MainUIBackend::removeOfflineCatalogue()         { m_offlineCatalogue->remove(); }
+void MainUIBackend::refreshOfflineCatalogue()        { m_offlineCatalogue->look(); }
+void MainUIBackend::answerOfflineCatalogue(bool yes) { m_offlineCatalogue->answer(yes); }
+
+QVariantMap MainUIBackend::offlineCatalogue() const
+{
+    return m_offlineCatalogue ? m_offlineCatalogue->state() : QVariantMap{};
+}
+
+QString MainUIBackend::nodeChangeRefusal() const
+{
+    return m_offlineCatalogue && m_offlineCatalogue->busy() ? OfflineCatalogueController::busyText() : QString();
+}
 
 void MainUIBackend::setLinkRaiseHandler(std::function<void()> raise)
 {

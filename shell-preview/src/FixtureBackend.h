@@ -28,6 +28,7 @@ class FixtureBackend : public QObject {
     Q_PROPERTY(QString userDirectory READ userDirectory CONSTANT)
     Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
     Q_PROPERTY(bool repositoriesLoading READ repositoriesLoading NOTIFY repositoriesLoadingChanged)
+    Q_PROPERTY(QVariantMap offlineCatalogue READ offlineCatalogue NOTIFY offlineCatalogueChanged)
     Q_PROPERTY(QString downloadSource READ downloadSource NOTIFY downloadSourceChanged)
     Q_PROPERTY(bool appsLoading READ appsLoading NOTIFY appsLoadingChanged)
     Q_PROPERTY(bool modulesLoading READ modulesLoading NOTIFY modulesLoadingChanged)
@@ -49,6 +50,7 @@ public:
     QString userDirectory() const;
     QVariantList repositories() const;
     bool repositoriesLoading() const;
+    QVariantMap offlineCatalogue() const;
     QString downloadSource() const;
     bool appsLoading() const;
     bool modulesLoading() const;
@@ -70,7 +72,9 @@ public:
     Q_INVOKABLE void refreshRepositories();
     Q_INVOKABLE void refreshCatalogs();
     Q_INVOKABLE void requestCatalog();
-    Q_INVOKABLE void addRepository(const QString& url);
+    Q_INVOKABLE void chooseOfflineCatalogue();
+    Q_INVOKABLE void removeOfflineCatalogue();
+    Q_INVOKABLE void refreshOfflineCatalogue();
     Q_INVOKABLE void removeRepository(const QString& url);
     Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
     Q_INVOKABLE void refreshDownloadSource();
@@ -97,6 +101,7 @@ signals:
     void modulesLoadingChanged();
     void repositoriesChanged();
     void repositoriesLoadingChanged();
+    void offlineCatalogueChanged();
     void downloadSourceChanged();
 
 private:

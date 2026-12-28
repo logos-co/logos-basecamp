@@ -41,6 +41,8 @@ public:
     // once it is known; not at all if forget(id) came first. The install uses the same source.
     void prepare(const QString& id, const QString& package, const QString& version,
                  const std::optional<PackageSource>& source, std::function<void(bool ok, const QString& error)> done);
+    // Whether an inspection is on the way.
+    bool preparing() const { return !m_preparing.isEmpty(); }
     // Inspected and waiting for the person's answer.
     bool prepared(const QString& id) const { return m_plans.contains(id); }
     // The package a prepared request installs; empty when there is none.

@@ -208,6 +208,8 @@ add_executable(tst_trusted_dialogs
     ../../app/dialogs/TrustedApprovalDialog.cpp
     ../../app/dialogs/TrustedNoticeDialog.h
     ../../app/dialogs/TrustedNoticeDialog.cpp
+    ../../app/dialogs/TrustedCatalogueDialog.h
+    ../../app/dialogs/TrustedCatalogueDialog.cpp
     ${B1_EMBED_SOURCES}
 )
 target_include_directories(tst_trusted_dialogs PRIVATE

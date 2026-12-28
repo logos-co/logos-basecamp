@@ -8,6 +8,48 @@
 
 namespace logos::trust {
 
+std::optional<TrustDocument> withPublisher(const TrustDocument& now, const QString& kid, const QString& publicKeyHex,
+                                           const QStringList& packages, QString* errorOut) {
+    const auto refused = [errorOut](const QString& why) {
+        if (errorOut) *errorOut = why;
+        return std::nullopt;
+    };
+    const auto pubKey = decodePublicKey(publicKeyHex);
+    if (!isValidPublicKey(pubKey)) return refused(QStringLiteral("Invalid 48-byte SLH-DSA-SHA2-192s public key"));
+    const QByteArray kidBytes = kid.toUtf8();
+    const std::vector<std::uint8_t> kidVec(kidBytes.begin(), kidBytes.end());
+    if (!isValidKid(kidVec)) return refused(QStringLiteral("Invalid key identifier (kid)"));
+
+    TrustDocument next = now;
+    next.format = std::string(kTrustFormatV2);
+    next.signing_profile = std::string(kSigningProfileSlhDsa192s);
+    auto anchor = std::find_if(next.anchors.begin(), next.anchors.end(), [&](const TrustAnchor& a) { return a.kid == kidVec; });
+    if (anchor != next.anchors.end() && anchor->public_key != pubKey)
+        return refused(QStringLiteral("Anchor kid already exists with a different key"));
+    if (anchor == next.anchors.end()) {
+        TrustAnchor added;
+        added.kid = kidVec;
+        added.public_key = pubKey;
+        anchor = next.anchors.insert(next.anchors.end(), std::move(added));
+    }
+    const std::size_t before = anchor->packages.size();
+    for (const QString& p : packages)
+        if (!p.isEmpty()) anchor->packages.push_back(p.toStdString());
+    std::sort(anchor->packages.begin(), anchor->packages.end());
+    anchor->packages.erase(std::unique(anchor->packages.begin(), anchor->packages.end()), anchor->packages.end());
+    if (before != 0 && anchor->packages.size() == before) return now;
+    next.revision = now.revision + 1;
+    return next;
+}
+
+QString keyNamed(const TrustDocument& now, const QString& kid) {
+    const QByteArray bytes = kid.toUtf8();
+    const std::vector<std::uint8_t> name(bytes.begin(), bytes.end());
+    for (const TrustAnchor& a : now.anchors)
+        if (a.kid == name) return encodePublicKeyHex(a.public_key);
+    return {};
+}
+
 PublisherKeyring::PublisherKeyring(QObject* parent, LogosKeys logos)
     : QObject(parent), m_logos(std::move(logos)) {}
 
@@ -155,67 +197,22 @@ bool PublisherKeyring::addPublisher(const QString& kid,
                                     const QString& displayName,
                                     const QString& url,
                                     QString* errorOut) {
-    const auto pubKey = decodePublicKey(publicKeyHex);
-    if (!isValidPublicKey(pubKey)) {
-        const QString msg = QStringLiteral("Invalid 48-byte SLH-DSA-SHA2-192s public key");
-        if (errorOut) *errorOut = msg;
-        emit changeFailed(kid, msg);
+    QString why;
+    auto next = withPublisher(m_doc, kid, publicKeyHex, packages, &why);
+    if (!next) {
+        if (errorOut) *errorOut = why;
+        emit changeFailed(kid, why);
         return false;
     }
-    const QByteArray kidBytes = kid.toUtf8();
-    std::vector<std::uint8_t> kidVec(kidBytes.begin(), kidBytes.end());
-    if (!isValidKid(kidVec)) {
-        const QString msg = QStringLiteral("Invalid key identifier (kid)");
-        if (errorOut) *errorOut = msg;
-        emit changeFailed(kid, msg);
-        return false;
-    }
-
-    TrustDocument next = m_doc;
-    next.format = std::string(kTrustFormatV2);
-    next.signing_profile = std::string(kSigningProfileSlhDsa192s);
-    next.revision = m_doc.revision + 1;
-
-    // Merge into existing anchor with same kid + key, or append new anchor.
-    bool merged = false;
-    for (TrustAnchor& existing : next.anchors) {
-        if (existing.kid == kidVec) {
-            if (existing.public_key != pubKey) {
-                const QString msg = QStringLiteral("Anchor kid already exists with a different key");
-                if (errorOut) *errorOut = msg;
-                emit changeFailed(kid, msg);
-                return false;
-            }
-            for (const QString& p : packages) {
-                const std::string ps = p.toStdString();
-                if (std::find(existing.packages.begin(), existing.packages.end(), ps) ==
-                    existing.packages.end()) {
-                    existing.packages.push_back(ps);
-                }
-            }
-            std::sort(existing.packages.begin(), existing.packages.end());
-            merged = true;
-            break;
-        }
-    }
-
-    if (!merged) {
-        TrustAnchor anchor;
-        anchor.kid = std::move(kidVec);
-        anchor.public_key = pubKey;
-        for (const QString& p : packages) {
-            if (!p.isEmpty()) anchor.packages.push_back(p.toStdString());
-        }
-        std::sort(anchor.packages.begin(), anchor.packages.end());
-        anchor.packages.erase(std::unique(anchor.packages.begin(), anchor.packages.end()),
-                              anchor.packages.end());
-        anchor.display_name = displayName.toStdString();
-        anchor.url = url.toStdString();
-        next.anchors.push_back(std::move(anchor));
+    // The person asked for a change: the node says what it makes of one that changes nothing.
+    next->revision = m_doc.revision + 1;
+    if (next->anchors.size() > m_doc.anchors.size()) {
+        next->anchors.back().display_name = displayName.toStdString();
+        next->anchors.back().url = url.toStdString();
     }
 
     QString saveErr;
-    if (!saveDocument(next, &saveErr)) {
+    if (!saveDocument(*next, &saveErr)) {
         if (errorOut) *errorOut = saveErr;
         emit changeFailed(kid, saveErr);
         return false;

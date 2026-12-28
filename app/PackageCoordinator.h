@@ -130,7 +130,6 @@ public slots:
 
     Q_INVOKABLE void refreshRepositories();
     Q_INVOKABLE void refreshCatalogs();
-    Q_INVOKABLE void addRepository(const QString& url);
     Q_INVOKABLE void removeRepository(const QString& url);
     Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
     Q_INVOKABLE void refreshDownloadSource();

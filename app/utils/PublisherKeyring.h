@@ -9,6 +9,7 @@
 #include <QVariantMap>
 
 #include <functional>
+#include <optional>
 
 namespace logos::trust {
 
@@ -17,6 +18,13 @@ enum class LiveReloadStatus {
     DaemonUnavailable,  // no node is running: the change fails; nothing is written
     Rejected,           // the node refused the change: it fails; nothing is written
 };
+
+// `now` with `packages` accepted from this publisher too, and the next revision: the same document when it accepts all of them
+// already. Nullopt, with `errorOut` set, where the key or its name does not fit, or the name belongs to another key.
+std::optional<TrustDocument> withPublisher(const TrustDocument& now, const QString& kid, const QString& publicKeyHex,
+                                           const QStringList& packages, QString* errorOut = nullptr);
+// The key that `now` accepts under this name, in hex; empty: none.
+QString keyNamed(const TrustDocument& now, const QString& kid);
 
 // Trusted publishers backed by canonical `logos-core-nim.trust.v2` (`trust.cbor`)
 // with SLH-DSA-SHA2-192s 48-byte public keys + `kid`s and monotonic revision

@@ -80,6 +80,7 @@ endif()
 option(LOGOS_PORTABLE_BUILD "Build as a portable/distributed shell" OFF)
 option(BASECAMP_SHELL_BUILD_STATIC "Also build a static archive for WS6-5 direct_static co-link verification" OFF)
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/../app/utils/CatalogueKey.cmake")
 add_library(basecamp_shell SHARED
     ../contracts/generated/basecamp_shell_module.cpp
     BasecampShellModule.h
@@ -146,6 +147,10 @@ add_library(basecamp_shell SHARED
     ../app/lcn/ViewPackageVerifier.cpp
     ../app/lcn/LcnCoreRuntime.h
     ../app/lcn/LcnCoreRuntime.cpp
+    ../app/lcn/OfflineCatalogue.h
+    ../app/lcn/OfflineCatalogue.cpp
+    ../app/lcn/CatalogueOps.h
+    ../app/lcn/CatalogueOps.cpp
 
     ../app/dialogs/TrustedDialogUtil.h
     ../app/dialogs/TrustedDialogUtil.cpp
@@ -163,6 +168,8 @@ add_library(basecamp_shell SHARED
     ../app/dialogs/TrustedApprovalDialog.cpp
     ../app/dialogs/TrustedNoticeDialog.h
     ../app/dialogs/TrustedNoticeDialog.cpp
+    ../app/dialogs/TrustedCatalogueDialog.h
+    ../app/dialogs/TrustedCatalogueDialog.cpp
     ../app/dialogs/TrustedDialogsController.h
     ../app/dialogs/TrustedDialogsController.cpp
 
@@ -176,6 +183,8 @@ add_library(basecamp_shell SHARED
     ../app/utils/AccessPolicyOption.cpp
     ../app/utils/BasecampAppMeta.h
     ../app/utils/BasecampAppMeta.cpp
+    ../app/utils/CatalogueKey.h
+    ../app/utils/CatalogueKey.cpp
     ../app/utils/HostProfile.h
     ../app/utils/HostProfile.cpp
     ../app/utils/BuiltInApps.h
@@ -201,6 +210,8 @@ add_library(basecamp_shell SHARED
 
     ../app/ShellHostAdapter.h
     ../app/ShellHostAdapter.cpp
+    ../app/OfflineCatalogueController.h
+    ../app/OfflineCatalogueController.cpp
     ../app/MainUIBackend.h
     ../app/MainUIBackend.cpp
     ../app/ShellIntents.h
