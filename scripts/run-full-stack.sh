@@ -510,7 +510,6 @@ fi
 # lcn-node, which runs only until its configuration is written, and logosd, which stays only
 # after a run that is complete.
 NODE_PID=""
-RELAUNCH_PID=""
 LOGOSD_STARTED=0
 COMPLETE=0
 # lcn-node's own steps: the first INT is its clean stop, the second ends its logosd, the third kills it.
@@ -537,10 +536,6 @@ cleanup() {
   trap '' HUP INT TERM
   if [ -n "$NODE_PID" ]; then end_node; fi
   if [ "$COMPLETE" = "0" ]; then
-    if [ -n "$RELAUNCH_PID" ]; then
-      kill "$RELAUNCH_PID" 2>/dev/null || true
-      wait "$RELAUNCH_PID" 2>/dev/null || true
-    fi
     if [ "$LOGOSD_STARTED" = "1" ]; then
       echo "== Not complete: stopping the logosd this run started ==" >&2
       "$CTL" --session-dir "$SESS" daemon stop --wait >/dev/null 2>&1 || true
@@ -977,16 +972,12 @@ echo "== 8. Issuing least-privilege backend -> protocol / consent / intents gran
 wire_backend_grants "$CTL"
 
 if [ "$IS_FORM_B" = "1" ]; then
-  echo "== 9. Admitting all 6 Q5 views to Form B group 'ui' & relaunching group 'ui' once =="
+  echo "== 9. Admitting all 6 Q5 views to Form B group 'ui' & restarting group 'ui' once =="
   for pair in "${FORM_B_ADMITS[@]}"; do
     IFS=: read -r vmod vinst <<< "$pair"
     ctl_out "$CTL" --session-dir "$SESS" group admit ui "$vmod" --signer "$PUB_HEX" --instance "$vinst" >/dev/null
   done
-  "$LAUNCHER" --relaunch-ui-group --session-dir "$SESS" --user-dir "$USER_DIR" --development-trust --timeout-ms 45000 &
-  RELAUNCH_PID=$!
-  ctl_out "$CTL" --session-dir "$SESS" group stop ui >/dev/null
-  wait "$RELAUNCH_PID"
-  RELAUNCH_PID=""
+  ctl_out "$CTL" --session-dir "$SESS" group stop ui --start-again >/dev/null
   ctl_out "$CTL" --session-dir "$SESS" --json call basecamp_shell wait_window \
     --instance shell --contract "$LINK_ROOT" timeout_ms=30000 >/dev/null
 fi

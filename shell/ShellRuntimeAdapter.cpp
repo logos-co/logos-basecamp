@@ -1,5 +1,6 @@
 #include "ShellRuntimeAdapter.h"
 
+#include "../app/lcn/WindowRestart.h"
 #include "../app/lcn/WorkerThreads.h"
 
 #include <QDebug>
@@ -596,25 +597,19 @@ void ShellRuntimeAdapter::restartUiGroupAsync(std::function<void(const QString& 
     QPointer<ShellRuntimeAdapter> self(this);
     logos::lcn::workers::start([self, sock, onNot = std::move(onNot)]() mutable {
         logos::lcn::DaemonCtlClient ctl(sock);
-        std::string err;
-        std::optional<logos::lcn::StopGroupResult> res;
-        bool noAnswer = false;
-        for (const bool force : {false, true}) {
+        const auto r = logos::lcn::restartWindow([&ctl](bool force, std::string* error, bool* noAnswer) {
             logos::lcn::StopGroupRequest req;
             req.group = kUiHostGroup;
             req.force = force;
             req.deadline_ms = force ? 5000u : 10000u;
             req.start_again = true;   // on both: logosd starts nothing while the old window's program still runs
-            err.clear();
-            res = ctl.stopGroup(req, &err, 25000, &noAnswer);
-            if (!res || res->host_ended) break;
-        }
-        const std::string why = !res ? err : res->not_ready;
-        qWarning().noquote() << "basecamp_shell: the window's restart by logosd:" << QString::fromStdString(why.empty() ? "asked for" : why);
-        if (!self || (res && res->started_again.value_or(false))) return;
+            return ctl.stopGroup(req, error, 25000, noAnswer);
+        });
+        qWarning().noquote() << "basecamp_shell: the window's restart by logosd:" << QString::fromStdString(r.why.empty() ? "asked for" : r.why);
+        if (!self || r.started) return;
         QMetaObject::invokeMethod(
             self.data(),
-            [self, onNot = std::move(onNot), why = QString::fromStdString(why), noAnswer]() {
+            [self, onNot = std::move(onNot), why = QString::fromStdString(r.why), noAnswer = r.noAnswer]() {
                 if (self && onNot && !self->m_shuttingDown.load(std::memory_order_acquire)) onNot(why, noAnswer);
             },
             Qt::QueuedConnection);

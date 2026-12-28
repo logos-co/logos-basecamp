@@ -66,8 +66,8 @@ step by step by hand — plus how to run the automated verification suites.
    `module create`, `D1` `module configure-install`, `Option A2` `module grant-provider <view> <backend>`), issues
    least-privilege `<app>_backend -> <protocol>` / `consent_prompt` / narrowed `intents_module` / 5 read-only
    `blockchain` method grants online via `logosctl grant issue --contract @file.lcnbd --method ...`, and on Form B
-   (macOS & Linux `--form-b`) admits all 6 views to group `"ui"` (`logosctl group admit ui`) and performs one clean
-   `--relaunch-ui-group` + `group stop ui` cycle. Each `[GRANT]` line names the grants that were made. In a session
+   (macOS & Linux `--form-b`) admits all 6 views to group `"ui"` (`logosctl group admit ui`) and restarts it once
+   (`logosctl group stop ui --start-again`). Each `[GRANT]` line names the grants that were made. In a session
    with a node a contract that is missing ends the script; with `--apps-only` the line names what the session lacks.
 
 The script stops what it started when it does not get to its end (an error, Ctrl+C): `lcn-node`, and `logosd` with the
@@ -205,7 +205,7 @@ chmod 0600 "$SESS/state/local-store/"*
   `configure-module-install`, and `Option A2` `grant-provider-access` from `<app>_view` to `<app>_backend`).
 - **On Form B (macOS, Windows, Linux `.#app-form-b`):** The install admits `<app>_view` to group `"ui"` (`D2`
   `admit-group-member`, `G1476`). A window that was started before the install cannot take the app yet: opening it says
-  that the window has to restart (**`WindowRestartDialog`**, "Not now" or "Restart window"). The yes restarts only group `"ui"` via `LogosBasecamp --relaunch-ui-group` (on Windows `logosd` does it, G1474), keeping `logosd` and running backends alive.
+  that the window has to restart (**`WindowRestartDialog`**, "Not now" or "Restart window"). After the yes `logosd` restarts group `"ui"` alone (G1474), and running backends stay alive.
 - **Inspect & modify live state without restarting `logosd`:**
   ```bash
   ./out-basecamp/bin/logosctl --session-dir "$SESS" status

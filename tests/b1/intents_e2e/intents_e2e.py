@@ -524,9 +524,9 @@ def nobody_helps():
         return
     program, note = APP + "/bin/LogosBasecamp", os.path.join(WORK, "asked-for-help")
     os.rename(program, program + ".away")
-    with open(program, "w", opener=lambda path, flags: os.open(path, flags, 0o755)) as f:
-        f.write(f"#!/bin/sh\necho \"$@\" >> '{note}'\n")
     try:
+        with open(program, "w", opener=lambda path, flags: os.open(path, flags, 0o755)) as f:
+            f.write(f"#!/bin/sh\necho \"$@\" >> '{note}'\n")
         yield
         assert not os.path.exists(note), "the window asked another program to start it: " + open(note).read()
     finally:

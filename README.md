@@ -118,7 +118,6 @@ Options:
   --no-wait-window            Skip wait_window RPC after daemon ready
   --start-fresh <module>      Give up the former state of this built-in part, when an update cannot find it
   --config-only               Write daemon-config.cbor & trust.cbor and exit 0
-  --relaunch-ui-group         Wait for group "ui" stop, start shell, wait_window, open link
   --help, -h                  Show this help
 ```
 

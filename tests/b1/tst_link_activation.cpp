@@ -14,6 +14,7 @@
 #include "DaemonConfigBuilder.h"
 #include "LinkDelivery.h"
 #include "../app/lcn/DaemonCtlClient.h"
+#include "../app/lcn/WindowRestart.h"
 
 #include <logos/sdk/cbor.hpp>
 
@@ -1094,6 +1095,50 @@ void testD2CtlWireRoundTrips() {
     std::cout << "[PASS] testD2CtlWireRoundTrips\n";
 }
 
+// The window's restart (WindowRestart.h): what it asks logosd for, and when it asks again [G1474].
+void testWindowRestart() {
+    using logos::lcn::StopGroupResult;
+    struct Reply { std::optional<StopGroupResult> result; std::string error; bool noAnswer = false; };
+    const auto answer = [](bool ended, std::optional<bool> started, std::string notReady = {}) {
+        StopGroupResult r;
+        r.host_ended = ended;
+        r.started_again = started;
+        r.not_ready = std::move(notReady);
+        return Reply{r, {}, false};
+    };
+    const auto run = [](std::vector<Reply> replies, std::vector<bool> asked) {
+        std::vector<bool> forces;
+        const auto r = logos::lcn::restartWindow([&](bool force, std::string* error, bool* noAnswer) {
+            assert(forces.size() < replies.size());
+            const Reply& reply = replies[forces.size()];
+            forces.push_back(force);
+            *error = reply.error;
+            *noAnswer = reply.noAnswer;
+            return reply.result;
+        });
+        assert(forces == asked);
+        return r;
+    };
+    auto r = run({answer(true, true)}, {false});
+    assert(r.started && !r.noAnswer && r.why.empty());
+    r = run({answer(false, false, "still runs"), answer(true, true)}, {false, true});
+    assert(r.started && r.why.empty());
+    // An app that does not take the usual stop: others may have ended, so it goes on by force.
+    r = run({Reply{std::nullopt, "stop_module of a_view failed"}, answer(true, true)}, {false, true});
+    assert(r.started && !r.noAnswer && r.why.empty());
+    // Refused as a whole, by an older logosd for one.
+    r = run({Reply{std::nullopt, "unknown field"}, Reply{std::nullopt, "unknown field"}}, {false, true});
+    assert(!r.started && !r.noAnswer && r.why == "unknown field");
+    // logosd may still do it, so nothing is asked a second time.
+    r = run({Reply{std::nullopt, "timed out", true}}, {false});
+    assert(!r.started && r.noAnswer && r.why == "timed out");
+    // The window's program ended, and the new one did not start.
+    r = run({answer(true, false, "no such module")}, {false});
+    assert(!r.started && !r.noAnswer && r.why == "no such module");
+
+    std::cout << "[PASS] testWindowRestart\n";
+}
+
 void testWindowsFormBDaemonConfig() {
     // [WS6-4, G1127, G1129, G1135, G998, O11] Windows Form B `"ui"` group + explicit `"plain"` host!
     logos::launcher::DaemonConfigSpec spec;
@@ -1437,6 +1482,7 @@ int main(int argc, char** argv) {
     testBuiltInBackendsReachTheShell();
     testNamesOfAnUpdatedSession();
     testFormBMacOSDaemonConfigAndD2HostGroup();
+    testWindowRestart();
     testWindowsFormBDaemonConfig();
     testLinuxFormBDaemonConfig();
     testD2CtlWireRoundTrips();

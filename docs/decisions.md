@@ -449,12 +449,14 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     name that is older than a minute, and does with it what a `basecamp://app/` link does: it opens an app that is installed and
     allowed, and is never a yes.
   - The dialog says before the yes, on every system, that the window closes and comes back, and what to do if it does not.
-  - Where `logosd` refuses, nothing is stopped: the window stays, the file goes, and the window says why and what to do. Where no answer
-    comes, the window may still be stopped: the file stays, and the window says that.
+  - Where an app does not take the usual stop, `logosd` ends that request with an error, and other apps may have ended by then. So the shell
+    asks by force after every answer that left the window's program running. If that is refused too, the window stays, the file goes, and the
+    window says why and what to do. Where no answer comes, the window may still be stopped: the file stays, and the window says that.
   - It is the same on every system, and the helper is gone. So nobody but `logosd` starts the window here, and it does so once it has seen the
     old program end. Where the window gets no answer, nothing else would help: `logosd` does the restart without the caller, or does not run.
 - **Limits.** Somebody who starts Basecamp by hand in the moment of the restart can still be faster than `logosd`'s look: `stop-group` waits
-  for a group without a program, not for the end of the one that it stopped. The window closes once more then, and `logosd` starts it again.
+  for a group without a program, not for the end of the one that it stopped. The window closes once more then, and `logosd` starts it again,
+  without the app: the window in between took the file.
   Whether the new window comes to the front is Windows' decision; the old one gives its right to do so away before it ends. With an
   older `logosd`, which does not know the option, the window stays and says so. Once the old window has ended nobody can say that the new one
   did not start: the notice before the restart did, and `logs/logosd.log` has the reason. Who then starts Basecamp by hand after more than
