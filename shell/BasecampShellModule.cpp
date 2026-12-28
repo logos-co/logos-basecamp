@@ -56,7 +56,6 @@
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
-#include <QProcess>
 #include <QSet>
 #include <QSettings>
 #include <QStyleHints>
@@ -389,7 +388,6 @@ public:
                      QWidget* parentWindow,
                      const lcn_trusted_qt_host_v1_t* hostTable,
                      QString sessionDir,
-                     QString userDir,
                      std::shared_ptr<QString> restartedFor,
                      ClaimedViewFn onClaimed,
                      QObject* parent = nullptr)
@@ -400,7 +398,6 @@ public:
           m_parentWindow(parentWindow),
           m_hostTable(hostTable),
           m_sessionDir(std::move(sessionDir)),
-          m_userDir(std::move(userDir)),
           m_restartedFor(std::move(restartedFor)),
           m_onClaimed(std::move(onClaimed)) {}
 
@@ -665,9 +662,9 @@ private:
         dlg->open();
     }
 
-#if defined(LOGOS_RESTART_BY_LOGOSD)
-    // On Windows the core ends every program that was started from the window when the window's own ends, a helper of the launcher
-    // too. So logosd starts the window again, and the name of the app goes from this window to the next one in a file.
+    // logosd stops the group and starts it again, on every system [G1474]. A program of ours that starts the window as soon as the old
+    // one is gone can be faster than logosd's look at the group, which then ends the new window for the old one, and on Windows core
+    // ends such a program with the window. The name of the app goes from this window to the next one in a file.
     void restartWindow() {
         const std::filesystem::path session = logos::lcn::pathOf(m_sessionDir);
         if (!m_appName.isEmpty() &&
@@ -697,27 +694,6 @@ private:
                                          .arg(self->m_appName, why));
         });
     }
-#else
-    // [B1B-R4] `stop-group("ui")` is an operator stop, so `logosd` will NOT auto-restart `"shell"`. Spawn detached
-    // `LogosBasecamp --relaunch-ui-group` BEFORE calling `stop-group("ui")` so the launcher polls until `!host_alive`,
-    // restarts `"shell"`, waits for the window, and opens the app. The file only tells the next window which app that was.
-    void restartWindow() {
-        if (!logos::lcn::leaveToReopen(logos::lcn::pathOf(m_sessionDir), m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(),
-                                       &logos::lcn::writeWhole))
-            qWarning().noquote() << "basecamp_shell: the next window is not told that it was restarted for" << m_appName;
-        const QString launcher = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LogosBasecamp"));
-        QStringList args{QStringLiteral("--relaunch-ui-group"), QStringLiteral("--session-dir"), m_sessionDir};
-        if (!m_userDir.isEmpty()) args << QStringLiteral("--user-dir") << m_userDir;
-        args << LinkUrl::forApp(m_appName);
-        if (!QProcess::startDetached(launcher, args)) {
-            (void)logos::lcn::takeToReopen(logos::lcn::pathOf(m_sessionDir), 0);   // it goes, unread
-            qWarning().noquote() << "basecamp_shell: the restart helper does not start:" << launcher;
-            fail(QStringLiteral("Logos Basecamp could not restart its window. Quit Logos Basecamp and start it again to open %1.").arg(m_appName));
-            return;
-        }
-        m_runtime->stopUiGroupAsync(/*forceFallback=*/true);
-    }
-#endif
 
     void startAdmittedView() {
         if (!m_runtime || !m_formB) return;
@@ -787,7 +763,6 @@ private:
     QPointer<QWidget> m_parentWindow;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QString m_sessionDir;
-    QString m_userDir;
     std::shared_ptr<QString> m_restartedFor;   // the app that this window was restarted for: the window's, one for all its hosts
     SharedWindowOpening m_opening;
     ClaimedViewFn m_onClaimed;
@@ -1169,7 +1144,6 @@ private:
                     m_window.get(),
                     m_hostTable,
                     QString::fromStdString(m_config.session_dir),
-                    QString::fromStdString(m_config.user_dir),
                     m_restartedFor,
                     [this](const QString& appName, const QString& mod, const QString& inst,
                            const QString& backendMod, const QString& backendInst) {
@@ -1536,11 +1510,9 @@ private:
         if (const auto app = logos::lcn::takeToReopen(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)),
                                                       QDateTime::currentMSecsSinceEpoch())) {
             *m_restartedFor = QString::fromStdString(*app);
-#if defined(LOGOS_RESTART_BY_LOGOSD)   // elsewhere the helper that started this window gives it the link
             m_window->restoreWindow();
             if (const auto [ok, why] = handleLinkUrlOnGui(LinkUrl::forApp(QString::fromStdString(*app)).toStdString()); !ok)
                 qWarning().noquote() << "basecamp_shell: the app that the window was restarted for does not open:" << QString::fromStdString(why);
-#endif
         }
 
         // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).

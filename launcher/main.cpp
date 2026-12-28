@@ -22,7 +22,6 @@
 #include "SessionCommands.h"
 #include "StartupNotice.h"
 #include "SystemText.h"
-#include "lcn/DaemonCtlClient.h"
 
 #include <lcn/stubcheck.h>
 
@@ -551,7 +550,6 @@ void printUsage() {
         << "  --no-wait-window            Skip wait_window RPC after daemon ready\n"
         << "  --start-fresh <module>      Give up the former state of this built-in part, when an update cannot find it\n"
         << "  --config-only               Write daemon-config.cbor & trust.cbor and exit 0\n"
-        << "  --relaunch-ui-group         Wait for group \"ui\" stop, start shell, wait_window, open link\n"
         << "  --help, -h                  Show this help\n";
 }
 
@@ -601,7 +599,6 @@ static int startBasecamp(const std::vector<std::string>& args) {
     bool newInstance = false;
     bool noWaitWindow = false;
     bool configOnly = false;
-    bool relaunchUiGroupMode = false;
     std::uint32_t timeoutMs = 30000u;
     std::string linkUrl;
     std::set<std::string> startFresh;
@@ -655,8 +652,6 @@ static int startBasecamp(const std::vector<std::string>& args) {
             startFresh.insert(needNext("--start-fresh"));
         } else if (arg == "--config-only") {
             configOnly = true;
-        } else if (arg == "--relaunch-ui-group") {
-            relaunchUiGroupMode = true;
         } else if (arg == "--timeout-ms") {
             timeoutMs = static_cast<std::uint32_t>(std::strtoul(needNext("--timeout-ms").c_str(), nullptr, 10));
         } else if (arg.rfind("-psn_", 0) == 0) {
@@ -675,7 +670,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
 #if defined(__APPLE__)
     // [B1-B, G1269] Capture cold-start `kAEGetURL` (`basecamp://`) delivered by LaunchServices
     // when opened as a `.app` bundle, so it is delivered via stdin (`url=@-`) before exiting.
-    if (linkUrl.empty() && !configOnly && !relaunchUiGroupMode &&
+    if (linkUrl.empty() && !configOnly &&
         !logos::launcher::environmentVariable("LOGOS_LAUNCHER_NO_AE")) {
         if (auto aeUrl = logos::launcher::captureMacColdStartUrl(150)) {
             linkUrl = std::move(*aeUrl);
@@ -742,52 +737,6 @@ static int startBasecamp(const std::vector<std::string>& args) {
     const fs::path shareDir = shareRoot / "logos-basecamp";
     const fs::path contractsDir = shareDir / "contracts";
 
-    // [B1B-R4] Detached relaunch helper invoked by `FormBSurfaceHost` after the yes in
-    // `WindowRestartDialog`, before it calls `stop-group("ui")`: polls `host-groups("ui")`
-    // until `!host_alive`, starts `"shell"`, calls `wait_window`, and opens the app.
-    if (relaunchUiGroupMode) {
-        if (!fs::exists(logosctlPath)) {
-            logFailure(sessionDir, "relaunch-ui-group: missing logosctl at " + logosctlPath.string(), true);
-            return 1;
-        }
-        const auto linkMetaTxt = readFileText(contractsDir / "basecamp_shell_link_meta.json");
-        const auto linkRootHex = linkMetaTxt ? extractJsonStringField(*linkMetaTxt, "contract_root") : std::nullopt;
-        if (!linkRootHex) {
-            logFailure(sessionDir, "relaunch-ui-group: missing basecamp_shell_link_meta.json", true);
-            return 1;
-        }
-        const std::string ctlSock = (fs::path(sessionDir) / "run" / "logosctl.sock").string();
-        logos::launcher::RelaunchUiGroupSpec rSpec;
-        rSpec.logosctlPath = logosctlPath.string();
-        rSpec.sessionDir = sessionDir;
-        rSpec.shell.linkRootHex = *linkRootHex;
-        if (const auto mark = logos::launcher::RenewSession(sessionDir, logosctlPath.string(), {}).mark())
-            rSpec.shell = {mark->linkRoot, mark->names.present("shell")};
-        rSpec.linkUrl = linkUrl;
-        rSpec.stopWaitMs = 15000u;
-        rSpec.waitWindowTimeoutMs = timeoutMs;
-        std::string relaunchErr;
-        const bool ok = logos::launcher::relaunchUiGroup(
-            rSpec,
-            [ctlSock](bool* queryOk, std::string* errOut) -> bool {
-                logos::lcn::DaemonCtlClient ctl(ctlSock);
-                std::string err;
-                auto res = ctl.hostGroups("ui", &err, 5000);
-                if (!res) {
-                    if (queryOk) *queryOk = false;
-                    if (errOut) *errOut = err;
-                    return true;
-                }
-                if (queryOk) *queryOk = true;
-                return !res->groups.empty() && res->groups.front().host_alive;
-            },
-            &relaunchErr);
-        if (!ok) {
-            logFailure(sessionDir, "relaunch-ui-group failed: " + logos::launcher::messageOf(relaunchErr), true);
-            return 1;
-        }
-        return 0;
-    }
 #if defined(__APPLE__)
     // Inside `LogosBasecamp.app/Contents/MacOS/LogosBasecamp`, `shell-digest.json` lives in
     // `Contents/Resources/shell-digest.json` (sealed by sign-hash-write-sign `[G1270]`),

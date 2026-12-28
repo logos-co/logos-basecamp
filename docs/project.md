@@ -122,16 +122,13 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
 `LogosBasecamp` is a small native executable that never links `basecamp_shell` or `main_ui`:
 
 - Parses CLI flags (`--session-dir`, `--user-dir`, `--node-mode`, `--development-trust`, `--intents-attention`,
-  `--remote-endpoint`, `--remote-node-name`, `--remote-runtime-id`, `--relaunch-ui-group`, `--config-only`, `--start-fresh`,
+  `--remote-endpoint`, `--remote-node-name`, `--remote-runtime-id`, `--config-only`, `--start-fresh`,
   `--width`, `--height`, `--timeout-ms`, and optional `basecamp://` URL).
 - Generates `daemon-config.cbor` (and `trust.cbor`) via `DaemonConfigBuilder` (configuring Form A or Form B host
   groups, `disclaim_responsibility` on `"qt-host"` for macOS, `WAYLAND_DISPLAY` / Wayland-only `QT_QPA_PLATFORM`
   stripping on Linux Form B, bundled packages, and explicit grants).
 - Starts or attaches to `logosd`, starts `basecamp_shell` (`module start basecamp_shell --instance shell`), delivers
   any `basecamp://` link via `LinkDelivery` (`logosctl call ... url=@-`), and exits once the shell window is ready.
-- Handles `--relaunch-ui-group` on Form B platforms so `basecamp_shell` can atomically restart the `"ui"` host group
-  for an app that is new to the running window, without disturbing `logosd` or running backend modules. Not used on Windows, where the
-  helper would end with the window: `logosd` starts the group again (G1474).
 
 ### 2. Shell Module (`shell/` + `app/`)
 
@@ -150,7 +147,7 @@ Every desktop build ships 8 multi-module Q5 `.lgx` apps:
     socketpair and enforces `wl_shm` `SIGBUS` handling and trusted-dialog keyboard focus revocation.
   - In **Form B**, queries `getExecutionSummaryPackageAsync` (fail-closed) and `queryUiGroupAsync`, runs `D2`
     `admit-group-member` for an installed view that is no member yet (G1476), shows `WindowRestartDialog` where the running window is
-    older than the app, restarts it with a detached `LogosBasecamp --relaunch-ui-group` (on Windows `stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
+    older than the app, has `logosd` restart it (`stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
     (`Qt::DirectConnection`) before releasing `FormBSurfaceHandle`.
 - **`ViewPackageVerifier`, `StoreOrder`, `UninstallOrder`:** Validates Q5 `.lgx` packages prior to installation
   (format-1 stub hash, `QmlChecker`, refusal of package defaults for `qt_view.config`) and performs confirmed installs

@@ -155,9 +155,6 @@ public:
     void admitUiGroupMemberAsync(
         const logos::lcn::AdmitGroupMemberRequest& req,
         std::function<void(bool ok, std::optional<logos::lcn::AdmitGroupMemberResult> res, const QString& err)> onGui);
-    void stopUiGroupAsync(
-        bool forceFallback = true,
-        std::function<void(bool ok, std::optional<logos::lcn::StopGroupResult> res, const QString& err)> onGui = {});
     // The window's own restart by logosd (StopGroupRequest::start_again). This process ends with it, so `onNot` hears only of one
     // that did not happen, or, with `mayStillCome`, of one that logosd gave no answer about.
     void restartUiGroupAsync(std::function<void(const QString& why, bool mayStillCome)> onNot);

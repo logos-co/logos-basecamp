@@ -9,6 +9,7 @@ PATH. On Windows it is the computer's own, so somebody has to be logged in with 
 There the package is used where it is, as the installer put it.
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
+import contextlib
 import gzip
 import json
 import os
@@ -514,6 +515,24 @@ def let_in_by_its_opening():
     answer(RESTART, "no")
 
 
+@contextlib.contextmanager
+def nobody_helps():
+    """logosd alone starts the window again [G1474]. A program of the package that starts it too can be too early: logosd then ends the
+    new window for the old one, now and then. So here the package's own program only notes that it was asked for."""
+    if WINDOWS:   # the package is the real one, and core ends such a program with the window
+        yield
+        return
+    program, note = APP + "/bin/LogosBasecamp", os.path.join(WORK, "asked-for-help")
+    os.rename(program, program + ".away")
+    with open(program, "w", opener=lambda path, flags: os.open(path, flags, 0o755)) as f:
+        f.write(f"#!/bin/sh\necho \"$@\" >> '{note}'\n")
+    try:
+        yield
+        assert not os.path.exists(note), "the window asked another program to start it: " + open(note).read()
+    finally:
+        os.replace(program + ".away", program)
+
+
 def opens_after_a_restart():
     """A new app and the window that is older than it: "Not now" leaves everything as it is, "Restart window" opens the app."""
     host = window_group()["host_pid"]
@@ -526,10 +545,14 @@ def opens_after_a_restart():
         let_in_by_its_opening()
         assert window_group()["host_pid"] == host, "the window was started again without a yes"
 
-    shown(RESTART, "the notice", open_app())
-    answer(RESTART, "yes")
-    until(60, "the app in the window that was started again",
-          lambda: (g := window_group())["host_alive"] and g["host_pid"] != host and runs("basecamp_shell") and runs(SHIPPED_VIEW), every=0.3)
+    again = "host-group: stop-group ui started shell again"
+    before = shell_log().count(again)
+    with nobody_helps():
+        shown(RESTART, "the notice", open_app())
+        answer(RESTART, "yes")
+        until(60, "the app in the window that was started again",
+              lambda: (g := window_group())["host_alive"] and g["host_pid"] != host and runs("basecamp_shell") and runs(SHIPPED_VIEW), every=0.3)
+    until(20, "logosd says that it started the window", lambda: shell_log().count(again) == before + 1, every=0.3)
     ui = window_group()
     assert admitted() == [(SHIPPED_VIEW, signer_and_root()[0])], ui
     assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and not sheets(RESTART), ui

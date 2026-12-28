@@ -471,6 +471,33 @@ def test():
             with running(session, APP):
                 remove(session, FIRST)
 
+    @step("an app that is new to the window: logosd starts the window again, and that one opens the app [G1474]")
+    def _(session):
+        prepared(session)
+        with running(session, APP):
+            def window():
+                return next((g for g in result(session, "group", "ls")["groups"] if g["name"] == "ui"), None)
+            if not window():
+                print("   no app shares the window's program in this package")
+                return
+            install(session, FIRST)
+            due = NAME + " opens after a restart of the window"
+            clicks(session)
+            until(30, "the notice", lambda: shell_said(session, due) == 1, every=0.3)
+            # No person is here for the notice. After "Restart window" the shell does these two things.
+            app, host = NAME.encode(), window()["host_pid"]
+            loads = f'Loading UI module: "{NAME}"'
+            before = shell_said(session, loads)
+            with open(session.dir + "/open-after-restart.cbor", "xb", opener=lambda f, flags: os.open(f, flags, 0o600)) as f:
+                f.write(b"\xa2\x63app" + bytes([0x60 + len(app)]) + app + b"\x65at_ms\x1b" + int(time.time() * 1000).to_bytes(8, "big"))
+            answer = result(session, "group", "stop", "ui", "--start-again")
+            assert answer["started_again"] and not answer["forced"], answer
+            assert window()["host_alive"] and window()["host_pid"] != host, window()
+            until(40, "the new window opens the app", lambda: shell_said(session, loads) == before + 1, every=0.3)
+            until(40, "its modules run", lambda: all(of(session, m)["state"] == "ready" for m in (VIEW, BACKEND)), every=0.3)
+            assert shell_said(session, due) == 1, "the new window asks for the same restart"
+            assert not os.path.exists(session.dir + "/open-after-restart.cbor")
+
 
 if __name__ == "__main__":
     sys.exit(main(test))

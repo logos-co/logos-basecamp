@@ -1094,80 +1094,6 @@ void testD2CtlWireRoundTrips() {
     std::cout << "[PASS] testD2CtlWireRoundTrips\n";
 }
 
-void testRelaunchUiGroupFlow() {
-    // [B1B-R4] Verify `--relaunch-ui-group` polls `host-groups("ui")` until `!host_alive`,
-    // then starts `"shell"`, calls `wait_window`, and delivers `basecamp://app/<pkg>` strictly on stdin!
-    const std::string linkRoot(64, 'a');
-    logos::launcher::RelaunchUiGroupSpec spec;
-    spec.logosctlPath = "/opt/basecamp/bin/logosctl";
-    spec.sessionDir = "/tmp/b1b-relaunch-sess";
-    spec.shell.linkRootHex = linkRoot;
-    spec.linkUrl = "basecamp://app/logos-storage-ui";
-    spec.stopWaitMs = 2000u;
-    spec.pollIntervalMs = 5u;
-    spec.waitWindowTimeoutMs = 5000u;
-
-    int polls = 0;
-    auto probe = [&](bool* queryOk, std::string*) -> bool {
-        if (queryOk) *queryOk = true;
-        ++polls;
-        return polls < 3;  // host_alive = true, true, false
-    };
-
-    std::vector<logos::launcher::ProcessCommand> recorded;
-    auto runner = [&](const logos::launcher::ProcessCommand& cmd) -> logos::launcher::ProcessResult {
-        recorded.push_back(cmd);
-        logos::launcher::ProcessResult r;
-        r.exitCode = 0;
-        r.stdOut = "{\"status\":\"ok\"}";
-        return r;
-    };
-
-    std::string err;
-    assert(logos::launcher::relaunchUiGroup(spec, probe, &err, runner));
-    assert(polls == 3);
-    assert(recorded.size() == 3);
-    // 1. `logosctl --session-dir ... module start basecamp_shell --instance shell`
-    assert(recorded[0].program == "/opt/basecamp/bin/logosctl");
-    assert(recorded[0].args == (std::vector<std::string>{"--session-dir", "/tmp/b1b-relaunch-sess", "module", "start", "basecamp_shell", "--instance", "shell"}));
-    // 2. `wait_window`
-    assert(std::find(recorded[1].args.begin(), recorded[1].args.end(), "wait_window") != recorded[1].args.end());
-    // 3. `open_link url=@-` with URL strictly in stdin (NEVER in argv!)
-    assert(std::find(recorded[2].args.begin(), recorded[2].args.end(), "open_link") != recorded[2].args.end());
-    assert(std::find(recorded[2].args.begin(), recorded[2].args.end(), "url=@-") != recorded[2].args.end());
-    for (const auto& a : recorded[2].args) {
-        assert(a.find("logos-storage-ui") == std::string::npos);
-    }
-    assert(recorded[2].stdinBytes == "basecamp://app/logos-storage-ui");
-
-    // The shell of a session that an update went over.
-    recorded.clear();
-    polls = 0;
-    spec.shell.instance = "shell_g2";
-    assert(logos::launcher::relaunchUiGroup(spec, probe, &err, runner));
-    assert(recorded.size() == 3 && recorded[0].args.back() == "shell_g2");
-    for (const auto& cmd : recorded) assert(std::find(cmd.args.begin(), cmd.args.end(), "shell") == cmd.args.end());
-
-    // Negative control: if `host_alive` never drops before `stopWaitMs`, relaunch MUST fail closed
-    // without starting `"shell"`!
-    recorded.clear();
-    spec.stopWaitMs = 30u;
-    spec.pollIntervalMs = 5u;
-    std::string timeoutErr;
-    const bool okStuck = logos::launcher::relaunchUiGroup(
-        spec,
-        [](bool* queryOk, std::string*) -> bool {
-            if (queryOk) *queryOk = true;
-            return true;
-        },
-        &timeoutErr, runner);
-    assert(!okStuck);
-    assert(recorded.empty());
-    assert(timeoutErr.find("timed out") != std::string::npos);
-
-    std::cout << "[PASS] testRelaunchUiGroupFlow\n";
-}
-
 void testWindowsFormBDaemonConfig() {
     // [WS6-4, G1127, G1129, G1135, G998, O11] Windows Form B `"ui"` group + explicit `"plain"` host!
     logos::launcher::DaemonConfigSpec spec;
@@ -1514,7 +1440,6 @@ int main(int argc, char** argv) {
     testWindowsFormBDaemonConfig();
     testLinuxFormBDaemonConfig();
     testD2CtlWireRoundTrips();
-    testRelaunchUiGroupFlow();
     testLinkDeliveryStdinOnly();
 #if defined(_WIN32)
     testWindowsPeerSidAuthAndStdinPipe(argv[0]);

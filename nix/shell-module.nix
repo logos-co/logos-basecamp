@@ -22,7 +22,6 @@
 , portable ? false
 , buildStatic ? false
 , useFormB ? false
-, restartByLogosd ? false  # on Linux and macOS for a test alone; on Windows it is always so [G1474]
 }:
 
 let
@@ -84,7 +83,6 @@ stdenv.mkDerivation {
       -DLOGOS_PORTABLE_BUILD=${if portable then "ON" else "OFF"} \
       -DBASECAMP_SHELL_BUILD_STATIC=${if buildStatic then "ON" else "OFF"} \
       -DBASECAMP_LINUX_FORM_B=${if isLinuxFormB then "ON" else "OFF"} \
-      -DBASECAMP_RESTART_BY_LOGOSD=${if restartByLogosd then "ON" else "OFF"} \
       -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${lcnRouteKeeper};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}"

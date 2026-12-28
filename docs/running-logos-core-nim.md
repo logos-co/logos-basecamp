@@ -145,7 +145,7 @@ User Q5 apps are installed as signed multi-module `.lgx` packages through `logos
 2. Install via Basecamp's **Package Manager** or **App Manager**:
    - `ViewPackageVerifier` validates the format-1 view stub digest (`liblcn_stubcheck`), `view.cbor`, and QML resources (`O_NOFOLLOW`) before installation commits.
    - `StoreOrder` installs the package, pins `<app>_backend` (`sandbox` on Linux/macOS, `process` on Windows) and `<app>_view` (`sandbox` on Linux Form A, `process` on Form B), creates both module instances, applies `D1` `configure-module-install` on `<app>_view` (protected `resource_folder` + `"surface"` channel in Form A, zero `host_channels` in Form B), and issues the `Option A2` `grant-provider-access` route grant from `<app>_view` to `<app>_backend`.
-3. **Form B first opening (macOS, Windows, and Linux Form B):** The install itself admits `<app>_view` into host group `"ui"` (`D2` `admit-group-member`, G1476); the yes to the install sheet is the consent. A window that was started before the install cannot take the app yet, so opening it shows **`WindowRestartDialog`** ("Not now" or "Restart window"). The yes relaunches `"ui"` cleanly via `LogosBasecamp --relaunch-ui-group`, on Windows by `logosd` itself (leaving `logosd` and running backends intact). The window closes and comes back with the app open. If it is not back within a minute, start Logos Basecamp again.
+3. **Form B first opening (macOS, Windows, and Linux Form B):** The install itself admits `<app>_view` into host group `"ui"` (`D2` `admit-group-member`, G1476); the yes to the install sheet is the consent. A window that was started before the install cannot take the app yet, so opening it shows **`WindowRestartDialog`** ("Not now" or "Restart window"). After the yes `logosd` stops `"ui"` and starts it again (G1474), and the backends keep running. The window closes and comes back with the app open. If it is not back within a minute, start Logos Basecamp again.
 
 ### Step 4: Launch Basecamp Against a Session
 
@@ -299,7 +299,6 @@ Matches `launcher/main.cpp`:
 | `--no-wait-window` | Skip `basecamp_shell.wait_window` RPC after `logosd` becomes ready |
 | `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" |
 | `--config-only` | Write `daemon-config.cbor` and `trust.cbor` and exit `0` |
-| `--relaunch-ui-group` | Wait for Form B host group `"ui"` to stop, run `logosctl module start basecamp_shell --instance shell`, wait for `wait_window`, and deliver an optional `basecamp://` link. Not used on Windows (G1474) |
 | `--help, -h` | Print CLI usage |
 
 ---
@@ -311,7 +310,7 @@ Matches `launcher/main.cpp`:
 - **View stub rejected at load (`is not on the trusted-native list ... and is not a view stub`):**
   - The format-1 view stub was modified, stripped, or built for a different platform. Rebuild with `lcn-view-kit` (`dontStrip`/`dontPatchELF`/`dontFixDarwinDylibNames`) so the stub bytes match `lcn-viewstub digest`.
 - **Form B third-party view refuses to start:**
-  - Basecamp starts a view only as a member of host group `"ui"`. The install admits it, and opening the app does so if the install could not (G1476). A running window that is older than that needs a `"ui"` group restart (`--relaunch-ui-group`; on Windows `logosctl group stop ui --start-again` does the same by hand). Inspect group state with `logosctl --session-dir <dir> group ls ui`.
+  - Basecamp starts a view only as a member of host group `"ui"`. The install admits it, and opening the app does so if the install could not (G1476). A running window that is older than that needs a `"ui"` group restart (by hand: `logosctl --session-dir <dir> group stop ui --start-again`). Inspect group state with `logosctl --session-dir <dir> group ls ui`.
 - **Keeping an app out of the window:**
   - `logosctl group remove ui <app>_view` does not: opening the app, by a link too, admits it again. Give a deny rule, or uninstall the app.
 - **macOS or Windows `unix socket path too long` errors:**

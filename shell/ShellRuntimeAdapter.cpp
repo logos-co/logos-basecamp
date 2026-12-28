@@ -591,41 +591,6 @@ void ShellRuntimeAdapter::admitUiGroupMemberAsync(
     });
 }
 
-void ShellRuntimeAdapter::stopUiGroupAsync(
-    bool forceFallback,
-    std::function<void(bool ok, std::optional<logos::lcn::StopGroupResult> res, const QString& err)> onGui) {
-    const std::string sock = m_ctl.socketPath();
-    QPointer<ShellRuntimeAdapter> self(this);
-    logos::lcn::workers::start([self, sock, forceFallback, onGui = std::move(onGui)]() mutable {
-        logos::lcn::DaemonCtlClient ctl(sock);
-        logos::lcn::StopGroupRequest stopReq;
-        stopReq.group = kUiHostGroup;
-        stopReq.force = false;
-        stopReq.deadline_ms = 10000u;
-        std::string err;
-        auto res = ctl.stopGroup(stopReq, &err, 15000);
-        if (forceFallback && (!res || !res->host_ended)) {
-            logos::lcn::StopGroupRequest forceReq;
-            forceReq.group = kUiHostGroup;
-            forceReq.force = true;
-            forceReq.deadline_ms = 5000u;
-            err.clear();
-            res = ctl.stopGroup(forceReq, &err, 10000);
-        }
-        const bool ok = res.has_value();
-        const QString qErr = QString::fromStdString(err);
-        if (!self) return;
-        QMetaObject::invokeMethod(
-            self.data(),
-            [self, onGui = std::move(onGui), ok, res = std::move(res), qErr]() mutable {
-                if (self && onGui && !self->m_shuttingDown.load(std::memory_order_acquire)) {
-                    onGui(ok, std::move(res), qErr);
-                }
-            },
-            Qt::QueuedConnection);
-    });
-}
-
 void ShellRuntimeAdapter::restartUiGroupAsync(std::function<void(const QString& why, bool mayStillCome)> onNot) {
     const std::string sock = m_ctl.socketPath();
     QPointer<ShellRuntimeAdapter> self(this);

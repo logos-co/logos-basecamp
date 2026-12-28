@@ -211,7 +211,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 - **Decision:**
   - Extended `app/lcn/DaemonCtlClient.{h,cpp}` with all 5 `D2` group control operations matching `logosd-nim` `ctl.cddl`: `admit-group-member`, `remove-group-member`, `stop-group`, `host-groups`, and `clear-group-quarantine`.
   - Updated `launcher/DaemonConfigBuilder.{h,cpp}` to emit Form B `host_groups: [{ name: "ui", placement: "process", program: "qt-host", bootstrap_member: "shell", allow_solo_fallback: false, allow_runtime_admission: <pm.allowRuntimePins>, controls: ["host-ambient"], members: [{ module: "basecamp_shell", bootstrap_digest: <shellDigest> }, <built-in views>], recovery: { mode: "bootstrap-only" } }]` on macOS (`!spec.isLinux` / `spec.useFormBGroup`), fix `!spec.isLinux` built-in Q5 views (zero `host_channels`, zero `qt-view-host`, `process` + `qt-host` + `resource_folders` + `host-ambient`), set `disclaim_responsibility: true` on macOS, switch `permissions.profile` to `v2` on non-Linux, and add `host_groups: ["ui"]` to `"shell"`'s CA `module-execution` rule (`D2-C1`).
-  - Added `launcher/macos_launcher.{h,mm}` (AppKit cold-start `kAEGetURL` capture, `-psn_*` filtering, `NSAlert` startup-failure dialog, clean launcher exit), resolved `Contents/Resources/shell-digest.json` and `Contents/Resources/share/` (`B1B-R3a`) inside `.app`, added `--relaunch-ui-group` detached relaunch mode (`B1B-R4`: polls `host-groups("ui")` until `!host_alive`, starts `"shell"`, calls `wait_window`, and delivers optional `basecamp://app/<pkg>` on stdin), and applied `b2-wave3-integration-code-review.md` §3 polish in `launcher/main.cpp` (non-throwing `fs::canonical(..., ec)` + fail-closed startup diagnostics on unreadable `logos_package_manager.lcnbd` / `lcn_NS_storage_fetch.lcnbd`).
+  - Added `launcher/macos_launcher.{h,mm}` (AppKit cold-start `kAEGetURL` capture, `-psn_*` filtering, `NSAlert` startup-failure dialog, clean launcher exit), resolved `Contents/Resources/shell-digest.json` and `Contents/Resources/share/` (`B1B-R3a`) inside `.app`, added `--relaunch-ui-group` detached relaunch mode (taken out again by G1474; `B1B-R4`: polls `host-groups("ui")` until `!host_alive`, starts `"shell"`, calls `wait_window`, and delivers optional `basecamp://app/<pkg>` on stdin), and applied `b2-wave3-integration-code-review.md` §3 polish in `launcher/main.cpp` (non-throwing `fs::canonical(..., ec)` + fail-closed startup diagnostics on unreadable `logos_package_manager.lcnbd` / `lcn_NS_storage_fetch.lcnbd`).
 - **Status:** built & verified (`tst_link_activation` Form B/D2 wire & `--relaunch-ui-group` suite + planted negative control NC 2 + `clang++ -x objective-c++ -fsyntax-only -fobjc-arc` on `macos_launcher.mm`).
 
 ### G1273: Stage B1-B `TrustedWindowShareDialog`, `FormBViewManager`, `FormBSurfaceHost`, and `stop-group("ui")` Quit
@@ -432,11 +432,15 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   usual account made. The test says which it leaves out.
 - **Status:** built.
 
-### G1474: On Windows, `logosd` starts the window again after an app was let into it
-- **Kind:** decision (planning, 2026-12-28, after Fable's reading of the way) · **Specs:** none. `logosd`'s part is in its `docs/DAEMON.md`.
-- **Why:** an app that a person lets share the window is loaded when the window starts, so the window has to restart. The helper that did
-  it (`LogosBasecamp --relaunch-ui-group`) is a child of the window's own program, and on Windows core ends all of a host's children with
-  it. So the window closed and did not come back.
+### G1474: `logosd` starts the window again after an app was let into it
+- **Kind:** decision (planning, 2026-12-28, after Fable's reading of the way; the same day for every system) · **Specs:** none. `logosd`'s part is
+  in its `docs/DAEMON.md`.
+- **Why:** an app that a person lets share the window is loaded when the window starts, so the window has to restart. A helper did
+  it (`LogosBasecamp --relaunch-ui-group`): it waited until the group had no program and started the window. That failed in two ways, and the
+  window closed and did not come back:
+  - On Windows core ends all of a host's children with it, and the helper was a child of the window's own program.
+  - On Linux and macOS the helper could be faster than `logosd`, which waited for the same moment, looking every 25 ms. On a busy computer it
+    did not see the group without a program, and at its deadline it ended the new window by force.
 - **Decision.**
   - The shell asks `logosd` to stop the group `ui` and to start its first member again (`stop-group` with `start_again`), first
     in the usual way and, if the window's program does not end, by force. `logosd` goes on when the asking window is gone.
@@ -447,8 +451,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - The dialog says before the yes, on every system, that the window closes and comes back, and what to do if it does not.
   - Where `logosd` refuses, nothing is stopped: the window stays, the file goes, and the window says why and what to do. Where no answer
     comes, the window may still be stopped: the file stays, and the window says that.
-  - Linux and macOS keep the helper for now. The build option `BASECAMP_RESTART_BY_LOGOSD` takes the new way there, for the tests.
-- **Limits.** Whether the new window comes to the front is Windows' decision; the old one gives its right to do so away before it ends. With an
+  - It is the same on every system, and the helper is gone. So nobody but `logosd` starts the window here, and it does so once it has seen the
+    old program end. Where the window gets no answer, nothing else would help: `logosd` does the restart without the caller, or does not run.
+- **Limits.** Somebody who starts Basecamp by hand in the moment of the restart can still be faster than `logosd`'s look: `stop-group` waits
+  for a group without a program, not for the end of the one that it stopped. The window closes once more then, and `logosd` starts it again.
+  Whether the new window comes to the front is Windows' decision; the old one gives its right to do so away before it ends. With an
   older `logosd`, which does not know the option, the window stays and says so. Once the old window has ended nobody can say that the new one
   did not start: the notice before the restart did, and `logs/logosd.log` has the reason. Who then starts Basecamp by hand after more than
   a minute gets the window without the app, and opens it with one click.

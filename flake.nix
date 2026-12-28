@@ -523,16 +523,6 @@
             useFormB = true;
           };
 
-          # For the test of the window's restart by logosd, which only Windows has as its own way [G1474].
-          shellModuleFormBRestart = import ./nix/shell-module.nix {
-            inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
-                    basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit qtHostPkg;
-            lcnQtEmbed = lcnQtEmbedFormB;
-            portable = false;
-            useFormB = true;
-            restartByLogosd = true;
-          };
-
           shellModuleFormBPortable = import ./nix/shell-module.nix {
             inherit pkgs common src buildInfo logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit qtHostPkg;
@@ -715,15 +705,6 @@ PY
             useFormB = true;
           };
 
-          appFormBRestart = import ./nix/app-b1.nix {
-            inherit pkgs common src qtHostPkg mainUIPluginShell
-                    logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
-                    installerClientHeaders lcnViewKit builtInQ5Apps preinstalledQ5Apps;
-            shellModule = shellModuleFormBRestart;
-            launcherPkg = launcherPkgFormB;
-            useFormB = true;
-          };
-
           appDistributedFormB = import ./nix/app-b1.nix {
             inherit pkgs common src qtHostPkg mainUIPluginShell
                     logosdPkg logosctlPkg ownRulesReader httpsFetchModule intentsModule
@@ -839,7 +820,6 @@ PY
           } // args);
           intentsE2ETest = intentsE2ETestOf { appPkg = app; };
           intentsFormBE2ETest = intentsE2ETestOf { appPkg = appFormB; name = "intents-form-b-e2e-test"; };
-          intentsFormBRestartE2ETest = intentsE2ETestOf { appPkg = appFormBRestart; name = "intents-form-b-restart-e2e-test"; };
 
           launcherEndTest = import ./nix/launcher-end-test.nix { inherit pkgs src; appPkg = app; };
           launcherEndFormBTest = import ./nix/launcher-end-test.nix {
@@ -1082,7 +1062,6 @@ PY
           b2-e2e-test = b2E2ETest;
           intents-e2e-test = intentsE2ETest;
           intents-form-b-e2e-test = intentsFormBE2ETest;
-          intents-form-b-restart-e2e-test = intentsFormBRestartE2ETest;
           launcher-end-test = launcherEndTest;
           launcher-end-form-b-test = launcherEndFormBTest;
           launcher-renew-test = launcherRenewTest;
@@ -1483,8 +1462,6 @@ PY
         b2-e2e-test = self.packages.${system}.b2-e2e-test;
         intents-e2e-test = self.packages.${system}.intents-e2e-test;
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
-        # Red with a logosd before G1474: the window says then that it could not restart.
-        intents-form-b-restart-e2e-test = self.packages.${system}.intents-form-b-restart-e2e-test;
         launcher-end-test = self.packages.${system}.launcher-end-test;
         launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
         launcher-renew-test = self.packages.${system}.launcher-renew-test;

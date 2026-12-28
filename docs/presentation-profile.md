@@ -103,9 +103,8 @@ Basecamp ships two coexisting Linux builds:
   accepts no package default for `qt_view.config` [SPEC CONFIGURATION l.134], and `ViewPackageVerifier` refuses a
   view package that declares one.
 - On Form B platforms (macOS, Windows, and Linux Form B), the install of an app records its view as a member of `ui`
-  via `admit-group-member` [G1476]. A window that was started before that takes the app only after a restart of the `ui` host group (`LogosBasecamp --relaunch-ui-group` +
-  `stop-group("ui")`), leaving `logosd` and running backend modules untouched. On Windows, `logosd` itself starts the group
-  again (`stop-group` with `start_again`, G1474). Upgrading a view needs no host
+  via `admit-group-member` [G1476]. A window that was started before that takes the app only after a restart of the `ui` host group, which
+  `logosd` makes (`stop-group` with `start_again`, G1474), leaving running backend modules untouched. Upgrading a view needs no host
   group restart, since each installed version has its own folder.
 
 ## 3. The trusted dialogs [G1179]
