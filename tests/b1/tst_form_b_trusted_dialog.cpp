@@ -1,10 +1,10 @@
 // tst_form_b_trusted_dialog.cpp: Stage `B1-B` unit & security tests (`G1263`, `G1266`, `Q4`,
-// `O15`, `NC-B1-9`, `G1109`):
-//   1. `TrustedWindowShareDialog`: window-modal, Cancel default, authenticated identity labels,
-//      plain-words shared-process warning, restart notice, untrusted title boxed as `Qt::PlainText`
-//      + `Qt::NoTextInteraction`, fail-closed when `trust_dialog` returns nullptr.
+// `O15`, `NC-B1-9`, `G1109`, `G1476`):
+//   1. `WindowRestartDialog`: window-modal, "Not now" default, its words whole and as plain text, each
+//      answer once, fail-closed when `trust_dialog` returns nullptr. And what the answers of logosd and
+//      core mean for an app's opening (`SharedWindowOpening.h`).
 //   2. Form B trusted-dialog keyboard/shortcut isolation (`O15`, Fable §7, `NC-B1-9`):
-//      with real `LcnQt::guard_widgets` (`lcn::qt::trustDialog`), opening `TrustedWindowShareDialog`
+//      with real `LcnQt::guard_widgets` (`lcn::qt::trustDialog`), opening `WindowRestartDialog`
 //      sets `anyTrustedDialogOpen() == true` and blocks view `QShortcut`s; closing restores state;
 //      planted control proves an untrusted dialog leaves `anyTrustedDialogOpen() == false` and lets
 //      the view shortcut fire.
@@ -24,8 +24,9 @@
 #endif
 
 #include "dialogs/TrustedDialogUtil.h"
-#include "dialogs/TrustedWindowShareDialog.h"
+#include "dialogs/WindowRestartDialog.h"
 #include "views/FormBViewManager.h"
+#include "SharedWindowOpening.h"
 #include "ShellRuntimeAdapter.h"
 
 #include <lcn/form_b_host.h>
@@ -64,7 +65,7 @@ void* realTrustDialogAdapter(void*, void* rawDlg) {
     return lcn::qt::trustDialog(static_cast<QDialog*>(rawDlg));
 }
 
-void testTrustedWindowShareDialogInvariants() {
+void testWindowRestartDialog() {
     QWidget parentWin;
     parentWin.resize(640, 480);
 
@@ -73,39 +74,39 @@ void testTrustedWindowShareDialogInvariants() {
     host.version = LCN_TRUSTED_QT_HOST_VERSION;
     host.trust_dialog = &realTrustDialogAdapter;
 
-    logos::dialogs::WindowShareDialogSpec spec;
-    spec.groupName = QStringLiteral("ui");
-    spec.moduleName = QStringLiteral("storage_ui_view");
-    spec.packageName = QStringLiteral("logos-storage-ui");
-    spec.packageVersion = QStringLiteral("1.2.3");
-    spec.verifiedSignerFingerprint = QStringLiteral("aabbccddeeff0011...");
-    spec.untrustedAppTitle = QStringLiteral("<b>Spoofed Rich Text</b>");
-    spec.restartRequired = true;
-
-    logos::dialogs::TrustedWindowShareDialog dlg(spec, &parentWin, &host);
+    using logos::dialogs::WindowRestartDialog;
+    WindowRestartDialog dlg(QStringLiteral("<b>storage</b>"), &parentWin, &host);
     assert(dlg.isTrusted());
     assert(dlg.windowModality() == Qt::WindowModal);
     assert(!dlg.testAttribute(Qt::WA_DeleteOnClose));
-    assert(dlg.cancelButton() != nullptr);
-    assert(dlg.approveButton() != nullptr);
-    assert(dlg.cancelButton()->isDefault());
-    assert(!dlg.approveButton()->isDefault());
+    assert(dlg.notNowButton()->isDefault() && dlg.notNowButton()->text() == QStringLiteral("Not now"));
+    assert(!dlg.restartButton()->isDefault() && dlg.restartButton()->text() == QStringLiteral("Restart window"));
+    auto* heading = dlg.findChild<QLabel*>(QStringLiteral("windowRestartHeading"));
+    auto* body = dlg.findChild<QLabel*>(QStringLiteral("windowRestartBody"));
+    assert(heading && heading->textFormat() == Qt::PlainText && body && body->textFormat() == Qt::PlainText);
+    assert(heading->text() == QStringLiteral("Restart the window to open \"<b>storage</b>\"?"));
+    assert(body->text() == QStringLiteral(
+        "This app is new to Logos Basecamp's window, which has to restart once before the app can open. The window closes with all "
+        "open apps, and comes back. If it is not back within a minute, start Logos Basecamp again."));
+    // It asks for no trust: the install did.
+    for (const QLabel* label : dlg.findChildren<QLabel*>()) assert(!label->text().contains(QStringLiteral("trust"), Qt::CaseInsensitive));
 
-    // Plain-words warning & restart notice MUST be present outside untrusted box.
-    auto* warnBody = dlg.findChild<QLabel*>(QStringLiteral("trustedWindowShareWarningBody"));
-    assert(warnBody != nullptr);
-    assert(warnBody->text().contains(QStringLiteral("reading passwords"), Qt::CaseInsensitive));
-    assert(warnBody->textFormat() == Qt::PlainText);
-
-    auto* restartLbl = dlg.findChild<QLabel*>(QStringLiteral("trustedWindowShareRestartNotice"));
-    assert(restartLbl != nullptr);
-
-    // Untrusted app-supplied title MUST be Qt::PlainText + Qt::NoTextInteraction.
-    auto* untrustedLbl = dlg.findChild<QLabel*>(QStringLiteral("trustedWindowShareUntrustedTitle"));
-    assert(untrustedLbl != nullptr);
-    assert(untrustedLbl->textFormat() == Qt::PlainText);
-    assert(untrustedLbl->textInteractionFlags() == Qt::NoTextInteraction);
-    assert(untrustedLbl->text() == spec.untrustedAppTitle);
+    // Each answer once, and no second one after it.
+    int restarts = 0, postponed = 0;
+    const auto count = [&](WindowRestartDialog& d) {
+        QObject::connect(&d, &WindowRestartDialog::restartChosen, [&]() { ++restarts; });
+        QObject::connect(&d, &WindowRestartDialog::postponed, [&]() { ++postponed; });
+        d.open();
+    };
+    count(dlg);
+    dlg.restartButton()->click();
+    dlg.reject();
+    assert(restarts == 1 && postponed == 0 && dlg.result() == QDialog::Rejected);
+    WindowRestartDialog closed(QStringLiteral("storage"), &parentWin, &host);
+    count(closed);
+    closed.close();   // as by its title bar
+    closed.reject();
+    assert(restarts == 1 && postponed == 1);
 
     // Fail-closed when trust_dialog hook is missing/returns null.
     logos::dialogs::setDefaultTrustDialogHook({});
@@ -113,10 +114,60 @@ void testTrustedWindowShareDialogInvariants() {
     badHost.size = sizeof(badHost);
     badHost.version = LCN_TRUSTED_QT_HOST_VERSION;
     badHost.trust_dialog = nullptr;
-    logos::dialogs::TrustedWindowShareDialog untrustedDlg(spec, &parentWin, &badHost);
+    WindowRestartDialog untrustedDlg(QStringLiteral("storage"), &parentWin, &badHost);
     assert(!untrustedDlg.isTrusted());
 
-    std::cout << "[PASS] testTrustedWindowShareDialogInvariants\n";
+    std::cout << "[PASS] testWindowRestartDialog\n";
+}
+
+// [G1476] An installed app opens without a question of trust, and the shell only follows the answers.
+void testOpeningInTheSharedWindow() {
+    using logos::shell::OpeningStep;
+    using logos::shell::SharedWindowOpening;
+    const std::string older = "running Module Host for host group ui predates the group's current definition";
+
+    // Let in just now: the running program does not have it yet. With no program running it can start.
+    assert(SharedWindowOpening().admitted(false, true) == OpeningStep::NeedsRestart);
+    assert(SharedWindowOpening().admitted(false, false) == OpeningStep::Start);
+    // A member before: `restart_required` says only that the window runs, and a restart for that would never end.
+    assert(SharedWindowOpening().admitted(true, true) == OpeningStep::Start);
+
+    // Core decides at the start.
+    SharedWindowOpening plain;
+    assert(plain.started(true, "") == OpeningStep::Wait);
+    assert(plain.started(false, older) == OpeningStep::NeedsRestart);
+    assert(plain.started(false, "execution in host group ui is not authorised") == OpeningStep::Failed);
+    assert(plain.started(false, "") == OpeningStep::Failed);
+
+    // The group changed while the start was on its way: once more, and only once.
+    SharedWindowOpening again;
+    assert(again.started(false, "loader-realization-failed") == OpeningStep::StartAgain);
+    assert(again.started(false, "loader-realization-failed") == OpeningStep::Failed);
+    assert(SharedWindowOpening().started(false, "initialization-failed") == OpeningStep::Failed);
+    SharedWindowOpening olderThen;
+    assert(olderThen.started(false, "loader-realization-failed") == OpeningStep::StartAgain);
+    assert(olderThen.started(false, older) == OpeningStep::NeedsRestart);
+
+    // The window has just restarted for this app, so nobody is asked for the same again.
+    SharedWindowOpening after(true);
+    assert(after.admitted(false, true) == OpeningStep::RestartInVain);
+    assert(after.started(false, older) == OpeningStep::RestartInVain);
+    assert(after.admitted(true, true) == OpeningStep::Start && after.started(true, "") == OpeningStep::Wait);
+
+    // How a start that failed is told from one that went well: by the state in its answer.
+    const auto answer = [](std::vector<logos::sdk::cbor::Entry> entries) {
+        return logos::shell::readStartAnswer(logos::sdk::cbor::encode(logos::sdk::cbor::Value::map(std::move(entries))));
+    };
+    using logos::sdk::cbor::Entry;
+    using logos::sdk::cbor::Value;
+    assert(!answer({Entry{Value::text("state"), Value::text("ready")}}).endedInError);
+    assert(answer({Entry{Value::text("state"), Value::text("error")}}).endedInError);
+    const auto refused = answer({Entry{Value::text("error"), Value::map({Entry{Value::text("code"), Value::text("stale-revision")}})}});
+    assert(!refused.endedInError && refused.refusal == QStringLiteral("stale-revision"));
+    const auto nothing = logos::shell::readStartAnswer({});
+    assert(!nothing.endedInError && nothing.refusal.isEmpty());
+
+    std::cout << "[PASS] testOpeningInTheSharedWindow\n";
 }
 
 void testFormBTrustedDialogKeyboardIsolation() {
@@ -141,13 +192,8 @@ void testFormBTrustedDialogKeyboardIsolation() {
     host.version = LCN_TRUSTED_QT_HOST_VERSION;
     host.trust_dialog = &realTrustDialogAdapter;
 
-    logos::dialogs::WindowShareDialogSpec spec;
-    spec.moduleName = QStringLiteral("evil_view");
-    spec.packageName = QStringLiteral("evil-app");
-    spec.verifiedSignerFingerprint = QStringLiteral("deadbeef...");
-
     assert(!lcn::qt::anyTrustedDialogOpen());
-    logos::dialogs::TrustedWindowShareDialog dlg(spec, &mainWin, &host);
+    logos::dialogs::WindowRestartDialog dlg(QStringLiteral("evil-app"), &mainWin, &host);
     assert(dlg.isTrusted());
     dlg.open();
     QCoreApplication::processEvents();
@@ -164,12 +210,8 @@ void testFormBTrustedDialogKeyboardIsolation() {
     }
     assert(viewShortcutFired == 0);
 
-    bool sawCancelled = false;
-    QObject::connect(&dlg, &logos::dialogs::TrustedWindowShareDialog::cancelled,
-                     [&](const QString& m) { sawCancelled = (m == QLatin1String("evil_view")); });
     dlg.reject();
     QCoreApplication::processEvents();
-    assert(sawCancelled);
     assert(!lcn::qt::anyTrustedDialogOpen());
 
     // Planted control (NC-B1-9): a raw dialog WITHOUT `lcn::qt::trustDialog` leaves
@@ -510,7 +552,8 @@ int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
 
-    testTrustedWindowShareDialogInvariants();
+    testWindowRestartDialog();
+    testOpeningInTheSharedWindow();
     testFormBTrustedDialogKeyboardIsolation();
     testFormBViewManagerLifecycleAndG1109();
     testFormBManagedVsExternalQuitWire();

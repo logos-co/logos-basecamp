@@ -14,7 +14,7 @@
 namespace logos::lcn {
 
 inline constexpr const char* kReopenFile = "open-after-restart.cbor";
-// Enough for a stop that has to be forced and a slow start. The person is told the same minute (TrustedWindowShareDialog).
+// Enough for a stop that has to be forced and a slow start. The person is told the same minute (WindowRestartDialog).
 inline constexpr std::int64_t kReopenWithinMs = 60'000;
 
 using WriteWhole = std::function<bool(const std::filesystem::path&, const std::vector<std::uint8_t>&)>;

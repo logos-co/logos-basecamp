@@ -1,5 +1,6 @@
 #include "BasecampShellModule.h"
 #include "ShellRuntimeAdapter.h"
+#include "SharedWindowOpening.h"
 #include "WindowEnd.h"
 
 #include "../app/MainUIBackend.h"
@@ -7,7 +8,7 @@
 #include "../app/ShellHostAdapter.h"
 #include "../app/ShellIntents.h"
 #include "../app/dialogs/TrustedDialogUtil.h"
-#include "../app/dialogs/TrustedWindowShareDialog.h"
+#include "../app/dialogs/WindowRestartDialog.h"
 #include "../app/intents/IntentsModuleHost.h"
 #include "../app/intents/PresenterAnswer.h"
 #include "../app/interfaces/DefaultApps.h"
@@ -376,8 +377,8 @@ bool shouldUseFormBGroup(const lcn_form_b_host_v1_t* formBHost) {
 }
 
 // [B1-B, G1266, Q4, G1109] `IViewSurfaceHost` adapter mounting a Form B shared host group `"ui"`
-// `QQuickWidget` surface inside `MainShellView`. Refuses unadmitted third-party views until the
-// user explicitly approves `TrustedWindowShareDialog` -> D2 `admit-group-member`.
+// `QQuickWidget` surface inside `MainShellView`. An installed app's view is in the group since its
+// install, or gets in here (D2 `admit-group-member`); a program that is older than that restarts first [G1476].
 class FormBSurfaceHost final : public logos::views::IViewSurfaceHost {
     Q_OBJECT
 
@@ -389,6 +390,7 @@ public:
                      const lcn_trusted_qt_host_v1_t* hostTable,
                      QString sessionDir,
                      QString userDir,
+                     QString restartedFor,
                      ClaimedViewFn onClaimed,
                      QObject* parent = nullptr)
         : logos::views::IViewSurfaceHost(parent),
@@ -399,6 +401,7 @@ public:
           m_hostTable(hostTable),
           m_sessionDir(std::move(sessionDir)),
           m_userDir(std::move(userDir)),
+          m_restartedFor(std::move(restartedFor)),
           m_onClaimed(std::move(onClaimed)) {}
 
     ~FormBSurfaceHost() override {
@@ -417,6 +420,7 @@ public:
         m_appName = spec.appName;
         m_backendModule = spec.backendModule;
         m_viewModuleHint = spec.viewModule;
+        m_opening = SharedWindowOpening(!m_restartedFor.isEmpty() && m_restartedFor == m_appName);
         if (!m_formB || !m_runtime) {
             emit surfaceFailed(m_appName, QStringLiteral("Form B view host is unavailable"));
             return;
@@ -448,10 +452,10 @@ public:
     }
 
     void unload() override {
-        if (m_shareDialog) {
-            m_shareDialog->reject();
-            delete m_shareDialog;
-            m_shareDialog = nullptr;
+        if (m_restartDialog) {
+            m_restartDialog->disconnect(this);   // closed with the app: nobody said "not now"
+            delete m_restartDialog;
+            m_restartDialog = nullptr;
         }
         stopView();
         detachSurfaceSynchronously();
@@ -554,7 +558,7 @@ private:
     }
 
     // The verified signer and the manifest root, both from the Package Manager's record: an admission holds
-    // for one signer's module, and without either there is nothing to ask the person about.
+    // for one signer's module, and logosd compares the root with the one that the person approved.
     void readInstalledPackage(logos::lcn::HostGroupInfo groupInfo) {
         QPointer<FormBSurfaceHost> self(this);
         // On a thread that the shell waits for at quit: the Package Manager may take its time.
@@ -571,118 +575,85 @@ private:
                         QStringLiteral("The installed app %1 could not be checked: %2").arg(self->m_appName, why));
                     return;
                 }
-                self->startOrAsk(groupInfo, *seen);
+                self->letInAndStart(groupInfo, *seen);
             }, Qt::QueuedConnection);
         });
     }
 
-    void startOrAsk(const logos::lcn::HostGroupInfo& groupInfo, const logos::lcn::PackageInspection& seen) {
-        std::array<std::uint8_t, 48> signer48{};
-        std::memcpy(signer48.data(), seen.signerPublicKey.constData(), signer48.size());
-        std::array<std::uint8_t, 32> manifestRoot{};
-        std::memcpy(manifestRoot.data(), seen.commitment.valueRoot.constData(), manifestRoot.size());
-        if (groupInfo.admits(m_viewModule.toStdString(), signer48)) {
+    // Installing the app was the consent [G1476]: a view that is not in the window's group yet is let in without a question, by
+    // the signer and the contents that the Package Manager has. SharedWindowOpening.h says what the answers mean.
+    void letInAndStart(const logos::lcn::HostGroupInfo& groupInfo, const logos::lcn::PackageInspection& seen) {
+        const auto req = logos::lcn::windowAdmission(m_viewModule, m_viewInstance, seen.signerPublicKey, seen.commitment.valueRoot);
+        if (!req) {
+            fail(QStringLiteral("The installed app %1 could not be checked: its signer or its contents are not known").arg(m_appName));
+            return;
+        }
+        if (groupInfo.admits(req->module, req->signer)) {
             startAdmittedView();
             return;
         }
+        QPointer<FormBSurfaceHost> self(this);
+        m_runtime->admitUiGroupMemberAsync(
+            *req, [self](bool ok, std::optional<logos::lcn::AdmitGroupMemberResult> res, const QString& err) {
+                if (!self || !self->m_container) return;   // closed meanwhile
+                if (!ok || !res) {
+                    self->fail(QStringLiteral("%1 could not be let into Logos Basecamp's window: %2").arg(self->m_appName, err));
+                    return;
+                }
+                self->go(self->m_opening.admitted(res->already_admitted, res->restart_required));
+            });
+    }
 
-        logos::dialogs::WindowShareDialogSpec dspec;
-        dspec.groupName = QString::fromStdString(groupInfo.name.empty() ? std::string("ui") : groupInfo.name);
-        dspec.moduleName = m_viewModule;
-        dspec.packageName = m_packageName;
-        dspec.packageVersion = m_packageVersion;
-        dspec.verifiedSignerFingerprint = QString::fromLatin1(seen.signerPublicKey.toHex().left(32)) + QStringLiteral("...");
-        dspec.restartRequired = groupInfo.host_alive;
+    void fail(const QString& why) { emit surfaceFailed(m_appName, why); }
 
-        auto* dlg = new logos::dialogs::TrustedWindowShareDialog(dspec, m_parentWindow, m_hostTable);
+    void go(OpeningStep step, const QString& why = {}) {
+        switch (step) {
+        case OpeningStep::Start: startAdmittedView(); return;
+        case OpeningStep::Wait: return;
+        case OpeningStep::StartAgain:
+            qWarning().noquote() << "basecamp_shell:" << m_appName << "is started once more after:" << why;
+            m_runtime->startModuleAsync(m_viewInstance, startAnswered());
+            return;
+        case OpeningStep::NeedsRestart: askToRestart(); return;
+        case OpeningStep::RestartInVain:
+            fail(QStringLiteral("%1 did not open, although Logos Basecamp's window was restarted for it. Quit Logos Basecamp and start it "
+                                "again to open %1.").arg(m_appName));
+            return;
+        case OpeningStep::Failed: fail(QStringLiteral("%1 did not start: %2").arg(m_appName, why)); return;
+        }
+    }
+
+    std::function<void(bool ok, const QString& error)> startAnswered() {
+        return [self = QPointer<FormBSurfaceHost>(this)](bool ok, const QString& why) {
+            if (!self || !self->m_container || self->m_wasLoaded) return;
+            self->go(self->m_opening.started(ok, why.toStdString()), why);
+        };
+    }
+
+    void askToRestart() {
+        m_needsRestart = true;   // no picture comes in this window
+        qInfo().noquote() << "basecamp_shell:" << m_appName << "opens after a restart of the window";
+        auto* dlg = new logos::dialogs::WindowRestartDialog(m_appName, m_parentWindow, m_hostTable);
         if (!dlg->isTrusted()) {
             delete dlg;
-            emit surfaceFailed(
-                m_appName,
-                QStringLiteral("Refused to open untrusted window-share dialog for %1").arg(m_appName));
+            fail(QStringLiteral("%1 opens only after a restart of Logos Basecamp's window. Quit Logos Basecamp and start it again to open it.")
+                     .arg(m_appName));
             return;
         }
-        m_shareDialog = dlg;
-
-        QPointer<FormBSurfaceHost> self(this);
-        connect(dlg, &logos::dialogs::TrustedWindowShareDialog::cancelled, this, [self](const QString&) {
-            if (!self) return;
-            if (self->m_shareDialog) {
-                self->m_shareDialog->deleteLater();
-                self->m_shareDialog = nullptr;
-            }
-            emit self->surfaceFailed(
-                self->m_appName,
-                QStringLiteral("%1 was not trusted to share Logos Basecamp's window").arg(self->m_appName));
+        m_restartDialog = dlg;
+        const auto answered = [this]() {
+            if (m_restartDialog) m_restartDialog->deleteLater();
+            m_restartDialog = nullptr;
+        };
+        connect(dlg, &logos::dialogs::WindowRestartDialog::postponed, this, [this, answered]() {
+            answered();
+            fail(QStringLiteral("%1 is installed. It opens once Logos Basecamp's window has restarted: open it again when that suits you.")
+                     .arg(m_appName));
         });
-        connect(dlg, &logos::dialogs::TrustedWindowShareDialog::approved, this,
-                [self, signer48, manifestRoot](const QString&) {
-                    if (!self || !self->m_runtime) return;
-                    if (self->m_shareDialog) {
-                        self->m_shareDialog->deleteLater();
-                        self->m_shareDialog = nullptr;
-                    }
-                    logos::lcn::AdmitGroupMemberRequest req;
-                    req.group = ShellRuntimeAdapter::kUiHostGroup;
-                    req.module = self->m_viewModule.toStdString();
-                    req.signer = signer48;
-                    if (!self->m_viewInstance.isEmpty()) {
-                        req.instance = self->m_viewInstance.toStdString();
-                    }
-                    req.expected_manifest_root = manifestRoot;
-
-                    self->m_runtime->admitUiGroupMemberAsync(
-                        req,
-                        [self](bool ok, std::optional<logos::lcn::AdmitGroupMemberResult> res, const QString& err) {
-                            if (!self) return;
-                            if (!ok || !res) {
-                                emit self->surfaceFailed(
-                                    self->m_appName,
-                                    QStringLiteral("Failed to admit %1 to group \"ui\": %2")
-                                        .arg(self->m_appName, err));
-                                return;
-                            }
-                            if (res->restart_required && self->m_runtime) {
-#if defined(LOGOS_RESTART_BY_LOGOSD)
-                                self->restartWindow();
-                                return;
-#else
-                                // [B1B-R4] `stop-group("ui")` is an operator stop, so `logosd` will NOT
-                                // auto-restart `"shell"`. Spawn detached `LogosBasecamp --relaunch-ui-group`
-                                // BEFORE calling `stop-group("ui")` so the launcher polls until `!host_alive`,
-                                // restarts `"shell"`, waits for the window, and opens the newly admitted app!
-                                const QString launcherPath =
-                                    QDir(QCoreApplication::applicationDirPath())
-#if defined(Q_OS_WIN)
-                                        .filePath(QStringLiteral("LogosBasecamp.exe"));
-#else
-                                        .filePath(QStringLiteral("LogosBasecamp"));
-#endif
-                                QStringList relaunchArgs{
-                                    QStringLiteral("--relaunch-ui-group"),
-                                    QStringLiteral("--session-dir"),
-                                    self->m_sessionDir,
-                                };
-                                if (!self->m_userDir.isEmpty()) {
-                                    relaunchArgs << QStringLiteral("--user-dir") << self->m_userDir;
-                                }
-                                if (!self->m_appName.isEmpty()) {
-                                    relaunchArgs << QStringLiteral("basecamp://app/%1").arg(self->m_appName);
-                                }
-                                if (!QProcess::startDetached(launcherPath, relaunchArgs)) {
-                                    emit self->surfaceFailed(
-                                        self->m_appName,
-                                        QStringLiteral("Admitted %1, but failed to launch restart helper %2; please restart Logos Basecamp manually")
-                                            .arg(self->m_appName, launcherPath));
-                                    return;
-                                }
-                                self->m_runtime->stopUiGroupAsync(/*forceFallback=*/true);
-                                return;
-#endif
-                            }
-                            self->startAdmittedView();
-                        });
-                });
+        connect(dlg, &logos::dialogs::WindowRestartDialog::restartChosen, this, [this, answered]() {
+            answered();
+            if (m_runtime) restartWindow();
+        });
         dlg->open();
     }
 
@@ -707,6 +678,25 @@ private:
                                          .arg(self->m_appName, why));
         });
     }
+#else
+    // [B1B-R4] `stop-group("ui")` is an operator stop, so `logosd` will NOT auto-restart `"shell"`. Spawn detached
+    // `LogosBasecamp --relaunch-ui-group` BEFORE calling `stop-group("ui")` so the launcher polls until `!host_alive`,
+    // restarts `"shell"`, waits for the window, and opens the app. The file only tells the next window which app that was.
+    void restartWindow() {
+        (void)logos::lcn::leaveToReopen(logos::lcn::pathOf(m_sessionDir), m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(),
+                                        &logos::lcn::writeWhole);
+        const QString launcher = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LogosBasecamp"));
+        QStringList args{QStringLiteral("--relaunch-ui-group"), QStringLiteral("--session-dir"), m_sessionDir};
+        if (!m_userDir.isEmpty()) args << QStringLiteral("--user-dir") << m_userDir;
+        args << QStringLiteral("basecamp://app/%1").arg(m_appName);
+        if (!QProcess::startDetached(launcher, args)) {
+            (void)logos::lcn::takeToReopen(logos::lcn::pathOf(m_sessionDir), 0);   // it goes, unread
+            qWarning().noquote() << "basecamp_shell: the restart helper does not start:" << launcher;
+            fail(QStringLiteral("Logos Basecamp could not restart its window. Quit Logos Basecamp and start it again to open %1.").arg(m_appName));
+            return;
+        }
+        m_runtime->stopUiGroupAsync(/*forceFallback=*/true);
+    }
 #endif
 
     void startAdmittedView() {
@@ -723,14 +713,14 @@ private:
         }
         const auto rec = m_runtime->findByInstance(m_viewInstance);
         if (rec && rec->state == QLatin1String("error")) {
-            m_runtime->recoverModuleAsync(m_viewInstance);
+            m_runtime->recoverModuleAsync(m_viewInstance, startAnswered());
         } else {
-            m_runtime->startModuleAsync(m_viewInstance);
+            m_runtime->startModuleAsync(m_viewInstance, startAnswered());
         }
 
         QPointer<FormBSurfaceHost> self(this);
         QTimer::singleShot(30000, this, [self]() {
-            if (self && !self->m_wasLoaded) {
+            if (self && !self->m_wasLoaded && !self->m_needsRestart) {
                 emit self->surfaceFailed(
                     self->m_appName,
                     QStringLiteral("Timed out waiting for %1 Form B view surface").arg(self->m_appName));
@@ -778,6 +768,8 @@ private:
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     QString m_sessionDir;
     QString m_userDir;
+    QString m_restartedFor;   // the app that this window was restarted for
+    SharedWindowOpening m_opening;
     ClaimedViewFn m_onClaimed;
     QString m_appName;
     QString m_backendModule;
@@ -790,9 +782,10 @@ private:
     QPointer<QWidget> m_container;
     QVBoxLayout* m_layout = nullptr;
     QPointer<QWidget> m_surfaceWidget;
-    QPointer<logos::dialogs::TrustedWindowShareDialog> m_shareDialog;
+    QPointer<logos::dialogs::WindowRestartDialog> m_restartDialog;
     bool m_loaded = false;
     bool m_wasLoaded = false;   // the view has been there, also when it is gone again
+    bool m_needsRestart = false;
 };
 
 }  // namespace
@@ -1157,6 +1150,7 @@ private:
                     m_hostTable,
                     QString::fromStdString(m_config.session_dir),
                     QString::fromStdString(m_config.user_dir),
+                    m_restartedFor,
                     [this](const QString& appName, const QString& mod, const QString& inst,
                            const QString& backendMod, const QString& backendInst) {
                         recordClaimedView(appName, mod, inst, backendMod, backendInst);
@@ -1521,9 +1515,12 @@ private:
         // An app that the window before this one was restarted for. The same door as a link (ReopenApp.h).
         if (const auto app = logos::lcn::takeToReopen(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)),
                                                       QDateTime::currentMSecsSinceEpoch())) {
+            m_restartedFor = QString::fromStdString(*app);
+#if defined(LOGOS_RESTART_BY_LOGOSD)   // elsewhere the helper that started this window gives it the link
             m_window->restoreWindow();
             if (const auto [ok, why] = handleLinkUrlOnGui("basecamp://app/" + *app); !ok)
                 qWarning().noquote() << "basecamp_shell: the app that the window was restarted for does not open:" << QString::fromStdString(why);
+#endif
         }
 
         // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).
@@ -1693,6 +1690,7 @@ private:
         m_mountedViews.emplace(key, mv);
 
         m_activeAppId = mv.appId;
+        if (m_restartedFor == mv.appId) m_restartedFor.clear();   // it opened: the restart was not in vain
         if (m_formB) {
             m_formB->setActiveView(moduleName, instanceId);
         }
@@ -1771,6 +1769,7 @@ private:
 #endif
 
     std::map<QString, MountedView> m_mountedViews;
+    QString m_restartedFor;
     std::map<QString, QString> m_moduleAppIds;
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;

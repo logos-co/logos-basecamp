@@ -63,8 +63,8 @@ endif()
 
 find_package(LcnQtEmbed CONFIG REQUIRED)
 set(SHELL_EXTRA_SOURCES
-    ../app/dialogs/TrustedWindowShareDialog.h
-    ../app/dialogs/TrustedWindowShareDialog.cpp
+    ../app/dialogs/WindowRestartDialog.h
+    ../app/dialogs/WindowRestartDialog.cpp
     ../app/views/FormBViewManager.h
     ../app/views/FormBViewManager.cpp
 )
@@ -95,6 +95,7 @@ add_library(basecamp_shell SHARED
     ShellRoutes.cpp
     ShellRuntimeAdapter.h
     ShellRuntimeAdapter.cpp
+    SharedWindowOpening.h
     WindowEnd.h
 
     ../app/window.h

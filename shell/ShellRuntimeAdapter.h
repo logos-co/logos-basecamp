@@ -60,10 +60,19 @@ enum class QuitAction {
 bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl,
                        const std::string& shellInstance = "shell");
 
+// What the answer to a `start_module` or a `recover_module` says. The Runtime answers a start that began and failed too, with
+// the state that it ended in and nothing more.
+struct StartAnswer {
+    bool endedInError = false;
+    QString refusal;   // a refusal that has a code of its own; empty: none
+};
+StartAnswer readStartAnswer(std::span<const std::uint8_t> answer);
+
 struct ShellModuleRecord {
     QString instance;
     QString module;
     QString state;
+    QString failure;   // why it is in `error`, or was not started: the Runtime's class
     QString placement;
     QString packageName;
     QString packageVersion;
@@ -118,6 +127,7 @@ public:
 
     // Async Runtime Control operations (`S1` `RouteSet::prepare_rc_raw`, marshalled to GUI thread).
     void refreshModulesAsync(std::function<void(bool ok)> onDone = {});
+    // A start or a recovery that began and failed is not `ok` either: `error` is then the failure's class, else the Runtime's words.
     void startModuleAsync(const QString& instanceId,
                           std::function<void(bool ok, const QString& error)> onDone = {});
     void stopModuleAsync(const QString& instanceId,
@@ -183,6 +193,8 @@ private:
                       std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
     void startSubscriptions();
     void openIntentsRoute();
+    void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
+                     const std::function<void(bool ok, const QString& error)>& onDone);
     void parseModulesList(std::span<const std::uint8_t> cborBytes);
     void finishQuitOffThread();
 

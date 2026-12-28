@@ -262,15 +262,15 @@ target_link_libraries(tst_shell_qml_compliance PRIVATE
 )
 add_test(NAME tst_shell_qml_compliance COMMAND tst_shell_qml_compliance)
 
-# 6. [B1-B, Q4, O15, NC-B1-9, B1B-R1] tst_form_b_trusted_dialog (TrustedWindowShareDialog + Form B
+# 6. [B1-B, Q4, O15, NC-B1-9, B1B-R1] tst_form_b_trusted_dialog (WindowRestartDialog, SharedWindowOpening.h + Form B
 #    shortcut isolation with real LcnQt::guard_widgets + FormBViewManager G1109 withdraw +
 #    ShellRuntimeAdapter Managed vs External Form B Quit wire verification)
 add_executable(tst_form_b_trusted_dialog
     tst_form_b_trusted_dialog.cpp
     ../../app/dialogs/TrustedDialogUtil.h
     ../../app/dialogs/TrustedDialogUtil.cpp
-    ../../app/dialogs/TrustedWindowShareDialog.h
-    ../../app/dialogs/TrustedWindowShareDialog.cpp
+    ../../app/dialogs/WindowRestartDialog.h
+    ../../app/dialogs/WindowRestartDialog.cpp
     ../../app/views/FormBViewManager.h
     ../../app/views/FormBViewManager.cpp
     ../../app/lcn/DaemonCtlClient.h

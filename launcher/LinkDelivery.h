@@ -113,8 +113,8 @@ struct RelaunchUiGroupSpec {
     std::uint32_t waitWindowTimeoutMs = 30000u;
 };
 
-// [B1B-R4] Relaunches Form B host group `"ui"` after `TrustedWindowShareDialog` admits a
-// third-party app and calls `stop-group("ui")`:
+// [B1B-R4] Relaunches Form B host group `"ui"` for an app that is new to the running window, after
+// `WindowRestartDialog`'s yes and the shell's `stop-group("ui")`:
 //   1. Polls `isHostAlive` until `!host_alive` (bounded by `stopWaitMs`).
 //   2. Starts `"shell"` via `logosctl --session-dir <dir> module start shell`.
 //   3. Calls `waitShellWindow(...)`.

@@ -221,6 +221,7 @@ void ShellRuntimeAdapter::parseModulesList(std::span<const std::uint8_t> cborByt
         if (m_names.isFormer(r.instance.toStdString())) continue;
         r.module = QString::fromStdString(textField(item, "module"));
         r.state = QString::fromStdString(textField(item, "state"));
+        r.failure = QString::fromStdString(textField(item, "failure"));
         r.placement = QString::fromStdString(textField(item, "placement"));
         if (const Value* prov = item.find("provider"); prov && prov->is(Kind::Map)) {
             r.providerId = QString::fromStdString(textField(*prov, "provider"));
@@ -266,6 +267,14 @@ std::optional<logos::lcn::StartHeld> ShellRuntimeAdapter::heldBack(const QString
                : m_startGuard(QString::fromStdString(m_names.present(instanceId.toStdString())), instanceId, {}, {});
 }
 
+StartAnswer readStartAnswer(std::span<const std::uint8_t> answer) {
+    const auto said = logos::sdk::cbor::decode(answer);
+    if (!said || !said->is(Kind::Map)) return {};
+    const Value* refused = said->find("error");
+    if (refused && refused->is(Kind::Map)) return {false, QString::fromStdString(textField(*refused, "code"))};
+    return {textField(*said, "state") == "error", {}};
+}
+
 void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
                                            std::function<void(bool ok, const QString& error)> onDone) {
     QString modName = instanceId;
@@ -289,14 +298,30 @@ void ShellRuntimeAdapter::startModuleAsync(const QString& instanceId,
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("start_module", params,
-                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                 [this, instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err) {
                      if (!ok) {
                          std::fprintf(stderr, "basecamp_shell: start_module failed for %s (%s): %s\n",
                                       modName.toUtf8().constData(), instId.toUtf8().constData(), err.c_str());
                          std::fflush(stderr);
                      }
-                     if (onDone) onDone(ok, QString::fromStdString(err));
+                     answerStart(ok, answer, QString::fromStdString(err), instId, onDone);
                  });
+}
+
+// The class of a failure is in the list of modules.
+void ShellRuntimeAdapter::answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
+                                      const std::function<void(bool ok, const QString& error)>& onDone) {
+    if (!onDone) return;
+    const StartAnswer said = ok ? readStartAnswer(answer) : StartAnswer{};
+    if (!said.endedInError) {
+        onDone(ok && said.refusal.isEmpty(), ok ? said.refusal : error);
+        return;
+    }
+    refreshModulesAsync([this, instance, onDone](bool) {
+        const auto rec = findByInstance(instance);
+        const bool runs = rec && rec->running;   // started again meanwhile
+        onDone(runs, runs ? QString() : rec && !rec->failure.isEmpty() ? rec->failure : QStringLiteral("error"));
+    });
 }
 
 void ShellRuntimeAdapter::stopModuleAsync(const QString& instanceId,
@@ -349,13 +374,13 @@ void ShellRuntimeAdapter::recoverModuleAsync(const QString& instanceId,
         Entry{Value::text("module"), Value::text(modName.toStdString())},
     });
     submitRcCall("recover_module", params,
-                 [instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t>, std::string err) {
+                 [this, instId, modName, onDone = std::move(onDone)](bool ok, std::vector<std::uint8_t> answer, std::string err) {
                      if (!ok) {
                          qWarning().noquote() << "basecamp_shell: recover_module failed for"
                                               << modName << "(" << instId << "):"
                                               << QString::fromStdString(err);
                      }
-                     if (onDone) onDone(ok, QString::fromStdString(err));
+                     answerStart(ok, answer, QString::fromStdString(err), instId, onDone);
                  });
 }
 

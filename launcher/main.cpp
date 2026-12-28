@@ -741,9 +741,9 @@ static int startBasecamp(const std::vector<std::string>& args) {
     const fs::path shareDir = shareRoot / "logos-basecamp";
     const fs::path contractsDir = shareDir / "contracts";
 
-    // [B1B-R4] Detached relaunch helper invoked by `FormBSurfaceHost` after `TrustedWindowShareDialog`
-    // admits a third-party app to group `"ui"` and calls `stop-group("ui")`: polls `host-groups("ui")`
-    // until `!host_alive`, starts `"shell"`, calls `wait_window`, and opens the newly trusted app.
+    // [B1B-R4] Detached relaunch helper invoked by `FormBSurfaceHost` after the yes in
+    // `WindowRestartDialog`, before it calls `stop-group("ui")`: polls `host-groups("ui")`
+    // until `!host_alive`, starts `"shell"`, calls `wait_window`, and opens the app.
     if (relaunchUiGroupMode) {
         if (!fs::exists(logosctlPath)) {
             logFailure(sessionDir, "relaunch-ui-group: missing logosctl at " + logosctlPath.string(), true);
