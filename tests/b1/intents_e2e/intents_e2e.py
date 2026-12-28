@@ -632,8 +632,10 @@ def shell_log():
 
 
 def files_below(folder, *names):
-    """The files there whose path has one of `names` in it."""
-    return [f for d, _, files in os.walk(folder) for f in (os.path.join(d, name) for name in files)
+    """The files there whose path has one of `names` in it. At times Windows does not list a folder that
+    changes just then ("WinError 0"): that is said, not passed over."""
+    walk = os.walk(folder, onerror=lambda e: print("   not listed:", e, flush=True))
+    return [f for d, _, files in walk for f in (os.path.join(d, name) for name in files)
             if any(name in f[len(folder):] for name in names)]
 
 
@@ -942,39 +944,45 @@ def test():
             assert window_group()["host_pid"] == host and not sheets(RESTART), window_group()
 
     if WINDOWS:
-        @step("a rule against an app: a version with another contract stays closed, also after two starts, until the rule is out")
+        # On Linux and macOS launcher_own_rules_apps.py has this, and more of it.
+        @step("a rule against an app: a version with another contract waits for a restart, and then the rule is for that contract too")
         def _():
-            words = f"One of your rules is for another version of {PROBE_APP}."
+            def denied():
+                """The contracts that the command line may call something of no more."""
+                return [r["scopes"][0]["contract"]["schema_root"] for r in must("policy", "show")["rules"]
+                        if r["kind"] == "deny" and r["subject"] == {"instances": ["lcn_call"]}]
 
-            def stays_closed():
-                before = shell_log().count(words)
-                link("basecamp://app/" + PROBE_APP)
-                until(20, "the shell says why", lambda: shell_log().count(words) > before, every=0.3)
-                assert not sheets(RESTART) and not runs("intents_probe_view"), modules()
-
-            # Nothing makes the person's rules anew there, so this start reads the rules as they are.
             use_catalog(newer_catalog(2))
             open_managers()
             install(PROBE_APP, version="1.0.0")
-            rule = ["--kind", "deny", "--subject-instance", "lcn_call", "--action", "call", "--method", "answer",
-                    "--contract", "@" + files_below(SESS + "/state", "intents_probe_view" + os.sep + "backend.lcnbd")[0]]
-            shutil.copyfile(rule[-1][1:], WORK + "/first.lcnbd")
-            rule[-1] = f"@{WORK}/first.lcnbd"
-            must("policy", "add-rule", *rule)
+            contract = until(10, "the app's contract is there",
+                             lambda: files_below(SESS + "/state", "intents_probe_view" + os.sep + "backend.lcnbd"), every=0.5)[0]
+            must("policy", "add-rule", "--kind", "deny", "--subject-instance", "lcn_call", "--action", "call", "--method", "answer",
+                 "--contract", "@" + contract)
+            first = denied()
+            assert len(first) == 1, first
             stop()
-            started_again()
+            started_again()   # which writes the rule into the person's own file
+            assert denied() == first, denied()
             uninstall(PROBE_APP)
             install(PROBE_APP, version="1.1.0")
-            stays_closed()
-            for _ in range(2):
-                stop()
-                started_again()
-                stays_closed()
-            must("policy", "remove-rule", *rule)
+            words = f"One of your rules is for {PROBE_APP}. Restart Basecamp to open it."
+            before = shell_log().count(words)
+            link("basecamp://app/" + PROBE_APP)
+            until(20, "the shell says why", lambda: shell_log().count(words) > before, every=0.3)
+            assert not sheets(RESTART) and not runs("intents_probe_view"), modules()
             stop()
             started_again()
+            assert set(denied()) > set(first), denied()
             link("basecamp://app/" + PROBE_APP)
             until(60, "the app runs", lambda: runs("intents_probe_view") and runs("basecamp_shell"), every=0.3)
+            stop()
+            with open(SESS + "/own-changes", encoding="utf-8") as f:
+                kept = [line for line in f if "--kind deny" not in line]
+            with open(SESS + "/own-changes", "w", encoding="utf-8") as f:   # the file stays the person's
+                f.writelines(kept)
+            started_again()
+            assert not denied(), denied()
 
     @step("the shell heard intents_module's events")
     def _():
