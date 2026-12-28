@@ -209,6 +209,21 @@ void UIPluginManager::onUiPluginsFetched(const QVariantList& uiPlugins)
     openStartupApps();
 }
 
+void UIPluginManager::whenAppsKnown(std::function<void()> then)
+{
+    if (!m_packageCoordinator || m_packageCoordinator->dependencyDataReady()) {
+        then();
+        return;
+    }
+    auto once = std::make_shared<QMetaObject::Connection>();
+    *once = connect(m_packageCoordinator, &PackageCoordinator::dependencyDataReadyChanged, this,
+                    [this, once, then = std::move(then)]() {
+                        if (!m_packageCoordinator->dependencyDataReady()) return;
+                        QObject::disconnect(*once);
+                        then();
+                    });
+}
+
 void UIPluginManager::openStartupApps()
 {
     const QStringList& apps = m_hostProfile.appsToOpen;

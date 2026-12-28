@@ -49,7 +49,7 @@ function manifestFor({ name, displayName, version, type, dependencies, optionalD
   return manifest;
 }
 
-function metadataFor({ name, displayName, version, type, dependencies, description }) {
+function metadataFor({ name, displayName, version, type, dependencies, description, provides }) {
   const metadata = {
     name,
     display_name: displayName,
@@ -60,6 +60,8 @@ function metadataFor({ name, displayName, version, type, dependencies, descripti
     dependencies,
   };
   if (type === "ui_qml") metadata.view = "Main.qml";
+  // Intents it answers: [{ intent: "a.b" }, ...].
+  if (provides) metadata.provides = provides;
   return metadata;
 }
 
@@ -120,6 +122,7 @@ export function makeLgx(opts) {
     variant = platformVariant(),
     verify = true,
     filesFrom,
+    provides,
   } = opts;
   if (!outFile || !name) throw new Error("makeLgx: outFile and name are required");
   if (!existsSync(lgx)) {
@@ -129,7 +132,7 @@ export function makeLgx(opts) {
       `or set LGX_CLI`);
   }
   const spec = { name, displayName, version, type, dependencies, optionalDependencies, description,
-                 filesFrom };
+                 filesFrom, provides };
 
   const work = join(tmpdir(), `lgx-build-${process.pid}-${name}-${version}`);
   const seed = join(work, "seed");

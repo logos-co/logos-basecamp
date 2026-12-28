@@ -115,6 +115,16 @@ QStringList parseIntentArray(const QVariant& raw,
 
 } // namespace
 
+std::optional<QStringList> IntentRegistry::providesIn(const QString& installDir)
+{
+    QString error;
+    const QVariantMap onDisk = readMetadataFile(installDir, &error);
+    if (!error.isEmpty()) return std::nullopt;
+    QStringList ignored;
+    return parseIntentArray(onDisk.value(QStringLiteral("provides")), QString(),
+                            QStringLiteral("provides"), /*allowCardinality=*/false, &ignored);
+}
+
 IntentRegistry::IntentRegistry(QObject* parent)
     : QObject(parent)
 {

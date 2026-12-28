@@ -69,6 +69,7 @@ private slots:
     void testInstallableIsSortedAndDeduplicated();
     void testRepeatedInstallableInputChangesNothing();
     void testRebuildRecomputesInstallable();
+    void testProvidesInTellsMissingFromDeclaringNothing();
 };
 
 void TestIntentRegistry::testResolvesSingleProvider()
@@ -627,6 +628,24 @@ void TestIntentRegistry::testRebuildRecomputesInstallable()
     registry.rebuild({ { QStringLiteral("wallet_ui"), plugin(dir) } }, nullptr, nullptr);
     QVERIFY(registry.setInstallableProviders(offer));
     QVERIFY(registry.installableProvidersFor(QStringLiteral("wallet.send")).isEmpty());
+}
+
+// What a provider declares now, for dropping remembered choices (#612): a
+// readable file says what it provides, nothing included; no file, or one that
+// can't be read, says nothing either way.
+void TestIntentRegistry::testProvidesInTellsMissingFromDeclaringNothing()
+{
+    QTemporaryDir root;
+    const QString wallet = makeApp(root, QStringLiteral("wallet"),
+        R"({"name":"wallet","type":"core","provides":[{"intent":"wallet.send"},{"intent":"wallet.sign"}]})");
+    const QString none = makeApp(root, QStringLiteral("none"), R"({"name":"none","type":"ui_qml"})");
+    const QString broken = makeApp(root, QStringLiteral("broken"), R"({"name":"bro)");
+
+    QCOMPARE(IntentRegistry::providesIn(wallet), std::optional<QStringList>(
+        QStringList{QStringLiteral("wallet.send"), QStringLiteral("wallet.sign")}));
+    QCOMPARE(IntentRegistry::providesIn(none), std::optional<QStringList>(QStringList{}));
+    QCOMPARE(IntentRegistry::providesIn(broken), std::optional<QStringList>());
+    QCOMPARE(IntentRegistry::providesIn(root.filePath(QStringLiteral("gone"))), std::optional<QStringList>());
 }
 
 #include "intent_registry_test.moc"

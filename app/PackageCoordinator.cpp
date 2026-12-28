@@ -702,6 +702,8 @@ void PackageCoordinator::runUninstallCascade(const QString& moduleName, const QV
             cascadeUnloadForPackage(moduleName);
         }
 
+        if (!isUpgrade) emit uninstallConfirmed({moduleName});
+
         // Answering is what tells the requester it may now remove files. If
         // nobody heard — no intent, or a dispatch that already ended, including
         // the case where the cascade just tore down the requester itself — the
@@ -1381,6 +1383,8 @@ void PackageCoordinator::confirmUninstallMultiCascade(const QStringList& moduleN
             m_uiPluginManager->teardownUiPluginWidget(moduleName);
         }
     }
+
+    emit uninstallConfirmed(moduleNames);
 
     // Everything in the batch is unloaded — tell the requester it may remove
     // them; if nobody heard, the removal falls to us.
@@ -2733,6 +2737,18 @@ QVariantMap PackageCoordinator::installedTrust(const QString& name) const
     // What the app is, not a row an install plan leaves as it is.
     verdict.remove(QStringLiteral("installed"));
     return verdict;
+}
+
+QString PackageCoordinator::installedIdentity(const QString& name) const
+{
+    const QVariantMap record = installedRecord(name);
+    // The apps' scan lands before the full read of the installed packages: in
+    // between, the record can be of the copy a new one just replaced.
+    const QString scanned = m_installedHashByName.value(name);
+    if (!scanned.isEmpty()
+        && scanned != record.value(QStringLiteral("hashes")).toMap().value(QStringLiteral("root")).toString())
+        return {};
+    return logos::trust::installedIdentity(record);
 }
 
 void PackageCoordinator::shellIntentEnded(const QString& dispatchId)

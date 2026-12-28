@@ -2,12 +2,14 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <QAbstractItemModel>
 #include "ICoreRuntime.h"
 #include "utils/HostProfile.h"
 
 #include <QObject>
+#include <QHash>
 #include <QSet>
 #include <QVariantList>
 #include <QVariantMap>
@@ -29,6 +31,7 @@ class IntentChooserQueue;
 class ConfirmationQueue;
 class ShellIntentEndpoint;
 class ShellIntentChooser;
+class IntentChoices;
 class ShellIntentInstaller;
 class SettingsService;
 class HomeService;
@@ -147,8 +150,11 @@ public slots:
     Q_INVOKABLE bool respondToShellIntent(const QString& requestId, bool ok,
                                           const QVariant& data = QVariant(),
                                           const QString& error = QString());
+    // `remember`: "app" keeps the choice for this intent from this app, "any"
+    // from any app; anything else is this time only.
     Q_INVOKABLE void resolveIntentChooser(const QString& dispatchId,
-                                          const QString& providerName);
+                                          const QString& providerName,
+                                          const QString& remember = QString());
     Q_INVOKABLE void cancelIntentChooser(const QString& dispatchId);
     // The chooser dialog has closed, after its exit transition: the next one may come up.
     Q_INVOKABLE void intentChooserClosed(const QString& dispatchId);
@@ -241,6 +247,11 @@ signals:
                                 const QString& requesterName,
                                 const QVariantList& providers);
     void intentChooserDismissed(const QString& dispatchId);
+    // A remembered choice routed a request without the chooser: the toast.
+    // `providerShown`: the provider is an app, brought up to answer; false for
+    // one with no screen (a core module).
+    void intentSwitched(const QString& providerLabel, const QString& intent,
+                        const QString& requesterLabel, bool providerShown);
 
     // Nothing installed provides the requested capability, but the catalog
     // knows packages that would. `candidates` is sorted. The REQUESTER is never
@@ -404,6 +415,25 @@ private:
     // same reason: bridges tell it when they go.
     IntentsModuleHost*   m_intentsHost     = nullptr;
     IntentChooserQueue*  m_chooserQueue    = nullptr;
+    // Remembered chooser answers (#612).
+    std::unique_ptr<IntentChoices> m_intentChoices;
+    // `parties`: who the requester and each offered provider were when the
+    // chooser came up, which is what the person answers.
+    struct ChooserAsk { QString intent; QString requester; QHash<QString, QString> parties; };
+    QHash<QString, ChooserAsk> m_chooserAsks;   // on screen or queued, by dispatch
+    void requestIntentChooser(const QString& id, const QString& intent,
+                              const QString& requester, const QVariantList& providers);
+    void withdrawIntentChooser(const QString& id);
+    // Whether the request went to `provider`: false once it stopped waiting.
+    bool routeIntentChoice(const QString& id, const QString& provider);
+    std::function<QString(const QString&)> intentPartyIdentity() const;
+    std::optional<QStringList> providesNow(const QString& provider) const;
+    // Whether a choice for this requester may be remembered: never for a
+    // link, whose request a web page causes, nor for a requester Basecamp
+    // can't yet tell apart from another package under its name. Each
+    // provider the chooser shows says the same of itself (`canRemember`).
+    bool canRememberIntentChoice(const QString& requesterName) const;
+    static inline const QString kShellName = QStringLiteral("main_ui");
     ConfirmationQueue*   m_confirmations   = nullptr;
     std::unique_ptr<ShellIntentEndpoint> m_shellEndpoint;
     std::unique_ptr<ShellIntentChooser>  m_intentChooser;

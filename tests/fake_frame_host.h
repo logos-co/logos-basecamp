@@ -1,7 +1,8 @@
 #pragma once
 
 // Basecamp's frame service over a host of the test's own, which records what
-// the service asks of it. Needs FrameService.cpp in the test's srcdeps.
+// the service asks of it. Needs FrameService.cpp and OpenAppsStore.cpp in
+// the test's srcdeps.
 
 #include "DefaultApps.h"
 #include "FrameService.h"
@@ -12,6 +13,8 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
+#include <vector>
 
 class FakeFrameHost final : public FrameHost {
 public:
@@ -40,6 +43,13 @@ public:
     void unload(const QString& name) override { calls << "unload " + name; }
     void restart(const QString& name) override { calls << "restart " + name; }
     void reopened(const QString& name) override { calls << "reopened " + name; }
+    // Held until the test says the installed apps are known.
+    void whenAppsKnown(std::function<void()> then) override { waiting.push_back(std::move(then)); }
+    void appsKnown()
+    {
+        for (const auto& then : std::exchange(waiting, {})) then();
+    }
+    std::vector<std::function<void()>> waiting;
 };
 
 inline QList<int> allSections()

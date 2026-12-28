@@ -111,10 +111,10 @@ TestCase {
         dlg.destroy();
     }
 
-    // With several, a button could not say which one it meant: the chooser has
-    // no selection state — a row click IS the answer. Adding one would mean
-    // changing how the consent is expressed, not just adding a control.
-    function test_several_providers_get_no_affirmative_button() {
+    // With several, picking a row only selects it (#612): nothing is
+    // preselected, Open is disabled until a pick, names the picked app, and is
+    // the answer. The remember option can be set between the two.
+    function test_several_providers_select_then_open() {
         var dlg = dialogComp.createObject(testCase);
         var spy = chosenSpy.createObject(testCase, { target: dlg });
 
@@ -123,15 +123,89 @@ TestCase {
         waitForRendering(testCase);
 
         var confirm = deepFind(dlg.footerItem, "intentChooserConfirm");
-        verify(confirm !== null, "the button exists in the tree");
-        verify(!confirm.visible, "but is not offered with more than one provider");
+        verify(confirm !== null && confirm.visible, "Open is offered");
+        verify(!confirm.enabled, "but disabled: nothing is preselected among several");
 
-        // Cancel is still the only button, and still answers.
+        var row = null;
+        tryVerify(function () {
+            row = deepFind(dlg.contentItem, "intentProvider_wallet_b");
+            return row !== null && row.height > 0;
+        }, 5000, "row realised");
+        mouseClick(row, 10, 10);
+
+        compare(spy.count, 0, "a row click selects, it does not answer");
+        verify(dlg.visible, "the chooser stays up");
+        verify(row.highlighted, "the picked row shows as selected");
+        verify(confirm.enabled, "Open is now enabled");
+        verify(confirm.text.indexOf("Open in ") === 0, "and names the app it opens");
+
+        mouseClick(confirm);
+        compare(spy.count, 1, "Open answers once");
+        compare(spy.signalArguments[0][0], "d-many");
+        compare(spy.signalArguments[0][1], "wallet_b");
+
+        // Cancel is still there, and still answers.
         var cancel = deepFind(dlg.footerItem, "intentChooserCancel");
-        verify(cancel !== null && cancel.visible, "Cancel is unchanged");
-        compare(spy.count, 0, "nothing answered by merely opening");
+        verify(cancel !== null, "Cancel is unchanged");
 
         spy.destroy();
+        dlg.destroy();
+    }
+
+    // The registry can index an app before its name loads; the chooser then
+    // asks the shell's live lookup instead of showing the module name (#612).
+    function test_a_provider_without_its_name_yet_reads_the_live_name() {
+        var dlg = dialogComp.createObject(testCase);
+        dlg.displayNameLookup = function (name) { return name === "wallet_a" ? "Alpha Wallet" : name; };
+        dlg.openWith({ dispatchId: "d-name", intent: "wallet.send", requesterName: "chat_ui",
+                       providers: [{ moduleName: "wallet_a", displayName: "wallet_a", iconSource: "" }] });
+        waitForRendering(testCase);
+        var name = null;
+        tryVerify(function () {
+            name = deepFind(dlg.contentItem, "intentProviderName_wallet_a");
+            return name !== null;
+        }, 5000, "name realised");
+        compare(name.text, "Alpha Wallet");
+        compare(deepFind(dlg.footerItem, "intentChooserConfirm").text, "Open in Alpha Wallet");
+        dlg.destroy();
+    }
+
+    // A provider and its Details are one card: the selected tint covers both,
+    // and the icon keeps its size whatever the row height (#612).
+    function test_a_provider_and_its_details_are_one_card() {
+        var dlg = dialogComp.createObject(testCase);
+        dlg.detailsLookup = function (name) { return { moduleName: name, version: "1.0.0" }; };
+        dlg.openWith({ dispatchId: "d-card", intent: "wallet.send", requesterName: "chat_ui", providers: testCase.twoProviders });
+        waitForRendering(testCase);
+        var row = null;
+        tryVerify(function () {
+            row = deepFind(dlg.contentItem, "intentProvider_wallet_a");
+            return row !== null && row.height > 0;
+        }, 5000, "row realised");
+        var collapsed = row.height;
+        dlg.toggleDetails("wallet_a");
+        mouseClick(row, 10, 10);
+        waitForRendering(testCase);
+        verify(row.height > collapsed, "Details grow the same row");
+        verify(row.highlighted, "the picked card is highlighted");
+        compare(row.backgroundItem.height, row.height, "the tint covers the row and its Details");
+        compare(row.parent.height, row.height, "the card frame is the row's size");
+        var icon = deepFind(dlg.contentItem, "intentProviderIcon_wallet_a");
+        compare(icon.tileSize, 32, "a fixed icon size");
+        verify(icon.width >= 32, "the layout never squeezes the icon");
+        dlg.destroy();
+    }
+
+    // One provider is preselected, with a line saying it is the only one.
+    function test_a_lone_provider_is_preselected() {
+        var dlg = dialogComp.createObject(testCase);
+        dlg.openWith({ dispatchId: "d-one", intent: "wallet.send",
+                       requesterName: "chat_ui", providers: testCase.oneProvider });
+        waitForRendering(testCase);
+        var confirm = deepFind(dlg.footerItem, "intentChooserConfirm");
+        verify(confirm.enabled, "Open is enabled straight away");
+        var only = deepFind(dlg.contentItem, "intentChooserOnlyProvider");
+        verify(only !== null && only.visible, "the only-provider line shows");
         dlg.destroy();
     }
 
@@ -489,10 +563,98 @@ TestCase {
         // version blocked the click outright to stop stray selections, which
         // stopped the deliberate ones too.
         mouseClick(row, 10, 10);
+        mouseClick(deepFind(dlg.footerItem, "intentChooserConfirm"));
 
         compare(spy.count, 1, "an expanded row still chooses");
         compare(spy.signalArguments[0][1], "wallet_a");
 
+        spy.destroy();
+        dlg.destroy();
+    }
+
+    // How long the choice lasts travels with the answer, and only for a
+    // provider the shell said may be remembered.
+    function test_the_remember_option_travels_with_the_answer() {
+        var dlg = dialogComp.createObject(testCase);
+        var spy = chosenSpy.createObject(testCase, { target: dlg });
+        dlg.openWith({ dispatchId: "d-app", intent: "wallet.send", requesterName: "chat_ui",
+                       providers: [{ moduleName: "wallet_a", displayName: "Wallet A", iconSource: "",
+                                     canRemember: true }] });
+        waitForRendering(testCase);
+
+        var app = null;
+        tryVerify(function () {
+            app = deepFind(dlg.contentItem, "intentChooserRemember_app");
+            return app !== null && app.visible && app.width > 0;
+        }, 5000, "the remember options are offered");
+        verify(deepFind(dlg.contentItem, "intentChooserRemember_once").checked,
+               "this time only, unless the person says otherwise");
+        mouseClick(app);
+        mouseClick(deepFind(dlg.footerItem, "intentChooserConfirm"));
+
+        compare(spy.count, 1, "answered once");
+        compare(spy.signalArguments[0][1], "wallet_a");
+        compare(spy.signalArguments[0][2], "app", "the choice is kept for this app");
+        spy.destroy();
+        dlg.destroy();
+    }
+
+    // "Always" follows the selected app (#612): one Basecamp can't tell apart
+    // from another package under its name (a revoked or malformed key, its
+    // record not read yet) isn't remembered, and the dialog says so before
+    // Open rather than dropping the choice afterwards.
+    function test_remember_follows_the_selected_provider() {
+        var dlg = dialogComp.createObject(testCase);
+        var spy = chosenSpy.createObject(testCase, { target: dlg });
+        dlg.openWith({ dispatchId: "d-sel", intent: "wallet.send", requesterName: "chat_ui",
+                       providers: [
+                           { moduleName: "wallet_a", displayName: "Wallet A", iconSource: "", canRemember: true },
+                           { moduleName: "wallet_b", displayName: "Wallet B", iconSource: "", canRemember: false }
+                       ] });
+        waitForRendering(testCase);
+
+        var group = deepFind(dlg.contentItem, "intentChooserRemember");
+        tryVerify(function () { return group !== null && group.visible; }, 5000,
+                  "offered: one of the apps can be remembered");
+        var always = deepFind(dlg.contentItem, "intentChooserRemember_app");
+        var once = deepFind(dlg.contentItem, "intentChooserRemember_once");
+        var note = deepFind(dlg.contentItem, "intentChooserNotRemembered");
+        verify(note !== null, "the dialog has a line for an app it can't remember");
+
+        mouseClick(deepFind(dlg.contentItem, "intentProvider_wallet_a"));
+        tryVerify(function () { return always.enabled && !note.visible; }, 5000, "Wallet A can be remembered");
+        mouseClick(always);
+        verify(always.checked);
+
+        mouseClick(deepFind(dlg.contentItem, "intentProvider_wallet_b"));
+        tryVerify(function () { return note.visible; }, 5000, "says Wallet B won't be remembered");
+        compare(note.text, "Basecamp can't confirm who published Wallet B, so this choice can't be remembered.");
+        verify(!always.enabled, "no Always for Wallet B");
+        verify(once.checked && !always.checked, "this time only, as it will be");
+
+        mouseClick(deepFind(dlg.footerItem, "intentChooserConfirm"));
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][1], "wallet_b");
+        compare(spy.signalArguments[0][2], "once", "nothing asks to remember what can't be");
+        spy.destroy();
+        dlg.destroy();
+    }
+
+    // A link's request is caused by a web page: the shell marks no provider
+    // as one to remember, and nothing is offered.
+    function test_nothing_is_remembered_for_a_link() {
+        var dlg = dialogComp.createObject(testCase);
+        var spy = chosenSpy.createObject(testCase, { target: dlg });
+        dlg.openWith({ dispatchId: "d-link", intent: "wallet.send",
+                       requesterName: "logos_link", providers: testCase.oneProvider });
+        waitForRendering(testCase);
+        var group = deepFind(dlg.contentItem, "intentChooserRemember");
+        verify(group !== null && !group.visible, "no remember options at all");
+        var confirm = deepFind(dlg.footerItem, "intentChooserConfirm");
+        compare(confirm.text, "Open in Wallet A");
+        mouseClick(confirm);
+        compare(spy.count, 1);
+        compare(spy.signalArguments[0][2], "once", "this time only");
         spy.destroy();
         dlg.destroy();
     }

@@ -54,6 +54,7 @@ add_executable(test_frame_test
     shell/TestShellFrame.h
     ${BASECAMP_APP}/FrameService.cpp
     ${BASECAMP_APP}/FrameService.h
+    ${BASECAMP_APP}/OpenAppsStore.cpp
 )
 target_include_directories(test_frame_test PRIVATE
     shell

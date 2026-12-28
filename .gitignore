@@ -15,6 +15,9 @@ build-ios-sim/*
 result-mcp
 qml-mcp
 
+# Local UI-test launch config (copy tests/ui/local.default.mjs).
+tests/ui/local.mjs
+
 # doctest run artifacts (generated reports/screenshots and build symlinks)
 doctests/outputs/
 doctests/result*

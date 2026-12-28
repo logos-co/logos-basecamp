@@ -15,8 +15,8 @@ intro: |
      outright — `not_declared`, and no provider is ever consulted.
   2. When two installed apps provide the same capability, the shell raises a
      **chooser**. The requester never sees that list and cannot influence it.
-  3. Picking one delivers the request to **that provider only**. The other
-     never learns a request happened.
+  3. Picking one selects it, and **Open** delivers the request to **that
+     provider only**. The other never learns a request happened.
 
   The machinery under test is `IntentRegistry` (which reads `provides` and
   `uses` out of each installed app's `metadata.json`), `IntentBroker` (which
@@ -247,13 +247,28 @@ sections:
               value: true
               timeout: 30000
               text: "The title exists before the dialog opens, so the wait above passes at once; the row is visible only once the chooser is open."
-              screenshot: "intents-chooser.png"
 
             - name: "Pick Provider B"
               action: click_object
               find_by: "objectName"
               find_value: "intentProvider_intent_provider_b"
-              text: "Clicked by `objectName`, not by its label: \"Provider B\" also names its sidebar launcher, and a text match would find that first — launching the app directly and leaving the request unanswered."
+              text: "Clicked by `objectName`, not by its label: \"Provider B\" also names its sidebar launcher, and a text match would find that first, launching the app directly and leaving the request unanswered. A row only selects. With several providers none is preselected, so nothing nudges the user toward one of them."
+
+            - name: "Open now names the pick"
+              action: expect_property
+              find_by: "objectName"
+              find_value: "intentChooserConfirm"
+              property: "text"
+              value: "Open in Provider B"
+              timeout: 10000
+              text: "Picking is not answering: nothing has been sent yet. The button that answers says which app it will open, so the user confirms a named choice rather than a highlighted row."
+              screenshot: "intents-chooser.png"
+
+            - name: "Open it"
+              action: click_object
+              find_by: "objectName"
+              find_value: "intentChooserConfirm"
+              text: "Open is the answer. Only now does the shell dispatch the request."
 
             - name: "Provider B receives it and answers"
               action: expect_property
@@ -296,10 +311,11 @@ sections:
               value: true
               timeout: 30000
 
-            - name: "Choose the manual provider"
+            - name: "Open the only provider"
               action: click_object
               find_by: "objectName"
-              find_value: "intentProvider_intent_provider_manual"
+              find_value: "intentChooserConfirm"
+              text: "One provider is not a choice, but the shell still asks: what it wants now is consent. The only app is preselected, so Open is enabled from the start and the user answers with one press."
 
             - name: "It holds the request rather than answering"
               action: expect_property
@@ -338,10 +354,10 @@ sections:
               value: true
               timeout: 30000
 
-            - name: "Choose the manual provider again"
+            - name: "Open it again"
               action: click_object
               find_by: "objectName"
-              find_value: "intentProvider_intent_provider_manual"
+              find_value: "intentChooserConfirm"
 
             - name: "It holds this one open too"
               action: expect_property
@@ -377,6 +393,8 @@ sections:
       - **Only the chosen provider hears.** Isolation here is structural, not
         a matter of the other provider politely ignoring the request.
 
-      The chooser is raised on every ambiguous request. Remembering a pick is
-      deliberately not offered yet: it needs a settings screen to review and
-      revoke from, and a way to mark intents that must never be remembered.
+      This run keeps the chooser's default, "Use only this time", so every
+      request above raises it. An app's request can instead be remembered
+      ("Always for this intent when requested by this app", or by any app);
+      a link's never is. That path is driven by the integration suite in
+      `tests/ui-tests.mjs`.

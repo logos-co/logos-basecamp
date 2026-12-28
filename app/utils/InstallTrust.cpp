@@ -296,4 +296,21 @@ QString sha256Of(const QString& path)
     return QString::fromLatin1(hash.result().toHex());
 }
 
+QString installedIdentity(const QVariantMap& record, const LogosKeys& logos)
+{
+    if (record.isEmpty()) return {};
+    // Basecamp's own copy is Logos's (asReplacement()).
+    if (record.value(QStringLiteral("installType")).toString() == QLatin1String("embedded"))
+        return QStringLiteral("logos");
+    const QString did = record.value(QStringLiteral("signerDid")).toString();
+    if (did.isEmpty()) {
+        const QString root = record.value(QStringLiteral("hashes")).toMap()
+                                 .value(QStringLiteral("root")).toString();
+        return root.isEmpty() ? QString() : QStringLiteral("build:") + root;
+    }
+    if (logos.dids.contains(did)) return QStringLiteral("logos");
+    if (logos.revoked.contains(did) || !isCanonicalDid(did)) return {};
+    return QStringLiteral("key:") + did;
+}
+
 } // namespace logos::trust

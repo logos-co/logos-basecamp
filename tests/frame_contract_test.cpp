@@ -1,4 +1,4 @@
-// srcdeps: FrameService.cpp
+// srcdeps: FrameService.cpp OpenAppsStore.cpp
 //
 // contracts/basecamp_api_frame.lidl and FrameService say the same thing
 // (contract_check.h).

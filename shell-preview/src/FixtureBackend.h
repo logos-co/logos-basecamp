@@ -183,6 +183,8 @@ public:
     Q_INVOKABLE bool reopen(const QString& name);
     Q_INVOKABLE bool bringToFront(const QString& name);
     Q_INVOKABLE bool go(const QString& section);
+    // Nothing kept to reopen here.
+    Q_INVOKABLE bool restoreApps() { return false; }
 
 signals:
     void frontChanged();

@@ -131,7 +131,10 @@ public:
     void pullWork();
 
     bool ownsChoice(const QString& id) const { return m_choices.contains(id); }
-    void choose(const QString& id, const QString& provider);
+    // False when it no longer waits for a choice (answered, cancelled,
+    // dismissed), or `provider` isn't one it offered (it is cancelled then):
+    // nothing was sent anywhere.
+    bool choose(const QString& id, const QString& provider);
     void cancelChoice(const QString& id);
     // An app started for a pick didn't load: the pick is answered, and
     // delivering to it fails as `unavailable`.

@@ -1,4 +1,4 @@
-// srcdeps: FrameService.cpp
+// srcdeps: FrameService.cpp OpenAppsStore.cpp
 //
 // Each way an app's load says it won't come reaches whoever waits for it:
 // onAppNotComing (utils/AppNotComing.h) over a manager with UIPluginManager's

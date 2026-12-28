@@ -123,7 +123,9 @@ public:
     //
     // It reports a DECISION and routes nothing itself, which is what lets it be
     // re-pointed at a runtime-supplied selection without touching the callers.
-    void resolveChooser(const QString& dispatchId, const QString& providerName);
+    // False when the request no longer waits for a choice, or the provider
+    // doesn't provide it (the request fails then): nothing was sent.
+    bool resolveChooser(const QString& dispatchId, const QString& providerName);
     void cancelChooser(const QString& dispatchId);
 
     // ── Called by the presenter when an app finishes loading ────────────

@@ -521,16 +521,16 @@ void IntentsModuleHost::handle(const QJsonObject& item)
     }
 }
 
-void IntentsModuleHost::choose(const QString& id, const QString& shown)
+bool IntentsModuleHost::choose(const QString& id, const QString& shown)
 {
-    if (!m_choices.remove(id)) return;
+    if (!m_choices.remove(id)) return false;
     // Only one of the providers it offered: anything else starts nothing.
     const QString module = m_choiceModules.take(id).value(shown);
     if (module.isEmpty()) {
         qWarning().noquote() << "intents_module: chooser" << id << "was answered with" << shown
                              << "which it didn't offer; cancelling it";
         answer(id, {{QStringLiteral("action"), QStringLiteral("cancel")}});
-        return;
+        return false;
     }
     const QJsonObject chosen{{QStringLiteral("action"), QStringLiteral("choose")},
                              {QStringLiteral("provider"), module}};
@@ -540,6 +540,7 @@ void IntentsModuleHost::choose(const QString& id, const QString& shown)
     start(module, [self, id, chosen]() {
         if (self) self->answer(id, chosen);
     });
+    return true;
 }
 
 void IntentsModuleHost::cancelChoice(const QString& id)
