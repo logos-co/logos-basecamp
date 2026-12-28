@@ -3,6 +3,8 @@ import QtQuick.Controls
 import Logos.Theme
 import Logos.Controls
 
+import "LinkInstallWords.js" as LinkWords
+
 // Global dialog layer hosted in a transparent top-level QQuickWidget
 // (ShellCore::m_overlayWidget). Keeps the ContentViews-scoped layer
 // from being the only place these dialogs can render — the user can now
@@ -39,6 +41,7 @@ Item {
                                   || loadFailedDialog.visible
                                   || intentChooserDialog.visible
                                   || intentInstallDialog.visible
+                                  || linkInstallDialog.visible
     // The toast on screen, padded for its shadow, or an empty rect: the shell
     // shows only this part of the overlay over the apps while no dialog is up.
     readonly property rect toastRect: shellToasts.toastRect
@@ -171,6 +174,40 @@ Item {
             backend.offerInstallFor(intent, providerName);
         }
 
+    }
+
+    // A link's "add this repository and install these apps"
+    // (#626): its state in, the answers out.
+    LinkInstallDialog {
+        id: linkInstallDialog
+
+        // LinkInstallFlow; null in a Basecamp without a package catalogue,
+        // where nothing ever opens this.
+        readonly property var service: backend.linkInstall
+
+        linkState: service ? service.state : ({ phase: "idle" })
+        progress: service ? service.progress : ({})
+        onConfirmed: function(names) { service.confirm(names); }
+        onDismissed: service.cancel()
+        onRetryRequested: service.retry()
+        onOpenRequested: function(name) { service.openApp(name); }
+        onApplicationsRequested: service.showApplications()
+    }
+
+    Connections {
+        target: linkInstallDialog.service
+
+        // The installs a link started ended while its dialog was hidden: the
+        // service says what happened, LinkInstallWords.js words it.
+        function onEnded(outcome) {
+            const words = LinkWords.ended(outcome);
+            shellToasts.showLinkInstallEnded(words.title, words.message, !!outcome.ok);
+        }
+
+        // A link the flow wouldn't open, and why.
+        function onRefused(reason) {
+            shellToasts.showLinkFailed(LinkWords.refusal(reason));
+        }
     }
 
     ConfirmationDialog {

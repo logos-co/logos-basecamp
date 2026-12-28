@@ -756,8 +756,8 @@ LogosWarningDialog {
         }
 
         // Transitive dependency-change list — shared by upgradeCascade and
-        // installGate. Renders each change as [action chip] name (repo) vA → vB,
-        // mirroring the package_manager_ui per-row confirm so the single
+        // installGate: PackageChangeRow for each, mirroring the
+        // package_manager_ui per-row confirm so the single
         // basecamp dialog surfaces exactly what else the operation installs /
         // upgrades / downgrades. Hidden when the initiator resolved no changes.
         ColumnLayout {
@@ -794,68 +794,15 @@ LogosWarningDialog {
                     interactive: contentHeight > height
                     implicitHeight: Math.min(160, Math.max(contentHeight, 0))
 
-                    delegate: RowLayout {
+                    delegate: PackageChangeRow {
                         width: ListView.view ? ListView.view.width : 0
-                        spacing: Theme.spacing.small
-
-                        // Action chip — colour-keyed like the PMU row pills.
-                        Rectangle {
-                            Layout.preferredWidth: 76
-                            Layout.preferredHeight: 20
-                            radius: Theme.spacing.radiusPill
-                            color: {
-                                switch (modelData.action) {
-                                case "install":   return Theme.colors.getColor(Theme.palette.success, 0.18);
-                                case "upgrade":   return Theme.colors.getColor(Theme.palette.info,    0.18);
-                                case "downgrade": return Theme.colors.getColor(Theme.palette.warning, 0.18);
-                                default:          return Theme.colors.getColor(Theme.palette.info,    0.18);
-                                }
-                            }
-                            LogosText {
-                                anchors.centerIn: parent
-                                text: {
-                                    var a = modelData.action || "";
-                                    return a ? a.charAt(0).toUpperCase() + a.slice(1) : "";
-                                }
-                                color: {
-                                    switch (modelData.action) {
-                                    case "install":   return Theme.palette.success;
-                                    case "upgrade":   return Theme.palette.info;
-                                    case "downgrade": return Theme.palette.warning;
-                                    default:          return Theme.palette.text;
-                                    }
-                                }
-                                font.pixelSize: Theme.typography.secondaryText
-                                font.weight: Theme.typography.weightMedium
-                            }
-                        }
-
-                        // name (repo)  vFrom → vTo
-                        LogosText {
-                            Layout.fillWidth: true
-                            text: {
-                                var name = modelData.name || "";
-                                var repo = modelData.repository || "";
-                                var to   = modelData.toVersion ? "v" + modelData.toVersion : "";
-                                var from = modelData.fromVersion ? "v" + modelData.fromVersion : "";
-                                var ver  = (from && to && from !== to) ? (from + " → " + to)
-                                                                       : (to ? to : "");
-                                var head = repo ? (name + " (" + repo + ")") : name;
-                                return ver ? (head + "  " + ver) : head;
-                            }
-                            color: Theme.palette.text
-                            font.pixelSize: Theme.typography.primaryText
-                            elide: Text.ElideMiddle
-                            objectName: "confirmationDialog.change." + (modelData.name || "")
-                            Layout.maximumWidth: Math.ceil(implicitWidth)
-                        }
-
-                        InstallTrustMark {
-                            objectName: "confirmationDialog.trust." + modelData.name
-                            verdict: d.verdictFor(modelData.name)
-                        }
-
-                        Item { Layout.fillWidth: true }
+                        objectNamePrefix: "confirmationDialog."
+                        action: modelData.action || ""
+                        name: modelData.name || ""
+                        repository: modelData.repository || ""
+                        fromVersion: modelData.fromVersion || ""
+                        toVersion: modelData.toVersion || ""
+                        verdict: d.verdictFor(modelData.name)
                     }
                 }
             }

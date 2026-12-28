@@ -46,7 +46,8 @@ inline const QList<DefaultApp>& table()
                                   QStringLiteral("basecamp.packages.confirm_upgrade")};
         return QList<DefaultApp>{
             {Slot::Apps, QStringLiteral("app_manager_ui"), ShellSection::AppManager, confirm,
-             false, true, {QStringLiteral("apps.install"), QStringLiteral("apps.search")}},
+             false, true,
+             {QStringLiteral("apps.install"), QStringLiteral("apps.search"), QStringLiteral("apps.install_batch")}},
             {Slot::Packages, QStringLiteral("package_manager_ui"), ShellSection::PackageManager, confirm,
              true, true, {QStringLiteral("packages.show"), QStringLiteral("packages.install")}},
         };

@@ -358,6 +358,12 @@ set(PROJECT_SOURCES
     links/LinkUrl.cpp
     links/LinkUrlInbox.cpp
     links/LinkRequestCoordinator.cpp
+    links/LinkInstallFlow.cpp
+    links/LinkFetch.cpp
+    links/LinkInstallHost.cpp
+    links/LinkInstallWiring.cpp
+    links/LinkPlan.cpp
+    links/LinkApprovals.cpp
     links/SchemeRegistrar.cpp
     links/SingleInstanceGuard.cpp
     IntentRegistry.cpp

@@ -4,7 +4,8 @@ name: basecamp Doc-Tests
 # one job per spec per OS; the specs and what each covers are listed at the
 # `doctests` job. Basecamp itself is built ONCE per OS, by `build`, into portable
 # trees the spec jobs download: they never build Basecamp, and need no cache for it.
-# Every spec's run half also runs on Windows, in the `windows` job.
+# Every spec's run half also runs on Windows, in the `windows` job, but
+# basecamp-deep-links-add-and-install's, which has none.
 # `basecamp doc-tests (<os>)` is one verdict per OS over its build and specs.
 #
 # ──────────────────────────────────────────────────────────────────────────────
@@ -172,6 +173,12 @@ jobs:
         #     All tears down exactly the chain; the app reloads afterwards;
         #     unloading the chain's middle module cascades to its dependent
         #     only and leaves its own dependencies loaded.
+        #   basecamp-deep-links-add-and-install — a link that names an https
+        #     repository and two of its apps: one confirm adds the repository
+        #     and installs both and the package they share, with no second
+        #     dialog, and a link to an http repository is refused (hermetic:
+        #     packages and repository are built and served here). Linux and
+        #     macOS only: it has no Windows half.
         #   basecamp-intents — app-to-app intents with QML-only fixtures from
         #     tests/fixtures/intents: an undeclared request is refused, two
         #     providers raise the chooser, and only the chosen one hears.
@@ -190,6 +197,7 @@ jobs:
           - basecamp-persistence
           - basecamp-module-unload
           - basecamp-deep-links
+          - basecamp-deep-links-add-and-install
           - basecamp-intents
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60

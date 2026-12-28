@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 class IntentBroker;
@@ -56,6 +57,12 @@ public:
     void setParkDeadlineMs(int ms);
 
     void setCatalogGate(std::function<void(std::function<void()>)> whenCatalogLoaded);
+
+    // "Add this repository and install these apps" (LinkUrl AddAndInstall)
+    // never reaches the broker: the shell's LinkInstallFlow takes it, and its
+    // dialog is the consent. A link it can't open, it says why itself.
+    using AddAndInstall = std::function<void(const QString& repository, const QStringList& apps)>;
+    void setAddAndInstallHandler(AddAndInstall handler) { m_addAndInstall = std::move(handler); }
     // With intents_module: a link's request goes there instead of the broker,
     // and its result comes back through resultArrived(). False = refused at once.
     using Submitter = std::function<bool(const QString& requestId, const QString& intent,
@@ -93,6 +100,7 @@ private:
     std::function<void()> m_raise;
     std::function<void(std::function<void()>)> m_whenCatalogLoaded;
     Submitter m_submit;
+    AddAndInstall m_addAndInstall;
 
     bool m_ready = false;
     bool m_inFlight = false;

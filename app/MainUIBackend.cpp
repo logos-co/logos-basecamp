@@ -15,6 +15,8 @@
 #include "IntentChoices.h"
 #include "ConfirmationQueue.h"
 #include "links/LinkRequestCoordinator.h"
+#include "links/LinkInstallFlow.h"
+#include "links/LinkInstallWiring.h"
 #include "UIPluginPresenter.h"
 #include "intents/IntentsModuleHost.h"
 #include "AppsModel.h"
@@ -516,6 +518,7 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
 // The services first: their hosts read the managers, which emit as they go.
 MainUIBackend::~MainUIBackend()
 {
+    delete m_linkInstall;
     delete m_home;
     delete m_settings;
     delete m_frame;
@@ -585,6 +588,7 @@ void MainUIBackend::beginShutdown()
 QObject* MainUIBackend::settings() const { return m_settings; }
 QObject* MainUIBackend::home() const { return m_home; }
 QObject* MainUIBackend::frame() const { return m_frame; }
+QObject* MainUIBackend::linkInstall() const { return m_linkInstall; }
 
 // --- Manager delegations ---------------------------------------------------
 //
@@ -768,6 +772,15 @@ void MainUIBackend::wireIntents()
                     if (links) links->resultArrived(requestId, envelope);
                 });
             return true;
+        });
+    }
+
+    // Links that add a repository and install apps (#626); without a catalogue
+    // there is nothing to install from.
+    if (m_hostProfile.packageCatalog && m_packageCoordinator && m_uiPluginManager) {
+        m_linkInstall = makeLinkInstallFlow(m_packageCoordinator, m_uiPluginManager, m_frame, m_intentsHost, this);
+        m_linkRequests->setAddAndInstallHandler([this](const QString& repository, const QStringList& apps) {
+            m_linkInstall->start(repository, apps);
         });
     }
 
