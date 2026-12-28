@@ -350,6 +350,18 @@ QString lcnPkgBeside(const QString& folder) {
     return info.isFile() && info.isExecutable() ? info.absoluteFilePath() : QString();
 }
 
+// The last list that the Package Manager took, which it keeps.
+struct OfflineCatalogue::Kept {
+    QByteArray object, digest;
+    std::optional<CatalogueDocument> list;
+};
+
+std::optional<OfflineCatalogue::Kept> OfflineCatalogue::kept() const {
+    const auto v = valueOf(readPlain(QDir(m_pmState).filePath(QStringLiteral("catalog.kept")), m_limits.documentBytes + 8192));
+    if (!v || !v->is(Kind::Map) || textOf(v->find("format")) != QLatin1String(kKeptFormat)) return std::nullopt;
+    return Kept{bytesOf(v->find("object")), bytesOf(v->find("digest")), readCatalogueDocument(bytesOf(v->find("document")))};
+}
+
 // What the session has, from its files.
 struct OfflineCatalogue::Now {
     QString store;                          // the folder of the local store
@@ -399,11 +411,9 @@ std::optional<OfflineCatalogue::Now> OfflineCatalogue::read(QString* why) const 
     if (now.store.isEmpty() || !QDir::isAbsolutePath(now.store)) return no(nowhere.arg(QStringLiteral("it has no store of its own")));
     if (!ownFolder(now.store)) return no(nowhere.arg(QStringLiteral("others can write into %1").arg(QDir::toNativeSeparators(now.store))));
 
-    const auto keptRaw = readPlain(QDir(m_pmState).filePath(QStringLiteral("catalog.kept")), m_limits.documentBytes + 8192);
-    const auto kept = valueOf(keptRaw);
-    if (kept && kept->is(Kind::Map) && textOf(kept->find("format")) == QLatin1String(kKeptFormat)) {
-        now.last = readCatalogueDocument(bytesOf(kept->find("document")));
-        now.inUse = now.last && bytesOf(kept->find("object")) == now.pin.object && bytesOf(kept->find("digest")) == now.pin.digest;
+    if (const auto k = kept()) {
+        now.last = k->list;
+        now.inUse = k->list && k->object == now.pin.object && k->digest == now.pin.digest;
     }
     if (now.last) now.highest = now.last->number;
     // One that is to be used and was not taken yet, or never: its number counts too, should it be taken in the meantime.
@@ -690,30 +700,49 @@ CatalogueOutcome OfflineCatalogue::use(const Now& now, const QString& document, 
         (void)notePlaced(left);
     };
     const QByteArray digest = QByteArray::fromHex(document.toLatin1());
+    const CataloguePin fresh{QLatin1String(kBinding), digest, digest};
     const auto isIt = [&expected](const QStringList& offered) {
         return offered.size() == expected.size() &&
                std::all_of(expected.begin(), expected.end(), [&offered](const QString& e) { return offered.contains(e); });
     };
-    QString err;
-    const bool pinned = m_ops.reloadCatalog({QLatin1String(kBinding), digest, digest}, &err);
-    if (pinned && waitFor(isIt, &err)) {
+    const auto used = [this, &takeOut, &ours, &keep] {
         QStringList old;
         for (const QString& object : ours)
             if (!keep.contains(object)) old << object;
         takeOut(old);
         dropCopy();
-        return {true, {}};
-    }
+        return CatalogueOutcome{true, {}};
+    };
+    // A slow Package Manager takes the list when nobody waits for it any more. Then there is no way back, since it takes no list with
+    // a lower number; but the last one that it took is in use at once where it is the one that is to be used.
+    const auto tookIt = [this, &digest] {
+        const auto k = kept();
+        return k && k->list && k->object == digest && k->digest == digest;
+    };
+    const auto isPinned = [this](const CataloguePin& pin) {
+        const auto after = read(nullptr);
+        return after && after->pin == pin;
+    };
+
+    QString err;
+    const bool pinned = m_ops.reloadCatalog(fresh, &err);
+    if (pinned && (waitFor(isIt, &err) || tookIt())) return used();
 
     // logosd refused it and changed nothing, or the Package Manager did not take it and has no list now.
     const auto notUsed = [](const QString& reason) { return QStringLiteral("The Package Manager does not use the list: %1.").arg(lineOf(reason.toUtf8())); };
     const QString why = pinned ? notUsed(err) : inWords(err);
     QString back;
-    const auto after = read(nullptr);
-    bool asBefore = after && after->pin == now.pin;
+    bool asBefore = isPinned(now.pin);
     if (!asBefore) {
         asBefore = m_ops.reloadCatalog(now.pin, &back);
         if (!asBefore) back = inWords(back);
+        // Whether it came in the meantime. After a yes it cannot come any more: logosd ends that Package Manager before it answers. After
+        // a no it still can, and it is the pinned one then: nothing is taken out of the store below.
+        if (tookIt()) {
+            if (isPinned(fresh) || m_ops.reloadCatalog(fresh, &back)) return used();
+            asBefore = false;
+            back = inWords(back);
+        }
     }
     if (asBefore && now.inUse && !waitFor([](const QStringList&) { return true; }, &back)) {
         asBefore = false;
@@ -721,8 +750,8 @@ CatalogueOutcome OfflineCatalogue::use(const Now& now, const QString& document, 
     }
     dropCopy();
     if (!asBefore)
-        return {false, QStringLiteral("%1 The list that you had could not be brought back either. %2 Quit Logos Basecamp and start it again.")
-                           .arg(why, back)};
+        return {false, QStringLiteral("%1 The list that you had could not be brought back either. %2 Quit Logos Basecamp, start it again, and "
+                                      "try once more.").arg(why, back)};
     takeOut(put);
     return {false, QStringLiteral("%1 Your list of apps is as it was before.").arg(why)};
 }

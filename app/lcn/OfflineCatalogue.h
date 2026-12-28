@@ -11,7 +11,7 @@
 //
 // The number of the list is the window's own, one above the last. The folder's is not signed, and a high one would shut out every
 // later list. The Package Manager reads a new list only after logosd has said ok, so add() and remove() look whether it is in
-// use, and otherwise go back to the one before, which is in use at once.
+// use, and otherwise go back to the one before, which is in use at once. If the new one is taken in the meantime, it stays.
 //
 // No widgets, and no thread of its own: each call can take a while, so none runs on the GUI thread.
 
@@ -132,6 +132,8 @@ public:
 
 private:
     struct Now;
+    struct Kept;
+    std::optional<Kept> kept() const;
     std::optional<Now> read(QString* why) const;
     QStringList placedByUs() const;
     bool notePlaced(const QStringList& objects) const;

@@ -7,6 +7,8 @@
 //   catalogue_driver SESSION remove            "Remove the catalogue"
 //   catalogue_driver SESSION damaged FOLDER    adds it, and damages the new list in the store between logosd's yes and the Package
 //                                              Manager's reading of it
+//   catalogue_driver SESSION late FOLDER       adds it with a Package Manager that takes the list only when the window has stopped
+//                                              waiting and is going back
 //
 // Each prints lines `state: KIND APPS`, `offered: APPS`, `sheet: NAME VERSION`, `said: TEXT`, `refused: TEXT`.
 
@@ -87,7 +89,12 @@ int main(int argc, char** argv) {
     node.start();
     if (!node.isConnected()) fail(QStringLiteral("not connected: ") + node.lastError());
 
-    if (command == QLatin1String("damaged")) {
+    LogosBasecamp::HostProfile profile;
+    profile.useUserModules = false;
+    profile.intentsModule = false;
+
+    if (command == QLatin1String("damaged") || command == QLatin1String("late")) {
+        const bool late = command == QLatin1String("late");
         const QString lcnPkg = logos::lcn::lcnPkgBeside(QCoreApplication::applicationDirPath());
         auto ops = logos::lcn::catalogueOps(node, lcnPkg);
         logos::lcn::OfflineCatalogue probe(session, node.pmStateDir(), {}, ops);
@@ -95,25 +102,43 @@ int main(int argc, char** argv) {
         if (!checked.offer) fail(checked.refusal);
         int pins = 0;
         const auto pin = ops.reloadCatalog;
+        const auto listed = ops.listed;
+        logos::lcn::CataloguePin fresh;
+        QByteArray whole;
+        const auto openList = [&](QFile& list) {
+            QDirIterator found(session, {QString::fromLatin1(fresh.object.toHex())}, QDir::Files, QDirIterator::Subdirectories);
+            list.setFileName(found.hasNext() ? found.next() : QString());
+            if (!list.open(QIODevice::ReadWrite)) fail(QStringLiteral("no list to damage"));
+        };
         ops.reloadCatalog = [&](const logos::lcn::CataloguePin& p, QString* err) {
             if (++pins == 1) {
-                QDirIterator found(session, {QString::fromLatin1(p.object.toHex())}, QDir::Files, QDirIterator::Subdirectories);
-                QFile list(found.hasNext() ? found.next() : QString());
-                if (!list.open(QIODevice::ReadWrite) || !list.seek(40) || list.write("damaged!") != 8) fail(QStringLiteral("no list to damage"));
+                fresh = p;
+                QFile list;
+                openList(list);
+                whole = list.readAll();
+                if (!list.seek(40) || list.write("damaged!") != 8) fail(QStringLiteral("no list to damage"));
+            } else if (pins == 2 && late) {
+                // It is whole again, and the Package Manager takes it: one that starts reads the list that is to be used.
+                QFile list;
+                openList(list);
+                if (list.write(whole) != whole.size()) fail(list.errorString());
+                list.close();
+                if (!pin(p, err) || !pin(fresh, err)) fail(*err);
+                until("list", [&] { const auto l = listed(nullptr); return l && l->size() == static_cast<qsizetype>(checked.offer->apps.size()); }, 60);
+                say("pin", QStringLiteral("the Package Manager has taken the new list"));
             }
             const bool ok = pin(p, err);
             say("pin", ok ? QStringLiteral("logosd says ok") : QStringLiteral("refused"));
             return ok;
         };
-        logos::lcn::OfflineCatalogue catalogue(session, node.pmStateDir(), {}, ops);
+        logos::lcn::CatalogueLimits limits;
+        if (late) limits.lookMs = 3'000;
+        logos::lcn::OfflineCatalogue catalogue(session, node.pmStateDir(), {}, ops, logos::catalogue::builtInKey(), limits);
         const auto outcome = catalogue.add(*checked.offer);
         say(outcome.ok ? "said" : "refused", outcome.message);
         return 0;
     }
 
-    LogosBasecamp::HostProfile profile;
-    profile.useUserModules = false;
-    profile.intentsModule = false;
     MainUIBackend window(&node, profile);
     QWidget parent;
     parent.show();

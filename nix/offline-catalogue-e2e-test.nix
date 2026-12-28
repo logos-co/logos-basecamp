@@ -152,6 +152,17 @@ pkgs.runCommand "logos-basecamp-offline-catalogue-e2e-test" {
   says 'state: empty '
   if grep -q '^offered: nothing' <<< "$said"; then fail "no list is in use"; fi
 
+  echo "== It takes the list when the window is already going back: the old one is refused by its number, and the new one stays =="
+  press late ${catalogue.testCatalogue}
+  says 'pin: the Package Manager has taken the new list'
+  [ "$(grep -c '^pin: logosd says ok' <<< "$said")" -eq 3 ] || fail "not the new list, the old one and the new one again"
+  if grep -q '^refused: ' <<< "$said"; then fail "the list is there, and the window says no"; fi
+  press state
+  says 'state: inUse '
+  [ "$(sed -n 's/^offered: //p' <<< "$said" | tr ',' '\n' | wc -l)" -eq 6 ] || fail "the Package Manager does not offer the six apps"
+  press remove
+  says 'state: empty '
+
   echo "== The test catalogue =="
   press add ${catalogue.testCatalogue}
   [ "$(grep -c '^sheet: ' <<< "$said")" -eq 6 ] || fail "the sheet does not name the six apps"

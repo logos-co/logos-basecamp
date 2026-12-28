@@ -342,6 +342,86 @@ private slots:
         QVERIFY(s.stored().size() > 1);   // what the pin leads to stays
     }
 
+    // The Package Manager takes the list when the window does not wait for it any more: as the wait ends (0), while the window goes
+    // back (1), and the same with a logosd that does not go back (2). Core then has no use for the old list, whose number is lower.
+    void aListThatIsTakenLate_data()
+    {
+        QTest::addColumn<int>("when");
+        QTest::newRow("as the wait ends") << 0;
+        QTest::newRow("while the window goes back") << 1;
+        QTest::newRow("and going back failed") << 2;
+    }
+    void aListThatIsTakenLate()
+    {
+        QFETCH(int, when);
+        Session s;
+        added(s, s.folder(QStringLiteral("a"), {QStringLiteral("chat_ui 1.0.0")}));
+        const QString folder = s.folder(QStringLiteral("b"), {QStringLiteral("chat_ui 1.1.0"), QStringLiteral("wallet_ui 1.0.0")});
+        const auto checked = s.catalogue()->check(folder);
+        QVERIFY2(checked.offer.has_value(), qPrintable(checked.refusal));
+        s.refuseLists = 1;   // not yet
+        auto ops = s.ops();
+        const auto listed = ops.listed;
+        const auto pinned = ops.reloadCatalog;
+        int pins = 0;
+        ops.listed = [&](QString* err) {
+            const auto answer = listed(err);
+            if (when == 0 && !answer) s.take();
+            return answer;
+        };
+        ops.reloadCatalog = [&](const CataloguePin& pin, QString* err) {
+            if (++pins == 2) {
+                s.take();
+                if (when == 2) {
+                    *err = QStringLiteral("logosd is busy");
+                    return false;
+                }
+            }
+            return pinned(pin, err);
+        };
+        logos::lcn::CatalogueLimits limits;
+        limits.lookMs = 0;
+        logos::lcn::OfflineCatalogue c(s.dir, s.pm, {}, ops, s.key, limits);
+        const auto outcome = c.add(*checked.offer);
+        QVERIFY2(outcome.ok, qPrintable(outcome.message));
+        QCOMPARE(pins, when == 0 ? 1 : when == 1 ? 3 : 2);
+        QVERIFY(s.inUse);
+        QCOMPARE(QString::fromLatin1(s.pin().object.toHex()), checked.offer->document);
+        QCOMPARE(c.state().kind, CatalogueState::Kind::InUse);
+        QCOMPARE(c.state().apps, QStringList({QStringLiteral("chat_ui 1.1.0"), QStringLiteral("wallet_ui 1.0.0")}));
+        for (const auto& app : checked.offer->apps) QVERIFY(s.stored().contains(app.object));
+        QVERIFY(!s.stored().contains(QString::fromLatin1(Session::objectOf(QStringLiteral("chat_ui 1.0.0")).toHex())));
+        QVERIFY(s.copyIsGone());
+        QVERIFY(s.catalogue()->check(folder).same);
+    }
+
+    // And where logosd does not take it back a second time, trying once more helps, which is what the window says.
+    void aLateListThatIsNotPinnedAgain()
+    {
+        Session s;
+        const QString folder = s.folder(QStringLiteral("a"), {QStringLiteral("chat_ui 1.0.0")});
+        const auto checked = s.catalogue()->check(folder);
+        s.refuseLists = 1;
+        auto ops = s.ops();
+        const auto pinned = ops.reloadCatalog;
+        int pins = 0;
+        ops.reloadCatalog = [&](const CataloguePin& pin, QString* err) {
+            if (++pins == 2) s.take();
+            if (pins < 3) return pinned(pin, err);
+            *err = QStringLiteral("logosd went away");
+            return false;
+        };
+        logos::lcn::CatalogueLimits limits;
+        limits.lookMs = 0;
+        logos::lcn::OfflineCatalogue c(s.dir, s.pm, {}, ops, s.key, limits);
+        const auto outcome = c.add(*checked.offer);
+        QVERIFY(!outcome.ok);
+        QVERIFY2(outcome.message.contains(QStringLiteral("logosd went away. Quit Logos Basecamp, start it again, and try once more.")), qPrintable(outcome.message));
+        QVERIFY(!s.inUse);
+        added(s, folder);
+        QVERIFY(s.inUse);
+    }
+
     void anEditOfTheTrustFileWaits()
     {
         Session s;
