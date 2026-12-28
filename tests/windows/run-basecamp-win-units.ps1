@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $programs = @("tst_link_activation", "tst_session_renewal", "tst_own_rules", "tst_own_rules_reader", "tst_known_apps", "tst_launcher_parts",
-    "tst_trusted_dialogs", "tst_form_b_trusted_dialog", "tst_view_verifier", "tst_thread_end")
+    "tst_trusted_dialogs", "tst_form_b_trusted_dialog", "tst_store_order", "tst_view_verifier", "tst_thread_end")
 $more = Get-ChildItem $TestsDir -Filter "tst_*.exe" | Where-Object { $programs -notcontains $_.BaseName }
 if ($more) { throw "Not in this script's list: $($more.Name -join ', ')" }
 
@@ -18,6 +18,7 @@ New-Item -ItemType Directory $WorkDir | Out-Null
 $failed = @()
 try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
+    Copy-Item (Join-Path $TestsDir "Qt6Test.dll") (Join-Path $WorkDir "bin")   # the package has no use for it
     $env:QT_QPA_PLATFORM = "offscreen"
     $env:QT_PLUGIN_PATH = Join-Path $BundleDir "lib\qt-6\plugins"   # the copy has `bin` alone
     $env:BASECAMP_TEST_Q5_STAGE_DIR = Join-Path $TestsDir "view-package\stage"

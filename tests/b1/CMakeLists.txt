@@ -222,6 +222,15 @@ add_test(NAME tst_trusted_dialogs COMMAND tst_trusted_dialogs)
 # Freed memory is overwritten (glibc, macOS).
 set_tests_properties(tst_trusted_dialogs PROPERTIES ENVIRONMENT "MALLOC_PERTURB_=165;MallocScribble=1")
 
+# 3b. tst_store_order: tests/store_order_test.cpp for Windows. On Linux and macOS it is one of nix/unit-tests.nix's programs.
+if(WIN32)
+    find_package(Qt6 COMPONENTS Test REQUIRED)
+    add_executable(tst_store_order ../store_order_test.cpp
+        ../../app/lcn/StoreOrder.cpp ../../app/lcn/StoreOrderRunner.cpp ../../app/lcn/WorkerThreads.cpp)
+    target_include_directories(tst_store_order PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+    target_link_libraries(tst_store_order PRIVATE Qt6::Core Qt6::Test)
+endif()
+
 # 4. tst_view_verifier (pre-write Q5 package verification + StoreOrder zero-writes check)
 add_executable(tst_view_verifier
     tst_view_verifier.cpp
