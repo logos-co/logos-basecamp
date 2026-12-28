@@ -196,6 +196,7 @@ private slots:
     void anUndoRemovesWhatWasInstalled();
     void aRefusedCreateClearsThePinItSet();
     void localPathsNeverReachTheRequester();
+    void noListOfAppsSaysWhatToDo();
 };
 
 void TestStoreOrder::approvedInstallGoesInOrder() {
@@ -819,6 +820,22 @@ void TestStoreOrder::localPathsNeverReachTheRequester() {
     QVERIFY(!o.ok);
     QVERIFY2(!o.message.contains(QStringLiteral("/home/")), qUtf8Printable(o.message));
     QVERIFY2(o.message.contains(QStringLiteral("package-unavailable: cannot read <local path>")), qUtf8Printable(o.message));
+}
+
+// [G1479] Without a list of apps, or without the app's file, the person hears what to do.
+void TestStoreOrder::noListOfAppsSaysWhatToDo() {
+    const QString noList = withWayOut(QStringLiteral("package-unavailable: no catalog is in use"));
+    QVERIFY2(noList.startsWith(QStringLiteral("package-unavailable: no catalog is in use. ")), qUtf8Printable(noList));
+    QVERIFY2(noList.contains(QStringLiteral("\"Add an offline catalogue\"")), qUtf8Printable(noList));
+    QVERIFY(withWayOut(QStringLiteral("package-unavailable: chat_ui 1.2.0: its archive is not available"))
+                .contains(QStringLiteral("add the catalogue again")));
+    for (const QString& kept : {QStringLiteral("package-unavailable: the Package Manager is stopping"),
+                                QStringLiteral("invalid-params: no catalog is in use")})
+        QCOMPARE(withWayOut(kept), kept);
+
+    FakeNode n;
+    n.installError = QStringLiteral("package-unavailable: no catalog is in use");
+    QVERIFY(runApprovedInstall(n.ops(), plan()).message.contains(QStringLiteral("\"Add an offline catalogue\"")));
 }
 
 QTEST_MAIN(TestStoreOrder)

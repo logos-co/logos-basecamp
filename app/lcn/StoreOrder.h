@@ -221,6 +221,9 @@ struct InstallOutcome {
 // path is not one.
 QString withoutPaths(const QString& text);
 
+// The Package Manager's words, and what the person can do where there is no list of apps or an app's file is gone [G1479].
+QString withWayOut(const QString& failure);
+
 // What the person and the requester are told while version changes are off.
 QString noVersionChangeYet(const QString& package);
 

@@ -37,7 +37,7 @@ void StoreOrderRunner::prepare(const QString& id, const QString& package, const 
         QMetaObject::invokeMethod(ctx.data(), [this, id, package, version, source, seen, err, done]() {
             if (!m_preparing.remove(id)) return;  // forgotten meanwhile
             if (!seen) {
-                done(false, QStringLiteral("%1 %2 cannot be shown: %3").arg(package, version, err));
+                done(false, QStringLiteral("%1 %2 cannot be shown: %3").arg(package, version, withWayOut(err)));
                 return;
             }
             InstallPlan plan;

@@ -190,6 +190,17 @@ QString withoutPaths(const QString& text) {
     return out;
 }
 
+QString withWayOut(const QString& failure) {
+    if (!failure.contains(QLatin1String("package-unavailable"))) return failure;
+    if (failure.contains(QLatin1String("no catalog is in use")))
+        return failure + QStringLiteral(". There is no list of apps yet. Add one in the settings, under \"Package Repositories\": \"Add an offline "
+                                        "catalogue\".");
+    if (failure.contains(QLatin1String("its archive is not available")))
+        return failure + QStringLiteral(". The app's file is missing. If the app is from an offline catalogue, add the catalogue again in the "
+                                        "settings, under \"Package Repositories\".");
+    return failure;
+}
+
 ChangeNotice withdrawnBeforeChange(const QString& package, bool install) {
     const QString name = package.isEmpty() ? QStringLiteral("The app") : package;
     return install ? ChangeNotice{QStringLiteral("Not installed"),
@@ -239,7 +250,7 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     auto fail = [&](const QString& code, const QString& message) {
         out.ok = false;
         out.errorCode = code;
-        out.message = withoutPaths(message);  // display-safe: it carries the node's own failure text
+        out.message = withWayOut(withoutPaths(message));  // display-safe: it carries the node's own failure text
         return out;
     };
 
