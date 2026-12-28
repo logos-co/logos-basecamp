@@ -291,9 +291,12 @@ class OnWindows:
         one = self.Input(type=1, key=self.Key(vk=self.KEYS[name], flags=2 if up else 0))
         assert self.u.SendInput(1, self.c.byref(one), self.c.sizeof(one)) == 1, "Windows takes no keys"
 
+    def is_in_front(self, window):
+        return self.u.GetForegroundWindow() == window
+
     def press(self, window, keys):
         for _ in range(20):
-            if self.u.GetForegroundWindow() == window:
+            if self.is_in_front(window):
                 break
             self.key("alt", False)   # Windows lets only the program that had the last key put a window in front
             self.u.SetForegroundWindow(window)
@@ -532,6 +535,9 @@ def opens_after_a_restart():
     assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and not sheets(RESTART), ui
     shown_again = time.monotonic()
     until(30, "the window", lambda: person.find(MAIN_WINDOW))
+    if WINDOWS:   # Windows decides it, so it is told and not asked for [G1474]
+        time.sleep(2)
+        print("   the window that was started again is", "in front" if person.is_in_front(person.find(MAIN_WINDOW)[0]) else "NOT in front", flush=True)
     print(f"   its window is there {time.monotonic() - shown_again:.1f} s after the app runs")
     open_managers()   # the window that was started again has only the app open
 
