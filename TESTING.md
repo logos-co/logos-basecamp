@@ -138,6 +138,10 @@ bash nix/catalogue/check-catalogue.sh ./out-basecamp/bin/lcn-pkg nix/catalogue/t
   logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui
 ```
 
+The short way from here is Basecamp's own button: start it as in step 2, open **Settings > Package Repositories > Add an offline
+catalogue** and choose `out-catalogue`. The sheet says that the catalogue is for tests and shows the fingerprint from `README.txt`. After
+"Trust and add" the six apps are in the App Manager. The steps below do the same with `logosctl`.
+
 *(Optional)* The protocol modules as packages, in a catalogue of their own and signed with a key that you make. A session has
 one catalogue at a time:
 

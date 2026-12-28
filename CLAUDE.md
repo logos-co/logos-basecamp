@@ -77,6 +77,7 @@ nix build .#qml-debugger-test -L      # QML debugger disabled in release bundles
 
 # Linux Form A & Form B E2E and floor gates (x86_64-linux / aarch64-linux)
 nix build .#b1-e2e-test -L            # Launcher + logosd + basecamp_shell Form A E2E
+nix build .#offline-catalogue-e2e-test -L  # The settings' button on a session: added, installed from, removed [G1479]
 nix build .#catalogue-test -L         # Offline catalogue: contents, two systems in one package, refusals [G1479]
 nix build .#b2-e2e-test -L            # Full 8-app Q5 Form A E2E
 nix build .#b2-form-b-e2e-test -L     # Full 8-app Q5 Linux Form B E2E (zero Wayland)
@@ -119,6 +120,9 @@ nix build .#direct-static-modules -L  # Desktop multi-module C++20 direct_static
   Package install/uninstall/upgrade confirmations (`basecamp.confirm_*`), publisher trust (`utils/InstallTrust.*`,
   `utils/PublisherKeyring.*`), `ViewPackageVerifier` pre-write checks, and serialized store execution via
   `app/lcn/StoreOrder.{h,cpp}` and `app/lcn/UninstallOrder.{h,cpp}`.
+- **`OfflineCatalogueController` (`app/OfflineCatalogueController.{h,cpp}`) & `OfflineCatalogue` (`app/lcn/OfflineCatalogue.{h,cpp}`):** The
+  settings' "Offline catalogue" [G1479]: checks a folder with `lcn-pkg` in a private copy, asks by `dialogs/TrustedCatalogueDialog`, then
+  objects, publisher's key and list, in this order, with the way back. Nothing else changes meanwhile.
 - **`ConsentPromptService` (`app/lcn/ConsentPromptService.{h,cpp}`):** Serves `consent_prompt` from local backends
   using window-modal Qt Widgets dialogs (`app/dialogs/ConsentPromptDialog.{h,cpp}`, `app/dialogs/SecretInputWidget.{h,cpp}`,
   `lcn/qt/TrustedDialog.h`) with bounded queues (1/caller, 16 global), foreground-first S2 queuing, 3-refusal/60 s ->

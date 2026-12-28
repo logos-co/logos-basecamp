@@ -57,6 +57,7 @@ logos-basecamp/
 │   │   ├── BuiltInGrants.{h,cpp}       # After an update: apps' grants go over to the present built-ins, the former ones go
 │   │   ├── GrantBuilder.{h,cpp}        # Runtime capability grant generation (Option A2)
 │   │   ├── BuiltInPairs.{h,cpp}        # Bundled Q5 app backend/view pairs
+│   │   ├── OfflineCatalogue.{h,cpp}    # Checks a catalogue's folder, adds and removes it (G1479)
 │   │   └── ShellClient.{h,cpp}         # Client bindings for shell contracts
 │   ├── views/                          # Presentation surface managers & file pickers
 │   │   ├── FormAViewManager.{h,cpp}    # Linux Form A Wayland surface manager (FormACompositor integration)
@@ -68,7 +69,7 @@ logos-basecamp/
 │   │   ├── IntentsModuleHost.{h,cpp}   # Claims intents_module, pulls pending intents, dispatches choosers
 │   │   └── IntentsEventFeed.{h,cpp}    # Event-driven + 15 s fallback polling of list_pending_intents
 │   ├── links/                          # Deep-link parsing, coordination & OS scheme registration
-│   ├── dialogs/                        # Trusted Qt Widgets dialogs (ConsentPromptDialog, SecretInputWidget, WindowRestartDialog, TrustedInstall/Uninstall/IntentChooser/Approval/Notice dialogs)
+│   ├── dialogs/                        # Trusted Qt Widgets dialogs (ConsentPromptDialog, SecretInputWidget, WindowRestartDialog, TrustedCatalogue, TrustedInstall/Uninstall/IntentChooser/Approval/Notice dialogs)
 │   └── utils/                          # Logging, InstallTrust, PublisherKeyring, HostProfile, PlanBasis
 ├── src/                                # main_ui Qt plugin (Qt-only, zero Logos runtime symbols)
 │   ├── MainShellView.{h,cpp}           # IShellView plugin entry point
@@ -195,6 +196,7 @@ Run the full verification suite for the current platform with `nix flake check`,
 | `qml-debugger-test` | Release bundles ship with Qt's QML debugger/preview disabled |
 | `glibc-gate*`, `glibc-repoint-test` (Linux) | Linux portable bundles stay within the Ubuntu 26.04 glibc symbol floor |
 | `host-sonames-gate*`, `no-wayland-gate-form-b` (Linux) | Host shared-library closures match `nix/host-libraries.txt` (Form A) and `nix/host-libraries-form-b.txt` (Form B), with zero Wayland libraries or `lcn-qt-view-host` in Form B |
+| `offline-catalogue-e2e-test` (Linux) | The settings' "Offline catalogue" on a session of the package: the button, the sheet, an app installed from it, a restart, the way back (G1479) |
 | `b1-e2e-test`, `b2-e2e-test`, `b2-form-b-e2e-test` (Linux) | Live end-to-end tests launching `LogosBasecamp`, `logosd`, `basecamp_shell`, and all 8 Q5 apps in Form A and Form B |
 | `launcher-end-test`, `launcher-end-form-b-test` (Linux) | How a start ends, by Ctrl+C or by a failure: the `logosd` that it began goes with it, and only that one |
 | `direct-static-modules` (Linux) | Multi-module C++20 `direct_static` co-link verification |

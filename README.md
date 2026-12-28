@@ -102,8 +102,10 @@ nix build '.#catalogue-stages' -o stages-linux
 nix run '.#make-catalogue' -- --out ./catalogue --pub KEY.pub --key KEY stages-linux/ stages-macos/
 ```
 
-Basecamp has no button for it yet: `logosctl` loads the catalogue into a session, as in [TESTING.md](TESTING.md).
-[`scripts/run-full-stack.sh`](scripts/run-full-stack.sh) does it for the test catalogue.
+In Basecamp: **Settings > Package Repositories > Add an offline catalogue**, then choose the folder. Basecamp checks every package, shows the
+publisher's fingerprint and the names of the apps, and asks once. After that the apps are in the App Manager, to install one by one.
+"Remove the catalogue" takes them off the list again; what you installed stays. [TESTING.md](TESTING.md) has the way by `logosctl`, which
+[`scripts/run-full-stack.sh`](scripts/run-full-stack.sh) goes.
 
 ---
 

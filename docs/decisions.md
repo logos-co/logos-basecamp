@@ -519,12 +519,32 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     there is a `VERSION` file, and the release job. The publisher's private key never enters a Nix build, whose inputs everybody on the
     machine can read.
   - The number of the catalogue's document is 2 where nothing else is said: a session begins with an empty catalogue of number 1.
-- **Limits.** Nothing in Basecamp reads the folder or `key.pub` yet: today `logosctl` loads a catalogue. The Windows package still carries
+  - The stages of all systems can come from one run of `.github/workflows/catalogue-stages.yml`, which a person starts by hand. It signs nothing.
+- **Decision, the settings** ("Package Repositories", `app/lcn/OfflineCatalogue.*`). "Add an offline catalogue" asks for the folder, and then:
+  - copies what the list names into a private folder of the session, and checks the copy alone, with Basecamp's own `lcn-pkg`: every object's
+    digest, then every package's signature, and only by the built-in key. A name, a version or a number that the folder says counts for
+    nothing before that;
+  - refuses a package with the name of a part of Basecamp, a list with a lower version of an app that is offered now, and a session where
+    the key's name belongs to another key;
+  - shows one sheet (`TrustedCatalogueDialog`): the publisher, the fingerprint of the built-in key, every app's name, and that they are
+    trusted from now on. With the test key it says that it is for tests. Nothing is written before the yes;
+  - puts the objects into the store, trusts the key for these names, and makes the Package Manager use a list that Basecamp wrote itself. Its
+    number is one more than the last. If the Package Manager does not take it, the list from before is in use again, and the page says so.
+  - "Remove the catalogue" is an empty list with the next number. Installed apps go on, and the key stays trusted for its names. The page shows
+    the `logosctl` command that takes it out, and says that these apps then no longer start. Whoever does that gets the key and the apps back by
+    adding the catalogue again, with one yes to the sheet.
+  - One change at a time: while a catalogue is added or removed no app is installed or uninstalled and the window keeps its session, and
+    adding waits for an install that runs.
+  - The field for a repository's address is gone until there is an online catalogue.
+- **Limits.** Only this publisher's packages, and one catalogue in a session. Versions of installed apps are not changed. The Windows package still carries
   the `.lgx` files of the two managers and has no `lcn-pkg`; its release is held by the release job alone. Two builds of a catalogue
   differ in their signatures, which have a random part.
 - **Verification:** `catalogue-test` (the folder, two systems in one package, what is refused), `b2-e2e-test` and `b2-form-b-e2e-test`
-  (the package has no `.lgx`, its own `lcn-pkg` reads the test catalogue, all six apps install from it and open).
-- **Status:** the catalogue and the package are built. The button in the settings, the empty list's words and the release's own key are not.
+  (the package has no `.lgx`, its own `lcn-pkg` reads the test catalogue, all six apps install from it and open), `offline_catalogue_test`
+  and `offline_catalogue_controller_test` (every refusal, a full disk, the way back, an install that runs, another session),
+  `tst_trusted_dialogs` (the sheet), `offline-catalogue-e2e-test` (the window's own button, sheet and answer on a session: added, an app
+  installed and opened, a restart, removed, and a list that the Package Manager does not take).
+- **Status:** built. The release's own key is not there yet, and the App Manager's words for an empty list are in its own repository.
 
 ### G1480: Basecamp in a folder that others can change, on Windows
 - **Kind:** decision (planning, 2026-12-28; Fable's review of the design) · **Specs:** none.

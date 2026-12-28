@@ -99,7 +99,7 @@ Basecamp has a single runtime unit: the **Logos module**, supervised by `logosd`
   `basecamp.confirm_uninstall`, `basecamp.confirm_upgrade`), restricted strictly to the installer slots
 - Execute confirmed package mutations in `basecamp_shell` (`StoreOrder`: inspect -> approve -> install -> verify
   commitment -> `set-package-pin` -> `create_module` -> `configure-module-install` -> grant provider access)
-- Manage package repositories and trusted publisher keys (`PublisherKeyring`) from Settings
+- Add and remove the offline catalogue of apps, and see the trusted publisher keys (`PublisherKeyring`), from Settings (G1479)
 - Inspect running modules, start/stop instances, and view live resource telemetry in the Module Inspector and Apps
   Inspector
 
