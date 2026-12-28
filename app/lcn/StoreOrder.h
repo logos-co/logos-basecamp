@@ -15,7 +15,11 @@
 //      but never under a running instance of that module: moving a running app's pin is an
 //      upgrade, which first closes its screen and stops it (Fable's upgrade order) and is not built,
 //   4. creates the instance (`create_module`); for a UI app logosd pairs its view (G975) and issues
-//      the automatic grants.
+//      the automatic grants,
+//   5. configures the installed modules, and 6. issues the app's grants (StoreOps),
+//   7. lets the app's views into the window's shared program, where views share it: the approved install
+//      is the person's consent to run the app there [G1476]. It starts nothing. If it fails, the app is
+//      installed all the same, and its first opening does this step again.
 //
 // Never `update_package`, and never a version change: an installed app keeps its data across an
 // upgrade only through Logos Core work (b), which comes later (the owner's decision, 2026-12-10, "7
@@ -118,6 +122,15 @@ std::optional<QString> moduleToCreate(
     const std::function<std::optional<QString>(const QString& localPath, QString* errorOut)>& readMeta,
     QString* errorOut = nullptr);
 
+struct InstallPlan {
+    QString package;
+    QString version;
+    ManifestCommitment approved;  // what the sheet was shown for
+    QString requestKey;           // create_module's; one per approved request
+    std::optional<PackageSource> source;  // as the confirmation carried it
+    QByteArray signer;            // the inspection's verified signer key, shown on the sheet (F7)
+};
+
 // The calls the store step makes, so tests can stand in for logosd. Each returns false or nullopt,
 // with `err` set, when it fails.
 struct StoreOps {
@@ -166,15 +179,9 @@ struct StoreOps {
     // for statically known companion contracts like `consent_prompt` and `intents_module`).
     std::function<bool(const QJsonObject& installedRecord, const QMap<QString, QString>& createdInstances,
                        QString* err)> issueGrants;
-};
-
-struct InstallPlan {
-    QString package;
-    QString version;
-    ManifestCommitment approved;  // what the sheet was shown for
-    QString requestKey;           // create_module's; one per approved request
-    std::optional<PackageSource> source;  // as the confirmation carried it
-    QByteArray signer;            // the inspection's verified signer key, shown on the sheet (F7)
+    // [G1476] logosctl.sock `admit-group-member` for each of the package's views, with the signer and the
+    // manifest root that the person approved. Null where views have programs of their own.
+    std::function<bool(const InstallPlan& plan, const QMap<QString, QString>& createdInstances, QString* err)> admitViews;
 };
 
 enum class InstallStep { Installing, Comparing, Pinning, Creating };
@@ -204,6 +211,7 @@ struct InstallOutcome {
     QString module;
     QString instance;
     QMap<QString, QString> instances;  // [B1A-R9] module -> created instance id for all modules
+    QString viewsNotAdmitted;          // why step 7 failed; the install is ok all the same
 };
 
 // Text for a requester, with every local file path taken out (Fable's smaller point on 70b4d0a): the

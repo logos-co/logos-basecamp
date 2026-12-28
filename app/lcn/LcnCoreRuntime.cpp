@@ -2538,8 +2538,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN) || defined(LOGOS_LINUX_FORM_B)
         // [B1-B, WS6-4, LFB-C1, G1266, G1268] Form B shared host group `"ui"` (macOS, Windows & Linux Form B):
         //   host_program = "qt-host" -> resource_folder -> logos-core-nim.host-ambient (NO host_channels).
-        //   The view is NOT auto-admitted to group `"ui"` here; the user explicitly approves
-        //   TrustedWindowShareDialog -> D2 `admit-group-member` before opening it.
+        //   `ops.admitViews` lets the view into group `"ui"` once all of this is written [G1476].
         req.host_program = "qt-host";
         req.resource = CtlResourceBinding{it->resourceSubdir, "resource_folder"};
         req.permissions.push_back(CtlPermissionSetting{"logos-core-nim.host-ambient", {0xA0u}});
@@ -2637,13 +2636,50 @@ StoreOps LcnCoreRuntime::storeOps() const {
             }
             return true;
         };
+#if defined(Q_OS_MAC) || defined(Q_OS_WIN) || defined(LOGOS_LINUX_FORM_B)
+        ops.admitViews = [ctl, verifiedViews](const InstallPlan& plan, const QMap<QString, QString>& createdInstances,
+                                              QString* err) -> bool {
+            if (!ctl) {
+                setErr(err, QStringLiteral("logosctl.sock is not available"));
+                return false;
+            }
+            for (const VerifiedViewModule& vm : *verifiedViews) {
+                const QString view = QString::fromStdString(vm.moduleName);
+                const auto req = windowAdmission(view, createdInstances.value(view), plan.signer, plan.approved.valueRoot);
+                std::string why = "the approved package has no signer or no manifest root";
+                if (!req || !ctl->admitGroupMember(*req, &why, 15000)) {
+                    setErr(err, QStringLiteral("%1: %2").arg(view, QString::fromStdString(why)));
+                    return false;
+                }
+            }
+            return true;
+        };
+#endif
     }
     return ops;
 }
 
 InstallOutcome LcnCoreRuntime::runApprovedInstall(const InstallPlan& plan,
                                                   const std::function<void(InstallStep)>& progress) const {
-    return logos::lcn::runApprovedInstall(storeOps(), plan, progress);
+    const InstallOutcome out = logos::lcn::runApprovedInstall(storeOps(), plan, progress);
+    if (!out.viewsNotAdmitted.isEmpty())
+        qWarning().noquote() << "LcnCoreRuntime:" << plan.package << "is installed, and its first opening lets it into the window:"
+                             << out.viewsNotAdmitted;
+    return out;
+}
+
+std::optional<AdmitGroupMemberRequest> windowAdmission(const QString& module, const QString& instance, const QByteArray& signer,
+                                                       const QByteArray& manifestRoot) {
+    AdmitGroupMemberRequest req;
+    req.expected_manifest_root.emplace();
+    if (signer.size() != qsizetype(req.signer.size()) || manifestRoot.size() != qsizetype(req.expected_manifest_root->size()))
+        return std::nullopt;
+    req.group = "ui";
+    req.module = module.toStdString();
+    if (!instance.isEmpty()) req.instance = instance.toStdString();
+    std::copy(signer.cbegin(), signer.cend(), req.signer.begin());
+    std::copy(manifestRoot.cbegin(), manifestRoot.cend(), req.expected_manifest_root->begin());
+    return req;
 }
 
 }  // namespace logos::lcn

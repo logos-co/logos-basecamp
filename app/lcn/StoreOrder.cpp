@@ -466,6 +466,13 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         }
     }
 
+    // 7. [G1476] After the pins and the configuration, which logosd looks at, and before any start.
+    if (ops.admitViews) {
+        QString admitErr;
+        if (!ops.admitViews(plan, createdInstances, &admitErr))
+            out.viewsNotAdmitted = admitErr.isEmpty() ? QStringLiteral("no reason given") : admitErr;
+    }
+
     out.ok = true;
     out.instance = createdInstances.value(targetModules.first());
     out.instances = std::move(createdInstances);

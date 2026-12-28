@@ -65,6 +65,9 @@ struct FakeNode {
     QByteArray pinnedRoot;
     std::optional<PackageSource> installedFrom;
     QStringList asked;            // hasInstance's calls
+    bool shared = false;          // views share the window's program: the steps after the create, too
+    QString admitError;           // step 7 fails with this, when set
+    std::optional<InstallPlan> admittedFor;
     // The package's installed versions before the install; nullopt: the list cannot be read.
     std::optional<QStringList> versionsBefore = QStringList{};
 
@@ -124,6 +127,26 @@ struct FakeNode {
             }
             return QStringLiteral("m-0001");
         };
+        if (shared) {
+            o.configureInstall = [this](const QString& m, const QString& i, QString*) {
+                calls << QStringLiteral("configure %1 %2").arg(m, i);
+                return true;
+            };
+            o.clearInstall = [this](const QString& m, const QString&, QString*) {
+                calls << QStringLiteral("unconfigure %1").arg(m);
+                return true;
+            };
+            o.issueGrants = [this](const QJsonObject&, const QMap<QString, QString>&, QString*) {
+                calls << QStringLiteral("grants");
+                return true;
+            };
+            o.admitViews = [this](const InstallPlan& p, const QMap<QString, QString>& created, QString* err) {
+                calls << QStringLiteral("admit %1").arg(created.value(QStringLiteral("chat_ui_backend")));
+                admittedFor = p;
+                *err = admitError;
+                return admitError.isEmpty();
+            };
+        }
         return o;
     }
 };
@@ -143,6 +166,7 @@ class TestStoreOrder : public QObject {
     Q_OBJECT
 private slots:
     void approvedInstallGoesInOrder();
+    void theViewsAreLetInLastAndAFailureThereFailsNothing();
     void aPackageChangedAfterTheSheetCreatesNothingAndIsRemoved();
     void aChangedPackageInstalledBeforeIsLeftAlone();
     void anotherCommitmentModelIsAnotherCommitment();
@@ -184,6 +208,33 @@ void TestStoreOrder::approvedInstallGoesInOrder() {
     QCOMPARE(n.pinnedRoot, QByteArray::fromHex(hex('a', 32).toLatin1()));
     QVERIFY(steps == (QList<InstallStep>{InstallStep::Installing, InstallStep::Comparing, InstallStep::Pinning,
                                          InstallStep::Creating}));
+}
+
+// [G1476] The approved install lets the views into the window's program: after the pin and the configuration, which logosd looks
+// at, with the signer and the root of the sheet. When that fails the app is installed all the same: its first opening does it.
+void TestStoreOrder::theViewsAreLetInLastAndAFailureThereFailsNothing() {
+    for (const QString& error : {QString(), QStringLiteral("stop-group is currently in flight for ui")}) {
+        FakeNode n;
+        n.shared = true;
+        n.admitError = error;
+        InstallPlan p = plan();
+        p.signer = QByteArray(48, 's');
+        const InstallOutcome o = runApprovedInstall(n.ops(), p);
+        QVERIFY2(o.ok, qUtf8Printable(o.message));
+        QCOMPARE(o.instance, QStringLiteral("m-0001"));
+        QCOMPARE(o.viewsNotAdmitted, error);
+        QCOMPARE(n.calls.mid(2), (QStringList{QStringLiteral("pin chat_ui_backend chat_ui@1.2.0"),
+                                              QStringLiteral("create chat_ui_backend bc-k1"),
+                                              QStringLiteral("configure chat_ui_backend m-0001"), QStringLiteral("grants"),
+                                              QStringLiteral("admit m-0001")}));   // and nothing is undone
+        QVERIFY(n.admittedFor && n.admittedFor->signer == p.signer && n.admittedFor->approved == p.approved);
+    }
+    // Nothing is let in for a package that is not the approved one.
+    FakeNode changed;
+    changed.shared = true;
+    changed.installedRoot = hex('b', 32);
+    QVERIFY(!runApprovedInstall(changed.ops(), plan()).ok);
+    QVERIFY(!changed.admittedFor);
 }
 
 void TestStoreOrder::aPackageChangedAfterTheSheetCreatesNothingAndIsRemoved() {

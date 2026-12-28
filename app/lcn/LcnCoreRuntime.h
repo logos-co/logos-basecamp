@@ -389,4 +389,9 @@ private:
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;
 };
 
+// The `admit-group-member` that lets one of a package's views into the window's shared program [G1476]. Nullopt: `signer` is not
+// the 48 bytes of a key, or `manifestRoot` not the 32 of a root.
+std::optional<AdmitGroupMemberRequest> windowAdmission(const QString& module, const QString& instance, const QByteArray& signer,
+                                                       const QByteArray& manifestRoot);
+
 }  // namespace logos::lcn
