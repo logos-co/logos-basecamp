@@ -64,6 +64,7 @@ Var CheckDesktop
 !insertmacro MUI_PAGE_WELCOME
 Page custom ModePageCreate ModePageLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPagePre
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryPageLeave
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\bin\${APPEXE}"
@@ -186,9 +187,87 @@ Function DirectoryPagePre
     ${EndIf}
 FunctionEnd
 
+; [G1480] A new folder directly under C:\, and usually on a second disk, can be
+; changed by every account of the computer, and Basecamp runs no program that
+; others could replace. So the setup program makes the folder itself, for this
+; account and the system's alone, and leaves one that is there as it is.
+;
+; install-folder.exe has the core's own check of folders. $FolderSays becomes
+; "yes", "no" or, where it did not run, "none"; $FolderText has the reason, or
+; the folders above that have to be made. Some managed computers run nothing
+; from a temporary folder: then the usual folder is taken all the same, since
+; its place is this account's alone and Basecamp asks again at every start.
+Var FolderSays
+Var FolderText
+
+!macro AskFolder HOW
+    Push $0
+    Push $1
+    StrCpy $FolderSays "none"
+    StrCpy $FolderText ""
+    InitPluginsDir
+    SetOutPath "$PLUGINSDIR"
+    File "${FOLDERHELPER}"
+    Delete "$PLUGINSDIR\folder.txt"
+    ClearErrors
+    ExecWait '"$PLUGINSDIR\install-folder.exe" ${HOW} "$PLUGINSDIR\folder.txt" "$INSTDIR"' $0
+    ${IfNot} ${Errors}
+    ${AndIf} $0 < 2
+    ${AndIf} $0 >= 0
+        FileOpen $1 "$PLUGINSDIR\folder.txt" r
+        ${IfNot} ${Errors}
+            FileReadUTF16LE $1 $FolderText
+            FileClose $1
+            ${If} $0 == 0
+                StrCpy $FolderSays "yes"
+            ${Else}
+                StrCpy $FolderSays "no"
+            ${EndIf}
+        ${EndIf}
+    ${EndIf}
+    ${If} $FolderSays == "none"
+    ${AndIf} $INSTDIR != "$LOCALAPPDATA\Programs\${APPNAME}"
+        StrCpy $FolderText "This computer did not let the setup program look at the rights of $INSTDIR. \
+Take the folder that it suggests for an installation: $LOCALAPPDATA\Programs\${APPNAME}"
+        StrCpy $FolderSays "no"
+    ${EndIf}
+    ClearErrors
+    Pop $1
+    Pop $0
+!macroend
+
+Function DirectoryPageLeave
+    !insertmacro AskFolder "ask"
+    ${If} $FolderSays == "no"
+        MessageBox MB_ICONEXCLAMATION "$FolderText"
+        Abort
+    ${EndIf}
+    ${If} $FolderText != ""
+        MessageBox MB_OKCANCEL|MB_ICONINFORMATION \
+            "These folders are not there yet: $FolderText$\r$\n$\r$\nThe setup program makes them. \
+Only your account can use them then, and the computer's administrators." IDOK made
+        Abort
+        made:
+    ${EndIf}
+FunctionEnd
+
 ; ---------------------------------------------------------------------------
 Section "${APPNAME}" SecMain
     Call RefuseIfRunning
+    !insertmacro AskFolder "make"
+    ${If} $FolderSays == "no"
+        DetailPrint "$FolderText"
+        ${IfNot} ${Silent}
+            MessageBox MB_ICONSTOP "$FolderText"
+        ${Else}
+            FileOpen $0 "$TEMP\${APPNAME} setup.log" a   ; a silent run has no other place for words
+            FileSeek $0 0 END
+            FileWriteUTF16LE $0 "$FolderText$\r$\n"
+            FileClose $0
+        ${EndIf}
+        SetErrorLevel 3
+        Abort
+    ${EndIf}
     SetOutPath "$INSTDIR"
     File /r "${STAGEDIR}/*"
     File "/oname=${APPNAME}.ico" "${APPICON}"

@@ -94,6 +94,12 @@ target_link_libraries(LogosBasecamp PRIVATE
 if(WIN32)
     target_sources(LogosBasecamp PRIVATE OwnPlace.h OwnPlace.cpp)
     target_link_libraries(LogosBasecamp PRIVATE lcn_core_win)
+    # The setup program unpacks it alone, so it takes no library along.
+    add_executable(install-folder InstallFolder.cpp OwnPlace.cpp OwnFolder.cpp SystemText.cpp Utf8Program.rc)
+    target_link_libraries(install-folder PRIVATE lcn_core_win shell32)
+    target_link_options(install-folder PRIVATE -municode -static)
+    set_target_properties(install-folder PROPERTIES WIN32_EXECUTABLE ON)
+    install(TARGETS install-folder RUNTIME DESTINATION setup)
     # Windows GUI subsystem (00000002): zero console window flash on launch (NC-P6-12).
     set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE ON)
     target_link_libraries(LogosBasecamp PRIVATE ws2_32 advapi32 bcrypt shell32 user32)

@@ -197,7 +197,7 @@ PY
     doCheck = false;
   };
 
-  # The core's C file for Windows, which the launcher asks who may change a folder [G1480]. Of the revision that
+  # The core's C file for Windows, which launcher and setup program ask who may change a folder [G1480]. Of the revision that
   # `logosd` is built from: its core follows this one in `flake.nix`.
   coreIoDir = "${logos-core-nim}/src/logos_core/transport/io";
 
@@ -962,13 +962,18 @@ PY
   symbolGateNegative = mkWinSymbolGate { negativeControl = true; };
 
   # 13. Windows NSIS installer (`packages.x86_64-windows.bin-installer`).
-  binInstaller = import ./windows-installer.nix {
+  mkInstaller = more: import ./windows-installer.nix ({
     pkgs = hostPkgs;
     bundle = binBundleDir;
     version = common.version;
     gate = lib.optional common.isRelease ucrtGateRelease;
     icon = "${src}/app/icons/logos.png";
-  };
+    folderHelper = "${launcherWin}/setup/install-folder.exe";
+  } // more);
+  binInstaller = mkInstaller { };
+  # The same under a name of its own, for tests/windows/run-setup-win.ps1: a Basecamp that is installed on the computer has another
+  # folder, other shortcuts and another entry in the list of programs. Never released.
+  testInstaller = mkInstaller { name = "Logos Basecamp Setup Test"; };
 in
 {
   app = binBundleDir;
@@ -978,6 +983,7 @@ in
   symbol-gate = symbolGate;
   symbol-gate-negative = symbolGateNegative;
   bin-installer = binInstaller;
+  test-installer = testInstaller;
   win-tests = winTests;
   inherit
     stubcheckWin

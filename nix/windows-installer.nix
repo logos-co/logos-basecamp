@@ -16,6 +16,8 @@
 , exeName ? "LogosBasecamp.exe"
 , publisher ? "Logos"
 , icon
+  # install-folder.exe, which the setup program asks about the folder that the person chose [G1480].
+, folderHelper
   # Checks of the bundle that have to pass before there is an installer.
 , gate ? [ ]
 }:
@@ -100,6 +102,10 @@ pkgs.runCommand "${slug}-installer-${version}"
       exit 1
     }
 
+    # It runs from the setup program's temporary folder, where none of the bundle's libraries is.
+    beside=$(objdump -p ${folderHelper} | sed -n 's/^[[:space:]]*DLL Name: //p' | grep -Eiv '^(api-ms-win-.*|ucrtbase|kernel32|advapi32|shell32|user32|version|ws2_32|ntdll)(\.dll)?$' || true)
+    [ -z "$beside" ] || { echo "install-folder.exe needs libraries that are not Windows' own: $beside"; exit 1; }
+
     magick ${icon} -define icon:auto-resize=256,128,64,48,32,16 "$PWD/app.ico"
 
     # VIProductVersion takes exactly four numeric fields, so a tag like
@@ -116,6 +122,7 @@ pkgs.runCommand "${slug}-installer-${version}"
       -DAPPEXE="${exeName}" \
       -DAPPICON="$PWD/app.ico" \
       -DSTAGEDIR="$stage" \
+      -DFOLDERHELPER="${folderHelper}" \
       -DOUTFILE="$out_exe" \
       ${./nsis/logos-basecamp.nsi}
 
