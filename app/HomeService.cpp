@@ -2,6 +2,8 @@
 
 #include "AppsFilterProxy.h"
 
+#include <QVariantMap>
+
 #include <QDebug>
 
 namespace {
@@ -42,6 +44,14 @@ QAbstractItemModel* HomeService::search(const QString& query, const QString& kin
     results->setSourceModel(m_host->catalog());
     results->setTypeFilter(type);
     results->setExcludeMainUi(true);
+    // Running apps rank first: as they are now, before the query is set.
+    QStringList running;
+    for (const QVariant& app : m_host->installedApps()) {
+        const QVariantMap row = app.toMap();
+        if (row.value(QStringLiteral("isLoaded")).toBool())
+            running << row.value(QStringLiteral("name")).toString();
+    }
+    results->setRunningNames(running);
     results->setSearchText(query.trimmed());
     return results;
 }

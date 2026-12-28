@@ -60,7 +60,8 @@ public:
     QVariantList recentlyClosedApps() const;
 
     // A new model of the catalog's rows of `kind` ("app" or "package") that
-    // match `query`, in AppsFilterProxy's order; null for another kind. Its
+    // match `query`, in AppsFilterProxy's order (running apps first, then
+    // installed, as they are at this call); null for another kind. Its
     // rows follow the catalog, so an install shows on them. It has no parent:
     // the caller owns it, and QML collects it once nothing refers to it.
     Q_INVOKABLE QAbstractItemModel* search(const QString& query, const QString& kind) const;
