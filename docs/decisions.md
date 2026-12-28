@@ -502,3 +502,39 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   that was taken out; a program that is older; the restart), `intents-form-b-e2e-test` (a person's "Not now" and "Restart window", and a daemon
   that refuses).
 - **Status:** built.
+
+### G1480: Basecamp in a folder that others can change, on Windows
+- **Kind:** decision (planning, 2026-12-28; Fable's review of the design) · **Specs:** none.
+- **Why:** a new folder directly under `C:\`, and usually one on a second disk, lets every account that is signed in change what is in it.
+  `logosd` runs no program that others could replace, so a Basecamp that was unpacked there did not start, and the message was about a
+  setting ("runtime.host_programs qt-host is writable by its group or others"). The setup program let the person choose such a folder.
+- **Decision.**
+  - Who may change a file or folder is asked of the core's own functions, `lcn_win_check_program_file` and `lcn_win_check_ancestors` (the
+    core's G744 and G1466). Launcher and setup program compile the core's C file from the source that the lock names, which is `logosd`'s too.
+  - **Of the programs and the session this explains what `logosd` refuses a moment later.** The launcher asks with the names that it hands
+    to `logosd`, before it runs another program of the package.
+  - **Of the package's folders it is a rule of Basecamp's own,** since the core says that they "are the deployment's": the package's top folder and
+    every folder above it may be changed by this account and the computer's administrators only. So two places are refused in which Basecamp
+    could start before: a private package below an open folder, where whoever may rename that folder can put another package in its
+    place, and a package behind a link. The message names the open folder, or the real one behind the link.
+  - The folders above the person's data are asked as well. Nobody else can read or change the data there, but could take the folder away,
+    or put an earlier one back. A link above them is no fault if it lies in a safe place itself, and a folder of another computer is that
+    computer's matter. `logosd` takes no session behind a link or on another computer, nor a program from there, and Basecamp says so.
+  - The setup program makes the folder that the person chose, and those missing above it, for this account, SYSTEM and Administrators from
+    their first moment, and says on the folder page which ones it makes above. A folder that is there keeps its rights, which are the person's;
+    if others can change it, another one has to be chosen. A silent run ends with exit code 3, and the reason is in
+    `%TEMP%\Logos Basecamp setup.log`.
+  - What the launcher makes above the session or the data is this account's alone too.
+  - Where Windows does not run the small program that the setup program asks, as on some managed computers, the usual folder is taken all the
+    same, since Basecamp asks at every start. Another folder is not.
+- **Limits.**
+  - The place stands for what is in it, since unpacking and copying give each file the rights of the folder. A single file or folder that was moved
+    in with open rights is found only if it is one of the programs; a library, `trusted-native.list` or a contract is not. Only this
+    account or an administrator can bring that about.
+  - A folder with a mark that is no link, as OneDrive's, is not looked into by the core. The launcher goes on there.
+  - A setup program that was started with another account's password makes the folder for that account.
+  - It is no protection from a launcher that was replaced.
+- **Verification:** `tst_launcher_parts` (each place, by a link and by a letter of `subst` too, and what is made), `run-launcher-win.ps1` (copies of
+  the package in a new folder directly under `C:\` and on a second disk, with a twin that starts for each refusal), `run-setup-win.ps1` (the setup
+  program, silent, under a name of its own).
+- **Status:** building.

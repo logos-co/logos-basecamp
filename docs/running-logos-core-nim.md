@@ -95,6 +95,8 @@ nix build github:logos-co/logos-basecamp/logos-core-nim#bin-appimage-form-b
 # Windows x86_64 UCRT (cross-built on x86_64-linux)
 nix build github:logos-co/logos-basecamp/logos-core-nim#packages.x86_64-windows.bin-bundle-dir
 nix build github:logos-co/logos-basecamp/logos-core-nim#packages.x86_64-windows.bin-installer
+# On Windows a package runs only from a folder that no other account can change: not directly under C:\, but in your own user
+# folder, or where the setup program puts it (G1480).
 
 # Mock-backend mode (UI preview without logosd)
 nix run github:logos-co/logos-basecamp/logos-core-nim#app-mock
@@ -251,7 +253,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\run-launcher-w
 ```
 
 The second one starts Basecamp for persons whose folder has a space, an accent or Cyrillic letters. `-ManifestsBeside`
-is for the programs that the `ucrt-gate` lists as having no UTF-8 manifest yet.
+is for the programs that the `ucrt-gate` lists as having no UTF-8 manifest yet. It also puts copies of the package where other
+accounts could change it. `-SecondDisk` and `-DiskWithoutLists` name a disk with NTFS and one with exFAT for more of these rows.
+
+The setup program has a script of its own. It takes a setup program with another name, so that an installed Basecamp stays as it is:
+
+```bash
+nix build '.#packages.x86_64-windows.test-installer' -L
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\windows\run-setup-win.ps1 -Setup <path-to-setup.exe>
+```
 
 Installing, opening, managing and removing apps has a test of its own, with the package that the installer put in place. Build its
 folder, copy it to the Windows machine and run it there:
