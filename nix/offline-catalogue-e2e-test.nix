@@ -148,6 +148,8 @@ pkgs.runCommand "logos-basecamp-offline-catalogue-e2e-test" {
   says 'pin: logosd says ok'
   says 'The Package Manager does not use the list: package-unavailable: no catalog is in use. '
   says 'Your list of apps is as it was before. The publisher stays trusted for these apps.'
+  # Meanwhile the page does not take "not read" for "nothing there".
+  says 'refresh: package-unavailable: no catalog is in use. There is no list of apps yet.'
   press state
   says 'state: empty '
   if grep -q '^offered: nothing' <<< "$said"; then fail "no list is in use"; fi

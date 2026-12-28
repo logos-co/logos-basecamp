@@ -65,10 +65,14 @@ private slots:
         why.clear();
         QVERIFY(logos::lcn::everyPackage([](const QVariantMap&, QString*) { return QVariantMap{}; }, &why).isEmpty() && !why.isEmpty());
         why.clear();
-        const auto again = [](const QVariantMap&, QString*) {
+        int times = 0;
+        const auto again = [&times](const QVariantMap&, QString*) {
+            ++times;
             return QVariantMap{{QStringLiteral("packages"), QVariantList{1}}, {QStringLiteral("next_cursor"), QStringLiteral("p")}};
         };
-        QVERIFY(logos::lcn::everyPackage(again, &why).isEmpty() && !why.isEmpty());
+        QVERIFY(logos::lcn::everyPackage(again, &why).isEmpty());
+        QCOMPARE(why, QStringLiteral("the Package Manager's list does not end"));
+        QCOMPARE(times, 2);   // the page that leads to itself is not asked for again
     }
 
     void aGoodFolder()

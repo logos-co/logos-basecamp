@@ -267,6 +267,7 @@ private:
     bool m_appsLoading = false;
     bool m_dependencyDataReady = false;
     bool m_catalogFetched = false;
+    QString m_catalogError;   // why the last time gave no list
     QList<std::function<void()>> m_waitingForCatalog;
 
     logos::trust::PublisherKeyring* m_publisherKeyring = nullptr;

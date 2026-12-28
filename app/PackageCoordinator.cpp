@@ -527,16 +527,19 @@ void PackageCoordinator::refresh()
 void PackageCoordinator::requestCatalog()
 {
     if (m_catalogFetched) return;
+    m_catalogError.clear();
     if (qEnvironmentVariableIsSet("LOGOS_MOCK_FIXTURE")) {
         const QVariantMap calls = readMockFixtureCalls();
         applyCatalogRows(calls.value(QStringLiteral("package_downloader.getCatalog")).toList());
         m_repositories = calls.value(QStringLiteral("package_downloader.getRepositories")).toList();
         emit repositoriesChanged();
     } else if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
-        QString err;
-        applyCatalogRows(lcn->listAvailablePackages(&err));
+        const QVariantList rows = lcn->listAvailablePackages(&m_catalogError);
+        if (m_catalogError.isEmpty()) applyCatalogRows(rows);
+        else qWarning().noquote() << "PackageCoordinator: the list of packages was not read:" << m_catalogError;
     }
-    m_catalogFetched = true;
+    // What was not read is asked for again by whoever needs it next. Those who wait get their answer now all the same.
+    m_catalogFetched = m_catalogError.isEmpty();
     const auto waiters = std::move(m_waitingForCatalog);
     m_waitingForCatalog.clear();
     for (const auto& fn : waiters) {
@@ -582,6 +585,7 @@ void PackageCoordinator::loadFromLiveDaemon()
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
         QString err;
         installed = lcn->listInstalledPackages(&err);
+        if (!err.isEmpty()) qWarning().noquote() << "PackageCoordinator: the installed packages were not read:" << err;
 
         // [B1A-R10, b1-shell-module-plan.md §5.1] Join Package Manager `list_installed_packages`
         // with Runtime Control `list_modules` so Q5/B2 packages declaring a verified
@@ -983,7 +987,7 @@ void PackageCoordinator::refreshCatalogs()
 {
     m_catalogFetched = false;
     requestCatalog();
-    emit repositoryOperationCompleted(QStringLiteral("refresh"), QString(), true, QString());
+    emit repositoryOperationCompleted(QStringLiteral("refresh"), QString(), m_catalogFetched, logos::lcn::withWayOut(m_catalogError));
 }
 
 void PackageCoordinator::removeRepository(const QString& url)

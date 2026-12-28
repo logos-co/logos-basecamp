@@ -8,8 +8,8 @@
 
 namespace logos::lcn {
 
-// Every entry of the Package Manager's `list_packages`, page by page. The call succeeds where the answer is an error, as it is without
-// a list in use [SPEC PM §15]: then there are no entries, and `errorOut` says why.
+// Every entry of the Package Manager's `list_packages` or `list_installed_packages`, page by page. The call succeeds where the
+// answer is an error, as it is without a list in use [SPEC PM §15]: then there are no entries, and `errorOut` says why.
 inline QVariantList everyPackage(const std::function<QVariantMap(const QVariantMap& request, QString* error)>& ask, QString* errorOut) {
     constexpr int kMostPages = 1000;
     const auto no = [errorOut](const QString& why) {
@@ -31,6 +31,7 @@ inline QVariantList everyPackage(const std::function<QVariantMap(const QVariantM
         all += answer.value(QStringLiteral("packages")).toList();
         const QString next = answer.value(QStringLiteral("next_cursor")).toString();
         if (next.isEmpty()) return all;
+        if (next == request.value(QStringLiteral("cursor")).toString()) break;
         request.insert(QStringLiteral("cursor"), next);
     }
     return no(QStringLiteral("the Package Manager's list does not end"));

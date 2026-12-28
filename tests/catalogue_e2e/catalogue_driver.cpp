@@ -10,7 +10,8 @@
 //   catalogue_driver SESSION late FOLDER       adds it with a Package Manager that takes the list only when the window has stopped
 //                                              waiting and is going back
 //
-// Each prints lines `state: KIND APPS`, `offered: APPS`, `sheet: NAME VERSION`, `said: TEXT`, `refused: TEXT`.
+// Each prints lines `state: KIND APPS`, `offered: APPS`, `sheet: NAME VERSION`, `said: TEXT`, `refused: TEXT`, and with `damaged`
+// what a refresh of the page says while no list is in use, `refresh: TEXT`.
 
 #include "MainUIBackend.h"
 #include "dialogs/TrustedCatalogueDialog.h"
@@ -129,6 +130,12 @@ int main(int argc, char** argv) {
             }
             const bool ok = pin(p, err);
             say("pin", ok ? QStringLiteral("logosd says ok") : QStringLiteral("refused"));
+            if (pins == 1 && !late) {
+                MainUIBackend window(&node, profile);
+                QObject::connect(&window, &MainUIBackend::repositoryOperationCompleted, &window,
+                                 [](const QString&, const QString&, bool read, const QString& error) { say("refresh", read ? QStringLiteral("read") : error); });
+                window.refreshCatalogs();
+            }
             return ok;
         };
         logos::lcn::CatalogueLimits limits;

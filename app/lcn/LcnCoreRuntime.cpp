@@ -1486,16 +1486,18 @@ QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstanc
 }
 
 QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
-    if (m_uiViews.present) {
-        const QVariantMap res = const_cast<LcnCoreRuntime*>(this)->callShellTarget(
-            QLatin1String(kShellTargetPackageManager), QStringLiteral("list_installed_packages"), {}, errorOut);
-        return res.value(QStringLiteral("packages")).toList();
-    }
+    if (m_uiViews.present)
+        return everyPackage(
+            [this](const QVariantMap& request, QString* why) {
+                return const_cast<LcnCoreRuntime*>(this)->callShellTarget(QLatin1String(kShellTargetPackageManager),
+                                                                          QStringLiteral("list_installed_packages"), request, why);
+            },
+            errorOut);
     if (!m_cli) {
         if (errorOut) *errorOut = QStringLiteral("lcn_call is not available");
         return {};
     }
-    const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("list")), 30000);
+    const LcnCallResult r = m_cli->run(cliPackageCommand(QStringLiteral("list")), 30000);   // every page [G503]
     if (!r.ok()) {
         if (errorOut) *errorOut = r.failureText();
         return {};
