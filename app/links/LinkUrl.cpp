@@ -71,6 +71,11 @@ Request parse(const QString& rawUrl)
     return parse(url);
 }
 
+QString forApp(const QString& name)
+{
+    return scheme() + QStringLiteral("://app/") + QString::fromLatin1(QUrl::toPercentEncoding(name));
+}
+
 Request parse(const QUrl& url)
 {
     if (!url.isValid())

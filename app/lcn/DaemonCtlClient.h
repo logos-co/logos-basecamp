@@ -165,7 +165,7 @@ struct StopGroupResult {
     bool forced = false;
     bool host_ended = false;
     std::optional<bool> started_again;   // with start_again alone
-    std::string not_started;             // why
+    std::string not_ready;               // why: no start was made, or it failed
 };
 
 struct HostGroupAdmissionInfo {
@@ -231,6 +231,7 @@ struct CtlReply {
     bool ok = false;
     bool is_rc_error = false;
     bool is_refused = false;
+    bool no_answer = false;   // it was sent, and what came of it is not known
     std::string deployment;
     std::uint8_t rc_code = 0;
     std::string error_reason;
@@ -360,7 +361,8 @@ public:
     std::optional<StopGroupResult> stopGroup(
         const StopGroupRequest& req,
         std::string* errorOut = nullptr,
-        int timeoutMs = 20000) const;
+        int timeoutMs = 20000,
+        bool* noAnswer = nullptr) const;
 
     std::optional<HostGroupsResult> hostGroups(
         std::optional<std::string_view> group = std::nullopt,

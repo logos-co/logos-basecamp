@@ -659,6 +659,7 @@ CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) cons
         return reply;
     }
     std::vector<std::uint8_t> frame = encodeFramedMessage(body);
+    reply.no_answer = true;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
 
     const bool wrote = writeAllWin(s, frame, deadline, &err);
@@ -701,6 +702,7 @@ CtlReply DaemonCtlClient::roundTrip(const Value& commandMap, int timeoutMs) cons
         return reply;
     }
     std::vector<std::uint8_t> frame = encodeFramedMessage(body);
+    reply.no_answer = true;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
 
     const bool wrote = writeAll(fd, frame, deadline, &err);
@@ -1290,8 +1292,8 @@ std::optional<StopGroupResult> DaemonCtlClient::decodeStopGroupResult(
         out.host_ended = v->as_bool();
     if (const Value* v = dec->find("started_again"); v && v->is(Kind::Bool))
         out.started_again = v->as_bool();
-    if (const Value* v = dec->find("not_started"); v && v->is(Kind::Text))
-        out.not_started = std::string(v->text_view());
+    if (const Value* v = dec->find("not_ready"); v && v->is(Kind::Text))
+        out.not_ready = std::string(v->text_view());
     return out;
 }
 
@@ -1436,8 +1438,10 @@ std::optional<RemoveGroupMemberResult> DaemonCtlClient::removeGroupMember(
 std::optional<StopGroupResult> DaemonCtlClient::stopGroup(
     const StopGroupRequest& req,
     std::string* errorOut,
-    int timeoutMs) const {
+    int timeoutMs,
+    bool* noAnswer) const {
     const CtlReply rep = roundTrip(buildStopGroupCommand(req), timeoutMs);
+    if (noAnswer) *noAnswer = rep.no_answer;
     if (!rep.ok) {
         if (errorOut) *errorOut = !rep.error_message.empty() ? rep.error_message : rep.error_reason;
         return std::nullopt;

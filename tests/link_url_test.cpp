@@ -80,6 +80,14 @@ void TestLinkUrl::testAppFormBecomesTheLaunchIntent()
     // The app name is a PARAMETER, so it is not bound by the intent-name
     // grammar — which is the whole reason the name is not in the intent. A
     // hyphenated module name has to survive.
+    // The link that Basecamp makes for an app opens that app, whatever its package is called.
+    for (const QString& name : {QStringLiteral("wallet_ui"), QStringLiteral("mail app"), QStringLiteral("a?p=b"), QStringLiteral("%41"),
+                                QStringLiteral("a#b"), QStringLiteral("Mañana")}) {
+        const auto made = LinkUrl::parse(LinkUrl::forApp(name));
+        QCOMPARE(made.kind, LinkUrl::Request::Intent);
+        QCOMPARE(made.params.value(ShellIntents::kAppLaunchParam).toString(), name);
+    }
+
     const auto hyphen = LinkUrl::parse(QStringLiteral("basecamp://app/my-app"));
     QCOMPARE(hyphen.kind, LinkUrl::Request::Intent);
     QCOMPARE(hyphen.params.value(ShellIntents::kAppLaunchParam).toString(),

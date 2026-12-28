@@ -444,10 +444,13 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     name that is older than a minute, and does with it what a `basecamp://app/` link does: it opens an app that is installed and
     allowed, and is never a yes.
   - The dialog says before the yes, on every system, that the window closes and comes back, and what to do if it does not.
-  - Where `logosd` refuses, nothing is stopped: the window stays, the file goes, and the window says why and what to do.
+  - Where `logosd` refuses, nothing is stopped: the window stays, the file goes, and the window says why and what to do. Where no answer
+    comes, the window may still be stopped: the file stays, and the window says that.
   - Linux and macOS keep the helper for now. The build option `BASECAMP_RESTART_BY_LOGOSD` takes the new way there, for the tests.
 - **Limits.** Whether the new window comes to the front is Windows' decision; the old one gives its right to do so away before it ends. With an
-  older `logosd`, which does not know the option, the window stays and says so.
+  older `logosd`, which does not know the option, the window stays and says so. Once the old window has ended nobody can say that the new one
+  did not start: the notice before the restart did, and `logs/logosd.log` has the reason. Who then starts Basecamp by hand after more than
+  a minute gets the window without the app, and opens it with one click.
 - **Verification:** `tst_known_apps` (the file: once, a minute, another's, another form) and `tst_link_activation` (the request and the answer) on
   macOS. The runs on Linux and Windows, and the restart itself on Windows, follow.
 - **Status:** built.

@@ -158,9 +158,9 @@ public:
     void stopUiGroupAsync(
         bool forceFallback = true,
         std::function<void(bool ok, std::optional<logos::lcn::StopGroupResult> res, const QString& err)> onGui = {});
-    // The window's own restart by logosd (StopGroupRequest::start_again). This process ends with it, so `onRefused` hears only of
-    // one that did not happen.
-    void restartUiGroupAsync(std::function<void(const QString& why)> onRefused);
+    // The window's own restart by logosd (StopGroupRequest::start_again). This process ends with it, so `onNot` hears only of one
+    // that did not happen, or, with `mayStillCome`, of one that logosd gave no answer about.
+    void restartUiGroupAsync(std::function<void(const QString& why, bool mayStillCome)> onNot);
 
     // [B1A-R11] The route to `intents_module` (`instance: "intents"`) for `IntentsModuleHost`: opened once the modules
     // are listed, and kept until shutdown(). intentsRouteOpened() tells of each new handle.

@@ -42,6 +42,9 @@ struct Request {
 // macOS plist check and the Linux/Windows registrars, so they cannot drift.
 QString scheme();
 
+// The link that opens this app, whatever is in its name: parse() gives the same name back.
+QString forApp(const QString& name);
+
 Request parse(const QUrl& url);
 
 // Convenience for the argv / socket paths, which carry a string. Rejects

@@ -21,14 +21,19 @@
 #include <array>
 #include <cassert>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
-#if defined(_WIN32)
-#include <filesystem>
-#include <thread>
+#if !defined(_WIN32)
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -1028,16 +1033,16 @@ void testD2CtlWireRoundTrips() {
     const auto stopRes = DaemonCtlClient::decodeStopGroupResult(stopResBytes);
     assert(stopRes && stopRes->host_ended && !stopRes->forced && stopRes->stopped.size() == 2);
     assert(stopRes->stopped[1] == "shell");
-    assert(!stopRes->started_again && stopRes->not_started.empty());
+    assert(!stopRes->started_again && stopRes->not_ready.empty());
     const auto againRes = DaemonCtlClient::decodeStopGroupResult(logos::sdk::cbor::encode(Value::map({
         logos::sdk::cbor::Entry{Value::text("forced"), Value::boolean(false)},
         logos::sdk::cbor::Entry{Value::text("group"), Value::text("ui")},
         logos::sdk::cbor::Entry{Value::text("host_ended"), Value::boolean(true)},
-        logos::sdk::cbor::Entry{Value::text("not_started"), Value::text("logosd is asked to end")},
+        logos::sdk::cbor::Entry{Value::text("not_ready"), Value::text("logosd is asked to end")},
         logos::sdk::cbor::Entry{Value::text("started_again"), Value::boolean(false)},
         logos::sdk::cbor::Entry{Value::text("stopped"), Value::array({})},
     })));
-    assert(againRes && againRes->started_again == false && againRes->not_started == "logosd is asked to end");
+    assert(againRes && againRes->started_again == false && againRes->not_ready == "logosd is asked to end");
 
     // 4. host-groups command & result + clear-group-quarantine
     const Value hgCmd = DaemonCtlClient::buildHostGroupsCommand("ui");
@@ -1369,6 +1374,38 @@ void testLinuxFormBDaemonConfig() {
     std::cout << "[PASS] testLinuxFormBDaemonConfig\n";
 }
 
+#if !defined(_WIN32)
+// A request that was sent and got no answer may still be carried out. One that nobody took is not.
+void testAnAnswerThatDoesNotCome() {
+    const std::string path = (std::filesystem::temp_directory_path() / ("lcn-na-" + std::to_string(::getpid()) + ".sock")).string();
+    (void)::unlink(path.c_str());
+    const logos::lcn::DaemonCtlClient client(path);
+    logos::lcn::StopGroupRequest req;
+    req.group = "ui";
+    std::string why;
+    bool noAnswer = true;
+    assert(!client.stopGroup(req, &why, 2000, &noAnswer) && !noAnswer && !why.empty());
+
+    const int srv = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    assert(srv >= 0 && path.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    assert(::bind(srv, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) == 0 && ::chmod(path.c_str(), 0600) == 0 && ::listen(srv, 1) == 0);
+    std::thread ends([srv] {
+        const int peer = ::accept(srv, nullptr, nullptr);
+        std::array<char, 4> first{};
+        (void)::recv(peer, first.data(), first.size(), MSG_WAITALL);
+        ::close(peer);
+    });
+    assert(!client.stopGroup(req, &why, 5000, &noAnswer) && noAnswer);
+    ends.join();
+    ::close(srv);
+    (void)::unlink(path.c_str());
+    std::cout << "[PASS] testAnAnswerThatDoesNotCome\n";
+}
+#endif
+
 #if defined(_WIN32)
 void testWindowsPeerSidAuthAndStdinPipe(const char* selfExe) {
     // [P6-C6] 1. Real Windows AF_UNIX socket + SIO_AF_UNIX_GETPEERPID + EqualSid verification:
@@ -1481,6 +1518,8 @@ int main(int argc, char** argv) {
     testLinkDeliveryStdinOnly();
 #if defined(_WIN32)
     testWindowsPeerSidAuthAndStdinPipe(argv[0]);
+#else
+    testAnAnswerThatDoesNotCome();
 #endif
     std::cout << "tst_link_activation: ALL PASSED\n";
     return 0;

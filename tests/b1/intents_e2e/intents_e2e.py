@@ -652,6 +652,14 @@ def keep_the_rules():
                     f"{rule} --provider-module={app} --action=establish-route,renew-route,call,subscribe-event\n")
 
 
+def leave_to_reopen(app):
+    """What a window leaves in the session's folder that restarts for this app (ReopenApp.h)."""
+    name, now = app.encode(), int(time.time() * 1000)
+    assert len(name) < 24
+    with open(SESS + "/open-after-restart.cbor", "wb", opener=lambda path, flags: os.open(path, flags, 0o600)) as f:
+        f.write(b"\xa2\x63app" + bytes([0x60 + len(name)]) + name + b"\x65at_ms\x1b" + now.to_bytes(8, "big"))
+
+
 def stop():
     must("daemon", "stop", "--wait", timeout=90)
 
@@ -908,7 +916,9 @@ def test():
         use_catalog(CATALOG + "/catalog.cbor")
         stop()
         must("daemon", "config", "module-config", "https_fetch", "--patch-json", '{"allow_insecure_loopback_for_tests": true}')
+        leave_to_reopen(SHIPPED)   # it was removed: the window comes without it, and does not meet the name again
         started_again()
+        assert not os.path.exists(SESS + "/open-after-restart.cbor") and not runs(SHIPPED_VIEW), modules()
         left = files_below(SESS + "/state", SHIPPED_VIEW, PROBE, SHIPPED, PROBE_APP)
         assert not left, left[:5]
         web = WebServer()

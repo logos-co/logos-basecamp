@@ -19,6 +19,7 @@
 #include "OwnDaemon.h"
 #include "OwnFolder.h"
 #include "RenewSession.h"
+#include "SessionCommands.h"
 #include "StartupNotice.h"
 #include "SystemText.h"
 #include "lcn/DaemonCtlClient.h"
@@ -1695,7 +1696,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
         const auto heldUntil = begun + limit;
         auto deadline = begun + limit;
         bool shellReady = false;
-        std::string lastStatusOut;
+        std::string lastStatusOut, notStarted;
         while (std::chrono::steady_clock::now() < deadline) {
             if (stopped()) return endStopped();
             logos::launcher::ProcessCommand stCmd;
@@ -1714,7 +1715,10 @@ static int startBasecamp(const std::vector<std::string>& args) {
                     }
                     // Stopped by command when the last logosd ended, as in the moment between the end of the window and
                     // its new start: no logosd starts it by itself.
-                    if (slice.find("\"intent\":\"stopped\"") != std::string::npos) (void)startShell();
+                    if (slice.find("\"intent\":\"stopped\"") != std::string::npos) {
+                        const auto began = startShell();
+                        if (began.exitCode != 0) notStarted = logos::launcher::saidBy(began);
+                    }
                     // After a crash or a power cut the shell's record says so until the orchestrator has started it
                     // again: that error is the last logosd's, not this one's.
                     if (slice.find("\"state\":\"error\"") != std::string::npos &&
@@ -1745,7 +1749,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (!shellReady) {
-            return endFailed("timed out waiting for logosd + shell readiness; last status=" + lastStatusOut);
+            return endFailed("timed out waiting for logosd + shell readiness; last status=" + lastStatusOut +
+                             (notStarted.empty() ? std::string() : "; the shell was not started: " + notStarted));
         }
         // Which of two logosd answers: this start's may be about to find the session held.
         while (ownDaemon.running() && !ownDaemon.answers(sessPath.string()) && !stopped() &&

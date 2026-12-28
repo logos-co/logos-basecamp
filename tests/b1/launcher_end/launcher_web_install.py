@@ -216,14 +216,15 @@ def test():
         prepared(session)
         write(session, NO_START)
         for number in (2, 3, 4):
-            try:
-                with running(session, package(number)):
-                    assert fetch(session)["state"] == "unloaded", fetch(session)
-            except AssertionError as e:
-                if number == 2 or MOVES_AGAIN_UNRUN:
-                    raise
-                raise AssertionError("Basecamp did not open. The locked core is from before G1427 and cannot move a module's state twice without a "
-                                     "start in between. Lock one that can: there is no release with this one") from e
+            with contextlib.ExitStack() as opened:
+                try:
+                    opened.enter_context(running(session, package(number)))
+                except AssertionError as e:
+                    if number == 2 or MOVES_AGAIN_UNRUN:
+                        raise
+                    raise AssertionError("Basecamp did not open. The locked core is from before G1427 and cannot move a module's state twice without "
+                                         "a start in between. Lock one that can: there is no release with this one") from e
+                assert fetch(session)["state"] == "unloaded", fetch(session)
         assert MOVES_AGAIN_UNRUN, ("the locked core can move a state twice now. Set MOVES_AGAIN_UNRUN = True in launcher_renew.py: "
                                    "without it launcher-renew-test leaves steps out")
         write(session)

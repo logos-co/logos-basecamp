@@ -670,14 +670,25 @@ private:
     // too. So logosd starts the window again, and the name of the app goes from this window to the next one in a file.
     void restartWindow() {
         const std::filesystem::path session = logos::lcn::pathOf(m_sessionDir);
-        if (!logos::lcn::leaveToReopen(session, m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(), &logos::lcn::writeWhole))
+        if (!m_appName.isEmpty() &&
+            !logos::lcn::leaveToReopen(session, m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(), &logos::lcn::writeWhole))
             qWarning().noquote() << "basecamp_shell: the next window does not open" << m_appName << "by itself: the session's folder takes no file";
 #if defined(Q_OS_WIN)
         // The person has just used this window. The next one is another program's, which could not come to the front by itself.
-        ::AllowSetForegroundWindow(ASFW_ANY);
+        if (!::AllowSetForegroundWindow(ASFW_ANY))
+            qWarning().noquote() << "basecamp_shell: the next window may open behind others: Windows error" << ::GetLastError();
 #endif
         QPointer<FormBSurfaceHost> self(this);
-        m_runtime->restartUiGroupAsync([self, session](const QString& why) {
+        m_runtime->restartUiGroupAsync([self, session](const QString& why, bool mayStillCome) {
+            if (mayStillCome) {   // the file stays: the window may end yet, and the next one opens the app then
+                if (self)
+                    emit self->surfaceFailed(self->m_appName,
+                                             QStringLiteral("%1 opens after a restart of Logos Basecamp's window. Logos Basecamp asked for it and got no "
+                                                            "answer (%2), so the window may still close and come back. If it does not within a "
+                                                            "minute, quit Logos Basecamp and start it again to open %1.")
+                                                 .arg(self->m_appName, why));
+                return;
+            }
             (void)logos::lcn::takeToReopen(session, 0);   // it goes, unread
             if (!self) return;
             emit self->surfaceFailed(self->m_appName,
@@ -697,7 +708,7 @@ private:
         const QString launcher = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LogosBasecamp"));
         QStringList args{QStringLiteral("--relaunch-ui-group"), QStringLiteral("--session-dir"), m_sessionDir};
         if (!m_userDir.isEmpty()) args << QStringLiteral("--user-dir") << m_userDir;
-        args << QStringLiteral("basecamp://app/%1").arg(m_appName);
+        args << LinkUrl::forApp(m_appName);
         if (!QProcess::startDetached(launcher, args)) {
             (void)logos::lcn::takeToReopen(logos::lcn::pathOf(m_sessionDir), 0);   // it goes, unread
             qWarning().noquote() << "basecamp_shell: the restart helper does not start:" << launcher;
@@ -1527,7 +1538,7 @@ private:
             *m_restartedFor = QString::fromStdString(*app);
 #if defined(LOGOS_RESTART_BY_LOGOSD)   // elsewhere the helper that started this window gives it the link
             m_window->restoreWindow();
-            if (const auto [ok, why] = handleLinkUrlOnGui("basecamp://app/" + *app); !ok)
+            if (const auto [ok, why] = handleLinkUrlOnGui(LinkUrl::forApp(QString::fromStdString(*app)).toStdString()); !ok)
                 qWarning().noquote() << "basecamp_shell: the app that the window was restarted for does not open:" << QString::fromStdString(why);
 #endif
         }
