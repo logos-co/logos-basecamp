@@ -22,14 +22,8 @@ std::span<const std::uint8_t> spanOf(const QByteArray& b) {
 
 CatalogueOps catalogueOps(const LcnCoreRuntime& node, const QString& lcnPkg) {
     CatalogueOps ops;
-    ops.lcnPkg = [lcnPkg](const QStringList& args, const QString& folder) {
-        if (lcnPkg.isEmpty()) {
-            ChildAnswer missing;
-            missing.failure = QStringLiteral("this package of Logos Basecamp comes without it");
-            return missing;
-        }
-        return runBounded(lcnPkg, args, folder, kLcnPkgMs, kLcnPkgBytes);
-    };
+    if (!lcnPkg.isEmpty())
+        ops.lcnPkg = [lcnPkg](const QStringList& args, const QString& folder) { return runBounded(lcnPkg, args, folder, kLcnPkgMs, kLcnPkgBytes); };
     const DaemonCtlClient* ctl = node.ctlClient();
     ops.reloadTrust = [ctl](const std::vector<std::uint8_t>& trustCbor, QString* err) {
         std::string why;

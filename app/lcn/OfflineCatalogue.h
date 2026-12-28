@@ -62,7 +62,7 @@ ChildAnswer runBounded(const QString& program, const QStringList& args, const QS
 QString lcnPkgBeside(const QString& folder);
 
 struct CatalogueOps {
-    std::function<ChildAnswer(const QStringList& args, const QString& folder)> lcnPkg;
+    std::function<ChildAnswer(const QStringList& args, const QString& folder)> lcnPkg;   // empty where this package has none
     std::function<bool(const std::vector<std::uint8_t>& trustCbor, QString* err)> reloadTrust;
     std::function<bool(const CataloguePin& pin, QString* err)> reloadCatalog;
     // What the Package Manager offers now, each as "name version"; nullopt when it has no list in use.

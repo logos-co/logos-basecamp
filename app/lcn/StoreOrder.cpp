@@ -195,7 +195,8 @@ QString withWayOut(const QString& failure) {
     if (failure.contains(QLatin1String("no catalog is in use")))
         return failure + QStringLiteral(". There is no list of apps yet. Add one in the settings, under \"Package Repositories\": \"Add an offline "
                                         "catalogue\".");
-    if (failure.contains(QLatin1String("its archive is not available")))
+    // The store has no such file, when the package is looked at, or when its archive is read a second time.
+    if (failure.contains(QLatin1String("answered unavailable")) || failure.contains(QLatin1String("its archive is not available")))
         return failure + QStringLiteral(". The app's file is missing. If the app is from an offline catalogue, add the catalogue again in the "
                                         "settings, under \"Package Repositories\".");
     return failure;

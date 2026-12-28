@@ -8,6 +8,7 @@
 
 #include "lcn/PackagePages.h"
 
+#include <QStorageInfo>
 #include <QtTest>
 
 #include <limits>
@@ -281,6 +282,47 @@ private slots:
             s.readerSays[QString::fromLatin1(step)] = a;
             refused(s, s.folder(QStringLiteral("cat"), {QStringLiteral("chat_ui 1.0.0")}), QStringLiteral("not"));
         }
+    }
+
+    // Before anything is copied, which can take a while.
+    void aPackageWithoutTheReader()
+    {
+        Session s;
+        auto ops = s.ops();
+        ops.lcnPkg = {};
+        const auto before = s.all();
+        logos::lcn::OfflineCatalogue c(s.dir, s.pm, {}, ops, s.key);
+        const auto checked = c.check(s.folder(QStringLiteral("cat"), {QStringLiteral("chat_ui 1.0.0")}));
+        QVERIFY(!checked.offer && !checked.same);
+        QVERIFY2(checked.refusal.contains(QStringLiteral("comes without lcn-pkg")), qPrintable(checked.refusal));
+        QCOMPARE(s.all(), before);
+        QVERIFY(!QFileInfo::exists(s.dir + QStringLiteral("/offline-catalogue")));
+    }
+
+    // It can quote what the folder says.
+    void theReadersWordsAreShownPlainly()
+    {
+        Session s;
+        ChildAnswer a;
+        a.ended = true;
+        a.exit = 1;
+        a.err = QStringLiteral("lcn-pkg: no package \u202Eevil\u2066 name\u200F\n\x1b[31mred").toUtf8();
+        s.readerSays[QStringLiteral("catalog-from")] = a;
+        refused(s, s.folder(QStringLiteral("cat"), {QStringLiteral("chat_ui 1.0.0")}), QStringLiteral(": no package evil name [31mred"));
+    }
+
+    void aStoreOnAnotherDisk()
+    {
+        const QString other = QStringLiteral("/dev/shm");
+        if (!QFileInfo(other).isWritable() || QStorageInfo(other).rootPath() == QStorageInfo(QDir::tempPath()).rootPath()) QSKIP("there is no other disk");
+        QTemporaryDir disk(other + QStringLiteral("/basecamp-store-XXXXXX"));
+        Session s;
+        for (const QString& f : s.stored()) QVERIFY(QFile::copy(s.store + QLatin1Char('/') + f, disk.filePath(f)));
+        s.store = QDir(disk.path()).canonicalPath();
+        s.pinTo(s.pin());
+        added(s, s.folder(QStringLiteral("cat"), {QStringLiteral("chat_ui 1.0.0")}));
+        QVERIFY(s.stored().contains(QString::fromLatin1(Session::objectOf(QStringLiteral("chat_ui 1.0.0")).toHex())));
+        for (const QString& f : s.stored()) QCOMPARE(QString::fromLatin1(digest(read(s.store + QLatin1Char('/') + f)).toHex()), f);
     }
 
     // logosd says ok before the Package Manager has read the list.

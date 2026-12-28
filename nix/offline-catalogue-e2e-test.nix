@@ -176,6 +176,16 @@ pkgs.runCommand "logos-basecamp-offline-catalogue-e2e-test" {
   says 'said: This catalogue was added already. Nothing has changed.'
   if grep -q '^sheet: ' <<< "$said"; then fail "a sheet, and nothing to add"; fi
 
+  echo "== The files of the apps are gone: the window says so, and adding the catalogue again brings them back =="
+  for object in $(ls ${catalogue.testCatalogue}/objects); do rm -f "$SESS/state/local-store/$object"; done
+  press show openmetrics-ui "$version"
+  says 'refused: package-unavailable: "openmetrics-ui@'
+  says "The app's file is missing. "
+  press add ${catalogue.testCatalogue}
+  says 'said: The catalogue was added.'
+  press show openmetrics-ui "$version"
+  says 'shown: openmetrics-ui '
+
   echo "== An app from it: installed, and opened =="
   ${storeDriver}/bin/b1_store_driver install-expect-ok "$SESS" "$DECL_CBOR" openmetrics-ui "$version" catalogue-1 | tee "$WORK/installed"
   back=$(sed -nE 's/.*openmetrics_ui_backend=([^ ]+).*/\1/p' "$WORK/installed")

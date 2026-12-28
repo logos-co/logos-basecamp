@@ -85,8 +85,12 @@ bool isDigest(const QString& name) {
 // What a folder or a program says, as a part of one of our sentences: one line, and not a long one.
 QString quoted(const QString& text) { return QString::fromStdString(logos::trust::shown(text.toStdString())); }
 
+// What a program says can quote what a folder says: a character that turns the direction of a line, or has no form, is a space here.
 QString lineOf(const QByteArray& err) {
-    QString line = QString::fromUtf8(err).simplified();
+    QString line = QString::fromUtf8(err);
+    for (QChar& c : line)
+        if (c.category() == QChar::Other_Format || c.category() == QChar::Other_Control) c = QLatin1Char(' ');
+    line = line.simplified();
     if (line.startsWith(QLatin1String("lcn-pkg: "))) line.remove(0, 9);
     return line.size() > 300 ? line.left(300) + QStringLiteral("…") : line;
 }
@@ -496,6 +500,9 @@ CatalogueCheck OfflineCatalogue::check(const QString& folder) {
     if (now->highest == std::numeric_limits<std::uint64_t>::max())
         return refuse(QStringLiteral("This session's list of apps has the highest number that there is, so no other list can follow it."));
 
+    if (!m_ops.lcnPkg)
+        return refuse(QStringLiteral("This package of Logos Basecamp comes without lcn-pkg, the program that checks a catalogue, so it can add none."));
+
     // The copy.
     const QString copy = copyOf(m_session);
     dropCopy();
@@ -663,10 +670,12 @@ bool OfflineCatalogue::place(const QString& store, const QString& object, QStrin
         const QString beside = QDir(store).filePath(QStringLiteral(".adding-") + object);
         QFile::remove(beside);
         const Copy c = copyPlain(from, beside, std::max(m_limits.packageBytes, m_limits.documentBytes));
-        const std::error_code again = c.result == Copy::Result::Done ? renameOver(beside, to) : ec;
+        const bool whole = c.result == Copy::Result::Done && digestOfFile(beside) == object;
+        const std::error_code again = whole ? renameOver(beside, to) : ec;
         if (again) {
             QFile::remove(beside);
-            *why = c.why.isEmpty() ? QString::fromStdString(again.message()) : c.why;
+            *why = c.result != Copy::Result::Done ? c.why : whole ? QString::fromStdString(again.message())
+                                                                  : QStringLiteral("the copy of %1 in it is not the same").arg(object);
             return false;
         }
     }

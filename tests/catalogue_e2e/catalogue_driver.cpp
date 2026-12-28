@@ -9,6 +9,7 @@
 //                                              Manager's reading of it
 //   catalogue_driver SESSION late FOLDER       adds it with a Package Manager that takes the list only when the window has stopped
 //                                              waiting and is going back
+//   catalogue_driver SESSION show APP VERSION  asks the Package Manager for one app, as an install does first
 //
 // Each prints lines `state: KIND APPS`, `offered: APPS`, `sheet: NAME VERSION`, `said: TEXT`, `refused: TEXT`, and with `damaged`
 // what a refresh of the page says while no list is in use, `refresh: TEXT`.
@@ -19,6 +20,7 @@
 #include "lcn/CatalogueOps.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/OfflineCatalogue.h"
+#include "lcn/StoreOrder.h"
 #include "lcn/WorkerThreads.h"
 
 #include <QApplication>
@@ -89,6 +91,15 @@ int main(int argc, char** argv) {
     logos::lcn::LcnCoreRuntime node(config);
     node.start();
     if (!node.isConnected()) fail(QStringLiteral("not connected: ") + node.lastError());
+
+    if (command == QLatin1String("show")) {
+        if (argc < 5) return 2;
+        const QString package = QString::fromLocal8Bit(argv[3]), version = QString::fromLocal8Bit(argv[4]);
+        QString err;
+        if (node.inspectPackage(package, version, std::nullopt, &err)) say("shown", package + QLatin1Char(' ') + version);
+        else say("refused", logos::lcn::withWayOut(err));
+        return 0;
+    }
 
     LogosBasecamp::HostProfile profile;
     profile.useUserModules = false;

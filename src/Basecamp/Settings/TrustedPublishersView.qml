@@ -46,7 +46,7 @@ Item {
             Layout.minimumWidth: 0
 
             title: qsTr("Trusted Publishers")
-            subtitle: qsTr("Packages these publishers signed install without asking; the rest ask first.")
+            subtitle: qsTr("Logos Basecamp accepts what these publishers signed, and asks you before each install.")
             showReload: false
             visibleCount: list.count
             totalCount: list.count

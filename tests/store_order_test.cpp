@@ -827,8 +827,10 @@ void TestStoreOrder::noListOfAppsSaysWhatToDo() {
     const QString noList = withWayOut(QStringLiteral("package-unavailable: no catalog is in use"));
     QVERIFY2(noList.startsWith(QStringLiteral("package-unavailable: no catalog is in use. ")), qUtf8Printable(noList));
     QVERIFY2(noList.contains(QStringLiteral("\"Add an offline catalogue\"")), qUtf8Printable(noList));
-    QVERIFY(withWayOut(QStringLiteral("package-unavailable: chat_ui 1.2.0: its archive is not available"))
-                .contains(QStringLiteral("add the catalogue again")));
+    // As core and lcn_call say it: offline-catalogue-e2e-test asks for an app whose file is gone.
+    for (const QString& gone : {QStringLiteral("package-unavailable: \"chat_ui@1.2.0: stat_object answered unavailable\" (declared)"),
+                                QStringLiteral("package-unavailable: chat_ui@1.2.0: its archive is not available")})
+        QVERIFY2(withWayOut(gone).contains(QStringLiteral("add the catalogue again")), qPrintable(gone));
     for (const QString& kept : {QStringLiteral("package-unavailable: the Package Manager is stopping"),
                                 QStringLiteral("invalid-params: no catalog is in use")})
         QCOMPARE(withWayOut(kept), kept);

@@ -77,7 +77,8 @@ TrustedCatalogueDialog::TrustedCatalogueDialog(const CatalogueDialogSpec& spec, 
 
     if (!spec.leaving.isEmpty())
         root->addWidget(makePlainLabel(
-            QStringLiteral("This list replaces the one that you have. No longer in it: %1. If you installed one of them, it stays.")
+            QStringLiteral("This list replaces the one that you have. No longer in it: %1. If you installed one of them, it stays. The "
+                           "publisher stays trusted for all of them.")
                 .arg(spec.leaving.join(QStringLiteral(", "))),
             this, "trustedCatalogueLeaving"));
     root->addWidget(makePlainLabel(QStringLiteral("This installs nothing. Logos Basecamp asks you again for each app that you install."), this,

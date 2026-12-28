@@ -248,7 +248,7 @@ TestCase {
                 "warning | Signed by a publisher you don't trust yet")
         compare(mark(dlg.contentItem, "confirmationDialog.trust.rln"), "warning | Not signed: nobody vouches for it")
         compare(noticeLines(dlg.contentItem), ["Install only if you trust its source.",
-                                               "Trusting “Other” lets what it signs install without asking from now on.",
+                                               "From now on, Logos Basecamp accepts what “Other” signs. It still asks you before each install.",
                                                "“Other” · key AE21 6C2E F524 7A37 · chat, chat_module"])
         compare(findChild(dlg.contentItem, "installTrust.warning").severity, LogosNotice.Warning)
 
@@ -321,12 +321,12 @@ TestCase {
         var dlg = openGate()
         dlg.trust = untrusted()
         compare(noticeLines(dlg.contentItem)[1],
-                "Trusting “Other” lets what it signs install without asking from now on.")
+                "From now on, Logos Basecamp accepts what “Other” signs. It still asks you before each install.")
         var t = untrusted()
         t.trust = publisher("", ["chat"])
         dlg.trust = t
         compare(noticeLines(dlg.contentItem)[1],
-                "Trusting key AE21 6C2E F524 7A37 lets what it signs install without asking from now on.")
+                "From now on, Logos Basecamp accepts what key AE21 6C2E F524 7A37 signs. It still asks you before each install.")
         t = untrusted()
         t.canTrust = false
         dlg.trust = t

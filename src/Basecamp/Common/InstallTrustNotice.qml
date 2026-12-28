@@ -79,7 +79,7 @@ ColumnLayout {
             if (d.trusting) {
                 const whom = d.trusting.name ? d.fill(qsTr("“%1”"), [d.trusting.name])
                                              : d.fill(qsTr("key %1"), [d.trusting.fingerprint || qsTr("unreadable")])
-                lines.push(d.fill(qsTr("Trusting %1 lets what it signs install without asking from now on."), [whom]))
+                lines.push(d.fill(qsTr("From now on, Logos Basecamp accepts what %1 signs. It still asks you before each install."), [whom]))
             }
             for (let i = 0; i < d.publishers.length; ++i)
                 lines.push(d.describe(d.publishers[i]))

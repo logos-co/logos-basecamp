@@ -232,6 +232,8 @@ public:
     QAbstractItemModel* uiModulesModel()   const { return m_uiModulesModel; }
     QAbstractItemModel* coreModulesModel() const { return m_coreModulesModel; }
 
+    void answerOfflineCatalogue(bool yes);
+
 public slots:
     // Navigation
     void setCurrentActiveSectionIndex(int index);
@@ -387,11 +389,10 @@ public slots:
     // first time something needs it, not at launch.
     Q_INVOKABLE void requestCatalog();
     // The person's own click in the settings, and nothing else: no intent, link or app leads to one of these. The folder
-    // comes from the system's dialog, and the sheet for the publisher answers with answerOfflineCatalogue().
+    // comes from the system's dialog, and the sheet for the publisher answers with answerOfflineCatalogue(), which no QML can call.
     Q_INVOKABLE void chooseOfflineCatalogue();
     Q_INVOKABLE void removeOfflineCatalogue();
     Q_INVOKABLE void refreshOfflineCatalogue();
-    void answerOfflineCatalogue(bool yes);
     QVariantMap offlineCatalogue() const;
     Q_INVOKABLE void removeRepository(const QString& url);
     Q_INVOKABLE void setRepositoryEnabled(const QString& url, bool enabled);
