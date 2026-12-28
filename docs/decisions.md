@@ -459,8 +459,15 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   older `logosd`, which does not know the option, the window stays and says so. Once the old window has ended nobody can say that the new one
   did not start: the notice before the restart did, and `logs/logosd.log` has the reason. Who then starts Basecamp by hand after more than
   a minute gets the window without the app, and opens it with one click.
-- **Verification:** `tst_known_apps` (the file: once, a minute, another's, another form) and `tst_link_activation` (the request and the answer) on
-  macOS. The runs on Linux and Windows, and the restart itself on Windows, follow.
+- **Verification:**
+  - `tst_known_apps` (the file: once, a minute, another's, another form) and `tst_link_activation` (the request and the answer), on Linux, macOS
+    and Windows.
+  - `intents-form-b-e2e-test`, a person's "Restart window" on Linux. A program that only notes its call stands in the launcher's place
+    meanwhile, so the test is red with the former way in every run. With this one it was green in 20 of 20 runs on a computer that was kept busy or slow.
+  - `launcher-own-rules-apps-test`, the restart with a real `logosd` and without the click, on macOS: red with the former way. The check of the
+    flake on Linux has a package with a window for each app, and leaves the step out.
+  - The same steps on Windows 11, with the package and a real `logosd`, but in a session without a desktop: keys that a program sent, no focus and
+    no window in front. The run with a person's keyboard (`run-basecamp-win-apps.ps1`) follows.
 - **Status:** built.
 
 ### G1476: Installing an app is the consent to run it in Basecamp's window
