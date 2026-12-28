@@ -263,7 +263,7 @@ RenewSession::Outcome RenewSession::renew(RenewalInput in, const ForOwnRules& ow
     in.now = now();
     std::error_code ec;
     if (!reader.there() && fs::exists(session_ / ownrules::kOwnChanges, ec))
-        out.said.push_back("own-changes is not read: this Logos Basecamp cannot do that on this system yet. Its rules do not hold");
+        out.said.push_back("own-changes is not read: own-rules-reader is not in this package of Logos Basecamp. Its rules do not hold");
 
     const Renewal plan = planRenewal(in);
     if (!plan.refused.empty()) return refuse(plan.refused);

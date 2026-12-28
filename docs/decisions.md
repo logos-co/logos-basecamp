@@ -344,8 +344,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 ### G1470: A rule of the person's that nobody can match, and an app that it could be for
 - **Kind:** decision (planning, 2026-12-27, after Fable's review of the hold, HD-1 and HD-2) · **Specs:** none.
 - **Why:** a rule names a contract by its root, and an app by the name of its module. Which app has that root stands in the session's list of apps
-  (`known-apps.cbor`), and what the rules cover in the shell's facts (`own-changes-state.cbor`). Without the reader of
-  `own-changes`, as on Windows today, both decide whether an app that a rule forbids something stays closed. What an app
+  (`known-apps.cbor`), and what the rules cover in the shell's facts (`own-changes-state.cbor`). In a package without the reader of
+  `own-changes`, as the ones for Windows were before they had it, both decide whether an app that a rule forbids something stays closed. What an app
   writes into its own record must not decide it.
 - **Decision.**
   - A new version of an app can give its contract another name, and no rule is for that name. So an app is held where another
@@ -399,7 +399,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   download module or a manager would come up and look right.
 - **Decision.** The Windows package has `https_fetch_module`, `intents_module`, the App Manager and the Package Manager,
   built with the package's own compiler. `ucrt-gate` names each file that they need, with the digest of each manager's
-  program, and the build fails without one.
+  program, and the build fails without one. So it does without `own-rules-reader.exe`, which comes with `logosd`'s
+  programs: without it no rule of the person's `own-changes` would hold.
 - **Status:** built.
 
 ### G1472: Whose the session's files are, on Windows

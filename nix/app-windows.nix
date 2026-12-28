@@ -453,9 +453,10 @@ PY
       cp -L "${lcnMemberWin}/bin/lcn_member.dll" "$out/bin/lcn_member.dll"
       cp -L "${qtHostWin}/libexec/lcn-qt-host/lcn_qml_adapter.dll" "$out/libexec/lcn-qt-host/lcn_qml_adapter.dll"
 
-      # 2. `logosd.exe`, `logosctl.exe`, `libexec/logos-core/*`, `lib/logos-core/*`, `share/logos-core/*`.
+      # 2. `logosd.exe`, `logosctl.exe`, `own-rules-reader.exe` (reads the person's `own-changes` for the launcher), `libexec/logos-core/*`, `lib/logos-core/*`, `share/logos-core/*`.
       cp -L "${daemonWin}/bin/logosd.exe" "$out/bin/logosd.exe"
       cp -L "${daemonWin}/bin/logosctl.exe" "$out/bin/logosctl.exe"
+      cp -L "${daemonWin}/bin/own-rules-reader.exe" "$out/bin/own-rules-reader.exe"
       cp -rL "${daemonWin}/libexec/logos-core/." "$out/libexec/logos-core/"
       cp -rL "${daemonWin}/lib/logos-core/." "$out/lib/logos-core/"
       if [ -d "${daemonWin}/share/logos-core" ]; then
@@ -790,7 +791,10 @@ PY
             if doc.get("digest") != actual_b3:
                 fail(f"share/logos-basecamp/shell-digest.json digest {doc.get('digest')} != {actual_b3}")
 
-        # 10. What installing and managing apps takes. The launcher leaves out what is not there, without a word.
+        # 10. What installing and managing apps takes. The launcher leaves out what is not there, without a word. Without the
+        #     reader the person's own rules on apps would not hold.
+        if not (bin_dir / "own-rules-reader.exe").is_file():
+            fail("missing bin/own-rules-reader.exe: the rules of own-changes would not hold")
         lib_core = bundle / "lib/logos-core"
         for name in ("liblogos_https_fetch_module.dll", "logos_https_fetch_module.configuration-declaration.cbor",
                      "logos_https_fetch_module.lcnbd",
@@ -842,6 +846,7 @@ PY
     withoutUtf8 = [
       "bin/logosctl.exe"
       "bin/logosd.exe"
+      "bin/own-rules-reader.exe"
       "libexec/logos-core/logos-module-host.exe"
       "libexec/logos-core/logos_keyholder.exe"
       "libexec/logos-core/logos_remote.exe"

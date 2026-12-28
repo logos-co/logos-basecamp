@@ -24,7 +24,7 @@ struct NamedContract {
 
 class OwnRulesReader {
 public:
-    // `program`: empty where a package has no reader yet (Windows).
+    // `program`: empty where the package has no reader.
     OwnRulesReader(std::filesystem::path session, std::string program, std::string logosctl, SessionFiles files, CommandRunner run);
 
     // The instances of the session, asked at most once.

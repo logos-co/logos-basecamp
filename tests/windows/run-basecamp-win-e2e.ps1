@@ -100,6 +100,7 @@ if ($InstallerExe -ne "") {
         "bin\lcn-qt-host.exe",
         "bin\logosd.exe",
         "bin\logosctl.exe",
+        "bin\own-rules-reader.exe",
         "bin\trusted-native.list",
         "bin\embedder-module",
         "lib\logos-core\libbasecamp_shell.dll",
