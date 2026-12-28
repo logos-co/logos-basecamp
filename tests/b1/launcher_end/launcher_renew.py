@@ -110,18 +110,14 @@ def states(session):
     return sorted(n for n in names if any(n == b or n.startswith(b + "_g") for b in BUILT_INS))
 
 
-def has_run(session, instance):
-    """The Runtime's own store has it: `uninitialized` until a start of the instance is accepted, and it has no host before that.
-    Its restart lock says nothing: the core makes that file together with the instance."""
-    with open(session.dir + "/state/store/runtime-state.cbor", "rb") as f:
-        stored = decoded(f.read())[0]["instances"]
-    return any(i["instance"] == instance and i["intent"] != "uninitialized" for i in stored)
-
-
 def moved_unrun(session):
-    """After an end: what has got a state, and has not run yet."""
-    return [e["instance"] for e in result(session, "state", "list")["entries"]
-            if e["origin"] and not has_run(session, e["instance"])]
+    """After an end: what has got a state and never had a host, with whether a start of it was accepted. The Runtime writes
+    `solo_hosted` or `group_hosted` into its store before it starts or joins a host, and `intent` when it accepts a start. An
+    instance's restart lock says nothing: the core makes that file together with the instance."""
+    with open(session.dir + "/state/store/runtime-state.cbor", "rb") as f:
+        stored = {i["instance"]: i for i in decoded(f.read())[0]["instances"]}
+    moved = [stored[e["instance"]] for e in result(session, "state", "list")["entries"] if e["origin"]]
+    return {i["instance"]: i["intent"] != "uninitialized" for i in moved if not i.get("solo_hosted") and not i.get("group_hosted")}
 
 
 def modules(session):
@@ -350,8 +346,11 @@ def test():
             at.app = package(2)
             end(at)
             until(10, "nothing runs", lambda: not at.daemons())
-            unrun = bool(moved_unrun(at))
-            if unrun if end is with_states_moved_and_unrun else MOVES_AGAIN_UNRUN or not unrun:
+            unrun = moved_unrun(at)
+            if bool(unrun) if end is with_states_moved_and_unrun else MOVES_AGAIN_UNRUN or not unrun:
+                if unrun:
+                    print(f"   session {n + 1}, moved and never hosted:",
+                          ", ".join(f"{i} ({'start accepted' if accepted else 'no start accepted'})" for i, accepted in sorted(unrun.items())))
                 return at, before
         raise AssertionError("twenty starts, and none ended at this moment")
 
