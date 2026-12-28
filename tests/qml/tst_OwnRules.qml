@@ -78,6 +78,20 @@ TestCase {
         }
     }
 
+    function test_an_app_that_has_something_new() {
+        const f = facts([], { grown: ["chess"] })
+        compare(OwnRules.title(f), "Some of your own rules do less than they say")
+        const lines = OwnRules.lines(f, 3)
+        compare(lines.length, 2)
+        verify(lines[0].startsWith("chess: this version has a module or a contract that no version before it had."), lines[0])
+        verify(lines[0].indexOf("does not cover it") > 0 && lines[0].indexOf("logs/logosd.log") > 0, lines[0])
+        // Beside an app that is gone it is not only about that one.
+        compare(OwnRules.title(facts([app("mail", { stay: 1 })], { grown: ["chess"] })), "Some of your own rules do less than they say")
+        const many = OwnRules.lines(facts([], { grown: ["a", "b", "c", "d", "e"] }), 3)
+        compare(many.length, 5)
+        compare(many[3], "And 2 more.")
+    }
+
     function test_the_notice_names_three_apps() {
         const five = ["a", "b", "c", "d", "e"].map(n => app(n, { stay: 1 }))
         const short_ = OwnRules.lines(facts(five), 3)

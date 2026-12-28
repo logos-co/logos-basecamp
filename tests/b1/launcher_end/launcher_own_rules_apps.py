@@ -165,6 +165,15 @@ def before_logosd(what):
         os.replace(logosd + ".real", logosd)
 
 
+def line_for_the_package(session):
+    """What the log offers for every module of the app; the window has the same."""
+    lines = logged(session)
+    line = lines[max(i for i, one in enumerate(lines) if one.startswith("This one says the same of every module of the app")) + 1].strip()
+    assert shell_said(session, "from another publisher too: " + line), "the window has another line than the launcher"
+    print("   the log's line:", line)
+    return line
+
+
 def line_to_copy(session):
     return next(line.strip() for line in reversed(logged(session)) if RULE in line and "--subject-signer" in line)
 
@@ -340,10 +349,7 @@ def test():
             is_held(session, renamed, WORKER)
             starts_backend(session, WORKER)               # the person's own door shows what the hold is for
             assert may_register(session, WORKER), "the deny by the former name covers the new one: nothing had to be held"
-        lines = logged(session)
-        lasting = lines[max(i for i, line in enumerate(lines) if line.startswith("This one is for all that")) + 1].strip()
-        assert shell_said(session, "whatever its modules are called: " + lasting), "the window has another line than the launcher"
-        print("   the log's line:", lasting)
+        lasting = line_for_the_package(session)
         assert lasting == forbid.replace(f"--subject-module={BACKEND}", f"--subject-package={NAME}"), lasting
         write(session, by_package, lasting)
         with running(session, APP):
@@ -352,6 +358,58 @@ def test():
             remove(session, RENAMED)
             install(session, FIRST)                       # a module that this start's rules have not seen
             assert not may_register(session), "the line for the package does not hold for a module that comes later"
+            before = told()
+            remove(session, FIRST)
+        with running(session, APP):                       # nobody has the package now: Basecamp opens, and says it
+            until(30, "the window says it", lambda: told() != before, every=0.5)
+            assert any(line.startswith("line 2 ") or lasting in line for line in logged(session) if "is not installed. The rule stays in force" in line), logged(session)[-20:]
+            install(session, RENAMED)
+            opens(session, WORKER)
+            assert not may_register(session, WORKER), "the line for the package does not hold for the app that came back"
+
+    @step("a deny on starting the app's module: with another name for it the app does not open, and the line for its package goes on")
+    def _(session):
+        no_start = f"{RULE} --kind=deny --subject-instance=logosctl --scope=module-execution --action=start --target-module={BACKEND}"
+
+        def is_refused(module):
+            assert of(session, module)["state"] == "unloaded", modules(session)
+            code = session.ctl("module", "start", module, "--instance", of(session, module)["instance"], check=False)
+            print("   start, forbidden:", session.told.strip()[-200:])
+            assert code != 0 and of(session, module)["state"] == "unloaded", "started all the same"
+
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        write(session, no_start)
+        with running(session, APP):
+            is_refused(BACKEND)
+            remove(session, FIRST)
+            install(session, RENAMED)
+            is_held(session, "One of your rules is for a module that own-rules-probe had in another version.", WORKER)
+        with running(session, APP):
+            is_held(session, "One of your rules is for a module that own-rules-probe had in another version.", WORKER)
+            starts_backend(session, WORKER)               # nothing covers it, so it has to be held
+        lasting = line_for_the_package(session)
+        assert lasting == no_start.replace(f"--target-module={BACKEND}", f"--target-package={NAME}"), lasting
+        write(session, lasting)
+        with running(session, APP):
+            is_refused(WORKER)
+            opens(session, WORKER)                        # the rule is for logosctl, not for the window
+        write(session)
+        with running(session, APP):
+            starts_backend(session, WORKER)               # and it was the rule that refused
+
+    @step("a version that has a module more than the one before, and a rule for another one of the app: it opens, and the log says it")
+    def _(session):
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        write(session, FORBID.replace(BACKEND, VIEW))
+        with running(session, APP):
+            remove(session, FIRST)
+            install(session, RENAMED)
+            until(20, "it is said", lambda: shell_said(session, f"has something new, the module {WORKER}. One of your rules is for its module {VIEW}"), every=0.5)
+            opens(session, WORKER)
 
     @step("an update of Basecamp with an app and its rules: the rules hold for the new parts, and the app opens")
     def _(session):

@@ -8,9 +8,9 @@ function title(facts) {
         return qsTr("Your own rules")
     const apps = facts.apps || []
     const gone = apps.filter(a => a.stay + a.wait > 0).length
-    if (gone > 0 && gone === apps.length)
+    if (gone > 0 && gone === apps.length && (facts.grown || []).length === 0)
         return gone === 1 ? qsTr("One of your apps is not installed, but has rules") : qsTr("%1 apps are not installed, but have rules").arg(gone)
-    return apps.length + (facts.asBefore || 0) + (facts.refused || 0) + (facts.unmatched || 0) > 0 ? qsTr("Some of your own rules do less than they say") : qsTr("Your own rules")
+    return apps.length + (facts.grown || []).length + (facts.asBefore || 0) + (facts.refused || 0) + (facts.unmatched || 0) > 0 ? qsTr("Some of your own rules do less than they say") : qsTr("Your own rules")
 }
 
 // Two sentences at most for one app: what forbids, and what allows.
@@ -45,6 +45,12 @@ function lines(facts, most) {
     for (const a of shown) out.push(ofApp(a))
     if (apps.length > shown.length)
         out.push(qsTr("And %1 more.").arg(apps.length - shown.length))
+    const grown = facts.grown || []
+    const named = grown.slice(0, most > 0 ? most : grown.length)
+    for (const a of named)
+        out.push(qsTr("%1: this version has a module or a contract that no version before it had. Your rule is for another one of that app and does not cover it. logs/logosd.log has the rule.").arg(a))
+    if (grown.length > named.length)
+        out.push(qsTr("And %1 more.").arg(grown.length - named.length))
     if (facts.asBefore > 0)
         out.push(facts.asBefore === 1 ? qsTr("This version cannot read one of your rules. What it gave last still holds.")
                                       : qsTr("This version cannot read %1 of your rules. What they gave last still holds.").arg(facts.asBefore))

@@ -31,9 +31,11 @@ StartGuard guardOf(std::shared_ptr<logos::ownrules::KnownApps> apps, logos::buil
 // the person's rule that lets something control an app of this module. Any thread.
 QString whyNotSetUp(const logos::ownrules::KnownApps& apps, const QString& module, const QString& reason);
 
-// What the rules do in this run: `readable`, `folder`, `apps` with their counts, `asBefore`, `refused`. Empty where there
-// is nothing to say.
-QVariantMap ownRulesNow(const logos::ownrules::KnownApps& apps, const QString& sessionDir);
+// What the rules do in this run: `readable`, `folder`, `apps` with their counts, `asBefore`, `refused`, and `grown` (what look()
+// found). Empty where there is nothing to say.
+QVariantMap ownRulesNow(const logos::ownrules::KnownApps& apps, const QString& sessionDir, const std::vector<std::string>& grown = {});
+// The apps of a look()'s `news` alone.
+QVariantMap ownRulesGrown(const std::vector<std::string>& news, const QString& sessionDir);
 // The part of it that the person was not told yet, with what happened at this start alone: `taken`, `gone`, `backAgain`.
 // `told` remembers it.
 QVariantMap ownRulesNews(const logos::ownrules::KnownApps& apps, const QString& sessionDir, QSettings& told);

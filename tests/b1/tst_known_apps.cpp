@@ -505,12 +505,29 @@ void aVersionThatBringsMore() {
     s.update(app, "1.1.0", "chat", 9);
     assert(opens(s, "1.1.0"));
     EQ(said(s), "");   // nothing new in it
-    s.update(app, "2.0.0", "chat", 9, kKey, {"chat2"});
-    assert(opens(s, "2.0.0"));
-    EQ(said(s), byModule + line + "\nThis one is for all that the app does, whatever its modules are called: "
+    assert(s.apps(0).look().now.empty());
+    {
+        // The window's notice has it once, and the page as long as it is so: also after an answer about a start came first.
+        KnownApps shell = s.apps(0);
+        assert(shell.look().now.empty());
+        s.update(app, "2.0.0", "chat", 9, kKey, {"chat2"});
+        assert(shell.held(app, "2.0.0", "chat").held == Held::No);
+        const auto first = shell.look(), later = shell.look();
+        assert(first.now == std::vector<std::string>{app} && first.news == first.now && later.now == first.now && later.news.empty());
+    }
+    EQ(said(s), byModule + line + "\nThis one says the same of every module of the app, whatever it is called, and of a package of that name from another publisher too: "
                                   "policy add-rule --kind=deny --subject-package=logos-chat-ui --action=call");
     assert(opens(s, "2.0.0"));
+    for (const bool stays : {true, false}) {   // over a restart, and not with the line for the package, which names no module
+        if (!stays) s.modules.clear();
+        s.rules({});
+        const auto after = s.apps(0).look();
+        assert(after.now == (stays ? std::vector<std::string>{app} : std::vector<std::string>{}) && after.news.empty());
+    }
+    s.modules = {{"chat", "", "", line}};
+    s.rules({});
     s.update(app, "1.1.0", "chat", 9);
+    assert(s.apps(0).look().now.empty());
     s.update(app, "2.0.0", "chat", 9, kKey, {"chat2"});
     assert(opens(s, "2.0.0"));
     EQ(said(s), "");   // once

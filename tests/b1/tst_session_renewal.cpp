@@ -1722,12 +1722,13 @@ void aDenyThatNamesAModule() {
         return std::count_if(r.said.begin(), r.said.end(), [&what](const std::string& s) { return s.find(what) != std::string::npos; });
     };
     struct Row {
-        std::string rule, forAll;   // the line, and the one for all that the app does. None says that of what others do with it
+        std::string rule, forAll;   // the line, and the one for every module of the app. None is for what the app provides
     };
     const std::vector<Row> rows{
         {"--subject-module=chat_ui --action=call --contract=intents_module", "--subject-package=chat --action=call --contract=intents_module"},
         {"--subject-instance=shell --action=call --contract=intents_module --provider-module=chat_ui", ""},
-        {"--subject-instance=shell --scope=module-execution --action=start --target-module=chat_ui", ""},
+        {"--subject-instance=shell --scope=module-execution --action=start --target-module=chat_ui",
+         "--subject-instance=shell --scope=module-execution --action=start --target-package=chat"},
         {"--subject-instance=shell --scope=runtime-control --method=stop_module --target-module=chat_ui", ""},
     };
     // What gives the app something, or somebody something over it, takes that away when the name is gone. It holds nothing back.
@@ -1760,8 +1761,8 @@ void aDenyThatNamesAModule() {
                     assert(says(r, "your rules for the module chat_ui are") == 1 && says(r, "none of that name, but these: chat2.") == 1);
                     assert(says(r, withReader ? "The first of them:\n  " + start + "--kind=deny " + row.rule : "The first of them:\n  {\"kind\":\"deny\"") == 1);
                     const bool line = withReader && !row.forAll.empty();
-                    assert(says(r, "whatever its modules are called") == (line ? 1 : 0) && says(r, "Such a rule is for the") == (line ? 0 : 1));
-                    assert(!line || says(r, "called:\n  " + start + "--kind=deny " + row.forAll) == 1);
+                    assert(says(r, "every module of the app, whatever it is called") == (line ? 1 : 0) && says(r, "Such a rule is for the") == (line ? 0 : 1));
+                    assert(!line || says(r, "too:\n  " + start + "--kind=deny " + row.forAll) == 1);
                 }
             // A version that has the former name again, and one more.
             d.withBoth(next);

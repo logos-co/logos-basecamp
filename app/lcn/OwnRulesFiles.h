@@ -123,10 +123,13 @@ inline std::vector<std::string> namesLost(const std::map<std::string, std::strin
 // The same for the modules of two versions of one app: the first rule for a name that is gone, or none.
 const ModuleDeny* moduleLost(const std::string& package, const std::string& signer, const std::vector<std::string>& before,
                              const std::vector<std::string>& now, const std::vector<ModuleDeny>& denied);
-// The line that forbids the same to every module of the package, whatever they are called: `--subject-package` in the place of
-// `--subject-module`. Empty where `rule` is no line, and where it names the module as one that is asked, started or stopped: a
-// provider's pattern is for one contract, so no line covers all that an app provides. For those there are the words below.
+// The line that says the same of every module of the package, whatever they are called: `--subject-package` in the place of
+// `--subject-module`, and for a start or a stop `--target-package` in the place of `--target-module`. By the package alone and not
+// its key, which would make a deny narrower. Empty where `rule` is no line, where the reader could read it in another way than it
+// is read here, and where it names the module as one whose contract is used: a provider's pattern is for one contract, so no line
+// covers all that an app provides. For those there are the words below.
 std::string forThePackage(const std::string& rule, const std::string& module, const std::string& package);
+std::string wordsForThePackage(const std::string& line, const std::string& package);   // what stands before it
 inline constexpr const char* kForTheNamedOne = "Such a rule is for the contract or module that it names, and no rule is for all that an app "
                                                "provides. After a new version, look at what the app has.";
 

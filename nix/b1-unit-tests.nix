@@ -14,6 +14,9 @@
 , lcnPkg
 , lcnQtEmbed
 , qtHostPkg
+, ownRulesReader
+, logosctlPkg
+, logosdPkg
 }:
 
 let
@@ -79,6 +82,9 @@ stdenv.mkDerivation {
     export QML2_IMPORT_PATH=""
     export BASECAMP_SOURCE_DIR="$(pwd)"
     export BASECAMP_TEST_Q5_STAGE_DIR="${q5Fixture}/stage"
+    export BASECAMP_TEST_OWN_RULES_READER="${ownRulesReader}/bin/own-rules-reader"
+    export BASECAMP_TEST_LOGOSCTL="${logosctlPkg}/bin/logosctl"
+    export BASECAMP_TEST_LCNBD="${logosdPkg}/share/logos-core/lcn_local_store/lcn_local_store.lcnbd"
     export BASECAMP_TEST_QT_VIEW_DECL_CBOR="${q5Fixture}/qt_view_config.decl.cbor"
     ctest --test-dir build-b1-tests --output-on-failure
     runHook postCheck

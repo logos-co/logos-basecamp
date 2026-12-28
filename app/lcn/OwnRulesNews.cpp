@@ -59,6 +59,12 @@ QVariantMap lastingOf(const State& s) {
             {QStringLiteral("unmatched"), s.lasting.unmatched}};
 }
 
+QStringList namesOf(const std::vector<std::string>& packages) {
+    QStringList out;
+    for (const std::string& p : packages) out << QString::fromStdString(p).simplified();
+    return out;
+}
+
 QVariantMap named(QVariantMap facts, const QString& sessionDir) {
     if (facts.isEmpty()) return facts;
     if (!facts.contains(QStringLiteral("readable"))) facts.insert(QStringLiteral("readable"), true);
@@ -78,7 +84,7 @@ QString whatTheRuleIsFor(const KnownApps::Answer& a) {
                   QStringLiteral("\nThis version has: ") + has;
     if (!a.rule.empty()) out += QStringLiteral("\nThe rule: ") + QString::fromStdString(a.rule);
     out += a.lasting.empty() ? QStringLiteral("\n") + QString::fromLatin1(logos::ownrules::kForTheNamedOne)
-                             : QStringLiteral("\nFor all that the app does, whatever its modules are called: ") + QString::fromStdString(a.lasting);
+                             : QStringLiteral("\n") + QString::fromStdString(logos::ownrules::wordsForThePackage(a.lasting, a.package) + " " + a.lasting);
     return out;
 }
 
@@ -137,11 +143,17 @@ QString whyNotSetUp(const KnownApps& apps, const QString& module, const QString&
              reason);
 }
 
-QVariantMap ownRulesNow(const KnownApps& apps, const QString& sessionDir) {
+QVariantMap ownRulesNow(const KnownApps& apps, const QString& sessionDir, const std::vector<std::string>& grown) {
     if (!apps.isKept()) return {};
     const auto facts = apps.facts();
-    return named(facts ? lastingOf(*facts) : QVariantMap{{QStringLiteral("readable"), false}, {QStringLiteral("allWait"), apps.factsAreUnfit()}},
-                 sessionDir);
+    if (!facts) return named({{QStringLiteral("readable"), false}, {QStringLiteral("allWait"), apps.factsAreUnfit()}}, sessionDir);
+    QVariantMap now = lastingOf(*facts);
+    if (!grown.empty()) now.insert(QStringLiteral("grown"), namesOf(grown));
+    return named(std::move(now), sessionDir);
+}
+
+QVariantMap ownRulesGrown(const std::vector<std::string>& news, const QString& sessionDir) {
+    return news.empty() ? QVariantMap() : named({{QStringLiteral("grown"), namesOf(news)}}, sessionDir);
 }
 
 QVariantMap ownRulesNews(const KnownApps& apps, const QString& sessionDir, QSettings& told) {

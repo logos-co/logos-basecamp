@@ -230,10 +230,21 @@ std::string forThePackage(const std::string& rule, const std::string& module, co
         to = std::min(rule.find(' ', from), rule.size());
         words.push_back(rule.substr(from, to - from));
     }
-    // The reader puts the values of an option that comes twice together, takes `:` for `=`, and joins the parts of the subject by
-    // "and". A line that is written so gets none: with one word changed it could be for less, or for another app.
+    // The reader puts the values of an option that comes twice together, takes `:` for `=`, and joins the parts of a subject or a
+    // target by "and". A line that is written so gets none: with one word changed it could be for less, or for another app.
     const auto valueOf = [&words](std::size_t i) { return words[i].find('=') == std::string::npos && i + 1u < words.size() ? words[i + 1u] : words[i].substr(words[i].find('=') + 1u); };
-    std::set<std::string> subject;
+    const auto isAsked = [](const std::string& name) { return name == "--provider-module" || name == "--target-module" || name == "--module"; };
+    // Whether the line is about the module as the one that asks, or as the one that is started or stopped. Both at once, or as one
+    // whose contract is used, has no such line.
+    bool asks = false, execution = false;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string name = words[i].substr(0, words[i].find_first_of("=:"));
+        asks = asks || name == "--subject-module";
+        execution = execution || (name == "--scope" && valueOf(i) == "module-execution");
+    }
+    if (asks) execution = false;
+    const std::string side = execution ? "--target-" : "--subject-";
+    std::set<std::string> once;
     std::string out;
     bool changed = false;
     for (std::size_t i = 0; i < words.size(); ++i) {
@@ -241,17 +252,17 @@ std::string forThePackage(const std::string& rule, const std::string& module, co
         std::string word = words[i];
         if (name.rfind("--", 0) == 0) {
             if (name.size() < word.size() && word[name.size()] == ':') return {};
-            if (name.rfind("--subject-", 0) == 0 && !subject.insert(name).second) return {};
-            if (name == "--subject-instance" || name == "--subject-runtime") return {};
-            if (name == "--subject-package" && valueOf(i) != package) return {};
-            const bool others = name == "--provider-module" || name == "--target-module" || name == "--module";
-            if (others && ("," + valueOf(i) + ",").find("," + module + ",") != std::string::npos) return {};
-            if (name == "--subject-module") {
+            if ((name.rfind(side, 0) == 0 || (execution && name == "--scope")) && !once.insert(name).second) return {};
+            if (name == side + "instance" || name == side + "runtime") return {};
+            if (execution && (name == "--module" || name == "--package")) return {};   // other words for the target's
+            if (name == side + "package" && valueOf(i) != package) return {};
+            if (isAsked(name) && name != side + "module" && ("," + valueOf(i) + ",").find("," + module + ",") != std::string::npos) return {};
+            if (name == side + "module") {
                 if (valueOf(i) != module) return {};   // several can be of several packages
                 if (word.find('=') == std::string::npos) ++i;
-                word = "--subject-package=" + package;
+                word = side + "package=" + package;
                 changed = true;
-            } else if (name == "--subject-package") {   // it is there once, in the module's place
+            } else if (name == side + "package") {   // it is there once, in the module's place
                 if (word.find('=') == std::string::npos) ++i;
                 continue;
             }
@@ -259,6 +270,15 @@ std::string forThePackage(const std::string& rule, const std::string& module, co
         out += (out.empty() ? "" : " ") + word;
     }
     return changed ? out : std::string();
+}
+
+std::string wordsForThePackage(const std::string& line, const std::string& package) {
+    // The key counts on the side that names the package: the other side can have one of its own.
+    bool anyPublisher = false;
+    for (const std::string side : {" --subject-", " --target-"})
+        anyPublisher = anyPublisher || ((line + " ").find(side + "package=" + package + " ") != std::string::npos && line.find(side + "signer") == std::string::npos);
+    return std::string("This one says the same of every module of the app, whatever it is called") +
+           (anyPublisher ? ", and of a package of that name from another publisher too" : "") + ":";
 }
 
 #if defined(_WIN32)

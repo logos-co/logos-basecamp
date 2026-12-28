@@ -1543,6 +1543,13 @@ private:
         if (!news.isEmpty()) emit m_window->backend()->ownRulesTold(news);
     }
 
+    void tellGrown(const logos::ownrules::KnownApps::Grown& grown) {
+        if (!m_window || !m_window->backend()) return;
+        const QString session = QString::fromStdString(m_config.session_dir);
+        m_window->backend()->setOwnRules(logos::lcn::ownRulesNow(*m_ownRules, session, grown.now));
+        if (!grown.news.empty()) emit m_window->backend()->ownRulesTold(logos::lcn::ownRulesGrown(grown.news, session));
+    }
+
     // Keeps the list of the apps that the launcher reads. And logosd can run an app that the shell would hold back: it is
     // not stopped, since the person may have started it by hand, but it is said.
     void lookAtApps() {
@@ -1556,16 +1563,18 @@ private:
         auto running = std::make_shared<std::vector<Running>>();
         for (const auto& m : m_runtime->cachedModules())
             if (m.running) running->push_back({m.instance, m.module});
+        auto grown = std::make_shared<logos::ownrules::KnownApps::Grown>();
         logos::lcn::runOffThread(
             this,
-            [rules = m_ownRules, guard = m_startGuard, running](QString*) {
-                rules->look();
+            [rules = m_ownRules, guard = m_startGuard, running, grown](QString*) {
+                *grown = rules->look();
                 std::erase_if(*running, [&guard](const Running& r) { return !guard(r.instance, r.module, {}, {}); });
                 return true;
             },
-            [this, running](bool, const QString&) {
+            [this, running, grown](bool, const QString&) {
                 m_looksAtApps = false;
                 if (m_stopping.load(std::memory_order_acquire) || isQuitting()) return;
+                tellGrown(*grown);
                 for (const Running& r : *running) askWhichRuns(r.instance, r.module);
                 if (std::exchange(m_lookAgain, false)) lookAtApps();
             });

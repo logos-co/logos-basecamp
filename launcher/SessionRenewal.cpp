@@ -914,7 +914,7 @@ Renewal planRenewal(const RenewalInput& in) {
         for (const LostModule& l : lostModules(out.apps, out.deniedModules)) {
             const std::string lasting = ownrules::forThePackage(l.deny.rule, l.deny.module, l.package);
             out.uncovered.push_back(lost(l.package, "module " + l.deny.module, l.names, l.deny.rule) +
-                                    (lasting.empty() ? named : "\nThis one is for all that " + l.package + " does, whatever its modules are called:\n  " + lasting));
+                                    (lasting.empty() ? named : "\n" + ownrules::wordsForThePackage(lasting, l.package) + "\n  " + lasting));
         }
     };
     out.mark.held = finish(settings, rulesGiven());

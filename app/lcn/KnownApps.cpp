@@ -83,15 +83,15 @@ std::string inOneLine(const std::vector<std::string>& names) {
     return names.size() > kMost ? out + " and " + std::to_string(names.size() - kMost) + " more" : out;
 }
 
-// A version has a module or a contract that none before it had, and a rule of the person's is for another one of that app. The
-// app opens: a rule is for the name in it. So nothing forbids the new one anything, and this says so, once.
+// A version has a module or a contract that no other one of the list had, and a rule of the person's is for another one of that app.
+// The app opens: a rule is for the name in it. So nothing forbids the new one anything, and this says so.
 std::vector<std::string> newBesideARule(const std::vector<SeenApp>& listed, const SeenApp& now, const State& facts) {
     std::vector<std::string> out, modules, contracts;
     std::set<std::string> hadModules, hadContracts;
     bool another = false;
     for (const SeenApp& a : listed) {
         if (a.package != now.package || a.signer != now.signer) continue;
-        if (a.isEntryOf(now)) return out;
+        if (a.isEntryOf(now)) continue;
         another = true;
         hadModules.insert(a.modules.begin(), a.modules.end());
         for (const auto& [name, root] : a.contracts) hadContracts.insert(name);
@@ -106,7 +106,7 @@ std::vector<std::string> newBesideARule(const std::vector<SeenApp>& listed, cons
         out.push_back(inOneLine({now.package}) + " " + inOneLine({now.version}) + " has something new, the " + what + " " + inOneLine(names) +
                       ". One of your rules is for its " + what + " " + inOneLine({of}) + " and for no other" + (rule.empty() ? "" : ": " + rule) +
                       (lasting.empty() ? std::string("\n") + kForTheNamedOne
-                                       : "\nThis one is for all that the app does, whatever its modules are called: " + lasting));
+                                       : "\n" + wordsForThePackage(lasting, now.package) + " " + lasting));
     };
     if (!modules.empty())
         for (const ModuleDeny& d : facts.modules)
@@ -243,10 +243,13 @@ KnownApps::KnownApps(fs::path session, fs::path pmState, std::int64_t runSinceMs
                          : ". An app that is installed now opens after the next start of Logos Basecamp"));
 }
 
-void KnownApps::look() {
-    if (!m_kept) return;
+KnownApps::Grown KnownApps::look() {
+    if (!m_kept) return {};
     std::lock_guard<std::mutex> lock(m_mu);
     lookLocked();
+    Grown out = m_grown;
+    m_grown.news.clear();
+    return out;
 }
 
 void KnownApps::lookLocked() {
@@ -296,11 +299,18 @@ void KnownApps::lookLocked() {
     std::set<std::string> keep;
     if (m_facts)
         for (const auto& [name, roots] : m_facts->denied) keep.insert(roots.begin(), roots.end());
-    std::vector<std::string> news;
+    std::vector<std::string> lines, news;
+    m_grown.now.clear();
     if (m_facts)
-        for (const Installed& one : m_installed)
-            if (one.app.fitsTheList())
-                for (std::string& line : newBesideARule(known, one.app, *m_facts)) news.push_back(std::move(line));
+        for (const Installed& one : m_installed) {
+            if (!one.app.fitsTheList()) continue;
+            auto its = newBesideARule(known, one.app, *m_facts);
+            if (its.empty()) continue;
+            m_grown.now.push_back(one.app.package);
+            if (std::any_of(known.begin(), known.end(), [&one](const SeenApp& a) { return a.isEntryOf(one.app); })) continue;   // said already
+            news.push_back(one.app.package);
+            std::move(its.begin(), its.end(), std::back_inserter(lines));
+        }
     auto next = withInstalled(std::move(known), m_installed, keep, m_facts ? m_facts->modules : std::vector<ModuleDeny>{});
     const Bytes list = encodeApps(next);
     // Nobody could read it. The one that is there stays, and what it lacks is not listed.
@@ -308,7 +318,8 @@ void KnownApps::lookLocked() {
     else if (found == Found::Yes && list == bytes) m_listed = std::move(next);
     else if (m_write(file, list)) {
         m_listed = std::move(next);
-        for (const std::string& line : news) m_log(line);
+        for (const std::string& line : lines) m_log(line);
+        m_grown.news.insert(m_grown.news.end(), news.begin(), news.end());
     } else unwritten = file.string();
     // Not written: the next look tries again.
     if (unwritten.empty()) m_sequence = sequence;

@@ -7,10 +7,15 @@
 #include "own_rules_standin.h"
 
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <map>
+#include <span>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -277,9 +282,22 @@ void theLineForThePackage() {
     EQ(line("--subject-module=chat --subject-package=logos-chat-ui"), "--subject-package=logos-chat-ui");
     // Not what the app does, but what others may do with it.
     for (const char* others : {"--contract=x --provider-module=chat", "--subject-module=chat --contract=x --provider-module=chat",
-                               "--scope=module-execution --action=start --target-module=chat", "--scope=module-execution --action=start --module=chat",
-                               "--scope=module-execution --action=start --module chat"})
+                               "--subject-module=chat --scope=module-execution --action=start --target-module=chat"})
         EQ(line(others), "");
+    // Except where it is started or stopped: such a rule can name a package.
+    EQ(line("--scope=module-execution --action=start --target-module=chat"), "--scope=module-execution --action=start --target-package=logos-chat-ui");
+    EQ(line("--subject-instance logosctl --scope module-execution --action start --target-module chat"),
+       "--subject-instance logosctl --scope module-execution --action start --target-package=logos-chat-ui");
+    EQ(line("--scope=module-execution --target-package=logos-chat-ui --target-module=chat --action=start"),
+       "--scope=module-execution --target-package=logos-chat-ui --action=start");
+    EQ(line("--subject-module=mail --scope=module-execution --target-module=chat"), "");   // its own module is another app's
+    for (const char* other : {"--scope=module-execution --target-module=chat,mail", "--scope=module-execution --target-module=chat --target-module=mail",
+                              "--scope=module-execution --target-module:chat", "--scope=module-execution --module=chat", "--scope=module-execution --module chat",
+                              "--scope=module-execution --target-module=chat --module=mail", "--scope=module-execution --target-module=chat --package=mail-app",
+                              "--scope=module-execution --target-module=chat --target-package=mail-app", "--scope:module-execution --target-module=chat",
+                              "--scope=module-execution --target-module=chat --target-instance=chat-1",
+                              "--scope=module-execution --scope=runtime-control --target-module=chat"})
+        EQ(line(other), "");
     // Runtime Control can be asked by a package.
     EQ(line("--subject-module=chat --scope=runtime-control --method=stop_module"),
        "--subject-package=logos-chat-ui --scope=runtime-control --method=stop_module");
@@ -304,6 +322,105 @@ void theLineForThePackage() {
     // A rule without a line, and a package's name that would be more than a word of it.
     EQ(logos::ownrules::forThePackage("{\"kind\":\"deny\",\"subject\":{\"modules\":[\"chat\"]}}", "chat", "logos-chat-ui"), "");
     for (const char* package : {"", "a b", "a\n", "a\" --kind=allow"}) EQ(line("--subject-module=chat", package), "");
+    // Another publisher's package is meant too, unless the side that names the package has the key.
+    const std::string whole = "This one says the same of every module of the app, whatever it is called", also = ", and of a package of that name from another publisher too";
+    for (const auto& [rest, package, everyPublisher] : std::vector<std::tuple<std::string, std::string, bool>>{
+             {"--subject-package=mail", "mail", true},
+             {"--subject-package=mail --subject-signer=aa", "mail", false},
+             {"--subject-package=my-signer --action=call", "my-signer", true},
+             {"--subject-package=mail --provider-signer=aa", "mail", true},
+             {"--subject-package=shell --subject-signer=aa --target-package=mail", "mail", true},
+             {"--subject-package=shell --target-signer=aa --target-package=mail", "mail", false},
+         })
+        EQ(logos::ownrules::wordsForThePackage(start + rest, package), whole + (everyPublisher ? also : "") + ":");
+}
+
+// The same through the real reader and the real logosctl: what the offered line gives is what the person's line gives, with the
+// package in the place of the module, and nothing else changed. In the Nix build both programs are there.
+void theLineForThePackageAsLogosdHasIt() {
+    const auto given = [](const char* name) { const char* v = std::getenv(name); return std::string(v ? v : ""); };
+    const std::string program = given("BASECAMP_TEST_OWN_RULES_READER"), logosctl = given("BASECAMP_TEST_LOGOSCTL"), described = given("BASECAMP_TEST_LCNBD");
+    if (program.empty() || logosctl.empty() || described.empty()) {
+        std::cout << "SKIP: the line for the package through the real reader: no reader is given\n";
+        return;
+    }
+#if !defined(_WIN32)
+    Folder f;
+    std::ifstream in(described, std::ios::binary);
+    const std::string description((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const auto its = logos::ownrules::primaryRoot(std::span(reinterpret_cast<const std::uint8_t*>(description.data()), description.size()));
+    assert(its);
+    f.put("known-contracts/" + *its + ".lcnbd", description);
+    f.instances = {there("chat-1", "chat", "logos-chat-ui", "1"), there("mail-1", "mail", "mail-app", "1")};
+    f.list({{"logos-chat-ui", "1", kKey, true, {"chat"}, {}}, {"mail-app", "1", kOtherKey, true, {"mail"}, {}}});
+    OwnRulesReader reader(f.dir, program, logosctl,
+                          {[&f](const fs::path& p, const Bytes& b) {
+                               f.put(fs::relative(p, f.dir).string(), std::string(b.begin(), b.end()));
+                               return true;
+                           },
+                           [](const fs::path&) { return true; }},
+                          runPosixProcess);
+    reader.instances = [&f](std::string*) { return std::optional(f.instances); };
+    const OwnNames names{{{"shell", "basecamp_shell", "shell"}}, {{"lcn_local_store", *its}}};
+    const auto rulesOf = [&](const std::vector<std::string>& lines) {
+        std::string text, why;
+        for (const std::string& l : lines) text += l + "\n";
+        f.put("own-changes", text);
+        const auto own = reader.functions();
+        const auto read = own.lines(names, {}, &why);
+        if (!read) std::cerr << why << "\n";
+        assert(read && read->size() == lines.size());
+        std::vector<Value> rules;
+        for (const OwnLine& l : *read) {
+            for (const auto& fault : l.faults) std::cerr << l.shown << ": " << fault.text << "\n";
+            assert(l.faults.empty() && l.commands.size() == 1u);
+            const auto rule = own.gives(l.commands.front(), &why);
+            if (!rule) std::cerr << l.shown << ": " << why << "\n";
+            assert(rule);
+            rules.push_back(*rule);
+        }
+        return rules;
+    };
+    const auto partsOf = [](Value& selector) {
+        std::map<std::string, Bytes> out;
+        for (const Entry& e : selector.entries()) out[std::string(e.key.text_view())] = logos::sdk::cbor::encode(e.value);
+        selector = Value::map({});
+        return out;
+    };
+    const Bytes package = logos::sdk::cbor::encode(Value::array({Value::text("logos-chat-ui")}));
+    for (const auto& [rest, starts] : std::vector<std::pair<std::string, bool>>{
+             {"--subject-module=chat --action=call --contract=lcn_local_store", false},
+             {"--subject-module chat --action call --contract lcn_local_store", false},
+             {"--subject-module=chat --subject-package=logos-chat-ui --action=call --contract=lcn_local_store", false},
+             {"--subject-package logos-chat-ui --action=call --subject-module chat --contract=lcn_local_store", false},
+             {"--subject-module=chat --subject-signer=" + kKey + " --action=call --contract=lcn_local_store", false},
+             {"--subject-module=chat --scope=runtime-control --method=stop_module", false},
+             {"--subject-module=chat --scope=runtime-control --method=stop_module --target-module=mail", false},
+             {"--subject-module=chat --scope=module-execution --action=start --target-module=mail", false},
+             {"--subject-any --scope=module-execution --action=start --target-module=chat", true},
+             {"--subject-instance shell --scope module-execution --action start --target-module chat", true},
+             {"--subject-any --scope=module-execution --target-package=logos-chat-ui --target-module=chat --action=start", true},
+             {"--subject-module=mail --subject-package=mail-app --scope=module-execution --action=start --target-package=logos-chat-ui --target-module=chat", true},
+         }) {
+        const std::string line = "policy add-rule --kind=deny " + rest;
+        const std::string offered = logos::ownrules::forThePackage(line, "chat", "logos-chat-ui");
+        if (starts && rest.rfind("--subject-module=mail", 0) == 0) {
+            EQ(offered, "");   // see theLineForThePackage()
+            continue;
+        }
+        std::cout << "  " << line << "\n  " << offered << "\n";
+        assert(!offered.empty());
+        auto rules = rulesOf({line, offered});
+        const auto selectorOf = [starts = starts](Value& rule) { return starts ? rule.find_mut("scopes")->items().at(0).find_mut("targets") : rule.find_mut("subject"); };
+        auto had = partsOf(*selectorOf(rules[0])), has = partsOf(*selectorOf(rules[1]));
+        assert(had.count("modules") == 1u && has.count("modules") == 0u && has["packages"] == package);
+        had.erase("modules");
+        had["packages"] = package;
+        assert(had == has);
+        assert(rules[0] == rules[1]);
+    }
+    fs::remove(f.dir / "own-changes");
+#endif
 }
 
 void theFiles() {
@@ -429,6 +546,7 @@ int main() {
     wordsAndRules();
     whatIsAdded();
     theLineForThePackage();
+    theLineForThePackageAsLogosdHasIt();
     theFiles();
     std::cout << "tst_own_rules_reader: ALL PASSED\n";
 }

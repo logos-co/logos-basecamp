@@ -41,8 +41,14 @@ public:
     // `runSinceMs`: when this logosd started, since 1970. Without the launcher's facts it says what was installed in this run.
     KnownApps(std::filesystem::path session, std::filesystem::path pmState, std::int64_t runSinceMs, Write write, Log log);
 
+    // The installed apps, by package, that have a module or a contract which no other version of the list had, while a rule of the
+    // person's is for another one of that app and so not for this one. `news`: those that came since the last look() that said it.
+    // The log has the rule.
+    struct Grown {
+        std::vector<std::string> now, news;
+    };
     // Reads what is installed, if that has changed, and brings the list and the kept contracts up to date.
-    void look();
+    Grown look();
 
     bool isKept() const { return m_kept; }   // by Basecamp's launcher
 
@@ -90,6 +96,7 @@ private:
     std::vector<Installed> m_installed;
     std::vector<SeenApp> m_listed;   // the list as it is on the disk
     bool m_readable = true;   // whether m_installed is of now
+    Grown m_grown;
     std::string m_fault;   // the last one, so that it is said once
 };
 
