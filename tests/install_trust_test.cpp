@@ -66,6 +66,10 @@ private slots:
         QCOMPARE(decodePublicKey(hex), key);
         QCOMPARE(decodePublicKey(QStringLiteral("0x") + hex), key);
         QVERIFY(!fingerprintOfKey(hex).isEmpty());
+        // The key of nix/catalogue/test.pub, with the fingerprint that make-catalogue.sh writes for it [G1479].
+        QCOMPARE(fingerprintOfKey(QStringLiteral("ed48fc1db60ea81753c085d8284cd9e770561b5b367f8112"
+                                                 "a32e03e8221ece066932cc688681a449fb6be14e2cf38164")),
+                 QStringLiteral("4DC4 C845 7572 E87C"));
         QVERIFY(decodePublicKey(QStringLiteral("deadbeef")).empty());
     }
 

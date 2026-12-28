@@ -652,6 +652,19 @@ PY
             appLezWalletUiQ5
           ];
 
+          # [G1479] The apps that Basecamp comes without, as an offline catalogue.
+          catalogue = import ./nix/catalogue {
+            inherit pkgs lcnPkg lcnQtHost lcnViewKit stubPlatform;
+            apps = [
+              appStorageUiQ5
+              appChatUiQ5
+              appOpenmetricsUiQ5
+              appBlockchainUiQ5
+              appDeliveryDemoQ5
+              appLezWalletUiQ5
+            ];
+          };
+
           appStage2 = import ./nix/app.nix {
             inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime
                     basecampInstallerCommon lcnQtGuard lcnQtHost lcnViewKit qtHostPkg shellModule launcherPkg
@@ -919,6 +932,13 @@ PY
           # For launcher_own_rules_apps.py by hand on macOS.
           own-rules-apps = ownRulesApps;
           b1-store-driver = b1E2ETest.storeDriver;
+          # [G1479] `make-catalogue` joins the `catalogue-stages` of all systems. `catalogue-key-release` is red, and no
+          # release is built, while Basecamp has the test key.
+          catalogue-stages = catalogue.stages;
+          make-catalogue = catalogue.make;
+          test-catalogue = catalogue.testCatalogue;
+          catalogue-test = catalogue.test;
+          catalogue-key-release = catalogue.releaseKey;
           qml-tests = qmlTests;
           mock-tests = mockTests;
           sandbox-test = sandboxTest;
@@ -1428,6 +1448,7 @@ PY
         sandbox-test = self.packages.${system}.sandbox-test;
         evil-app-same = self.packages.${system}.evil-app-same;
         live-daemon-test = self.packages.${system}.live-daemon-test;
+        catalogue-test = self.packages.${system}.catalogue-test;
         phase5-e2e-test = self.packages.${system}.phase5-e2e-test;
         # [q1 item 5 plan §6] What is released is built and audited by the checks too.
         bin-bundle-dir = self.packages.${system}.bin-bundle-dir;
