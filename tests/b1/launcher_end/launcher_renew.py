@@ -111,9 +111,11 @@ def states(session):
 
 
 def has_run(session, instance):
-    """The Runtime makes this file before it starts an instance's host for the first time."""
-    name = subprocess.run(["b3sum", "--no-names"], input=instance, check=True, capture_output=True, text=True).stdout[:32]
-    return os.path.exists(f"{session.dir}/work/hosts/{name}.lock")
+    """The Runtime's own store has it: `uninitialized` until a start of the instance is accepted, and it has no host before that.
+    Its restart lock says nothing: the core makes that file together with the instance."""
+    with open(session.dir + "/state/store/runtime-state.cbor", "rb") as f:
+        stored = decoded(f.read())[0]["instances"]
+    return any(i["instance"] == instance and i["intent"] != "uninitialized" for i in stored)
 
 
 def moved_unrun(session):
@@ -330,7 +332,7 @@ def test():
         with session.start(HOLD="wait_window", HOLD_S=60) as s:
             s.held()
             session.daemon()
-            until(20, "all run", lambda: all(has_run(session, b + "_g2") for b in WITH_A_STATE))
+            until(20, "all run", lambda: all(modules(session)[b + "_g2"]["state"] == "ready" for b in WITH_A_STATE))
             session.killed(s)
 
     def with_states_moved_and_unrun(session):
