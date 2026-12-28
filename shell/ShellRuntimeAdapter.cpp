@@ -601,6 +601,35 @@ void ShellRuntimeAdapter::stopUiGroupAsync(
     });
 }
 
+void ShellRuntimeAdapter::restartUiGroupAsync(std::function<void(const QString& why)> onRefused) {
+    const std::string sock = m_ctl.socketPath();
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, sock, onRefused = std::move(onRefused)]() mutable {
+        logos::lcn::DaemonCtlClient ctl(sock);
+        std::string err;
+        std::optional<logos::lcn::StopGroupResult> res;
+        for (const bool force : {false, true}) {
+            logos::lcn::StopGroupRequest req;
+            req.group = kUiHostGroup;
+            req.force = force;
+            req.deadline_ms = force ? 5000u : 10000u;
+            req.start_again = true;   // on both: logosd starts nothing while the old window's program still runs
+            err.clear();
+            res = ctl.stopGroup(req, &err, 25000);
+            if (!res || res->host_ended) break;
+        }
+        const std::string why = !res ? err : res->not_started;
+        qWarning().noquote() << "basecamp_shell: the window's restart by logosd:" << QString::fromStdString(why.empty() ? "asked for" : why);
+        if (!self || (res && res->started_again.value_or(false))) return;
+        QMetaObject::invokeMethod(
+            self.data(),
+            [self, onRefused = std::move(onRefused), why = QString::fromStdString(why)]() {
+                if (self && onRefused && !self->m_shuttingDown.load(std::memory_order_acquire)) onRefused(why);
+            },
+            Qt::QueuedConnection);
+    });
+}
+
 void ShellRuntimeAdapter::keepIntentsRoute(const QString& lcnbdPath, const QString& rootPath) {
     const auto unusable = [](const QString& why) {
         qWarning().noquote() << "basecamp_shell: no route to intents_module:" << why;

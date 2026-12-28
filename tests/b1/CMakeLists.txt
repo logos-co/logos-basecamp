@@ -127,7 +127,7 @@ endif()
 add_test(NAME tst_own_rules_reader COMMAND tst_own_rules_reader)
 
 # 1d. tst_known_apps: the apps that the shell knows, and which one it does not start (pure C++)
-add_executable(tst_known_apps tst_known_apps.cpp ../../app/lcn/KnownApps.cpp ../../app/lcn/OwnRulesFiles.cpp)
+add_executable(tst_known_apps tst_known_apps.cpp ../../app/lcn/KnownApps.cpp ../../app/lcn/OwnRulesFiles.cpp ../../app/lcn/ReopenApp.cpp)
 target_include_directories(tst_known_apps PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
 target_link_libraries(tst_known_apps PRIVATE LogosSdk::sdk)
 if(WIN32)

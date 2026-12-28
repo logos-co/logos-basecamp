@@ -1203,6 +1203,7 @@ logos::sdk::cbor::Value DaemonCtlClient::buildStopGroupCommand(const StopGroupRe
     }
     entries.push_back(Entry{Value::text("group"), Value::text(req.group)});
     entries.push_back(Entry{Value::text("op"), Value::text("stop-group")});
+    if (req.start_again) entries.push_back(Entry{Value::text("start_again"), Value::boolean(true)});
     return Value::map(std::move(entries));
 }
 
@@ -1287,6 +1288,10 @@ std::optional<StopGroupResult> DaemonCtlClient::decodeStopGroupResult(
         out.forced = v->as_bool();
     if (const Value* v = dec->find("host_ended"); v && v->is(Kind::Bool))
         out.host_ended = v->as_bool();
+    if (const Value* v = dec->find("started_again"); v && v->is(Kind::Bool))
+        out.started_again = v->as_bool();
+    if (const Value* v = dec->find("not_started"); v && v->is(Kind::Text))
+        out.not_started = std::string(v->text_view());
     return out;
 }
 

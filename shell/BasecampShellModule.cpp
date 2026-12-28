@@ -15,6 +15,7 @@
 #include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/StoreOrder.h"
 #include "../app/lcn/OwnRulesNews.h"
+#include "../app/lcn/ReopenApp.h"
 #include "../app/lcn/WorkerThreads.h"
 #include "../app/links/LinkUrl.h"
 #include "../app/links/LinkUrlInbox.h"
@@ -41,6 +42,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QDialog>
 #include <QDir>
@@ -641,6 +643,10 @@ private:
                                 return;
                             }
                             if (res->restart_required && self->m_runtime) {
+#if defined(LOGOS_RESTART_BY_LOGOSD)
+                                self->restartWindow();
+                                return;
+#else
                                 // [B1B-R4] `stop-group("ui")` is an operator stop, so `logosd` will NOT
                                 // auto-restart `"shell"`. Spawn detached `LogosBasecamp --relaunch-ui-group`
                                 // BEFORE calling `stop-group("ui")` so the launcher polls until `!host_alive`,
@@ -672,12 +678,36 @@ private:
                                 }
                                 self->m_runtime->stopUiGroupAsync(/*forceFallback=*/true);
                                 return;
+#endif
                             }
                             self->startAdmittedView();
                         });
                 });
         dlg->open();
     }
+
+#if defined(LOGOS_RESTART_BY_LOGOSD)
+    // On Windows the core ends every program that was started from the window when the window's own ends, a helper of the launcher
+    // too. So logosd starts the window again, and the name of the app goes from this window to the next one in a file.
+    void restartWindow() {
+        const std::filesystem::path session = logos::lcn::pathOf(m_sessionDir);
+        if (!logos::lcn::leaveToReopen(session, m_appName.toStdString(), QDateTime::currentMSecsSinceEpoch(), &logos::lcn::writeWhole))
+            qWarning().noquote() << "basecamp_shell: the next window does not open" << m_appName << "by itself: the session's folder takes no file";
+#if defined(Q_OS_WIN)
+        // The person has just used this window. The next one is another program's, which could not come to the front by itself.
+        ::AllowSetForegroundWindow(ASFW_ANY);
+#endif
+        QPointer<FormBSurfaceHost> self(this);
+        m_runtime->restartUiGroupAsync([self, session](const QString& why) {
+            (void)logos::lcn::takeToReopen(session, 0);   // it goes, unread
+            if (!self) return;
+            emit self->surfaceFailed(self->m_appName,
+                                     QStringLiteral("%1 may share the window now, but Logos Basecamp could not restart its window (%2). Quit Logos "
+                                                    "Basecamp and start it again to open %1.")
+                                         .arg(self->m_appName, why));
+        });
+    }
+#endif
 
     void startAdmittedView() {
         if (!m_runtime || !m_formB) return;
@@ -1486,6 +1516,14 @@ private:
         }
         for (auto& w : waiters) {
             if (w) w(true);
+        }
+
+        // An app that the window before this one was restarted for. The same door as a link (ReopenApp.h).
+        if (const auto app = logos::lcn::takeToReopen(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)),
+                                                      QDateTime::currentMSecsSinceEpoch())) {
+            m_window->restoreWindow();
+            if (const auto [ok, why] = handleLinkUrlOnGui("basecamp://app/" + *app); !ok)
+                qWarning().noquote() << "basecamp_shell: the app that the window was restarted for does not open:" << QString::fromStdString(why);
         }
 
         // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).

@@ -54,6 +54,13 @@ if(BASECAMP_LINUX_FORM_B)
     add_compile_definitions(LOGOS_LINUX_FORM_B=1)
 endif()
 
+# Who starts the window again after an app was let into it: logosd (G1474), or a helper of the launcher. On Windows the helper
+# would end with the window.
+option(BASECAMP_RESTART_BY_LOGOSD "The shell asks logosd to start the window again" ${WIN32})
+if(BASECAMP_RESTART_BY_LOGOSD)
+    add_compile_definitions(LOGOS_RESTART_BY_LOGOSD=1)
+endif()
+
 find_package(LcnQtEmbed CONFIG REQUIRED)
 set(SHELL_EXTRA_SOURCES
     ../app/dialogs/TrustedWindowShareDialog.h
@@ -127,6 +134,7 @@ add_library(basecamp_shell SHARED
     ../app/lcn/KnownApps.cpp
     ../app/lcn/OwnRulesFiles.h
     ../app/lcn/OwnRulesFiles.cpp
+    ../app/lcn/ReopenApp.cpp
     ../app/lcn/OwnRulesNews.h
     ../app/lcn/OwnRulesNews.cpp
     ../app/lcn/StartGuard.h

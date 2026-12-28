@@ -1012,6 +1012,12 @@ void testD2CtlWireRoundTrips() {
     assert(stopCmd.find("op")->text_view() == "stop-group");
     assert(stopCmd.find("group")->text_view() == "ui");
     assert(stopCmd.find("deadline_ms")->arg() == 10000u);
+    // Asked for alone: a logosd that does not know the word refuses the request.
+    assert(!stopCmd.find("start_again"));
+    stopReq.start_again = true;
+    const auto againBytes = logos::sdk::cbor::encode(DaemonCtlClient::buildStopGroupCommand(stopReq));
+    const auto againCmd = logos::sdk::cbor::decode(againBytes);
+    assert(againCmd && againCmd->find("start_again")->as_bool() && againCmd->entries().size() == 5u);
 
     const auto stopResBytes = logos::sdk::cbor::encode(Value::map({
         logos::sdk::cbor::Entry{Value::text("forced"), Value::boolean(false)},
@@ -1022,6 +1028,16 @@ void testD2CtlWireRoundTrips() {
     const auto stopRes = DaemonCtlClient::decodeStopGroupResult(stopResBytes);
     assert(stopRes && stopRes->host_ended && !stopRes->forced && stopRes->stopped.size() == 2);
     assert(stopRes->stopped[1] == "shell");
+    assert(!stopRes->started_again && stopRes->not_started.empty());
+    const auto againRes = DaemonCtlClient::decodeStopGroupResult(logos::sdk::cbor::encode(Value::map({
+        logos::sdk::cbor::Entry{Value::text("forced"), Value::boolean(false)},
+        logos::sdk::cbor::Entry{Value::text("group"), Value::text("ui")},
+        logos::sdk::cbor::Entry{Value::text("host_ended"), Value::boolean(true)},
+        logos::sdk::cbor::Entry{Value::text("not_started"), Value::text("logosd is asked to end")},
+        logos::sdk::cbor::Entry{Value::text("started_again"), Value::boolean(false)},
+        logos::sdk::cbor::Entry{Value::text("stopped"), Value::array({})},
+    })));
+    assert(againRes && againRes->started_again == false && againRes->not_started == "logosd is asked to end");
 
     // 4. host-groups command & result + clear-group-quarantine
     const Value hgCmd = DaemonCtlClient::buildHostGroupsCommand("ui");

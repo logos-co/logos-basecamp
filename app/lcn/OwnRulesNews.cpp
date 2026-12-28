@@ -16,8 +16,6 @@ namespace logos::lcn {
 using logos::ownrules::KnownApps;
 using logos::ownrules::State;
 
-namespace {
-
 std::filesystem::path pathOf(const QString& s) {
 #if defined(Q_OS_WIN)
     return std::filesystem::path(s.toStdWString());
@@ -40,6 +38,8 @@ bool writeWhole(const std::filesystem::path& file, const logos::ownrules::Bytes&
     const auto size = static_cast<qint64>(bytes.size());
     return out.write(reinterpret_cast<const char*>(bytes.data()), size) == size && out.commit();
 }
+
+namespace {
 
 QVariantMap lastingOf(const State& s) {
     QVariantList apps;

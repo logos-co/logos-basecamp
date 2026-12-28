@@ -80,7 +80,8 @@ TrustedWindowShareDialog::TrustedWindowShareDialog(const WindowShareDialogSpec& 
         warnLayout->addWidget(makePlainLabel(
             QStringLiteral(
                 "Admitting this app requires restarting Basecamp's window group so the "
-                "updated trust takes effect."),
+                "updated trust takes effect. The window closes and comes back. If it is not "
+                "back within a minute, start Logos Basecamp again."),
             warnBox, "trustedWindowShareRestartNotice"));
     }
     root->addWidget(warnBox);

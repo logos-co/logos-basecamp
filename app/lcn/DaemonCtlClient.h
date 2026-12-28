@@ -154,6 +154,9 @@ struct StopGroupRequest {
     std::string group;
     std::optional<bool> force;
     std::optional<std::uint32_t> deadline_ms;
+    // [G1474] Then logosd starts the group's first member again, also where the caller ended with the group. A logosd that does
+    // not know this refuses the request and stops nothing.
+    bool start_again = false;
 };
 
 struct StopGroupResult {
@@ -161,6 +164,8 @@ struct StopGroupResult {
     std::vector<std::string> stopped;
     bool forced = false;
     bool host_ended = false;
+    std::optional<bool> started_again;   // with start_again alone
+    std::string not_started;             // why
 };
 
 struct HostGroupAdmissionInfo {

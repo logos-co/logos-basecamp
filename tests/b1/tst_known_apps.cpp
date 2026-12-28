@@ -3,6 +3,7 @@
 
 #undef NDEBUG
 #include "lcn/KnownApps.h"
+#include "lcn/ReopenApp.h"
 
 #include <logos/sdk/cbor.hpp>
 
@@ -616,6 +617,43 @@ void anAppWithAnotherNameForAModule() {
     assert(!has(withInstalled(known, {})) && has(withInstalled(known, {}, {}, {{"chat", "", "", ""}})));
 }
 
+// What a window that ends leaves for the next one (ReopenApp.h).
+void theAppThatIsOpenedAgain() {
+    using logos::lcn::kReopenFile;
+    using logos::lcn::kReopenWithinMs;
+    using logos::lcn::leaveToReopen;
+    using logos::lcn::takeToReopen;
+    Session s;
+    const fs::path file = s.dir / kReopenFile;
+    const auto write = [](const fs::path& p, const Bytes& b) { return Session::put(p, b), true; };
+    const std::int64_t now = 1'000'000'000;
+    assert(!takeToReopen(s.dir, now));
+    // Once.
+    assert(leaveToReopen(s.dir, "logos-chat-ui", now, write) && fs::exists(file));
+    EQ(takeToReopen(s.dir, now + kReopenWithinMs).value(), "logos-chat-ui");
+    assert(!fs::exists(file) && !takeToReopen(s.dir, now));
+    // Too late, or of a clock that was set back since: gone all the same.
+    for (const std::int64_t later : {now + kReopenWithinMs + 1, now - 1, std::int64_t(0)}) {
+        assert(leaveToReopen(s.dir, "logos-chat-ui", now, write));
+        assert(!takeToReopen(s.dir, later) && !fs::exists(file));
+    }
+    // Something else under that name.
+    const auto map = [](Value app, Value at) { return logos::sdk::cbor::encode(Value::map({field("app", std::move(app)), field("at_ms", std::move(at))})); };
+    for (const Bytes& other : {Bytes{}, Bytes{1, 2, 3}, logos::sdk::cbor::encode(Value::text("logos-chat-ui")), map(Value::uint(1u), Value::uint(1u)),
+                               map(Value::text(""), Value::uint(1u)), map(Value::text("a"), Value::text("1")), Bytes(5000u, 0x61)}) {
+        Session::put(file, other);
+        assert(!takeToReopen(s.dir, 1) && !fs::exists(file));
+    }
+#if !defined(_WIN32)
+    // A link: what it leads to stays.
+    Session::put(s.dir / "behind", map(Value::text("logos-chat-ui"), Value::uint(1u)));
+    fs::create_symlink(s.dir / "behind", file);
+    assert(!takeToReopen(s.dir, 1) && fs::exists(s.dir / "behind") && !fs::is_symlink(file));
+#endif
+    assert(!leaveToReopen(s.dir, "", now, write) && !leaveToReopen({}, "a", now, write));
+    assert(!leaveToReopen(s.dir, "a", now, [](const fs::path&, const Bytes&) { return false; }));
+}
+
 }  // namespace
 
 int main() {
@@ -629,5 +667,6 @@ int main() {
     aContractWithAnotherNameAlone();
     anAppWithAnotherNameForAModule();
     aVersionThatBringsMore();
+    theAppThatIsOpenedAgain();
     std::cout << "tst_known_apps: ALL PASSED\n";
 }

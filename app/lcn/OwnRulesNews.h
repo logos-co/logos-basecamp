@@ -10,12 +10,17 @@
 #include <QVariantMap>
 
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 
 class QSettings;
 
 namespace logos::lcn {
+
+std::filesystem::path pathOf(const QString& s);
+// Whole or not at all, and for this account alone.
+bool writeWhole(const std::filesystem::path& file, const logos::ownrules::Bytes& bytes);
 
 std::shared_ptr<logos::ownrules::KnownApps> knownAppsOf(const QString& sessionDir, const QString& pmStateDir, std::uint64_t logosdSinceMs);
 
