@@ -97,8 +97,9 @@ Every other app is installed from a catalogue. Six are in the **offline catalogu
 # For this system, signed with the test key that everybody has: for tests only
 nix build '.#test-catalogue'
 
-# For several systems: the unsigned apps are built on each one, then joined and signed on one machine
+# For several systems: the unsigned apps are built on each one from the same commit, then joined and signed on one machine
 nix build '.#catalogue-stages' -o stages-linux
+nix run '.#make-catalogue' -- --list stages-linux/      # the commit and a digest for each app: compare the whole list with another build's
 nix run '.#make-catalogue' -- --out ./catalogue --pub KEY.pub --key KEY stages-linux/ stages-macos/
 ```
 

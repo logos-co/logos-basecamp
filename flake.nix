@@ -644,6 +644,7 @@ PY
           # [G1479] The apps that Basecamp comes without, as an offline catalogue.
           catalogue = import ./nix/catalogue {
             inherit pkgs lcnPkg lcnQtHost lcnViewKit stubPlatform;
+            commit = revOf self;
             apps = [
               appStorageUiQ5
               appChatUiQ5

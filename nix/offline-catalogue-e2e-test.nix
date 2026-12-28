@@ -124,7 +124,7 @@ pkgs.runCommand "logos-basecamp-offline-catalogue-e2e-test" {
   press add "$WORK/nothing"
   says 'There is no offline catalogue in this folder'
   mkdir "$WORK/one"
-  cp -r --no-preserve=mode ${catalogue.stages}/openmetrics-ui "$WORK/one/"
+  cp -r --no-preserve=mode ${catalogue.testStages}/openmetrics-ui/ ${catalogue.testStages}/COMMIT "$WORK/one/"
   (cd "$WORK" && lcn-pkg keygen --out:other.key > /dev/null)
   echo "$(cut -d' ' -f1 ${./catalogue/key.pub}) $(cut -c97-192 "$WORK/other.key")" > "$WORK/other.pub"
   bash ${./catalogue}/make-catalogue.sh --out "$WORK/foreign" --pub "$WORK/other.pub" --key "$WORK/other.key" "$WORK/one"

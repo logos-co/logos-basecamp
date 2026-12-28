@@ -1,5 +1,6 @@
 # The offline catalogue [G1479]: the apps that Basecamp comes without, as a folder that a person adds. Three steps:
-#   - `stages`: the unsigned stage of each app for one system, checked with the tools of this Basecamp;
+#   - `stages`: the unsigned stage of each app for one system, checked with the tools of this Basecamp, and the number of the
+#     `commit` that they are of. No test here is built from that number, or each commit would run all of them again;
 #   - `make`: joins the stages of all systems, signs and writes the folder (make-catalogue.sh);
 #   - `testCatalogue`: the folder for this system alone, signed with the test key.
 # `test.key` is the private half of the test key, for everybody to read. `key.pub` is the key that Basecamp is built with:
@@ -7,13 +8,13 @@
 #
 # `apps`: the `app-lgx` outputs. Each holds its unsigned stage as `staged/`, beside a `.lgx` that a key signed which was thrown
 # away; nothing here reads that one.
-{ pkgs, lcnPkg, lcnQtHost, lcnViewKit, stubPlatform, apps }:
+{ pkgs, lcnPkg, lcnQtHost, lcnViewKit, stubPlatform, apps, commit }:
 
 let
   one = builtins.head apps;
   tools = [ lcnPkg pkgs.b3sum pkgs.coreutils pkgs.gnused pkgs.jq ];
 
-  stages = pkgs.runCommand "basecamp-catalogue-stages" { nativeBuildInputs = tools ++ [ lcnQtHost lcnViewKit ]; } ''
+  apart = pkgs.runCommand "basecamp-catalogue-apps" { nativeBuildInputs = tools ++ [ lcnQtHost lcnViewKit ]; } ''
     set -euo pipefail
     mkdir -p "$out"
     for app in ${toString apps}; do
@@ -32,6 +33,13 @@ let
     done
   '';
 
+  stagesOf = number: pkgs.runCommand "basecamp-catalogue-stages" { inherit number; } ''
+    mkdir "$out"
+    ln -s ${apart}/* "$out/"
+    echo "$number" > "$out/COMMIT"
+  '';
+  testStages = stagesOf "none, for tests";
+
   make = pkgs.writeShellApplication {
     name = "make-catalogue";
     runtimeInputs = tools;
@@ -39,11 +47,12 @@ let
   };
 
   testCatalogue = pkgs.runCommand "basecamp-test-catalogue" { nativeBuildInputs = tools; } ''
-    bash ${./.}/make-catalogue.sh --out "$out" --pub ${./test.pub} --key ${./test.key} ${stages}
+    bash ${./.}/make-catalogue.sh --out "$out" --pub ${./test.pub} --key ${./test.key} ${testStages}
   '';
 in
 {
-  inherit stages make testCatalogue;
+  stages = stagesOf commit;
+  inherit testStages make testCatalogue;
 
   # What a release waits for. It fails while `key.pub` is the test key.
   releaseKey = pkgs.runCommand "basecamp-catalogue-key-release" { } ''
@@ -64,6 +73,7 @@ in
       echo "refused as it should be: $(grep -F -m 1 -- "$words" refused.log)"
     }
     key=(--pub ${./test.pub} --key ${./test.key})
+    commit=0123456789abcdef0123456789abcdef01234567
     apps=(logos-storage-ui logos-chat-ui openmetrics-ui logos-blockchain-ui logos-delivery-demo logos-lez-wallet-ui)
 
     echo "== The key's two halves belong together =="
@@ -83,7 +93,8 @@ in
     echo "== Two systems in one package: this one, and one that is made up from the same files =="
     app=${pkgs.lib.removeSuffix "-app-lgx" one.pname}
     mkdir -p here there/$app
-    cp -r --no-preserve=mode ${stages}/$app here/
+    cp -r --no-preserve=mode ${testStages}/$app/ here/
+    echo "$commit" | tee here/COMMIT > there/COMMIT
     from=$(ls here/$app/variants)
     if [ "$from" = darwin-aarch64 ]; then to=linux-x86_64; else to=darwin-aarch64; fi
     cp -r here/$app/variants there/$app/
@@ -91,14 +102,24 @@ in
     sed "s/\"$from\"/\"$to\"/; s/\"os\": \"''${from%%-*}\"/\"os\": \"''${to%%-*}\"/; s/\"architecture\": \"''${from#*-}\"/\"architecture\": \"''${to#*-}\"/" \
       ${one}/staged/manifest.edn > other.edn
     lcn-pkg manifest build other.edn --variants:there/$app/variants --out:there/$app/manifest.cbor
-    make --out both "''${key[@]}" here there
+    make --out both "''${key[@]}" here there | tee said
+    for one in "$(b3sum --no-names here/$app/manifest.cbor)  $from  $app" "$(b3sum --no-names there/$app/manifest.cbor)  $to  $app"; do
+      grep -qxF "  $one" said || fail "it does not say: $one"
+    done
+    make --list there here > said
+    grep -qxF "  $(b3sum --no-names here/$app/manifest.cbor)  $from  $app" said || fail "no list without a key"
     [ "$(ls both/objects | wc -l)" -eq 2 ] || fail "two systems did not give one package"
     check --platform "''${from/-//}" --platform "''${to/-//}" lcn-pkg ${./test.pub} both $app
     refused 'no variant is compatible with windows/x86_64' check --platform windows/x86_64 lcn-pkg ${./test.pub} both $app
 
     echo "== What is refused =="
     refused 'is there already' make --out both "''${key[@]}" here
-    refused 'has not the same apps' make --out x "''${key[@]}" ${stages} there
+    cp -r there others
+    cp ${testStages}/COMMIT others/
+    refused 'has not the same apps' make --out x "''${key[@]}" ${testStages} others
+    refused "others is of the commit none, for tests, and here of $commit" make --out x "''${key[@]}" here others
+    rm others/COMMIT
+    refused 'others has no COMMIT' make --out x "''${key[@]}" here others
     refused 'duplicate variant id' make --out x "''${key[@]}" here here
     cp -r here changed
     echo >> "$(find changed/$app/variants -name Main.qml)"
@@ -127,6 +148,9 @@ in
     # A catalogue of another publisher does not call itself one for tests.
     make --out own --pub own.pub --key other.key here
     if grep -q 'FOR TESTS ONLY' own/README.txt; then fail "a publisher's own catalogue says that it is for tests"; fi
+    cp -r here dirty
+    echo "$commit-dirty" > dirty/COMMIT
+    refused 'were not built from a commit' make --out x --pub own.pub --key other.key dirty
     touch "$out"
   '';
 }

@@ -1,12 +1,20 @@
 name: Offline catalogue, unsigned stages
 
 # [G1479] What the offline catalogue is made of, for every system it is for: each app's unsigned `manifest.cbor` and `variants/`.
-# Started by hand and by nothing else. It has no key and no secret, and writes nothing anywhere but the files of its own run.
+# It has no key and no secret, and writes nothing anywhere but the files of its own run.
+#
+# A tag `catalogue-stages-*` starts it, and nothing else does: it is pushed for a catalogue that is to be made, once the owner has
+# agreed. The button for a start by hand is there only while this file is on the default branch.
 #
 # Whoever has the key downloads the three files, unpacks each into a folder of its own, joins and signs them:
 #   nix run .#make-catalogue -- --out CATALOGUE --pub nix/catalogue/key.pub --key KEY {linux-x86_64,linux-aarch64,macos-aarch64}/stages
-# from the commit that the run was for (its number is in each file's `COMMIT`).
+# from the commit that the run was for. It refuses stages that are not all of one commit.
+# Before that: `nix run .#make-catalogue -- --list STAGES...` lists the commit and a digest for each app and system. Make that list of
+# these stages and of a build of your own, for the same systems in the same order, and compare the two whole: every line is the same,
+# the first one too, which names the commit.
 on:
+  push:
+    tags: ['catalogue-stages-*']
   workflow_dispatch:
 
 permissions:
@@ -27,12 +35,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: actions/checkout@v4
+      # By the numbers of their commits: what runs here makes what will be signed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
       # No token: the Logos cache is read and nothing is pushed to it.
-      - uses: logos-co/setup-nix-cache-action@v1
+      - uses: logos-co/setup-nix-cache-action@c3ebf5b2c9efbae4324a6497db5d0aa2b5163d3b # v1
 
       - name: Build the stages
         run: nix build .#catalogue-stages -L
@@ -42,13 +51,13 @@ jobs:
         env:
           SYSTEM: ${{ matrix.system }}
         run: |
+          [ "$(cat result/COMMIT)" = "$(git rev-parse HEAD)" ]
           mkdir "$SYSTEM"
           cp -RL result/. "$SYSTEM/stages"
-          git rev-parse HEAD > "$SYSTEM/COMMIT"
           tar -czf "catalogue-stages-$SYSTEM.tar.gz" "$SYSTEM"
           openssl dgst -sha256 "catalogue-stages-$SYSTEM.tar.gz"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: catalogue-stages-${{ matrix.system }}
           path: catalogue-stages-${{ matrix.system }}.tar.gz
