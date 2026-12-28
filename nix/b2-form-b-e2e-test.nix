@@ -315,11 +315,17 @@ PY
   # Ends with 4 when the shell is not ready again [G1474].
   restart_ui() { "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group stop ui --start-again >/dev/null; }
 
+  # The shell takes one link at a time, and answers a request to open an app after 0.4 s at the earliest. A window that was
+  # restarted for an app has such a request of its own.
   open_app_link() {
     local out
-    out=$(printf 'basecamp://app/%s' "$1" | \
-      "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
-        --instance shell --contract "$LINK_ROOT" url=@-)
+    for _ in $(seq 1 20); do
+      out=$(printf 'basecamp://app/%s' "$1" | \
+        "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call basecamp_shell open_link \
+          --instance shell --contract "$LINK_ROOT" url=@-)
+      jq -e '.result.reason == "Another link is already being handled."' <<< "$out" >/dev/null || break
+      sleep 0.25
+    done
     jq -e '.status == "ok" and .result.accepted == true' <<< "$out" >/dev/null || { echo "FAIL: open_link $1: $out"; exit 1; }
   }
 
