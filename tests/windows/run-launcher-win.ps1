@@ -4,11 +4,15 @@
 #     manifest of its code page too, which Windows before 1903 does not know.
 #   - A file that another program holds for a moment stops no start, one that it goes on holding does, with the reason.
 #   - An error that nothing expected is told, in the session's log too.
-# Every row is tried; the exit code is 1 when any failed. Only programs of BundleDir are ended.
+#   - A package, a session or data in a folder that other accounts can change: Basecamp does not start and says which folder
+#     that is and what helps (G1480). Copies of the package are made for it, in a new folder directly under C:\ too.
+# Every row is tried; the exit code is 1 when any failed. Only programs of BundleDir and of those copies are ended.
 param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
     [string]$WorkDir = "$env:USERPROFILE\lcn-launcher",   # short: a socket's path has 107 bytes at most
     [string]$Only = "",                                   # rows whose name matches
+    [string]$SecondDisk = "",                             # a disk with NTFS whose new folders every account can change, "V:\" say
+    [string]$DiskWithoutLists = "",                       # a disk with exFAT or FAT32, "W:\" say
     [switch]$ManifestsBeside                              # for programs that have none in them: see the ucrt-gate
 )
 
@@ -53,8 +57,9 @@ function Has-Manifest([string]$exe) {
     finally { [void][Lcn.Resources]::FreeLibrary($module) }
 }
 
+$script:packages = @($BundleDir)   # and the copies of it, as they are made
 function Mine {
-    @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith("$BundleDir\") })
+    @(Get-CimInstance Win32_Process | Where-Object { $p = $_.ExecutablePath; $p -and @($script:packages | Where-Object { $p.StartsWith("$_\", "OrdinalIgnoreCase") }).Count })
 }
 
 # A program of the package, with these variables beside the ones that are there. Its arguments go over in wide form.
@@ -211,6 +216,103 @@ try {
         Need ([IO.File]::ReadAllText("$base\s\logs\launcher.log").Contains("an unexpected error ended the start: ")) "it is not in the log"
         Starts $launcher "$base\s" $arguments
     }
+
+    # [G1480] The places. A new folder directly under C:\ gives every account the right to change what is in it.
+    $me = "*" + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $others = "*S-1-5-11"   # every account that is signed in
+    function Rights([string[]]$what) {
+        & icacls @what 2>&1 | Out-Null
+        Need ($LASTEXITCODE -eq 0) "icacls $($what -join ' '): $LASTEXITCODE"
+    }
+    function Close-Folder([string]$path) { Rights @($path, "/inheritance:r", "/grant:r", "${me}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F") }
+    function Copy-Package([string]$to) {
+        & robocopy $BundleDir $to /E /NFL /NDL /NJH /NJS /NP | Out-Null
+        Need ($LASTEXITCODE -lt 8) "robocopy: $LASTEXITCODE"
+        $script:packages += $to
+    }
+    # Basecamp in `package` does not start, says all of `words`, and makes no session and no data.
+    function Refused([string]$package, [string[]]$words, [string]$session = "$base\s", [string]$data = "$base\u", [string[]]$arguments = @("--session-dir", $session, "--user-dir", $data)) {
+        $end = Finish (Begin (Join-Path $package "bin\LogosBasecamp.exe") $arguments) 30
+        Write-Host "   exit $($end.code): $($end.text)"
+        Need ($end.code -eq 1) "it did not end with 1"
+        foreach ($w in $words) { Need ($end.text.Contains($w)) "not told: $w" }
+        Need (-not (Test-Path -LiteralPath $session) -and -not (Test-Path -LiteralPath $data)) "a session or data was made"
+    }
+    function StartsFrom([string]$package) {
+        New-Folder $base
+        Starts (Join-Path $package "bin\LogosBasecamp.exe") "$base\s" @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        New-Folder $base
+    }
+    $base = Join-Path $WorkDir "place"
+    New-Folder $base
+    foreach ($disk in @("$env:SystemDrive\") + @($SecondDisk | Where-Object { $_ })) {
+        $made = Join-Path $disk "logos-basecamp-tst-$PID"
+        $package = Join-Path $made "Logos Basecamp"
+        if (Test-Path -LiteralPath $made) { throw "$made is there already" }
+        New-Item -ItemType Directory $made | Out-Null
+        try {
+            if (-not ((& icacls $made) -match "(Authenticated Users|Users|Everyone).*\((M|F|W)\)")) {
+                Write-Host "[LEFT OUT] the places on ${disk}: a new folder there is not open to others"
+                continue
+            }
+            Row "a package in a new folder on $disk" {
+                Copy-Package $package
+                Refused $package @("Basecamp cannot start from $package. ", "able to change $made,", "Do not move it", "Your apps and data are in another place and stay.")
+            }
+            Row "the same with the package's own folder closed, and one of its programs open" {
+                Close-Folder $package
+                Refused $package @("able to change $made,")
+                Close-Folder $made
+                StartsFrom $package
+                $program = Join-Path $package "bin\lcn-qt-host.exe"
+                Rights @($program, "/grant", "${others}:(M)")
+                Refused $package @("one of its programs, $program.")
+                Rights @($program, "/remove:g", $others)
+                StartsFrom $package
+            }
+            Row "a session and data in a new folder on $disk" {
+                Rights @($made, "/reset")
+                $below = Join-Path $made "below"
+                Refused $BundleDir @("Basecamp cannot keep its session in $below\s. ", "able to change $made,", "with --session-dir") "$below\s" "$base\u"
+                Refused $BundleDir @("Basecamp cannot keep its data in $below\u. ", "with --user-dir") "$base\s" "$below\u"
+                Refused $BundleDir @("Basecamp cannot keep its data in $below\u. ", "with --user-dir") "$below\u\session" "$below\u" @("--user-dir", "$below\u")
+                Need (-not (Test-Path -LiteralPath $below)) "$below was made"
+            }
+            if ($disk -eq "$env:SystemDrive\") {
+                Row "out of that folder: a copy starts, what was moved does not" {
+                    $copy = Join-Path $WorkDir "copy"
+                    & robocopy $package $copy /E /NFL /NDL /NJH /NJS /NP | Out-Null
+                    $script:packages += $copy
+                    StartsFrom $copy
+                    Remove-Item -Recurse -Force -LiteralPath $copy
+                    Rights @($package, "/reset", "/T", "/Q")
+                    $moved = Join-Path $WorkDir "moved"
+                    [IO.Directory]::Move($package, $moved)
+                    $script:packages += $moved
+                    Refused $moved @("able to change $moved,", "Do not move it")
+                    Remove-Item -Recurse -Force -LiteralPath $moved
+                }
+            }
+        } finally {
+            Remove-Item -Recurse -Force -LiteralPath $made -ErrorAction SilentlyContinue
+        }
+    }
+    Row "a package behind a link" {
+        $link = Join-Path $WorkDir "link"
+        New-Item -ItemType Junction -Path $link -Target $BundleDir | Out-Null
+        $script:packages += $link
+        try { Refused $link @("Basecamp cannot start through the link $link. ", "from the real folder: $BundleDir.") } finally { [IO.Directory]::Delete($link) }
+    }
+    if ($DiskWithoutLists) {
+        Row "a package on a disk without access lists" {
+            $made = Join-Path $DiskWithoutLists "logos-basecamp-tst-$PID"
+            try {
+                Copy-Package $made
+                Refused $made @("Basecamp cannot start from $made. It is on a disk that does not keep whose a file is")
+            } finally { Remove-Item -Recurse -Force -LiteralPath $made -ErrorAction SilentlyContinue }
+        }
+    } else { Write-Host "[LEFT OUT] a disk without access lists: -DiskWithoutLists names none" }
+    if (-not $SecondDisk) { Write-Host "[LEFT OUT] a second disk: -SecondDisk names none" }
 } finally {
     foreach ($f in $beside + $bare) { Remove-Item -Force -LiteralPath $f -ErrorAction SilentlyContinue }
     foreach ($f in $beside) { (Get-Item -LiteralPath ($f -replace '\.manifest$', '')).LastWriteTime = Get-Date }   # there is none again

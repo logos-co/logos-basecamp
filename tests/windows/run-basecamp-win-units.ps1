@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
     [Parameter(Mandatory = $true)][string]$TestsDir,
-    [string]$WorkDir = "$env:TEMP\logos-basecamp-units-$PID",   # made here, and removed at the end
+    [string]$WorkDir = "$env:LOCALAPPDATA\logos-basecamp-units-$PID",   # made here, and removed at the end; in a folder of the person's own
     [string]$DiskWithoutLists = ""   # a folder on an exFAT or FAT32 disk, for the rows of tst_launcher_parts that need one
 )
 
@@ -15,6 +15,13 @@ if ($more) { throw "Not in this script's list: $($more.Name -join ', ')" }
 
 if (Test-Path -LiteralPath $WorkDir) { throw "$WorkDir is there already. Take another -WorkDir, or remove it first." }
 New-Item -ItemType Directory $WorkDir | Out-Null
+# What the programs make lies in a folder that nobody else can change, whatever TEMP is here: some of them ask for one, as Basecamp
+# itself does (G1472, G1480). SYSTEM and Administrators may, as in every folder of a person's.
+$me = "*" + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls $WorkDir /inheritance:r /grant:r "${me}:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "$WorkDir cannot be made private: icacls $LASTEXITCODE" }
+$tempBefore = $env:TEMP, $env:TMP
+$env:TEMP = $env:TMP = (New-Item -ItemType Directory (Join-Path $WorkDir "tmp")).FullName
 $failed = @()
 try {
     Copy-Item -Recurse (Join-Path $BundleDir "bin") $WorkDir
@@ -37,6 +44,7 @@ try {
         if ($code -ne 0) { $failed += $t }
     }
 } finally {
+    $env:TEMP, $env:TMP = $tempBefore
     Remove-Item -Recurse -Force -LiteralPath $WorkDir -ErrorAction SilentlyContinue
 }
 if ($failed) { throw "Failed: $($failed -join ', ')" }
