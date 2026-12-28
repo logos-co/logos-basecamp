@@ -20,6 +20,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QListWidget>
+#include <QPointer>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QWidget>
@@ -386,6 +387,16 @@ void testWindowsO11UnsandboxedNotice() {
         dlg.updateTrustSummary({{QStringLiteral("summary"), QStringLiteral("A line about the publisher. ").repeated(12)}});
         for (int i = 0; i < 5; ++i) QApplication::processEvents();
         assert(whole() && box->height() > body->height());
+
+        // An answered sheet is deleted from the event loop, as TrustedDialogsController does it. CMakeLists.txt has freed memory
+        // overwritten, so that a use of it ends this program here too.
+        QPointer<logos::dialogs::TrustedInstallDialog> answered = new logos::dialogs::TrustedInstallDialog(d, &parentWin, &table);
+        QObject::connect(answered, &QDialog::finished, answered, &QObject::deleteLater);
+        answered->open();
+        QApplication::processEvents();
+        answered->cancelButton()->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        assert(!answered);
     }
 
     std::cout << "[PASS] testWindowsO11UnsandboxedNotice\n";

@@ -561,6 +561,7 @@ def step(name):
         except (AssertionError, subprocess.SubprocessError, KeyError, StopIteration) as e:
             ok = False
             print(f"   {type(e).__name__}: {e}")
+            print("".join(f"   {l}\n" for l in shell_log().splitlines() if "ended unexpectedly" in l), end="")
             pictures(name)
         results.append((name, ok))
         if WINDOWS and ok:

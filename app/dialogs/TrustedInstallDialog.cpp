@@ -267,9 +267,10 @@ void TrustedInstallDialog::updateTrustSummary(const QVariantMap& trust) {
 // Every line of the sheet can be read. A layout that is short of room hides lines of a wrapped text, and that happens to an open
 // sheet when a line is added to it, and to a new one on a narrow screen: the sheet grows instead, up to the screen's height.
 bool TrustedInstallDialog::event(QEvent* event) {
-    const bool done = QDialog::event(event);
     const auto type = event->type();
-    if (layout() && (type == QEvent::Show || type == QEvent::Resize || type == QEvent::LayoutRequest)) {
+    const bool done = QDialog::event(event);
+    // Only after these: an answered sheet is deleted in here (QEvent::DeferredDelete), and is gone when this comes back.
+    if ((type == QEvent::Show || type == QEvent::Resize || type == QEvent::LayoutRequest) && layout()) {
         const int needed = std::min(layout()->totalHeightForWidth(width()), screen()->availableGeometry().height());
         if (height() < needed) resize(width(), needed);
     }

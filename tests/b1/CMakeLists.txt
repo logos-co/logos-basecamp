@@ -219,6 +219,8 @@ target_link_libraries(tst_trusted_dialogs PRIVATE
     Qt6::Widgets
 )
 add_test(NAME tst_trusted_dialogs COMMAND tst_trusted_dialogs)
+# Freed memory is overwritten (glibc, macOS).
+set_tests_properties(tst_trusted_dialogs PROPERTIES ENVIRONMENT "MALLOC_PERTURB_=165;MallocScribble=1")
 
 # 4. tst_view_verifier (pre-write Q5 package verification + StoreOrder zero-writes check)
 add_executable(tst_view_verifier
