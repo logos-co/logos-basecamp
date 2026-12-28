@@ -1,12 +1,16 @@
 #include "TrustedInstallDialog.h"
 #include "TrustedDialogUtil.h"
 
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScreen>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 namespace logos::dialogs {
 
@@ -88,34 +92,41 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
     m_trustLabel->setVisible(false);
     root->addWidget(m_trustLabel);
 
-    // [O11, G1318] Prominent authenticated warning that Windows does not hold an app's program back,
-    // rendered strictly OUTSIDE the untrusted publisher description box (`Qt::PlainText`).
-    if (spec.unsandboxedBackendNotice) {
-        auto* warnBox = new QFrame(this);
-        warnBox->setObjectName(QStringLiteral("trustedInstallWindowsUnsandboxedWarning"));
-        warnBox->setFrameShape(QFrame::StyledPanel);
-        warnBox->setFrameShadow(QFrame::Sunken);
-        auto* warnLayout = new QVBoxLayout(warnBox);
-        warnLayout->setContentsMargins(10, 8, 10, 8);
-        warnLayout->setSpacing(6);
-
-        auto* warnTitle = makePlainLabel(
-            QStringLiteral("Logos Basecamp cannot limit this app on Windows"),
-            warnBox, "trustedInstallWindowsUnsandboxedTitle");
-        QFont wf = warnTitle->font();
-        wf.setBold(true);
-        warnTitle->setFont(wf);
-        warnLayout->addWidget(warnTitle);
-
-        warnLayout->addWidget(makePlainLabel(
-            QStringLiteral(
-                "On Linux and macOS, Logos Basecamp limits what an app's program can reach. On Windows "
-                "it cannot do that yet. If you install or update this app, its program can do everything "
-                "you can do on this computer: read and change your files, use the network, and control "
-                "other programs. That includes Logos Basecamp, its approvals and the passwords you type "
-                "into it. Install it only if you trust its publisher completely."),
-            warnBox, "trustedInstallWindowsUnsandboxedBody"));
-        root->addWidget(warnBox);
+    // Prominent authenticated warnings, rendered strictly OUTSIDE the untrusted publisher description box (`Qt::PlainText`).
+    const auto warn = [this, root](const char* name, const QString& title, const QString& body) {
+        const QByteArray prefix(name);
+        auto* box = new QFrame(this);
+        box->setObjectName(QString::fromLatin1(prefix + "Warning"));
+        box->setFrameShape(QFrame::StyledPanel);
+        box->setFrameShadow(QFrame::Sunken);
+        auto* layout = new QVBoxLayout(box);
+        layout->setContentsMargins(10, 8, 10, 8);
+        layout->setSpacing(6);
+        auto* titleLbl = makePlainLabel(title, box, QByteArray(prefix + "Title").constData());
+        QFont font = titleLbl->font();
+        font.setBold(true);
+        titleLbl->setFont(font);
+        layout->addWidget(titleLbl);
+        layout->addWidget(makePlainLabel(body, box, QByteArray(prefix + "Body").constData()));
+        root->addWidget(box);
+    };
+    if (spec.unsandboxedBackendNotice) {   // [O11, G1318] Windows does not hold an app's program back
+        warn("trustedInstallWindowsUnsandboxed", QStringLiteral("Logos Basecamp cannot limit this app on Windows"),
+             QStringLiteral(
+                 "On Linux and macOS, Logos Basecamp limits what an app's program can reach. On Windows "
+                 "it cannot do that yet. If you install or update this app, its program can do everything "
+                 "you can do on this computer: read and change your files, use the network, and control "
+                 "other programs. That includes Logos Basecamp, its approvals and the passwords you type "
+                 "into it. Install it only if you trust its publisher completely."));
+    }
+    if (!spec.sharedWindowWhere.isEmpty()) {   // [G1476] its screen is a part of the window's program
+        warn("trustedInstallSharedWindow", QStringLiteral("This app's screen runs inside Logos Basecamp"),
+             QStringLiteral(
+                 "%1 an app's screen is part of Logos Basecamp's own program, and Basecamp cannot limit it. "
+                 "If you install this app, its screen can do everything you can do on this computer: read and "
+                 "change your files, use the network and control other programs. That includes Logos Basecamp "
+                 "itself: approving requests, installing apps and reading the passwords you type into it. "
+                 "Install it only if you trust its publisher completely.").arg(spec.sharedWindowWhere));
     }
 
     if (!spec.requestedPermissions.isEmpty()) {
@@ -251,6 +262,18 @@ void TrustedInstallDialog::updateTrustSummary(const QVariantMap& trust) {
     m_confirmBtn->setEnabled(m_trusted && !blocked && !pending);
     m_trustAndConfirmBtn->setVisible(needsPrompt && canTrust && !blocked && !pending);
     m_trustAndConfirmBtn->setEnabled(m_trusted && !blocked && !pending);
+}
+
+// Every line of the sheet can be read. A layout that is short of room hides lines of a wrapped text, and that happens to an open
+// sheet when a line is added to it, and to a new one on a narrow screen: the sheet grows instead, up to the screen's height.
+bool TrustedInstallDialog::event(QEvent* event) {
+    const bool done = QDialog::event(event);
+    const auto type = event->type();
+    if (layout() && (type == QEvent::Show || type == QEvent::Resize || type == QEvent::LayoutRequest)) {
+        const int needed = std::min(layout()->totalHeightForWidth(width()), screen()->availableGeometry().height());
+        if (height() < needed) resize(width(), needed);
+    }
+    return done;
 }
 
 void TrustedInstallDialog::reject() {

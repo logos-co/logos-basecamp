@@ -344,6 +344,48 @@ void testWindowsO11UnsandboxedNotice() {
         assert(dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallUnenforcedPermissions")) == nullptr);
         auto* permList = dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallPermissions"));
         assert(permList != nullptr && permList->count() == 2);
+        assert(dlg.findChild<QFrame*>(QStringLiteral("trustedInstallSharedWindowWarning")) == nullptr);
+    }
+
+    // 3. [G1476] Where only the app's screen shares the window's program: nothing asks again before it opens, so the sheet
+    //    says all that the screen can do. For an install and an update, and outside the publisher's words.
+    for (const bool upgrade : {false, true}) {
+        logos::dialogs::InstallDialogSpec d;
+        d.isUpgrade = upgrade;
+        d.packageName = QStringLiteral("mac_app");
+        d.version = QStringLiteral("0.2.0");
+        d.publisherDescription = QStringLiteral("Publisher text");
+        d.sharedWindowWhere = QStringLiteral("On macOS");
+        d.requestedPermissions = {QStringLiteral("fs-read"), QStringLiteral("consent_prompt")};
+        logos::dialogs::TrustedInstallDialog dlg(d, &parentWin, &table);
+        assert(dlg.isTrusted());
+        assertCommonDialogInvariants(&dlg);
+        auto* box = dlg.findChild<QFrame*>(QStringLiteral("trustedInstallSharedWindowWarning"));
+        auto* publisher = dlg.findChild<QWidget*>(QStringLiteral("trustedInstallPublisherDesc"));
+        assert(box && publisher && !publisher->isAncestorOf(box));
+        auto* title = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallSharedWindowTitle"));
+        auto* body = dlg.findChild<QLabel*>(QStringLiteral("trustedInstallSharedWindowBody"));
+        assert(title && title->text() == QStringLiteral("This app's screen runs inside Logos Basecamp"));
+        assert(body && body->textFormat() == Qt::PlainText);
+        assert(body->text() == QStringLiteral(
+            "On macOS an app's screen is part of Logos Basecamp's own program, and Basecamp cannot limit it. If you install this app, "
+            "its screen can do everything you can do on this computer: read and change your files, use the network and control other "
+            "programs. That includes Logos Basecamp itself: approving requests, installing apps and reading the passwords you type into "
+            "it. Install it only if you trust its publisher completely."));
+        // The app's own program is held back there, so its permissions stay in one list, and Windows' words are not said.
+        assert(dlg.findChild<QFrame*>(QStringLiteral("trustedInstallWindowsUnsandboxedWarning")) == nullptr);
+        auto* permissions = dlg.findChild<QListWidget*>(QStringLiteral("trustedInstallPermissions"));
+        assert(permissions && permissions->count() == 2);
+        assert(dlg.cancelButton()->isDefault());
+
+        // All of it can be read, also when the publisher's verdict comes to a sheet that is open.
+        const auto whole = [&]() { return body->height() >= body->heightForWidth(body->width()); };
+        dlg.show();
+        QApplication::processEvents();
+        assert(whole());
+        dlg.updateTrustSummary({{QStringLiteral("summary"), QStringLiteral("A line about the publisher. ").repeated(12)}});
+        for (int i = 0; i < 5; ++i) QApplication::processEvents();
+        assert(whole() && box->height() > body->height());
     }
 
     std::cout << "[PASS] testWindowsO11UnsandboxedNotice\n";

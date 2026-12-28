@@ -192,6 +192,7 @@ void PackageCoordinator::beginPackageConfirmation(const QString& dispatchId,
             !signer.isEmpty()) {
             trust = logos::trust::inspectedSignerVerdict(
                 name, releaseTag, signer, m_publisherKeyring ? m_publisherKeyring->document() : logos::trust::TrustDocument{});
+            trust.insert(QStringLiteral("inspected"), true);   // the key of what is to be installed, not of what is there
         }
         emit installTrustUpdated(name, trust);
         emit installGateConfirmationRequested(name, releaseTag, depChanges,

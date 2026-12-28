@@ -38,8 +38,12 @@ struct InstallDialogSpec {
     // [O11, G1318] When true (auto-enabled on Windows, injectable in tests), displays a
     // prominent authenticated plain-words warning that an app's program runs unsandboxed as the
     // current user (`placement: "process"`, `"plain"` host), and separates OS-enforced permissions
-    // out of enforced lists. That a view shares the window is the share dialog's to say.
+    // out of enforced lists.
     bool unsandboxedBackendNotice = false;
+    // [G1476] Where an app's views share the window's program, and its own program is held back: the
+    // place as a sentence begins with it ("On macOS"). Says that the app's screen can do everything,
+    // since nothing asks again before it opens. Empty: not said.
+    QString sharedWindowWhere;
 };
 
 class TrustedInstallDialog final : public QDialog {
@@ -72,6 +76,7 @@ signals:
 
 protected:
     void reject() override;
+    bool event(QEvent* event) override;
 
 private:
     InstallDialogSpec m_spec;

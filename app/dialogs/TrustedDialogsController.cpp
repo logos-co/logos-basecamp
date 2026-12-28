@@ -6,11 +6,29 @@
 
 #include "../MainUIBackend.h"
 
+#include <QDebug>
 #include <QDialog>
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <utility>
+
 namespace logos::dialogs {
+
+namespace {
+
+// On every sheet that installs or updates an app: what this build cannot hold an app back from.
+void sayWhatCannotBeLimited(InstallDialogSpec& spec) {
+#if defined(Q_OS_WIN)
+    spec.unsandboxedBackendNotice = true;   // [O11, G1318] No OS sandbox placement yet: this covers the app's screen too.
+#elif defined(Q_OS_MAC)
+    spec.sharedWindowWhere = QStringLiteral("On macOS");
+#elif defined(LOGOS_LINUX_FORM_B)
+    spec.sharedWindowWhere = QStringLiteral("On this build");
+#endif
+}
+
+}  // namespace
 
 TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                                                    QWidget* parentWindow,
@@ -36,10 +54,13 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 spec.requesterBundled = requesterBundled;
                 spec.requestId = requestId;
                 spec.sourceLabel = source;
-#ifdef Q_OS_WIN
-                // [O11, G1318] Windows has no OS sandbox placement yet: say so on every install prompt.
-                spec.unsandboxedBackendNotice = true;
-#endif
+                // The key that signed what is about to be installed: the sheet asks for trust in the one who has it.
+                const QVariantMap trust = std::exchange(m_installTrust, {});
+                if (trust.value(QStringLiteral("name")).toString() == name && trust.value(QStringLiteral("inspected")).toBool())
+                    spec.verifiedSignerFingerprint = trust.value(QStringLiteral("signerFingerprint")).toString();
+                qInfo().noquote() << "basecamp: the sheet to install" << name << "names the key"
+                                  << (spec.verifiedSignerFingerprint.isEmpty() ? QStringLiteral("(none)") : spec.verifiedSignerFingerprint);
+                sayWhatCannotBeLimited(spec);
 
                 auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
                 if (!dlg->isTrusted()) {
@@ -73,9 +94,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                 spec.requesterName = requesterName;
                 spec.requesterBundled = requesterBundled;
                 spec.requestId = requestId;
-#ifdef Q_OS_WIN
-                spec.unsandboxedBackendNotice = true;
-#endif
+                sayWhatCannotBeLimited(spec);
 
                 auto* dlg = new TrustedInstallDialog(spec, m_parentWindow, m_hostTable);
                 if (!dlg->isTrusted()) {
@@ -95,6 +114,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
 
     connect(m_backend, &MainUIBackend::installTrustUpdated, this,
             [this](const QString& name, const QVariantMap& trust) {
+                m_installTrust = trust;
                 if (m_activeInstall && m_activeInstall->packageName() == name) {
                     m_activeInstall->updateTrustSummary(trust);
                 }
