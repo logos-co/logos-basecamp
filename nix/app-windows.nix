@@ -842,15 +842,6 @@ PY
 
   ucrtGate = mkUcrtGate {
     bundle = binBundleDir;
-    # These come from core and logosd, which give them theirs in their next rounds: then the name leaves this list.
-    withoutUtf8 = [
-      "bin/logosctl.exe"
-      "bin/logosd.exe"
-      "bin/own-rules-reader.exe"
-      "libexec/logos-core/logos-module-host.exe"
-      "libexec/logos-core/logos_keyholder.exe"
-      "libexec/logos-core/logos_remote.exe"
-    ];
   };
 
   # For a release: no program may lack the manifest. The installer of a release version is not built without it [G1464].

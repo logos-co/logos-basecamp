@@ -2,7 +2,7 @@
   description = "Logos Basecamp — Qt6 desktop host shell on logos-core-nim";
 
   inputs = {
-    logos-sdk-common.url = "github:logos-co/logos-sdk-common/84caacca556b7c3c7e0728796b6e78b8103cf553";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common/8753cb7596f724f2d32d4e4f2a028af7d46e21ec";
 
     # [G1142, G1159; G1210-G1219; Q4] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
     # Form A & Form B embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
@@ -25,17 +25,17 @@
     };
 
     logos-sdk-cpp = {
-      url = "github:logos-co/logos-sdk-cpp/005e104b90bec30406f40e2687e7aef055a031af";
+      url = "github:logos-co/logos-sdk-cpp/2d1eb1b5a0df1290ebb4b924bd6d7fa43adf5928";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
     };
 
     # Logos Core (C1 + C2 + C3 + G1248 + WS6-1 direct_static + Stage R-A view-host-sandbox removal).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/743810af7a56c50796643c5e0cfd223fcb0ca0b5";
+      url = "github:logos-co/logos-core-nim/4143bb915e04681dd69cf81dd92decb85e589928";
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/35e39c477d4fc95aeb2a1b424f5ebdd206b0f851";
+      url = "github:logos-co/logosd-nim/408b49ed87bf243809c585944d4caf94d27be23a";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
@@ -90,7 +90,7 @@
     };
 
     logos-module-builder = {
-      url = "github:logos-co/logos-module-builder/3675b41531c641433eb9d1bb4b40f22e900faccb";
+      url = "github:logos-co/logos-module-builder/87f8ac1dfc06168d225a6e1821dfd0720fd7a4a3";
       inputs.logos-sdk-common.follows = "logos-sdk-common";
       inputs.logos-sdk-cpp.follows = "logos-sdk-cpp";
       inputs.logos-core-nim.follows = "logos-core-nim";
