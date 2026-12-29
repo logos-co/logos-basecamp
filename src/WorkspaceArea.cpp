@@ -300,7 +300,11 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
         setCentralWidget(centralStub);
         centralStub->hide();
 
-        m_welcomeWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        // Behind an app the page is hidden (syncWelcomeVisibility). Its dock would then shrink to 0x0, as Qt gives a dock the limits of what
+        // is in it, and keep that size when the page is shown again: a blank workspace until the window is resized.
+        QSizePolicy fills(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        fills.setRetainSizeWhenHidden(true);
+        m_welcomeWidget->setSizePolicy(fills);
 
         if (!m_welcomeWidget->rootObject()) {
             qWarning() << "WorkspaceArea: WelcomePage.qml loaded but "

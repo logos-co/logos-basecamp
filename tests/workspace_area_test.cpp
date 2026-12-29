@@ -87,6 +87,16 @@ QList<QTabBar*> shownBars(const WorkspaceArea& ws)
     return bars;
 }
 
+QRect welcomePageIn(const WorkspaceArea& ws)
+{
+    return QRect(ws.welcomePageWidget()->mapTo(&ws, QPoint()), ws.welcomePageWidget()->size());
+}
+
+QRect belowTheTabsOf(const WorkspaceArea& ws)
+{
+    return ws.rect().adjusted(0, shownBars(ws).first()->height(), 0, 0);
+}
+
 int dockCount(WorkspaceArea& ws)
 {
     // Flush deleteLater() so a just-removed dock doesn't inflate the count.
@@ -1433,6 +1443,63 @@ private slots:
         processDeferred();
         QVERIFY2(ws.welcomePageWidget()->isVisibleTo(&ws),
             "Welcome page must reappear once all docks are closed");
+    }
+
+    // Whenever the page is shown it takes all that the tab bar leaves. It used to be there, visible and 0x0, until the window was resized.
+    void theWelcomePageHasItsSizeWhileAnAppIsOpen()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A"});
+        const auto click = [&](const QString& tab) {
+            QTabBar* bar = shownBars(ws).first();
+            QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(tabIndexFor(bar, tab)).center());
+            front.settle();
+        };
+        for (int again = 0; again < 2; ++again) {
+            QVERIFY(!ws.welcomePageWidget()->isVisible());
+            click("Welcome");
+            QVERIFY(ws.welcomePageWidget()->isVisible());
+            QTRY_COMPARE(welcomePageIn(ws), belowTheTabsOf(ws));
+            click("App A");
+        }
+    }
+
+    // The last app may be taken away by the person, with its tab's close button, or by the host; and from side by side.
+    void theWelcomePageHasItsSizeAfterTheLastApp()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {});
+        connect(&ws, &WorkspaceArea::pluginClosed, &ws, [&ws](const QString& app) { ws.removePluginDock(app); });
+        const auto open = [&](const QString& app) { ws.addPluginDock(new QWidget, app, "App " + app); front.settle(); };
+        QCOMPARE(welcomePageIn(ws), belowTheTabsOf(ws));
+
+        open("A");
+        QTabBar* bar = shownBars(ws).first();
+        emit bar->tabCloseRequested(tabIndexFor(bar, "App A"));
+        QTRY_COMPARE(welcomePageIn(ws), belowTheTabsOf(ws));
+        QVERIFY(ws.welcomePageWidget()->isVisible());
+
+        open("A");
+        ws.removePluginDock("A");
+        QTRY_COMPARE(welcomePageIn(ws), belowTheTabsOf(ws));
+
+        open("A");
+        open("B");
+        ws.removePluginDock("B");
+        ws.removePluginDock("A");
+        QTRY_COMPARE(welcomePageIn(ws), belowTheTabsOf(ws));
+
+        open("A");
+        open("B");
+        toggleLayoutMode(ws);
+        QCOMPARE(ws.layoutMode(), QStringLiteral("sideBySide"));
+        ws.removePluginDock("A");
+        front.settle();
+        ws.removePluginDock("B");
+        QTRY_COMPARE(welcomePageIn(ws), belowTheTabsOf(ws));
+        QVERIFY(ws.welcomePageWidget()->isVisible());
     }
 
     // --- Side-by-side vs the welcome tab ------------------------------------
