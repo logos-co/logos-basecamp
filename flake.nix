@@ -1470,6 +1470,16 @@ PY
           grep -rF "\"$words\"" ${logos-core-nim}/src/logos_core/runtime > $out
           cat $out
         '';
+        # Core has no codes for the refusals that the shell acts on when an app opens in the running window, so the shell goes by
+        # core's sentences (SharedWindowOpening.h). Without the first one the notice "Restart window" would not come any more.
+        opening-words = pkgs.runCommand "logos-basecamp-opening-words" { } ''
+          for words in "predates the group's current definition" "a member of host group " " is stopping" \
+            " could not be asked for again" "the decisions on the members of its host group kept going stale"; do
+            echo "looking for: $words"
+            grep -qF "\"$words\"" ${./shell/SharedWindowOpening.h}
+            grep -vE "^ *#" ${logos-core-nim}/src/logos_core/runtime/engine.nim | grep -E "[\" ]$words\"" | tee -a $out
+          done
+        '';
       } // lib.optionalAttrs pkgs.stdenv.isLinux {
         glibc-gate = self.packages.${system}.glibc-gate;
         glibc-gate-negative = self.packages.${system}.glibc-gate-negative;
