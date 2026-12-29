@@ -84,7 +84,14 @@ struct Package {
 struct Session {
     Bytes held;
     std::optional<SessionMark> mark;
-    std::vector<StateEntry> states;
+    // `state_root`, with what logosd's store says of each directory. `of`: the built-in that wrote what lies there.
+    struct Directory {
+        std::string assignment, instance;
+        bool present = false, taken = false;
+        std::string of = {}, to = {};   // `to`: where its state went
+        bool live = true;
+    };
+    std::vector<Directory> states;
     int asked = 0;
     // What the Runtime keeps of an instance, and what a person changes there.
     struct Kept {
@@ -113,28 +120,54 @@ struct Session {
         by(v);
         held = logos::sdk::cbor::encode(v);
     }
-    StateEntry* state(const std::string& name) {
+    // What `logosctl --json state list` answers, and what the launcher makes of it.
+    std::vector<StateEntry> listed() const {
+        std::string out;
+        for (const Directory& d : states)
+            out += (out.empty() ? "" : ",") + std::string(R"({"name":")") + d.assignment + R"(","holder":")" +
+                   (d.instance.empty() ? "none" : d.live ? "live" : "retired") + R"(","instance":")" + d.instance + R"(","present":)" +
+                   (d.present ? "true" : "false") + R"(,"origin":")" + (d.taken ? "from x (x), move" : "") + R"(","moved":")" +
+                   (d.to.empty() ? "" : "to " + d.to + ", move") + R"("})";
+        return *parseStateList(R"({"result":{"entries":[)" + out + "]}}");
+    }
+    Directory* state(const std::string& name) {
         for (auto& s : states)
             if (s.assignment == name) return &s;
         return nullptr;
     }
-    // logosd: moves what the file says, and every running built-in but https_fetch writes something.
-    void run() {
+    // logosd: moves what the file says, and every running built-in but https_fetch writes something. With `ends`, it ends after it
+    // recorded all moves, and before it renamed the directories of these.
+    void run(const std::set<std::string>& ends = {}) {
         const Value c = config();
+        for (Directory& d : states) {   // the renamings that an end before this left over
+            if (!d.taken || d.present || !d.live) continue;
+            for (Directory& from : states)
+                if (from.to == d.instance && from.present) {
+                    from.present = false;
+                    d.present = true;
+                }
+        }
         if (const Value* transfers = c.find("state_transfers")) {
             for (const Value& t : transfers->items()) {
                 const std::string from(t.find("from")->text_view()), to(t.find("to")->text_view());
                 if (state(to) && state(to)->taken) continue;
                 assert(state(from) && state(from)->present);   // "the transfer source has no state directory"
                 assert(!state(to) || !state(to)->present);
-                state(from)->present = false;
-                states.push_back({to, to, true, true});
+                const std::string of = state(from)->of;
+                const bool owed = ends.count(of) != 0u;
+                state(from)->present = owed;
+                state(from)->to = to;
+                state(from)->live = false;
+                states.push_back({to, to, !owed, true, of});
             }
         }
+        for (Directory& d : states)
+            if (!moduleIn(c, d.instance)) d.live = false;
+        if (!ends.empty()) return;
         for (const Value& m : c.find("modules")->items()) {
             const std::string name(m.find("instance")->text_view());
             if (m.find("state_assignment") && name.find("https") == std::string::npos && !state(name))
-                states.push_back({name, name, true, false});
+                states.push_back({name, name, true, false, name.substr(0, name.find("_g"))});
         }
         const Value* permissions = c.find("permissions");
         const Value* initial = permissions ? permissions->find("initial") : nullptr;
@@ -146,7 +179,7 @@ struct Session {
                 Kept k{{{"logos-core-nim.host-ambient", {0xA0}}}, false, value, value};
                 if (initial)
                     for (const Value& e : initial->items())
-                        if (e.find("instance")->text_view() == name) k.permissions = listed(e);
+                        if (e.find("instance")->text_view() == name) k.permissions = permissionsOf(e);
                 kept[name] = k;
             } else if (kept[name].given != value) {
                 kept[name].value = kept[name].given = value;
@@ -159,7 +192,11 @@ struct Session {
             mark->answered = true;
         }
     }
-    static std::map<std::string, Bytes> listed(const Value& entry) {
+    static bool moduleIn(const Value& config, const std::string& instance) {
+        const auto& all = config.find("modules")->items();
+        return std::any_of(all.begin(), all.end(), [&](const Value& m) { return m.find("instance")->text_view() == instance; });
+    }
+    static std::map<std::string, Bytes> permissionsOf(const Value& entry) {
         std::map<std::string, Bytes> out;
         for (const Value& p : entry.find("permissions")->items())
             out[std::string(p.find("permission")->text_view())] =
@@ -203,7 +240,7 @@ struct Session {
             for (const Value& e : initial->items())
                 if (e.find("instance")->text_view() == instance) {
                     std::string out;
-                    for (const auto& [name, constraints] : listed(e)) out += name.substr(15) + ":" + std::to_string(constraints.size()) + " ";
+                    for (const auto& [name, constraints] : permissionsOf(e)) out += name.substr(15) + ":" + std::to_string(constraints.size()) + " ";
                     return "[" + out + "]";
                 }
         return "logosd's";
@@ -220,7 +257,7 @@ struct Session {
         in.startFresh = std::move(fresh);
         in.states = [this](std::string*) {
             ++asked;
-            return std::optional(states);
+            return std::optional(listed());
         };
         in.shown = [this](const std::string& named, std::string* why) -> std::optional<std::vector<InstanceState>> {
             ++read;
@@ -395,7 +432,7 @@ void anUpdateThatDidNotFinish() {
         // What has no state counts up all the same.
         EQ(s.instances(), std::string("shell_g3 intents_g2 local_store_g2 https_fetch_g3 "));
         // logosd never ran with the second one: the way back leads to the first.
-        assert(r.mark.before->held == first && canGoBack(r.mark, s.states));
+        assert(r.mark.before->held == first && canGoBack(r.mark, s.listed()));
         s.run();
         assert(s.state("intents_g2")->present && !s.state("intents")->present);
     }
@@ -411,6 +448,57 @@ void anUpdateThatDidNotFinish() {
         EQ(s.transfers(), std::string("intents_g2>intents_g3 local_store_g2>local_store_g3 "));
         assert(r.mark.before->held == second);
         s.run();
+    }
+}
+
+// logosd ended after it recorded a move and before it renamed the directory: the state lies under the former name, and belongs to the
+// new one. Whatever starts next, also when that ends in the same way, no part begins without its state.
+void aRenamingThatIsOwed() {
+    const std::set<std::string> all{"intents", "local_store", "https_fetch"};
+    for (const std::set<std::string>& owed : {std::set<std::string>{"intents"}, {"local_store"}, {"https_fetch"}, all}) {
+        for (const std::uint8_t next : {2, 1, 3}) {          // the same package, the one before it, a third one
+            for (const int again : {0, 1, 2, 3}) {           // ends in between: none, before logosd ran, at the same moment, and both
+                Session s(Package{});
+                s.states.push_back({"https_fetch", "https_fetch", true, false, "https_fetch"});
+                s.set(Package{.build = 2});
+                s.run(owed);
+                if (again & 1) s.set(Package{.build = next});
+                if (again & 2) {
+                    s.set(Package{.build = next});
+                    s.run(owed);
+                }
+                s.start(Package{.build = again == 0 ? next : std::uint8_t(4)});
+                for (const std::string& part : all) {
+                    const std::string now = s.mark->names.present(part);
+                    const Session::Directory* its = s.state(now);
+                    if (!its || !its->present || its->of != part)
+                        std::cerr << part << " runs as " << now << " without its state (then " << int(next) << ", again " << again << ")\n";
+                    assert(its && its->present && its->of == part);
+                    assert(std::count_if(s.states.begin(), s.states.end(), [&](const auto& d) { return d.present && d.of == part; }) == 1);
+                }
+            }
+        }
+    }
+    {
+        // A package between that does not have the part: its state waits under the name that it was to get.
+        Session s(Package{});
+        s.set(Package{.build = 2});
+        s.run({"intents"});
+        s.set(Package{.build = 3, .without = {"intents"}});   // and logosd did not run
+        s.start(Package{.build = 4});
+        EQ(s.state(s.mark->names.present("intents"))->of, std::string("intents"));
+    }
+    {
+        // Under neither name: no part begins empty without the person's word for it.
+        Session s(Package{});
+        s.start(Package{.build = 2});
+        s.state("intents_g2")->present = false;
+        const Renewal r = s.plan(Package{.build = 3});
+        assert(!r.write && r.refused.find("intents_g2") != std::string::npos && r.refused.find("--start-fresh intents") != std::string::npos);
+        const Renewal fresh = s.plan(Package{.build = 3}, "2", {"intents"});
+        assert(fresh.refused.empty() && fresh.write);
+        s.held = fresh.mark.held;
+        EQ(s.transfers(), std::string("local_store_g2>local_store_g3 "));
     }
 }
 
@@ -1174,17 +1262,17 @@ void theWayBack() {
     Session s(Package{});
     const Bytes first = s.held;
     s.set(Package{.build = 2});
-    assert(canGoBack(*s.mark, s.states));
+    assert(canGoBack(*s.mark, s.listed()));
     assert(s.mark->before->held == first);
     const auto older = decodeMark(s.mark->before->mark);
     assert(older && older->held == first && older->names.present("intents") == "intents" && !older->before);
     s.run();
-    assert(!canGoBack(*s.mark, s.states));   // nothing kept any more
+    assert(!canGoBack(*s.mark, s.listed()));   // nothing kept any more
     // One transfer done is enough: the old configuration names an instance that is retired.
     Session half(Package{});
     half.set(Package{.build = 2});
     half.states.push_back({"local_store_g2", "local_store_g2", true, true});
-    assert(half.mark->before && !canGoBack(*half.mark, half.states));
+    assert(half.mark->before && !canGoBack(*half.mark, half.listed()));
     // Also one that the update before had left over. That one ended in the middle, and the next one moved the rest.
     Session left(Package{});
     left.set(Package{.build = 2});
@@ -1192,10 +1280,10 @@ void theWayBack() {
     left.states.push_back({"intents_g2", "intents_g2", true, true});
     const Bytes second = left.held;
     left.set(Package{.build = 3});
-    assert(left.mark->before->held == second && canGoBack(*left.mark, left.states));
+    assert(left.mark->before->held == second && canGoBack(*left.mark, left.listed()));
     assert(left.transfers().find("local_store>local_store_g2") != std::string::npos);
     left.states.push_back({"local_store_g2", "local_store_g2", true, true});
-    assert(!canGoBack(*left.mark, left.states));
+    assert(!canGoBack(*left.mark, left.listed()));
 }
 
 void whosePackageItIs() {
@@ -1244,6 +1332,14 @@ void theListOfStates() {
     assert(!(*all)[0].present && !(*all)[0].taken && (*all)[0].instance == "intents");
     assert((*all)[1].present && (*all)[1].taken);
     assert((*all)[2].instance.empty() && (*all)[2].assignment.rfind("a \"b\"", 0) == 0);
+    // A move that is recorded, with the directory still under the former name. An instance that is retired gets none any more.
+    for (const char* holder : {"live", "retired"}) {
+        const auto owed = parseStateList(std::string(R"({"result":{"entries":[
+            {"name":"intents","holder":"retired","instance":"intents","present":true,"origin":"","moved":"to intents_g2, move"},
+            {"name":"intents_g2","holder":")") + holder + R"(","instance":"intents_g2","present":false,"origin":"from intents (intents), move","moved":""}]}})");
+        const bool lives = std::string(holder) == "live";
+        assert(owed && (*owed)[0].present == !lives && (*owed)[1].present == lives && (*owed)[1].taken);
+    }
     assert(parseStateList(R"({"result":{"entries":[]}})")->empty());
     for (const char* bad : {"", "{", "[]", R"({"result":{}})", R"({"result":{"entries":[{"name":"x"}]}})",
                             R"({"result":{"entries":[]}} x)", R"({"result":{"entries":[],}})"})
@@ -2094,6 +2190,7 @@ int main() {
     threePackagesInARow();
     onlyWhatChangedIsRenewed();
     anUpdateThatDidNotFinish();
+    aRenamingThatIsOwed();
     whenTheDirectoriesDoNotFit();
     aBuiltInThatIsMissingForAWhile();
     whatIsThePersonsStays();

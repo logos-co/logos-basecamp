@@ -311,7 +311,7 @@ Matches `launcher/main.cpp`:
 | `--width <px>` / `--height <px>` | Initial shell window dimensions |
 | `--timeout-ms <ms>` | Startup and `wait_window` timeout in milliseconds (default `30000`) |
 | `--no-wait-window` | Skip `basecamp_shell.wait_window` RPC after `logosd` becomes ready |
-| `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" |
+| `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" or "… is not under … any more" |
 | `--config-only` | Write `daemon-config.cbor` and `trust.cbor` and exit `0` |
 | `--help, -h` | Print CLI usage |
 

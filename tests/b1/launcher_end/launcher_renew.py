@@ -374,6 +374,42 @@ def test():
                 now = instances(session)
                 assert states(session) == [now[b] for b in WITH_A_STATE], (now, states(session))
 
+    def marked(session, part):
+        """The directories that have what this test put into the part's state."""
+        root = session.dir + "/state/modules"
+        paths = [(name, f"{root}/{name}/of-the-test") for name in sorted(os.listdir(root))]
+        return [name for name, path in paths if os.path.exists(path) and open(path).read() == part]
+
+    def ends_with_all_renamings_owed(session, n):
+        """A start of package `n` that ends with all moves recorded and no directory renamed. logosd leaves no time to end it there, so
+        it is ended after the last renaming, and the directories get back the names that they had."""
+        session.app = package(n)
+        root = session.dir + "/state/modules/"
+        with session.start() as s:
+            until(40, "all states moved", lambda: all(os.path.exists(f"{root}{b}_g{n}") for b in WITH_A_STATE), every=0.001)
+            session.killed(s)
+        until(10, "nothing runs", lambda: not session.daemons())
+        for b in WITH_A_STATE:
+            os.rename(f"{root}{b}_g{n}", root + (b if n == 2 else f"{b}_g{n - 1}"))
+
+    for between, then, app in ((1, "the same package", 2), (1, "the one before it", 1), (1, "a third one", 3), (2, "a fourth one", 4)):
+        @step(f"{'an update that ends' if between == 1 else 'two updates that end'} between the record of the moves and the renaming, then a start of {then}")
+        def _(session, between=between, app=app):
+            starts(session, APP, 1)
+            for b in WITH_A_STATE:
+                with open(f"{session.dir}/state/modules/{b}/of-the-test", "w") as f:
+                    f.write(b)
+            for n in range(2, 2 + between):
+                ends_with_all_renamings_owed(session, n)
+            session.app = APP if app == 1 else package(app)
+            with session.start() as s:
+                assert s.exit(90) == 0, s.said()
+            session.ctl("daemon", "stop", "--wait")
+            session.nothing_left()
+            now = instances(session)
+            assert {b: marked(session, b) for b in WITH_A_STATE} == {b: [now[b]] for b in WITH_A_STATE}, (now, states(session))
+            assert states(session) == [now[b] for b in WITH_A_STATE], (now, states(session))
+
     @step("logosd refuses the new configuration: the former one is back")
     def _(session):
         starts(session, APP, 1)

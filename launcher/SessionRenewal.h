@@ -66,7 +66,9 @@ struct SessionMark {
 Bytes encodeMark(const SessionMark& mark);
 std::optional<SessionMark> decodeMark(std::span<const std::uint8_t> bytes);
 
-// One state directory, as `logosctl --json state list` tells of it.
+// One state directory, as `logosctl --json state list` tells of it, and as logosd's next start has it. An end of logosd between
+// the record of a move and the renaming of the directory leaves it under the former name. That start renames it before anything
+// else, so it counts here as there under the new name and not under the former one.
 struct StateEntry {
     std::string assignment;
     std::string instance;     // who has it; empty for nobody

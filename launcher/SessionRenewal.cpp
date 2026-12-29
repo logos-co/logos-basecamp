@@ -551,6 +551,8 @@ std::optional<std::vector<StateEntry>> parseStateList(std::string_view json) {
     const Value* entries = result ? result->find("entries") : v ? v->find("entries") : nullptr;
     if (!entries || !entries->is(Kind::Array)) return std::nullopt;
     std::vector<StateEntry> out;
+    std::map<std::string, std::size_t> given;   // by the instance that a move gave it to: the entry it was before
+    std::set<std::string> live;
     for (const Value& e : entries->items()) {
         const Value* present = e.find("present");
         const Value* origin = e.find("origin");
@@ -559,7 +561,18 @@ std::optional<std::vector<StateEntry>> parseStateList(std::string_view json) {
             return std::nullopt;
         s.present = present->as_bool();
         s.taken = !origin->text_view().empty();
+        const std::string to = textOf(e.find("moved"));
+        constexpr std::string_view kTo = "to ", kMove = ", move";
+        if (to.starts_with(kTo) && to.ends_with(kMove)) given[to.substr(kTo.size(), to.size() - kTo.size() - kMove.size())] = out.size();
+        if (textOf(e.find("holder")) == "live") live.insert(s.assignment);
         out.push_back(std::move(s));
+    }
+    // The renaming that logosd owes.
+    for (StateEntry& s : out) {
+        const auto before = given.find(s.instance);
+        if (!s.taken || s.present || live.count(s.assignment) == 0u || before == given.end() || !out[before->second].present) continue;
+        out[before->second].present = false;
+        s.present = true;
     }
     return out;
 }
@@ -747,6 +760,13 @@ Renewal planRenewal(const RenewalInput& in) {
         return refuse("The session's stored states cannot be read: " + why + ". Nothing was changed.");
     };
 
+    // A state that there was, and that is under none of its names: never an empty part instead of it.
+    const auto nowhere = [&refuse](const std::string& name, const std::string& one, const std::string& other) {
+        return refuse("The stored state of " + name + " is " +
+                      (other.empty() ? "not under " + one + " any more" : "neither under " + one + " nor under " + other) +
+                      ". Nothing was changed. To let " + name + " begin without its former state, start with --start-fresh " + name + ".");
+    };
+
     std::set<std::string> used;
     for (const Value& m : itemsOf(held->find("modules"))) used.insert(textOf(m.find("instance")));
     for (const auto& n : names)
@@ -792,7 +812,9 @@ Renewal planRenewal(const RenewalInput& in) {
                 if (const StateEntry* s = stateOf(f.instance); s && s->present) source = f.instance;
             own = stateOf(source);
         }
-        if (own && own->present && in.startFresh.count(n.first) == 0u) {
+        const bool fresh = in.startFresh.count(n.first) != 0u;
+        if (own && own->taken && !own->present && !fresh) return nowhere(n.first, source, "");
+        if (own && own->present && !fresh) {
             transfers.push_back(Value::map({Entry{Value::text("from"), Value::text(source)},
                                             Entry{Value::text("mode"), Value::text("move")},
                                             Entry{Value::text("to"), Value::text(next)}}));
@@ -943,9 +965,7 @@ Renewal planRenewal(const RenewalInput& in) {
             if (!source || !source->present) {
                 const std::string& name = of->first;
                 if (in.startFresh.count(name) != 0u) continue;
-                return refuse("The stored state of " + name + " is neither under " + from + " nor under " + to +
-                              ". Nothing was changed. To let " + name + " begin without its former state, start with --start-fresh " +
-                              name + ".");
+                return nowhere(name, from, to);
             }
             if (target && target->present) {
                 // A directory that belongs to nobody lies there: it is left alone, and the next name taken.
