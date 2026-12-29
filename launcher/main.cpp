@@ -1373,7 +1373,13 @@ static int startBasecamp(const std::vector<std::string>& args) {
     // the same moment, stays.
     logos::launcher::watchStopRequests();
     logos::launcher::OwnDaemon ownDaemon;
-    logos::launcher::StillStarting stillStarting(binDir, sessPath, clicked + logos::launcher::StillStarting::kAfter);
+    // Sessions can share the person's folder, so each has a file of its own there, named after its path.
+    const auto startingFile = [&] {
+        std::error_code ec;
+        const std::string path = fs::weakly_canonical(runDir, ec).string();   // of a folder in it: the same before it is made
+        return fs::path(userDir) / ("basecamp-starting-" + toHexLower(blake3Bytes({path.begin(), path.end()})).substr(0, 12) + ".lock");
+    };
+    logos::launcher::StillStarting stillStarting(binDir, startingFile(), clicked + logos::launcher::StillStarting::kAfter);
     bool isUp = false;   // the window: from then on its apps may take their time to end
     const auto endOwnDaemon = [&]() {
         if (!ownDaemon.running()) return;

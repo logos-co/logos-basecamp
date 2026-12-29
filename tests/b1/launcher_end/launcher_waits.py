@@ -11,7 +11,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from launcher_end import APP, WORK, SHELL_HOST, HELD, Start, main, step, until   # noqa: E402
+from launcher_end import APP, WORK, SHELL_HOST, HELD, Start, main, processes, step, until   # noqa: E402
 
 GO = os.path.join(WORK, "go")       # what is held goes on once it is there
 SHOWN = os.path.join(WORK, "shown")  # what the launcher's window says; each window adds a line at its end
@@ -85,6 +85,22 @@ def test():
             assert s.exit(90) == 0, s.said()
         assert len(session.daemons()) == 1
         session.ctl("daemon", "stop", "--wait")
+        session.nothing_left()
+
+    @step("a command of the launcher's that hangs: Ctrl+C ends the start all the same")
+    def _(session):
+        session.starts()
+        with session.start(HOLD="wait_window", HOLD_S=600, DEAF=1) as s:
+            s.held()
+            hangs = [p for p, (_, c) in processes().items() if "wait_window" in c and session.dir in c]
+            s.ctrl_c()
+            try:
+                assert s.exit(30) == 130, s.said()
+                assert len(hangs) == 1 and hangs[0] not in processes(), hangs
+            finally:
+                for p in hangs:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.kill(p, signal.SIGKILL)
         session.nothing_left()
 
     @step("a logosd that hangs: the start ends it, all that it began, and says so")
@@ -204,6 +220,17 @@ def test():
             assert first.exit(90) == 0 and second.exit(90) == 0, second.said()
         session.ctl("daemon", "stop", "--wait")
         session.nothing_left()
+
+    @step("that window while the session is made: one for all, and Quit ends them too")
+    def _(session):
+        more = one_window(2)
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(SHOWN)
+        with session.start(HOLD="init", HOLD_S=14, **more) as first, session.start(HOLD="init", HOLD_S=14, **more) as second:
+            assert first.exit(40) == 130 and second.exit(40) == 130, second.said()
+        assert open(SHOWN).read() == TOLD, open(SHOWN).read()
+        session.nothing_left()   # it is made whole all the same
+        session.starts()
 
     @step("OK in that window: it does not come again, and the start goes on")
     def _(session):

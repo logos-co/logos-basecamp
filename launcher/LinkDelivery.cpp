@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 #if defined(_WIN32)
@@ -158,6 +159,10 @@ void resetSignals() {
     sigemptyset(&none);   // a macro on macOS
     ::sigprocmask(SIG_SETMASK, &none, nullptr);
 }
+
+// How long a command that nobody needs any more may take to end. logosctl takes its call back on the first SIGTERM and ends on the
+// second, a fifth of a second later. One that hangs takes notice of none: SIGKILL ends it.
+constexpr std::chrono::seconds kToEnd{5};
 
 // One program begins at a time, whichever thread begins it: else it could inherit the other one's end of a pipe, and nobody would
 // see that one's output end while it runs. logosd runs for days.
@@ -418,9 +423,10 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
         inPipe[1] = -1;
     }
 
-    // Pump stdin write + stdout/stderr reads without deadlocking on full pipes.
-    bool asked = false, ended = false;
-    while (!ended && (inPipe[1] >= 0 || outPipe[0] >= 0 || errPipe[0] >= 0)) {
+    // Pump stdin write + stdout/stderr reads without deadlocking on full pipes, until the command has ended: one that has closed its
+    // output can hang too.
+    std::optional<std::chrono::steady_clock::time_point> asked;
+    for (bool ended = false; !ended;) {
         struct pollfd fds[3];
         int nfds = 0;
         int idxIn = -1, idxOut = -1, idxErr = -1;
@@ -439,14 +445,18 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
 
         // Each time: one that comes before the command's exec is only noted there.
         if (unwanted(cmd)) {
-            ::kill(pid, SIGTERM);
-            asked = true;
+            const auto now = std::chrono::steady_clock::now();
+            if (!asked) asked = now;
+            ::kill(pid, now - *asked < kToEnd ? SIGTERM : SIGKILL);
         }
         // `logosctl call` gives its output to a program of logosd's [G344]. Where that one hangs it holds the pipes open after the
         // command has ended: what is in them is read, and no more is waited for.
-        siginfo_t gone{};
-        ended = asked && ::waitid(P_PID, static_cast<id_t>(pid), &gone, WEXITED | WNOHANG | WNOWAIT) == 0 && gone.si_pid == pid;
-        const int pr = ::poll(fds, static_cast<nfds_t>(nfds), stopRequest().watched || cmd.over ? 200 : 5000);
+        if (asked || nfds == 0) {
+            siginfo_t gone{};
+            const int rc = ::waitid(P_PID, static_cast<id_t>(pid), &gone, WEXITED | WNOHANG | WNOWAIT);
+            ended = rc == 0 ? gone.si_pid == pid : errno != EINTR;
+        }
+        const int pr = ::poll(fds, static_cast<nfds_t>(nfds), nfds == 0 ? 10 : stopRequest().watched || cmd.over ? 200 : 5000);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;

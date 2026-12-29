@@ -3,8 +3,8 @@
 // there Ctrl+C quits.
 //
 // Several starts of one session can wait at the same time: a person who sees nothing clicks again, or opens a link. One of them
-// has the window, and Quit ends them all. In the session's folder is for that:
-//   basecamp-starting.lock    held by the start that has the window; longer by one byte after each Quit
+// has the window, and Quit ends them all. They have a file for that: the start that has the window holds it, and each Quit makes it
+// longer by one byte. It is not in the session's folder, which may not be made yet and has to stay empty until then.
 
 #include "FileLock.h"
 
@@ -21,8 +21,8 @@ public:
     // After this time a person looks for what went wrong, or clicks again. The first start of all takes five seconds or six.
     static constexpr std::chrono::milliseconds kAfter{10000};
 
-    // `programs` is the package's bin/; `at`: when the window is due.
-    StillStarting(std::filesystem::path programs, std::filesystem::path session, std::chrono::steady_clock::time_point at);
+    // `programs` is the package's bin/; `file`: the one of this session; `at`: when the window is due.
+    StillStarting(std::filesystem::path programs, std::filesystem::path file, std::chrono::steady_clock::time_point at);
     ~StillStarting() { end(); }
     StillStarting(const StillStarting&) = delete;
     StillStarting& operator=(const StillStarting&) = delete;
@@ -34,7 +34,7 @@ private:
     void wait();
     std::uintmax_t quits() const;
 
-    std::filesystem::path programs_, session_, file_;
+    std::filesystem::path programs_, file_;
     std::chrono::steady_clock::time_point at_;
     std::uintmax_t quitsBefore_;
     FileLock mine_;

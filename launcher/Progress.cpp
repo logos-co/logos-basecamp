@@ -15,7 +15,6 @@ Progress::Files Progress::files() const {
     for (const fs::path& folder : {session_, session_ / "state" / "store"}) {
         std::error_code ec;
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
-            if (it->path().filename() == kStartingLock) continue;
             std::error_code gone;   // a file that is replaced just now: the next look finds the new one
             if (!it->is_regular_file(gone) || gone) continue;
             const auto size = it->file_size(gone);
@@ -32,7 +31,7 @@ bool Progress::over(Clock::time_point now) {
     looked_ = now;
     if (Files there = files(); there != seen_) {
         seen_ = std::move(there);
-        again();
+        again(now);
     }
     return still_ > limit_;
 }

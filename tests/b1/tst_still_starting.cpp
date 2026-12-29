@@ -93,18 +93,21 @@ void test_progress() {
     write(s / "daemon-config.cbor", "c");
     assert(!over(11) && over(1));
 
-    // None: what a logosd at rest writes, what an app writes into its own state, and the lock of the launcher's own window.
+    // None: what a logosd at rest writes, and what an app writes into its own state.
     write(s / "logs" / "logosd.log", "a line");
     fs::create_directories(s / "state" / "modules" / "app");
     write(s / "state" / "modules" / "app" / "data", "d");
-    write(s / "basecamp-starting.lock", "q");
     assert(over(1));
 
-    p.again();
+    p.again(now);
     assert(!over(10) && over(1));
 
+    // As after a step just now, although the last look was a while before.
+    p.again(now += 900ms);
+    assert(!p.over(now) && !over(10) && over(1));
+
     // The computer slept for a day: that is no day without a step.
-    p.again();
+    p.again(now);
     assert(!over(5) && !p.over(now += 24h) && !over(4) && over(1));
 
     // No session yet, and one that goes away.
@@ -164,6 +167,16 @@ void test_commands() {
     const auto began = Clock::now();
     const std::string left = runPosixProcess(c).stdOut;
     assert(!left.empty() && ::kill(std::stoi(left), SIGKILL) == 0 && Clock::now() - began < 20s);
+
+    // One that takes no notice is ended for good after a while, also when it has closed its output long before.
+    for (const std::string closed : {"", "closed"}) {
+        const fs::path s = session("deaf" + closed);
+        c = me({"--hang", s.string(), closed});
+        c.over = [s] { return fs::exists(s / "up"); };
+        const auto start = Clock::now();
+        const int ended = runPosixProcess(c).exitCode;
+        assert(ended == 128 + SIGKILL && Clock::now() - start > 4s && Clock::now() - start < 20s);
+    }
 #endif
 
     // Two threads begin programs. None gets the other's end of a pipe: else a short one would last as long as a long one.
@@ -283,19 +296,18 @@ void test_window() {
     const auto now = [] { return Clock::now(); };
     const auto none = [](const char* what) { until(what, [] { return windows() == 0; }); };
     const auto asked = [] { return static_cast<int>(stopRequest().times); };
-    const auto file = [](const fs::path& s) { return s / "basecamp-starting.lock"; };
+    const fs::path file = work / "starting.lock";
     assert(windows() == 0 && asked() == 0 && StillStarting::kAfter == 10s);
 
     // A start that is quick shows none.
-    const fs::path s = session("window");
     {
-        StillStarting quick(programs, s, now() + 1h);
+        StillStarting quick(programs, file, now() + 1h);
         std::this_thread::sleep_for(500ms);
-        assert(windows() == 0 && !fs::exists(file(s)));
+        assert(windows() == 0 && !fs::exists(file));
     }
     // One that is slow has it until Basecamp's own is there.
     {
-        StillStarting slow(programs, s, now());
+        StillStarting slow(programs, file, now());
         until("the window", [] { return windows() == 1; });
 #if !defined(_WIN32) && !defined(__APPLE__)
         std::ifstream words(work / "words");
@@ -306,11 +318,11 @@ void test_window() {
         none("it went with the start");
         slow.end();
     }
-    assert(asked() == 0 && fs::file_size(file(s)) == 0u);
+    assert(asked() == 0 && fs::file_size(file) == 0u);
 
     // Several starts have one window. "OK" takes it away, no other one comes, and all go on.
     {
-        StillStarting a(programs, s, now()), b(programs, s, now()), c(programs, s, now());
+        StillStarting a(programs, file, now()), b(programs, file, now()), c(programs, file, now());
         until("the window", [] { return windows() > 0; });
         std::this_thread::sleep_for(700ms);
         assert(windows() == 1);
@@ -322,19 +334,19 @@ void test_window() {
     // A start in a terminal, or without a screen, has none, and leaves it to the others.
     {
         noAlert(true);
-        StillStarting quiet(programs, s, now());
+        StillStarting quiet(programs, file, now());
         std::this_thread::sleep_for(700ms);
         assert(windows() == 0);
         noAlert(false);
-        StillStarting shows(programs, s, now());
+        StillStarting shows(programs, file, now());
         until("the window", [] { return windows() == 1; });
     }
     none("both ended");
     // The start that has it is through: another one that still waits has it then.
     {
-        auto a = std::make_unique<StillStarting>(programs, s, now());
+        auto a = std::make_unique<StillStarting>(programs, file, now());
         until("the window", [] { return windows() == 1; });
-        StillStarting b(programs, s, now());
+        StillStarting b(programs, file, now());
         std::this_thread::sleep_for(300ms);
         a.reset();
         until("the window of the other one", [] { return windows() == 1; });
@@ -342,26 +354,24 @@ void test_window() {
     none("both are through");
     // "Quit" ends them all, also one that comes to its time later, and none that begins afterwards.
     {
-        StillStarting a(programs, s, now()), b(programs, s, now()), later(programs, s, now() + 1h);
+        StillStarting a(programs, file, now()), b(programs, file, now()), later(programs, file, now() + 1h);
         until("the window", [] { return windows() == 1; });
         press("Quit");
         until("all three were asked to stop", [&] { return asked() == 3; });
-        assert(stopRequest().signal == SIGINT && fs::file_size(file(s)) == 1u);
-        StillStarting after(programs, s, now() + 1h);
+        assert(stopRequest().signal == SIGINT && fs::file_size(file) == 1u);
+        StillStarting after(programs, file, now() + 1h);
         std::this_thread::sleep_for(500ms);
         assert(asked() == 3);
     }
     none("Quit");
-    // Before the session is made, its folder stays as it is.
+    // The start of another session is let alone.
     {
-        const fs::path empty = work / "no session yet";
-        fs::create_directories(empty);
-        StillStarting first(programs, empty, now());
+        StillStarting a(programs, file, now()), others(programs, work / "another.lock", now() + 1h);
         until("the window", [] { return windows() == 1; });
-        assert(fs::is_empty(empty));
         press("Quit");
         until("asked to stop", [&] { return asked() == 4; });
-        assert(fs::is_empty(empty));
+        std::this_thread::sleep_for(500ms);
+        assert(asked() == 4);
     }
     none("the last one");
     std::cout << "[PASS] test_window\n";
@@ -386,9 +396,15 @@ void test_mac_events() {
 }
 #endif
 
-int hang(const fs::path& s) {
+int hang(const fs::path& s, bool closed) {
 #if !defined(_WIN32)
     ::signal(SIGTERM, SIG_IGN);
+    if (closed) {
+        ::close(STDOUT_FILENO);
+        ::close(STDERR_FILENO);
+    }
+#else
+    (void)closed;
 #endif
     write(s / "up", "1");
     for (int i = 0; i < 3000; ++i) {
@@ -402,7 +418,7 @@ int hang(const fs::path& s) {
 
 int main(int argc, char** argv) {
     const std::string what = argc > 1 ? argv[1] : "";
-    if (what == "--hang") return hang(argv[2]);
+    if (what == "--hang") return hang(argv[2], argc > 3 && std::string(argv[3]) == "closed");
     if (what == "--stay") std::this_thread::sleep_for(60s);
     if (what == "--say") std::cout << argv[2] << std::flush;
 #if !defined(_WIN32)

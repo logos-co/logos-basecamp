@@ -19,9 +19,6 @@ namespace logos::launcher {
 // reason comes first.
 inline constexpr std::uint32_t kLongestStepMs = 180000u;
 
-// StillStarting.h's lock lies in the session's folder too, and says only that a start waits: no step.
-inline constexpr const char* kStartingLock = "basecamp-starting.lock";
-
 class Progress {
 public:
     using Clock = std::chrono::steady_clock;
@@ -31,8 +28,11 @@ public:
     // Looks, and says whether there was no step for the limit. Time in which nobody looked counts as one second at most: the
     // computer slept, or was too busy for the launcher too.
     bool over(Clock::time_point now = Clock::now());
-    // As after a step.
-    void again() { still_ = {}; }
+    // As after a step just now.
+    void again(Clock::time_point now = Clock::now()) {
+        looked_ = now;
+        still_ = {};
+    }
 
 private:
     using Files = std::map<std::filesystem::path::string_type, std::pair<std::uintmax_t, std::filesystem::file_time_type>>;
