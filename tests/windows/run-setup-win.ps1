@@ -5,6 +5,7 @@
 #     starts from there.
 #   - One that is there and that others can change: nothing is unpacked, its rights stay, exit code 3, the reason in the log.
 #   - The usual folder, an update over it, and the uninstaller.
+#   - The uninstaller while one of Basecamp's programs is in use: it waits for a moment, and otherwise removes nothing and names the program.
 #   - Where Windows does not run the small program of the setup program: the usual folder is taken, another one is not.
 param(
     [Parameter(Mandatory = $true)][string]$Setup,
@@ -51,6 +52,13 @@ public static bool Put(IntPtr process) {
     return job != IntPtr.Zero && SetInformationJobObject(job, 2, ref one, (uint)Marshal.SizeOf(one)) && AssignProcessToJobObject(job, process);
 }
 '@
+# Has a file open for a while and lets nobody write to it, beside what this script does.
+Add-Type -Namespace Lcn -Name Held -UsingNamespace System.IO, System.Threading.Tasks -MemberDefinition @'
+public static Task<bool> For(string path, int ms) {
+    var open = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+    return Task.Run(async () => { await Task.Delay(ms); open.Close(); return true; });
+}
+'@
 # The exit code of a program that ends within `seconds`. Not -Wait: it has no end of its own, and waits for what the program started too,
 # as Basecamp's launcher leaves logosd running.
 function Ends([int]$seconds, [string]$file, [string]$arguments, [hashtable]$more = @{}, [bool]$alone = $false) {
@@ -61,21 +69,29 @@ function Ends([int]$seconds, [string]$file, [string]$arguments, [hashtable]$more
     Stop-Process -Id $p.Id -Force
     throw "$file did not end within $seconds s"
 }
+function Forget-Log { if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log } }
+function Read-Log { if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log, [Text.Encoding]::Unicode).Trim() } else { "" } }
 function Run-Setup([string]$to, [bool]$alone = $false) {
-    if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
+    Forget-Log
     # /D is the last one, and without quotation marks, whatever is in it.
     $before = @(Get-ChildItem $env:TEMP -Force -Filter "ns*.tmp" | ForEach-Object Name)
     $code = Ends 300 $Setup $(if ($to) { "/S /D=$to" } else { "/S" }) @{} $alone
-    $said = if (Test-Path -LiteralPath $log) { [IO.File]::ReadAllText($log, [Text.Encoding]::Unicode).Trim() } else { "" }
+    $said = Read-Log
     Write-Host "   exit $code $said"
     $left = @(Get-ChildItem $env:TEMP -Force -Filter "ns*.tmp" | Where-Object { $before -notcontains $_.Name })
     Need (-not $left) "the setup program left $($left.Name -join ', ') in $env:TEMP"
     @{ code = $code; said = $said }
 }
 function Uninstall([string]$from) {
+    Forget-Log
     $null = Ends 60 (Join-Path $from "Uninstall.exe") "/S"
-    for ($i = 0; $i -lt 120 -and (Test-Path -LiteralPath $from); $i++) { Start-Sleep -Milliseconds 500 }   # it goes on in a copy of itself
-    Need (-not (Test-Path -LiteralPath $from)) "$from is there after the uninstaller"
+    # It goes on in a copy of itself, and ends with the folder gone or with a word in the log.
+    for ($i = 0; $i -lt 120 -and (Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $log); $i++) { Start-Sleep -Milliseconds 500 }
+    if (Test-Path -LiteralPath $from) {
+        Start-Sleep -Milliseconds 500   # until the word is written whole
+        $runs = Get-Process | Where-Object { $_.Path -like "$from\*" } | ForEach-Object { "$($_.Name) ($($_.Id))" }
+        throw "$from is there after the uninstaller. It said: `"$(Read-Log)`". From there runs: $(if ($runs) { $runs -join ', ' } else { 'nothing' })"
+    }
     foreach ($t in $traces) { Need (-not (Test-Path -LiteralPath $t)) "$t is there after the uninstaller" }
 }
 # Nobody but this account, SYSTEM and Administrators, and nothing from above.
@@ -139,6 +155,23 @@ try {
         foreach ($i in 1, 2) { Need ((Run-Setup "").code -eq 0) "it did not install" }
         Need ((Get-ItemProperty $entry).InstallLocation -eq $usual) "it is not in $usual"
         Runs $usual
+        Uninstall $usual
+    }
+    Row "a program in use for two seconds more: the uninstaller waits" {
+        Need ((Run-Setup "").code -eq 0) "it did not install"
+        $end = [Lcn.Held]::For("$usual\bin\logosd.exe", 2000)
+        Uninstall $usual
+        Need ($end.Result) "nobody had it open"
+    }
+    Row "a program in use: the uninstaller names it and removes nothing" {
+        Need ((Run-Setup "").code -eq 0) "it did not install"
+        $files = @(Get-ChildItem -Recurse -Force -LiteralPath $usual).Count
+        foreach ($program in "bin\logosd.exe", "libexec\logos-core\logos-module-host.exe") {
+            $held = [IO.File]::Open("$usual\$program", "Open", "Read", "Read")   # as somebody who lets nobody write
+            try { $said = try { Uninstall $usual; "" } catch { $_.Exception.Message } } finally { $held.Close() }
+            Need $said.Contains("$usual\$program is still in use; nothing was changed.") "it did not name ${program}: $said"
+            Need (@(Get-ChildItem -Recurse -Force -LiteralPath $usual).Count -eq $files -and (Test-Path $entry) -and (Test-Path -LiteralPath $shortcut)) "something was removed"
+        }
         Uninstall $usual
     }
     Row "without the small program: the usual folder is taken, another one is not" {

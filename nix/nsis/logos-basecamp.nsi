@@ -89,25 +89,53 @@ FunctionEnd
 ; [WS64-R1] Because the B1 Form B launcher (`LogosBasecamp.exe`) exits 0 once
 ; the shell window is ready, check all four long-lived executables that stay
 ; running for an active session.
+; A program can be in use for a moment after it has ended: Windows' telemetry
+; service was measured to have one open then, for some 130 ms. So this asks
+; again for 8 seconds in all, for the four together, before it gives up, and
+; then says which one it is. It ends no program itself.
+Var Tries
+
+; A silent run has no other place for words.
+!macro SayInLog TEXT
+    FileOpen $0 "$TEMP\${APPNAME} setup.log" a
+    FileSeek $0 0 END
+    FileWriteUTF16LE $0 "${TEXT}$\r$\n"
+    FileClose $0
+!macroend
+
 !macro RefuseIfExeInUse RELPATH
     ${If} ${FileExists} "$INSTDIR\${RELPATH}"
-        ClearErrors
-        FileOpen $0 "$INSTDIR\${RELPATH}" a
-        ${If} ${Errors}
-            ${IfNot} ${Silent}
-                MessageBox MB_ICONSTOP \
-                    "${APPNAME} is still running. Close it and run this again."
+        ${Do}
+            ClearErrors
+            FileOpen $0 "$INSTDIR\${RELPATH}" a
+            ${IfNot} ${Errors}
+                FileClose $0
+                ${ExitDo}
             ${EndIf}
-            DetailPrint "${APPNAME} (${RELPATH}) is running; nothing was changed."
-            SetErrorLevel 1
-            Abort
-        ${EndIf}
-        FileClose $0
+            ${If} $Tries == 0
+                DetailPrint "${RELPATH} is still in use; nothing was changed."
+                ${If} ${Silent}
+                    !insertmacro SayInLog "$INSTDIR\${RELPATH} is still in use; nothing was changed."
+                ${Else}
+                    MessageBox MB_ICONSTOP \
+                        "A program of ${APPNAME} is still in use, so nothing was changed: ${RELPATH}$\r$\n$\r$\n\
+If ${APPNAME} is open, end it with Quit in its menu: closing the window leaves it running. Then run this again."
+                ${EndIf}
+                SetErrorLevel 1
+                Abort
+            ${EndIf}
+            ${If} $Tries == 32
+                DetailPrint "Waiting for ${RELPATH}, which is in use."
+            ${EndIf}
+            IntOp $Tries $Tries - 1
+            Sleep 250
+        ${Loop}
     ${EndIf}
 !macroend
 
 !macro RefuseIfRunning UN
 Function ${UN}RefuseIfRunning
+    StrCpy $Tries 32
     !insertmacro RefuseIfExeInUse "bin\${APPEXE}"
     !insertmacro RefuseIfExeInUse "bin\lcn-qt-host.exe"
     !insertmacro RefuseIfExeInUse "bin\logosd.exe"
@@ -262,10 +290,7 @@ Section "${APPNAME}" SecMain
         ${IfNot} ${Silent}
             MessageBox MB_ICONSTOP "$FolderText"
         ${Else}
-            FileOpen $0 "$TEMP\${APPNAME} setup.log" a   ; a silent run has no other place for words
-            FileSeek $0 0 END
-            FileWriteUTF16LE $0 "$FolderText$\r$\n"
-            FileClose $0
+            !insertmacro SayInLog "$FolderText"
         ${EndIf}
         SetErrorLevel 3
         Abort
