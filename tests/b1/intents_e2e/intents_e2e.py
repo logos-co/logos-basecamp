@@ -5,7 +5,7 @@ tests/windows/run-basecamp-win-apps.ps1.
     python3 -I intents_e2e.py <Basecamp package> <catalog directory> <work directory>
 
 The person is a keyboard: a sheet takes only that. On Linux it is an X server's, and Xvfb, openbox, xdotool and xwd have to be on
-PATH; there the person has a mouse as well, for the buttons of App Manager's page. On Windows it is the computer's own, so
+PATH; there the person has a mouse as well, for the buttons of the managers' pages. On Windows it is the computer's own, so
 somebody has to be logged in with the screen unlocked, and leave it alone. There the package is used where it is, as the installer put it.
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
@@ -443,10 +443,11 @@ def settled(manager, name):
     return r["request_state"], r["request_message"]
 
 
-# ── App Manager's page, as a person uses it: with the mouse, by what it shows ──
+# ── the managers' pages, as a person uses them: with the mouse, by what they show ──
 
 INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
 DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
+PACKAGE_UNINSTALL = 1183, 745             # Package Manager's, which has no colour of its own
 
 
 def tile(name):
@@ -454,6 +455,13 @@ def tile(name):
     apps = [r["name"] for r in snapshot(APPS)["rows"] if not r["section_header"]]
     assert apps.index(name) < 4, apps
     return 465 + 216 * apps.index(name), 300
+
+
+def line(name):
+    """Where the package's line is in Package Manager's table, by the Install buttons: every line has one now. A notice moves them down."""
+    packages = [r["name"] for r in snapshot(PACKAGES)["rows"] if not r.get("section_header")]
+    middle = until(10, "the Install buttons", lambda: person.look_for(INSTALL, 1000, 290), every=0.5)[1]
+    return 500, middle + 64 * packages.index(name) - 32 * (len(packages) - 1)
 
 
 def show_apps():
@@ -1029,6 +1037,22 @@ def test():
             answered("Uninstall", SHIPPED, False)
             until(15, "Install again", lambda: person.look_for(INSTALL, *DETAILS), every=0.5)
             show_apps()   # and the details close with the page
+
+        @step("Package Manager's page: Install in a package's details, and once it is there Uninstall in the same details")
+        def _():
+            link("basecamp://app/app_manager_ui")
+            time.sleep(1)
+            link("basecamp://app/package_manager_ui")
+            time.sleep(1)
+            assert not person.look_for(INSTALL, *DETAILS), "details that nobody opened"
+            person.click(*line(SHIPPED))
+            press_in_the_details(INSTALL, "Install")
+            answered("Install", SHIPPED, True)
+            until(15, "no Install for what is there", lambda: not person.look_for(INSTALL, *DETAILS), every=0.5)
+            time.sleep(1)
+            person.click(*PACKAGE_UNINSTALL)
+            answered("Uninstall", SHIPPED, False)
+            until(15, "Install again", lambda: person.look_for(INSTALL, *DETAILS), every=0.5)
 
     @step("Basecamp again, without a catalogue: one that is added is in both managers' lists, and nobody presses Reload")
     def _():
