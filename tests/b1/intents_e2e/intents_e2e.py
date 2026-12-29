@@ -4,9 +4,9 @@ tests/windows/run-basecamp-win-apps.ps1.
 
     python3 -I intents_e2e.py <Basecamp package> <catalog directory> <work directory>
 
-The person is a keyboard: a sheet takes only that. On Linux it is an X server's, and Xvfb, openbox and xdotool have to be on
-PATH. On Windows it is the computer's own, so somebody has to be logged in with the screen unlocked, and leave it alone.
-There the package is used where it is, as the installer put it.
+The person is a keyboard: a sheet takes only that. On Linux it is an X server's, and Xvfb, openbox, xdotool and xwd have to be on
+PATH; there the person has a mouse as well, for the buttons of App Manager's page. On Windows it is the computer's own, so
+somebody has to be logged in with the screen unlocked, and leave it alone. There the package is used where it is, as the installer put it.
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
 import contextlib
@@ -17,6 +17,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -222,6 +223,26 @@ class OnXServer:
         run("xdotool", "windowactivate", "--sync", window, check=True)
         run("xdotool", "key", "--delay", "80", *keys, check=True)
 
+    def click(self, x, y, button=1):
+        run("xdotool", "mousemove", str(x), str(y), check=True)
+        time.sleep(0.3)   # the page sees the pointer come before it is pressed
+        run("xdotool", "click", str(button), check=True)
+
+    def look_for(self, colour, left, top):
+        """The middle of what has this colour on the screen, right of `left` and below `top`; None without any."""
+        dump = subprocess.run(["xwd", "-silent", "-root"], env=env, capture_output=True, check=True).stdout
+        head = struct.unpack(">25I", dump[:100])
+        width, height, size, line = head[4], head[5], head[11] // 8, head[12]
+        assert head[7] == 0 and size in (3, 4), head   # the least byte first: blue, green, red
+        pixels = head[0] + 12 * head[19]
+        want = bytes(reversed(bytes.fromhex(colour)))
+        near = [(x, y) for y in range(top, height) for x in range(left, width)
+                if all(abs(dump[pixels + y * line + size * x + i] - want[i]) < 12 for i in range(3))]
+        if len(near) < 20:   # some letters have more
+            return None
+        xs, ys = zip(*near)
+        return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
+
     def picture(self, file):
         if shutil.which("import"):
             run("import", "-window", "root", file)
@@ -420,6 +441,38 @@ def settled(manager, name):
     r = until(40, lambda: f"an outcome for {name}: {row(manager, name)}",
               lambda: (r := row(manager, name)) and r["request_state"] > 1 and r, every=0.5)
     return r["request_state"], r["request_message"]
+
+
+# ── App Manager's page, as a person uses it: with the mouse, by what it shows ──
+
+INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
+DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
+
+
+def tile(name):
+    """Where the app's tile is on the page: the first section's are in one line, by name."""
+    apps = [r["name"] for r in snapshot(APPS)["rows"] if not r["section_header"]]
+    assert apps.index(name) < 4, apps
+    return 465 + 216 * apps.index(name), 300
+
+
+def show_apps():
+    """App Manager's page, in front and as somebody finds it who comes to it: without an app's details."""
+    link("basecamp://app/package_manager_ui")
+    until(10, "the details close with the page that has them", lambda: not call(APPS, "get_view_state")["selected_app_name"], every=0.2)
+    link("basecamp://app/app_manager_ui")
+    time.sleep(1)
+
+
+def press_in_the_details(colour, what):
+    person.click(*until(15, f"\"{what}\" in the app's details", lambda: person.look_for(colour, *DETAILS), every=0.5))
+
+
+def answered(word, name, there):
+    """The sheet that the page asked for, the person's yes, and what it does."""
+    shown(word, "the sheet", time.monotonic())
+    answer(word, "yes")
+    until(30, f"{name} is {'' if there else 'not '}installed", lambda: row(APPS, name)["installed"] == there, every=0.5)
 
 
 # ── Form B: an installed app in the shell's own process ─────────────────────
@@ -727,6 +780,8 @@ def started_again():
         must("module", "start", "intents_module", "--instance", "intents")
     for app in (APPS, PACKAGES):
         has_the_catalog(app)
+    time.sleep(1)
+    assert "polish() loop" not in shell_log(), "a page that is not on the screen lays itself out without end"
 
 
 class WebServer:
@@ -960,6 +1015,20 @@ def test():
             until(30, name + " is not installed", lambda: not row(manager, name)["installed"], every=0.5)
         if FORM_B:
             assert window_group()["runtime_admissions"] == [], "still trusted with the window"
+
+    if not WINDOWS:   # the person has no mouse there
+        @step("App Manager's page: Install in an app's details, and once it is there Uninstall in the same details")
+        def _():
+            show_apps()
+            person.click(*tile(SHIPPED))
+            until(10, "the details", lambda: call(APPS, "get_view_state")["selected_app_name"] == SHIPPED, every=0.5)
+            assert not person.look_for(UNINSTALL, *DETAILS), "Uninstall for an app that is not there"
+            press_in_the_details(INSTALL, "Install")
+            answered("Install", SHIPPED, True)
+            press_in_the_details(UNINSTALL, "Uninstall")
+            answered("Uninstall", SHIPPED, False)
+            until(15, "Install again", lambda: person.look_for(INSTALL, *DETAILS), every=0.5)
+            show_apps()   # and the details close with the page
 
     @step("Basecamp again: nothing of the removed apps is left, and one comes from a web server")
     def _():
