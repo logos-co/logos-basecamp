@@ -533,7 +533,13 @@ void WorkspaceArea::removePluginDock(const QString& name)
     if (m_sideBySide && m_dockOrder.isEmpty() && m_welcomeDock)
         applyLayoutMode(false);
 
-    QTimer::singleShot(0, this, [this]() { styleAllTabBars(); });
+    QTimer::singleShot(0, this, [this]() {
+        styleAllTabBars();
+        // Qt says nothing when a tab comes to the front because the one before it was removed.
+        for (const QTabBar* bar : findChildren<QTabBar*>()) {
+            if (!bar->isHidden()) tellActiveApp(bar);   // Qt keeps the bars that it does not need
+        }
+    });
     updateQmlPluginActiveStates();
     if (m_dockOrder.isEmpty() && m_welcomeDock) {
         m_welcomeDock->show();
@@ -735,14 +741,16 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                 syncWelcomeVisibility();
                 QPointer<QTabBar> guard(tabBar);
                 QTimer::singleShot(0, this, [this, guard]() {
-                    if (!guard) return;
-                    const int idx = guard->currentIndex();
-                    if (idx < 0) return;
-                    if (guard->tabText(idx) == kTabBarSpacerName) return;
-                    emit activeAppChanged(isWelcomeTab(guard, idx)
-                                              ? QString() : moduleNameForTabText(guard->tabText(idx)));
+                    if (guard) tellActiveApp(guard);
                 });
             });
+}
+
+void WorkspaceArea::tellActiveApp(const QTabBar* tabBar)
+{
+    const int idx = tabBar->currentIndex();
+    if (idx < 0 || tabBar->tabText(idx) == kTabBarSpacerName) return;
+    emit activeAppChanged(isWelcomeTab(tabBar, idx) ? QString() : moduleNameForTabText(tabBar->tabText(idx)));
 }
 
 void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)

@@ -1187,6 +1187,18 @@ def test():
         person.close(until(5, "a dialog once it is in front", file_dialogs)[0])
         assert file_answer(asked) == "CANCELLED"
 
+    @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
+    def _():
+        open_app()
+        until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.3)
+        time.sleep(1)
+        no_file()
+        uninstall(SHIPPED)
+        time.sleep(1)
+        asked = file_question()
+        person.close(until(5, "a dialog", file_dialogs)[0])
+        assert file_answer(asked) == "CANCELLED"
+
     @step("an app that asks for a secret waits until somebody opens it, behind a manager's page and behind the settings")
     def _():
         def answer_it():

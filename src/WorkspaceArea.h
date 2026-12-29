@@ -86,6 +86,7 @@ private:
     void hideSpacerTab(QTabBar* tabBar);
     void updateQmlPluginActiveStates();
     void syncWelcomeVisibility();
+    void tellActiveApp(const QTabBar* tabBar);
     void clearWelcomeSearch();
     QString moduleNameForTabText(const QString& tabText) const;
     bool isWelcomeTab(const QTabBar* tabBar, int index) const;
