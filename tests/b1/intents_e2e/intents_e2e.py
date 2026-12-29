@@ -1107,6 +1107,16 @@ def test():
             answered("Uninstall", SHIPPED, False)
             until(15, "Install again", lambda: person.look_for(INSTALL, *DETAILS), every=0.5)
 
+        @step("App Manager's page: Uninstall in the menu of an app's tile")
+        def _():
+            install(SHIPPED, APPS)
+            show_apps()
+            page = 350, 210   # right of the sidebars, and below the tabs
+            assert not person.look_for(UNINSTALL, *page), "an \"Uninstall\" without a menu"
+            person.click(*tile(SHIPPED), button=3)
+            person.click(*until(10, "the menu", lambda: person.look_for(UNINSTALL, *page), every=0.5))
+            answered("Uninstall", SHIPPED, False)
+
     @step("Basecamp again, without a catalogue: one that is added is in both managers' lists, and nobody presses Reload")
     def _():
         keep_the_rules()
