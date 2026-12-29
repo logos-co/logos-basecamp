@@ -48,7 +48,8 @@ struct Kept {
     // Behind a link neither may: whoever can change the link could show it other data.
     bool forLogosd = true;
 };
-// The folders above it, and above its end if it is a link: "", or why Basecamp does not keep it there. The folder itself is ownFolder's.
+// The folders above it, and above its end if it is a link, which has to name that end itself: "", or why Basecamp does not keep it there.
+// The folder itself is ownFolder's.
 std::string folderFault(const Kept& kept);
 
 // Whether `p` is `top` or below it, by the names.

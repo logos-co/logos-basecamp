@@ -568,6 +568,36 @@ void test_own_place() {
         give(tools, open);
         assert(says(data(own), "able to change " + utf8(tools) + ",") && says(data(own), "with --user-dir") && says(session(own), "able to change " + utf8(tools) + ","));
         give(tools, closed);
+        // By another link: whoever can change that one can let the person's lead elsewhere.
+        const fs::path hall = top / "hall", second = hall / "second", first = top / "first";
+        fs::create_directories(hall);
+        linked(L"/J", second, end);
+        linked(L"/J", first, second);
+        give(hall, open);
+        assert(says(data(first), utf8(first) + " is a link, and the place that it names only leads on") && says(data(first), "Let it name " + utf8(end) + " itself"));
+        assert(says(session(first), "Let it name " + utf8(end) + " itself") && says(session(first), "with --session-dir"));
+        // The same end by a symbolic link: straight, from the folder that it is in, and through the second one.
+        const fs::path symbolic = top / "symbolic";
+        for (const auto& [to, straight] : {std::pair{end, true}, {fs::path(L"tools\\..\\tools\\END"), true}, {second, false}, {fs::path(L"hall\\second"), false}}) {
+            if (!::CreateSymbolicLinkW(symbolic.c_str(), to.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+                std::cout << "[LEFT OUT] a folder's symbolic link: this account may not make one\n";
+                break;
+            }
+            assert(data(symbolic).empty() == straight && session(symbolic).empty() == straight);
+            assert(::RemoveDirectoryW(symbolic.c_str()));
+        }
+        // One to a folder of another computer names it too. What is on the way there is that computer's matter.
+        const fs::path afar = L"\\\\localhost\\" + top.wstring().substr(0, 1) + L"$" + end.wstring().substr(2);
+        DWORD unopened = ERROR_SUCCESS;
+        if (::CreateSymbolicLinkW(symbolic.c_str(), afar.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) &&
+            !logos::launcher::endOf(symbolic, unopened).empty()) {
+            assert(data(symbolic).empty() && says(session(symbolic), "is a folder of another computer."));
+        } else {
+            std::cout << "[LEFT OUT] a link to a folder of another computer: this account cannot make or open one\n";
+        }
+        ::RemoveDirectoryW(symbolic.c_str());
+        fs::remove(first);
+        fs::remove(second);
         fs::remove(own);
         fs::remove(end);
     }
@@ -578,7 +608,8 @@ void test_own_place() {
     const std::string letterless = " does not begin with the letter of a drive.";
     for (const std::wstring& start : {std::wstring(number), L"\\\\.\\" + std::wstring(number + 4), std::wstring(L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\")}) {
         const fs::path p = start + tools.relative_path().wstring();
-        assert(says(fault(p), letterless) && says(session(p / "s"), letterless) && says(data(p / "d"), letterless) && says(setupFault(p / "new", true, above), letterless));
+        assert(says(fault(p), letterless) && says(fault(p), "copy it into your own user folder"));
+        assert(says(session(p / "s"), letterless) && says(data(p / "d"), letterless) && says(setupFault(p / "new", true, above), letterless));
     }
     assert(!fs::exists(tools / "new"));
 
@@ -622,6 +653,14 @@ void test_own_place() {
         const std::string words = utf8(there) + " is where a disk comes in that has no letter. Give the disk a letter";
         assert(says(session(there / "s"), words) && says(data(there / "d"), words) && says(setupFault(there / "p", true, above), words));
         assert(says(fault(there), words) && !fs::exists(there / "p"));
+        // The folder itself, whose real name Windows gives with a backslash at the end, and a link that leads to it.
+        assert(says(session(there), words) && says(data(there), words));
+        if (follows) {
+            const fs::path to = top / "to-the-disk";
+            linked(L"/J", to, there);
+            assert(says(session(to), words) && says(data(to), words) && says(data(to), "with --user-dir"));
+            fs::remove(to);
+        }
     } else {
         std::cout << "[LEFT OUT] a disk without a letter: LOGOS_TST_DISK_AT_A_FOLDER names none\n";
     }

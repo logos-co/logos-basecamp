@@ -8,6 +8,7 @@
 extern "C" {
 #include "sock_win.h"   // the core's
 }
+#include <winioctl.h>
 
 namespace fs = std::filesystem;
 
@@ -73,6 +74,26 @@ fs::path realOf(const fs::path& dir, const fs::path& at, const fs::path& real) {
     return rest.empty() || rest == "." ? real : real / rest;
 }
 
+// Whether `link` names its end itself. If not, another link is on the way, and nobody has asked who can change that one.
+bool namesItsEnd(const fs::path& link, const fs::path& end) {
+    const HANDLE h = ::CreateFileW(link.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                   FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    // In units of 16 bits: 0 the kind, 4 where the name begins, 5 its length, both in bytes, 8 a symbolic link's flags, then the names.
+    std::vector<wchar_t> is(MAXIMUM_REPARSE_DATA_BUFFER_SIZE / sizeof(wchar_t));
+    DWORD got = 0;
+    const BOOL said = ::DeviceIoControl(h, FSCTL_GET_REPARSE_POINT, nullptr, 0, is.data(), MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &got, nullptr);
+    ::CloseHandle(h);
+    const DWORD kind = is[0] | static_cast<DWORD>(is[1]) << 16;
+    const bool symbolic = kind == IO_REPARSE_TAG_SYMLINK;
+    const std::size_t from = (symbolic ? 10 : 8) + is[4] / sizeof(wchar_t), length = is[5] / sizeof(wchar_t);
+    if (!said || (!symbolic && kind != IO_REPARSE_TAG_MOUNT_POINT) || from + length > got / sizeof(wchar_t)) return false;
+    std::wstring name(is.data() + from, length);
+    if (name.starts_with(L"\\??\\")) name[1] = L'\\';   // so the system writes "\\?\"
+    const fs::path to = symbolic && (is[8] & 1) ? link.parent_path() / name : fs::path(name);   // 1: from the folder that the link lies in
+    return isElsewhere(to) || (liesIn(to, end) && liesIn(end, to));
+}
+
 std::string mayBeOthers(const fs::path& which) { return "Other accounts of this computer may be able to change " + text(which); }
 
 }  // namespace
@@ -110,7 +131,8 @@ std::string packageFault(const fs::path& given, const std::vector<std::string>& 
     const Place place = placeOf(top, true);
     const std::string cannot = "Basecamp cannot start from " + text(top) + ". ";
     const std::string stays = alsoHolds ? "" : " Your apps and data are in another place and stay.";
-    if (const std::string none = isElsewhere(top) ? "" : noDrive(top); !none.empty()) return cannot + none;
+    if (const std::string none = isElsewhere(top) ? "" : noDrive(top); !none.empty())
+        return cannot + none + " Start it by the folder's usual name, C:\\... say, or copy it into your own user folder and start it there.";
     switch (place.kind) {
     case Place::Own: break;
     case Place::Mounted: return cannot + text(place.which) + kMounted + "copy the folder to a disk that has one and start it there." + stays;
@@ -139,7 +161,10 @@ std::string packageFault(const fs::path& given, const std::vector<std::string>& 
     return "";
 }
 
-std::string folderFault(const Kept& kept) {
+namespace {
+
+// `isEnd`: the end of a link, with no other link on its way.
+std::string faultOf(const Kept& kept, bool isEnd) {
     const fs::path dir = whole(kept.dir), named = whole(kept.named);
     const std::string cannot = "Basecamp cannot keep its " + kept.what + " in " + text(dir) + ". ";
     const std::string another = " Choose another folder with " + kept.option + ", one in your own user folder say.";
@@ -166,11 +191,23 @@ std::string folderFault(const Kept& kept) {
     char why[1024] = "";
     if (kept.forLogosd && lcn_win_check_volume(text(above).c_str(), why, sizeof why) < 0)
         return cannot + "It has to be on a disk of this computer that keeps whose a file is, as with NTFS." + another + " (" + why + ")";
-    // The folder itself may be a link of the person's own (ownFolder). Then the folders above its end count as well.
+    // The folder itself may be a link of the person's own (ownFolder). Then the folders above its end count as well, and it has to name that
+    // end itself. An end that is a link all the same is where a disk without a letter comes in. How names are written does not count here:
+    // Windows gives that one with a backslash at the end.
+    if (!isLink(dir).value_or(false)) return "";
+    if (isEnd) return cannot + text(dir) + kMounted + "choose a folder on a disk that has one with " + kept.option + ".";
     DWORD error = ERROR_SUCCESS;
-    const fs::path end = isLink(dir).value_or(false) ? endOf(dir, error) : fs::path();
-    return end.empty() || end == dir ? "" : folderFault({end, kept.what, kept.option, end, kept.forLogosd});
+    const fs::path end = endOf(dir, error);
+    if (end.empty()) return "";
+    if (const std::string why = faultOf({end, kept.what, kept.option, end, kept.forLogosd}, true); !why.empty()) return why;
+    if (!end.has_filename() || namesItsEnd(dir, end)) return "";   // of the top of a disk ownFolder has the words
+    return cannot + text(dir) + " is a link, and the place that it names only leads on to another one, by a second link say. Let it name " + text(end) +
+           " itself, or choose another folder with " + kept.option + ".";
 }
+
+}  // namespace
+
+std::string folderFault(const Kept& kept) { return faultOf(kept, false); }
 
 bool liesIn(const fs::path& p, const fs::path& top) {
     const std::wstring is = whole(p).native(), in = whole(top).native();
