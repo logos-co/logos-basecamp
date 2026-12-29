@@ -87,9 +87,9 @@ public:
 
     const QList<Rule>& rules() const { return m_rules; }
 
-    // The last change didn't reach the file: it holds until Basecamp quits.
-    // False again once a save works.
-    bool lastSaveFailed() const { return m_saveFailed; }
+    // How many choices a restart brings back: in the file as last read or
+    // written, but no longer among the rules. 0 once a save works.
+    int comingBack() const;
 
     // Called after the rules changed, whatever changed them: Settings lists
     // them as they are.
@@ -106,6 +106,7 @@ private:
 
     QString m_path;
     QList<Rule> m_rules;
+    // What the file holds: m_rules at the last load or save that worked.
+    QList<Rule> m_saved;
     std::function<void()> m_onChanged;
-    bool m_saveFailed = false;
 };

@@ -18,8 +18,9 @@ Item {
     // Newest first: [{ intent, requester ("*" for any app), requesterName,
     // provider, providerName, createdAt }].
     property var choices: []
-    // The last change to the choices didn't reach the profile.
-    property bool saveFailed: false
+    // How many choices a restart brings back: no longer in the list, but still
+    // in the profile, because that couldn't be saved.
+    property int comingBack: 0
 
     // The chooser asks again for this intent when `requester` asks ("*": any app).
     signal revokeRequested(string intent, string requester)
@@ -29,13 +30,6 @@ Item {
         id: d
 
         readonly property bool empty: root.choices.length === 0
-        // How many choices this page last revoked; a save that works forgets it.
-        property int revoked: 0
-
-        function revokedLine(n) {
-            return n === 1 ? qsTr("Couldn't save. This choice comes back after a restart.")
-                           : qsTr("Couldn't save. These %n choices come back after a restart.", "", n)
-        }
 
         // One pass, unlike chained arg(): a name that reads "%2" stays as it is.
         function fill(template, values) {
@@ -130,10 +124,7 @@ Item {
                     objectName: "intents.revoke." + row.modelData.intent + "." + row.modelData.requester
                     text: qsTr("Revoke")
                     Accessible.name: d.fill(qsTr("Revoke: %1, %2"), [row.modelData.intent, d.who(row.modelData)])
-                    onClicked: {
-                        d.revoked = 1
-                        root.revokeRequested(row.modelData.intent, row.modelData.requester)
-                    }
+                    onClicked: root.revokeRequested(row.modelData.intent, row.modelData.requester)
                 }
             }
         }
@@ -145,12 +136,13 @@ Item {
             Layout.leftMargin: Theme.spacing.large
             Layout.rightMargin: Theme.spacing.large
             severity: LogosNotice.Error
-            message: d.revokedLine(d.revoked)
-            shown: root.saveFailed && d.revoked > 0
+            message: root.comingBack === 1
+                     ? qsTr("Couldn't save. 1 remembered choice comes back after a restart.")
+                     : qsTr("Couldn't save. %n remembered choices come back after a restart.", "",
+                            root.comingBack)
+            shown: root.comingBack > 0
         }
     }
-
-    onSaveFailedChanged: if (!saveFailed) d.revoked = 0
 
     LogosWarningDialog {
         id: revokeAllDialog
@@ -180,7 +172,6 @@ Item {
                 text: qsTr("Revoke all")
                 variant: LogosButton.Variant.Primary
                 onClicked: {
-                    d.revoked = root.choices.length
                     root.revokeAllRequested()
                     revokeAllDialog.close()
                 }

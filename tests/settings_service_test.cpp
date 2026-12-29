@@ -77,7 +77,7 @@ public:
     }
 
     QVariantList intentChoices() const override { return choiceRows; }
-    bool intentChoicesSaveFailed() const override { return saveFailed; }
+    int intentChoicesComingBack() const override { return comingBack; }
     bool revokeIntentChoice(const QString& intent, const QString& requester) override
     {
         calls << QStringLiteral("revokeIntentChoice %1 %2").arg(intent, requester);
@@ -93,7 +93,7 @@ public:
     bool saves = true;
     QVariantList choiceRows;
     bool revokes = true;
-    bool saveFailed = false;
+    int comingBack = 0;
 };
 
 QVariantMap row(const char* name)
@@ -350,10 +350,10 @@ private slots:
         QSignalSpy changed(&s.settings, &SettingsService::intentChoicesChanged);
         s.settings.onIntentChoicesChanged();
         QCOMPARE(changed.count(), 1);
-        // Whether the last change reached the file, read after the event.
-        QVERIFY(!s.settings.intentChoicesSaveFailed());
-        s.host->saveFailed = true;
-        QVERIFY(s.settings.intentChoicesSaveFailed());
+        // How many revoked ones a restart brings back, read after the event.
+        QCOMPARE(s.settings.intentChoicesComingBack(), 0);
+        s.host->comingBack = 2;
+        QCOMPARE(s.settings.intentChoicesComingBack(), 2);
 
         QVERIFY(s.settings.revokeIntentChoice(QStringLiteral("test.echo"), QStringLiteral("*")));
         QVERIFY(s.settings.revokeAllIntentChoices());

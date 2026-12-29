@@ -31,6 +31,24 @@ struct Installed {
     }
 };
 
+// While it lives the rules file can't be written: a folder is where it goes.
+// The file itself waits beside it, and is back afterwards as it was.
+struct Unwritable {
+    explicit Unwritable(QString file) : path(std::move(file)), aside(path + ".aside")
+    {
+        ready = QFile::rename(path, aside) && QDir().mkdir(path);
+    }
+    ~Unwritable()
+    {
+        QDir().rmdir(path);
+        QFile::rename(aside, path);
+    }
+    Q_DISABLE_COPY(Unwritable)
+    const QString path;
+    const QString aside;
+    bool ready = false;
+};
+
 } // namespace
 
 class IntentChoicesTest : public QObject {
@@ -372,30 +390,103 @@ private slots:
         QCOMPARE(again.rules().first().providerId, QStringLiteral("key:bob"));
     }
 
-    // A revoke that can't be saved still holds for this session, and says
-    // the file didn't take it; the next save that works says so too.
-    void aSaveThatFailsIsReported()
+    // A revoke that can't be saved still holds for this session, and
+    // comingBack() says how many choices a restart undoes: one here, all three
+    // once the rest go too. A save that works writes them all.
+    void unsavedRevokesComeBack()
     {
         Installed installed;
         QTemporaryDir dir;
-        const QString folder = dir.filePath("profile");
-        const QString path = folder + "/intent-choices.json";
+        const QString path = dir.filePath("profile/intent-choices.json");
+        {
+            IntentChoices choices(path);
+            QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
+            QVERIFY(choices.remember("wallet.sign", "chat_ui", "wallet_a", installed.identity()));
+            QVERIFY(choices.remember("wallet.sign", IntentChoices::kAnyApp, "wallet_a", installed.identity()));
+            QCOMPARE(choices.comingBack(), 0);
+        }
+        // Saved in an earlier run: what the file holds is known from reading it.
         IntentChoices choices(path);
+        QCOMPARE(choices.comingBack(), 0);
+        // Settings reads it when told of a change: by then the save has run.
+        int told = -1;
+        choices.setOnChanged([&]() { told = choices.comingBack(); });
+        {
+            const Unwritable unwritable(path);
+            QVERIFY(unwritable.ready);
+            QVERIFY(choices.revoke("wallet.send", "chat_ui"));
+            QCOMPARE(choices.comingBack(), 1);
+            QCOMPARE(told, 1);
+            QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()), QString());
+            QVERIFY(choices.revokeAll());
+            QCOMPARE(choices.comingBack(), 3);
+        }
+        QCOMPARE(IntentChoices(path).rules().size(), 3);
+
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity()));
+        QCOMPARE(choices.comingBack(), 0);
+        QCOMPARE(told, 0);
+        QCOMPARE(IntentChoices(path).rules().size(), 1);
+    }
+
+    // Only a choice the file still holds, and that isn't there now, comes
+    // back: not a revoke that was saved, whatever fails after it, nor a choice
+    // that never reached the file, nor one the person made again.
+    void onlyWhatTheFileStillHoldsComesBack()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        IntentChoices choices(path);
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity()));
+        QVERIFY(choices.remember("wallet.pay", "chat_ui", "wallet_a", installed.identity()));
+        QVERIFY(choices.revoke("wallet.pay", "chat_ui"));
+        {
+            const Unwritable unwritable(path);
+            QVERIFY(unwritable.ready);
+            QVERIFY(choices.remember("wallet.sign", "chat_ui", "wallet_a", installed.identity()));
+            QCOMPARE(choices.comingBack(), 0);
+            QVERIFY(choices.revoke("wallet.sign", "chat_ui"));
+            QCOMPARE(choices.comingBack(), 0);
+
+            QVERIFY(choices.revoke("wallet.send", "chat_ui"));
+            QCOMPARE(choices.comingBack(), 1);
+            QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity()));
+            QCOMPARE(choices.comingBack(), 0);
+
+            // Another provider in its place, and that one revoked: the first
+            // is the one in the file.
+            QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
+            QCOMPARE(choices.comingBack(), 0);
+            QVERIFY(choices.revoke("wallet.send", "chat_ui"));
+            QCOMPARE(choices.comingBack(), 1);
+        }
+        QCOMPARE(IntentChoices(path).rules().size(), 1);
+        QCOMPARE(IntentChoices(path).rules().first().provider, QStringLiteral("wallet_a"));
+    }
+
+    // Whatever took them out: an uninstall's are in the file too.
+    void anUnsavedUninstallComesBack()
+    {
+        Installed installed;
+        QTemporaryDir dir;
+        const QString path = dir.filePath("intent-choices.json");
+        IntentChoices choices(path);
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity()));
+        const Unwritable unwritable(path);
+        QVERIFY(unwritable.ready);
+        QVERIFY(choices.forget("wallet_a"));
+        QCOMPARE(choices.comingBack(), 1);
+    }
+
+    // With no file to keep them in, no choice comes back.
+    void withNoFileNothingComesBack()
+    {
+        Installed installed;
+        IntentChoices choices;
         QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
-        QVERIFY(choices.remember("wallet.sign", "chat_ui", "wallet_a", installed.identity()));
-        QVERIFY(!choices.lastSaveFailed());
-
-        // The file can't be replaced: where it was is now a folder.
-        QVERIFY(QFile::remove(path));
-        QVERIFY(QDir().mkdir(path));
-        QVERIFY(choices.revoke("wallet.send", "chat_ui"));
-        QVERIFY(choices.lastSaveFailed());
-        QCOMPARE(choices.providerFor("wallet.send", "chat_ui", {"wallet_b"}, installed.identity()), QString());
-
-        QVERIFY(QDir().rmdir(path));
         QVERIFY(choices.revokeAll());
-        QVERIFY(!choices.lastSaveFailed());
-        QVERIFY(IntentChoices(path).rules().isEmpty());
+        QCOMPARE(choices.comingBack(), 0);
     }
 
     // A hand-edited file never yields a rule that names no provider, no

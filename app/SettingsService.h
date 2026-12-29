@@ -59,8 +59,8 @@ public:
     // each answers whether a rule went. A change comes back as
     // SettingsService::onIntentChoicesChanged().
     virtual QVariantList intentChoices() const = 0;
-    // The last change to them didn't reach the file: it holds until Basecamp quits.
-    virtual bool intentChoicesSaveFailed() const = 0;
+    // How many a restart brings back: gone from the list, but still in the file.
+    virtual int intentChoicesComingBack() const = 0;
     virtual bool revokeIntentChoice(const QString& intent, const QString& requester) = 0;
     virtual bool revokeAllIntentChoices() = 0;
 };
@@ -118,9 +118,9 @@ class SettingsService : public QObject {
     // { intent, requester ("*" for any app), requesterName, provider,
     // providerName, createdAt }, the names as the person knows the apps.
     Q_PROPERTY(QVariantList intentChoices READ intentChoices NOTIFY intentChoicesChanged)
-    // The last change to them didn't reach the profile, so it lasts only
-    // until Basecamp quits; false again once a save works.
-    Q_PROPERTY(bool intentChoicesSaveFailed READ intentChoicesSaveFailed NOTIFY intentChoicesChanged)
+    // How many choices a restart brings back: gone from the list above, but
+    // still in the profile because that couldn't be saved. 0 once a save works.
+    Q_PROPERTY(int intentChoicesComingBack READ intentChoicesComingBack NOTIFY intentChoicesChanged)
 
 public:
     struct Facts {
@@ -166,7 +166,7 @@ public:
     QString chosenShell() const;
     QVariantMap shellSetAside() const { return m_facts.shellSetAside; }
     QVariantList intentChoices() const;
-    bool intentChoicesSaveFailed() const;
+    int intentChoicesComingBack() const;
 
     // Each action answers whether Basecamp took it.
     // Shows the user directory in the system file manager.

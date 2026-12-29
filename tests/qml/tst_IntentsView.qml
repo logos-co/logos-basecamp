@@ -159,45 +159,31 @@ TestCase {
         tryVerify(() => findChild(view, "intents.empty").visible)
     }
 
-    // A revoke the rules file didn't take holds only until a restart: the
-    // page says so under the list, for what it revoked, and clears the line
-    // once a save works again. Basecamp says only that the save failed.
-    function test_a_revoke_that_couldnt_be_saved_says_so() {
+    // Revokes the rules file didn't take: Basecamp counts the choices a restart
+    // brings back, and the view says so under the list, for as long as any does.
+    function test_choices_that_come_back_are_said() {
         const view = makeView(1200, twoChoices)
         const line = findChild(view, "intents.saveFailed")
         verify(line)
-        view.saveFailed = true
-        verify(!line.shown, "nothing revoked here: nothing to say")
+        verify(!line.shown)
 
-        view.saveFailed = false
-        mouseClick(findChild(view, "intents.revoke.wallet.send.*"))
-        view.choices = [twoChoices[0]]
-        wait(50)
-        verify(!line.shown, "a revoke that was saved says nothing")
-        view.saveFailed = true
-        tryVerify(() => line.shown)
-        compare(line.message, "Couldn't save. This choice comes back after a restart.")
+        view.comingBack = 1
+        verify(line.shown)
+        compare(line.message, "Couldn't save. 1 remembered choice comes back after a restart.")
         compare(line.severity, LogosNotice.Error)
         // Under the list, not over it.
         const list = findChild(view, "intents.list")
         tryVerify(() => line.mapToItem(view, 0, 0).y >= list.mapToItem(view, 0, list.height).y)
 
-        view.saveFailed = false
-        tryVerify(() => !line.shown, 5000, "the next save that works clears it")
-    }
-
-    function test_revoke_all_that_couldnt_be_saved_counts_them() {
-        const view = makeView(1200, twoChoices)
-        const line = findChild(view, "intents.saveFailed")
-        mouseClick(findChild(view, "intents.revokeAll"))
-        const dialog = findChild(view, "intents.revokeAllConfirm")
-        tryVerify(() => dialog.opened)
-        mouseClick(findChild(view, "intents.revokeAllConfirm.confirm"))
+        // Revoke all leaves no list: the line stays.
         view.choices = []
-        view.saveFailed = true
-        tryVerify(() => line.shown)
-        compare(line.message, "Couldn't save. These 2 choices come back after a restart.")
+        view.comingBack = 3
         verify(findChild(view, "intents.empty").visible)
+        verify(line.shown)
+        compare(line.message, "Couldn't save. 3 remembered choices come back after a restart.")
+
+        view.comingBack = 0
+        verify(!line.shown)
     }
 
     // At Settings' narrowest (a 390 px window leaves it about 290), on a

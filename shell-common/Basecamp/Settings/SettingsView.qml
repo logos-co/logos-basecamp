@@ -42,8 +42,8 @@ LogosSurface {
     property var    usedThemes:          []
     // What the intent chooser was told to remember (IntentsView).
     property var    intentChoices:       []
-    // The last change to them didn't reach the profile.
-    property bool   intentChoicesSaveFailed: false
+    // How many gone from that list a restart brings back.
+    property int    intentChoicesComingBack: 0
 
     signal repositoryRefreshRequested()
     signal repositoryAddRequested(string url)
@@ -237,7 +237,7 @@ LogosSurface {
             // 4 — Intents: the chooser's remembered choices.
             IntentsView {
                 choices: root.intentChoices || []
-                saveFailed: root.intentChoicesSaveFailed
+                comingBack: root.intentChoicesComingBack
                 onRevokeRequested: (intent, requester) => root.intentChoiceRevokeRequested(intent, requester)
                 onRevokeAllRequested: root.allIntentChoicesRevokeRequested()
             }

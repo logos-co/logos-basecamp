@@ -9,6 +9,8 @@
 #include <QJsonObject>
 #include <QSaveFile>
 
+#include <algorithm>
+
 IntentChoices::IntentChoices(QString filePath)
     : m_path(std::move(filePath))
 {
@@ -134,11 +136,21 @@ void IntentChoices::load()
             continue;
         m_rules.append(rule);
     }
+    m_saved = m_rules;
+}
+
+int IntentChoices::comingBack() const
+{
+    return int(std::count_if(m_saved.cbegin(), m_saved.cend(), [this](const Rule& saved) {
+        return std::none_of(m_rules.cbegin(), m_rules.cend(), [&saved](const Rule& rule) {
+            return rule.intent == saved.intent && rule.requester == saved.requester;
+        });
+    }));
 }
 
 void IntentChoices::changed()
 {
-    m_saveFailed = !save();
+    if (save()) m_saved = m_rules;
     if (m_onChanged) m_onChanged();
 }
 

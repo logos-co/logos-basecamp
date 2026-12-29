@@ -35,7 +35,7 @@ class FixtureSettings : public QObject {
     Q_PROPERTY(QString trustedPublisherChangeError READ trustedPublisherChangeError
                    NOTIFY trustedPublisherChangeFailed)
     Q_PROPERTY(QVariantList intentChoices READ intentChoices NOTIFY intentChoicesChanged)
-    Q_PROPERTY(bool intentChoicesSaveFailed READ intentChoicesSaveFailed NOTIFY intentChoicesChanged)
+    Q_PROPERTY(int intentChoicesComingBack READ intentChoicesComingBack NOTIFY intentChoicesChanged)
 
 public:
     explicit FixtureSettings(const QJsonObject& fixture, QObject* parent = nullptr);
@@ -63,7 +63,7 @@ public:
     QVariantList trustedPublishers() const;
     QString trustedPublisherChangeError() const { return {}; }
     QVariantList intentChoices() const;
-    bool intentChoicesSaveFailed() const { return false; }
+    int intentChoicesComingBack() const { return 0; }
 
     Q_INVOKABLE bool openUserDirectory();
     Q_INVOKABLE bool loadApp(const QString& name);
