@@ -56,6 +56,8 @@ struct Session {
         assert(runtime->nodeStatus().value(QStringLiteral("waiting")).toBool());
         // What the session's own files say is there: with it, the installed apps can be read once logosd answers.
         assert(runtime->ctlSocketPath() == socket && runtime->activeSessionDir() == dir.path() && runtime->hasPackageManager());
+        // lcn_call runs from an earlier moment of the session. It cannot be asked either: without logosd it does not answer.
+        const played::Silent lcnCall(runtime->cliSocketPath());
         QElapsedTimer took;
         took.start();
         for (const auto& read : {&LcnCoreRuntime::listInstalledPackages, &LcnCoreRuntime::listAvailablePackages}) {

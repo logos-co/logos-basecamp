@@ -56,22 +56,43 @@ inline void closeSocket(Socket s) { ::shutdown(s, SHUT_RDWR); ::close(s); }
 
 inline Entry field(const char* name, Value v) { return Entry{Value::text(name), std::move(v)}; }
 
+inline Socket listenAt(const std::string& path) {
+    const Socket s = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    assert(!isBad(s));
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    assert(path.size() < sizeof(addr.sun_path));
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1u);
+    assert(::bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+#if !defined(_WIN32)
+    assert(::chmod(path.c_str(), 0600) == 0);
+#endif
+    assert(::listen(s, 8) == 0);
+    return s;
+}
+
+// A program that takes connections and says nothing: who asks it waits as long as they are willing to.
+class Silent {
+public:
+    explicit Silent(const QString& path) : m_path(QDir::toNativeSeparators(path).toStdString()), m_listen(listenAt(m_path)) {}
+    ~Silent() {
+        closeSocket(m_listen);
+        QFile::remove(QString::fromStdString(m_path));
+    }
+    Silent(const Silent&) = delete;
+    Silent& operator=(const Silent&) = delete;
+
+private:
+    std::string m_path;
+    Socket m_listen;
+};
+
 // Answers `daemon-info`, `list_modules` with one app's view that runs, and everything else with an empty map.
 class Logosd {
 public:
     explicit Logosd(const QString& path) {
-        m_listen = ::socket(AF_UNIX, SOCK_STREAM, 0);
-        assert(!isBad(m_listen));
-        sockaddr_un addr{};
-        addr.sun_family = AF_UNIX;
         m_path = QDir::toNativeSeparators(path).toStdString();
-        assert(m_path.size() < sizeof(addr.sun_path));
-        std::memcpy(addr.sun_path, m_path.c_str(), m_path.size() + 1u);
-        assert(::bind(m_listen, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
-#if !defined(_WIN32)
-        assert(::chmod(m_path.c_str(), 0600) == 0);
-#endif
-        assert(::listen(m_listen, 8) == 0);
+        m_listen = listenAt(m_path);
         m_accepts = std::thread([this]() {
             while (true) {
                 const Socket c = ::accept(m_listen, nullptr, nullptr);
