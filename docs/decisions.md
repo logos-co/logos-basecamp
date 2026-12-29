@@ -519,10 +519,15 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     place, and a package behind a link. The message names the open folder, or the real one behind the link.
   - The folders above the person's data are asked as well. Nobody else can read or change the data there, but could take the folder away,
     or put an earlier one back. So a link above them is refused too, with the real folder's name: whoever can change the link could show
-    Basecamp other data. A folder of another computer is that computer's matter. They are asked once more after they are made.
-  - `logosd` takes no session behind a link, on another computer or in a folder that carries another program's mark, and no program that is a
-    link or carries one. Basecamp says each of these in its own words. OneDrive's marks are no hindrance: Windows hides them from ordinary
-    programs, and Basecamp starts from such a folder and keeps session and data there.
+    Basecamp other data. The data's folder itself may be a link of the person's own (G1464); then the folders above its end are asked too.
+    A folder of another computer is that computer's matter. All are asked once more after they are made.
+  - A folder that carries a mark of another program (a reparse point that is no link) is refused for the package, the session, the data and the
+    setup program. The core does not look into one, and whoever can change a folder can mark it, without any special right: so an open folder
+    would pass by its mark.
+  - `logosd` takes no session behind a link or on another computer, and no program that is a link or carries a mark. Basecamp says each of these in
+    its own words.
+  - OneDrive's folders are taken. They carry marks too, but Windows hid them from Basecamp's programs, and from a test program with and without
+    Windows 10 in its manifest. Were they shown some day, such a folder would be refused with the words for a mark.
   - The setup program makes the folder that the person chose, and those missing above it, for this account, SYSTEM and Administrators from
     their first moment, and says on the folder page which ones it makes above. A folder that is there keeps its rights, which are the person's;
     if others can change it, another one has to be chosen. A silent run ends with exit code 3, and the reason is in
@@ -534,9 +539,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - The place stands for what is in it, since unpacking and copying give each file the rights of the folder. A single file or folder that was moved
     in with open rights is found only if it is one of the programs; a library, `trusted-native.list` or a contract is not. Only this
     account or an administrator can bring that about.
-  - A folder with a mark that Windows shows and that is no link is not looked into by the core, nor is what lies below it. The launcher goes on
-    there with the package and the data, and the setup program takes one that is there without a look at its rights.
-  - A disk that comes in at a folder and has no letter is refused, since there is no name for it without that folder.
+  - A disk that comes in at a folder and has no letter is refused, since there is no name for it without that folder. `logosd` does not take a
+    session there either. A name that begins with the disk's number and not with a letter is refused as well.
   - A setup program that was started with another account's password makes the folder for that account.
   - It is no protection from a launcher that was replaced.
 - **Verification:** on Windows 11, over SSH and so as an administrator: `tst_launcher_parts` (each place, by a link and by a letter of `subst` too,

@@ -55,13 +55,16 @@ bool isElsewhere(const fs::path& p) {
 }
 
 std::string noDrive(const fs::path& dir) {
-    if (!dir.has_root_directory() || ::GetDriveTypeW(dir.root_path().c_str()) != DRIVE_NO_ROOT_DIR) return "";
+    const std::wstring& is = dir.native();   // a disk has other names, by its number say, and nobody types them
+    if (is.size() < 3 || is[1] != L':' || is[2] != L'\\') return text(dir) + " does not begin with the letter of a drive.";
+    if (::GetDriveTypeW(dir.root_path().c_str()) != DRIVE_NO_ROOT_DIR) return "";
     return text(dir) + " is on a drive that is not there, " + text(dir.root_name()) + ".";
 }
 
 constexpr const char* kNoLists = " is on a disk that does not keep whose a file is, as with exFAT and FAT32, so every account could change what is in it.";
 constexpr const char* kElsewhere = " is a folder of another computer.";
-constexpr const char* kMounted = " is where a disk comes in that has no letter. Give the disk a letter, or take another folder.";
+constexpr const char* kMounted = " is where a disk comes in that has no letter. Give the disk a letter, or ";
+constexpr const char* kMarked = " carries a mark of another program, and Basecamp does not look behind it.";
 constexpr const char* kCopyIt = " Or copy the folder into your own user folder and start it there. Do not move it: a moved folder keeps its rights.";
 
 // A folder of `dir`'s way, `at`, is `real` in truth: `dir`'s real name.
@@ -107,9 +110,11 @@ std::string packageFault(const fs::path& given, const std::vector<std::string>& 
     const Place place = placeOf(top, true);
     const std::string cannot = "Basecamp cannot start from " + text(top) + ". ";
     const std::string stays = alsoHolds ? "" : " Your apps and data are in another place and stay.";
+    if (const std::string none = isElsewhere(top) ? "" : noDrive(top); !none.empty()) return cannot + none;
     switch (place.kind) {
-    case Place::Own: case Place::Marked: break;
-    case Place::Mounted: return cannot + text(place.which) + kMounted + stays;
+    case Place::Own: break;
+    case Place::Mounted: return cannot + text(place.which) + kMounted + "copy the folder to a disk that has one and start it there." + stays;
+    case Place::Marked: return cannot + text(place.which) + kMarked + " Copy the folder into your own user folder and start it there." + stays + " (" + place.said + ")";
     case Place::Link:
         return "Basecamp cannot start through the link " + text(place.which) + ". " +
                (place.real.empty() ? "Start it from the folder that the link leads to." : "Start it from the real folder: " + text(place.real) + ".");
@@ -146,10 +151,8 @@ std::string folderFault(const Kept& kept) {
     const Place place = placeOf(above, false);
     switch (place.kind) {
     case Place::Own: break;
-    case Place::Marked:
-        if (kept.forLogosd) return cannot + text(place.which) + " carries another program's mark, and logosd keeps no session in such a folder." + another + " (" + place.said + ")";
-        break;
-    case Place::Mounted: return cannot + text(place.which) + kMounted;
+    case Place::Marked: return cannot + text(place.which) + kMarked + another + " (" + place.said + ")";
+    case Place::Mounted: return cannot + text(place.which) + kMounted + "choose a folder on a disk that has one with " + kept.option + ".";
     case Place::Link:
         return cannot + text(place.which) + " is a link. " +
                (place.real.empty() ? "Name the folder that it leads to with " + kept.option + "."
@@ -163,7 +166,10 @@ std::string folderFault(const Kept& kept) {
     char why[1024] = "";
     if (kept.forLogosd && lcn_win_check_volume(text(above).c_str(), why, sizeof why) < 0)
         return cannot + "It has to be on a disk of this computer that keeps whose a file is, as with NTFS." + another + " (" + why + ")";
-    return "";
+    // The folder itself may be a link of the person's own (ownFolder). Then the folders above its end count as well.
+    DWORD error = ERROR_SUCCESS;
+    const fs::path end = isLink(dir).value_or(false) ? endOf(dir, error) : fs::path();
+    return end.empty() || end == dir ? "" : folderFault({end, kept.what, kept.option, end, kept.forLogosd});
 }
 
 bool liesIn(const fs::path& p, const fs::path& top) {
@@ -186,8 +192,9 @@ std::string setupFault(const fs::path& given, bool makes, std::vector<fs::path>&
     while (from.has_relative_path() && !fs::exists(from, ec)) missing.insert(missing.begin(), from), from = from.parent_path();
     const Place place = placeOf(from, there);
     switch (place.kind) {
-    case Place::Own: case Place::Marked: break;
-    case Place::Mounted: return cannot + text(place.which) + kMounted;
+    case Place::Own: break;
+    case Place::Marked: return cannot + text(place.which) + kMarked + another;
+    case Place::Mounted: return cannot + text(place.which) + kMounted + "choose a folder on a disk that has one.";
     case Place::Link:
         return cannot + text(place.which) + " is a link. " +
                (place.real.empty() ? "Choose the folder that it leads to." : "Choose the real folder: " + text(realOf(dir, from, place.real)));

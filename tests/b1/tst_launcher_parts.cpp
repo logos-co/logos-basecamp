@@ -548,12 +548,39 @@ void test_own_place() {
     assert(session(tools / "a" / "s").empty() && data(tools / "a" / "s").empty());
     for (const wchar_t* start : {L"\\\\?\\", L"\\\\.\\"}) assert(session(fs::path(start + (tools / "s").wstring())).empty());
 
-    // A folder with a mark that is no link.
-    const fs::path cloud = top / "cloud";
-    fs::create_directories(cloud);
-    assert(marked(cloud) && fault(cloud).empty() && data(cloud / "d").empty() && setupFault(cloud, false, above).empty());
-    assert(says(session(cloud / "s"), utf8(cloud) + " carries another program's mark, and logosd keeps no session in such a folder. Choose another folder with --session-dir"));
-    assert(::RemoveDirectoryW(cloud.c_str()));
+    // A folder with a mark that is no link. Whoever can change a folder can mark it, and nobody asks the folders in it then.
+    const fs::path cloud = top / "cloud", inIt = cloud / "in";
+    fs::create_directories(inIt);
+    give(cloud, open);
+    assert(marked(cloud));
+    const std::string mark = utf8(cloud) + " carries a mark of another program";
+    assert(says(fault(cloud), mark) && says(fault(inIt), mark) && says(setupFault(cloud, false, above), mark) && says(setupFault(inIt / "new", true, above), mark));
+    assert(says(session(cloud / "s"), mark) && says(session(cloud / "s"), "with --session-dir") && says(data(inIt / "d"), mark) && says(data(inIt / "d"), "with --user-dir"));
+    assert(!fs::exists(inIt / "new"));
+    assert(::RemoveDirectoryW(inIt.c_str()) && ::RemoveDirectoryW(cloud.c_str()));
+
+    // The person's folder is a link itself: the folders above its end count as well.
+    if (follows) {
+        const fs::path own = top / "own", end = tools / "end";
+        fs::create_directories(end);
+        linked(L"/J", own, end);
+        assert(data(own).empty() && session(own).empty());
+        give(tools, open);
+        assert(says(data(own), "able to change " + utf8(tools) + ",") && says(data(own), "with --user-dir") && says(session(own), "able to change " + utf8(tools) + ","));
+        give(tools, closed);
+        fs::remove(own);
+        fs::remove(end);
+    }
+
+    // A name by the number of the disk.
+    wchar_t number[64] = L"";
+    assert(::GetVolumeNameForVolumeMountPointW(top.root_path().c_str(), number, 64));
+    const std::string letterless = " does not begin with the letter of a drive.";
+    for (const std::wstring& start : {std::wstring(number), L"\\\\.\\" + std::wstring(number + 4), std::wstring(L"\\\\?\\GLOBALROOT\\Device\\HarddiskVolume1\\")}) {
+        const fs::path p = start + tools.relative_path().wstring();
+        assert(says(fault(p), letterless) && says(session(p / "s"), letterless) && says(data(p / "d"), letterless) && says(setupFault(p / "new", true, above), letterless));
+    }
+    assert(!fs::exists(tools / "new"));
 
     // The setup program. A question makes nothing.
     const fs::path chosen = tools / "Programs" / "Logos Basecamp";

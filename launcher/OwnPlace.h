@@ -18,7 +18,8 @@ struct Place {
         Others,     // `which` can be changed by others, or belongs to another account
         Link,       // `which` leads elsewhere; without it the place is in order, at `real`
         Mounted,    // at `which` a disk comes in that has no letter, so there is no name without it
-        Marked,     // `which` carries another program's mark. The core does not look into it, and logosd takes no session there
+        Marked,     // `which` carries a mark of another program and is no link. The core does not look into it, and whoever can change a
+                    // folder can mark it, so it is refused as one that others can change
         NoLists,    // the disk does not keep whose a file is
         Elsewhere,  // on another computer: "\\computer\share", or a letter that stands for it
     };
@@ -33,7 +34,7 @@ Place placeOf(const std::filesystem::path& dir, bool mayAdd);
 
 // The package in `top`: "" if Basecamp can start from there, else why not, for the person. The folder stands for what is in it, since
 // unpacking and copying give each file the rights of the place; of `programs`, by the very names that logosd gets, each is asked
-// that is there. A marked folder is no fault: logosd takes programs in it that are not marked themselves.
+// that is there.
 // `alsoHolds`: the session or the data lie in it too.
 std::string packageFault(const std::filesystem::path& top, const std::vector<std::string>& programs, bool alsoHolds);
 
@@ -43,11 +44,11 @@ struct Kept {
     std::string what;               // "session", "data"
     std::string option;             // that names it, or
     std::filesystem::path named;    // the folder that it lies in: --user-dir alone names the session's too
-    // logosd's: it takes no session on another computer or in a marked folder. The data may lie there: who may change what on
-    // another computer is that one's matter. Behind a link neither may: whoever can change the link could show it other data.
+    // logosd's: it takes no session on another computer. The data may lie there: who may change what is that computer's matter.
+    // Behind a link neither may: whoever can change the link could show it other data.
     bool forLogosd = true;
 };
-// The folders above it: "", or why Basecamp does not keep it there. The folder itself is ownFolder's.
+// The folders above it, and above its end if it is a link: "", or why Basecamp does not keep it there. The folder itself is ownFolder's.
 std::string folderFault(const Kept& kept);
 
 // Whether `p` is `top` or below it, by the names.
