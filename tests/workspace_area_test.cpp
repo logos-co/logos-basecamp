@@ -79,6 +79,14 @@ QTabBar* tabBarOf(WorkspaceArea& ws)
     return bars.isEmpty() ? nullptr : bars.first();
 }
 
+// The tab bars that a person sees, without those that an app has inside: Qt keeps a bar that it does not need, hidden.
+QList<QTabBar*> shownBars(const WorkspaceArea& ws)
+{
+    QList<QTabBar*> bars = ws.findChildren<QTabBar*>(Qt::FindDirectChildrenOnly);
+    bars.removeIf([](const QTabBar* bar) { return bar->isHidden(); });
+    return bars;
+}
+
 int dockCount(WorkspaceArea& ws)
 {
     // Flush deleteLater() so a just-removed dock doesn't inflate the count.
@@ -104,6 +112,37 @@ void toggleLayoutMode(WorkspaceArea& ws)
     QTest::keyClick(&ws, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
     for (int i = 0; i < 20; ++i) QCoreApplication::processEvents();
 }
+
+// A workspace with apps, and the one that is in front: what `activeAppChanged` said last, or nobody once that one is closed, as
+// UIPluginManager keeps it.
+struct AppInFront {
+    AppInFront(WorkspaceArea& workspace, const QStringList& apps) : ws(workspace)
+    {
+        QObject::connect(&ws, &WorkspaceArea::activeAppChanged, &ws, [this](const QString& app) { name = app; });
+        ws.resize(1200, 700);
+        ws.show();
+        settle();
+        for (const QString& app : apps) {
+            auto* w = new QWidget;
+            w->setFocusPolicy(Qt::StrongFocus);   // as the widgets of the apps' views
+            widgets.insert(app, w);
+            ws.addPluginDock(w, app, "App " + app);
+            settle();
+            name = app;                           // the host says it when an app is opened
+        }
+    }
+    void settle() { for (int i = 0; i < 20; ++i) QCoreApplication::processEvents(); }
+    void close(const QString& app)
+    {
+        ws.removePluginDock(app);
+        if (name == app) name.clear();
+        settle();
+    }
+
+    WorkspaceArea& ws;
+    QHash<QString, QWidget*> widgets;
+    QString name;
+};
 
 // The tabs as a person sees them: Welcome as "W", hidden ones left out.
 QString shownOrder(QTabBar* bar)
@@ -1555,6 +1594,98 @@ private slots:
                  qPrintable(QString("pane A stayed %1 px wide (was %2) after "
                                     "dragging the divider 200 px")
                                 .arg(a->width()).arg(before)));
+    }
+
+    // --- Which app is in front ---------------------------------------------
+    //
+    // Only that one may open a file dialog or ask for a secret, so the shell has to hear of every change. Qt tells of a click on a tab,
+    // and of nothing else.
+
+    void closingTheFrontTabNamesTheAppBehindIt()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"});
+        QCOMPARE(front.name, QStringLiteral("B"));
+
+        front.close("B");
+        QCOMPARE(front.name, QStringLiteral("A"));
+        front.close("A");
+        QCOMPARE(front.name, QString());   // the welcome page
+    }
+
+    // An app may have tabs of its own; they say nothing about the workspace.
+    void anAppsOwnTabsAreNotTheWorkspaces()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A"});
+        auto* tabs = new QTabWidget;
+        tabs->addTab(new QLabel("one"), "One");
+        ws.addPluginDock(tabs, "T", "App T");
+        front.settle();
+        ws.addPluginDock(makePluginWidget("C"), "C", "App C");
+        front.settle();
+
+        front.close("C");
+        QVERIFY2(front.name == "A" || front.name == "T", qPrintable(front.name));
+        const auto bars = shownBars(ws);
+        QCOMPARE(bars.size(), 1);
+        QCOMPARE(bars.first()->tabText(bars.first()->currentIndex()), "App " + front.name);
+    }
+
+    void sideBySideTheAppThatStaysIsInFront()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B", "C"});
+        toggleLayoutMode(ws);
+        QCOMPARE(front.name, QStringLiteral("C"));
+
+        front.close("A");                  // not the one in front
+        QCOMPARE(front.name, QStringLiteral("C"));
+        front.close("C");
+        QCOMPARE(front.name, QStringLiteral("B"));
+    }
+
+    void sideBySideTheAppThatIsClickedIsInFront()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"});
+        toggleLayoutMode(ws);
+        QVERIFY(QTest::qWaitForWindowActive(&ws));
+
+        for (const QString name : {"A", "B", "A"}) {
+            QTest::mouseClick(front.widgets.value(name), Qt::LeftButton);
+            front.settle();
+            QCOMPARE(front.name, name);
+        }
+        front.close("A");
+        QCOMPARE(front.name, QStringLiteral("B"));
+    }
+
+    void changingTheLayoutNamesTheAppThatIsThenInFront()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"});
+        QTabBar* bar = tabBarOf(ws);
+        bar->setCurrentIndex(tabIndexFor(bar, "Welcome"));
+        front.settle();
+        QCOMPARE(front.name, QString());
+
+        toggleLayoutMode(ws);              // both apps are on the screen, and the welcome page is not
+        QCOMPARE(front.name, QStringLiteral("B"));
+
+        QVERIFY(QTest::qWaitForWindowActive(&ws));
+        QTest::mouseClick(front.widgets.value("A"), Qt::LeftButton);
+        front.settle();
+        QCOMPARE(front.name, QStringLiteral("A"));
+        toggleLayoutMode(ws);
+        const auto shown = shownBars(ws);
+        QCOMPARE(shown.size(), 1);         // never two groups of tabs, of which either could be in front
+        QCOMPARE(shown.first()->tabText(shown.first()->currentIndex()), "App " + front.name);
     }
 
     void sideBySideWithOneAppCanStillReturnToTabbed()

@@ -313,6 +313,14 @@ WorkspaceArea::WorkspaceArea(QObject* backend, QWidget* parent)
     }
     installEventFilter(this);
 
+    // Side by side there is no tab to click: the app in front is the one that the person works in.
+    connect(qApp, &QApplication::focusChanged, this, [this]() {
+        const QWidget* now = QApplication::focusWidget();
+        if (!m_sideBySide || !now) return;
+        for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it)
+            if (it.value()->isAncestorOf(now)) return setActiveApp(it.key());
+    }, Qt::QueuedConnection);
+
     // Ctrl+Shift+L (Cmd on macOS) flips between tabbed and side-by-side.
     // Experimental; Settings → Appearance documents it.
     auto* sc = new QShortcut(QKeySequence("Ctrl+Shift+L"), this);
@@ -410,7 +418,10 @@ void WorkspaceArea::applyLayoutMode(bool sideBySide)
         }
     }
 
-    QTimer::singleShot(0, this, [this]() { styleAllTabBars(); });
+    QTimer::singleShot(0, this, [this]() {
+        styleAllTabBars();
+        tellAppInFront();
+    });
     syncWelcomeVisibility();
     updateQmlPluginActiveStates();
     emit dockLayoutChanged();
@@ -535,10 +546,7 @@ void WorkspaceArea::removePluginDock(const QString& name)
 
     QTimer::singleShot(0, this, [this]() {
         styleAllTabBars();
-        // Qt says nothing when a tab comes to the front because the one before it was removed.
-        for (const QTabBar* bar : findChildren<QTabBar*>()) {
-            if (!bar->isHidden()) tellActiveApp(bar);   // Qt keeps the bars that it does not need
-        }
+        tellAppInFront();
     });
     updateQmlPluginActiveStates();
     if (m_dockOrder.isEmpty() && m_welcomeDock) {
@@ -563,6 +571,7 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
 
     dock->show();
     dock->raise();
+    if (m_sideBySide) setActiveApp(moduleName);
     syncWelcomeVisibility();
 
     const QString tabText = dock->windowTitle();
@@ -750,7 +759,25 @@ void WorkspaceArea::tellActiveApp(const QTabBar* tabBar)
 {
     const int idx = tabBar->currentIndex();
     if (idx < 0 || tabBar->tabText(idx) == kTabBarSpacerName) return;
-    emit activeAppChanged(isWelcomeTab(tabBar, idx) ? QString() : moduleNameForTabText(tabBar->tabText(idx)));
+    setActiveApp(isWelcomeTab(tabBar, idx) ? QString() : moduleNameForTabText(tabBar->tabText(idx)));
+}
+
+// After a change that was no click on a tab: Qt says nothing when another tab comes to the front because the one before it was removed.
+void WorkspaceArea::tellAppInFront()
+{
+    if (m_sideBySide) {   // all are on the screen: the one before, or else the one that was opened last
+        if (!m_dockOrder.isEmpty()) setActiveApp(m_docks.contains(m_activeApp) ? m_activeApp : m_dockOrder.last());
+        return;
+    }
+    for (const QTabBar* bar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly)) {   // not those of an app
+        if (!bar->isHidden()) tellActiveApp(bar);   // Qt keeps the bars that it does not need
+    }
+}
+
+void WorkspaceArea::setActiveApp(QString name)
+{
+    m_activeApp = name;
+    emit activeAppChanged(name);
 }
 
 void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)

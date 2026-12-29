@@ -64,7 +64,8 @@ signals:
     void packageActivated(const QString& moduleName);
     void packageInstallRequested(const QString& moduleName);
     void showAllResultsRequested(const QString& typeValue, const QString& query);
-    // Emitted when the front-most dock changes (tab click, close, activate).
+    // Emitted when the front-most dock changes (tab click, close, activate;
+    // side by side also a click into another app), and when the layout does.
     // Empty string when no real dock is current (welcome page).
     void activeAppChanged(const QString& moduleName);
 
@@ -87,6 +88,8 @@ private:
     void updateQmlPluginActiveStates();
     void syncWelcomeVisibility();
     void tellActiveApp(const QTabBar* tabBar);
+    void tellAppInFront();
+    void setActiveApp(QString name);
     void clearWelcomeSearch();
     QString moduleNameForTabText(const QString& tabText) const;
     bool isWelcomeTab(const QTabBar* tabBar, int index) const;
@@ -105,5 +108,6 @@ private:
     QDockWidget*                m_welcomeDock = nullptr;
     QDockWidget*                m_tabBarSpacer = nullptr;
     bool                        m_sideBySide = false;
+    QString                     m_activeApp;   // what activeAppChanged said last
     QQuickWidget*               m_welcomeWidget = nullptr;
 };

@@ -40,6 +40,7 @@ SHIPPED = "openmetrics-ui"           # an app as its repository builds it
 SHIPPED_VIEW = "openmetrics_ui_view"
 PROBE_APP = "intents-probe-app"      # the test's own, in two versions with different contracts
 PROBE_VIEW = "intents_probe_view"
+PROBE_BLUE = "1f77b4"                # what it shows
 LINUX_ONLY = "linux-only-app"        # in the catalogue for Windows
 # The window's list of what runs is looked at every 2 s, and it takes three reloads: a start may be slower.
 HELD_BACK_S = 9.0
@@ -1186,6 +1187,38 @@ def test():
         asked = file_question()
         person.close(until(5, "a dialog once it is in front", file_dialogs)[0])
         assert file_answer(asked) == "CANCELLED"
+
+    if not WINDOWS:   # it needs the mouse
+        @step("side by side: the app that is clicked may ask for a file, and so may the one that stays when the other is closed")
+        def _():
+            def may_ask():
+                asked = file_question()
+                person.close(until(5, "a dialog", file_dialogs)[0])
+                assert file_answer(asked) == "CANCELLED"
+
+            def other_layout():
+                person.press(person.find(MAIN_WINDOW)[0], ["ctrl+shift+l"])
+                time.sleep(1)
+
+            open_app()
+            until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.3)
+            time.sleep(1)
+            other_layout()
+            x, y = until(10, "the probe's view beside the other", lambda: person.look_for(PROBE_BLUE, 93, 40), every=0.5)
+            other, close_other = (980, 1262) if x < 683 else (386, 669)
+            no_file()                    # the other was opened last
+            person.click(x, y + 100)
+            time.sleep(1)
+            may_ask()
+            person.click(other, y)
+            time.sleep(1)
+            no_file()
+            person.click(close_other, 36)
+            until(10, "the other is closed", lambda: not runs(SHIPPED_VIEW), every=0.3)
+            time.sleep(1)
+            may_ask()
+            other_layout()
+            may_ask()
 
     @step("the app whose tab comes to the front because the one before it is gone may ask for a file")
     def _():
