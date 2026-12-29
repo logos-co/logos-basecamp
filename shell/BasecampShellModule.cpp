@@ -20,6 +20,7 @@
 #include "../app/lcn/WorkerThreads.h"
 #include "../app/links/LinkUrl.h"
 #include "../app/links/LinkUrlInbox.h"
+#include "../app/utils/Frontmost.h"
 #include "../app/utils/HostProfile.h"
 #include "../app/views/FormBViewManager.h"
 #include "../app/views/IViewSurfaceHost.h"
@@ -327,7 +328,6 @@ private:
         m_layout->addWidget(w);
         w->show();
         m_loaded = m_wasLoaded = true;
-        if (m_formA) m_formA->setActiveView(m_viewModule, m_viewInstance);
         emit surfaceReady(m_appName, m_container);
     }
 
@@ -770,7 +770,6 @@ private:
         m_layout->addWidget(w);
         w->show();
         m_loaded = m_wasLoaded = true;
-        if (m_formB) m_formB->setActiveView(m_viewModule, m_viewInstance);
         emit surfaceReady(m_appName, m_container);
     }
 
@@ -1455,34 +1454,12 @@ private:
             connect(m_window->backend(), &MainUIBackend::currentVisibleAppChanged,
                     this, [this]() {
                         if (!m_window || !m_window->backend()) return;
-                        const QString vis = m_window->backend()->currentVisibleApp();
-                        m_activeAppId = vis;
-                        if (m_formB) {
-                            bool matched = false;
-                            for (const auto& kv : m_mountedViews) {
-                                if (kv.second.appId == vis) {
-                                    m_formB->setActiveView(kv.second.moduleName, kv.second.instanceId);
-                                    matched = true;
-                                    break;
-                                }
-                            }
-                            if (!matched) m_formB->clearActiveView();
-                        }
-#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
-                        if (m_formA) {
-                            bool matched = false;
-                            for (const auto& kv : m_mountedViews) {
-                                if (kv.second.appId == vis) {
-                                    m_formA->setActiveView(kv.second.moduleName, kv.second.instanceId);
-                                    matched = true;
-                                    break;
-                                }
-                            }
-                            if (!matched) m_formA->clearActiveView();
-                        }
-#endif
+                        m_activeAppId = m_window->backend()->currentVisibleApp();
+                        updateActiveView();
                         updateConsentForeground();
                     });
+            connect(m_window->backend(), &MainUIBackend::currentActiveSectionIndexChanged,
+                    this, &ShellWindowController::updateActiveView);
         }
 
         // 6. Start async S1 Runtime Control event subscriptions (`logos.runtime_control.*`)
@@ -1720,14 +1697,7 @@ private:
         m_mountedViews.emplace(key, mv);
 
         m_activeAppId = mv.appId;
-        if (m_formB) {
-            m_formB->setActiveView(moduleName, instanceId);
-        }
-#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
-        if (m_formA) {
-            m_formA->setActiveView(moduleName, instanceId);
-        }
-#endif
+        updateActiveView();
         // If externally started (not claimed by a FormASurfaceHost), dock into MainShellView directly.
         if (!m_claimedViews.contains(key) && m_window && m_window->backend()) {
             emit m_window->backend()->pluginWindowRequested(widget, mv.appId);
@@ -1748,6 +1718,7 @@ private:
             m_activeAppId.clear();
         }
         m_mountedViews.erase(it);
+        updateActiveView();
         updateConsentForeground();
     }
 
@@ -1760,6 +1731,29 @@ private:
                 QStringLiteral("App \"%1\" (%2) is not responding. You can stop it from Settings.")
                     .arg(moduleName, instanceId));
         }
+    }
+
+    // The view that the person looks at, a section's page or the workspace's front tab, has `Host.active` and may open a file
+    // dialog. No other does: not one that is mounted behind it, and not one that was left, for another section too.
+    void updateActiveView() {
+        const MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
+        const MountedView* view = nullptr;
+        for (const auto& kv : m_mountedViews) {
+            const QString& app = kv.second.appId;
+            if (backend && logos::isFrontmost(app, logos::defaultapps::sectionOf(app), backend->currentActiveSectionIndex(),
+                                              ShellSection::Workspace, backend->currentVisibleApp())) {
+                view = &kv.second;
+                break;
+            }
+        }
+        // Refused, as for a view that is just going: then nobody has it, and not the one before.
+        if (m_formB && !(view && m_formB->setActiveView(view->moduleName, view->instanceId))) m_formB->clearActiveView();
+#if defined(__linux__) && !defined(LOGOS_LINUX_FORM_B)
+        if (m_formA) {
+            if (view) m_formA->setActiveView(view->moduleName, view->instanceId);
+            else m_formA->clearActiveView();
+        }
+#endif
     }
 
     void updateConsentForeground() {
