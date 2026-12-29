@@ -574,7 +574,7 @@ void test_own_place() {
         linked(L"/J", second, end);
         linked(L"/J", first, second);
         give(hall, open);
-        assert(says(data(first), utf8(first) + " is a link, and the place that it names only leads on") && says(data(first), "Let it name " + utf8(end) + " itself"));
+        assert(says(data(first), utf8(first) + " is a link, and the place that it names only leads on") && says(data(first), "Let it name " + utf8(end) + " itself, or give that name with --user-dir."));
         assert(says(session(first), "Let it name " + utf8(end) + " itself") && says(session(first), "with --session-dir"));
         // The same end by a symbolic link: straight, from the folder that it is in, and through the second one.
         const fs::path symbolic = top / "symbolic";
@@ -596,6 +596,26 @@ void test_own_place() {
             std::cout << "[LEFT OUT] a link to a folder of another computer: this account cannot make or open one\n";
         }
         ::RemoveDirectoryW(symbolic.c_str());
+        // By a letter, which only this account gave out: for a folder of this computer, for one of another computer, and for a second link.
+        fs::remove(second);
+        linked(L"/J", second, tools);
+        const std::string itself = "Let it name " + utf8(end) + " itself";
+        struct { fs::path place; std::string ofData, ofSession; } const letters[] = {
+            {tools, "", ""}, {afar.parent_path(), "", "is a folder of another computer."}, {second, itself, itself}};
+        for (const auto& [place, ofData, ofSession] : letters) {
+            assert(::DefineDosDeviceW(0, drive.c_str(), place.c_str()));
+            const bool made = ::CreateSymbolicLinkW(symbolic.c_str(), (drive + L"\\end").c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) &&
+                              !logos::launcher::endOf(symbolic, unopened).empty();
+            const std::string saidOfData = data(symbolic), saidOfSession = session(symbolic);
+            ::RemoveDirectoryW(symbolic.c_str());
+            assert(::DefineDosDeviceW(DDD_REMOVE_DEFINITION, drive.c_str(), nullptr));
+            if (!made) {
+                std::cout << "[LEFT OUT] a link to a letter for " << utf8(place) << ": this account cannot make or open one\n";
+                continue;
+            }
+            assert(ofData.empty() ? saidOfData.empty() : says(saidOfData, ofData));
+            assert(ofSession.empty() ? saidOfSession.empty() : says(saidOfSession, ofSession));
+        }
         fs::remove(first);
         fs::remove(second);
         fs::remove(own);

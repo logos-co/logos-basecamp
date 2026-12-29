@@ -3,6 +3,7 @@
 #include "OwnFolder.h"
 #include "SystemText.h"
 
+#include <cwchar>
 #include <system_error>
 
 extern "C" {
@@ -90,8 +91,16 @@ bool namesItsEnd(const fs::path& link, const fs::path& end) {
     if (!said || (!symbolic && kind != IO_REPARSE_TAG_MOUNT_POINT) || from + length > got / sizeof(wchar_t)) return false;
     std::wstring name(is.data() + from, length);
     if (name.starts_with(L"\\??\\")) name[1] = L'\\';   // so the system writes "\\?\"
-    const fs::path to = symbolic && (is[8] & 1) ? link.parent_path() / name : fs::path(name);   // 1: from the folder that the link lies in
-    return isElsewhere(to) || (liesIn(to, end) && liesIn(end, to));
+    fs::path to = whole(symbolic && (is[8] & 1) ? link.parent_path() / name : fs::path(name));   // 1: from the folder that the link lies in
+    if (isElsewhere(to)) return true;   // what is on the way there is that computer's matter
+    // A letter can stand for a folder: of another computer, or by `subst` of this one. Nobody but this account and administrators gives it out.
+    if (const std::wstring letter = to.root_name().native(); !letter.empty()) {
+        if (::GetDriveTypeW((letter + L"\\").c_str()) == DRIVE_REMOTE) return true;
+        std::wstring stands(32768, L'\0');
+        stands.resize(::QueryDosDeviceW(letter.c_str(), stands.data(), static_cast<DWORD>(stands.size())) ? std::wcslen(stands.c_str()) : 0);
+        if (stands.starts_with(L"\\??\\")) to = fs::path(stands.substr(4)) / to.relative_path();   // of a disk it is "\Device\..."
+    }
+    return liesIn(to, end) && liesIn(end, to);
 }
 
 std::string mayBeOthers(const fs::path& which) { return "Other accounts of this computer may be able to change " + text(which); }
@@ -202,7 +211,7 @@ std::string faultOf(const Kept& kept, bool isEnd) {
     if (const std::string why = faultOf({end, kept.what, kept.option, end, kept.forLogosd}, true); !why.empty()) return why;
     if (!end.has_filename() || namesItsEnd(dir, end)) return "";   // of the top of a disk ownFolder has the words
     return cannot + text(dir) + " is a link, and the place that it names only leads on to another one, by a second link say. Let it name " + text(end) +
-           " itself, or choose another folder with " + kept.option + ".";
+           " itself, or " + (dir == named ? "give that name" : "choose another folder") + " with " + kept.option + ".";
 }
 
 }  // namespace

@@ -600,7 +600,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     or put an earlier one back. So a link above them is refused too, with the real folder's name: whoever can change the link could show
     Basecamp other data. The data's folder itself may be a link of the person's own (G1464); then the folders above its end are asked too,
     and the link has to name that end itself. If it leads on through a second link, whoever can change that one could let it lead elsewhere.
-    So it is refused with the real folder's name, also where only the names differ, as with a short name of the kind `PROGRA~1`.
+    So it is refused with the real folder's name. A letter that stands for a folder of another computer, or by `subst` for one of this one, is
+    taken, since nobody but this account and the computer's administrators can change what it stands for. A short name of the kind
+    `PROGRA~1` in the link is refused, and so is a way through a folder where a disk comes in, which is a link too.
     A folder of another computer is that computer's matter. All are asked once more after they are made.
   - A folder that carries a mark of another program (a reparse point that is no link) is refused for the package, the session, the data and the
     setup program. The core does not look into one, and whoever can change a folder can mark it, without any special right: so an open folder
