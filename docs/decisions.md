@@ -484,12 +484,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - An install that fails before that step takes back all that it made, in the uninstall's order: instances, configuration, grants, pins, and the
     package if this install added it. It used to leave them, and every new try was refused. If something cannot be taken back, or a crash cut
     the install off, the message names the way out, which is to uninstall the app.
-  - The shell keeps no list of its own. `logosd`'s and core's answers say what comes next (`shell/SharedWindowOpening.h`): a member before is
-    started; for one that is new to the running window, or that core refuses because the window's program "predates the group's current
-    definition", a notice says that the window has to restart. It asks when, not whether the app is trusted. "Not now" is the default.
+  - The shell keeps no list of its own. `logosd`'s and core's answers say what comes next (`shell/SharedWindowOpening.h`): the app is
+    started, and joins the running window [core G1477]. If the window's program cannot take it, `logosd` says `restart_required` [its G1478]
+    or core says that the program "predates the group's current definition", and a notice says that the window has to restart. It asks when,
+    not whether the app is trusted. "Not now" is the default.
+  - While another app is just leaving the window's program, core refuses a start for the moment. The shell asks again every half second for
+    12 s, since an app has 10 s to leave. After that either the app opens, or core says that the program cannot take it.
   - An app that the restart was for gets an error and no second notice, until it starts or fails for another reason.
-  - A start that the Module Loader ended is tried once more, since a new admission can overtake a start. Core answers such a start with
-    the state `error` and no reason, so the shell reads the class `loader-realization-failed` from the list of modules.
+  - A start that the Module Loader ended is tried once more. Core answers such a start with the state `error` and no reason, so the shell
+    reads the class `loader-realization-failed` from the list of modules. (A start that a new admission overtakes was the case it was made
+    for. Core decides that one again by itself since G1477.)
   - The install sheet says what an app in the window's program can do, on macOS and Linux Form B. On Windows it said so already, of the whole
     app. Its words are fixed by the build and not by the package, and the sheet grows before a line of them is hidden.
     It also names the key that signed the inspected package, which only the former question did.
@@ -498,12 +502,17 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   other: `logosctl module start` runs it in a program of its own, outside the window. Basecamp starts it only as a member.
 - **Condition for a release:** none that offers apps goes out without the new sheet. An app installed with `logosctl`, or by a build before this
   one, is admitted at its opening, and no sheet with these words was shown for it. No Basecamp on the new core has been released before.
-- **Limits.** An app that is new to a running window still needs the restart, which closes the other open apps. That goes when core takes a new member
-  into a running host (its own decision, G1477). The notice says that this is needed once for each app.
-- **Verification:** `store_order_test` (the order, a failing last step, a failure at each step before it), `tst_form_b_trusted_dialog` (every
-  answer of the opening, the notice), `tst_trusted_dialogs` (the sheet's words, and that all of them show), `b2-form-b-e2e-test` (six installs admit six views and start none; a view
-  that was taken out; a program that is older; the restart), `intents-form-b-e2e-test` (a person's "Not now" and "Restart window", and a daemon
-  that refuses), `b1-e2e-test` (three installs that fail at three steps, and one that goes through after them).
+- **Changed 2026-12-29, with core's G1477 and `logosd`'s G1478.** Before them an app that was new to a running window needed the restart, which
+  closes the other open apps, and the notice said that this is needed once for each app.
+- **Limits.** An app that has ended and could not leave the window's program keeps new apps out until the window restarts. With a `logosd` from
+  before G1478 every app that is new to the window asks for the restart, as before.
+- **Verification:** `store_order_test` (the order, a failing last step, a failure at each step before it), `tst_form_b_trusted_dialog`
+  (every answer of the opening, the notice),
+  `tst_trusted_dialogs` (the sheet's words, and that all of them show), `b2-form-b-e2e-test` (six installs admit six views and start none; a view
+  that was taken out; six apps that are new to the running window open in it, and the open ones stay; the restart), `intents-form-b-e2e-test`
+  (the same in a window with a person; a daemon that refuses; and "Not now" and "Restart window" with a daemon's answer that is changed on its
+  way, since a real window takes the app), `launcher_own_rules_apps.py` (the same on macOS), `b1-e2e-test` (three installs
+  that fail at three steps, and one that goes through after them).
 - **Status:** built.
 
 ### G1479: Basecamp comes without apps, and they are in an offline catalogue

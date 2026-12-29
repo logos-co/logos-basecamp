@@ -86,9 +86,8 @@ void testWindowRestartDialog() {
     assert(heading && heading->textFormat() == Qt::PlainText && body && body->textFormat() == Qt::PlainText);
     assert(heading->text() == QStringLiteral("Restart the window to open \"<b>storage</b>\"?"));
     assert(body->text() == QStringLiteral(
-        "Logos Basecamp's window has to restart before this app can open for the first time. That is needed only once for each app you "
-        "install. The window closes with all open apps, then comes back and opens this app. If it is not back within a minute, start Logos "
-        "Basecamp again."));
+        "Logos Basecamp's window cannot take in another app until it has restarted. The window closes with all open apps, then comes back "
+        "and opens this app. If it is not back within a minute, start Logos Basecamp again."));
     // It asks for no trust: the install did.
     for (const QLabel* label : dlg.findChildren<QLabel*>()) assert(!label->text().contains(QStringLiteral("trust"), Qt::CaseInsensitive));
 
@@ -127,10 +126,11 @@ void testOpeningInTheSharedWindow() {
     using logos::shell::SharedWindowOpening;
     const std::string older = "running Module Host for host group ui predates the group's current definition";
 
-    // Let in just now: the running program does not have it yet. With no program running it can start.
-    assert(SharedWindowOpening().admitted(false, true) == OpeningStep::NeedsRestart);
+    // Let in just now: the running program takes it, or no program runs. If it cannot, only a restart helps.
     assert(SharedWindowOpening().admitted(false, false) == OpeningStep::Start);
-    // A member before: `restart_required` says only that the window runs, and a restart for that would never end.
+    assert(SharedWindowOpening().admitted(false, true) == OpeningStep::NeedsRestart);
+    // A member before: core says at the start whether the program can take it. An older logosd says `restart_required` whenever the
+    // window runs, and a restart for that would never end.
     assert(SharedWindowOpening().admitted(true, true) == OpeningStep::Start);
 
     // Core decides at the start.
@@ -140,7 +140,7 @@ void testOpeningInTheSharedWindow() {
     assert(plain.started(false, "execution in host group ui is not authorised") == OpeningStep::Failed);
     assert(plain.started(false, "") == OpeningStep::Failed);
 
-    // The group changed while the start was on its way: once more, and only once.
+    // The Module Loader ended the start: once more, and only once.
     SharedWindowOpening again;
     assert(again.started(false, "loader-realization-failed") == OpeningStep::StartAgain);
     assert(again.started(false, "loader-realization-failed") == OpeningStep::Failed);
@@ -148,6 +148,27 @@ void testOpeningInTheSharedWindow() {
     SharedWindowOpening olderThen;
     assert(olderThen.started(false, "loader-realization-failed") == OpeningStep::StartAgain);
     assert(olderThen.started(false, older) == OpeningStep::NeedsRestart);
+
+    // Core takes nobody new in while another app is just leaving [G1477]: the same start again, longer than an app may take to leave.
+    using logos::shell::groupIsBusy;
+    const std::string leaving = "a member of host group ui is stopping";
+    const std::string noAnswer = "the authorization of a member of host group ui could not be asked for again";
+    const std::string stale = "the decisions on the members of its host group kept going stale";
+    static_assert(logos::shell::kTryEveryMs * logos::shell::kMostTries > 10'000 && logos::shell::kTryEveryMs * logos::shell::kMostTries < 20'000);
+    SharedWindowOpening busy;
+    for (int i = 0; i < logos::shell::kMostTries; ++i)
+        assert(busy.started(false, i % 3 == 0 ? leaving : i % 3 == 1 ? noAnswer : stale) == OpeningStep::TryAgainSoon);
+    assert(busy.started(false, leaving) == OpeningStep::Failed);
+    // Each answer counts for itself: it opens, it could not leave after all, or something else is wrong.
+    const std::map<std::string, OpeningStep> next{{"", OpeningStep::Wait}, {older, OpeningStep::NeedsRestart}, {"initialization-failed", OpeningStep::Failed}};
+    for (const auto& [why, step] : next) {
+        SharedWindowOpening then;
+        assert(then.started(false, leaving) == OpeningStep::TryAgainSoon && then.started(why.empty(), why) == step);
+    }
+    // Not these: an app that cannot leave, and what core says about the app itself.
+    for (const char* why : {"running Module Host for host group ui predates the group's current definition, and its member x cannot leave it",
+                            "execution in host group ui is not authorised", "the module instance is stopping", "the Runtime is shutting down", ""})
+        assert(!groupIsBusy(why));
 
     // The window has just restarted for this app, so nobody is asked for the same again.
     SharedWindowOpening after(true);
@@ -157,7 +178,8 @@ void testOpeningInTheSharedWindow() {
     // That holds until the app starts or fails for another reason. Another try or the same refusal does not end it.
     using logos::shell::endsTheRestart;
     assert(endsTheRestart(OpeningStep::Wait) && endsTheRestart(OpeningStep::Failed));
-    for (const OpeningStep step : {OpeningStep::Start, OpeningStep::StartAgain, OpeningStep::NeedsRestart, OpeningStep::RestartInVain})
+    for (const OpeningStep step : {OpeningStep::Start, OpeningStep::StartAgain, OpeningStep::TryAgainSoon, OpeningStep::NeedsRestart,
+                                   OpeningStep::RestartInVain})
         assert(!endsTheRestart(step));
 
     // How a start that failed is told from one that went well: by the state in its answer.

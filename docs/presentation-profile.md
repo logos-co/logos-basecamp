@@ -103,14 +103,14 @@ Basecamp ships two coexisting Linux builds:
   accepts no package default for `qt_view.config` [SPEC CONFIGURATION l.134], and `ViewPackageVerifier` refuses a
   view package that declares one.
 - On Form B platforms (macOS, Windows, and Linux Form B), the install of an app records its view as a member of `ui`
-  via `admit-group-member` [G1476]. A window that was started before that takes the app only after a restart of the `ui` host group, which
-  `logosd` makes (`stop-group` with `start_again`, G1474), leaving running backend modules untouched. Upgrading a view needs no host
+  via `admit-group-member` [G1476], and the running window takes it [G1477]. Only if an app that has ended could not leave the window's
+  program, `ui` has to restart first, which `logosd` does (`stop-group` with `start_again`, G1474), leaving running backend modules untouched. Upgrading a view needs no host
   group restart, since each installed version has its own folder.
 
 ## 3. The trusted dialogs [G1179]
 
 - **Which:** approvals of grants and permissions; install, upgrade, and uninstall confirmations; the Form B notice that
-  the window has to restart for a new app (`WindowRestartDialog`), which asks for no trust; secret prompts (`consent_prompt`);
+  the window has to restart before it can take an app (`WindowRestartDialog`), which asks for no trust; secret prompts (`consent_prompt`);
   the file picker and the save dialog (profile §8); the intents chooser.
 - **Secret prompts** are the shell's provider of the `consent_prompt` interface contract (`logos-ui-contracts`,
   `docs/CONSENT-PROMPT.md`): a backend asks, the shell shows, and the secret goes back to that backend only, in a

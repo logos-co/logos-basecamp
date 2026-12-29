@@ -1,6 +1,6 @@
 """The person's own access rules for an app: while it is there, gone, back, another version, or another publisher's. Run by
-nix/launcher-end-test.nix with the apps of nix/own-rules-apps.nix, and by hand on macOS, where no app is opened to the
-end; `b3sum` is needed.
+nix/launcher-end-test.nix with the apps of nix/own-rules-apps.nix, and by hand on macOS, where the apps open in the
+window's own program; `b3sum` is needed.
 
     python3 -I launcher_own_rules_apps.py <Basecamp package> <work directory> <the apps' directory> <b1_store_driver>"""
 
@@ -134,12 +134,6 @@ def shell_said(session, words):
 
 
 def opens(session, backend=BACKEND):
-    if sys.platform == "darwin":   # there the window may be older than the app, and a person is asked for its restart
-        before = shell_said(session, "of your rules is for " + NAME)
-        clicks(session)
-        time.sleep(3)
-        assert shell_said(session, "of your rules is for " + NAME) == before, "the app is held back"
-        return
     clicks(session)
     until(40, "the app opens", lambda: of(session, VIEW)["state"] == "ready" and of(session, backend)["state"] == "ready", every=0.5)
 
@@ -471,7 +465,7 @@ def test():
             with running(session, APP):
                 remove(session, FIRST)
 
-    @step("an app that is new to the window: logosd starts the window again, and that one opens the app [G1474]")
+    @step("an app that is new to the window opens in the running one [G1477]")
     def _(session):
         prepared(session)
         with running(session, APP):
@@ -480,23 +474,11 @@ def test():
             if not window():
                 print("   no app shares the window's program in this package")
                 return
+            host = window()["host_pid"]
             install(session, FIRST)
-            due = NAME + " opens after a restart of the window"
-            clicks(session)
-            until(30, "the notice", lambda: shell_said(session, due) == 1, every=0.3)
-            # No person is here for the notice. After "Restart window" the shell does these two things.
-            app, host = NAME.encode(), window()["host_pid"]
-            loads = f'Loading UI module: "{NAME}"'
-            before = shell_said(session, loads)
-            with open(session.dir + "/open-after-restart.cbor", "xb", opener=lambda f, flags: os.open(f, flags, 0o600)) as f:
-                f.write(b"\xa2\x63app" + bytes([0x60 + len(app)]) + app + b"\x65at_ms\x1b" + int(time.time() * 1000).to_bytes(8, "big"))
-            answer = result(session, "group", "stop", "ui", "--start-again")
-            assert answer["started_again"] and not answer["forced"], answer
-            assert window()["host_alive"] and window()["host_pid"] != host, window()
-            until(40, "the new window opens the app", lambda: shell_said(session, loads) == before + 1, every=0.3)
-            until(40, "its modules run", lambda: all(of(session, m)["state"] == "ready" for m in (VIEW, BACKEND)), every=0.3)
-            assert shell_said(session, due) == 1, "the new window asks for the same restart"
-            assert not os.path.exists(session.dir + "/open-after-restart.cbor")
+            opens(session)
+            assert window()["host_alive"] and window()["host_pid"] == host, window()
+            assert shell_said(session, NAME + " opens after a restart of the window") == 0, "the notice"
 
 
 if __name__ == "__main__":

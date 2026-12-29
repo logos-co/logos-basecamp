@@ -616,6 +616,16 @@ private:
             qWarning().noquote() << "basecamp_shell:" << m_appName << "is started once more after:" << why;
             m_runtime->startModuleAsync(m_viewInstance, startAnswered());
             return;
+        case OpeningStep::TryAgainSoon:
+            qInfo().noquote() << "basecamp_shell:" << m_appName << "waits a moment:" << why;
+            QTimer::singleShot(logos::shell::kTryEveryMs, this, [this]() {
+                if (!m_runtime) return;
+                // What the view is by now: core may have started it by itself, and each refusal gives it a new revision.
+                m_runtime->refreshModulesAsync([self = QPointer<FormBSurfaceHost>(this)](bool) {
+                    if (self && self->m_container && !self->m_wasLoaded) self->startView();   // not closed meanwhile
+                });
+            });
+            return;
         case OpeningStep::NeedsRestart: askToRestart(); return;
         case OpeningStep::RestartInVain:
             fail(QStringLiteral("%1 did not open, although Logos Basecamp's window was restarted for it. Quit Logos Basecamp and start it "
@@ -695,6 +705,18 @@ private:
         });
     }
 
+    // With its answer to `m_opening`. A view that does not start at all goes with this surface (PluginLoader), whose end stops it: so
+    // the Runtime does not start it later by itself, after the person has read that it did not start.
+    void startView() {
+        if (!m_runtime) return;
+        const auto rec = m_runtime->findByInstance(m_viewInstance);
+        if (rec && rec->state == QLatin1String("error")) {
+            m_runtime->recoverModuleAsync(m_viewInstance, startAnswered());
+        } else {
+            m_runtime->startModuleAsync(m_viewInstance, startAnswered());
+        }
+    }
+
     void startAdmittedView() {
         if (!m_runtime || !m_formB) return;
         if (m_onClaimed) m_onClaimed(m_appName, m_viewModule, m_viewInstance, m_backendModule, m_backendInstance);
@@ -707,12 +729,7 @@ private:
         if (!m_backendInstance.isEmpty()) {
             m_runtime->startModuleAsync(m_backendInstance);
         }
-        const auto rec = m_runtime->findByInstance(m_viewInstance);
-        if (rec && rec->state == QLatin1String("error")) {
-            m_runtime->recoverModuleAsync(m_viewInstance, startAnswered());
-        } else {
-            m_runtime->startModuleAsync(m_viewInstance, startAnswered());
-        }
+        startView();
 
         QPointer<FormBSurfaceHost> self(this);
         QTimer::singleShot(30000, this, [self]() {

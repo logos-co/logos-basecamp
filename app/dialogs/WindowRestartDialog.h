@@ -1,5 +1,6 @@
 #pragma once
-// WindowRestartDialog.h: says that an app opens only once Logos Basecamp's window has restarted, and asks when [G1476].
+// WindowRestartDialog.h: says that an app opens only once Logos Basecamp's window has restarted, and asks when [G1476]. The running
+// window takes new apps [G1477], so this comes only when it cannot: an app that has ended could not leave the window's program.
 // The app is installed and may share the window already, so this asks for no trust. It is a trusted dialog all the same,
 // since a view in the window's program must not answer it (`G1263`, `O15`). "Not now" is the default button; shown strictly
 // via `open()` (NEVER `exec()`).

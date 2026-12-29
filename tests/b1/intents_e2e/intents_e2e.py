@@ -31,13 +31,14 @@ if WINDOWS:
 EXE = ".exe" if WINDOWS else ""
 CONFIG = os.path.join(SESS, "daemon-config.cbor")
 STORE = SESS + "/state/local-store/"
-# Form B: every view in the shell's own process, and one that was installed since the process began only after a restart.
+# Form B: every view in the shell's own process.
 FORM_B = WINDOWS or not os.path.exists(PACKAGE + "/bin/lcn-qt-view-host")
 
 APPS, PACKAGES, PROBE = "app_manager_ui_backend", "package_manager_ui_backend", "intents_probe_backend"
 SHIPPED = "openmetrics-ui"           # an app as its repository builds it
 SHIPPED_VIEW = "openmetrics_ui_view"
 PROBE_APP = "intents-probe-app"      # the test's own, in two versions with different contracts
+PROBE_VIEW = "intents_probe_view"
 LINUX_ONLY = "linux-only-app"        # in the catalogue for Windows
 # The window's list of what runs is looked at every 2 s, and it takes three reloads: a start may be slower.
 HELD_BACK_S = 9.0
@@ -188,7 +189,7 @@ def open_managers():
 
 # ── the person ──────────────────────────────────────────────────────────────
 
-RESTART = "Restart Window"   # Form B's notice about a new app
+RESTART = "Restart Window"   # Form B's notice about an app that the running window cannot take
 MAIN_WINDOW = "Logos Basecamp"
 
 
@@ -424,11 +425,14 @@ def settled(manager, name):
 # ── Form B: an installed app in the shell's own process ─────────────────────
 
 class Admissions:
-    """Stands on logosctl's socket before the daemon, keeps each admission that the shell asks for, and
-    changes the contents' root of the first `spoil` of them on the way."""
+    """Stands on logosctl's socket before the daemon, and keeps each admission that the shell asks for. `spoil`: the contents' root
+    that is changed in the first of them on the way. `older`: every answer says that the window has to restart for it."""
 
-    def __init__(self, root, spoil):
-        self.seen, self.spoil, self.root = [], spoil, root
+    # {"restart_required": false}, and with true
+    TAKEN = b"\x70restart_required\xf4", b"\x70restart_required\xf5"
+
+    def __init__(self, spoil=None, older=False):
+        self.seen, self.spoil, self.older = [], spoil, older
         self.path = SESS + "/run/logosctl.sock"
         os.rename(self.path, self.path + ".daemon")
         self.server = socket.socket(socket.AF_UNIX)
@@ -455,8 +459,10 @@ class Admissions:
                 if look and b"admit-group-member" in body:
                     self.seen.append(decode(body)[0]["command"])
                     if self.spoil:
-                        self.spoil -= 1
-                        body = body.replace(self.root, self.root[::-1])
+                        body = body.replace(self.spoil, self.spoil[::-1])
+                        self.spoil = None
+                if self.older and not look:
+                    body = body.replace(*self.TAKEN)
                 b.sendall(head + body)
         except OSError:
             pass
@@ -466,7 +472,10 @@ class Admissions:
             except OSError:
                 pass
 
-    def close(self):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
         os.rename(self.path + ".daemon", self.path)
         time.sleep(0.2)
         self.server.close()
@@ -476,8 +485,8 @@ def window_group():
     return next(g for g in must("group", "ls")["groups"] if g["name"] == "ui")
 
 
-def signer_and_root():
-    record = next(p for p in must("package", "list")["packages"] if p["identity"]["package"] == SHIPPED)
+def signer_and_root(app):
+    record = next(p for p in must("package", "list")["packages"] if p["identity"]["package"] == app)
     return record["signer"]["public_key"], record["manifest_commitment"]["value_root"]
 
 
@@ -487,41 +496,51 @@ def admitted():
 
 def let_in_by_the_install():
     """The yes to the install was the consent: the app's view may share the window, and nothing was started."""
-    signer, _ = signer_and_root()
+    signer, _ = signer_and_root(SHIPPED)
     assert signer == open(CATALOG + "/pubkey.hex").read().strip(), signer
     assert admitted() == [(SHIPPED_VIEW, signer)] and not runs(SHIPPED_VIEW), window_group()
 
 
-def let_in_by_its_opening():
+def opens_by_itself(daemon):
     """An app without its admission, as an install leaves it that could not reach the daemon. Its opening asks for it by the
-    installed signer and contents, and what the daemon refuses restarts nothing."""
-    signer, root = signer_and_root()
-    must("group", "remove", "ui", SHIPPED_VIEW, "--signer", signer)
-    assert admitted() == [], window_group()
-    daemon = Admissions(bytes.fromhex(root), spoil=1)
-    try:
-        open_app()                          # for other contents than the installed ones: the daemon refuses
-        until(10, "an admission", lambda: daemon.seen)
-        time.sleep(2)
-        assert admitted() == [] and not runs(SHIPPED_VIEW) and not sheets(RESTART), window_group()
-        shown(RESTART, "the notice", open_app())
-        assert len(daemon.seen) == 2, daemon.seen
-    finally:
-        daemon.close()
+    installed signer and contents, and what the daemon refuses starts and restarts nothing. The time of the opening that went well."""
+    signer, root = signer_and_root(SHIPPED)
+    open_app()                              # for other contents than the installed ones: the daemon refuses
+    until(10, "an admission", lambda: daemon.seen)
+    time.sleep(2)
+    assert admitted() == [] and not runs(SHIPPED_VIEW) and not sheets(RESTART), window_group()
+    start = open_app()
+    until(20, "the second admission", lambda: len(daemon.seen) == 2)
     for asked in daemon.seen:
         print("   asked of the daemon:", {k: v.hex() if isinstance(v, bytes) else v for k, v in asked.items()})
         assert (asked["module"], asked["signer"].hex(), asked["expected_manifest_root"].hex()) == (SHIPPED_VIEW, signer, root)
-    assert admitted() == [(SHIPPED_VIEW, signer)], window_group()
-    answer(RESTART, "no")
+    return start
+
+
+def opens_in_the_running_window():
+    """An app that is new to the window opens in it [G1477]: no notice, the same program, and what is open stays open."""
+    host, open_before = window_group()["host_pid"], {i for i, m in modules().items() if m["state"] == "ready"}
+    signer, root = signer_and_root(SHIPPED)
+    if WINDOWS:   # Python has no AF_UNIX there, so nobody can listen to what the daemon is asked
+        start = open_app()
+    else:
+        must("group", "remove", "ui", SHIPPED_VIEW, "--signer", signer)
+        assert admitted() == [], window_group()
+        with Admissions(spoil=bytes.fromhex(root)) as daemon:
+            start = opens_by_itself(daemon)
+    until(20, SHIPPED_VIEW + " starts", lambda: shipped_state() != "unloaded", every=0.05)
+    soon("the start", start)
+    until(30, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW), every=0.2)
+    ui = window_group()
+    assert ui["host_pid"] == host and not sheets(RESTART), ui
+    assert admitted() == [(SHIPPED_VIEW, signer)] and SHIPPED_VIEW in [m["module"] for m in ui["live_members"]], ui
+    assert open_before <= {i for i, m in modules().items() if m["state"] == "ready"}, modules()
 
 
 @contextlib.contextmanager
 def nobody_helps():
     """logosd alone starts the window again [G1474]. A program of the package that starts it too can be too early: logosd then ends the
     new window for the old one, now and then. So here the package's own program only notes that it was asked for."""
-    if WINDOWS:   # the package is the real one, and core ends such a program with the window
-        yield
-        return
     program, note = APP + "/bin/LogosBasecamp", os.path.join(WORK, "asked-for-help")
     os.rename(program, program + ".away")
     try:
@@ -534,33 +553,34 @@ def nobody_helps():
 
 
 def opens_after_a_restart():
-    """A new app and the window that is older than it: "Not now" leaves everything as it is, "Restart window" opens the app."""
-    host = window_group()["host_pid"]
-    shown(RESTART, "the notice", open_app())
-    person.picture(os.path.join(WORK, "notice.png"))
-    answer(RESTART, "no")
-    time.sleep(1)
-    assert window_group()["host_pid"] == host and not runs(SHIPPED_VIEW), window_group()
-    if not WINDOWS:   # Python has no AF_UNIX there, so nobody can listen to what the daemon is asked
-        let_in_by_its_opening()
-        assert window_group()["host_pid"] == host, "the window was started again without a yes"
+    """The notice, which comes when the running window cannot take an app: "Not now" leaves everything as it is, "Restart window" opens
+    the app. A real window takes this one, so the daemon's answer is changed on its way, to what a logosd before G1478 said."""
+    host, (signer, _) = window_group()["host_pid"], signer_and_root(PROBE_APP)
 
-    again = "host-group: stop-group ui started shell again"
-    before = shell_log().count(again)
-    with nobody_helps():
-        shown(RESTART, "the notice", open_app())
+    def opened():
+        must("group", "remove", "ui", PROBE_VIEW, "--signer", signer)   # else no admission is asked for
+        start = time.monotonic()
+        link("basecamp://app/" + PROBE_APP)
+        shown(RESTART, "the notice", start)
+
+    with Admissions(older=True), nobody_helps():
+        opened()
+        person.picture(os.path.join(WORK, "notice.png"))
+        answer(RESTART, "no")
+        time.sleep(1)
+        assert window_group()["host_pid"] == host and runs(SHIPPED_VIEW) and not runs(PROBE_VIEW), window_group()
+
+        again = "host-group: stop-group ui started shell again"
+        before = shell_log().count(again)
+        opened()
         answer(RESTART, "yes")
         until(60, "the app in the window that was started again",
-              lambda: (g := window_group())["host_alive"] and g["host_pid"] != host and runs("basecamp_shell") and runs(SHIPPED_VIEW), every=0.3)
+              lambda: (g := window_group())["host_alive"] and g["host_pid"] != host and runs("basecamp_shell") and runs(PROBE_VIEW), every=0.3)
     until(20, "logosd says that it started the window", lambda: shell_log().count(again) == before + 1, every=0.3)
     ui = window_group()
-    assert admitted() == [(SHIPPED_VIEW, signer_and_root()[0])], ui
-    assert SHIPPED_VIEW in [m["module"] for m in ui["live_members"]] and not sheets(RESTART), ui
+    assert (PROBE_VIEW, signer) in admitted() and PROBE_VIEW in [m["module"] for m in ui["live_members"]] and not sheets(RESTART), ui
     shown_again = time.monotonic()
     until(30, "the window", lambda: person.find(MAIN_WINDOW))
-    if WINDOWS:   # Windows decides it, so it is told and not asked for [G1474]
-        time.sleep(2)
-        print("   the window that was started again is", "in front" if person.is_in_front(person.find(MAIN_WINDOW)[0]) else "NOT in front", flush=True)
     print(f"   its window is there {time.monotonic() - shown_again:.1f} s after the app runs")
     open_managers()   # the window that was started again has only the app open
 
@@ -811,8 +831,8 @@ def test():
     @step("App Manager: Open starts the app")
     def _():
         assert shipped_state() == "unloaded", shipped_state()
-        if FORM_B:   # not in a window that is older than the app
-            opens_after_a_restart()
+        if FORM_B:
+            opens_in_the_running_window()
         else:
             start = open_app()
             until(20, SHIPPED_VIEW + " starts", lambda: shipped_state() != "unloaded", every=0.05)
@@ -847,6 +867,15 @@ def test():
         answer("Install", "yes")
         assert settled(PACKAGES, PROBE_APP)[0] == 2, row(PACKAGES, PROBE_APP)
         until(30, "installed", lambda: any(m["module"] == PROBE for m in modules().values()), every=0.5)
+
+    if FORM_B and not WINDOWS:   # Python has no AF_UNIX there, so nobody can change the daemon's answer
+        @step("an app that the running window cannot take: \"Not now\" changes nothing, \"Restart window\" opens it")
+        def _():
+            opens_after_a_restart()
+            for module in (PROBE_VIEW, PROBE):   # its backend is what the next steps ask, without a window
+                must("module", "stop", module)
+            open_app()
+            until(30, SHIPPED_VIEW + " runs in the new window", lambda: runs(SHIPPED_VIEW), every=0.2)
 
     @step("an installed app may neither register nor ask for a confirmation, and has no intent it did not declare")
     def _():
@@ -963,7 +992,7 @@ def test():
         host = window_group()["host_pid"] if FORM_B else None
         open_app()
         until(60, SHIPPED_VIEW + " runs", lambda: runs(SHIPPED_VIEW) and runs("basecamp_shell"), every=0.3)
-        if FORM_B:   # this window is younger than the install: no notice, and no restart
+        if FORM_B:
             assert window_group()["host_pid"] == host and not sheets(RESTART), window_group()
 
     if WINDOWS:

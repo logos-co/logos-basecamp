@@ -147,8 +147,8 @@ Every desktop build has the two managers built in. The other apps are in the off
   - In **Form A**, embeds Wayland surfaces received by `FormACompositor` over the Runtime-created `"surface"`
     socketpair and enforces `wl_shm` `SIGBUS` handling and trusted-dialog keyboard focus revocation.
   - In **Form B**, queries `getExecutionSummaryPackageAsync` (fail-closed) and `queryUiGroupAsync`, runs `D2`
-    `admit-group-member` for an installed view that is no member yet (G1476), shows `WindowRestartDialog` where the running window is
-    older than the app, has `logosd` restart it (`stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
+    `admit-group-member` for an installed view that is no member yet (G1476), shows `WindowRestartDialog` where the running window
+    cannot take the app (G1478), has `logosd` restart it (`stop-group` with `start_again`, G1474), and attaches/detaches in-process surfaces synchronously
     (`Qt::DirectConnection`) before releasing `FormBSurfaceHandle`.
 - **`ViewPackageVerifier`, `StoreOrder`, `UninstallOrder`:** Validates Q5 `.lgx` packages prior to installation
   (format-1 stub hash, `QmlChecker`, refusal of package defaults for `qt_view.config`) and performs confirmed installs

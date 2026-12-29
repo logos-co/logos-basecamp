@@ -2,7 +2,8 @@
 # server, a person's answers from that server's keyboard, both managers, an app as its repository builds
 # it, and an app of the test's own that asks for what it may not. The steps are in
 # tests/b1/intents_e2e/intents_e2e.py. With Form B's package the same steps also show that the install lets
-# the app into the window, and the notice about the restart, its "Not now" and its "Restart window".
+# the app into the window and that it opens in the running one, and the notice for an app that the window
+# cannot take, its "Not now" and its "Restart window".
 { pkgs
 , src
 , catalog

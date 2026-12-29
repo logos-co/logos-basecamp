@@ -80,7 +80,7 @@ Basecamp has a single runtime unit: the **Logos module**, supervised by `logosd`
      `basecamp_shell` and the view host a `"surface"` socketpair.
    - On **Form B** (macOS, Windows, Linux Form B), the approved install admits the view to the `"ui"` host group, and its
      sheet says what an app in the window's program can do. `basecamp_shell` admits an installed view that is no member yet
-     when it is opened. If the running window is older than the app, it asks for a restart (`WindowRestartDialog`) and
+     when it is opened. The running window takes the app. If it cannot, `basecamp_shell` asks for a restart (`WindowRestartDialog`) and
      relaunches only the `"ui"` host group while `logosd` and backends stay running.
 3. **Active Interaction:** QML interacts with `<app>_backend` strictly through `Logos.View 1.0` (`Backend` properties,
    async `ViewCall` methods, `ViewListModel` snapshot+delta lists) and with shell-mediated host services (`Host`
