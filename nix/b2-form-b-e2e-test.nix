@@ -4,11 +4,11 @@
 #   - ONE shared `lcn-qt-host --group ui` process running `basecamp_shell` + built-in & admitted Q5 views
 #   - Backends remain `"sandbox"`-placed (`NoNewPrivs=1`, `Seccomp=2`), while Q5 views pin `"process"` (`LFB-C1`)
 #   - An install admits the app's view to `"ui"`, and starts nothing [G1476]
-#   - Runtime negative controls: a view whose admission was taken away is not in `"ui"` until the app is opened, and logosd
-#     REFUSES to start an admitted view in a program that is older. The shell says of both that a restart is due
-#   - A restart of `"ui"` by logosd, as the window asks for it [G1474], brings up all admitted Q5 views in ONE PID
-#     What this does not show: a person's answers. The notice about the restart, its "Not now" and its
-#     "Restart window" are in intents-form-b-e2e-test.
+#   - Runtime negative control: a view whose admission was taken away is not in `"ui"` until the app is opened
+#   - An app that is new to the running window opens in it [G1477, G1478]: all admitted Q5 views come up in the ONE PID that ran
+#     before their installs, and a view that is open stays open while the others join
+#   - A restart of `"ui"` by logosd, as the window asks for it [G1474], opens the app that the window before it was asked for
+#     What this does not show: the notice about a restart, which is due only when the running program can take nobody new
 #   - Live `G327` remote-mode refusal + live `O4` `consent_prompt` on BOTH `logos-delivery-demo` & `logos-lez-wallet-ui`
 #   - Clean LIFO uninstall of all 6 user Q5 apps + zero orphan processes on shutdown.
 { pkgs
@@ -192,19 +192,22 @@ pkgs.runCommand "logos-basecamp-b2-form-b-e2e-test" {
     done
   }
 
-  shell_said() { cat "$SESS/logs/"* 2>/dev/null | grep -acF "basecamp_shell: $1" || true; }
-
-  wait_shell_says() {
-    for _ in $(seq 1 80); do
-      if [ "$(shell_said "$1")" -gt 0 ]; then return 0; fi
-      sleep 0.25
-    done
-    echo "FAIL: the shell does not say: $1"
-    exit 1
+  # No app may need a restart of the window, neither before nor after one that this test asks for.
+  assert_no_restart_due() {
+    if [ "$(cat "$SESS/logs/"* 2>/dev/null | grep -aF "basecamp_shell: " | grep -acE "opens after a restart of the window|did not open, although" || true)" -ne 0 ]; then
+      echo "FAIL: the shell asks for a restart of the window"
+      grep -ahF "basecamp_shell: " "$SESS/logs/"* | tail -n 20
+      exit 1
+    fi
   }
 
-  # What the shell says of an app that it cannot open in this window.
-  wait_restart_due() { wait_shell_says "$1 opens after a restart of the window"; }
+  wait_ready() { "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait "$1" --instance "$2" --state ready; }
+
+  # The state of $2 of module $1 with its revision, which every change of the state raises.
+  run_of() {
+    "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module ls --module "$1" |
+      jq -er --arg i "$2" '.result.modules[] | select(.instance == $i) | "\(.state) \(.execution.revision)"'
+  }
 
   # What a window leaves for the next one in the session's folder (ReopenApp.h).
   leave_to_reopen() {
@@ -232,25 +235,6 @@ PY
       sleep 0.25
     done
     jq -e '.status == "ok" and .result.accepted == true' <<< "$out" >/dev/null || { echo "FAIL: open_link $1: $out"; exit 1; }
-  }
-
-  # logosd refuses to start $2 of module $1, with the words $3.
-  assert_not_started() {
-    local out rc
-    set +e
-    out=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module start "$1" --instance "$2" 2>&1)
-    rc=$?
-    set -e
-    echo "   module start $2: exit $rc: $out"
-    [ "$rc" -ne 0 ] || { echo "FAIL: logosd started $2"; exit 1; }
-    grep -qF -- "$3" <<< "$out" || { echo "FAIL: another refusal than: $3"; exit 1; }
-    assert_unloaded "$1" "$2"
-  }
-
-  assert_unloaded() {
-    local out
-    out=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module status "$1" --instance "$2")
-    [ "$(jq -r .result.state <<< "$out")" = unloaded ] || { echo "FAIL: $2 is not unloaded: $out"; exit 1; }
   }
 
   # Host group `ui` admits exactly the six user views, each by the signer of its package, and none of them runs in it.
@@ -497,40 +481,22 @@ PY
   if (assert_six_admitted_none_live) 2>/dev/null; then echo "FAIL: lez_wallet_ui_view is still in the group"; exit 1; fi
   echo "  [OK] Negative control A passed: lez_wallet_ui_view is out of the group"
 
-  # [G1476] Opening the app admits it again, without a question of trust. The running program is older than that, so the shell
-  # says that the window has to restart, and starts nothing.
+  # [G1476, G1477, G1478] Opening the app admits it again, without a question of trust, and the running program takes it in.
+  LEZ_BACK="''${INSTALLED_BACK[logos-lez-wallet-ui]}"
   open_app_link logos-lez-wallet-ui
-  wait_restart_due logos-lez-wallet-ui
-  assert_six_admitted_none_live
-
-  # [LFB-C4] Runtime negative control B (logosd D2 `allow_solo_fallback: false` + restart-required gate): an admitted view does
-  # not start in a program that is older. The shell knows it by these words (SharedWindowOpening.h).
-  assert_not_started lez_wallet_ui_view "$LEZ_VIEW" "predates the group's current definition"
-  echo "  [OK] Negative control B passed: logosd refused the admitted lez_wallet_ui_view before the restart of ui"
-
-  # An app that its install admitted: here core's refusal of the start is what tells the shell.
-  open_app_link logos-storage-ui
-  wait_restart_due logos-storage-ui
-  assert_unloaded storage_ui_view "''${INSTALLED_VIEW[logos-storage-ui]}"
+  wait_ready lez_wallet_ui_backend "$LEZ_BACK"
+  wait_ready lez_wallet_ui_view "$LEZ_VIEW"
   assert_single_qt_host_no_view_host "$QT_HOST_PID"
-  echo "  [OK] The shell says of both apps that they open after a restart of the window"
+  LEZ_RUN=$(run_of lez_wallet_ui_view "$LEZ_VIEW")
 
-  # The restart as the window asks logosd for it, with the app's name in the file that it leaves for the next one.
-  leave_to_reopen logos-storage-ui
-  restart_ui
-
-  NEW_QT_HOST_PID=$(find_pids_by_exe "$BUNDLE/bin/lcn-qt-host" | head -n 1 || true)
-  test -n "$NEW_QT_HOST_PID" || { echo "FAIL: lcn-qt-host not running after the restart of ui!"; exit 1; }
-  [ "$NEW_QT_HOST_PID" != "$QT_HOST_PID" ] || { echo "FAIL: expected fresh lcn-qt-host PID after the restart"; exit 1; }
-  QT_HOST_PID="$NEW_QT_HOST_PID"
-  assert_single_qt_host_no_view_host "$QT_HOST_PID"
-
-  # The new window took the name out of the file: it opened and mounted `storage_ui_view` inside the fresh `"ui"` host group + sandboxed backend!
+  # An app that its install admitted joins too, and the one that is open stays open: the same run of it, not a new one.
   STOR_BACK="''${INSTALLED_BACK[logos-storage-ui]}"
   STOR_VIEW="''${INSTALLED_VIEW[logos-storage-ui]}"
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait storage_ui_backend --instance "$STOR_BACK" --state ready
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --timeout 30s module wait storage_ui_view --instance "$STOR_VIEW" --state ready
+  open_app_link logos-storage-ui
+  wait_ready storage_ui_backend "$STOR_BACK"
+  wait_ready storage_ui_view "$STOR_VIEW"
   assert_single_qt_host_no_view_host "$QT_HOST_PID"
+  [ "$(run_of lez_wallet_ui_view "$LEZ_VIEW")" = "$LEZ_RUN" ] || { echo "FAIL: lez_wallet_ui_view did not stay open: $LEZ_RUN"; exit 1; }
   assert_backends_sandboxed
   STATE_OUT=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json call storage_ui_backend get_view_state --instance "$STOR_BACK")
   python3 - "$STATE_OUT" <<'PY'
@@ -538,12 +504,13 @@ import json, sys
 doc = json.loads(sys.argv[1])
 assert doc.get("status") == "ok" and isinstance(doc.get("result"), dict), f"logos-storage-ui get_view_state failed: {doc}"
 PY
-  assert_no_host_crash "the stop of group ui"
-  echo "  [OK] logosd restarted shared group 'ui' in fresh lcn-qt-host PID=$QT_HOST_PID, and its window opened logos-storage-ui!"
+  assert_no_restart_due
+  echo "  [OK] Two apps that are new to the window opened in the running lcn-qt-host PID=$QT_HOST_PID, and the first stayed open"
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop storage_ui_view --instance "$STOR_VIEW" >/dev/null
 
-  # Open the next 4 admitted user Q5 apps (ending with `logos-lez-wallet-ui` freshly foreground)
-  # and verify ALL run inside the SAME `lcn-qt-host` PID! (`logos-delivery-demo` opens freshly in Stage 4.)
+  # Open the next 3 admitted user Q5 apps, and verify ALL run inside the SAME `lcn-qt-host` PID! (`logos-delivery-demo` opens
+  # freshly in Stage 4.) `logos-lez-wallet-ui` is open all the time; its link brings it to the foreground again, for Stage 4.
+  # An app that a command stopped is not opened here again: its link shows the panel that says so, and the person reopens it there.
   for spec in \
     "logos-chat-ui:chat_ui_backend:chat_ui_view" \
     "openmetrics-ui:openmetrics_ui_backend:openmetrics_ui_view" \
@@ -579,11 +546,12 @@ PY
       "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop "$viewMod" --instance "$viewInst" >/dev/null
     fi
   done
+  [ "$(run_of lez_wallet_ui_view "$LEZ_VIEW")" = "$LEZ_RUN" ] || { echo "FAIL: lez_wallet_ui_view did not stay open: $LEZ_RUN"; exit 1; }
+  assert_no_restart_due
 
   echo "== Stage 4: Verify O4 lez_wallet_ui & delivery_demo -> consent_prompt & G327 refusal in Form B =="
   DELIV_BACK="''${INSTALLED_BACK[logos-delivery-demo]}"
   DELIV_VIEW="''${INSTALLED_VIEW[logos-delivery-demo]}"
-  LEZ_BACK="''${INSTALLED_BACK[logos-lez-wallet-ui]}"
 
   python3 - "$SESS/daemon-config.cbor" <<'PY'
 import sys
@@ -665,31 +633,24 @@ PY
   }
   echo "  [OK] Verified G327 + live O4 consent_prompt on both lez_wallet_ui_backend and delivery_demo_backend!"
 
-  # [G1476] A window that was restarted for an app does not ask for that restart again. The mark is the file that the window before
-  # it leaves (ReopenApp.h). Here the test leaves it, for an app that it takes out of the group first: the new window lets it in
-  # once more, which is too late for this window as well.
+  # [G1474, G1476] A restart as the window asks logosd for it, with the app's name in the file that the window before leaves for the
+  # next one (ReopenApp.h). Here the test leaves it, for an app that it takes out of the group first: the new window lets it in
+  # once more, and opens it.
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop delivery_demo_view --instance "$DELIV_VIEW" >/dev/null || true
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" module stop lez_wallet_ui_view --instance "$LEZ_VIEW" >/dev/null || true
   "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group remove ui chat_ui_view --signer "$PUBKEY_HEX" --stop-removed >/dev/null
-  DUE_BEFORE=$(shell_said "logos-chat-ui opens after a restart of the window")
   leave_to_reopen logos-chat-ui
   restart_ui
   NEW_QT_HOST_PID=$(find_pids_by_exe "$BUNDLE/bin/lcn-qt-host" | head -n 1 || true)
-  [ -n "$NEW_QT_HOST_PID" ] && [ "$NEW_QT_HOST_PID" != "$QT_HOST_PID" ] || { echo "FAIL: no fresh lcn-qt-host after the second restart"; exit 1; }
+  [ -n "$NEW_QT_HOST_PID" ] && [ "$NEW_QT_HOST_PID" != "$QT_HOST_PID" ] || { echo "FAIL: no fresh lcn-qt-host after the restart of ui"; exit 1; }
   QT_HOST_PID="$NEW_QT_HOST_PID"
+  wait_ready chat_ui_backend "''${INSTALLED_BACK[logos-chat-ui]}"
+  wait_ready chat_ui_view "''${INSTALLED_VIEW[logos-chat-ui]}"
   assert_single_qt_host_no_view_host "$QT_HOST_PID"
-  wait_shell_says "logos-chat-ui did not open, although Logos Basecamp's window was restarted for it."
   test ! -e "$SESS/open-after-restart.cbor" || { echo "FAIL: the new window left the file of the one before it"; exit 1; }
-  [ "$(shell_said "logos-chat-ui opens after a restart of the window")" = "$DUE_BEFORE" ] || { echo "FAIL: the shell asks for the same restart again"; exit 1; }
-  assert_unloaded chat_ui_view "''${INSTALLED_VIEW[logos-chat-ui]}"
-  # Another app that is new to the window: the mark is for the one.
-  DUE_BEFORE=$(shell_said "openmetrics-ui opens after a restart of the window")
-  "$BUNDLE/bin/logosctl" --session-dir "$SESS" --json group remove ui openmetrics_ui_view --signer "$PUBKEY_HEX" >/dev/null
-  open_app_link openmetrics-ui
-  wait_restart_due openmetrics-ui
-  [ "$DUE_BEFORE" -eq 0 ] || { echo "FAIL: openmetrics-ui was due before"; exit 1; }
-  assert_no_host_crash "the second stop of group ui"
-  echo "  [OK] A window that was restarted for logos-chat-ui does not ask for that again, and asks for another app"
+  assert_no_restart_due
+  assert_no_host_crash "the stop of group ui"
+  echo "  [OK] logosd restarted shared group 'ui' in fresh lcn-qt-host PID=$QT_HOST_PID, and its window opened logos-chat-ui"
 
   echo "== Stage 5: Remove D2 Group Admissions, Clean LIFO Uninstall of ALL 6 Apps & Shutdown =="
   for spec in \
