@@ -28,7 +28,7 @@ version: more: mkLogosAppLgxPackage ({
     mv "$out/IntentsProbeBackend.cpp" "$out/IntentsProbeWorker.cpp"
     mv "$out/${first}.cddl" "$out/${moduleName}.cddl"
     sed -i "s/${first}/${moduleName}/g; s/IntentsProbeBackend/IntentsProbeWorker/g" "$out"/*.*
-    ${lib.optionalString keepsContract ''sed -i "s/::${moduleName}::/::${first}::/g" "$out/IntentsProbeWorker.cpp"''}
+    ${lib.optionalString keepsContract ''sed -i "s/::${moduleName}::/::${first}::/g; /publish(/s/\"${moduleName}\\./\"${first}./" "$out/IntentsProbeWorker.cpp"''}
   '';
   contractFile = pkgs.writeTextDir "${moduleName}.cddl" (builtins.replaceStrings
     (if keepsContract then [ "_module = \"${first}\"" ] else [ first ])

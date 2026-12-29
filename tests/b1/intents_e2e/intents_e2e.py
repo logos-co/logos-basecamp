@@ -655,6 +655,46 @@ def probe(method, intent="basecamp.apps.launch"):
     return got["stage"], got["text"]
 
 
+def file_dialogs():
+    """The file dialogs that the probe's view has on the screen. Their title begins with the name of the view."""
+    return person.find(PROBE_VIEW + ".* Open file")
+
+
+def file_question():
+    """The probe's view asks Basecamp for a file: once the dialog is there or the view has its answer, what `file_answer` takes."""
+    def asked():   # a view that has just come may not hear its backend yet
+        number = call(PROBE, "ask_for_file", instance=probe_instance())["number"]
+        end = time.monotonic() + 8
+        while time.monotonic() < end:
+            if file_dialogs() or call(PROBE, "answer", instance=probe_instance())["done"]:
+                return number
+            time.sleep(0.2)
+    return until(30, "the view asks for a file", asked)
+
+
+def file_answer(number):
+    got = until(10, "what the view got", lambda: (a := call(PROBE, "answer", instance=probe_instance()))["done"] and a, every=0.2)
+    assert (got["number"], got["stage"]) == (number, "file"), got
+    print("   the view got", got["text"])
+    return got["text"]
+
+
+def no_file():
+    """The probe's view is not in front, so it may not ask."""
+    asked = file_question()
+    dialogs = file_dialogs()
+    for dialog in dialogs:
+        person.close(dialog)
+    assert (len(dialogs), file_answer(asked)) == (0, "NOT_ACTIVE"), "a file dialog of an app that is not in front"
+
+
+def show_probe():
+    """The probe's app in front, open."""
+    call(APPS, "launch_app", {"name": PROBE_APP})
+    until(60, PROBE_VIEW + " runs", lambda: runs(PROBE_VIEW) and runs(PROBE), every=0.3)
+    time.sleep(1)
+
+
 def probe_instance():
     return next(i for i, m in modules().items() if m["module"] == PROBE)
 
@@ -1082,6 +1122,8 @@ def test():
         assert modules()["https_fetch"]["state"] == "ready", "it starts with Basecamp: " + str(modules()["https_fetch"])
         has_the_catalog(APPS)
         install(SHIPPED, APPS)
+        has_the_catalog(PACKAGES)
+        install(PROBE_APP, version="1.0.0")   # for the steps after the next start
         print("   asked of the server:", web.asked)
         assert [code for _, code in web.asked if code in (200, 206)], web.asked
         # It goes on answering: after the next start App Manager looks into the packages again.
@@ -1097,6 +1139,42 @@ def test():
         if FORM_B:
             assert window_group()["host_pid"] == host and not sheets(RESTART), window_group()
 
+    @step("the app in front may ask for a file; the dialog goes when the app is left or ends, and one that was left gets none")
+    def _():
+        show_probe()
+        asked = file_question()
+        assert file_dialogs(), "no dialog for the app in front: " + file_answer(asked)
+        link("basecamp://app/app_manager_ui")
+        until(10, "the dialog goes with the app that asked", lambda: not file_dialogs())
+        assert file_answer(asked) == "CANCELLED"
+        no_file()
+        show_probe()
+        settings = call(APPS, "manage_repositories", {})
+        assert "handle" in settings, settings
+        time.sleep(2)
+        no_file()
+        show_probe()
+        asked = file_question()
+        person.close(until(5, "a dialog again, in front again", file_dialogs)[0])
+        assert file_answer(asked) == "CANCELLED"
+        file_question()
+        until(5, "a dialog", file_dialogs)
+        must("module", "stop", PROBE_VIEW)
+        until(10, "the dialog goes with the program that asked", lambda: not file_dialogs())
+
+    @step("an app that comes behind another page gets no file dialog, before somebody opens it")
+    def _():
+        link("basecamp://app/app_manager_ui")
+        time.sleep(1)
+        must("module", "start", PROBE_VIEW)
+        until(30, PROBE_VIEW + " runs again", lambda: runs(PROBE_VIEW), every=0.2)
+        time.sleep(2)   # and is in its tab
+        no_file()
+        show_probe()
+        asked = file_question()
+        person.close(until(5, "a dialog once it is in front", file_dialogs)[0])
+        assert file_answer(asked) == "CANCELLED"
+
     if WINDOWS:
         # On Linux and macOS launcher_own_rules_apps.py has this, and more of it.
         @step("a rule against an app: a version with another contract waits for a restart, and then the rule is for that contract too")
@@ -1108,7 +1186,6 @@ def test():
 
             use_catalog(newer_catalog(2))
             open_managers()
-            install(PROBE_APP, version="1.0.0")
             contract = until(10, "the app's contract is there",
                              lambda: files_below(SESS + "/state", "intents_probe_view" + os.sep + "backend.lcnbd"), every=0.5)[0]
             must("policy", "add-rule", "--kind", "deny", "--subject-instance", "lcn_call", "--action", "call", "--method", "answer",

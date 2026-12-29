@@ -59,7 +59,7 @@ std::string wordsOf(const logos::sdk::Failure& f) {
 class IntentsProbeBackend final : public logos::module::IntentsProbeBackendBase {
 public:
     explicit IntentsProbeBackend(const logos::sdk::ModuleInit& init)
-        : m_routes(logos::sdk::RouteSet::create(init.services)) {}
+        : m_services(init.services), m_routes(logos::sdk::RouteSet::create(init.services)) {}
 
     void destroy() noexcept override {
         if (m_asker.joinable()) m_asker.join();
@@ -69,10 +69,7 @@ public:
     logos::sdk::Result<::intents_probe_backend::Ask_response> ask(
         logos::sdk::Invocation&, const ::intents_probe_backend::Ask_request& req) override {
         std::lock_guard<std::mutex> lock(m_mu);
-        if (m_number != 0 && !m_done) {
-            return logos::sdk::unexpected(
-                logos::sdk::Failure(logos::sdk::ErrorCode::NotReady, "one question at a time"));
-        }
+        if (isBusy()) return logos::sdk::unexpected(busy());
         if (m_asker.joinable()) m_asker.join();
         ++m_number;
         m_done = false;
@@ -97,6 +94,37 @@ public:
         return out;
     }
 
+    logos::sdk::Result<::intents_probe_backend::Ask_for_file_response> ask_for_file(
+        logos::sdk::Invocation&, const ::intents_probe_backend::Ask_for_file_request&) override {
+        ::intents_probe_backend::File_wanted_event wanted;
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (isBusy()) return logos::sdk::unexpected(busy());
+            wanted.number = ++m_number;
+            m_done = false;
+            m_stage = "file";
+            m_text.clear();
+        }
+        if (auto told = m_services.publish("intents_probe_backend.file_wanted_event", wanted); !told) {
+            return logos::sdk::unexpected(told.error());
+        }
+        ::intents_probe_backend::Ask_for_file_response out;
+        out.number = wanted.number;
+        return out;
+    }
+
+    logos::sdk::Result<::intents_probe_backend::File_answered_response> file_answered(
+        logos::sdk::Invocation&, const ::intents_probe_backend::File_answered_request& req) override {
+        std::lock_guard<std::mutex> lock(m_mu);
+        ::intents_probe_backend::File_answered_response out;
+        out.counted = m_stage == "file" && !m_done && req.number == m_number;
+        if (out.counted) {
+            m_text = req.outcome;
+            m_done = true;
+        }
+        return out;
+    }
+
 #ifdef INTENTS_PROBE_MORE
     logos::sdk::Result<::intents_probe_backend::More_response> more(
         logos::sdk::Invocation&, const ::intents_probe_backend::More_request&) override {
@@ -105,6 +133,10 @@ public:
 #endif
 
 private:
+    bool isBusy() const { return m_number != 0 && !m_done && m_stage != "file"; }
+
+    static logos::sdk::Failure busy() { return {logos::sdk::ErrorCode::NotReady, "one question at a time"}; }
+
     void askOnce(const std::string& method, const std::string& intent) {
         const auto root = methodRoots().find(method);
         if (root == methodRoots().end()) return settle("", "the probe has no such method");
@@ -129,6 +161,7 @@ private:
         m_done = true;
     }
 
+    logos::sdk::Services m_services;
     logos::sdk::RouteSet m_routes;
     std::thread m_asker;
     std::mutex m_mu;
