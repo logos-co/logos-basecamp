@@ -564,10 +564,11 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   and `offline_catalogue_controller_test` (every refusal, a full disk, the way back, an install that runs, another session),
   `tst_trusted_dialogs` (the sheet), `offline-catalogue-e2e-test` (the window's own button, sheet and answer on a session: added, an app
   installed and opened, a restart, removed, a list that the Package Manager does not take or takes late, and files that are gone).
-- **Status:** built. The release's own key is not there yet, and the App Manager's words for an empty list are in its own repository.
-  The App Manager that Basecamp has today, `cb10db5`, runs only `tests/qml/startup` of its QML tests. The older ones, `tests/qml/tst_*.qml`,
-  have not run since its `64f076a`, which moved the page and renamed its backend. A commit that cures them waits to go there: it
-  makes them the check `qml-tests` of the App Manager. Basecamp's own checks run none of them.
+- **Status:** built. The release's own key is not there yet. The App Manager's words for an empty list come with its `ff36945`, which the
+  lock has. Of its QML tests, that App Manager runs only `tests/qml/startup`. The older ones, `tests/qml/tst_*.qml`, have not run since its
+  `64f076a`, which moved the page and renamed its backend. Their rows have names that its backend does not send, and its page still reads
+  some of them (`installType` for `can_uninstall`, `planInstallStage` for `install_stage`). The tests and the page are cured together, in its
+  repository. Basecamp's own checks run none of these tests.
 
 ### G1480: Basecamp in a folder that others can change, on Windows
 - **Kind:** decision (planning, 2026-12-28; Fable's review of the design) · **Specs:** none.
