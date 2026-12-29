@@ -483,7 +483,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - If that step fails, the app is installed all the same, and the log has the reason. Opening the app admits it, without a question.
   - An install that fails before that step takes back all that it made, in the uninstall's order: instances, configuration, grants, pins, and the
     package if this install added it. It used to leave them, and every new try was refused. If something cannot be taken back, or a crash cut
-    the install off, the message names the way out, which is to uninstall the app.
+    the install off, the message names the way out, which is to uninstall the app. It stands first, since an app gets 256 characters.
   - The shell keeps no list of its own. `logosd`'s and core's answers say what comes next (`shell/SharedWindowOpening.h`): the app is
     started, and joins the running window [core G1477]. If the window's program cannot take it, `logosd` says `restart_required` [its G1478]
     or core says that the program "predates the group's current definition", and a notice says that the window has to restart. It asks when,

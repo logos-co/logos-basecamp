@@ -5,6 +5,7 @@
 // stand-in node that records every call, with planted controls: a package that changed between the
 // sheet and the store, one installed before, a create logosd refuses, a sheet denied or withdrawn.
 
+#include "intents/PresenterAnswer.h"
 #include "lcn/PendingCheck.h"
 #include "lcn/StoreOrder.h"
 #include "lcn/StoreOrderRunner.h"
@@ -905,10 +906,28 @@ void TestStoreOrder::whatCouldNotBeTakenBackIsSaid() {
     const InstallOutcome o = runApprovedInstall(n.ops(), plan());
     QVERIFY(!o.ok && !o.removedAgain);
     QVERIFY(!n.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
-    QCOMPARE(o.message, QStringLiteral("chat_ui 1.2.0 was not set up: it could not be given its permissions: NOT_AUTHORISED. "
+    QCOMPARE(o.message, QStringLiteral("If chat_ui is still shown as installed, uninstall it before you install it again. "
+                                       "chat_ui 1.2.0 was not set up: it could not be given its permissions: NOT_AUTHORISED. "
                                        "Not all of what it had set up could be taken back: m-0002 could not be retired: "
-                                       "unreachable. The package was not removed. If chat_ui is still shown as installed, "
-                                       "uninstall it before you install it again."));
+                                       "unreachable. The package was not removed."));
+
+    // What the App Manager gets is cut. With a long name and long reasons too it holds what the person has to do.
+    const QString longName = QString(100, QLatin1Char('a'));
+    InstallPlan p = plan();
+    p.package = longName;
+    for (const bool atCreate : {false, true}) {
+        FakeNode l;
+        l.shared = true;
+        l.modules = n.modules;
+        l.retireError = QString(300, QLatin1Char('r'));
+        if (atCreate) l.failCreate = QStringLiteral("chat_ui_view");
+        else l.grantsError = l.retireError;
+        const InstallOutcome cut = runApprovedInstall(l.ops(), p);
+        QVERIFY(!cut.ok && !cut.removedAgain);
+        const QString shown = logos::intents::intentsErrorOf(cut.message).message;
+        QCOMPARE(shown.size(), 256);
+        QVERIFY2(shown.contains(QStringLiteral("uninstall it before you install it again. ")), qUtf8Printable(shown));
+    }
 }
 
 // Fable's smaller point on 70b4d0a: the Package Manager's, lcn_call's and logosd's failure text went

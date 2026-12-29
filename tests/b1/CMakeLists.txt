@@ -286,7 +286,7 @@ if(WIN32)
         ../../app/lcn/StoreOrder.cpp ../../app/lcn/StoreOrderRunner.cpp ../../app/lcn/UninstallOrder.cpp
         ../../app/lcn/WorkerThreads.cpp)
     target_include_directories(tst_store_order PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
-    target_link_libraries(tst_store_order PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(tst_store_order PRIVATE Qt6::Core Qt6::Test LogosSdkQt::qt)
 endif()
 
 # 4. tst_view_verifier (pre-write Q5 package verification + StoreOrder zero-writes check)

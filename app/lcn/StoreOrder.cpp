@@ -402,10 +402,11 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     step(InstallStep::Creating);
     QMap<QString, QString> createdInstances;
     // From here on a failure takes back what this install made, and nothing else: its instances, the views
-    // first, with their configuration, grants and pins, then the package if this install added it. What to
-    // add to the failure's message, empty when all of it is gone.
-    auto takeBack = [&]() -> QString {
-        if (!ops.takeBack) return {};
+    // first, with their configuration, grants and pins, then the package if this install added it. The failure's
+    // message where all of it is gone. Where not, what the person has to do stands before the reasons: an app
+    // that shows the message has its first 256 characters (PresenterAnswer.h).
+    auto takeBack = [&](const QString& message) -> QString {
+        if (!ops.takeBack) return message;
         std::vector<UninstallInstance> made;
         for (auto m = targetModules.crbegin(); m != targetModules.crend(); ++m)
             if (createdInstances.contains(*m)) made.push_back({createdInstances.value(*m), *m});
@@ -414,10 +415,11 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         QString why;
         const bool all = runUninstall(made, plan.package, plan.version, undoOps, &why);
         out.removedAgain = added && all;
-        return all ? QString()
-                   : QStringLiteral(" Not all of what it had set up could be taken back: %1 If %2 is still shown as "
-                                    "installed, uninstall it before you install it again.")
-                         .arg(why.endsWith(QLatin1Char('.')) ? why : why + QLatin1Char('.'), plan.package);
+        if (all) return message;
+        const auto sentence = [](const QString& s) { return s.endsWith(QLatin1Char('.')) ? s : s + QLatin1Char('.'); };
+        return QStringLiteral("If %1 is still shown as installed, uninstall it before you install it again. %2 "
+                              "Not all of what it had set up could be taken back: %3")
+            .arg(plan.package, sentence(message), sentence(why));
     };
     for (const QString& mod : targetModules) {
         const QString reqKey = (targetModules.size() == 1)
@@ -441,17 +443,15 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                         lastPinErr = pinErr;
                     }
                 }
-                QString left;
+                QString message = allUnpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
+                                              : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
+                                                    .arg(plan.package, plan.version, why, lastPinErr);
                 if (createdInstances.isEmpty()) {
                     undo();
                 } else {
-                    left = takeBack();
+                    message = takeBack(message);
                 }
-                return fail(QStringLiteral("failed"),
-                            (allUnpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
-                                         : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
-                                               .arg(plan.package, plan.version, why, lastPinErr))
-                                + (left.isEmpty() ? QString() : QStringLiteral(".") + left));
+                return fail(QStringLiteral("failed"), message);
             }
             // An instance may have landed with its answer lost (Fable's F3): replay once with
             // the same request key.
@@ -475,9 +475,8 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
             QString cfgErr;
             if (!ops.configureInstall(mod, createdInstances.value(mod), &cfgErr)) {
                 return fail(QStringLiteral("failed"),
-                            QStringLiteral("%1 %2 was not set up: %3 could not be configured: %4.")
-                                    .arg(plan.package, plan.version, mod, cfgErr)
-                                + takeBack());
+                            takeBack(QStringLiteral("%1 %2 was not set up: %3 could not be configured: %4.")
+                                         .arg(plan.package, plan.version, mod, cfgErr)));
             }
         }
     }
@@ -488,9 +487,8 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
         QString grantErr;
         if (!ops.issueGrants(*record, createdInstances, &grantErr)) {
             return fail(QStringLiteral("failed"),
-                        QStringLiteral("%1 %2 was not set up: it could not be given its permissions: %3.")
-                                .arg(plan.package, plan.version, grantErr)
-                            + takeBack());
+                        takeBack(QStringLiteral("%1 %2 was not set up: it could not be given its permissions: %3.")
+                                     .arg(plan.package, plan.version, grantErr)));
         }
     }
 
