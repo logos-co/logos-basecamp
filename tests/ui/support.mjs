@@ -631,6 +631,7 @@ const DISMISS_BY_CLOSE = [
   ["uninstallDialog", '(reject(), "rejected")'],
   ["intentChooserDialog", '(close(), "closed")'],
   ["intentInstallDialog", '(close(), "closed")'],
+  ["intents.revokeAllConfirm", '(close(), "closed")'],
 ];
 
 const DISMISS_BY_CANCEL = [
@@ -714,6 +715,12 @@ export async function prepare(app) {
   await resetInspectors(app);
 
   await evalOn(app, welcome.id, 'backend.frame.go("workspace")');
+
+  // A choice remembered for a fixture's intent (test.*) would answer the next
+  // case's request without the chooser. The person's own choices stay.
+  await evalOn(app, welcome.id,
+    '(backend.settings.intentChoices.filter((c) => c.intent.startsWith("test."))' +
+    '.forEach((c) => backend.settings.revokeIntentChoice(c.intent, c.requester)), "forgotten")');
 
   // clearSearch also drops the chip filter. Emptying the field leaves that
   // filter set when a test stops after selecting a chip.

@@ -226,6 +226,22 @@ async function lastResult(app, anchorId) {
   })).result;
 }
 
+// Asks for test.echo and answers with provider_b and an "Always" of the
+// chooser's: "app" (for this requester) or "any" (whichever app asks).
+// prepare() takes it back before the next case.
+async function rememberProviderB(app, anchor, option) {
+  await app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
+  await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
+  const always = await findByObjectName(app.inspector, `intentChooserRemember_${option}`);
+  if (!always) throw new Error(`the chooser offers no Always option for "${option}"`);
+  await app.inspector.send("click", { objectId: always.id });
+  await chooseShownProvider(app, "intent_provider_b");
+  await app.waitFor(async () => {
+    const r = await lastResult(app, anchor);
+    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
+  }, { timeout: 45000, interval: 500, description: "provider_b answered the chosen request" });
+}
+
 test("intents: an undeclared intent is refused without asking anyone", async (app) => {
   const anchor = await openIntentRequester(app);
   if (!anchor) return;
@@ -553,9 +569,7 @@ test("intents: the word ambiguous never reaches a requester", async (app) => {
 });
 
 // "Always for this intent when requested by this app" (#612): the next request
-// goes to the remembered provider with no chooser, and a toast says so. The
-// rule stays for the rest of the run, so these two follow every other test.echo
-// request in this file. The second needs the rule the first leaves.
+// goes to the remembered provider with no chooser, and a toast says so.
 test("intents: a remembered choice answers without the chooser, and says so", async (app) => {
   const anchor = await openIntentRequester(app);
   if (!anchor) return;
@@ -625,6 +639,7 @@ test("intents: a remembered choice survives its provider going and coming back",
     }, { timeout: 30000, interval: 300, description });
   };
 
+  await rememberProviderB(app, anchor, "app");
   renameSync(installed, away);
   try {
     await rescan("unknown", "a scan without provider_b");
@@ -653,10 +668,10 @@ test("intents: a remembered choice survives its provider going and coming back",
 });
 
 // Settings > Intents takes a remembered choice back (#612): after Revoke, and
-// after Revoke all, the next request opens the chooser again. Runs after the
-// two tests above, which leave test.echo from Intent Requester remembered.
+// after Revoke all, the next request opens the chooser again.
 test("intents: a revoked choice asks again", async (app) => {
   let anchor = await openIntentRequester(app);
+  if (!anchor) return;
   const overlay = await findByObjectName(app.inspector, "overlayDialogs");
   if (!overlay) throw new Error("shell overlay not found");
   const ask = () => app.inspector.send("evaluate", { objectId: anchor, expression: 'root.request("test.echo")' });
@@ -680,8 +695,9 @@ test("intents: a revoked choice asks again", async (app) => {
     await openSettingsEntry(app, "Intents", ["Remembered choices"]);
   };
 
+  await rememberProviderB(app, anchor, "app");
   assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo intent_requester_demo"]),
-           "what the tests before left remembered");
+           "remembered for this app");
   await openIntents();
   const row = "intents.choice.test.echo.intent_requester_demo";
   await app.waitFor(async () => {
@@ -697,14 +713,7 @@ test("intents: a revoked choice asks again", async (app) => {
   await asksAgain("the chooser after Revoke");
 
   // "Any app" this time, then Revoke all, behind its confirmation.
-  await ask();
-  await waitForIntentChooser(app, "intent chooser", "chooser did not appear");
-  await clickNamed("intentChooserRemember_any");
-  await chooseProvider(app, "intent_provider_b");
-  await app.waitFor(async () => {
-    const r = await lastResult(app, anchor);
-    if (r !== "ok:intent_provider_b") throw new Error(`got "${r}"`);
-  }, { timeout: 45000, interval: 500, description: "provider_b answered" });
+  await rememberProviderB(app, anchor, "any");
   assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo *"]), "remembered for any app");
 
   await openIntents();
