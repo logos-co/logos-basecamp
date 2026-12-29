@@ -1627,8 +1627,10 @@ private slots:
         ws.addPluginDock(makePluginWidget("C"), "C", "App C");
         front.settle();
 
+        QSignalSpy said(&ws, &WorkspaceArea::activeAppChanged);
         front.close("C");
         QVERIFY2(front.name == "A" || front.name == "T", qPrintable(front.name));
+        for (const auto& app : std::as_const(said)) QCOMPARE(app.at(0).toString(), front.name);   // not "nobody" in between
         const auto bars = shownBars(ws);
         QCOMPARE(bars.size(), 1);
         QCOMPARE(bars.first()->tabText(bars.first()->currentIndex()), "App " + front.name);
