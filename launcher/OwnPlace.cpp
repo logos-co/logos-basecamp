@@ -207,8 +207,11 @@ std::string faultOf(const Kept& kept, bool isEnd) {
     if (isEnd) return cannot + text(dir) + kMounted + "choose a folder on a disk that has one with " + kept.option + ".";
     DWORD error = ERROR_SUCCESS;
     const fs::path end = endOf(dir, error);
+    if (const std::string why = end.empty() ? "" : faultOf({end, kept.what, kept.option, end, kept.forLogosd}, true); !why.empty()) return why;
+    if (kept.forLogosd)
+        return cannot + text(dir) + " is a link, and logosd keeps no session behind one. " +
+               (end.has_filename() ? "Name the real folder: --session-dir \"" + text(end) + "\"" : "Name another folder with --session-dir.");
     if (end.empty()) return "";
-    if (const std::string why = faultOf({end, kept.what, kept.option, end, kept.forLogosd}, true); !why.empty()) return why;
     if (!end.has_filename() || namesItsEnd(dir, end)) return "";   // of the top of a disk ownFolder has the words
     return cannot + text(dir) + " is a link, and the place that it names only leads on to another one, by a second link say. Let it name " + text(end) +
            " itself, or " + (dir == named ? "give that name" : "choose another folder") + " with " + kept.option + ".";

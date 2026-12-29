@@ -44,7 +44,8 @@ struct Kept {
     std::string what;               // "session", "data"
     std::string option;             // that names it, or
     std::filesystem::path named;    // the folder that it lies in: --user-dir alone names the session's too
-    // logosd's: it takes no session on another computer. The data may lie there: who may change what is that computer's matter.
+    // logosd's: it takes no session on another computer, nor one that is a link itself. The data may be either: who may change what on
+    // another computer is that computer's matter.
     // Behind a link neither may: whoever can change the link could show it other data.
     bool forLogosd = true;
 };

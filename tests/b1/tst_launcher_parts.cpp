@@ -564,7 +564,10 @@ void test_own_place() {
         const fs::path own = top / "own", end = tools / "end";
         fs::create_directories(end);
         linked(L"/J", own, end);
-        assert(data(own).empty() && session(own).empty());
+        const std::string noLink = " is a link, and logosd keeps no session behind one. Name the real folder: --session-dir \"" + utf8(end) + "\"";
+        assert(data(own).empty() && says(session(own), utf8(own) + noLink));
+        // The one below --user-dir: that option cannot name it.
+        assert(says(folderFault({own, "session", "--user-dir", top, true}), utf8(own) + noLink));
         give(tools, open);
         assert(says(data(own), "able to change " + utf8(tools) + ",") && says(data(own), "with --user-dir") && says(session(own), "able to change " + utf8(tools) + ","));
         give(tools, closed);
@@ -575,7 +578,7 @@ void test_own_place() {
         linked(L"/J", first, second);
         give(hall, open);
         assert(says(data(first), utf8(first) + " is a link, and the place that it names only leads on") && says(data(first), "Let it name " + utf8(end) + " itself, or give that name with --user-dir."));
-        assert(says(session(first), "Let it name " + utf8(end) + " itself") && says(session(first), "with --session-dir"));
+        assert(says(session(first), utf8(first) + noLink));
         // The same end by a symbolic link: straight, from the folder that it is in, and through the second one.
         const fs::path symbolic = top / "symbolic";
         for (const auto& [to, straight] : {std::pair{end, true}, {fs::path(L"tools\\..\\tools\\END"), true}, {second, false}, {fs::path(L"hall\\second"), false}}) {
@@ -583,7 +586,7 @@ void test_own_place() {
                 std::cout << "[LEFT OUT] a folder's symbolic link: this account may not make one\n";
                 break;
             }
-            assert(data(symbolic).empty() == straight && session(symbolic).empty() == straight);
+            assert(data(symbolic).empty() == straight && says(session(symbolic), utf8(symbolic) + noLink));
             assert(::RemoveDirectoryW(symbolic.c_str()));
         }
         // One to a folder of another computer names it too. What is on the way there is that computer's matter.
@@ -601,7 +604,7 @@ void test_own_place() {
         linked(L"/J", second, tools);
         const std::string itself = "Let it name " + utf8(end) + " itself";
         struct { fs::path place; std::string ofData, ofSession; } const letters[] = {
-            {tools, "", ""}, {afar.parent_path(), "", "is a folder of another computer."}, {second, itself, itself}};
+            {tools, "", noLink}, {afar.parent_path(), "", "is a folder of another computer."}, {second, itself, noLink}};
         for (const auto& [place, ofData, ofSession] : letters) {
             assert(::DefineDosDeviceW(0, drive.c_str(), place.c_str()));
             const bool made = ::CreateSymbolicLinkW(symbolic.c_str(), (drive + L"\\end").c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE) &&
@@ -614,7 +617,7 @@ void test_own_place() {
                 continue;
             }
             assert(ofData.empty() ? saidOfData.empty() : says(saidOfData, ofData));
-            assert(ofSession.empty() ? saidOfSession.empty() : says(saidOfSession, ofSession));
+            assert(says(saidOfSession, ofSession));
         }
         fs::remove(first);
         fs::remove(second);
