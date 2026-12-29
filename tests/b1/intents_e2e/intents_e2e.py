@@ -1030,13 +1030,22 @@ def test():
             until(15, "Install again", lambda: person.look_for(INSTALL, *DETAILS), every=0.5)
             show_apps()   # and the details close with the page
 
-    @step("Basecamp again: nothing of the removed apps is left, and one comes from a web server")
+    @step("Basecamp again, without a catalogue: one that is added is in both managers' lists, and nobody presses Reload")
     def _():
         keep_the_rules()
         stop()
         # prepare() made this session and no Basecamp, so this start keeps nothing that was set in it. The next one does.
         basecamp()
+        open_managers()
+        time.sleep(1)
+        before = [row(app, PROBE_APP) for app in (APPS, PACKAGES)]
         use_catalog(CATALOG + "/catalog.cbor")
+        assert before == [None, None], before
+        for app in (APPS, PACKAGES):
+            has_the_catalog(app)
+
+    @step("Basecamp again: nothing of the removed apps is left, and one comes from a web server")
+    def _():
         stop()
         must("daemon", "config", "module-config", "https_fetch", "--patch-json", '{"allow_insecure_loopback_for_tests": true}')
         leave_to_reopen(SHIPPED)   # it was removed: the window comes without it, and does not meet the name again
