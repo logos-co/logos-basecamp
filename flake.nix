@@ -827,6 +827,8 @@ PY
           launcherEndTest = import ./nix/launcher-end-test.nix { inherit pkgs src; appPkg = app; };
           launcherEndFormBTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = appFormB; name = "launcher-end-form-b-test"; };
+          launcherWaitsTest = import ./nix/launcher-end-test.nix {
+            inherit pkgs src; appPkg = app; name = "launcher-waits-test"; script = "launcher_waits"; };
           launcherRenewTest = import ./nix/launcher-end-test.nix {
             inherit pkgs src; appPkg = app; name = "launcher-renew-test"; script = "launcher_renew"; };
           launcherOwnRulesTest = import ./nix/launcher-end-test.nix {
@@ -1080,6 +1082,7 @@ PY
           intents-form-b-e2e-test = intentsFormBE2ETest;
           launcher-end-test = launcherEndTest;
           launcher-end-form-b-test = launcherEndFormBTest;
+          launcher-waits-test = launcherWaitsTest;
           launcher-renew-test = launcherRenewTest;
           launcher-renew-form-b-test = launcherRenewFormBTest;
           launcher-own-rules-test = launcherOwnRulesTest;
@@ -1493,6 +1496,7 @@ PY
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
         launcher-end-test = self.packages.${system}.launcher-end-test;
         launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
+        launcher-waits-test = self.packages.${system}.launcher-waits-test;
         launcher-renew-test = self.packages.${system}.launcher-renew-test;
         launcher-renew-form-b-test = self.packages.${system}.launcher-renew-form-b-test;
         launcher-own-rules-test = self.packages.${system}.launcher-own-rules-test;

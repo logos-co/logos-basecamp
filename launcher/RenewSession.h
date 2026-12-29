@@ -5,10 +5,12 @@
 //   basecamp-mark.cbor        what the held configuration was when a package set it
 //   basecamp-mark-next.cbor   the same for the one that is being set; it is there only while that goes on
 //   basecamp-renewal.lock     held by the one start that renews
+//   basecamp-starting.lock    StillStarting.h's
 //   former-configurations/    replaced configurations that a person had changed
 //   own-changes               the person's own access rules; only the person and the reader write it
 //   and what OwnRulesFiles.h names
 
+#include "FileLock.h"
 #include "OwnRulesReader.h"
 
 #include <filesystem>
@@ -26,13 +28,10 @@ class RenewSession {
 public:
     RenewSession(std::filesystem::path session, std::string logosctlPath, SessionFiles files,
                  CommandRunner run = runPosixProcess);
-    ~RenewSession();
-    RenewSession(const RenewSession&) = delete;
-    RenewSession& operator=(const RenewSession&) = delete;
 
-    // One start at a time renews a session and starts its logosd. No program that this one starts inherits it.
-    bool lock();
-    void unlock();
+    // One start at a time renews a session and starts its logosd.
+    bool lock() { return lock_.lock(session_ / "basecamp-renewal.lock"); }
+    void unlock() { lock_.unlock(); }
 
     // The held configuration's mark; none in a session from before the marks.
     std::optional<SessionMark> mark() const;
@@ -76,7 +75,7 @@ private:
     std::string logosctl_;
     SessionFiles files_;
     CommandRunner run_;
-    std::intptr_t lock_ = -1;
+    FileLock lock_;
 };
 
 }  // namespace logos::launcher

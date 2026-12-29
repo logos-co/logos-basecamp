@@ -134,7 +134,7 @@ Options:
   --intents-attention <mode>  bundled | interactive | immediate
   --width <px>                Initial shell window width
   --height <px>               Initial shell window height
-  --timeout-ms <ms>           Startup / wait_window timeout (default 30000)
+  --timeout-ms <ms>           How long a start waits while nothing gets on (default 180000)
   --no-wait-window            Skip wait_window RPC after daemon ready
   --start-fresh <module>      Give up the former state of this built-in part, when an update cannot find it
   --config-only               Write daemon-config.cbor & trust.cbor and exit 0

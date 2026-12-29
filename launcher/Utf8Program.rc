@@ -1,6 +1,7 @@
 // The code page of every program of Basecamp on Windows is UTF-8, so that a folder with an accent or in another script
 // is one that it can open (G1464). 1 is the manifest of a program, 24 the kind "manifest". Windows before 1903 does not
 // know it: what the launcher itself reads is right there too (SystemText.h).
+// With BASECAMP_COMMON_CONTROLS it asks for the common controls 6 too, for the launcher's window with a button of its own.
 1 24
 BEGIN
   "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\n"
@@ -8,5 +9,9 @@ BEGIN
   "<application xmlns='urn:schemas-microsoft-com:asm.v3'><windowsSettings>\n"
   "<activeCodePage xmlns='http://schemas.microsoft.com/SMI/2019/WindowsSettings'>UTF-8</activeCodePage>\n"
   "</windowsSettings></application>\n"
+#ifdef BASECAMP_COMMON_CONTROLS
+  "<dependency><dependentAssembly><assemblyIdentity type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' "
+  "processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'/></dependentAssembly></dependency>\n"
+#endif
   "</assembly>\n"
 END

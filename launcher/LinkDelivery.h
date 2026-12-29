@@ -18,6 +18,7 @@ struct ProcessCommand {
     std::vector<std::string> args;
     std::string stdinBytes;
     bool finish = false;   // goes on to its end also when the launcher is asked to stop (OwnDaemon.h)
+    std::function<bool()> over{};   // ended once this says so; asked several times a second
 };
 
 struct ProcessResult {
@@ -71,10 +72,17 @@ bool deliverOpenLink(const std::string& logosctlPath,
                      std::string* errorOut = nullptr,
                      const CommandRunner& runner = {});
 
-// Waits for `"shell"` to report its window visible via `basecamp_shell_link.wait_window`. False with `kNoWindow` when
-// the shell answers that there is none: it is on its way out, or the time is over.
-inline constexpr const char* kNoWindow = "Logos Basecamp answers, but has no window";
-bool waitShellWindow(const std::string& logosctlPath,
+// logosctl got no answer: there is no logosd, or it did not answer in time. A logosd that writes to a slow disk does not.
+inline constexpr int kNoAnswer = 2;
+
+// Waits for `"shell"` to report its window visible via `basecamp_shell_link.wait_window`.
+enum class Window {
+    There,
+    None,       // the shell answers that there is none, or nobody answers: the time is over, or it is on its way out
+    NotReady,   // no shell runs that could answer; `errorOut` has its state
+    Refused,    // anything else
+};
+Window waitShellWindow(const std::string& logosctlPath,
                      const std::string& sessionDir,
                      const ShellAddress& shell,
                      std::uint32_t timeoutMs = 30000u,

@@ -19,6 +19,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFrame>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QListWidget>
 #include <QPointer>
@@ -512,6 +513,23 @@ void testLauncherNotice() {
     assert(buttons.size() == 1);
     buttons[0]->click();
     assert(window.result() == QDialog::Accepted);
+
+    // Of a start that is not through: with "Quit", and Return is "OK" there too.
+    for (const bool quits : {false, true}) {
+        QDialog starting;
+        logos::notice::fill(starting, QStringLiteral("Title"), QStringLiteral("text"), true);
+        QPushButton *ok = nullptr, *quit = nullptr;
+        for (QPushButton* b : starting.findChildren<QPushButton*>()) (b->text() == QStringLiteral("OK") ? ok : quit) = b;
+        assert(ok && quit && quit->text() == QStringLiteral("Quit") && ok->isDefault() && !quit->autoDefault());
+        starting.show();
+        if (quits) {
+            quit->click();
+        } else {
+            QKeyEvent key(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(&starting, &key);
+        }
+        assert(starting.isHidden() && starting.result() == (quits ? logos::notice::kQuit : static_cast<int>(QDialog::Accepted)));
+    }
 }
 
 int main(int argc, char** argv) {

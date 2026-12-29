@@ -1,6 +1,7 @@
 #include "OwnDaemon.h"
 
 #include "LinkDelivery.h"
+#include "Progress.h"
 #include "lcn/DaemonCtlClient.h"
 
 #include <cerrno>
@@ -36,7 +37,7 @@ void note(int signal) {
     if (signal == SIGHUP && kRequest.times > 0) return;
 #endif
     kRequest.signal = signal;
-    kRequest.times = kRequest.times + 1;
+    kRequest.times += 1;
 }
 
 }  // namespace
@@ -49,6 +50,8 @@ void watchStopRequests() {
     if (std::signal(SIGHUP, note) == SIG_IGN) std::signal(SIGHUP, SIG_IGN);
 #endif
 }
+
+void askToStop() { note(SIGINT); }
 
 void leaveHangupAlone() {
 #if !defined(_WIN32)
@@ -109,30 +112,30 @@ bool OwnDaemon::running() {
     return false;
 }
 
-bool OwnDaemon::stop(const std::string& logosctlPath, const std::string& sessionDir, std::uint32_t limitMs) {
+bool OwnDaemon::stop(const std::string& logosctlPath, const std::string& sessionDir, milliseconds patience, std::uint32_t limitMs) {
     const auto deadline = steady_clock::now() + milliseconds(limitMs);
 #if defined(_WIN32)
     // Windows has no signal for a process without a console: logosctl stops it, once it is this one
     // that answers in the session. One that never answers can only be ended.
     const HANDLE process = reinterpret_cast<HANDLE>(process_);
-    const auto force = steady_clock::now() + milliseconds(15000);
+    Progress steps(sessionDir, milliseconds(15000));
     bool asked = false;
     while (running() && steady_clock::now() < deadline) {
-        if (!asked) {
-            if (answers(sessionDir)) {
-                ProcessCommand cmd;
-                cmd.program = logosctlPath;
-                cmd.args = {"--session-dir", sessionDir, "daemon", "stop"};
-                cmd.finish = true;
-                asked = runPosixProcess(cmd).exitCode == 0;
-            }
-            if (!asked && steady_clock::now() > force) ::TerminateProcess(process, 1);
+        if (!asked && answers(sessionDir)) {
+            ProcessCommand cmd;
+            cmd.program = logosctlPath;
+            cmd.args = {"--session-dir", sessionDir, "daemon", "stop"};
+            cmd.finish = true;
+            cmd.over = [&steps] { return steps.over(); };
+            asked = runPosixProcess(cmd).exitCode == 0;
+            if (asked) steps = Progress(sessionDir, patience);
         }
+        if ((!asked || patience.count() > 0) && steps.over()) ::TerminateProcess(process, 1);
         ::WaitForSingleObject(process, 100);
     }
 #else
     (void)logosctlPath;
-    (void)sessionDir;
+    Progress steps(sessionDir, patience);
     int told = stopRequest().times;   // what came before is why it stops, not a further request
     if (running()) ::kill(static_cast<pid_t>(process_), SIGTERM);
     while (running() && steady_clock::now() < deadline) {
@@ -140,6 +143,7 @@ bool OwnDaemon::stop(const std::string& logosctlPath, const std::string& session
             told = stopRequest().times;
             ::kill(static_cast<pid_t>(process_), SIGTERM);
         }
+        if (patience.count() > 0 && steps.over()) ::kill(static_cast<pid_t>(process_), SIGKILL);
         std::this_thread::sleep_for(milliseconds(50));
     }
 #endif

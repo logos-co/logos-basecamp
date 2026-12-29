@@ -388,21 +388,29 @@ void testLinkDeliveryStdinOnly() {
     assert(logos::launcher::deliverOpenLink("/usr/bin/logosctl", "/tmp/sess", renewed, secretUrl, &err, spy));
     assert(instanceOf() == "shell_g2");
     captured = {};
-    assert(logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, spy));
+    using logos::launcher::Window;
+    assert(logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, spy) == Window::There);
     assert(instanceOf() == "shell_g2");
 
     // A shell on its way out answers, and has no window.
     logos::launcher::ProcessResult answer{0, "", ""};
     const auto answers = [&](const logos::launcher::ProcessCommand& c) { captured = c; return answer; };
     answer.stdOut = "{\"ready\": false}\n";
-    assert(!logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers));
-    assert(err == logos::launcher::kNoWindow);
+    const auto window = [&] { return logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers); };
+    assert(window() == Window::None && err == "Logos Basecamp answers, but has no window");
     answer.stdOut = "{\"ready\": true}\n";
-    assert(logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers));
+    assert(window() == Window::There);
+    // Nobody answers, or not in time; no shell runs yet.
+    answer = {2, "{\"status\":\"error\",\"code\":\"TIMEOUT\",\"message\":\"the call timed out\"}\n", ""};
+    assert(window() == Window::None && err.find("timed out") != std::string::npos);
+    answer = {4, "{\"status\":\"error\",\"code\":\"NOT_READY\",\"message\":\"basecamp_shell is loaded\"}\n", ""};
+    assert(window() == Window::NotReady && err.find("basecamp_shell is loaded") != std::string::npos);
     // What the session refuses is in logosctl's answer.
     answer = {1, "{\"status\":\"error\",\"message\":\"basecamp_shell has no contract 11\"}\n", ""};
-    assert(!logos::launcher::waitShellWindow("/usr/bin/logosctl", "/tmp/sess", renewed, 5u, &err, answers));
+    assert(window() == Window::Refused);
     assert(err.find("basecamp_shell has no contract 11") != std::string::npos);
+    answer = {130, "", ""};
+    assert(window() == Window::Refused && err == "logosctl call wait_window got no answer");
     answer = {0, "", ""};
 
     // The running shell is told of another version: at most 64 bytes, and no half of a character.

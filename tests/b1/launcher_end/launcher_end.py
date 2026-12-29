@@ -296,8 +296,8 @@ def test():
         before = session.log()
         with open(session.dir + "/lock", "r+") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with Start(session, {}, "--timeout-ms", "3000") as s:
-                assert s.exit(15) == 1 and "the session is in use" in s.said(), s.said()
+            with Start(session, {}, "--timeout-ms", "8000") as s:
+                assert s.exit(30) == 1 and "the session is in use" in s.said(), s.said()
             assert session.log() == before, "the log of the one that runs is gone"
             with session.start() as s:
                 time.sleep(7)

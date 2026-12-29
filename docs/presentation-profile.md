@@ -45,11 +45,12 @@ deployment owes for "any selected presentation profile and its platform integrat
   (`disclaim_responsibility: true` on the `"qt-host"` entry in `runtime.host_programs`), so privacy prompts name
   Basecamp, not `logosd` (G1101).
 - **The launcher** (`LogosBasecamp`, an AppKit app) starts or reaches the node, ensures `basecamp_shell` is running,
-  hands over any cold-start `basecamp://` link (§6), and exits once the shell's window is up: while it runs, macOS
+  hands over the `basecamp://` links that came meanwhile (§6), and exits once the shell's window is up: while it runs, macOS
   sends it URLs, "reopen", and Quit.
 - **Quit** (the Dock or Cmd-Q, once the launcher has gone) reaches `lcn-qt-host`; the shell turns it into a Runtime
   `stop-group("ui")` and never exits the process itself, or the Loader would see a failure and restart the host.
-  Quitting while the launcher still runs leaves `logosd` and the backends running.
+  Quitting while the launcher still runs ends the start, as "Quit" in its own window does ("Logos Basecamp is still
+  starting", after 10 s): a `logosd` that this start began ends with it.
 - **Focus** after a start or a restart is best effort (macOS's cooperative activation). The shell does not depend on
   it, and asks for attention instead.
 - **Native menus** are off for every member, as the profile requires (§7.2); the shell's own menu bar is native, set

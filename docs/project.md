@@ -26,10 +26,12 @@ logos-basecamp/
 │   ├── DaemonConfigBuilder.{h,cpp}     # Generates daemon-config.cbor & trust.cbor (host groups, Form A/B, grants)
 │   ├── SessionRenewal.{h,cpp}          # What a start makes of a session that exists: names, transfers, the person's settings
 │   ├── RenewSession.{h,cpp}            # The same on the session's files, through logosctl, and the way back
+│   ├── Progress.{h,cpp}                # Whether the logosd of a session gets on, seen in its files
+│   ├── StillStarting.{h,cpp}           # The window of a start that takes long: one for all starts that wait
 │   ├── StartupNotice.{h,cpp}           # Shows a message to a person who has no terminal
 │   ├── notice/                         # basecamp-notice: that window on Linux
 │   ├── LinkDelivery.{h,cpp}            # Sends basecamp:// links via logosctl call (url=@- stdin)
-│   └── macos_launcher.{h,mm}           # macOS AppKit cold-start URL & activation handling
+│   └── macos_launcher.{h,mm}           # macOS: links and "Quit" while a start runs, and its window
 ├── shell/                              # basecamp_shell Logos module (loaded by lcn-qt-host)
 │   ├── BasecampShellModule.{h,cpp}     # Module entry points, shell contracts, lcn-qt-host callbacks
 │   └── ShellRuntimeAdapter.{h,cpp}     # Bridges logosd Runtime Control / Module Loader to MainUIBackend
@@ -199,5 +201,6 @@ Run the full verification suite for the current platform with `nix flake check`,
 | `offline-catalogue-e2e-test` (Linux) | The settings' "Offline catalogue" on a session of the package: the button, the sheet, an app installed from it, a restart, the way back (G1479) |
 | `b1-e2e-test`, `b2-e2e-test`, `b2-form-b-e2e-test` (Linux) | Live end-to-end tests launching `LogosBasecamp`, `logosd`, `basecamp_shell`, and all 8 Q5 apps in Form A and Form B |
 | `launcher-end-test`, `launcher-end-form-b-test` (Linux) | How a start ends, by Ctrl+C or by a failure: the `logosd` that it began goes with it, and only that one |
+| `launcher-waits-test` (Linux) | How long a start waits: as long as its `logosd` gets on, no longer once that hangs, with one window for all starts; a second start and a link meanwhile |
 | `direct-static-modules` (Linux) | Multi-module C++20 `direct_static` co-link verification |
 | `packages.x86_64-windows.*` | Windows UCRT cross-build (`ucrt-gate`, `symbol-gate`, `symbol-gate-negative`, `bin-bundle-dir`, `bin-installer`, `win-tests`) plus native Windows 11 E2E (`tests/windows/run-basecamp-win-e2e.ps1`; for apps `win-apps-test`) |

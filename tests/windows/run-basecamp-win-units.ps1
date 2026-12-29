@@ -1,5 +1,5 @@
 # The unit test programs of Basecamp's Windows package (`win-tests`), one after the other. Each has to be there and to pass.
-# They run in a copy of the package's `bin`, whose libraries they need, so the package stays as it is. No window is opened.
+# They run in a copy of the package's `bin`, whose libraries they need, so the package stays as it is. One opens a window for a moment: tst_still_starting.
 param(
     [Parameter(Mandatory = $true)][string]$BundleDir,
     [Parameter(Mandatory = $true)][string]$TestsDir,
@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $programs = @("tst_link_activation", "tst_session_renewal", "tst_own_rules", "tst_own_rules_reader", "tst_known_apps", "tst_late_logosd", "tst_launcher_parts",
-    "tst_trusted_dialogs", "tst_form_b_trusted_dialog", "tst_store_order", "tst_view_verifier", "tst_thread_end")
+    "tst_still_starting", "tst_trusted_dialogs", "tst_form_b_trusted_dialog", "tst_store_order", "tst_view_verifier", "tst_thread_end")
 $more = Get-ChildItem $TestsDir -Filter "tst_*.exe" | Where-Object { $programs -notcontains $_.BaseName }
 if ($more) { throw "Not in this script's list: $($more.Name -join ', ')" }
 

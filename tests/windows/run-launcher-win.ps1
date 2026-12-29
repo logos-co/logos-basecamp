@@ -3,6 +3,8 @@
 #     (G1464): with the folders as arguments and, as by a click, from the environment. The launcher does so without the
 #     manifest of its code page too, which Windows before 1903 does not know.
 #   - A file that another program holds for a moment stops no start, one that it goes on holding does, with the reason.
+#   - A start waits as long as its logosd gets on, a second one with a link too, and ends one that hangs. Starts at the same
+#     time make a new session once.
 #   - An error that nothing expected is told, in the session's log too.
 #   - A package, a session or data in a folder that other accounts can change: Basecamp does not start and says which folder
 #     that is and what helps (G1480). Copies of the package are made for it, in a new folder directly under C:\ too.
@@ -33,6 +35,10 @@ Add-Type -Namespace Lcn -Name Resources -MemberDefinition @'
 [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern IntPtr LoadLibraryExW(string file, IntPtr none, uint flags);
 [DllImport("kernel32.dll", SetLastError = true)] public static extern IntPtr FindResourceW(IntPtr module, IntPtr name, IntPtr type);
 [DllImport("kernel32.dll")] public static extern bool FreeLibrary(IntPtr module);
+'@
+Add-Type -Namespace Lcn -Name Stand -MemberDefinition @'
+[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
+[DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
 '@
 Add-Type -Namespace Lcn -Name Rights -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential, Pack = 4)] public struct One { public uint Count; public long Luid; public uint Attributes; }
@@ -193,6 +199,87 @@ try {
         Need ($end.code -eq 1 -and -not $end.replaced) "it did not stop"
         Need ($end.seconds -gt 1.9 -and $end.seconds -lt 4) "it did not wait for about two seconds"
         Need ($end.text.Contains("$file could not be replaced: another program has it open")) "the reason is not told"
+    }
+
+    # logosd stands still in these rows, as one that writes to a slow disk does for whoever asks it. A file that changes in the
+    # session's folder is a step to the launcher.
+    function Logosd-Stands($run) {
+        for ($i = 0; $i -lt 400; $i++) {
+            $d = @(Mine | Where-Object { $_.Name -eq "logosd.exe" })
+            if ($d.Count) { $p = Get-Process -Id $d[0].ProcessId; Need ([Lcn.Stand]::NtSuspendProcess($p.Handle) -eq 0) "logosd cannot be stopped"; return $p }
+            Need (-not $run.process.HasExited) "the start is over already"
+            Start-Sleep -Milliseconds 25
+        }
+        throw "no logosd"
+    }
+    Row "a logosd that takes longer than the limit and gets on: a start waits, and a second one with a link" {
+        $base = Join-Path $WorkDir "waits"
+        New-Folder $base
+        $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        Starts $launcher "$base\s" $arguments
+        $first = Begin $launcher ($arguments + @("--timeout-ms", "5000"))
+        $logosd = Logosd-Stands $first
+        try {
+            $second = Begin $launcher ($arguments + @("--timeout-ms", "5000", "basecamp://app/package_manager_ui"))
+            for ($i = 0; $i -lt 48; $i++) {
+                [IO.File]::WriteAllText("$base\s\a-step", "$i")
+                Start-Sleep -Milliseconds 250
+                foreach ($run in $first, $second) { if ($run.process.HasExited) { throw "it did not wait: $((Finish $run).text)" } }
+            }
+        } finally { [void][Lcn.Stand]::NtResumeProcess($logosd.Handle) }
+        foreach ($run in $first, $second) {
+            $end = Finish $run
+            Need ($end.code -eq 0) "exit $($end.code): $($end.text)"
+        }
+        Need (@(Mine | Where-Object { $_.Name -eq "logosd.exe" }).Count -eq 1) "there is not one logosd"
+        $stop = Finish (Begin $logosctl @("--session-dir", "$base\s", "daemon", "stop", "--wait"))
+        Need ($stop.code -eq 0) "logosctl daemon stop: $($stop.text)"
+        for ($i = 0; $i -lt 20 -and (Mine).Count; $i++) { Start-Sleep -Milliseconds 250 }
+    }
+    Row "a logosd that hangs: the start ends it, and says so" {
+        $base = Join-Path $WorkDir "hangs"
+        New-Folder $base
+        $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        Starts $launcher "$base\s" $arguments
+        $run = Begin $launcher ($arguments + @("--timeout-ms", "5000"))
+        [void](Logosd-Stands $run)
+        $end = Finish $run
+        Write-Host ("   exit {0} after {1:N1} s: {2}" -f $end.code, $end.seconds, $end.text)
+        Need ($end.code -eq 1 -and $end.text.Contains("has taken no step for 5 s")) "it did not say so"
+        for ($i = 0; $i -lt 20 -and (Mine).Count; $i++) { Start-Sleep -Milliseconds 250 }
+        Need ((Mine).Count -eq 0) "it left something"
+        Starts $launcher "$base\s" $arguments
+    }
+    Row "a window's program that hangs: a start with a link comes to an end and says so, and the session goes on" {
+        $base = Join-Path $WorkDir "still"
+        New-Folder $base
+        $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        $up = Finish (Begin $launcher $arguments)
+        Need ($up.code -eq 0) "exit $($up.code): $($up.text)"
+        $hosts = @(Mine | Where-Object { $_.Name -eq "lcn-qt-host.exe" } | ForEach-Object { Get-Process -Id $_.ProcessId })
+        Need ($hosts.Count -gt 0) "no program has the window"
+        foreach ($p in $hosts) { Need ([Lcn.Stand]::NtSuspendProcess($p.Handle) -eq 0) "it cannot be stopped" }
+        try { $end = Finish (Begin $launcher ($arguments + @("--timeout-ms", "20000", "basecamp://app/package_manager_ui"))) 35 }   # once that time, not twice
+        finally { foreach ($p in $hosts) { [void][Lcn.Stand]::NtResumeProcess($p.Handle) } }
+        Write-Host ("   exit {0} after {1:N1} s: {2}" -f $end.code, $end.seconds, $end.text)
+        Need ($end.code -eq 1 -and $end.text.Contains("wait_window got no answer")) "it did not say so"
+        $again = Finish (Begin $launcher ($arguments + @("basecamp://app/package_manager_ui")))
+        Need ($again.code -eq 0) "then: exit $($again.code): $($again.text)"
+        $stop = Finish (Begin $logosctl @("--session-dir", "$base\s", "daemon", "stop", "--wait"))
+        Need ($stop.code -eq 0) "logosctl daemon stop: $($stop.text)"
+        for ($i = 0; $i -lt 20 -and (Mine).Count; $i++) { Start-Sleep -Milliseconds 250 }
+    }
+    Row "three starts at once of a session that is not made yet" {
+        $base = Join-Path $WorkDir "three"
+        New-Folder $base
+        $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        foreach ($run in @(1..3 | ForEach-Object { (Begin $launcher $arguments) })) {
+            $end = Finish $run
+            Need ($end.code -eq 0) "exit $($end.code): $($end.text)"
+        }
+        $stop = Finish (Begin $logosctl @("--session-dir", "$base\s", "daemon", "stop", "--wait"))
+        Need ($stop.code -eq 0) "logosctl daemon stop: $($stop.text)"
+        for ($i = 0; $i -lt 20 -and (Mine).Count; $i++) { Start-Sleep -Milliseconds 250 }
     }
 
     Row "an error that nothing expected" {

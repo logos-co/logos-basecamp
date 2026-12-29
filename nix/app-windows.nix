@@ -333,7 +333,7 @@ PY
   };
 
   # 9. Cross-compiled Windows B1 unit tests (`tst_link_activation.exe`, `tst_session_renewal.exe`, `tst_own_rules.exe`,
-  #    `tst_own_rules_reader.exe`, `tst_known_apps.exe`, `tst_late_logosd.exe`, `tst_launcher_parts.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`,
+  #    `tst_own_rules_reader.exe`, `tst_known_apps.exe`, `tst_late_logosd.exe`, `tst_launcher_parts.exe`, `tst_still_starting.exe`, `tst_trusted_dialogs.exe`, `tst_form_b_trusted_dialog.exe`,
   #    `tst_store_order.exe`, `tst_view_verifier.exe`) for native execution on Windows 11,
   #    and `tst_thread_end.exe`. tests/windows/run-basecamp-win-units.ps1 runs them all.
   viewPackage = import ./view-package-fixture.nix {
@@ -379,7 +379,7 @@ PY
     '';
     buildPhase = ''
       runHook preBuild
-      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_known_apps tst_late_logosd tst_launcher_parts tst_trusted_dialogs tst_form_b_trusted_dialog tst_store_order tst_view_verifier
+      cmake --build build --target tst_link_activation tst_session_renewal tst_own_rules tst_own_rules_reader tst_known_apps tst_late_logosd tst_launcher_parts tst_still_starting tst_trusted_dialogs tst_form_b_trusted_dialog tst_store_order tst_view_verifier
       # With the compiler and the thread runtime of this package.
       $CC -O2 -c ${logos-sdk-common}/logos_sdk_common/base/thread_exit.c -o build/thread_exit.o
       $CXX -std=c++20 -O2 -Wall -Wextra -Werror tests/windows/tst_thread_end.cpp build/thread_exit.o -o build/tst_thread_end.exe
@@ -395,6 +395,7 @@ PY
          build/tst_known_apps.exe \
          build/tst_late_logosd.exe \
          build/tst_launcher_parts.exe \
+         build/tst_still_starting.exe \
          build/tst_trusted_dialogs.exe \
          build/tst_form_b_trusted_dialog.exe \
          build/tst_store_order.exe \

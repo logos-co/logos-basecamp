@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <thread>
 
 #if defined(_WIN32)
@@ -157,6 +159,10 @@ void resetSignals() {
     ::sigprocmask(SIG_SETMASK, &none, nullptr);
 }
 
+// One program begins at a time, whichever thread begins it: else it could inherit the other one's end of a pipe, and nobody would
+// see that one's output end while it runs. logosd runs for days.
+std::mutex beginning;
+
 void setCloseOnExec(int fd) {
     int flags = ::fcntl(fd, F_GETFD, 0);
     if (flags >= 0) ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
@@ -211,6 +217,10 @@ ProcessCommand buildWaitWindowCommand(const std::string& logosctlPath,
         "timeout_ms=" + std::to_string(timeoutMs),
     };
     return cmd;
+}
+
+static bool unwanted(const ProcessCommand& cmd) {
+    return (!cmd.finish && stopRequest().times > 0) || (cmd.over && cmd.over());
 }
 
 ProcessResult runPosixProcess(const ProcessCommand& cmd) {
@@ -329,8 +339,8 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     ::CloseHandle(inWrite);
     inWrite = nullptr;
 
-    while (!cmd.finish && ::WaitForSingleObject(pi.hProcess, 200) == WAIT_TIMEOUT) {
-        if (stopRequest().times > 0) ::TerminateProcess(pi.hProcess, 130);
+    while ((!cmd.finish || cmd.over) && ::WaitForSingleObject(pi.hProcess, 200) == WAIT_TIMEOUT) {
+        if (unwanted(cmd)) ::TerminateProcess(pi.hProcess, 130);
     }
     outThread.join();
     errThread.join();
@@ -348,6 +358,7 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     ::CloseHandle(pi.hProcess);
     return res;
 #else
+    std::unique_lock oneAtATime(beginning);
     int inPipe[2] = {-1, -1};
     int outPipe[2] = {-1, -1};
     int errPipe[2] = {-1, -1};
@@ -395,6 +406,7 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     outPipe[1] = -1;
     ::close(errPipe[1]);
     errPipe[1] = -1;
+    oneAtATime.unlock();
 
     setNonBlocking(inPipe[1]);
     setNonBlocking(outPipe[0]);
@@ -407,7 +419,8 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
     }
 
     // Pump stdin write + stdout/stderr reads without deadlocking on full pipes.
-    while (inPipe[1] >= 0 || outPipe[0] >= 0 || errPipe[0] >= 0) {
+    bool asked = false, ended = false;
+    while (!ended && (inPipe[1] >= 0 || outPipe[0] >= 0 || errPipe[0] >= 0)) {
         struct pollfd fds[3];
         int nfds = 0;
         int idxIn = -1, idxOut = -1, idxErr = -1;
@@ -425,8 +438,15 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
         }
 
         // Each time: one that comes before the command's exec is only noted there.
-        if (!cmd.finish && stopRequest().times > 0) ::kill(pid, SIGTERM);
-        const int pr = ::poll(fds, static_cast<nfds_t>(nfds), stopRequest().watched ? 200 : 5000);
+        if (unwanted(cmd)) {
+            ::kill(pid, SIGTERM);
+            asked = true;
+        }
+        // `logosctl call` gives its output to a program of logosd's [G344]. Where that one hangs it holds the pipes open after the
+        // command has ended: what is in them is read, and no more is waited for.
+        siginfo_t gone{};
+        ended = asked && ::waitid(P_PID, static_cast<id_t>(pid), &gone, WEXITED | WNOHANG | WNOWAIT) == 0 && gone.si_pid == pid;
+        const int pr = ::poll(fds, static_cast<nfds_t>(nfds), stopRequest().watched || cmd.over ? 200 : 5000);
         if (pr < 0) {
             if (errno == EINTR) continue;
             break;
@@ -476,6 +496,9 @@ ProcessResult runPosixProcess(const ProcessCommand& cmd) {
         }
     }
 
+    for (int fd : {inPipe[1], outPipe[0], errPipe[0]}) {
+        if (fd >= 0) ::close(fd);
+    }
     int status = 0;
     while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (WIFEXITED(status)) {
@@ -625,6 +648,7 @@ bool spawnDetachedDaemon(const std::string& program,
         }
     }
 
+    std::unique_lock oneAtATime(beginning);
     int errPipe[2] = {-1, -1};
     if (::pipe(errPipe) != 0) {
         if (errorOut) *errorOut = std::string("pipe() failed: ") + std::strerror(errno);
@@ -679,6 +703,7 @@ bool spawnDetachedDaemon(const std::string& program,
     }
 
     ::close(errPipe[1]);
+    oneAtATime.unlock();
     int childErr = 0;
     ssize_t n;
     do {
@@ -701,6 +726,7 @@ bool spawnDetachedDaemon(const std::string& program,
 static std::string saidBy(const ProcessResult& r, const std::string& command) {
     if (!r.stdErr.empty()) return r.stdErr;
     if (!r.stdOut.empty()) return r.stdOut;
+    if (r.exitCode == 130 || r.exitCode == 128 + SIGTERM) return command + " got no answer";   // the launcher ended it
     return command + " failed with exit " + std::to_string(r.exitCode);
 }
 
@@ -728,28 +754,30 @@ bool deliverOpenLink(const std::string& logosctlPath,
     return true;
 }
 
-bool waitShellWindow(const std::string& logosctlPath,
-                     const std::string& sessionDir,
-                     const ShellAddress& shell,
-                     std::uint32_t timeoutMs,
-                     std::string* errorOut,
-                     const CommandRunner& runner) {
+Window waitShellWindow(const std::string& logosctlPath,
+                       const std::string& sessionDir,
+                       const ShellAddress& shell,
+                       std::uint32_t timeoutMs,
+                       std::string* errorOut,
+                       const CommandRunner& runner) {
     if (!isHex64(shell.linkRootHex)) {
         if (errorOut) *errorOut = "invalid basecamp_shell_link contract root";
-        return false;
+        return Window::Refused;
     }
     const ProcessCommand cmd = buildWaitWindowCommand(logosctlPath, sessionDir, shell, timeoutMs);
     const CommandRunner fn = runner ? runner : CommandRunner(&runPosixProcess);
     const ProcessResult res = fn(cmd);
     if (res.exitCode != 0) {
-        if (errorOut) *errorOut = saidBy(res, "logosctl call wait_window");
-        return false;
+        const std::string said = saidBy(res, "logosctl call wait_window");
+        if (errorOut) *errorOut = said;
+        if (res.exitCode == kNoAnswer) return Window::None;
+        return said.find("\"NOT_READY\"") != std::string::npos ? Window::NotReady : Window::Refused;
     }
     if (res.stdOut.find("false") != std::string::npos) {   // {"ready": false}
-        if (errorOut) *errorOut = kNoWindow;
-        return false;
+        if (errorOut) *errorOut = "Logos Basecamp answers, but has no window";
+        return Window::None;
     }
-    return true;
+    return Window::There;
 }
 
 // Calls a method of `basecamp_shell_link` that shows the version in the window. True when it did.

@@ -14,6 +14,7 @@
 
 #include "AtException.h"
 #include "DaemonConfigBuilder.h"
+#include "FileLock.h"
 #include "Json.h"
 #include "LinkDelivery.h"
 #include "OwnDaemon.h"
@@ -21,9 +22,11 @@
 #if defined(_WIN32)
 #include "OwnPlace.h"
 #endif
+#include "Progress.h"
 #include "RenewSession.h"
 #include "SessionCommands.h"
 #include "StartupNotice.h"
+#include "StillStarting.h"
 #include "SystemText.h"
 
 #include <lcn/stubcheck.h>
@@ -549,12 +552,14 @@ void printUsage() {
         << "  --intents-attention <mode>  bundled | interactive | immediate\n"
         << "  --width <px>                Initial shell window width\n"
         << "  --height <px>               Initial shell window height\n"
-        << "  --timeout-ms <ms>           Startup / wait_window timeout (default 30000)\n"
+        << "  --timeout-ms <ms>           How long a start waits while nothing gets on (default 180000)\n"
         << "  --no-wait-window            Skip wait_window RPC after daemon ready\n"
         << "  --start-fresh <module>      Give up the former state of this built-in part, when an update cannot find it\n"
         << "  --config-only               Write daemon-config.cbor & trust.cbor and exit 0\n"
         << "  --help, -h                  Show this help\n";
 }
+
+constexpr const char* kSessionInUse = "the session is in use, and what uses it neither answers nor ends";
 
 // The log's last line, for a message.
 std::string lastLine(const fs::path& log) {
@@ -572,6 +577,7 @@ std::string lastLine(const fs::path& log) {
 }  // namespace
 
 static int startBasecamp(const std::vector<std::string>& args) {
+    const auto clicked = std::chrono::steady_clock::now();
 #if !defined(_WIN32)
     std::signal(SIGCHLD, SIG_DFL);   // ignored, as some programs leave it: no command's end could be read
 #endif
@@ -602,8 +608,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
     bool newInstance = false;
     bool noWaitWindow = false;
     bool configOnly = false;
-    std::uint32_t timeoutMs = 30000u;
-    std::string linkUrl;
+    std::uint32_t timeoutMs = logos::launcher::kLongestStepMs;
+    std::vector<std::string> links;
     std::set<std::string> startFresh;
 
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -611,7 +617,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
         auto needNext = [&](const char* flag) -> std::string {
             if (i + 1 >= args.size()) {
                 std::cerr << "LogosBasecamp: missing value for " << flag << "\n";
-                std::exit(2);
+                std::_Exit(2);   // not the main thread, on macOS
             }
             return args[++i];
         };
@@ -637,7 +643,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
         } else if (arg == "--new-instance") {
             newInstance = true;
         } else if (arg == "--uri") {
-            linkUrl = needNext("--uri");
+            links = {needNext("--uri")};
         } else if (arg == "--intents-attention") {
             const std::string mode = needNext("--intents-attention");
             if (mode != "bundled" && mode != "interactive" && mode != "immediate") {
@@ -661,9 +667,9 @@ static int startBasecamp(const std::vector<std::string>& args) {
             // macOS LaunchServices passes `-psn_0_...` when launched from Finder/Dock.
             continue;
         } else if (arg.rfind("basecamp://", 0) == 0) {
-            linkUrl = arg;
+            links = {arg};
         } else if (!arg.empty() && arg[0] != '-') {
-            linkUrl = arg;
+            links = {arg};
         } else {
             std::cerr << "LogosBasecamp: unknown option: " << arg << "\n";
             return 2;
@@ -671,14 +677,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
     }
 
 #if defined(__APPLE__)
-    // [B1-B, G1269] Capture cold-start `kAEGetURL` (`basecamp://`) delivered by LaunchServices
-    // when opened as a `.app` bundle, so it is delivered via stdin (`url=@-`) before exiting.
-    if (linkUrl.empty() && !configOnly &&
-        !logos::launcher::environmentVariable("LOGOS_LAUNCHER_NO_AE")) {
-        if (auto aeUrl = logos::launcher::captureMacColdStartUrl(150)) {
-            linkUrl = std::move(*aeUrl);
-        }
-    }
+    // [B1-B, G1269] The link that a person opened comes as an event, right after the start. Others can come while it waits.
+    if (links.empty() && !configOnly) links = logos::launcher::takeMacLinks(150);
 #endif
 
     if (!sessionDirExplicit && userDirExplicit) {
@@ -1373,10 +1373,12 @@ static int startBasecamp(const std::vector<std::string>& args) {
     // the same moment, stays.
     logos::launcher::watchStopRequests();
     logos::launcher::OwnDaemon ownDaemon;
+    logos::launcher::StillStarting stillStarting(binDir, sessPath, clicked + logos::launcher::StillStarting::kAfter);
+    bool isUp = false;   // the window: from then on its apps may take their time to end
     const auto endOwnDaemon = [&]() {
         if (!ownDaemon.running()) return;
         std::cerr << "LogosBasecamp: stopping logosd\n";
-        if (!ownDaemon.stop(logosctlPath.string(), sessPath.string()))
+        if (!ownDaemon.stop(logosctlPath.string(), sessPath.string(), std::chrono::milliseconds(isUp ? 0u : std::min(timeoutMs, 90000u))))
             std::cerr << "LogosBasecamp: logosd has not ended in time; it goes on stopping by itself\n";
     };
     // Until its logosd answers, it writes to a file of this start's own: the log of a session that runs stays.
@@ -1388,7 +1390,11 @@ static int startBasecamp(const std::vector<std::string>& args) {
         return !ec;
     };
     const auto stopped = [] { return logos::launcher::stopRequest().times > 0; };
+    const auto noStep = [&](const std::string& state) {
+        return "logosd runs, but has taken no step for " + std::to_string((timeoutMs + 999u) / 1000u) + " s, " + state;
+    };
     const auto endStopped = [&]() {
+        stillStarting.end();
         endOwnDaemon();
         keepStartLog("logosd-starting.log");
         return 128 + static_cast<int>(logos::launcher::stopRequest().signal);
@@ -1396,6 +1402,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
     // `anothers`: it failed under a logosd that is not this start's. That one's log tells why, and this start's own has
     // no more than that the session was held.
     const auto endFailed = [&](std::string msg, bool anothers = false) {
+        stillStarting.end();
         if (stopped()) return endStopped();   // what failed was ended by the same request
         endOwnDaemon();
         const char* const log = anothers ? "logosd.log" : "logosd-starting.log";
@@ -1410,6 +1417,14 @@ static int startBasecamp(const std::vector<std::string>& args) {
     // evidence key + binding, trust.cbor + mark, and daemon-config.cbor).
     // Never delete a non-empty uninitialized session directory, and never clobber an
     // existing initialized session's `daemon-config.cbor` (which may hold D1 installs).
+    // One start at a time makes one. That lock is not in the session's folder, which has to be empty before.
+    logos::launcher::Progress progress(sessPath, std::chrono::milliseconds(timeoutMs));
+    logos::launcher::FileLock making;
+    while (!making.lock(fs::path(userDir) / "basecamp-first-start.lock")) {
+        if (stopped()) return endStopped();
+        if (progress.over()) return endFailed(kSessionInUse);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
     if (!fs::exists(storeStatePath)) {
         if (nodeMode != "managed") {
             logFailure(sessionDir,
@@ -1459,6 +1474,8 @@ static int startBasecamp(const std::vector<std::string>& args) {
         }
     }
 
+    making.unlock();
+
     // Ensure local content-addressed store directory and empty catalog object exist (0700 / 0600).
     if (wiredLocalStore) {
         if (!ensureDir0700(localStoreDir)) {
@@ -1478,7 +1495,12 @@ static int startBasecamp(const std::vector<std::string>& args) {
     logos::launcher::ProcessCommand statusCmd;
     statusCmd.program = logosctlPath.string();
     statusCmd.args = {"--session-dir", sessPath.string(), "status"};
-    auto statusRes = logos::launcher::runPosixProcess(statusCmd);
+    // What a logosd that hangs never answers ends with this start's patience.
+    const auto ask = [&](logos::launcher::ProcessCommand cmd) {
+        cmd.over = [&progress] { return progress.over(); };
+        return logos::launcher::runPosixProcess(cmd);
+    };
+    auto statusRes = ask(statusCmd);
 
     if (stopped()) return endStopped();
 
@@ -1505,11 +1527,18 @@ static int startBasecamp(const std::vector<std::string>& args) {
         logos::launcher::ProcessCommand cmd;
         cmd.program = logosctlPath.string();
         cmd.args = {"--session-dir", sessPath.string(), "module", "start", "basecamp_shell", "--instance", shell.instance};
-        return logos::launcher::runPosixProcess(cmd);
+        return ask(cmd);
+    };
+    const auto listModules = [&] {
+        logos::launcher::ProcessCommand cmd;
+        cmd.program = logosctlPath.string();
+        cmd.args = {"--session-dir", sessPath.string(), "--json", "module", "list"};
+        return ask(cmd);
+    };
+    const auto askForWindow = [&](std::string* why) {
+        return logos::launcher::waitShellWindow(logosctlPath.string(), sessPath.string(), shell, 30000u, why, ask);
     };
 
-    const std::chrono::milliseconds limit(timeoutMs);
-    const auto until = std::chrono::steady_clock::now() + limit;
     bool attached = false;        // to a logosd that this start did not begin
     bool anothersShell = false;   // and another package did
     std::uint32_t parts = 0;      // what this start renewed
@@ -1520,15 +1549,18 @@ static int startBasecamp(const std::vector<std::string>& args) {
             renewal.unlock();
             const auto mark = findShell();
             anothersShell = mark && logos::launcher::anotherPackages(*mark, spec, packageVersion());
-            // It may be on its way out, since the person has just quit it: then this start waits for its end, and goes on
-            // as with a session that does not run. What fails for another reason fails soon.
-            auto giveUp = std::min(until, std::chrono::steady_clock::now() + std::chrono::seconds(5));
+            // It may still be starting, by another start. Or it is on its way out, since the person has just quit it: then this
+            // start waits for its end, and goes on as with a session that does not run. Both take as long as logosd gets on.
+            // What fails for another reason fails soon.
+            using logos::launcher::Window;
+            constexpr auto soon = std::chrono::seconds(5);
+            auto giveUp = std::chrono::steady_clock::now() + soon;
             for (;;) {
                 const auto began = startShell();   // it may have been stopped
                 if (stopped()) return endStopped();
                 std::string why;
-                if (noWaitWindow || logos::launcher::waitShellWindow(logosctlPath.string(), sessPath.string(), shell,
-                                                                     timeoutMs, &why)) {
+                const Window window = noWaitWindow ? Window::There : askForWindow(&why);
+                if (window == Window::There) {
                     attached = true;
                     break;
                 }
@@ -1541,16 +1573,23 @@ static int startBasecamp(const std::vector<std::string>& args) {
                         continue;
                     }
                     return endFailed("Logos Basecamp is running already, from a package that this one cannot reach. Quit it "
-                                     "there, then start this one." + std::string(linkUrl.empty() ? "" : " The link was not opened."),
+                                     "there, then start this one." + std::string(links.empty() ? "" : " The link was not opened."),
                                      true);
                 }
-                statusRes = logos::launcher::runPosixProcess(statusCmd);
+                // Before the next question: that one would be cut off too, as if no session ran.
+                const auto noWindow = [&] {
+                    return endFailed("shell window did not become ready: " + logos::launcher::messageOf(why), true);
+                };
+                if (progress.over()) return noWindow();
+                statusRes = ask(statusCmd);
                 if (stopped()) return endStopped();
                 if (statusRes.exitCode != 0) break;
-                if (why == logos::launcher::kNoWindow || (began.stdOut + began.stdErr).find("shutting down") != std::string::npos) giveUp = until;
-                if (std::chrono::steady_clock::now() > giveUp) {
-                    return endFailed("shell window did not become ready: " + logos::launcher::messageOf(why), true);
-                }
+                const bool ending = (began.stdOut + began.stdErr).find("shutting down") != std::string::npos;
+                const bool starting = window == Window::NotReady && (began.exitCode == 0 || began.exitCode == logos::launcher::kNoAnswer) &&
+                                      moduleIn(listModules().stdOut, shell.instance).find("\"state\":\"error\"") == std::string::npos;
+                const auto now = std::chrono::steady_clock::now();
+                if (window == Window::None || ending || starting) giveUp = now + soon;
+                if (now > giveUp || progress.over()) return noWindow();
                 std::this_thread::sleep_for(std::chrono::milliseconds(500));
             }
             continue;
@@ -1563,7 +1602,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
         renewed.busy = !renewal.lock();
         if (!renewed.busy) {
             // Another start may have been here while this one waited.
-            statusRes = logos::launcher::runPosixProcess(statusCmd);
+            statusRes = ask(statusCmd);
             if (stopped()) return endStopped();
             if (statusRes.exitCode == 0) continue;
             logos::launcher::RenewalInput package;
@@ -1588,10 +1627,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
             (void)findShell();
             break;
         }
-        if (std::chrono::steady_clock::now() > until) {
-            logFailure(sessionDir, "the session is in use, and what uses it neither answers nor ends");
-            return 1;
-        }
+        if (progress.over()) return endFailed(kSessionInUse, true);
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
@@ -1681,24 +1717,20 @@ static int startBasecamp(const std::vector<std::string>& args) {
         if (stopped()) return endStopped();
         if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
 
-        // Wait until logosd answers `status` / `module list` and `"shell"` is ready (or fails).
+        // Wait until logosd answers `module list` and `"shell"` is ready (or fails), as long as it gets on.
         auto begun = std::chrono::steady_clock::now();
-        const auto heldUntil = begun + limit;
-        auto deadline = begun + limit;
+        progress.again();
         bool shellReady = false;
-        std::string lastStatusOut, notStarted;
-        while (std::chrono::steady_clock::now() < deadline) {
+        std::string shellIs, notStarted;
+        while (!progress.over()) {
             if (stopped()) return endStopped();
-            logos::launcher::ProcessCommand stCmd;
-            stCmd.program = logosctlPath.string();
-            stCmd.args = {"--session-dir", sessPath.string(), "--json", "module", "list"};
-            const auto stRes = logos::launcher::runPosixProcess(stCmd);
+            const auto stRes = listModules();
             if (stRes.exitCode == 0) {
                 renewal.answered();
                 forgetWriteFault();
                 renewal.unlock();
-                lastStatusOut = stRes.stdOut;
                 if (const std::string slice = moduleIn(stRes.stdOut, shell.instance); !slice.empty()) {
+                    shellIs = extractJsonStringField(slice, "state").value_or("");
                     if (slice.find("\"state\":\"ready\"") != std::string::npos) {
                         shellReady = true;
                         break;
@@ -1727,24 +1759,24 @@ static int startBasecamp(const std::vector<std::string>& args) {
                     return endFailed("logosd ended (" + ownDaemon.ended() + "): " + why + back);
                 }
                 const auto now = std::chrono::steady_clock::now();
-                if (now > heldUntil) {
-                    return endFailed("the session is in use, and what uses it neither answers nor ends");
-                }
                 if (now - begun > std::chrono::seconds(1)) {
                     begun = now;
-                    deadline = now + limit;
                     if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
                 }
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (!shellReady) {
-            return endFailed("timed out waiting for logosd + shell readiness; last status=" + lastStatusOut +
-                             (notStarted.empty() ? std::string() : "; the shell was not started: " + notStarted));
+            // A logosd that began within the limit has not hung for so long: another one holds the session, and this one was about to
+            // find that out.
+            if (!ownDaemon.running() || std::chrono::steady_clock::now() - begun < std::chrono::milliseconds(timeoutMs)) {
+                return endFailed(kSessionInUse, true);
+            }
+            return endFailed(noStep(shellIs.empty() ? "and has not answered yet" : "and the shell is " + shellIs) +
+                             (notStarted.empty() ? std::string() : ". The shell was not started: " + notStarted));
         }
         // Which of two logosd answers: this start's may be about to find the session held.
-        while (ownDaemon.running() && !ownDaemon.answers(sessPath.string()) && !stopped() &&
-               std::chrono::steady_clock::now() < deadline) {
+        while (ownDaemon.running() && !ownDaemon.answers(sessPath.string()) && !stopped() && !progress.over()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
         if (ownDaemon.running()) {
@@ -1756,29 +1788,44 @@ static int startBasecamp(const std::vector<std::string>& args) {
     }
 
     if (!attached && !noWaitWindow) {
-        std::string waitErr;
-        if (!logos::launcher::waitShellWindow(
-                logosctlPath.string(), sessPath.string(), shell, timeoutMs, &waitErr)) {
-            return endFailed("shell window did not become ready: " + logos::launcher::messageOf(waitErr));
+        using logos::launcher::Window;
+        for (std::string why;; std::this_thread::sleep_for(std::chrono::milliseconds(200))) {
+            const Window window = askForWindow(&why);
+            if (window == Window::There) break;
+            if (stopped()) return endStopped();
+            if (progress.over()) return endFailed(noStep("and there is no window: ") + logos::launcher::messageOf(why));
+            // A shell that has crashed comes again, or is in "error" then.
+            if (window == Window::Refused || (!ownDaemon.running() && ask(statusCmd).exitCode != 0) ||
+                moduleIn(listModules().stdOut, shell.instance).find("\"state\":\"error\"") != std::string::npos) {
+                return endFailed("shell window did not become ready: " + logos::launcher::messageOf(why));
+            }
         }
     }
     if (stopped()) return endStopped();
+    isUp = true;
+    stillStarting.end();
+    progress.again();   // for what is asked from here on
 
     if (parts + leftOut > 0u && !noWaitWindow)   // the log has it too
-        (void)logos::launcher::tellRenewed(logosctlPath.string(), sessPath.string(), shell, packageVersion(), parts, leftOut);
+        (void)logos::launcher::tellRenewed(logosctlPath.string(), sessPath.string(), shell, packageVersion(), parts, leftOut, ask);
 
     // The window is there: a link that cannot be delivered is told, and takes nothing away.
     int result = 0;
-    if (!linkUrl.empty()) {
-        std::string linkErr;
-        if (!logos::launcher::deliverOpenLink(
-                logosctlPath.string(), sessPath.string(), shell, linkUrl, &linkErr)) {
+    for (;;) {
+#if defined(__APPLE__)
+        for (std::string& link : logos::launcher::takeMacLinks()) links.push_back(std::move(link));
+#endif
+        if (links.empty()) break;
+        for (const std::string& link : std::exchange(links, {})) {
+            std::string linkErr;
+            if (logos::launcher::deliverOpenLink(logosctlPath.string(), sessPath.string(), shell, link, &linkErr, ask)) continue;
             if (stopped()) return endStopped();
+            if (progress.over()) linkErr = noStep("and has not answered");
             logFailure(sessionDir, "failed to deliver basecamp:// link: " + logos::launcher::messageOf(linkErr), true, "The link could not be opened");
             result = 1;
         }
     }
-    if (anothersShell && !logos::launcher::tellOtherVersion(logosctlPath.string(), sessPath.string(), shell, packageVersion())) {
+    if (anothersShell && !logos::launcher::tellOtherVersion(logosctlPath.string(), sessPath.string(), shell, packageVersion(), ask)) {
         notice = {"Another version of Logos Basecamp is running", "Quit it there, then start this one."};
         logLines(logsDir, {notice.title + ". " + notice.text});
     }
@@ -1802,14 +1849,24 @@ static int startBasecamp(const std::vector<std::string>& args) {
 }
 
 int main(int argc, char** argv) {
-    int code = 1;
-    try {
-        code = startBasecamp(logos::launcher::programArguments(argc, argv));
-    } catch (const std::exception& e) {
-        tellUnexpected(e.what());
-    } catch (...) {
-        tellUnexpected("nothing more is known");
-    }
+    const std::vector<std::string> args = logos::launcher::programArguments(argc, argv);
+    const auto start = [&args] {
+        try {
+            return startBasecamp(args);
+        } catch (const std::exception& e) {
+            tellUnexpected(e.what());
+        } catch (...) {
+            tellUnexpected("nothing more is known");
+        }
+        return 1;
+    };
+#if defined(__APPLE__)
+    const auto has = [&args](const char* arg) { return std::find(args.begin(), args.end(), arg) != args.end(); };
+    const bool alone = has("--config-only") || has("--help") || has("-h") || logos::launcher::environmentVariable("LOGOS_LAUNCHER_NO_AE");
+    const int code = alone ? start() : logos::launcher::runMacStart(start);
+#else
+    const int code = start();
+#endif
     // Only now, while nothing is held any more: another start need not wait until the person has read it.
     const auto self = selfExecutablePath();
     logos::launcher::showNotice(notice, self ? fs::path(*self).parent_path() : fs::path());

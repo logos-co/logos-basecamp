@@ -47,6 +47,7 @@ add_executable(tst_link_activation
     ../../launcher/LinkDelivery.h
     ../../launcher/LinkDelivery.cpp
     ../../launcher/OwnDaemon.cpp
+    ../../launcher/Progress.cpp
     ../../app/lcn/DaemonCtlClient.h
     ../../app/lcn/DaemonCtlClient.cpp
 )
@@ -66,8 +67,10 @@ add_executable(tst_session_renewal
     ../../launcher/DaemonConfigBuilder.cpp
     ../../launcher/LinkDelivery.cpp
     ../../launcher/OwnDaemon.cpp
+    ../../launcher/Progress.cpp
     ../../launcher/OwnRules.cpp
     ../../launcher/OwnRulesReader.cpp
+    ../../launcher/FileLock.cpp
     ../../launcher/RenewSession.cpp
     ../../launcher/SessionRenewal.cpp
     ../../app/lcn/DaemonCtlClient.cpp
@@ -98,6 +101,37 @@ if(WIN32)
 endif()
 add_test(NAME tst_launcher_parts COMMAND tst_launcher_parts)
 
+# 1a''. tst_still_starting: what a start that waits goes by, and the window in which it says so (pure C++, no logosd)
+add_executable(tst_still_starting
+    tst_still_starting.cpp
+    ../../launcher/FileLock.cpp
+    ../../launcher/LinkDelivery.cpp
+    ../../launcher/OwnDaemon.cpp
+    ../../launcher/Progress.cpp
+    ../../launcher/StartupNotice.cpp
+    ../../launcher/StillStarting.cpp
+    ../../launcher/SystemText.cpp
+    ../../app/lcn/DaemonCtlClient.cpp
+)
+target_include_directories(tst_still_starting PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../launcher"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+)
+find_package(Threads REQUIRED)
+target_link_libraries(tst_still_starting PRIVATE LogosSdk::sdk Threads::Threads)
+if(WIN32)
+    # With the launcher's manifest: its window is one of the common controls 6.
+    enable_language(RC)
+    target_sources(tst_still_starting PRIVATE ../../launcher/Utf8Program.rc)
+    target_compile_definitions(tst_still_starting PRIVATE BASECAMP_COMMON_CONTROLS)
+    target_link_libraries(tst_still_starting PRIVATE ws2_32 advapi32 bcrypt shell32 user32)
+elseif(APPLE)
+    enable_language(OBJCXX)
+    target_sources(tst_still_starting PRIVATE ../../launcher/macos_launcher.mm tst_still_starting_mac.mm)
+    target_link_libraries(tst_still_starting PRIVATE "-framework AppKit" "-framework Carbon")
+endif()
+add_test(NAME tst_still_starting COMMAND tst_still_starting)
+
 # 1b. tst_own_rules: the person's own access rules when apps come and go (pure C++)
 add_executable(tst_own_rules tst_own_rules.cpp ../../launcher/OwnRules.cpp ../../app/lcn/OwnRulesFiles.cpp)
 target_include_directories(tst_own_rules PRIVATE
@@ -116,6 +150,7 @@ add_executable(tst_own_rules_reader
     ../../launcher/DaemonConfigBuilder.cpp
     ../../launcher/LinkDelivery.cpp
     ../../launcher/OwnDaemon.cpp
+    ../../launcher/Progress.cpp
     ../../launcher/OwnRules.cpp
     ../../launcher/OwnRulesReader.cpp
     ../../launcher/SessionRenewal.cpp

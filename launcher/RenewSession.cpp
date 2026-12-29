@@ -10,17 +10,6 @@
 #include <thread>
 #include <utility>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/file.h>
-#include <unistd.h>
-#endif
-
 namespace logos::launcher {
 
 namespace fs = std::filesystem;
@@ -66,38 +55,6 @@ std::string now() {
 
 RenewSession::RenewSession(fs::path session, std::string logosctlPath, SessionFiles files, CommandRunner run)
     : session_(std::move(session)), logosctl_(std::move(logosctlPath)), files_(std::move(files)), run_(std::move(run)) {}
-
-RenewSession::~RenewSession() { unlock(); }
-
-bool RenewSession::lock() {
-    if (lock_ != -1) return true;
-    const fs::path p = session_ / "basecamp-renewal.lock";
-#if defined(_WIN32)
-    const HANDLE h = ::CreateFileW(p.wstring().c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-                                   FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    lock_ = reinterpret_cast<std::intptr_t>(h);
-#else
-    const int fd = ::open(p.c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (fd < 0) return false;
-    if (::flock(fd, LOCK_EX | LOCK_NB) != 0) {
-        ::close(fd);
-        return false;
-    }
-    lock_ = fd;
-#endif
-    return true;
-}
-
-void RenewSession::unlock() {
-    if (lock_ == -1) return;
-#if defined(_WIN32)
-    ::CloseHandle(reinterpret_cast<HANDLE>(lock_));
-#else
-    ::close(static_cast<int>(lock_));
-#endif
-    lock_ = -1;
-}
 
 std::optional<SessionMark> RenewSession::mark() const {
     bool readable = true;

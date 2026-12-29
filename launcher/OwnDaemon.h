@@ -4,6 +4,8 @@
 // A start that a person ends (Ctrl+C), or that fails, takes the logosd it began with it, and only
 // that one: a logosd that ran before, or that another start began, stays.
 
+#include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <string>
@@ -13,16 +15,19 @@ namespace logos::launcher {
 
 // What asked this process to end: the last signal, and how often one came. A closed terminal is one
 // request and never a further one, since it can send two hangups. `runPosixProcess` ends its command when
-// a request comes, unless the command has `finish`.
+// a request comes, unless the command has `finish`. Written by the handler of a signal, and by the threads that ask to stop.
 struct StopRequest {
-    volatile std::sig_atomic_t signal = 0;
-    volatile std::sig_atomic_t times = 0;
+    std::atomic<int> signal{0};
+    std::atomic<int> times{0};
+    static_assert(std::atomic<int>::is_always_lock_free);
     bool watched = false;
 };
 StopRequest& stopRequest();
 
 // From here on SIGINT, SIGTERM and SIGHUP (not one that is ignored, as under nohup) are only noted.
 void watchStopRequests();
+// As Ctrl+C: the person chose "Quit" in a window of the launcher.
+void askToStop();
 // A closed terminal ends the launcher again: for a launcher that only waits.
 void leaveHangupAlone();
 
@@ -51,9 +56,11 @@ public:
 
     // Ends it as a person's Ctrl+C would, and waits until it has ended, at most `limitMs`. A stop
     // request that comes meanwhile is passed on: logosd then waits no longer for its modules'
-    // preparations. On Windows no request reaches the launcher, so this runs after a failure alone:
-    // `logosctl` asks logosd, and one that has not answered for 15 s is ended. False when it still runs.
-    bool stop(const std::string& logosctlPath, const std::string& sessionDir, std::uint32_t limitMs = 180000u);
+    // preparations. One that hangs is killed: that takes no step (Progress.h) for as long as `patience`; 0
+    // for never. On Windows `logosctl` asks logosd, once that answers; one that does not, and takes no step
+    // for 15 s, is killed. False when it still runs.
+    bool stop(const std::string& logosctlPath, const std::string& sessionDir, std::chrono::milliseconds patience,
+              std::uint32_t limitMs = 180000u);
 
 private:
     std::intptr_t process_ = 0;   // POSIX: the pid. Windows: the process's handle.

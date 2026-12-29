@@ -20,6 +20,8 @@ add_library(basecamp_launcher_core STATIC
     DaemonConfigBuilder.h
     DaemonConfigBuilder.cpp
     AtException.h
+    FileLock.h
+    FileLock.cpp
     LinkDelivery.h
     LinkDelivery.cpp
     OwnDaemon.h
@@ -28,6 +30,8 @@ add_library(basecamp_launcher_core STATIC
     OwnRules.cpp
     OwnRulesReader.h
     OwnRulesReader.cpp
+    Progress.h
+    Progress.cpp
     RenewSession.h
     RenewSession.cpp
     SessionCommands.h
@@ -63,6 +67,8 @@ set(LAUNCHER_SOURCES
     OwnFolder.cpp
     StartupNotice.h
     StartupNotice.cpp
+    StillStarting.h
+    StillStarting.cpp
     SystemText.h
     SystemText.cpp
 )
@@ -78,6 +84,8 @@ option(BASECAMP_LINUX_FORM_B "Build Linux Form B (non-Wayland shared host group 
 add_executable(LogosBasecamp
     ${LAUNCHER_SOURCES}
 )
+find_package(Threads REQUIRED)
+target_link_libraries(LogosBasecamp PRIVATE Threads::Threads)
 set(BASECAMP_VERSION "" CACHE STRING "This package's version, as a message names it")
 target_compile_definitions(LogosBasecamp PRIVATE BASECAMP_VERSION="${BASECAMP_VERSION}")
 if(BASECAMP_LINUX_FORM_B)
@@ -104,6 +112,7 @@ if(WIN32)
     set_target_properties(LogosBasecamp PROPERTIES WIN32_EXECUTABLE ON)
     target_link_libraries(LogosBasecamp PRIVATE ws2_32 advapi32 bcrypt shell32 user32)
     target_sources(LogosBasecamp PRIVATE Utf8Program.rc)
+    target_compile_definitions(LogosBasecamp PRIVATE BASECAMP_COMMON_CONTROLS)
 elseif(APPLE)
     target_link_libraries(LogosBasecamp PRIVATE "-framework AppKit" "-framework Carbon")
 elseif(UNIX)

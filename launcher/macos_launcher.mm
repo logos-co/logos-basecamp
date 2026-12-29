@@ -1,64 +1,172 @@
 #import "macos_launcher.h"
 
+#import "OwnDaemon.h"
+
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 
-#include <cstdlib>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <tuple>
+#include <utility>
 
-@interface LogosLauncherUrlCatcher : NSObject
-@property(nonatomic, copy) NSString* capturedUrl;
-- (void)handleGetURLEvent:(NSAppleEventDescriptor*)event
-           withReplyEvent:(NSAppleEventDescriptor*)replyEvent;
+namespace {
+
+// What the main thread and the start's thread share.
+struct Shared {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool runs = false;                // a main thread that takes and shows
+    std::vector<std::string> links;
+    std::string title, text;          // of the window that the start asks for; no title: none
+    int answer = 0;                   // to it: 0 none yet, 1 closed, 2 "Quit"
+};
+Shared& shared() {
+    static Shared s;
+    return s;
+}
+
+NSString* words(const std::string& s) {
+    NSString* made = [NSString stringWithUTF8String:s.c_str()];
+    return made != nil ? made : @"";
+}
+
+}  // namespace
+
+@interface LogosLauncherEvents : NSObject
+- (void)handleGetURLEvent:(NSAppleEventDescriptor*)event withReplyEvent:(NSAppleEventDescriptor*)replyEvent;
+- (void)handleQuitEvent:(NSAppleEventDescriptor*)event withReplyEvent:(NSAppleEventDescriptor*)replyEvent;
+- (void)answered:(NSButton*)button;
 @end
 
-@implementation LogosLauncherUrlCatcher
-- (void)handleGetURLEvent:(NSAppleEventDescriptor*)event
-           withReplyEvent:(NSAppleEventDescriptor*)replyEvent {
+@implementation LogosLauncherEvents
+- (void)handleGetURLEvent:(NSAppleEventDescriptor*)event withReplyEvent:(NSAppleEventDescriptor*)replyEvent {
     (void)replyEvent;
-    NSString* urlStr = [[event paramDescriptorForKeyword:keyDirectObject] stringValue];
-    if (urlStr != nil && [urlStr length] > 0) {
-        self.capturedUrl = urlStr;
-    }
+    const char* url = [[[event paramDescriptorForKeyword:keyDirectObject] stringValue] UTF8String];
+    if (url == nullptr || *url == '\0') return;
+    const std::lock_guard lock(shared().mutex);
+    shared().links.emplace_back(url);
+    shared().changed.notify_all();
+}
+- (void)handleQuitEvent:(NSAppleEventDescriptor*)event withReplyEvent:(NSAppleEventDescriptor*)replyEvent {
+    (void)event;
+    (void)replyEvent;
+    logos::launcher::askToStop();
+}
+- (void)answered:(NSButton*)button {
+    const std::lock_guard lock(shared().mutex);
+    shared().answer = button.tag == 1 ? 2 : 1;
+    shared().changed.notify_all();
 }
 @end
 
 namespace logos::launcher {
 
-std::optional<std::string> captureMacColdStartUrl(int pollMs) {
+int runMacStart(const std::function<int()>& start) {
     @autoreleasepool {
         NSApplication* app = [NSApplication sharedApplication];
         // Keep the launcher out of the Dock while handing off to `lcn-qt-host` so the user
         // sees only one Dock tile (`lcn-qt-host`'s, `presentation-profile.md` §2.1).
         [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
-
-        LogosLauncherUrlCatcher* catcher = [[LogosLauncherUrlCatcher alloc] init];
+        LogosLauncherEvents* events = [[LogosLauncherEvents alloc] init];
         NSAppleEventManager* aem = [NSAppleEventManager sharedAppleEventManager];
-        [aem setEventHandler:catcher
+        [aem setEventHandler:events
                  andSelector:@selector(handleGetURLEvent:withReplyEvent:)
                forEventClass:kInternetEventClass
                   andEventID:kAEGetURL];
-
-        const double seconds = (pollMs > 0 ? static_cast<double>(pollMs) : 50.0) / 1000.0;
-        NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
-        while (catcher.capturedUrl == nil && [deadline timeIntervalSinceNow] > 0) {
-            NSEvent* ev = [app nextEventMatchingMask:NSEventMaskAny
-                                           untilDate:deadline
-                                              inMode:NSDefaultRunLoopMode
-                                             dequeue:YES];
-            if (ev != nil) {
-                [app sendEvent:ev];
+        [aem setEventHandler:events
+                 andSelector:@selector(handleQuitEvent:withReplyEvent:)
+               forEventClass:kCoreEventClass
+                  andEventID:kAEQuitApplication];
+        {
+            const std::lock_guard lock(shared().mutex);
+            shared().runs = true;
+        }
+        int result = 1;
+        std::atomic<bool> ended{false};
+        std::thread work([&] {
+            result = start();
+            ended = true;
+        });
+        NSAlert* window = nil;
+        while (!ended) {
+            @autoreleasepool {
+                NSEvent* ev = [app nextEventMatchingMask:NSEventMaskAny
+                                               untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+                                                  inMode:NSDefaultRunLoopMode
+                                                 dequeue:YES];
+                if (ev != nil) [app sendEvent:ev];
+                std::string title, text;
+                {
+                    const std::lock_guard lock(shared().mutex);
+                    if (shared().answer == 0) std::tie(title, text) = std::tie(shared().title, shared().text);
+                }
+                if (!title.empty() && window == nil) {
+                    // Above the other windows and without the keyboard: the person may be writing in another program.
+                    [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
+                    window = [[NSAlert alloc] init];
+                    [window setAlertStyle:NSAlertStyleInformational];
+                    [window setMessageText:words(title)];
+                    [window setInformativeText:words(text)];
+                    for (NSString* name in @[ @"OK", @"Quit" ]) {
+                        NSButton* button = [window addButtonWithTitle:name];
+                        button.tag = static_cast<NSInteger>([[window buttons] count]) - 1;
+                        button.target = events;
+                        button.action = @selector(answered:);
+                    }
+                    [window layout];
+                    NSWindow* panel = [window window];
+                    [panel setLevel:NSFloatingWindowLevel];
+                    [panel setHidesOnDeactivate:NO];
+                    [panel center];
+                    [panel orderFrontRegardless];
+                } else if (title.empty() && window != nil) {
+                    [[window window] orderOut:nil];
+                    [window release];
+                    window = nil;
+                    [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+                }
             }
         }
-
+        work.join();
+        {
+            const std::lock_guard lock(shared().mutex);
+            shared().runs = false;
+        }
         [aem removeEventHandlerForEventClass:kInternetEventClass andEventID:kAEGetURL];
-        if (catcher.capturedUrl != nil && [catcher.capturedUrl length] > 0) {
-            const char* utf8 = [catcher.capturedUrl UTF8String];
-            if (utf8 != nullptr && utf8[0] != '\0') {
-                return std::string(utf8);
-            }
-        }
-        return std::nullopt;
+        [aem removeEventHandlerForEventClass:kCoreEventClass andEventID:kAEQuitApplication];
+        [[window window] orderOut:nil];
+        [window release];
+        [events release];
+        return result;
     }
+}
+
+std::vector<std::string> takeMacLinks(int waitMs) {
+    std::unique_lock lock(shared().mutex);
+    if (shared().runs)
+        shared().changed.wait_for(lock, std::chrono::milliseconds(waitMs), [] { return !shared().links.empty(); });
+    return std::exchange(shared().links, {});
+}
+
+bool showMacStillStarting(const std::string& title, const std::string& text, const std::function<bool()>& over) {
+    std::unique_lock lock(shared().mutex);
+    if (!shared().runs) return false;
+    shared().title = title;
+    shared().text = text;
+    shared().answer = 0;
+    while (shared().answer == 0) {
+        shared().changed.wait_for(lock, std::chrono::milliseconds(100));
+        lock.unlock();
+        const bool enough = over();
+        lock.lock();
+        if (enough) break;
+    }
+    shared().title.clear();
+    return shared().answer == 2;
 }
 
 void showMacNotice(const std::string& title, const std::string& text) {

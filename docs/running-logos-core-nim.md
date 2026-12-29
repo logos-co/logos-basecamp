@@ -309,7 +309,7 @@ Matches `launcher/main.cpp`:
 | `--new-instance` | Start an isolated instance session |
 | `--intents-attention <mode>` | Intent attention policy: `bundled`, `interactive`, or `immediate` |
 | `--width <px>` / `--height <px>` | Initial shell window dimensions |
-| `--timeout-ms <ms>` | Startup and `wait_window` timeout in milliseconds (default `30000`) |
+| `--timeout-ms <ms>` | How long a start waits while nothing gets on (default `180000`). As long as `logosd` takes steps, a start has no limit |
 | `--no-wait-window` | Skip `basecamp_shell.wait_window` RPC after `logosd` becomes ready |
 | `--start-fresh <module>` | Give up the former state of this built-in part. For a start that ended with "The stored state of … is neither under … nor under …" or "… is not under … any more" |
 | `--config-only` | Write `daemon-config.cbor` and `trust.cbor` and exit `0` |
@@ -363,4 +363,4 @@ Matches `launcher/main.cpp`:
 - **"logosd ended", after an update:**
   - The session has its former configuration again, unless stored state had moved to the new one; the message says which. The former package still starts then. `logs/logosd-starting.log` has `logosd`'s reason.
 - **Blockchain warm restart takes longer than default startup timeout:**
-  - Replaying a large chain state on restart can exceed 30 s; raise `runtime.startup_deadline_ms` or pass `--timeout-ms` when starting against a large synced chain.
+  - Replaying a large chain state on restart can take long; raise `runtime.startup_deadline_ms` when starting against a large synced chain. Basecamp's own start waits for its window alone.
