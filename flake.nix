@@ -2,7 +2,7 @@
   description = "Logos Basecamp — Qt6 desktop host shell on logos-core-nim";
 
   inputs = {
-    logos-sdk-common.url = "github:logos-co/logos-sdk-common/8753cb7596f724f2d32d4e4f2a028af7d46e21ec";
+    logos-sdk-common.url = "github:logos-co/logos-sdk-common/3ddf2b59bd3aaa8f81481faf43e09a9036a5cde1";
 
     # [G1142, G1159; G1210-G1219; Q4] logos-qt-host: the guard library (`LcnQt::guard`, `LcnQt::guard_widgets`),
     # Form A & Form B embedder (`LcnQt::embed`), Qt-free View Kit (`lcn-view-kit`), Qt host programs
@@ -31,11 +31,11 @@
 
     # Logos Core (C1 + C2 + C3 + G1248 + WS6-1 direct_static + Stage R-A view-host-sandbox removal).
     logos-core-nim = {
-      url = "github:logos-co/logos-core-nim/4143bb915e04681dd69cf81dd92decb85e589928";
+      url = "github:logos-co/logos-core-nim/1460bb0bb433dba576f29d116a5d00840235a53e";
     };
 
     logosd-nim = {
-      url = "github:logos-co/logosd-nim/408b49ed87bf243809c585944d4caf94d27be23a";
+      url = "github:logos-co/logosd-nim/87df3d1fd5503190937bb208db44a51997e81fa7";
       inputs.logos-core-nim.follows = "logos-core-nim";
     };
 
