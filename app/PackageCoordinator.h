@@ -61,6 +61,9 @@ public:
 
     bool appsLoading() const { return m_appsLoading; }
     bool dependencyDataReady() const { return m_dependencyDataReady; }
+    // Whether this node's Package Manager was asked for the installed packages and has never answered. "Nothing is
+    // installed" is not known then.
+    bool installedUnknown() const { return m_installedUnknown; }
 
     using IntentResponder = std::function<void(const QString& requestId, bool ok, const QString& error,
                                                const QVariant& data, std::function<void(bool heard)> heard)>;
@@ -152,6 +155,7 @@ signals:
     void installedPackagesRead(const QVariantList& packages);
     void uninstallPlanRequested(const QVariantMap& plan);
     void dependencyDataReadyChanged();
+    void installedUnknownChanged();
 
     void upgradeCascadeConfirmationRequested(const QString& name,
                                              const QString& releaseTag,
@@ -210,8 +214,11 @@ private:
     void loadFromMockFixture();
     void loadFromLiveDaemon();
     void scanLocalUiPlugins(QVariantList& uiPluginsOut) const;
+    // `read`: the packages are an answer of now, not what was known before.
     void applyInstalledInventory(const QVariantList& installedPackages,
-                                 const QVariantList& uiPlugins);
+                                 const QVariantList& uiPlugins, bool read = true);
+    // A read that failed is asked again, away from the GUI thread, until one succeeds.
+    void askForInstalledAgain();
     void applyCatalogRows(const QVariantList& catalog);
     // Unloads the package's app and modules, then uninstalls it in logosd's order
     // (LcnCoreRuntime::uninstallPackageOffThread, away from the GUI thread). `done(false, error)` when
@@ -266,6 +273,8 @@ private:
     QString m_storageError;
     bool m_appsLoading = false;
     bool m_dependencyDataReady = false;
+    bool m_installedUnknown = false;
+    bool m_askingForInstalled = false;
     bool m_catalogFetched = false;
     QString m_catalogError;   // why the last time gave no list
     QList<std::function<void()>> m_waitingForCatalog;

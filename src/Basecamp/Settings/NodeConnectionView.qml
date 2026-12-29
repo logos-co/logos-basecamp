@@ -71,7 +71,8 @@ Item {
                             Layout.fillWidth: true
                             text: root.fill(qsTr("Mode: %1 (%2)"), [
                                 root.nodeStatus.mode || "managed",
-                                root.nodeStatus.connected ? qsTr("Connected") : qsTr("Disconnected")
+                                root.nodeStatus.connected ? qsTr("Connected")
+                                    : root.nodeStatus.waiting ? qsTr("Waiting for logosd") : qsTr("Disconnected")
                             ])
                             font.weight: Theme.typography.weightBold
                             color: Theme.palette.text

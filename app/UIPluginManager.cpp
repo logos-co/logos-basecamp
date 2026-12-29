@@ -237,7 +237,10 @@ void UIPluginManager::loadUiModule(const QString& moduleName)
         return;
     }
 
-    if (m_packageCoordinator && !m_packageCoordinator->dependencyDataReady()) {
+    // While the installed packages cannot be read, an app that needs no package (a built-in one) opens all the same.
+    const bool knownWithout = m_packageCoordinator && m_packageCoordinator->installedUnknown()
+        && m_uiPluginMetadata.contains(moduleName);
+    if (m_packageCoordinator && !m_packageCoordinator->dependencyDataReady() && !knownWithout) {
         QObject::disconnect(m_pendingGatedLoadConn);
         m_pendingGatedLoadName = moduleName;
         QPointer<UIPluginManager> self(this);

@@ -28,6 +28,7 @@
 #include <QStandardPaths>
 #include <QPointer>
 #include <QThread>
+#include <QTimer>
 #include <QUuid>
 
 #include <algorithm>
@@ -46,6 +47,15 @@ namespace {
 using logos::sdk::cbor::Entry;
 using logos::sdk::cbor::Kind;
 using logos::sdk::cbor::Value;
+
+// [IMPL] How long one of the later questions for logosd's first answer stays open. It costs one of logosd's connections.
+constexpr int kLateAnswerMs = 30000;
+
+const QString kNoAnswerYet = QStringLiteral("logosd has not answered since Basecamp started. Try again in a moment.");
+
+void setErr(QString* errorOut, const QString& text) {
+    if (errorOut) *errorOut = text;
+}
 
 constexpr const char* kSharedLibExt =
 #if defined(Q_OS_WIN)
@@ -591,6 +601,7 @@ std::vector<std::uint8_t> LcnCoreRuntime::buildManagedDaemonConfigCbor(
 
 void LcnCoreRuntime::start() {
     if (m_started) return;
+    ++m_asking;
     m_lastError.clear();
 
     bool ok = false;
@@ -616,11 +627,23 @@ void LcnCoreRuntime::start() {
         }
     }
 
-    m_started = ok;
     if (ok) {
-        refreshCacheInternal();
-        // [G967 on] View instances a previous Basecamp left running serve nobody now; each starts
-        // again when its app opens.
+        connected(/*late=*/false);
+        return;
+    }
+    if (!m_lastError.isEmpty()) qWarning().noquote() << "LcnCoreRuntime:" << m_lastError;
+    if (m_config.mode == NodeConnectionMode::ExternalLocal) {
+        qInfo().noquote() << "LcnCoreRuntime: logosd is asked again until it answers";
+        askAgain();
+    }
+}
+
+void LcnCoreRuntime::connected(bool late) {
+    m_started = true;
+    refreshCacheInternal();
+    // [G967 on] View instances a previous Basecamp left running serve nobody now; each starts
+    // again when its app opens. After a late answer the person may have opened one, so all stay.
+    if (!late) {
         const std::vector<ModuleRecordInfo> records = m_cachedModules;  // unloadModule refreshes it
         for (const auto& m : records) {
             // Every instance of basecamp_view but the shell's is an app's view instance.
@@ -629,16 +652,50 @@ void LcnCoreRuntime::start() {
                 (void)unloadModule(m.instance);
             }
         }
-        if (isNonProduction()) {
-            // BCP l.404, D27: a node with development trust says so in operator-facing diagnostics.
-            qWarning().noquote() << "LcnCoreRuntime: NON-PRODUCTION deployment: the node at"
-                                 << m_activeSessionDir
-                                 << "has development trust on (D27); packages signed with development"
-                                    " keys verify on it.";
-        }
-    } else if (!m_lastError.isEmpty()) {
-        qWarning().noquote() << "LcnCoreRuntime:" << m_lastError;
     }
+    if (isNonProduction()) {
+        // BCP l.404, D27: a node with development trust says so in operator-facing diagnostics.
+        qWarning().noquote() << "LcnCoreRuntime: NON-PRODUCTION deployment: the node at"
+                             << m_activeSessionDir
+                             << "has development trust on (D27); packages signed with development"
+                                " keys verify on it.";
+    }
+}
+
+void LcnCoreRuntime::knowDaemon(const DaemonInfo& info) {
+    m_cachedDaemonInfo = info;
+    std::lock_guard<std::mutex> lock(m_idMu);
+    m_runtimeInstanceId = QString::fromStdString(info.runtime_instance_id);
+}
+
+void LcnCoreRuntime::askAgain() {
+    m_waiting = true;
+    QTimer::singleShot(m_config.askAgainMs, &m_here, [this, asking = m_asking]() {
+        if (asking != m_asking) return;
+        auto info = std::make_shared<std::optional<DaemonInfo>>();
+        logos::lcn::runOffThread(
+            &m_here,
+            [socket = m_ctl->socketPath(), info](QString* error) {
+                std::string why;
+                *info = DaemonCtlClient(socket).daemonInfo(&why, kLateAnswerMs);
+                if (!*info && error) *error = QString::fromStdString(why);
+                return info->has_value();
+            },
+            [this, asking, info](bool ok, const QString& why) {
+                if (asking != m_asking) return;
+                if (!ok) {
+                    m_lastError = QStringLiteral("Failed to reach external logosd at %1: %2").arg(m_ctlSocketPath, why);
+                    askAgain();
+                    return;
+                }
+                m_waiting = false;
+                m_lastError.clear();
+                knowDaemon(**info);
+                qInfo().noquote() << "LcnCoreRuntime: logosd has answered late; nothing has to restart";
+                connected(/*late=*/true);
+                if (m_onLateAnswer) m_onLateAnswer();
+            });
+    });
 }
 
 QString LcnCoreRuntime::managedSessionDir(QString* errorOut) const {
@@ -667,25 +724,25 @@ bool LcnCoreRuntime::attachExternalDaemon(const QString& sessDir) {
     const QString runDir = QDir(sessDir).filePath(QStringLiteral("run"));
     const QString ctlSock = QDir(runDir).filePath(QStringLiteral("logosctl.sock"));
 
+    m_ctlSocketPath = ctlSock;
+    m_ctl->setSocketPath(ctlSock.toStdString());
+    m_stopOnExit = false;
+    bindDaemonSockets(sessDir);
+
     if (!QFileInfo::exists(ctlSock)) {
         m_lastError = QStringLiteral("External logosd socket not found at %1").arg(ctlSock);
         return false;
     }
 
-    m_ctl->setSocketPath(ctlSock.toStdString());
     std::string err;
-    auto info = m_ctl->daemonInfo(&err, 3000);
+    const auto info = m_ctl->daemonInfo(&err, m_config.firstAnswerMs);
     if (!info) {
         m_lastError = QStringLiteral("Failed to reach external logosd at %1: %2")
                           .arg(ctlSock, QString::fromStdString(err));
         return false;
     }
 
-    m_ctlSocketPath = ctlSock;
-    m_runtimeInstanceId = QString::fromStdString(info->runtime_instance_id);
-    m_cachedDaemonInfo = info;
-    m_stopOnExit = false;
-    bindDaemonSockets(sessDir);
+    knowDaemon(*info);
     return true;
 }
 
@@ -922,8 +979,7 @@ bool LcnCoreRuntime::waitForSockets(int timeoutMs) {
         std::string err;
         auto info = m_ctl->daemonInfo(&err, 500);
         if (info) {
-            m_cachedDaemonInfo = info;
-            m_runtimeInstanceId = QString::fromStdString(info->runtime_instance_id);
+            knowDaemon(*info);
             break;
         }
         lastCtlErr = err;
@@ -973,10 +1029,16 @@ void LcnCoreRuntime::stop() {
     }
     m_managedDaemon.reset();
     m_started = false;
+    endAsking();
+    m_waiting = false;
+}
+
+void LcnCoreRuntime::endAsking() {
+    ++m_asking;   // and m_waiting stays: a window that ends does not wait for logosd either
 }
 
 bool LcnCoreRuntime::isConnected() const {
-    return m_started && m_ctl && !m_ctl->socketPath().empty() && m_ctl->ping(1000);
+    return m_started && !m_waiting && m_ctl && !m_ctl->socketPath().empty() && m_ctl->ping(1000);
 }
 
 QString LcnCoreRuntime::nodeModeName() const {
@@ -992,6 +1054,7 @@ QVariantMap LcnCoreRuntime::nodeStatus() const {
     QVariantMap m;
     m[QStringLiteral("mode")] = nodeModeName();
     m[QStringLiteral("connected")] = m_started && m_cachedDaemonInfo.has_value();
+    m[QStringLiteral("waiting")] = m_waiting.load();
     m[QStringLiteral("sessionDir")] = m_activeSessionDir;
     m[QStringLiteral("runDir")] = m_runDir;
     m[QStringLiteral("ctlSocket")] = m_ctlSocketPath;
@@ -1059,6 +1122,7 @@ bool LcnCoreRuntime::switchNodeMode(const NodeConnectionConfig& newConfig, QStri
 }
 
 void LcnCoreRuntime::refreshCacheInternal() const {
+    if (m_waiting) return;   // the GUI thread would wait with it; the late answer reads the list
     // A list that cannot be read whole leaves the cache as it was.
     if (std::optional<std::vector<ModuleRecordInfo>> rows = readModuleRows())
         m_cachedModules = std::move(*rows);
@@ -1066,6 +1130,7 @@ void LcnCoreRuntime::refreshCacheInternal() const {
 
 std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows(bool formerToo) const {
     if (!m_ctl || m_ctl->socketPath().empty()) return std::nullopt;
+    const QString here = runtimeInstanceId();
     // Every page (Fable's F4): uninstall picks the instances to stop from this list.
     const auto records = logos::lcn::allModuleRecords(modulePagesOf(m_ctl.get(), 5000), QString(), nullptr);
     if (!records) return std::nullopt;
@@ -1098,8 +1163,7 @@ std::optional<std::vector<ModuleRecordInfo>> LcnCoreRuntime::readModuleRows(bool
         }
         r.running = (r.state == QLatin1String("running") || r.state == QLatin1String("ready") ||
                      r.state == QLatin1String("started"));
-        r.remote = !r.runtimeId.isEmpty() && !m_runtimeInstanceId.isEmpty() &&
-                   r.runtimeId != m_runtimeInstanceId;
+        r.remote = !r.runtimeId.isEmpty() && !here.isEmpty() && r.runtimeId != here;
         // What a built-in was before an update is never the one that is meant.
         if (!formerToo && !r.remote && m_config.names.isFormer(r.instance.toStdString())) continue;
         rows.push_back(std::move(r));
@@ -1113,7 +1177,7 @@ std::vector<ModuleRecordInfo> LcnCoreRuntime::listModuleRecords() const {
 }
 
 std::optional<DaemonInfo> LcnCoreRuntime::daemonInfo() const {
-    if (!m_ctl || m_ctl->socketPath().empty()) return m_cachedDaemonInfo;
+    if (m_waiting || !m_ctl || m_ctl->socketPath().empty()) return m_cachedDaemonInfo;
     auto info = m_ctl->daemonInfo(nullptr, 2000);
     if (info) m_cachedDaemonInfo = info;
     return m_cachedDaemonInfo;
@@ -1168,10 +1232,11 @@ QString LcnCoreRuntime::resolveModuleNameFor(const QString& instanceOrModule) co
 }
 
 std::optional<std::uint64_t> LcnCoreRuntime::queryExecutionRevision(const QString& instance) const {
-    if (!m_ctl || m_runtimeInstanceId.isEmpty() || instance.isEmpty()) return std::nullopt;
+    const QString here = runtimeInstanceId();
+    if (!m_ctl || here.isEmpty() || instance.isEmpty()) return std::nullopt;
     const Value target = Value::map({
         Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
-        Entry{Value::text("runtime_instance_id"), Value::text(m_runtimeInstanceId.toStdString())},
+        Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
     });
     const CtlReply rep = m_ctl->rcCallValue(
         "get_execution_summary",
@@ -1190,6 +1255,11 @@ std::optional<std::uint64_t> LcnCoreRuntime::queryExecutionRevision(const QStrin
 
 bool LcnCoreRuntime::loadModule(const QString& name, LoadPolicy /*policy*/) {
     if (!m_ctl || m_ctl->socketPath().empty()) return false;
+    if (m_waiting) {
+        std::lock_guard<std::mutex> lock(m_startErrorsMu);
+        m_startErrors[name] = {kNoAnswerYet, false};
+        return false;
+    }
     // Check if already running (idempotent per ICoreRuntime contract).
     refreshCacheInternal();
     QString modName = name;
@@ -1248,7 +1318,7 @@ bool LcnCoreRuntime::wasHeldBack(const QString& name) const {
 }
 
 bool LcnCoreRuntime::unloadModule(const QString& name, bool /*withDependents*/) {
-    if (!m_ctl || m_ctl->socketPath().empty()) return false;
+    if (m_waiting || !m_ctl || m_ctl->socketPath().empty()) return false;
     refreshCacheInternal();
     QString modName = name;
     QString instId = presentName(name);
@@ -1303,7 +1373,7 @@ void LcnCoreRuntime::refreshModules() { refreshCacheInternal(); }
 
 QVariantList LcnCoreRuntime::allStats() const {
     QVariantList out;
-    if (!m_ctl || m_ctl->socketPath().empty()) return out;
+    if (m_waiting || !m_ctl || m_ctl->socketPath().empty()) return out;
     auto stats = m_ctl->hostStats(nullptr, 2000);
     if (!stats) return out;
     for (const auto& h : stats->hosts) {
@@ -1325,6 +1395,10 @@ QVariantList LcnCoreRuntime::allStats() const {
 bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
     const QString instance = presentName(name);
     if (!m_ctl) return false;
+    if (m_waiting) {
+        setErr(errorOut, kNoAnswerYet);
+        return false;
+    }
     refreshCacheInternal();
     const QString modName = resolveModuleNameFor(instance);
     if (const auto held = m_startGuard ? m_startGuard(instance, modName, {}, {}) : std::nullopt) {
@@ -1348,10 +1422,14 @@ bool LcnCoreRuntime::recoverModule(const QString& name, QString* errorOut) {
 }
 
 QVariantMap LcnCoreRuntime::getPermissionSettings(const QString& instance, QString* errorOut) const {
-    if (!m_ctl || m_runtimeInstanceId.isEmpty()) return {};
+    const QString here = runtimeInstanceId();
+    if (!m_ctl || here.isEmpty()) {
+        setErr(errorOut, kNoAnswerYet);
+        return {};
+    }
     // `get_permission_settings_request` uses `target: { runtime_instance_id, module_instance_id }` ([P2-C1]).
     const Value req = GrantBuilder::buildGetPermissionSettingsRequest(
-        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), presentName(instance).toStdString()});
+        ModuleInstanceAddress{here.toStdString(), presentName(instance).toStdString()});
     const CtlReply rep = m_ctl->rcCallValue(
         "get_permission_settings",
         req,
@@ -1368,10 +1446,14 @@ bool LcnCoreRuntime::updatePermissionSettings(const QString& instance,
                                               quint64 expectedRevision,
                                               const std::vector<PermissionSpec>& permissions,
                                               QString* errorOut) {
-    if (!m_ctl || m_runtimeInstanceId.isEmpty()) return false;
+    const QString here = runtimeInstanceId();
+    if (!m_ctl || here.isEmpty()) {
+        setErr(errorOut, kNoAnswerYet);
+        return false;
+    }
     // `update_permission_settings_request` uses `target: { runtime_instance_id, module_instance_id }` ([P2-C1]).
     const Value req = GrantBuilder::buildUpdatePermissionSettingsRequest(
-        ModuleInstanceAddress{m_runtimeInstanceId.toStdString(), presentName(instance).toStdString()},
+        ModuleInstanceAddress{here.toStdString(), presentName(instance).toStdString()},
         expectedRevision, permissions);
     const CtlReply rep = m_ctl->rcCallValue("update_permission_settings", req, std::nullopt, 15000);
     if (!rep.ok && errorOut) *errorOut = QString::fromStdString(rep.error_message);
@@ -1382,18 +1464,22 @@ bool LcnCoreRuntime::updatePermissionSettings(const QString& instance,
 static constexpr int kMaxGrantPages = 1024;
 
 QVariantList LcnCoreRuntime::listGrants(const QString& targetInstance, QString* errorOut) const {
-    if (!m_cli || m_runtimeInstanceId.isEmpty()) return {};
+    const QString here = runtimeInstanceId();
+    if (!m_cli || here.isEmpty()) {
+        setErr(errorOut, kNoAnswerYet);   // never "there are none"
+        return {};
+    }
     // [G967 on] lcn_call asks the Capability Authority as itself (its consumer address); what it
     // sees is what the operator's `inspect` rule for lcn_call shows.
     QJsonObject request{
         {QStringLiteral("consumer"),
          QJsonObject{{QStringLiteral("module_instance_id"), QLatin1String(kCliInstance)},
-                     {QStringLiteral("runtime_instance_id"), m_runtimeInstanceId}}},
+                     {QStringLiteral("runtime_instance_id"), here}}},
     };
     if (!targetInstance.isEmpty()) {
         request.insert(QStringLiteral("target"),
                        QJsonObject{{QStringLiteral("module_instance_id"), targetInstance},
-                                   {QStringLiteral("runtime_instance_id"), m_runtimeInstanceId}});
+                                   {QStringLiteral("runtime_instance_id"), here}});
     }
     // Page by page: the authority keeps revoked grants too, and the shell asks which ones there ever were.
     QVariantList grants;
@@ -1436,6 +1522,10 @@ std::pair<QString, QString> LcnCoreRuntime::cliProviderFor(const QString& module
 
 QVariantMap LcnCoreRuntime::describeProvider(const QString& moduleOrInstance, QString* errorOut) const {
     if (!m_cli) return {};
+    if (m_waiting) {
+        setErr(errorOut, kNoAnswerYet);
+        return {};
+    }
     refreshCacheInternal();
     const auto [module, instance] = cliProviderFor(moduleOrInstance);
     const LcnCallResult r = m_cli->run(cliDescribeCommand(module, instance), 20000);
@@ -1454,6 +1544,10 @@ QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstanc
                                                   QString* errorOut) const {
     if (!m_cli) {
         if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
+        return {};
+    }
+    if (m_waiting) {
+        setErr(errorOut, kNoAnswerYet);
         return {};
     }
     refreshCacheInternal();
@@ -1486,6 +1580,10 @@ QVariantMap LcnCoreRuntime::invokeInspectorMethod(const QString& moduleOrInstanc
 }
 
 QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
+    if (m_waiting) {
+        setErr(errorOut, kNoAnswerYet);
+        return {};
+    }
     if (m_uiViews.present)
         return everyPackage(
             [this](const QVariantMap& request, QString* why) {
@@ -1506,6 +1604,10 @@ QVariantList LcnCoreRuntime::listInstalledPackages(QString* errorOut) const {
 }
 
 QVariantList LcnCoreRuntime::listAvailablePackages(QString* errorOut) const {
+    if (m_waiting) {
+        setErr(errorOut, kNoAnswerYet);
+        return {};
+    }
     if (m_uiViews.present)
         return everyPackage(
             [this](const QVariantMap& request, QString* why) {
@@ -1667,6 +1769,10 @@ bool LcnCoreRuntime::ensureInstanceRunning(const QString& module, const QString&
         if (errorOut) *errorOut = QStringLiteral("Not connected to a node");
         return false;
     }
+    if (m_waiting) {
+        setErr(errorOut, kNoAnswerYet);
+        return false;
+    }
     QElapsedTimer t;
     t.start();
     int backoffMs = 20;
@@ -1792,6 +1898,10 @@ bool LcnCoreRuntime::uninstallModuleCleanup(const QString& instanceId,
 std::optional<std::vector<logos::lcn::UninstallInstance>> LcnCoreRuntime::packageInstances(const QString& package,
                                                                                          const QString& version,
                                                                                          QString* errorOut) const {
+    if (!hasAnswered()) {   // see beginUninstall; and no waiting here on the window's own thread
+        setErr(errorOut, kNoAnswerYet);
+        return std::nullopt;
+    }
     // Read whole now (A2 on 8d64782), not the cache: an instance made since the cache was filled
     // would not be stopped, and the package would go under it.
     QSet<QString> declaredModules;
@@ -1887,6 +1997,12 @@ bool LcnCoreRuntime::uninstallInstances(const std::vector<logos::lcn::UninstallI
 std::optional<UninstallJob> LcnCoreRuntime::beginUninstall(const std::vector<logos::lcn::UninstallInstance>& instances,
                                                          const QString& packageName, const QString& packageVersion,
                                                          QString* errorOut) {
+    // Without logosd's id neither the grants of these instances can be read nor the instances retired. An answer in the
+    // middle of an uninstall would let the second go through without the first.
+    if (!hasAnswered()) {
+        setErr(errorOut, kNoAnswerYet);
+        return std::nullopt;
+    }
     // A built-in app is part of the deployment, not a package: its pair changes offline, with the
     // bundle, and logosd refuses its uninstall steps (G984).
     if (!packageName.isEmpty()) {
@@ -2033,8 +2149,9 @@ logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
         return false;
     };
     ops.retire = [this, reasonOf](const QString& instance, QString* err) {
-        if (!m_ctl || m_runtimeInstanceId.isEmpty()) {
-            if (err) *err = QStringLiteral("logosctl.sock is not available");
+        const QString here = runtimeInstanceId();
+        if (!m_ctl || here.isEmpty()) {
+            setErr(err, kNoAnswerYet);
             return false;
         }
         // `retire_module_request` requires `target: { runtime_instance_id, module_instance_id }` and
@@ -2051,7 +2168,7 @@ logos::lcn::UninstallOps LcnCoreRuntime::uninstallOps() const {
                 Entry{Value::text("target"),
                       Value::map({
                           Entry{Value::text("module_instance_id"), Value::text(instance.toStdString())},
-                          Entry{Value::text("runtime_instance_id"), Value::text(m_runtimeInstanceId.toStdString())},
+                          Entry{Value::text("runtime_instance_id"), Value::text(here.toStdString())},
                       })},
             }));
         if (rep.ok) return true;
@@ -2086,10 +2203,6 @@ QString ctlReason(const CtlReply& rep) {
     if (!rep.error_message.empty()) return QString::fromStdString(rep.error_message);
     if (!rep.error_reason.empty()) return QString::fromStdString(rep.error_reason);
     return QStringLiteral("logosd gave no reason");
-}
-
-void setErr(QString* errorOut, const QString& text) {
-    if (errorOut) *errorOut = text;
 }
 
 // The contracts of this package's shell and intents_module that an app's backend may be granted.
@@ -2174,8 +2287,9 @@ void LcnCoreRuntime::settleBuiltInsOffThread(QObject* context,
                     return std::nullopt;
                 }
                 std::vector<AppGrant> grants;
+                const QString here = runtimeInstanceId();
                 for (const QVariant& g : listed)
-                    if (auto grant = appGrantOf(g.toMap(), cliName, m_runtimeInstanceId)) grants.push_back(std::move(*grant));
+                    if (auto grant = appGrantOf(g.toMap(), cliName, here)) grants.push_back(std::move(*grant));
                 return grants;
             };
             ops.issue = [this, &contracts](const std::string& kind, const std::string& target, QString* err) {

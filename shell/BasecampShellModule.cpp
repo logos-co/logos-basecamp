@@ -1030,6 +1030,7 @@ public:
         m_mountedViews.clear();
         m_claimedViews.clear();
 
+        if (m_core) m_core->endAsking();
         if (m_runtime) {
             m_runtime->shutdown();
         }
@@ -1137,6 +1138,7 @@ private:
         nodeCfg.pmStateDir = QString::fromStdString(m_config.pm_state_dir);
         nodeCfg.names = m_names;
         m_core = std::make_unique<logos::lcn::LcnCoreRuntime>(std::move(nodeCfg));
+        m_core->setOnLateAnswer([this]() { onLateAnswer(); });
         m_core->start();
         // Before any app can be started: the person's own rules may hold one back in this run (KnownApps.h).
         m_ownRules = logos::lcn::knownAppsOf(QString::fromStdString(m_config.session_dir),
@@ -1533,9 +1535,28 @@ private:
         }
 
         // 8. After an update of Basecamp the apps' grants go over to the present built-ins (BuiltInGrants.h).
-        m_core->settleBuiltInsOffThread(this, [this](const auto& news) { tellAppReach(news); });
+        settleBuiltIns();
 
         // 9. What the person's own rules do that the person may not expect.
+        lookAtApps();
+        tellOwnRules();
+    }
+
+    // Once a run, and not before logosd has said who it is: without its id nothing can be retired.
+    void settleBuiltIns() {
+        if (!m_core->hasAnswered() || std::exchange(m_settledBuiltIns, true)) return;
+        m_core->settleBuiltInsOffThread(this, [this](const auto& news) { tellAppReach(news); });
+    }
+
+    // logosd's first answer came after the window: all that the start above took from it.
+    void onLateAnswer() {
+        if (m_stopping.load(std::memory_order_acquire) || isQuitting()) return;
+        if (m_ownRules) m_ownRules->setRunSince(static_cast<std::int64_t>(m_core->startedAtMs()));
+        if (m_consent) m_consent->setLocalRuntimeId(m_core->runtimeInstanceId().toStdString());
+        if (!m_window || !m_window->backend()) return;   // not started yet: the rest comes with the start
+        m_window->backend()->refreshNodeStatus();
+        m_window->backend()->refreshUiModules();
+        settleBuiltIns();
         lookAtApps();
         tellOwnRules();
     }
@@ -1754,6 +1775,7 @@ private:
     std::shared_ptr<logos::ownrules::KnownApps> m_ownRules;
     logos::lcn::StartGuard m_startGuard;   // only with rules that this session keeps
     bool m_looksAtApps = false, m_lookAgain = false;
+    bool m_settledBuiltIns = false;
     QSet<QString> m_toldUncovered;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     const lcn_form_b_host_v1_t* m_formBHost = nullptr;

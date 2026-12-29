@@ -81,6 +81,7 @@ Item {
         uiModulesModel:      backend.uiModulesModel
         coreModulesModel:    backend.coreModulesModel
         modulesLoading:      backend.modulesLoading
+        installedUnknown:    !!backend.installedUnknown
         repositoriesAvailable: backend.repositoryManagement !== false
         trustedPublishers:   backend.trustedPublishers
         installedFromPublisher: did => backend.installedFromPublisher(did)

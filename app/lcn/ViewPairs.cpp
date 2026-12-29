@@ -309,6 +309,7 @@ std::optional<UiViewsSettings> parseUiViews(std::span<const std::uint8_t> daemon
         return std::nullopt;
     }
     UiViewsSettings s;
+    s.packageManager = dec->find("package_manager") != nullptr;
     const Value* uv = dec->find("ui_views");
     if (!uv) return s;
     if (!uv->is(Kind::Map)) {

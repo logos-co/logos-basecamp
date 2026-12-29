@@ -16,6 +16,7 @@ find_package(LcnQtGuard CONFIG REQUIRED)
 find_package(LcnRouteKeeper CONFIG REQUIRED)
 find_package(LogosSdk CONFIG REQUIRED)
 find_package(LogosViewModule CONFIG REQUIRED)
+find_package(LogosViewModuleRuntime CONFIG REQUIRED)
 find_package(BasecampInstallerCommon CONFIG REQUIRED)
 
 set(LCN_STUBCHECK_DIR "" CACHE PATH "Prefix holding liblcn_stubcheck.a, liblcn_viewstub.a, liblcn_blake3.a")
@@ -162,6 +163,55 @@ if(WIN32)
     target_link_libraries(tst_own_rules_news PRIVATE ws2_32 advapi32 bcrypt)
 endif()
 add_test(NAME tst_own_rules_news COMMAND tst_own_rules_news)
+
+# 1f. tst_late_logosd: the shell's client of logosd when logosd's first answer comes late
+add_executable(tst_late_logosd
+    tst_late_logosd.cpp
+    ../../app/lcn/BuiltInGrants.cpp
+    ../../app/lcn/BuiltInPairs.cpp
+    ../../app/lcn/DaemonCtlClient.cpp
+    ../../app/lcn/GrantBuilder.cpp
+    ../../app/lcn/LcnCallClient.cpp
+    ../../app/lcn/LcnCoreRuntime.h
+    ../../app/lcn/LcnCoreRuntime.cpp
+    ../../app/lcn/ModuleList.cpp
+    ../../app/lcn/ShellClient.cpp
+    ../../app/lcn/ShortSocketDir.cpp
+    ../../app/lcn/StoreOrder.cpp
+    ../../app/lcn/UninstallOrder.cpp
+    ../../app/lcn/ViewConnection.cpp
+    ../../app/lcn/ViewPackageVerifier.cpp
+    ../../app/lcn/ViewPairs.cpp
+    ../../app/lcn/WorkerThreads.cpp
+    ../../app/utils/BasecampAppMeta.cpp
+    ../../app/views/ViewHostConfinement.cpp
+)
+target_compile_definitions(tst_late_logosd PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+target_include_directories(tst_late_logosd PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app/interfaces"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../app/utils"
+    "${LCN_STUBCHECK_DIR}/include"
+    "${LCN_VIEW_KIT_DIR}/include"
+)
+target_link_libraries(tst_late_logosd PRIVATE
+    Qt6::Core
+    Qt6::Network
+    LogosViewModuleRuntime::runtime
+    LogosSdkQt::qt
+    BasecampInstaller::qt
+    BasecampInstaller::core
+    "${LCN_VIEW_KIT_CORE_LIB}"
+    "${LCN_STUBCHECK_LIB}"
+    "${LCN_VIEWSTUB_LIB}"
+    "${LCN_BLAKE3_LIB}"
+    LogosViewModule::view_cbor
+    LogosSdk::sdk
+)
+if(WIN32)
+    target_link_libraries(tst_late_logosd PRIVATE ws2_32 advapi32 bcrypt)
+endif()
+add_test(NAME tst_late_logosd COMMAND tst_late_logosd)
 
 # 2. tst_consent_prompt (Qt Widgets + SecretInputWidget + ConsentPromptService)
 add_executable(tst_consent_prompt

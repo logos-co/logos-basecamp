@@ -18,6 +18,7 @@ Rectangle {
     property var    uiModulesModel:      null
     property var    coreModulesModel:    null
     property bool   modulesLoading:      false
+    property bool   installedUnknown:    false
     // False where the host manages no package repositories.
     property bool   repositoriesAvailable: true
     property var    trustedPublishers:   []
@@ -155,6 +156,7 @@ Rectangle {
                 id: appsInspector
                 sourceModel: root.uiModulesModel
                 loading:     root.modulesLoading
+                unknown:     root.installedUnknown
                 searchText:  settingsSections.searchText
 
                 onReloadRequested: root.appsRefreshRequested()

@@ -802,7 +802,7 @@ PY
           };
 
           b1UnitTests = import ./nix/b1-unit-tests.nix {
-            inherit pkgs common src logosSdkCpp logosViewModule basecampInstallerCommon
+            inherit pkgs common src logosSdkCpp logosViewModule logosViewModuleRuntime basecampInstallerCommon
                     lcnQtGuard lcnRouteKeeper lcnQtHost lcnViewKit lcnPkg lcnQtEmbed qtHostPkg
                     ownRulesReader logosctlPkg logosdPkg;
             routeKeeperTests = "${logos-qt-host}/route-keeper/tests";

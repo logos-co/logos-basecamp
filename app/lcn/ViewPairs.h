@@ -175,6 +175,7 @@ struct UiViewsSettings {
     bool present = false;
     QStringList systemPackages;
     QString socketDir;           // where basecamp-shell.sock is; empty: run/
+    bool packageManager = false; // beside `ui_views`: whether this node has a Package Manager
 };
 
 std::optional<UiViewsSettings> parseUiViews(std::span<const std::uint8_t> daemonConfigCbor,

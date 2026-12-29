@@ -259,6 +259,8 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
            this,             &MainUIBackend::uninstallPlanRequested);
     reemit(m_packageCoordinator, &PackageCoordinator::dependencyDataReadyChanged,
            this,             &MainUIBackend::dependencyDataReadyChanged);
+    reemit(m_packageCoordinator, &PackageCoordinator::installedUnknownChanged,
+           this,             &MainUIBackend::installedUnknownChanged);
     // Distinct upgrade/downgrade/reinstall cascade signal — same dialog shape
     // as the uninstall variant, but the title + body need the target version +
     // UpgradeMode so a downgrade doesn't look like a bare uninstall.
@@ -1067,6 +1069,7 @@ void MainUIBackend::wireIntentsModule()
 
 void MainUIBackend::keepIntentsModuleRunning()
 {
+    if (m_coreModuleManager->modulesUnknown()) return;   // not known to run is not stopped
     if (!m_intentsHost->takeReload(m_coreModuleManager->moduleRuns(QStringLiteral("intents_module")))) return;
     qWarning() << "intents_module stopped; loading it again";
     QPointer<IntentsModuleHost> host(m_intentsHost);
@@ -1153,7 +1156,8 @@ void MainUIBackend::rebuildIntentRegistry()
     // completes — including with nothing installed, which is still a truthful
     // "here is what is on disk" — so this cannot strand a link on a clean
     // machine. The coordinator's park deadline remains the backstop.
-    if (m_intentRegistryBootstrapped && m_linkRequests)
+    // A scan without the Package Manager's answer is not that: the link waits for the answer.
+    if (m_intentRegistryBootstrapped && m_linkRequests && !m_packageCoordinator->installedUnknown())
         m_linkRequests->onRegistryReady();
 }
 
@@ -1435,7 +1439,8 @@ void MainUIBackend::noticeBuiltInCopy(const QString& name, const QString& from, 
 
 void MainUIBackend::offerInstallForUnknownApp(const QString& appName)
 {
-    if (appName.isEmpty() || !m_appsModel || !m_packageCoordinator)
+    // It may be installed: that is not known without the Package Manager's answer, and it opens with that.
+    if (appName.isEmpty() || !m_appsModel || !m_packageCoordinator || m_packageCoordinator->installedUnknown())
         return;
 
     // The offer needs the app's catalog row, which may not be fetched yet.
@@ -1564,6 +1569,8 @@ bool MainUIBackend::online() const
 bool MainUIBackend::appsLoading() const
 { return !m_packageCoordinator || m_packageCoordinator->appsLoading(); }
 
+bool MainUIBackend::installedUnknown() const
+{ return m_packageCoordinator && m_packageCoordinator->installedUnknown(); }
 bool MainUIBackend::dependencyDataReady() const
 { return m_packageCoordinator && m_packageCoordinator->dependencyDataReady(); }
 

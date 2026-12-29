@@ -7,6 +7,7 @@
 #include "UIPluginManager.h"
 #include "lcn/LcnCoreRuntime.h"
 #include "lcn/StoreOrder.h"
+#include "lcn/UninstallOrder.h"
 #include "lcn/ViewPackageVerifier.h"
 #include "utils/BasecampAppMeta.h"
 #include "utils/InstallTrust.h"
@@ -27,7 +28,12 @@
 #include <QPointer>
 #include <QTimer>
 
+#include <utility>
+
 namespace {
+
+// [IMPL] The pause before the installed packages are asked for again.
+constexpr int kAskAgainMs = 2000;
 
 QVariantMap readMockFixtureCalls()
 {
@@ -581,11 +587,17 @@ void PackageCoordinator::loadFromLiveDaemon()
 {
     QVariantList installed;
     QVariantList uiPlugins;
+    bool read = true;
 
     if (auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr) {
         QString err;
         installed = lcn->listInstalledPackages(&err);
-        if (!err.isEmpty()) qWarning().noquote() << "PackageCoordinator: the installed packages were not read:" << err;
+        // No answer is not "nothing is installed": what was known stays. A node without a Package Manager has no packages.
+        read = err.isEmpty() || !lcn->hasPackageManager();
+        if (!read) {
+            qWarning().noquote() << "PackageCoordinator: the installed packages could not be read, and are asked for again:" << err;
+            installed = m_installedPackagesCache;
+        }
 
         // [B1A-R10, b1-shell-module-plan.md §5.1] Join Package Manager `list_installed_packages`
         // with Runtime Control `list_modules` so Q5/B2 packages declaring a verified
@@ -747,7 +759,32 @@ void PackageCoordinator::loadFromLiveDaemon()
     }
 
     scanLocalUiPlugins(uiPlugins);
-    applyInstalledInventory(installed, uiPlugins);
+    applyInstalledInventory(installed, uiPlugins, read);
+    if (!read) askForInstalledAgain();
+}
+
+void PackageCoordinator::askForInstalledAgain()
+{
+    if (m_askingForInstalled) return;
+    m_askingForInstalled = true;
+    QTimer::singleShot(kAskAgainMs, this, [this]() {
+        auto* lcn = m_coreModuleManager ? m_coreModuleManager->lcnRuntime() : nullptr;
+        if (!lcn) {
+            m_askingForInstalled = false;
+            return;
+        }
+        logos::lcn::runOffThread(
+            this,
+            [lcn](QString* err) {
+                (void)lcn->listInstalledPackages(err);
+                return err->isEmpty();
+            },
+            [this](bool ok, const QString&) {
+                m_askingForInstalled = false;
+                if (ok) refresh();
+                else askForInstalledAgain();
+            });
+    });
 }
 
 void PackageCoordinator::scanLocalUiPlugins(QVariantList& uiPluginsOut) const
@@ -816,8 +853,11 @@ void PackageCoordinator::scanLocalUiPlugins(QVariantList& uiPluginsOut) const
 }
 
 void PackageCoordinator::applyInstalledInventory(const QVariantList& installedPackages,
-                                                 const QVariantList& uiPlugins)
+                                                 const QVariantList& uiPlugins, bool read)
 {
+    // Before the signals: a link and an opening app go by it.
+    const bool unknown = !read && !m_dependencyDataReady;
+    const bool changed = std::exchange(m_installedUnknown, unknown) != unknown;
     m_installedPackagesCache = installedPackages;
     m_installTypeByModule.clear();
     m_displayNameByModule.clear();
@@ -861,12 +901,13 @@ void PackageCoordinator::applyInstalledInventory(const QVariantList& installedPa
     }
 
     emit uiPluginsFetched(uiPlugins);
-    emit installedPackagesRead(installedPackages);
+    if (read) emit installedPackagesRead(installedPackages);
 
-    if (!m_dependencyDataReady) {
+    if (read && !m_dependencyDataReady) {
         m_dependencyDataReady = true;
         emit dependencyDataReadyChanged();
     }
+    if (changed) emit installedUnknownChanged();
 
     emit uiModulesChanged();
     emit coreModulesChanged();

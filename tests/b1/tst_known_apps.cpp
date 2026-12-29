@@ -437,6 +437,24 @@ void anAppWithAnotherNameForIt() {
     }
 }
 
+// logosd says late when it started. Until then every version counts as one that came in this run.
+void aRunWhoseStartIsKnownLate() {
+    const std::string app = "logos-chat-ui";
+    Session s;
+    s.rules({{"chat", {root(8)}}}, true);
+    s.install(app, "1.0.0", "chat", 9);
+    KnownApps apps = s.apps(0);
+    assert(apps.held(app, "1.0.0", "chat").held == Held::Rule);
+    apps.setRunSince(nowMs() + 60'000);
+    assert(apps.held(app, "1.0.0", "chat").held == Held::Contract);
+    // Without the facts of the start only what was there at the start opens.
+    fs::remove(s.dir / kState);
+    KnownApps without = s.apps(0);
+    assert(without.held(app, "1.0.0", "chat").held == Held::Facts);
+    without.setRunSince(nowMs() + 60'000);
+    assert(without.held(app, "1.0.0", "chat").held == Held::No);
+}
+
 // A package that comes again under the same version text, with other names: the former names stay in the list.
 void theSameVersionWithOtherNames() {
     const std::string app = "logos-chat-ui", line = "policy add-rule --kind=deny --subject-module=chat --action=call --contract=intents_module";
@@ -693,6 +711,7 @@ int main() {
     anAppThatIsTooLarge();
     whichAppIsHeld();
     anAppWithAnotherNameForIt();
+    aRunWhoseStartIsKnownLate();
     theSameVersionWithOtherNames();
     aContractWithAnotherNameAlone();
     anAppWithAnotherNameForAModule();

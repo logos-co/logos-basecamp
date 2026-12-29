@@ -53,6 +53,12 @@ public:
 
     bool isKept() const { return m_kept; }   // by Basecamp's launcher
 
+    // For a logosd that said late when it started: 0 in the constructor, so that every app counted as installed in this run.
+    void setRunSince(std::int64_t ms) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_runSinceMs = ms;
+    }
+
     enum class Held {
         No,
         Rule,       // a rule of the person's is for a contract of it, and was made without this version
@@ -86,7 +92,7 @@ private:
     void lookLocked();
 
     const std::filesystem::path m_session, m_pmState;
-    const std::int64_t m_runSinceMs;
+    std::int64_t m_runSinceMs;   // under m_mu
     const bool m_kept;
     const Write m_write;
     const Log m_log;

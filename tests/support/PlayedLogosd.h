@@ -1,0 +1,215 @@
+#pragma once
+// A logosd that is played over `logosctl.sock`, on every system: it answers when the test lets it, and keeps what it was asked.
+
+#undef NDEBUG
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <afunix.h>
+#include <windows.h>
+#else
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
+
+#include "lcn/DaemonCtlClient.h"
+
+#include <logos/sdk/cbor.hpp>
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QThread>
+
+#include <algorithm>
+#include <atomic>
+#include <cassert>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace played {
+
+using logos::sdk::cbor::Entry;
+using logos::sdk::cbor::Value;
+
+#if defined(_WIN32)
+using Socket = SOCKET;
+inline bool isBad(Socket s) { return s == INVALID_SOCKET; }
+inline void closeSocket(Socket s) { ::shutdown(s, SD_BOTH); ::closesocket(s); }
+#else
+using Socket = int;
+inline bool isBad(Socket s) { return s < 0; }
+inline void closeSocket(Socket s) { ::shutdown(s, SHUT_RDWR); ::close(s); }
+#endif
+
+inline Entry field(const char* name, Value v) { return Entry{Value::text(name), std::move(v)}; }
+
+// Answers `daemon-info`, `list_modules` with one app's view that runs, and everything else with an empty map.
+class Logosd {
+public:
+    explicit Logosd(const QString& path) {
+        m_listen = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        assert(!isBad(m_listen));
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        m_path = QDir::toNativeSeparators(path).toStdString();
+        assert(m_path.size() < sizeof(addr.sun_path));
+        std::memcpy(addr.sun_path, m_path.c_str(), m_path.size() + 1u);
+        assert(::bind(m_listen, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+#if !defined(_WIN32)
+        assert(::chmod(m_path.c_str(), 0600) == 0);
+#endif
+        assert(::listen(m_listen, 8) == 0);
+        m_accepts = std::thread([this]() {
+            while (true) {
+                const Socket c = ::accept(m_listen, nullptr, nullptr);
+                if (m_ends || isBad(c)) {
+                    if (!isBad(c)) closeSocket(c);
+                    return;
+                }
+                m_each.emplace_back([this, c]() { serve(c); closeSocket(c); });
+            }
+        });
+    }
+    ~Logosd() {
+        m_ends = true;
+        letAnswer();
+        std::string err;
+        (void)logos::lcn::DaemonCtlClient(m_path).daemonInfo(&err, 1000);   // wakes accept()
+        m_accepts.join();
+        closeSocket(m_listen);
+        for (auto& t : m_each) t.join();
+        QFile::remove(QString::fromStdString(m_path));
+    }
+
+    void hold() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        m_held = true;
+    }
+    void letAnswer() {
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            m_held = false;
+        }
+        m_let.notify_all();
+    }
+    std::atomic<int> refusals{0};   // the next questions are refused, as with all of logosd's connections taken
+    int asked() {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return static_cast<int>(m_asked.size());
+    }
+    int asked(const std::string& what) {
+        std::lock_guard<std::mutex> lock(m_mu);
+        return static_cast<int>(std::count(m_asked.begin(), m_asked.end(), what));
+    }
+
+private:
+    static bool readAll(Socket s, std::uint8_t* to, std::size_t n) {
+        while (n > 0u) {
+            const auto got = ::recv(s, reinterpret_cast<char*>(to), static_cast<int>(n), 0);
+            if (got <= 0) return false;
+            to += got;
+            n -= static_cast<std::size_t>(got);
+        }
+        return true;
+    }
+    void serve(Socket s) {
+        std::uint8_t head[4]{};
+        if (!readAll(s, head, 4u)) return;
+        std::vector<std::uint8_t> body(logos::lcn::decodeFrameLength(head).value());
+        if (!readAll(s, body.data(), body.size())) return;
+        const auto message = logos::sdk::cbor::decode(body);
+        const Value* command = message->find("command");
+        std::string what(command->find("op")->text_view());
+        if (what == "rc") what = std::string(command->find("method")->text_view());
+        const bool refused = refusals > 0 && refusals-- > 0;
+        {
+            std::unique_lock<std::mutex> lock(m_mu);
+            m_asked.push_back(what);
+            m_let.wait(lock, [this] { return !m_held; });
+        }
+        Value result = Value::map({});
+        if (what == "daemon-info") {
+            result = Value::map({field("runtime_instance_id", Value::text("the-runtime")), field("started_at_ms", Value::uint(4711u)),
+                                 field("trust_revision", Value::uint(1u)), field("version", Value::text("played"))});
+        } else if (what == "list_modules") {
+            result = Value::map({field("modules", Value::array({Value::map({field("instance", Value::text("m-1")), field("module", Value::text("basecamp_view")),
+                                                                            field("state", Value::text("ready"))})}))});
+        }
+        const Value outcome = refused ? Value::map({field("message", Value::text("every worker is busy")), field("reason", Value::text("busy")),
+                                                    field("status", Value::text("refused"))})
+                                      : Value::map({field("result", Value::bytes(logos::sdk::cbor::encode(result))), field("status", Value::text("ok"))});
+        const auto frame = logos::lcn::encodeFramedMessage(logos::sdk::cbor::encode(Value::map(
+            {field("deployment", Value::text("production")), field("outcome", outcome), field("protocol", Value::text(logos::lcn::kCtlProtocol))})));
+        for (std::size_t sent = 0u; sent < frame.size();) {
+#if defined(MSG_NOSIGNAL)
+            constexpr int kFlags = MSG_NOSIGNAL;
+#else
+            constexpr int kFlags = 0;
+#endif
+            const auto n = ::send(s, reinterpret_cast<const char*>(frame.data() + sent), static_cast<int>(frame.size() - sent), kFlags);
+            if (n <= 0) return;   // who asked is gone
+            sent += static_cast<std::size_t>(n);
+        }
+    }
+
+    std::string m_path;
+    Socket m_listen;
+    std::atomic<bool> m_ends{false};
+    std::mutex m_mu;
+    std::condition_variable m_let;
+    bool m_held = false;
+    std::vector<std::string> m_asked;
+    std::thread m_accepts;
+    std::vector<std::thread> m_each;
+};
+
+// What a session's own files say, as far as the shell reads them.
+inline void makeSession(const QString& dir, bool packageManager) {
+    assert(QDir(dir).mkpath(QStringLiteral("run")));
+#if !defined(_WIN32)
+    for (const QString& d : {dir, dir + QStringLiteral("/run")}) assert(::chmod(QFile::encodeName(d).constData(), 0700) == 0);
+#endif
+    std::vector<Entry> top;
+    if (packageManager) top.push_back(field("package_manager", Value::map({})));
+    const auto bytes = logos::sdk::cbor::encode(Value::map(std::move(top)));
+    QFile config(dir + QStringLiteral("/daemon-config.cbor"));
+    const bool written = config.open(QIODevice::WriteOnly) &&
+                         config.write(reinterpret_cast<const char*>(bytes.data()), qint64(bytes.size())) == qint64(bytes.size());
+    assert(written);
+    config.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+}
+
+template <class Is>
+void until(const char* what, Is is, int most = 20000) {
+    QElapsedTimer t;
+    t.start();
+    while (!is()) {
+        if (t.elapsed() > most) {
+            std::cerr << "not within " << most << " ms: " << what << "\n";
+            std::abort();
+        }
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(2);
+    }
+}
+
+inline void letRun(int ms) {
+    QElapsedTimer t;
+    t.start();
+    until("time", [&] { return t.elapsed() >= ms; });
+}
+
+}  // namespace played

@@ -5,6 +5,7 @@
 , src
 , logosSdkCpp
 , logosViewModule
+, logosViewModuleRuntime
 , basecampInstallerCommon
 , lcnQtGuard
 , lcnRouteKeeper
@@ -43,6 +44,7 @@ stdenv.mkDerivation {
     pkgs.icu
     logosSdkCpp
     logosViewModule
+    logosViewModuleRuntime
     basecampInstallerCommon
     lcnQtGuard
     lcnRouteKeeper
@@ -63,7 +65,7 @@ stdenv.mkDerivation {
     export MACOSX_DEPLOYMENT_TARGET=14.4
     cmake -S tests/b1 -B build-b1-tests -GNinja -DCMAKE_BUILD_TYPE=Debug \
       -DCMAKE_OSX_DEPLOYMENT_TARGET=14.4 \
-      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${basecampInstallerCommon};${lcnQtGuard};${lcnRouteKeeper};${qtHostPkg};${lcnQtEmbed}" \
+      -DCMAKE_PREFIX_PATH="${logosSdkCpp};${logosViewModule};${logosViewModuleRuntime};${basecampInstallerCommon};${lcnQtGuard};${lcnRouteKeeper};${qtHostPkg};${lcnQtEmbed}" \
       -DLCN_STUBCHECK_DIR="${lcnQtHost}" \
       -DLCN_VIEW_KIT_DIR="${lcnViewKit}" \
       -DLCN_QT_HOST_INCLUDE_DIR="${qtHostPkg}/include" \

@@ -40,6 +40,8 @@ public:
     // Whether an instance of `module` runs. loadedModules() has the instances' names, which need
     // not be their modules'.
     bool moduleRuns(const QString& module) const;
+    // While logosd's first answer is awaited nobody knows what runs.
+    bool modulesUnknown() const;
     bool loadModule(const QString& name);
     void loadModuleInBackground(const QString& name, std::function<void(bool)> done);
     logos::integrity::Preflight lastRefusal(const QString& name) const;

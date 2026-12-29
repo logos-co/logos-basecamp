@@ -30,6 +30,8 @@ Item {
     // (one shared page-level search bar, styled like App Manager's).
     property var sourceModel: null
     property bool loading: false
+    // Nobody has said yet which apps are installed.
+    property bool unknown: false
     property string searchText: ""
 
     signal reloadRequested()
@@ -139,7 +141,9 @@ Item {
                 Layout.minimumWidth: 0
 
                 title: qsTr("Apps Inspector")
-                subtitle: qsTr("UI plugins available in this installation.")
+                subtitle: root.unknown
+                          ? qsTr("Logos Basecamp does not know yet which apps are installed. It keeps asking.")
+                          : qsTr("UI plugins available in this installation.")
                 reloadObjectName: "appsInspector.reloadButton"
                 loading: root.loading
                 visibleCount: tableModel.visibleCount
@@ -159,7 +163,9 @@ Item {
                 rowHeight: 56
                 sortRole: "label"
                 sortOrder: Qt.AscendingOrder
-                emptyText: tableModel.totalCount === 0
+                emptyText: root.unknown
+                           ? qsTr("Waiting for the list of the installed apps.")
+                           : tableModel.totalCount === 0
                            ? qsTr("No UI plugins found in the plugins directory.")
                            : qsTr("No apps match the current filter.")
 

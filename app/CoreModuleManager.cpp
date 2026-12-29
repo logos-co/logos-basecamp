@@ -127,6 +127,12 @@ bool CoreModuleManager::moduleRuns(const QString& module) const
     return lcn ? lcn->moduleRuns(module) : m_core->loadedModules().contains(module);
 }
 
+bool CoreModuleManager::modulesUnknown() const
+{
+    auto* lcn = lcnRuntime();
+    return lcn && lcn->isWaiting();
+}
+
 bool CoreModuleManager::loadModule(const QString& name)
 {
     return loadPreflighted(name, logos::integrity::preflight(*m_core, name, m_installedModulesRoot));

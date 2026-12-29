@@ -21,6 +21,8 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include <atomic>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -98,6 +100,10 @@ struct NodeConnectionConfig {
     QString qtViewConfigDeclPath;
     // What the built-ins are called in this session, where an update gave one another instance.
     logos::builtin::InstanceNames names;
+    // ExternalLocal: how long start() itself waits for logosd's first answer, and the pause between two
+    // questions after that ([IMPL]; LcnCoreRuntime::askAgain).
+    int firstAnswerMs = 3000;
+    int askAgainMs = 500;
 };
 
 struct ModuleRecordInfo {
@@ -138,7 +144,20 @@ public:
     ~LcnCoreRuntime() override;
 
     // ── ICoreRuntime ─────────────────────────────────────────────────────
+    // GUI thread. ExternalLocal: a logosd that does not answer in time is asked on, beside the GUI thread, until it
+    // answers or stop() comes. While its Runtime writes its state to a slow disk it answers nobody, for seconds.
     void start() override;
+    // Called on the GUI thread when that answer came late. Before start().
+    void setOnLateAnswer(std::function<void()> f) { m_onLateAnswer = std::move(f); }
+    // Whether that answer is still awaited. Until it is there logosd is asked nothing else from here: the window would stand
+    // still with each question. So nothing is known of its modules, and that none runs is not said.
+    bool isWaiting() const { return m_waiting; }
+    // Whether logosd has said who it is.
+    bool hasAnswered() const { return m_cachedDaemonInfo.has_value(); }
+    // An answer that comes from now on is dropped.
+    void endAsking();
+    // Whether this node's own settings say that it has a Package Manager, whether or not one answers.
+    bool hasPackageManager() const { return m_uiViews.packageManager; }
     QStringList knownModules() const override;
     QStringList loadedModules() const override;
     // Whether an instance of `module` runs, whatever the instance is called.
@@ -188,7 +207,11 @@ public:
 
     QString activeSessionDir() const { return m_activeSessionDir; }
     QString runDir() const { return m_runDir; }
-    QString runtimeInstanceId() const { return m_runtimeInstanceId; }
+    // Any thread: a late answer sets it while a store step can run.
+    QString runtimeInstanceId() const {
+        std::lock_guard<std::mutex> lock(m_idMu);
+        return m_runtimeInstanceId;
+    }
     QString pmStateDir() const;
     QString qtViewConfigDeclPath() const;
     QString ctlSocketPath() const { return m_ctlSocketPath; }
@@ -335,7 +358,12 @@ private:
     // (never that directory itself); empty with `errorOut` set when no path fits.
     QString managedSessionDir(QString* errorOut) const;
     bool startManagedDaemon(const QString& daemonSessionDir);
+    // Everything that the session's own files say is set, whatever logosd answers and when.
     bool attachExternalDaemon(const QString& sessionDir);
+    // One question after `askAgainMs`, on a thread of its own, and so on until one is answered.
+    void askAgain();
+    void knowDaemon(const DaemonInfo& info);
+    void connected(bool late);
     bool waitForSockets(int timeoutMs);
     void bindDaemonSockets(const QString& sessionDir);
     bool activateSystemInstance(const QString& module, const QString& instance, const QString& socketPath,
@@ -361,8 +389,12 @@ private:
     QString m_ctlSocketPath;
     QString m_cliSocketPath;
     QString m_shellSocketPath;
+    mutable std::mutex m_idMu;
     QString m_runtimeInstanceId;
     QString m_lastError;
+    std::function<void()> m_onLateAnswer;
+    std::uint64_t m_asking = 0;   // counts the starts and stops: an answer to an older one is dropped
+    std::atomic<bool> m_waiting{false};   // see isWaiting()
 
     std::unique_ptr<QProcess> m_managedDaemon;
     bool m_stopOnExit = false;
@@ -387,6 +419,7 @@ private:
 
     mutable std::vector<ModuleRecordInfo> m_cachedModules;
     mutable std::optional<DaemonInfo> m_cachedDaemonInfo;
+    QObject m_here;   // on the GUI thread, for what comes back to it; the last member, so it goes first
 };
 
 // The `admit-group-member` that lets one of a package's views into the window's shared program [G1476]. Nullopt: `signer` is not

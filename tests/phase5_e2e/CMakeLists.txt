@@ -205,7 +205,14 @@ add_executable(surface_ownership_test
     ${BASECAMP_APP}/views/ViewHostConfinement.cpp
 )
 target_compile_definitions(surface_ownership_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
-set(VIEW_OWNER_TESTS surface_ownership_test)
+# The installed packages while the Package Manager does not answer.
+add_executable(unread_packages_test
+    unread_packages_test.cpp
+    ${VIEW_OWNER_SOURCES}
+    ${BASECAMP_APP}/views/ViewHostConfinement.cpp
+)
+target_compile_definitions(unread_packages_test PRIVATE LOGOS_BASECAMP_SHELL_MODULE=1)
+set(VIEW_OWNER_TESTS surface_ownership_test unread_packages_test)
 
 if(UNIX AND NOT APPLE)
     # The same in the older start, with its real surface and a script in the view host's place. The test

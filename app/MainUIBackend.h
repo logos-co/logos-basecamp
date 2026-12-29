@@ -152,6 +152,8 @@ class MainUIBackend : public QObject {
     // populated once — see PackageCoordinator::dependencyDataReady.
     Q_PROPERTY(bool dependencyDataReady READ dependencyDataReady
                NOTIFY dependencyDataReadyChanged)
+    // The Package Manager has not said yet what is installed: see PackageCoordinator::installedUnknown.
+    Q_PROPERTY(bool installedUnknown READ installedUnknown NOTIFY installedUnknownChanged)
 
     // Settings → Modules Reload overlay. Ref-counted so UI + Core refreshes
     // kicked together (e.g. on tab show) share one spinner.
@@ -211,6 +213,7 @@ public:
     QString storageError() const;
     bool appsLoading() const;
     bool dependencyDataReady() const;
+    bool installedUnknown() const;
     bool modulesLoading() const;
     QVariantMap nodeStatus() const;
     QString nodeMode() const;
@@ -473,6 +476,7 @@ signals:
     void uninstallPlanRequested(const QVariantMap& plan);
 
     void dependencyDataReadyChanged();
+    void installedUnknownChanged();
     // Distinct signal for upgrade/downgrade/reinstall — see
     // PackageCoordinator::upgradeCascadeConfirmationRequested for why we
     // can't reuse the uninstall variant (the dialog needs the target

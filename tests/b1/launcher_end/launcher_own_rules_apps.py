@@ -169,6 +169,46 @@ def before_logosd(what):
         os.replace(logosd + ".real", logosd)
 
 
+class Late:
+    """What late_logosd.py holds back."""
+
+    def __init__(self, session):
+        self.told, self.go = session.dir + ".held", session.dir + ".go"
+        for f in (self.told, self.go):
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(f)
+
+    def held(self, what=""):
+        with contextlib.suppress(FileNotFoundError), open(self.told) as f:
+            return sum(" held: " in line and what in line for line in f)
+        return 0
+
+    def answers(self):
+        open(self.go, "w").close()
+
+
+@contextlib.contextmanager
+def late_logosd(session):
+    """logosd answers nothing that the window asks until `answers()`, as while it writes to a slow disk."""
+    late = Late(session)
+    argv = [sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "late_logosd.py"),
+            path(session, "run/logosctl.sock"), late.told, late.go]
+    with before_logosd(f"""if (first := os.fork()) == 0:
+    if os.fork() == 0:
+        os.setsid()
+        nothing = os.open(os.devnull, os.O_RDWR)
+        for fd in range(3):
+            os.dup2(nothing, fd)
+        os.closerange(3, 256)
+        os.execv({argv[0]!r}, {argv!r})
+    os._exit(0)
+os.waitpid(first, 0)"""):
+        try:
+            yield late
+        finally:
+            late.answers()
+
+
 def line_for_the_package(session):
     """What the log offers for every module of the app; the window has the same."""
     lines = logged(session)
@@ -479,6 +519,25 @@ def test():
             opens(session)
             assert window()["host_alive"] and window()["host_pid"] == host, window()
             assert shell_said(session, NAME + " opens after a restart of the window") == 0, "the notice"
+
+    @step("logosd answers the window's first question after more than 10 s: the installed app opens in the same window")
+    def _(session):
+        prepared(session)
+        with running(session, APP):
+            install(session, FIRST)
+        with late_logosd(session) as late, running(session, APP):
+            began = time.monotonic()
+            assert late.held(), "the window asked logosd nothing"   # the window is there, without an answer
+            clicks(session)
+            until(20, "the window asks again", lambda: late.held() >= 2)
+            time.sleep(max(0.0, 10 - (time.monotonic() - began)))
+            assert of(session, VIEW)["state"] == "unloaded", modules(session)
+            assert shell_said(session, "logosd has answered late") == 0
+            # A question more would be one that the window stands still for.
+            assert late.held() == late.held("daemon-info") == 2, "the window asked more than who logosd is"
+            late.answers()
+            until(40, "the app opens", lambda: of(session, VIEW)["state"] == "ready" and of(session, BACKEND)["state"] == "ready", every=0.5)
+            assert shell_said(session, "logosd has answered late") == 1
 
 
 if __name__ == "__main__":
