@@ -5,6 +5,7 @@
 , src
 , mkLogosAppLgxPackage
 , intentsClientHeaders
+, uiContracts
 , intentsRoot
 , packageName
 , title
@@ -18,6 +19,11 @@ let
   first = "intents_probe_backend";
   moduleName = if renamed then "intents_probe_worker" else first;
   probe = "${src}/tests/b1/intents_e2e/probe";
+  clients = pkgs.runCommand "probe-clients" { } ''
+    mkdir "$out"
+    cp -L ${intentsClientHeaders}/*.{h,hpp} ${uiContracts}/contracts/generated/consent_prompt_types.h \
+      ${src}/contracts/generated/consent_prompt{,_client}.hpp "$out/"
+  '';
 in
 version: more: mkLogosAppLgxPackage ({
   inherit packageName version title;
@@ -43,10 +49,13 @@ version: more: mkLogosAppLgxPackage ({
         ? number: uint32,
       }
     '')) + "/${moduleName}.cddl";
-  backendRequires = [ { schemaRootHex = intentsRoot; cardinality = "single"; } ];
+  backendRequires = [
+    { schemaRootHex = intentsRoot; cardinality = "single"; }
+    { schemaRootHex = lib.trim (builtins.readFile (src + "/contracts/generated/consent_prompt.root")); cardinality = "single"; }
+  ];
   viewModuleName = "intents_probe_view";
   qmlDir = "${src}/tests/b1/intents_e2e/probe/qml";
-  cmakeFlags = [ "-DLOGOS_CLIENTS_DIR=${intentsClientHeaders}" ]
+  cmakeFlags = [ "-DLOGOS_CLIENTS_DIR=${clients}" ]
     ++ lib.optional more "-DCMAKE_CXX_FLAGS=-DINTENTS_PROBE_MORE";
   # It opens its routes only when it is asked to: conformance has nothing to see.
   runConform = false;

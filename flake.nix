@@ -294,6 +294,7 @@
         src = ./.;
         mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
         intentsClientHeaders = basecamp-installer-common.packages.${system}.clientHeaders;
+        uiContracts = logos-ui-contracts;
         intentsRoot = lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
       } // removeAttrs args [ "system" ]);
 
@@ -837,6 +838,7 @@ PY
             inherit pkgs src lcnPkg;
             mkLogosAppLgxPackage = logos-module-builder.lib.mkLogosAppLgxPackageFor system;
             intentsClientHeaders = installerClientHeaders;
+            uiContracts = logos-ui-contracts;
             intentsRoot = pkgs.lib.trim (builtins.readFile "${logos-app-manager-ui}/contracts/generated/intents_module.root");
           };
           launcherOwnRulesAppsTest = import ./nix/launcher-end-test.nix {

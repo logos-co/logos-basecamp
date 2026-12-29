@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../interfaces/DefaultApps.h"
+
 #include <QString>
 
 // Whether `app` is the one on screen. Header-only, so it is under test.
@@ -17,6 +19,13 @@ inline bool isFrontmost(const QString& app, int appSection, int section, int wor
     // shown last.
     if (appSection >= 0) return section == appSection;
     return currentVisibleApp == app && section == workspaceSection;
+}
+
+// The app that is on screen: the one whose page the section selected is, or the workspace's front tab. Empty in the settings.
+inline QString appInFront(int section, const QString& currentVisibleApp)
+{
+    if (const auto* page = defaultapps::appInSection(section)) return page->app;
+    return section == ShellSection::Workspace ? currentVisibleApp : QString();
 }
 
 }  // namespace logos

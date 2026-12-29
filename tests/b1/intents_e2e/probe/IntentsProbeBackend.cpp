@@ -1,5 +1,6 @@
 #include "intents_probe_backend.hpp"
 
+#include "consent_prompt_client.hpp"
 #include "intents_module_client.hpp"
 
 #include <logos/sdk/cbor.hpp>
@@ -17,6 +18,7 @@
 namespace {
 
 using logos::sdk::cbor::Value;
+using Consent = logos::client::ConsentPromptClient;
 using Intents = logos::client::IntentsModuleClient;
 using Roots = std::vector<std::array<std::uint8_t, 32>>;
 
@@ -26,6 +28,7 @@ const std::map<std::string, std::array<std::uint8_t, 32>>& methodRoots() {
         {"confirm_install", Intents::method_root_confirm_install},
         {"register_handler", Intents::method_root_register_handler},
         {"register_presenter", Intents::method_root_register_presenter},
+        {"prompt_secret", Consent::method_root_prompt_secret},
     };
     return roots;
 }
@@ -36,6 +39,10 @@ Value paramsFor(const std::string& method, const std::string& intent) {
         return Value::map({{Value::text("version"), Value::text("1.0.0")},
                            {Value::text("signer_kid"), Value::text("anyone")},
                            {Value::text("package_name"), Value::text("openmetrics-ui")}});
+    }
+    if (method == "prompt_secret") {
+        return Value::map({{Value::text("message"), Value::text("A secret for the test")},
+                           {Value::text("purpose"), Value::text("unlock")}});
     }
     if (method == "register_handler") {
         return Value::map({{Value::text("uses"), Value::array({Value::text(intent)})},
@@ -140,8 +147,8 @@ private:
     void askOnce(const std::string& method, const std::string& intent) {
         const auto root = methodRoots().find(method);
         if (root == methodRoots().end()) return settle("", "the probe has no such method");
-        logos::sdk::RouteRequest req = Intents::route_request();
-        req.access.methods = Intents::access({root->second});
+        logos::sdk::RouteRequest req = method == "prompt_secret" ? Consent::route_request() : Intents::route_request();
+        req.access.methods = Roots{root->second};
         req.access.publish_events = Roots{};
         req.access.subscribe_events = Roots{};
         auto opened = m_routes.open_route(req);

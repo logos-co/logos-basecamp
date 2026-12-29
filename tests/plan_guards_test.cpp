@@ -1,7 +1,7 @@
 // What stops a confirmation going ahead on what it wasn't planned over: a
 // read of the installed packages that failed (FreshReads), a plan approved
 // for later whose packages or their dependents changed since (PlanBasis),
-// and which app is on screen (isFrontmost). From basecamp#578's review.
+// and which app is on screen (isFrontmost, appInFront). From basecamp#578's review.
 
 #include "utils/FreshReads.h"
 #include "utils/Frontmost.h"
@@ -91,6 +91,17 @@ private slots:
         QVERIFY(!isFrontmost("wallet_ui", -1, apps, workspace, "wallet_ui"));
         QVERIFY(!isFrontmost("wallet_ui", -1, workspace, workspace, "chat_ui"));
         QVERIFY(!isFrontmost("", -1, workspace, workspace, ""));
+    }
+
+    // A question for a secret waits until its app is on screen. The app whose view came last used to count as that, also behind
+    // another page, and the workspace's app also behind the settings.
+    void theAppInFrontIsTheOneOnScreen()
+    {
+        QCOMPARE(appInFront(ShellSection::Workspace, "wallet_ui"), QString("wallet_ui"));
+        QCOMPARE(appInFront(ShellSection::Workspace, ""), QString());
+        QCOMPARE(appInFront(ShellSection::AppManager, "wallet_ui"), QString("app_manager_ui"));
+        QCOMPARE(appInFront(ShellSection::PackageManager, "wallet_ui"), QString("package_manager_ui"));
+        QCOMPARE(appInFront(ShellSection::Settings, "wallet_ui"), QString());
     }
 };
 

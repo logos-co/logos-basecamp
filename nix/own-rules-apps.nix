@@ -7,12 +7,13 @@
 , mkLogosAppLgxPackage
 , lcnPkg
 , intentsClientHeaders
+, uiContracts
 , intentsRoot
 }:
 
 let
   probeWith = names: import ./probe-app.nix ({
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders intentsRoot;
+    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot;
     packageName = "own-rules-probe";
     title = "Own Rules Probe";
   } // names);

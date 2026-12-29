@@ -1451,15 +1451,12 @@ private:
                 });
 
         if (m_window->backend()) {
-            connect(m_window->backend(), &MainUIBackend::currentVisibleAppChanged,
-                    this, [this]() {
-                        if (!m_window || !m_window->backend()) return;
-                        m_activeAppId = m_window->backend()->currentVisibleApp();
-                        updateActiveView();
-                        updateConsentForeground();
-                    });
-            connect(m_window->backend(), &MainUIBackend::currentActiveSectionIndexChanged,
-                    this, &ShellWindowController::updateActiveView);
+            const auto frontChanged = [this]() {
+                updateActiveView();
+                updateConsentForeground();
+            };
+            connect(m_window->backend(), &MainUIBackend::currentVisibleAppChanged, this, frontChanged);
+            connect(m_window->backend(), &MainUIBackend::currentActiveSectionIndexChanged, this, frontChanged);
         }
 
         // 6. Start async S1 Runtime Control event subscriptions (`logos.runtime_control.*`)
@@ -1696,7 +1693,6 @@ private:
         mv.widget = widget;
         m_mountedViews.emplace(key, mv);
 
-        m_activeAppId = mv.appId;
         updateActiveView();
         // If externally started (not claimed by a FormASurfaceHost), dock into MainShellView directly.
         if (!m_claimedViews.contains(key) && m_window && m_window->backend()) {
@@ -1714,9 +1710,6 @@ private:
             emit m_window->backend()->pluginWindowRemoveRequested(it->second.widget);
         }
         m_claimedViews.remove(key);
-        if (m_activeAppId == it->second.appId) {
-            m_activeAppId.clear();
-        }
         m_mountedViews.erase(it);
         updateActiveView();
         updateConsentForeground();
@@ -1733,15 +1726,19 @@ private:
         }
     }
 
+    // Whether its view runs or not, and whichever was mounted last.
+    QString appInFront() const {
+        const MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
+        return backend ? logos::appInFront(backend->currentActiveSectionIndex(), backend->currentVisibleApp()) : QString();
+    }
+
     // The view that the person looks at, a section's page or the workspace's front tab, has `Host.active` and may open a file
     // dialog. No other does: not one that is mounted behind it, and not one that was left, for another section too.
     void updateActiveView() {
-        const MainUIBackend* backend = m_window ? m_window->backend() : nullptr;
+        const QString app = appInFront();
         const MountedView* view = nullptr;
         for (const auto& kv : m_mountedViews) {
-            const QString& app = kv.second.appId;
-            if (backend && logos::isFrontmost(app, logos::defaultapps::sectionOf(app), backend->currentActiveSectionIndex(),
-                                              ShellSection::Workspace, backend->currentVisibleApp())) {
+            if (!app.isEmpty() && kv.second.appId == app) {
                 view = &kv.second;
                 break;
             }
@@ -1761,7 +1758,7 @@ private:
         const bool isOffscreen = (QGuiApplication::platformName() == QLatin1String("offscreen"));
         const bool winActive = m_window && m_window->isVisible() &&
                                (m_window->isActiveWindow() || isOffscreen);
-        m_consent->setForegroundState(m_activeAppId, winActive);
+        m_consent->setForegroundState(appInFront(), winActive);
     }
 
     ::basecamp_shell_config::Config m_config;
@@ -1798,7 +1795,6 @@ private:
     std::map<QString, QString> m_instanceAppIds;
     QSet<QString> m_claimedViews;
     QStringList m_lastKnownInstances;
-    QString m_activeAppId;
 };
 
 BasecampShellModule::BasecampShellModule(const logos::sdk::ModuleInit& init,

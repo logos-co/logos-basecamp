@@ -6,6 +6,7 @@
 , mkLogosAppLgxPackage
 , lcnPkg
 , intentsClientHeaders
+, uiContracts
 , intentsRoot
 , appOpenmetricsUiQ5
 , windowsPkgs ? null
@@ -14,12 +15,12 @@
 let
   inherit (pkgs) lib;
   linuxOnly = import ./probe-app.nix {
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders intentsRoot;
+    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot;
     packageName = "linux-only-app";
     title = "Linux Only";
   };
   probe = import ./probe-app.nix {
-    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders intentsRoot windowsPkgs;
+    inherit pkgs src mkLogosAppLgxPackage intentsClientHeaders uiContracts intentsRoot windowsPkgs;
     packageName = "intents-probe-app";
     title = "Intents Probe";
   };

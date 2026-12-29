@@ -648,7 +648,14 @@ def opens_after_a_restart():
 
 def probe(method, intent="basecamp.apps.launch"):
     """What the installed app gets for its own call: (how far it came, the words)."""
-    number = call(PROBE, "ask", {"method": method, "intent": intent}, instance=probe_instance())["number"]
+    return probed(method, ask_as_probe(method, intent))
+
+
+def ask_as_probe(method, intent="basecamp.apps.launch"):
+    return call(PROBE, "ask", {"method": method, "intent": intent}, instance=probe_instance())["number"]
+
+
+def probed(method, number):
     got = until(40, "the probe's answer", lambda: (a := call(PROBE, "answer", instance=probe_instance()))["done"]
                 and a["number"] == number and a, every=0.3)
     print(f"   {method}: {got['stage']}: {got['text'][:160]}")
@@ -658,6 +665,11 @@ def probe(method, intent="basecamp.apps.launch"):
 def file_dialogs():
     """The file dialogs that the probe's view has on the screen. Their title begins with the name of the view."""
     return person.find(PROBE_VIEW + ".* Open file")
+
+
+def secret_questions():
+    """Basecamp's own window that asks for a secret on behalf of an app."""
+    return person.find(MAIN_WINDOW + " .* Enter password")
 
 
 def file_question():
@@ -1174,6 +1186,35 @@ def test():
         asked = file_question()
         person.close(until(5, "a dialog once it is in front", file_dialogs)[0])
         assert file_answer(asked) == "CANCELLED"
+
+    @step("an app that asks for a secret waits until somebody opens it, behind a manager's page and behind the settings")
+    def _():
+        def answer_it():
+            person.close(until(10, "the question", secret_questions)[-1])
+            stage, text = probed("prompt_secret", asked)
+            assert stage == "answer" and "declined" in text, (stage, text)
+
+        def nobody_is_asked(where):
+            time.sleep(3)
+            assert not secret_questions(), "a question over " + where
+
+        link("basecamp://app/app_manager_ui")
+        must("module", "stop", PROBE_VIEW)
+        until(10, "it is stopped", lambda: not runs(PROBE_VIEW), every=0.3)
+        must("module", "start", PROBE_VIEW)
+        until(30, PROBE_VIEW + " runs again", lambda: runs(PROBE_VIEW), every=0.2)
+        time.sleep(1)
+        asked = ask_as_probe("prompt_secret")
+        nobody_is_asked("App Manager's page, by an app that came behind it")
+        show_probe()
+        answer_it()
+        link("basecamp://app/app_manager_ui")   # from where a person goes on; and no window has the focus since the question's is gone
+        assert "handle" in call(APPS, "manage_repositories", {})
+        time.sleep(2)
+        asked = ask_as_probe("prompt_secret")
+        nobody_is_asked("the settings")
+        show_probe()
+        answer_it()
 
     if WINDOWS:
         # On Linux and macOS launcher_own_rules_apps.py has this, and more of it.
