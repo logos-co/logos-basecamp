@@ -2566,21 +2566,7 @@ StoreOps LcnCoreRuntime::storeOps() const {
         }
         return true;
     };
-    ops.clearInstall = [ctl](const QString& module, const QString& instance, QString* err) {
-        if (!ctl) return true;
-        std::string clrErr;
-        const std::string modStr = module.toStdString();
-        const std::string instStr = instance.toStdString();
-        const auto res = ctl->clearModuleInstall(
-            modStr,
-            instStr.empty() ? std::nullopt : std::optional<std::string_view>(instStr),
-            &clrErr);
-        if (!res.has_value()) {
-            setErr(err, QString::fromStdString(clrErr));
-            return false;
-        }
-        return true;
-    };
+    ops.takeBack = uninstallOps();
     if (!m_uiViews.present) {
         // [B1A-R9, Option A2, GPA-C1..C4] Issue per-install CA grants:
         //   1. `<app>_view -> <app>_backend` via `logosctl.sock` `grant-provider-access`

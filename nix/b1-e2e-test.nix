@@ -538,6 +538,15 @@ assert doc["result"]["entries"] == [], f"evil view leaked install-config: {doc}"
 print("Verified ZERO D1 install-config written for rejected b1_evil_app!")
 PY
 
+  # 4a2. An install that fails after a create takes back all that it made, so that the next one, and 4b's,
+  #      goes through: nothing of it is left that would count as "set up already".
+  for place in second-create configure grants; do
+    "${storeDriver}/bin/b1_store_driver" \
+      install-expect-taken-back "$SESS" "$DECL_CBOR" b1_probe_app 1.0.0 "b1-cut-$place" "$place"
+    CUT_CFG=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module install-config b1_probe_view)
+    python3 -c 'import json, sys; e = json.loads(sys.argv[1])["result"]["entries"]; assert e == [], e' "$CUT_CFG"
+  done
+
   # 4b. Positive production install: valid 2-module `b1_probe_app@1.0.0` (`b1_probe_backend` +
   #     `b1_probe_view`) runs real `ViewPackageVerifier` -> `setPackagePin(placement="sandbox")` ->
   #     `create_module` on BOTH modules -> D1 `configureModuleInstall` on `b1_probe_view` ->

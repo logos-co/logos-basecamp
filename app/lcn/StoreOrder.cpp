@@ -374,7 +374,9 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
             out.alreadyRunning = running.has_value();
             undo();
             return fail(QStringLiteral("failed"),
-                        running ? QStringLiteral("%1 is running already; changing a running app's version is not supported yet.")
+                        running ? (added ? QStringLiteral("%1 is running already; changing a running app's version is not supported yet.")
+                                         : QStringLiteral("%1 is set up already, and nothing was changed. If it does not open, "
+                                                          "uninstall it, then install it again."))
                                       .arg(plan.package)
                                 : QStringLiteral("%1 %2 cannot be set up: %3").arg(plan.package, plan.version, runErr));
         }
@@ -399,6 +401,24 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     // 4. Create EVERY target module instance (backend(s) first, then view(s)).
     step(InstallStep::Creating);
     QMap<QString, QString> createdInstances;
+    // From here on a failure takes back what this install made, and nothing else: its instances, the views
+    // first, with their configuration, grants and pins, then the package if this install added it. What to
+    // add to the failure's message, empty when all of it is gone.
+    auto takeBack = [&]() -> QString {
+        if (!ops.takeBack) return {};
+        std::vector<UninstallInstance> made;
+        for (auto m = targetModules.crbegin(); m != targetModules.crend(); ++m)
+            if (createdInstances.contains(*m)) made.push_back({createdInstances.value(*m), *m});
+        UninstallOps undoOps = *ops.takeBack;
+        if (!added) undoOps.removePackage = nullptr;
+        QString why;
+        const bool all = runUninstall(made, plan.package, plan.version, undoOps, &why);
+        out.removedAgain = added && all;
+        return all ? QString()
+                   : QStringLiteral(" Not all of what it had set up could be taken back: %1 If %2 is still shown as "
+                                    "installed, uninstall it before you install it again.")
+                         .arg(why.endsWith(QLatin1Char('.')) ? why : why + QLatin1Char('.'), plan.package);
+    };
     for (const QString& mod : targetModules) {
         const QString reqKey = (targetModules.size() == 1)
             ? plan.requestKey
@@ -421,13 +441,17 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
                         lastPinErr = pinErr;
                     }
                 }
+                QString left;
                 if (createdInstances.isEmpty()) {
                     undo();
+                } else {
+                    left = takeBack();
                 }
                 return fail(QStringLiteral("failed"),
-                            allUnpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
-                                        : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
-                                              .arg(plan.package, plan.version, why, lastPinErr));
+                            (allUnpinned ? QStringLiteral("%1 %2 was not started: %3").arg(plan.package, plan.version, why)
+                                         : QStringLiteral("%1 %2 was not started: %3. Its pin could not be cleared: %4")
+                                               .arg(plan.package, plan.version, why, lastPinErr))
+                                + (left.isEmpty() ? QString() : QStringLiteral(".") + left));
             }
             // An instance may have landed with its answer lost (Fable's F3): replay once with
             // the same request key.
@@ -445,27 +469,16 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     }
 
     // 5. Run D1 `configure-module-install` on every created module (Windows: both backend `"plain"`
-    //    and view `"qt-host"`; POSIX: view modules). Roll back configured entries on partial failure (`P6-C8`).
-    QStringList configuredModules;
-    auto rollbackConfigured = [&]() {
-        if (!ops.clearInstall) return;
-        for (int i = configuredModules.size() - 1; i >= 0; --i) {
-            const QString& cm = configuredModules.at(i);
-            QString clrErr;
-            (void)ops.clearInstall(cm, createdInstances.value(cm), &clrErr);
-        }
-    };
+    //    and view `"qt-host"`; POSIX: view modules).
     if (ops.configureInstall) {
         for (const QString& mod : targetModules) {
-            const QString inst = createdInstances.value(mod);
             QString cfgErr;
-            if (!ops.configureInstall(mod, inst, &cfgErr)) {
-                rollbackConfigured();
+            if (!ops.configureInstall(mod, createdInstances.value(mod), &cfgErr)) {
                 return fail(QStringLiteral("failed"),
-                            QStringLiteral("%1 %2 created instance %3, but host/view configuration failed: %4")
-                                .arg(plan.package, plan.version, inst, cfgErr));
+                            QStringLiteral("%1 %2 was not set up: %3 could not be configured: %4.")
+                                    .arg(plan.package, plan.version, mod, cfgErr)
+                                + takeBack());
             }
-            configuredModules << mod;
         }
     }
 
@@ -474,10 +487,10 @@ InstallOutcome runApprovedInstall(const StoreOps& ops, const InstallPlan& plan,
     if (ops.issueGrants) {
         QString grantErr;
         if (!ops.issueGrants(*record, createdInstances, &grantErr)) {
-            rollbackConfigured();
             return fail(QStringLiteral("failed"),
-                        QStringLiteral("%1 %2 created instances, but capability grants failed: %3")
-                            .arg(plan.package, plan.version, grantErr));
+                        QStringLiteral("%1 %2 was not set up: it could not be given its permissions: %3.")
+                                .arg(plan.package, plan.version, grantErr)
+                            + takeBack());
         }
     }
 

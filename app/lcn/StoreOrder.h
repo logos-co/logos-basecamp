@@ -21,6 +21,10 @@
 //      is the person's consent to run the app there [G1476]. It starts nothing. If it fails, the app is
 //      installed all the same, and its first opening does this step again.
 //
+// A failure in the steps 4 to 6 takes back what this install made, in the uninstall's order (UninstallOrder.h):
+// its instances with their configuration, grants and pins, and the package if this install added it. Left
+// behind, they made every new try end with "is set up already", for an app that was never set up whole.
+//
 // Never `update_package`, and never a version change: an installed app keeps its data across an
 // upgrade only through Logos Core work (b), which comes later (the owner's decision, 2026-12-10, "7
 // yes"). Until then the shell offers no upgrade: confirm_upgrade is refused (confirmationRefusal),
@@ -30,6 +34,8 @@
 // from is the confirmation's `source` when it has one (intents 4fd7529, Fable's condition 1),
 // passed to the inspection and the install as it is; without one the catalog resolves the name. Everything here is pure over StoreOps, so the
 // tests can plant a package that changes between the sheet and the store.
+
+#include "UninstallOrder.h"
 
 #include <QByteArray>
 #include <QJsonObject>
@@ -171,9 +177,8 @@ struct StoreOps {
     // [G1268, B1-C1, B1-C6, P6-C8] Optional post-create D1 `configure-module-install` step
     // (Linux/macOS view modules + Windows both backend `"plain"` and view `"qt-host"` modules).
     std::function<bool(const QString& module, const QString& instance, QString* err)> configureInstall;
-    // [P6-C8] Optional rollback hook (`clear-module-install`) called in reverse order if a later
-    // module's `configureInstall` or `issueGrants` fails during a multi-module install.
-    std::function<bool(const QString& module, const QString& instance, QString* err)> clearInstall;
+    // [P6-C8] The uninstall's calls, for taking back what a failed install made. Null when unused.
+    std::optional<UninstallOps> takeBack;
     // [B1A-R9] Optional post-create/configure grant issuance across all created module instances
     // (Option A2 `grant-provider-access` for `<app>_view -> <app>_backend` + `lcn_call grant issue`
     // for statically known companion contracts like `consent_prompt` and `intents_module`).
@@ -194,7 +199,7 @@ struct InstallOutcome {
     QString message;
     // The installed package was not the approved one.
     bool changedSinceApproval = false;
-    // This install added the package, and the failure removed it again.
+    // This install added the package, and the failure removed it again, with all that was made for it.
     bool removedAgain = false;
     // An instance of the module runs already, so its pin was left as it is (an upgrade's case).
     bool alreadyRunning = false;

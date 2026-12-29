@@ -1,4 +1,4 @@
-// srcdeps: lcn/StoreOrder.cpp lcn/StoreOrderRunner.cpp lcn/WorkerThreads.cpp
+// srcdeps: lcn/StoreOrder.cpp lcn/StoreOrderRunner.cpp lcn/UninstallOrder.cpp lcn/WorkerThreads.cpp
 //
 // The shell's own store step for an approved `basecamp.confirm_install` (Fable's (b); StoreOrder.h):
 // install, compare with what the sheet was shown for, pin with that root, create. Run against a
@@ -69,6 +69,10 @@ struct FakeNode {
     bool shared = false;          // views share the window's program: the steps after the create, too
     QString admitError;           // step 7 fails with this, when set
     std::optional<InstallPlan> admittedFor;
+    QStringList modules;          // the package's modules in creation order; empty: the one of its metadata
+    QString failCreate, failConfigure;   // the create or the configuration of this module fails
+    QString grantsError, retireError;    // step 6, or a retirement while it is taken back, fails with this
+    QMap<QString, QString> live;  // the instances there are, by module
     // The package's installed versions before the install; nullopt: the list cannot be read.
     std::optional<QStringList> versionsBefore = QStringList{};
 
@@ -118,6 +122,7 @@ struct FakeNode {
                 *err = QStringLiteral("unreachable");
                 return std::nullopt;
             }
+            if (!modules.isEmpty()) return live.contains(m);
             return createTried ? otherInstance : runningBefore;
         };
         o.create = [this](const QString& m, const QString& key, QString* err) -> std::optional<QString> {
@@ -128,21 +133,47 @@ struct FakeNode {
                 *err = QStringLiteral("invalid-params: the handoff carries another commitment");
                 return std::nullopt;
             }
-            return QStringLiteral("m-0001");
+            if (m == failCreate) {
+                *err = QStringLiteral("NOT_READY");
+                return std::nullopt;
+            }
+            live.insert(m, QStringLiteral("m-000%1").arg(live.size() + 1));
+            return live.value(m);
         };
+        if (!modules.isEmpty())
+            o.modules = [this](const QJsonObject&, QString*) { return std::optional<QStringList>(modules); };
         if (shared) {
-            o.configureInstall = [this](const QString& m, const QString& i, QString*) {
+            o.configureInstall = [this](const QString& m, const QString& i, QString* err) {
                 calls << QStringLiteral("configure %1 %2").arg(m, i);
-                return true;
+                *err = QStringLiteral("the group is not configured");
+                return m != failConfigure;
             };
-            o.clearInstall = [this](const QString& m, const QString&, QString*) {
+            o.issueGrants = [this](const QJsonObject&, const QMap<QString, QString>&, QString* err) {
+                calls << QStringLiteral("grants");
+                *err = grantsError;
+                return grantsError.isEmpty();
+            };
+            UninstallOps u;
+            u.stop = [this](const UninstallInstance& i) { calls << QStringLiteral("stop %1").arg(i.instance); };
+            u.stateOf = [](const UninstallInstance&, QString*) { return std::optional<QString>(QStringLiteral("unloaded")); };
+            u.clearModuleInstall = [this](const QString& m, const QString&, QString*) {
                 calls << QStringLiteral("unconfigure %1").arg(m);
                 return true;
             };
-            o.issueGrants = [this](const QJsonObject&, const QMap<QString, QString>&, QString*) {
-                calls << QStringLiteral("grants");
+            u.revokeAutoGrants = [this](const QString& i, const QString& p, QString*) {
+                calls << QStringLiteral("revoke %1 %2").arg(i, p);
                 return true;
             };
+            u.clearPin = o.clearPin;
+            u.retire = [this](const QString& i, QString* err) {
+                *err = retireError;
+                if (!retireError.isEmpty()) return false;
+                calls << QStringLiteral("retire %1").arg(i);
+                live.remove(live.key(i));
+                return true;
+            };
+            u.removePackage = o.remove;
+            o.takeBack = u;
             o.admitViews = [this](const InstallPlan& p, const QMap<QString, QString>& created, QString* err) {
                 calls << QStringLiteral("admit %1").arg(created.value(QStringLiteral("chat_ui_backend")));
                 admittedFor = p;
@@ -195,6 +226,8 @@ private slots:
     void aPendingCheckThatCannotBeReadAnswersFailed();
     void anUndoRemovesWhatWasInstalled();
     void aRefusedCreateClearsThePinItSet();
+    void aFailureAfterACreateTakesBackWhatTheInstallMade();
+    void whatCouldNotBeTakenBackIsSaid();
     void localPathsNeverReachTheRequester();
     void noListOfAppsSaysWhatToDo();
 };
@@ -539,6 +572,9 @@ void TestStoreOrder::aRunningAppKeepsItsPin() {
     QVERIFY(!o2.ok);
     QVERIFY(!o2.removedAgain);
     QCOMPARE(same.calls, QStringList{QStringLiteral("list chat_ui@1.2.0")});
+    // Perhaps an install that was cut off, by a crash say: the way out is named.
+    QVERIFY2(o2.message.contains(QStringLiteral("set up already")) && o2.message.contains(QStringLiteral("uninstall it")),
+             qUtf8Printable(o2.message));
 }
 
 void TestStoreOrder::theSourceGoesToTheInspectionAndTheInstallAsItIs() {
@@ -796,6 +832,83 @@ void TestStoreOrder::aRefusedCreateClearsThePinItSet() {
     QVERIFY(!c.ok && c.startUnconfirmed);
     QVERIFY(!control.calls.join(QLatin1Char('|')).contains(QStringLiteral("unpin")));
     QVERIFY(!control.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
+}
+
+// An install that failed after its first create left its instances, their pins and the package, and every
+// new try was refused as "running already". Each place where it can fail takes back all of it, the view
+// before its backend, and a new try goes through. Planted controls: without the way back the new try is
+// refused, and a package that was installed before stays.
+void TestStoreOrder::aFailureAfterACreateTakesBackWhatTheInstallMade() {
+    const QString backend = QStringLiteral("chat_ui_backend"), view = QStringLiteral("chat_ui_view");
+    auto undone = [](const QString& instance, const QString& module) {
+        return QStringList{QStringLiteral("unconfigure %1").arg(module), QStringLiteral("revoke %1 chat_ui").arg(instance),
+                           QStringLiteral("unpin %1").arg(module), QStringLiteral("retire %1").arg(instance)};
+    };
+    const QStringList both = QStringList{QStringLiteral("stop m-0002"), QStringLiteral("stop m-0001")}
+        + undone(QStringLiteral("m-0002"), view) + undone(QStringLiteral("m-0001"), backend);
+    const QStringList first = QStringList{QStringLiteral("unpin chat_ui_view"), QStringLiteral("stop m-0001")}
+        + undone(QStringLiteral("m-0001"), backend);
+    struct Place {
+        void (*plant)(FakeNode&);
+        QString last, why;
+        QStringList back;
+    };
+    const Place places[] = {
+        {[](FakeNode& n) { n.failCreate = QStringLiteral("chat_ui_view"); }, QStringLiteral("create chat_ui_view bc-k1:chat_ui_view"),
+         QStringLiteral("NOT_READY"), first},
+        {[](FakeNode& n) { n.failConfigure = QStringLiteral("chat_ui_view"); }, QStringLiteral("configure chat_ui_view m-0002"),
+         QStringLiteral("the group is not configured"), both},
+        {[](FakeNode& n) { n.grantsError = QStringLiteral("NOT_AUTHORISED"); }, QStringLiteral("grants"),
+         QStringLiteral("NOT_AUTHORISED"), both},
+    };
+    for (const Place& at : places) {
+        for (const bool before : {false, true}) {
+            FakeNode n;
+            n.shared = true;
+            n.modules = QStringList{backend, view};
+            if (before) {
+                n.versionsBefore = QStringList{QStringLiteral("1.2.0")};
+                n.installedBefore = record(QStringLiteral("chat_ui"), QStringLiteral("1.2.0"), hex('a', 32), n.modules);
+            }
+            at.plant(n);
+            const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+            QVERIFY(!o.ok);
+            QCOMPARE(o.removedAgain, !before);
+            QVERIFY2(o.message.contains(at.why) && !o.message.contains(QStringLiteral("taken back")), qUtf8Printable(o.message));
+            QCOMPARE(n.calls.mid(n.calls.indexOf(at.last) + 1),
+                     at.back + (before ? QStringList{} : QStringList{QStringLiteral("remove chat_ui@1.2.0")}));
+            QVERIFY(n.live.isEmpty());
+
+            n.failCreate.clear(), n.failConfigure.clear(), n.grantsError.clear();
+            const InstallOutcome again = runApprovedInstall(n.ops(), plan());
+            QVERIFY2(again.ok, qUtf8Printable(again.message));
+            QCOMPARE(again.instances.keys(), n.modules);
+        }
+        FakeNode control;
+        control.shared = true;
+        control.modules = QStringList{backend, view};
+        at.plant(control);
+        StoreOps ops = control.ops();
+        ops.takeBack.reset();
+        QVERIFY(!runApprovedInstall(ops, plan()).ok);
+        QVERIFY(!control.live.isEmpty());
+        QVERIFY(runApprovedInstall(ops, plan()).alreadyRunning);
+    }
+}
+
+void TestStoreOrder::whatCouldNotBeTakenBackIsSaid() {
+    FakeNode n;
+    n.shared = true;
+    n.modules = QStringList{QStringLiteral("chat_ui_backend"), QStringLiteral("chat_ui_view")};
+    n.grantsError = QStringLiteral("NOT_AUTHORISED");
+    n.retireError = QStringLiteral("unreachable");
+    const InstallOutcome o = runApprovedInstall(n.ops(), plan());
+    QVERIFY(!o.ok && !o.removedAgain);
+    QVERIFY(!n.calls.join(QLatin1Char('|')).contains(QStringLiteral("remove")));
+    QCOMPARE(o.message, QStringLiteral("chat_ui 1.2.0 was not set up: it could not be given its permissions: NOT_AUTHORISED. "
+                                       "Not all of what it had set up could be taken back: m-0002 could not be retired: "
+                                       "unreachable. The package was not removed. If chat_ui is still shown as installed, "
+                                       "uninstall it before you install it again."));
 }
 
 // Fable's smaller point on 70b4d0a: the Package Manager's, lcn_call's and logosd's failure text went

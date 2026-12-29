@@ -481,6 +481,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     manifest root that the sheet was about. `logosd` compares both with the package that is there. The step starts nothing. The install
     itself ends, and takes the package away again, if it came with another manifest or under another key than the sheet named.
   - If that step fails, the app is installed all the same, and the log has the reason. Opening the app admits it, without a question.
+  - An install that fails before that step takes back all that it made, in the uninstall's order: instances, configuration, grants, pins, and the
+    package if this install added it. It used to leave them, and every new try was refused. If something cannot be taken back, or a crash cut
+    the install off, the message names the way out, which is to uninstall the app.
   - The shell keeps no list of its own. `logosd`'s and core's answers say what comes next (`shell/SharedWindowOpening.h`): a member before is
     started; for one that is new to the running window, or that core refuses because the window's program "predates the group's current
     definition", a notice says that the window has to restart. It asks when, not whether the app is trusted. "Not now" is the default.
@@ -497,10 +500,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   one, is admitted at its opening, and no sheet with these words was shown for it. No Basecamp on the new core has been released before.
 - **Limits.** An app that is new to a running window still needs the restart, which closes the other open apps. That goes when core takes a new member
   into a running host (its own decision, G1477). The notice says that this is needed once for each app.
-- **Verification:** `store_order_test` (the order, a failing last step), `tst_form_b_trusted_dialog` (every answer of the opening, the notice),
-  `tst_trusted_dialogs` (the sheet's words, and that all of them show), `b2-form-b-e2e-test` (six installs admit six views and start none; a view
+- **Verification:** `store_order_test` (the order, a failing last step, a failure at each step before it), `tst_form_b_trusted_dialog` (every
+  answer of the opening, the notice), `tst_trusted_dialogs` (the sheet's words, and that all of them show), `b2-form-b-e2e-test` (six installs admit six views and start none; a view
   that was taken out; a program that is older; the restart), `intents-form-b-e2e-test` (a person's "Not now" and "Restart window", and a daemon
-  that refuses).
+  that refuses), `b1-e2e-test` (three installs that fail at three steps, and one that goes through after them).
 - **Status:** built.
 
 ### G1479: Basecamp comes without apps, and they are in an offline catalogue

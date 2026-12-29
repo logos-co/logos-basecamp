@@ -233,7 +233,8 @@ set_tests_properties(tst_trusted_dialogs PROPERTIES ENVIRONMENT "MALLOC_PERTURB_
 if(WIN32)
     find_package(Qt6 COMPONENTS Test REQUIRED)
     add_executable(tst_store_order ../store_order_test.cpp
-        ../../app/lcn/StoreOrder.cpp ../../app/lcn/StoreOrderRunner.cpp ../../app/lcn/WorkerThreads.cpp)
+        ../../app/lcn/StoreOrder.cpp ../../app/lcn/StoreOrderRunner.cpp ../../app/lcn/UninstallOrder.cpp
+        ../../app/lcn/WorkerThreads.cpp)
     target_include_directories(tst_store_order PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
     target_link_libraries(tst_store_order PRIVATE Qt6::Core Qt6::Test)
 endif()
@@ -245,6 +246,8 @@ add_executable(tst_view_verifier
     ../../app/lcn/ViewPackageVerifier.cpp
     ../../app/lcn/StoreOrder.h
     ../../app/lcn/StoreOrder.cpp
+    ../../app/lcn/UninstallOrder.cpp
+    ../../app/lcn/WorkerThreads.cpp
 )
 target_include_directories(tst_view_verifier PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../../app"
