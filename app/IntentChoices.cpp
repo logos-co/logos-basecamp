@@ -54,24 +54,30 @@ bool IntentChoices::remember(const QString& intent, const QString& requester, co
                              const IdentityOf& identityOf)
 {
     if (intent.isEmpty() || requester.isEmpty() || provider.isEmpty()) return false;
-    // The person's latest answer replaces the one before, kept or not.
-    revoke(intent, requester);
+    // The person's latest answer replaces the one before, kept or not: one
+    // change either way, saved and told once.
+    const bool replaced = drop(intent, requester);
     const QString requesterId = requester == kAnyApp ? QString() : identityOf(requester);
     const QString providerId = identityOf(provider);
-    if (providerId.isEmpty() || (requester != kAnyApp && requesterId.isEmpty())) return false;
-    m_rules.prepend({intent, requester, requesterId, provider, providerId,
-                     QDateTime::currentDateTimeUtc()});
-    changed();
-    return true;
+    const bool kept = !providerId.isEmpty() && (requester == kAnyApp || !requesterId.isEmpty());
+    if (kept) {
+        m_rules.prepend({intent, requester, requesterId, provider, providerId,
+                         QDateTime::currentDateTimeUtc()});
+    }
+    if (kept || replaced) changed();
+    return kept;
+}
+
+bool IntentChoices::drop(const QString& intent, const QString& requester)
+{
+    return m_rules.removeIf([&](const Rule& rule) {
+        return rule.intent == intent && rule.requester == requester;
+    }) > 0;
 }
 
 bool IntentChoices::revoke(const QString& intent, const QString& requester)
 {
-    const qsizetype before = m_rules.size();
-    m_rules.removeIf([&](const Rule& rule) {
-        return rule.intent == intent && rule.requester == requester;
-    });
-    if (m_rules.size() == before) return false;
+    if (!drop(intent, requester)) return false;
     changed();
     return true;
 }

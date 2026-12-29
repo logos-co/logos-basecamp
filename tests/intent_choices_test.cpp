@@ -114,7 +114,19 @@ private slots:
         int told = 0;
         choices.setOnChanged([&told]() { ++told; });
         QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
-        QVERIFY(told > 0);
+        QCOMPARE(told, 1);
+        // Another answer in its place is one change, not a revoke and a choice.
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_a", installed.identity()));
+        QCOMPARE(told, 2);
+        QCOMPARE(choices.rules().size(), 1);
+        // One that can't be kept still takes the old one away.
+        QVERIFY(!choices.remember("wallet.send", "chat_ui", "not_installed", installed.identity()));
+        QCOMPARE(told, 3);
+        QVERIFY(choices.rules().isEmpty());
+        QVERIFY(!choices.remember("wallet.send", "chat_ui", "not_installed", installed.identity()));
+        QCOMPARE(told, 3);
+
+        QVERIFY(choices.remember("wallet.send", "chat_ui", "wallet_b", installed.identity()));
         choices.remember("wallet.sign", "chat_ui", "wallet_a", installed.identity());
         choices.remember("wallet.pay", "chat_ui", "wallet_a", installed.identity());
 

@@ -97,6 +97,8 @@ public:
 
 private:
     void load();
+    // Takes the rule out without saving; whether there was one.
+    bool drop(const QString& intent, const QString& requester);
     // Whether the file took it; an empty path keeps nothing to fail.
     bool save() const;
     // Saves, then says so.
