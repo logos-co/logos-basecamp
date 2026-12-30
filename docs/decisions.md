@@ -695,11 +695,12 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **A Quit never comes as a close.** Qt closes every window before it quits, and drops the Quit when one stays visible. So the shell takes
     Qt's Quit for itself, and so does the program without a shell (`app/main.cpp`: `app-mock`, `app-stage2`), which ends its open sheets first.
   - **A Quit that fails is taken back, and says so.** `logosd` ends Basecamp. When it refuses or gives no answer in 15 seconds, the window comes
-    back, also when the person closed it meanwhile or put it into the taskbar: the icon is there again, sheets open, and the apps that were open show that they are
-    stopped. Before every sheet that waited comes one of the shell's own, "Basecamp could not quit", with "Keep open" (the default, Esc) and
+    back, also when the person closed it meanwhile or put it into the taskbar: the icon is there again, sheets open, and apps that were stopped
+    show it. A `logosd` that stands still does a Quit once it goes on, though the person has read that there was none. So the
+    shell first asks it for its `daemon-info`, and stops the apps and sends the Quit only after the answer. Before every sheet that waited comes one of the shell's own, "Basecamp could not quit", with "Keep open" (the default, Esc) and
     "Try again". A new Quit ends it. Until then the X takes the window away without asking, and nothing opens. What `logosd` said while
     Basecamp was quitting is not lost: the shell takes it then.
-  - **A window that comes back so does not take the keys.** It can be 45 seconds after the Quit, and the person may be typing in another program,
+  - **A window that comes back so does not take the keys.** It can be many seconds after the Quit, and the person may be typing in another program,
     where Return means something else than "Keep open". When Basecamp is not the program in front, its window comes without the keys and asks
     to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps. On Linux
     a window that is in the taskbar stays there and asks, and the sheet comes when the person does: an X server gives the keys to every window

@@ -517,6 +517,20 @@ bool executeQuitAction(QuitAction action, logos::lcn::DaemonCtlClient& ctl, cons
 void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
     if (m_quitInProgress.exchange(true, std::memory_order_acq_rel)) return;
 
+    // logosd does what it was sent whenever it comes to it: a Quit too, long after the person has read that Basecamp could not quit, and the
+    // stop of an app waits for it without an end. So it gets neither before it has answered a question that changes nothing [G1483].
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, sock = m_ctl.socketPath(), openViewInstances]() {
+        const bool answers = logos::lcn::DaemonCtlClient(sock).ping(15000);
+        QMetaObject::invokeMethod(qApp, [self, answers, openViewInstances]() {
+            if (!self) return;
+            if (answers) self->stopViewsAndQuit(openViewInstances);
+            else self->giveUpTheQuit();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void ShellRuntimeAdapter::stopViewsAndQuit(const QStringList& openViewInstances) {
     // [B1-C5, B1B-R1] Stop all open non-bootstrap views asynchronously first (both Form A and Form B),
     // then run the selected quit wire action on a worker thread (never exiting host directly!).
     if (openViewInstances.isEmpty()) {
@@ -543,11 +557,14 @@ void ShellRuntimeAdapter::finishQuitOffThread() {
         logos::lcn::DaemonCtlClient ctl(sock);
         if (executeQuitAction(action, ctl, shell)) return;
         QMetaObject::invokeMethod(qApp, [self]() {
-            if (!self) return;
-            self->m_quitInProgress.store(false, std::memory_order_release);
-            emit self->quitFailed();
+            if (self) self->giveUpTheQuit();
         }, Qt::QueuedConnection);
     });
+}
+
+void ShellRuntimeAdapter::giveUpTheQuit() {
+    m_quitInProgress.store(false, std::memory_order_release);
+    emit quitFailed();
 }
 
 void ShellRuntimeAdapter::whenNotQuitting(QObject* who, std::function<void()> then) {

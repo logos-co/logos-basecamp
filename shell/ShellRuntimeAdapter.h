@@ -170,7 +170,7 @@ public:
         std::vector<std::uint8_t> reqCbor,
         std::function<void(bool ok, std::vector<std::uint8_t> respCbor, std::string err)> onGui);
 
-    // [B1-C5, B1B-R1] Clean Quit flow:
+    // [B1-C5, B1B-R1] Clean Quit flow, once `logosd` has answered a `daemon-info`:
     //   1. Stops all `openViewInstances` asynchronously via `stop_module` (both Form A & Form B).
     //   2. Managed mode (Form A & Form B) -> sends `shutdown_runtime` directly on `logosctl.sock`.
     //   3. External/Remote Form B -> leaves `logosd` running and sends `stop-group("ui")`.
@@ -197,7 +197,9 @@ private:
     void answerStart(bool ok, const std::vector<std::uint8_t>& answer, const QString& error, const QString& instance,
                      const std::function<void(bool ok, const QString& error)>& onDone);
     void parseModulesList(std::span<const std::uint8_t> cborBytes);
+    void stopViewsAndQuit(const QStringList& openViewInstances);
     void finishQuitOffThread();
+    void giveUpTheQuit();
 
     logos::sdk::RouteSet m_routes;
     logos::lcn::DaemonCtlClient m_ctl;

@@ -677,7 +677,7 @@ void Window::goOn()
         sayThatTheQuitFailed();
         return;
     }
-    // Up to 45 seconds after the Quit the person may be typing in another program, and Return or Esc would answer the sheet. So the window
+    // Many seconds after the Quit the person may be typing in another program, and Return or Esc would answer the sheet. So the window
     // comes back without the keys and asks to be looked at. No raise(): on macOS Qt puts the program in front with it.
     showWithoutTheKeys(this, true);
 #if defined(Q_OS_WIN) || defined(Q_OS_MAC)

@@ -454,6 +454,13 @@ class OnWindows:
     def minimise(self, window):
         self.u.ShowWindow(window, 6)
 
+    def goes(self, pid, on):
+        process = self.k.OpenProcess(0x0800, False, pid)   # PROCESS_SUSPEND_RESUME
+        assert process, "Windows does not open the process"
+        call = self.c.WinDLL("ntdll")["NtResumeProcess" if on else "NtSuspendProcess"]
+        assert call(self.c.wintypes.HANDLE(process)) == 0
+        self.k.CloseHandle(process)
+
     def press(self, window, keys):
         self.to_front(window)
         for key in keys:
@@ -688,19 +695,14 @@ class Admissions:
         self.server.close()
 
 
-class Mute(Admissions):
-    """The same place, and nobody there ever gets an answer."""
+class DeafToAQuit(Admissions):
+    """The same place, and the daemon never hears of a Quit."""
 
-    def accept(self):
-        held = []
-        while True:
-            try:
-                held.append(self.server.accept())
-            except OSError:
-                return
+    def lets_through(self, question):
+        return b"shutdown_runtime" not in question
 
 
-class LateAndDeafToAQuit(Admissions):
+class LateAndDeafToAQuit(DeafToAQuit):
     """The same place: the daemon hears nothing until it `hears`, and then everything but a Quit."""
 
     def __init__(self):
@@ -709,7 +711,24 @@ class LateAndDeafToAQuit(Admissions):
 
     def lets_through(self, question):
         self.hears.wait(60)
-        return b"shutdown_runtime" not in question
+        return super().lets_through(question)
+
+
+@contextlib.contextmanager
+def logosd_stands_still():
+    """It is there, takes what it is sent, and does nothing with it before the end of this."""
+    pid, = pids_of("logosd")
+
+    def goes(on):
+        if WINDOWS:
+            person.goes(pid, on)
+        else:
+            os.kill(pid, signal.SIGCONT if on else signal.SIGSTOP)
+    goes(False)
+    try:
+        yield
+    finally:
+        goes(True)
 
 
 def window_group():
@@ -1031,26 +1050,38 @@ def quit_failed():
     return sheet
 
 
-def quit_fails_behind(put_away, meanwhile=lambda: None):
+def quit_fails_behind(silence, put_away, meanwhile=lambda: None):
     """The person quits, puts the window away and works in another program, and logosd does not answer. Then their keys are still that
-    program's, Basecamp asks to be looked at, and says what happened once they come. Whether its window was there before that, and the sheet."""
+    program's, and Basecamp says what happened: on Linux it asks to be looked at, and says it once they come. Whether its window was on the
+    screen before that, and the sheet."""
     window, words = main_window()[0], "did not end Basecamp at the Quit"
     before = shell_log().count(words)
-    with person.another_window() as other, Mute():
-        person.press(window, ["ctrl+q"])
+
+    def seen():
+        return [w for w in main_window() if not (WINDOWS and person.u.IsIconic(w))]
+    with person.another_window() as other, silence:
+        if WINDOWS:   # it has no key for it
+            sheet = first_x()
+            time.sleep(1)   # it takes no yes in its first half second
+            person.press(sheet, ["shift+Tab", "space"])
+        else:
+            person.press(window, ["ctrl+q"])
         time.sleep(1)
         put_away(window)
-        until(5, "the window goes", lambda: not main_window())
+        until(5, "the window goes", lambda: not seen())
         person.to_front(other)
         meanwhile()
         until(60, "the Quit fails", lambda: shell_log().count(words) > before)
         time.sleep(2)
         assert person.is_in_front(other), "Basecamp takes the keys"
-        assert not person.find("Basecamp .* Could Not Quit"), "a sheet while the person works elsewhere: on X it would have the keys"
-        assert person.is_asked_to_look_at(window), "nothing asks the person to come"
-        there = bool(main_window())
-        person.to_front(window)
+        there = bool(seen())
+        if not WINDOWS:
+            assert not person.find("Basecamp .* Could Not Quit"), "a sheet while the person works elsewhere: on X it would have the keys"
+            assert person.is_asked_to_look_at(window), "nothing asks the person to come"
+            person.to_front(window)
         sheet = quit_failed()
+        if WINDOWS:
+            person.to_front(sheet)
         until(5, "the sheet has the keys", lambda: person.is_in_front(sheet))
         time.sleep(1)
     return there, sheet
@@ -1741,24 +1772,37 @@ def test():
             before = shell_log().count(panel)
 
             def quits():
-                time.sleep(3)   # the app is stopped; logosctl has no answer here either
+                until(10, "the app is stopped", lambda: not runs(PROBE_VIEW))
+                time.sleep(1)
                 assert not os.path.exists(kept), "a window that quits is kept as a hidden one"
                 assert shell_log().count(panel) == before, "a tab that says at a Quit that its app is stopped"
             until(5, "the window", main_window)
-            there, sheet = quit_fails_behind(person.close, quits)
+            there, sheet = quit_fails_behind(DeafToAQuit(), person.close, quits)
             assert there, "the window does not come back by itself"
             assert not os.path.exists(kept), "a window that came back is kept as a hidden one"
             until(5, "the stopped app says so in its tab", lambda: shell_log().count(panel) == before + 1)
             assert not runs(PROBE_VIEW), modules()
-            keep_open(sheet)
-            there, sheet = quit_fails_behind(person.minimise)
-            assert not there, "it leaves the taskbar by itself: on X that takes the keys"
             keep_open(sheet)
             close_the_window()
             basecamp()
             person.press(until(5, "the window is back", main_window)[0], ["ctrl+q"])
             has_ended("the second Ctrl+Q")
             ended_in_order(started_again)
+
+    @step("a logosd that stands still at a Quit: Basecamp says so, its apps go on, and it does not end once logosd goes on")
+    def _():
+        with_window()
+        link("basecamp://app/" + PROBE_APP)
+        until(60, "the app runs", lambda: runs(PROBE_VIEW))
+        process = shell_process()
+        for put_away in person.close, person.minimise:
+            there, sheet = quit_fails_behind(logosd_stands_still(), put_away)
+            keep_open(sheet)
+            # On X a window that leaves the taskbar takes the keys, so there it stays.
+            assert there == (WINDOWS or put_away == person.close), f"after {put_away.__name__} the window was there: {there}"
+        time.sleep(5)
+        assert shell_process() == process and main_window(), "Basecamp ends after \"Keep open\""
+        assert runs(PROBE_VIEW), modules()
 
     @step("the end of the computer's session ends Basecamp, with its window hidden too, and the next start shows the window")
     def _():

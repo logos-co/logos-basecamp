@@ -438,7 +438,8 @@ void testFormBManagedVsExternalQuitWire() {
     };
     std::vector<RecordedCmd> recorded;
     std::atomic<bool> failFirstStopGroup{false};
-    std::atomic<int> expectedConns{5};
+    std::atomic<bool> refuseDaemonInfo{true};
+    std::atomic<int> expectedConns{8};
 
 #if defined(_WIN32)
     WSADATA wsa{};
@@ -532,7 +533,8 @@ void testFormBManagedVsExternalQuitWire() {
                 Entry{Value::text("outcome"),
                       Value::map({
                           Entry{Value::text("result"), Value::bytes(resultCbor)},
-                          Entry{Value::text("status"), Value::text("ok")},
+                          Entry{Value::text("status"),
+                                Value::text(rc.op == "daemon-info" && refuseDaemonInfo ? "error" : "ok")},
                       })},
                 Entry{Value::text("protocol"), Value::text(logos::lcn::kCtlProtocol)},
             }));
@@ -564,8 +566,27 @@ void testFormBManagedVsExternalQuitWire() {
     // 4. The same after an update of Basecamp: the shell is another instance.
     assert(logos::shell::executeQuitAction(logos::shell::selectQuitAction(false, false), ctl, "shell_g2"));
 
-    server.join();
-    assert(recorded.size() == 5);
+    // 5. The shell's Quit asks first, and sends nothing else to a `logosd` that does not answer that [G1483].
+    logos::shell::ShellRuntimeAdapter adapter({}, sockPath, "managed");
+    int failed = 0;
+    QObject::connect(&adapter, &logos::shell::ShellRuntimeAdapter::quitFailed, [&failed] { ++failed; });
+    const auto quits = [&](const auto& through) {
+        adapter.requestQuit({});
+        for (int i = 0; !through() && i < 2000; ++i) {
+            QCoreApplication::processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        assert(through());
+    };
+    quits([&] { return failed == 1; });
+    assert(!adapter.quitRequested());
+    refuseDaemonInfo = false;
+    std::atomic<bool> served{false};
+    std::thread waits([&] { server.join(); served = true; });
+    quits([&] { return served.load(); });
+    waits.join();
+    assert(failed == 1 && recorded.size() == 8);
+    assert(recorded[5].op == "daemon-info" && recorded[6].op == "daemon-info" && recorded[7].rcMethod == "shutdown_runtime");
     assert(recorded[3].instance == "shell" && recorded[4].rcMethod == "stop_module" && recorded[4].instance == "shell_g2");
     assert(recorded[0].op == "rc" && recorded[0].rcMethod == "shutdown_runtime");
     assert(recorded[1].op == "stop-group" && recorded[1].group == "ui" && !recorded[1].force);
