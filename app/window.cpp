@@ -3,6 +3,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QDebug>
+#include <QDialog>
 #include <QDir>
 #include <QSystemTrayIcon>
 #include <QMenu>
@@ -661,7 +662,12 @@ void Window::endForQuit()
 {
     m_sheets->stop();
     if (m_trustedDialogs) m_trustedDialogs->closeAll();
-    m_sheets->closeOpen();
+    // The view host's dialogs and the box in a file dialog too, which no list of the shell's has: the window can stay for the two minutes
+    // that a package change takes, and they would be alone on the screen.
+    const QList<QDialog*> dialogs = findChildren<QDialog*>();
+    for (const QPointer<QDialog>& dialog : QList<QPointer<QDialog>>(dialogs.cbegin(), dialogs.cend()))
+        if (dialog && dialog->isVisible()) dialog->reject();
+    if (m_trayIcon) m_trayIcon->hide();   // after a signal it is still there
     hide();
 }
 

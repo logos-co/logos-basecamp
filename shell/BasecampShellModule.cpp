@@ -952,6 +952,10 @@ public:
     using LinkAnswer = std::function<void(bool accepted, const std::string& reason)>;
     void handleLinkUrlOnGui(const std::string& rawUrl, LinkAnswer answer = {}) {
         if (!answer) answer = [](bool, const std::string&) {};
+        if (m_stopping.load(std::memory_order_acquire)) {   // the end's first events: the window is there, and about to go
+            answer(false, "Logos Basecamp is ending; try it again in a moment");
+            return;
+        }
         const QString qurl = QString::fromUtf8(rawUrl.data(), static_cast<qsizetype>(rawUrl.size()));
         const auto parsed = LinkUrl::parse(qurl);
         if (parsed.kind == LinkUrl::Request::Invalid) {

@@ -21,12 +21,17 @@
 // Usage:
 //   node tests/shutdown-tests.mjs <app-binary>
 //
+// Set LOGOS_USER_DIR for the user folder of the app. Without it each run makes one of its own and removes it: the rows with the first
+// X's sheet need a folder that has not seen that sheet, and it must not be the person's.
+//
 // Set LOGOS_QT_MCP to override the framework path (nix builds set this
 // automatically). Default: ./result-mcp
 // ---------------------------------------------------------------------------
 
 import { fileURLToPath } from "node:url";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { spawn } from "node:child_process";
 import net from "node:net";
 import {
@@ -57,11 +62,15 @@ const INSPECTOR_WAIT_MS = 15000;
 const SHUTDOWN_WAIT_MS = 25000;
 const APP_WARMUP_MS = 2000;
 
+const ownUserDir = process.env.LOGOS_USER_DIR ? null : mkdtempSync(join(tmpdir(), "basecamp-shutdown-"));
+if (ownUserDir) process.on("exit", () => rmSync(ownUserDir, { recursive: true, force: true }));
+
 function spawnApp() {
   return spawn(APP_BIN, ["-platform", "offscreen"], {
     stdio: ["ignore", "pipe", "pipe"],
     env: {
       ...process.env,
+      ...(ownUserDir ? { LOGOS_USER_DIR: ownUserDir } : {}),
       QT_QPA_PLATFORM: "offscreen",
       QT_FORCE_STDERR_LOGGING: "1",
     },

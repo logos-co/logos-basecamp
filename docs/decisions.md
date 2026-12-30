@@ -731,7 +731,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   the managers' requests; `tst_SidebarWaiting.qml`. `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends
   the session while it is hidden, and ends its process while it is hidden. On Linux it clicks the icon in a panel, its message, and Quit in its
   menu, and has apps ask with an icon and without. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
-  windows, and needs nobody logged in. `shutdown-test` quits the program without a shell in every way, and closes its window.
+  windows, and needs nobody logged in. `shutdown-test` quits the program without a shell in every way but the icon's menu, for which its check
+  has no place, and closes its window.
 - **Status:** built.
 
 ### G1484: On Linux, Basecamp and its apps type by the person's own keyboard
