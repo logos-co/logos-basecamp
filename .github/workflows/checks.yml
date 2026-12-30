@@ -40,6 +40,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       macos-long: ${{ steps.plan.outputs.macos-long }}
       macos-app: ${{ steps.plan.outputs.macos-app }}
+      macos-start: ${{ steps.plan.outputs.macos-start }}
       windows: ${{ steps.plan.outputs.windows }}
       windows-long: ${{ steps.plan.outputs.windows-long }}
     steps:
@@ -356,6 +357,37 @@ jobs:
           path: logos-basecamp-aarch64-unsigned.app.tar.gz
           if-no-files-found: error
 
+  # The archive that `macos-app` made, which is the one a release publishes, on a Mac without Nix: started as a person starts it, a link
+  # opened, ended, and once more (scripts/macos-app-check.py says what it looks at). Every other check on a Mac runs Basecamp's parts from
+  # the Nix store.
+  macos-start:
+    needs: [plan, macos-app]
+    if: needs.plan.outputs.macos-start != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.macos-start) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: macos-app-${{ matrix.arch }}
+          path: ${{ runner.temp }}/app
+
+      - name: The app on a Mac without Nix
+        run: |
+          app=$(find "$RUNNER_TEMP/app" -name '*.app.tar.gz' -type f -print -quit)
+          python3 scripts/macos-app-check.py --as-a-person "$app" "$RUNNER_TEMP/start"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-start-${{ matrix.arch }}
+          path: ${{ runner.temp }}/start/logs
+
   # Windows is cross-built on Linux and never started here: its programs run on a Windows machine (tests/windows). So what a build can
   # see is all there is: PE has no symbol interposition, and a second runtime that Linux and macOS would merge is fatal there.
   windows:
@@ -442,7 +474,7 @@ jobs:
   # One word for the level. GitHub counts a job that was skipped as green, so this one holds each job against the plan.
   complete:
     name: complete (${{ inputs.level }})
-    needs: [plan, linux, linux-long, appimage, linux-floor, macos, macos-long, macos-app, windows, windows-long]
+    needs: [plan, linux, linux-long, appimage, linux-floor, macos, macos-long, macos-app, macos-start, windows, windows-long]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

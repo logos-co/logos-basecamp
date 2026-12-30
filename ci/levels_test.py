@@ -69,6 +69,7 @@ RELEASE_NEEDS, LONG = "  release:\n    needs: checks\n", "linux-long"
 ONLY = "the gates that only a release has"
 KEY = "      - name: The catalogue's key is not the test key\n        run: bash nix/catalogue/release-key.sh nix/catalogue/key.pub\n"
 FLOOR = "      - name: The AppImage on Ubuntu 26.04\n"
+START = "      - name: The app on a Mac without Nix\n"
 for what, path, old, new, *words in (
     ("a last job that may be left out", CHECKS, "    if: ${{ always() }}\n", "", "job complete"),
     ("a last job that misses one", CHECKS, "appimage, linux-floor, macos,", "appimage, macos,", "job complete"),
@@ -100,6 +101,9 @@ for what, path, old, new, *words in (
     ("a floor's test that may fail", CHECKS, FLOOR, FLOOR + "        continue-on-error: true\n", "job linux-floor, its test"),
     ("a floor's test that runs only sometimes", CHECKS, FLOOR, FLOOR + "        if: false\n", "job linux-floor, its test"),
     ("a floor's test in a comment", CHECKS, "scripts/linux-floor-check.sh \"$app\"", "true # scripts/linux-floor-check.sh \"$app\"", "job linux-floor, its test"),
+    ("a Mac's start that may fail", CHECKS, START, START + "        continue-on-error: true\n", "job macos-start, its test"),
+    ("a Mac's start of nothing", CHECKS, "python3 scripts/macos-app-check.py", "echo", "job macos-start, its test"),
+    ("a Mac's start that waits for no app", CHECKS, "    needs: [plan, macos-app]\n", "    needs: plan\n", "job macos-start"),
     ("a step without a name of the flake that may fail", CHECKS, "      - name: Stage the installer\n",
      "      - name: Stage the installer\n        continue-on-error: true\n", "step \"Stage the installer\"", "continue-on-error"),
     ("two systems on one machine", CHECKS, "outputs.linux-long) }}\n    runs-on: ${{ matrix.runner }}\n",
@@ -124,6 +128,24 @@ for level in levels.LEVELS:
 push = {job: {"result": "success" if levels.systems(job, "push") else "skipped"} for job in levels.JOBS} | {"plan": {"result": "success"}}
 expect("a job that was left out", levels.incomplete("push", push | {"linux-floor": {"result": "skipped"}}), "linux-floor: skipped")
 expect("a push's jobs for a release", levels.incomplete("full", push), "linux-long: skipped")
+
+# What one job uploads and another one starts.
+expect("a system that `full` has once", [] if levels.systems("macos-app", "full") == [levels.MAC] else [levels.systems("macos-app", "full")])
+
+
+def with_jobs(**changes):
+    """What the check says with other levels for some jobs; None: the job is gone."""
+    before, levels.JOBS = levels.JOBS, {job: by for job, by in (levels.JOBS | changes).items() if by}
+    try:
+        return levels.check(pathlib.Path("."), FLAKE)[0]
+    finally:
+        levels.JOBS = before
+
+
+PUSH, BOTH = {"push": [levels.MAC], "nightly": []}, {"push": [levels.MAC], "nightly": [levels.MAC]}
+expect("a start at night without its app", with_jobs(**{"macos-app": PUSH}), "job macos-app", "level nightly", "macos-start waits")
+expect("a job in two levels that no start asks for", with_jobs(macos=BOTH), "job macos:", "in two levels", "no job asks")
+expect("an app in two levels when its start is gone", with_jobs(**{"macos-start": None}), "job macos-app", "in two levels")
 
 # What a push says about the last night, with a GitHub of the test's own.
 NOW = datetime.datetime(2026, 1, 10, 9, tzinfo=datetime.timezone.utc)

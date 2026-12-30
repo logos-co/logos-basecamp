@@ -47,6 +47,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - CI's `linux-floor` job starts the AppImage it builds on GitHub's Ubuntu 26.04 runners, x86-64 and arm64
     (`scripts/linux-floor-check.sh`), and `release` waits for it. It is the file of the job `appimage`, which `release`
     publishes. x86-64 is in the push level and arm64 in the nightly; a release has both (`ci/levels.py`).
+  - `macos-start` does the same for the Mac at night and for a release: the archive of `macos-app` on a runner without Nix, started as a
+    person starts it (`scripts/macos-app-check.py`). By hand the script runs without a screen and with a home folder of its own.
   - `doctests.yml`'s run job is set to `ubuntu-26.04` too, for when its bundle is back: `bin-bundle-dir-inspector`
     has not been in the flake since 9f7b6dc4. When it returns, it must go through `dirBundler`, or it asks for
     2.44.

@@ -241,19 +241,21 @@ class Check:
         return self.say(code == 0 and state == "ready" and len(daemons) == 1, f"a link opens the Package Manager{way}: its view is {state}, "
                         f"{len(daemons)} logosd", *([] if code == 0 and state == "ready" else text.strip().splitlines()[-4:] + self.errors()))
 
-    def ends(self, name):
-        """Step 5."""
+    def ends(self, name, started):
+        """Step 5; after a start that failed, only its logs and what it left."""
+        if not started:
+            self.keep_logs(name)
+            return self.end_all()
         code, text = self.ctl("daemon", "stop", "--wait", seconds=STOPS)
         gone = self.nothing_left(10)
-        good = self.say(code == 0 and gone, "it ends, and no process is left" if gone else "processes are left",
+        self.say(code == 0 and gone, "it ends, and no process is left" if gone else "processes are left",
                         *([] if code == 0 else text.strip().splitlines()[-4:]), *self.names(self.ours()))
         self.keep_logs(name)
         self.end_all()
-        return good
 
     def crashes(self):
         time.sleep(10)   # a report comes some seconds after its crash
-        mine = {path.rsplit("/", 1)[1] for path in self.seen.values()}
+        mine = {path.rsplit("/", 1)[1] for path in list(self.seen.values())}
         found = []
         for report in pathlib.Path("~/Library/Logs/DiagnosticReports").expanduser().glob("*.ips"):
             try:
@@ -278,19 +280,21 @@ class Check:
         if not self.unpack():
             return
         self.step = "2"
-        if self.runs("first"):
+        runs = self.runs("first")
+        if runs:
             self.step = "4"
             self.opens("link", LINK)
         self.step = "5"
-        self.ends("first")
-        self.step = "6"
-        self.runs("second")
-        self.ends("second")
-        if self.person:
+        self.ends("first", runs)
+        if runs:
+            self.step = "6"
+            self.ends("second", self.runs("second"))
+        if runs and self.person:
             self.step = "7"
-            if self.runs("by-a-link", LINK):
+            runs = self.runs("by-a-link", LINK)
+            if runs:
                 self.opens("by-a-link", None)
-            self.ends("by-a-link")
+            self.ends("by-a-link", runs)
         self.step = "8"
         self.signature()
         self.crashes()

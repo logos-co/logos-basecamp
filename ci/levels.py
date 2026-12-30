@@ -23,7 +23,8 @@ X86, ARM, MAC = "x86_64-linux", "aarch64-linux", "aarch64-darwin"
 RUNNERS = {X86: "ubuntu-latest", ARM: "ubuntu-24.04-arm", MAC: "macos-latest"}
 FLOOR = {X86: "ubuntu-26.04", ARM: "ubuntu-26.04-arm"}   # the Linux floor itself [G1202]
 
-# Every job of checks.yml but `plan` and `complete`: at which level it runs on which system. A job has each system once.
+# Every job of checks.yml but `plan` and `complete`: at which level it runs on which system. A job has each system at one level, unless
+# it makes what a job of the other level starts.
 JOBS = {
     "linux":        {"push": [X86], "nightly": [ARM]},   # with one test of the whole program in Form B, the form of macOS and Windows
     "linux-long":   {"push": [], "nightly": [X86, ARM]},
@@ -31,9 +32,16 @@ JOBS = {
     "linux-floor":  {"push": [X86], "nightly": [ARM]},
     "macos":        {"push": [MAC], "nightly": []},
     "macos-long":   {"push": [], "nightly": [MAC]},
-    "macos-app":    {"push": [MAC], "nightly": []},
+    "macos-app":    {"push": [MAC], "nightly": [MAC]},
+    "macos-start":  {"push": [], "nightly": [MAC]},
     "windows":      {"push": [X86], "nightly": []},   # cross-built on Linux
     "windows-long": {"push": [], "nightly": [X86]},
+}
+# The jobs that start what another one uploads, on a machine without Nix: the other one, which therefore runs at each level where they
+# do, and the script.
+STARTS = {
+    "linux-floor": ("appimage", "scripts/linux-floor-check.sh"),
+    "macos-start": ("macos-app", "scripts/macos-app-check.py"),
 }
 LEVELS = {"push": ["push"], "nightly": ["nightly"], "full": ["push", "nightly"]}
 
@@ -44,7 +52,7 @@ WAITING = {
 
 
 def systems(job, level):
-    return [s for part in LEVELS[level] for s in JOBS[job][part]]
+    return list(dict.fromkeys(s for part in LEVELS[level] for s in JOBS[job][part]))   # `full` has a system once
 
 
 def matrix(job, level):
@@ -221,12 +229,13 @@ def misshapen(files):
     must("checks.yml, job complete, its step", [step for step in checks.get("complete", {}).get("steps", []) if "uses" not in step],
          [{"name": "Every job of this level is green", "env": {"LEVEL": "${{ inputs.level }}", "RESULTS": "${{ toJSON(needs) }}"},
            "run": 'python3 ci/levels.py complete "$LEVEL" "$RESULTS"'}])
-    must("checks.yml, job linux-floor, its test", [sorted(step) for step in checks.get("linux-floor", {}).get("steps", [])
-                                                   if "scripts/linux-floor-check.sh" in commands(step.get("run") or "")], [["name", "run"]])
+    for name, (_, script) in STARTS.items():
+        must(f"checks.yml, job {name}, its test", [sorted(step) for step in checks.get(name, {}).get("steps", [])
+                                                   if script in commands(step.get("run") or "")], [["name", "run"]])
     for name in JOBS:
         job, where = checks.get(name, {}), f"checks.yml, job {name}"
         its_own = name.startswith("windows")   # the repository names the machine
-        must(where, job, {"needs": ["plan", "appimage"] if name == "linux-floor" else "plan", "if": f"needs.plan.outputs.{name} != '[]'",
+        must(where, job, {"needs": ["plan", STARTS[name][0]] if name in STARTS else "plan", "if": f"needs.plan.outputs.{name} != '[]'",
                           "strategy": {"fail-fast": False, "matrix": {"include": "${{ fromJSON(needs.plan.outputs.%s) }}" % name}},
                           **({} if its_own else {"runs-on": "${{ matrix.runner }}"})}, but=machine if its_own else machine[1:])
         for step in job.get("steps", []):
@@ -288,10 +297,17 @@ def check(root, flake, waiting=WAITING):
             where = built.get((system, name), set())
             if len(where) != 1:
                 wrong.append(f"check {name} on {system}: built by {' and '.join(sorted(where)) or 'no job'} of checks.yml; one job has to")
+    waits = {job: made for job, (made, _) in STARTS.items() if job in JOBS}
+    for job, made in waits.items():
+        for level in ("push", "nightly"):
+            missing = [s for s in JOBS[job][level] if s not in JOBS[made][level]]
+            if missing:
+                wrong.append(f"job {made}: not at the level {level} on {missing}, where {job} waits for what it uploads")
     for job, by_level in JOBS.items():
-        twice = [s for s in by_level["push"] if s in by_level["nightly"]]
+        asked = {s for other, made in waits.items() if made == job for level in ("push", "nightly") for s in JOBS[other][level]}
+        twice = [s for s in by_level["push"] if s in by_level["nightly"] and s not in asked]
         if twice:
-            wrong.append(f"job {job}: {twice} in two levels")
+            wrong.append(f"job {job}: {twice} in two levels, and no job asks for it")
     return list(dict.fromkeys(wrong)), built
 
 
