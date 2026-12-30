@@ -13,6 +13,8 @@
 #include <QApplication>
 #include <QDebug>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QMessageBox>
 #include <QUuid>
 
 #include "IntentBridgeAdapter.h"
@@ -69,6 +71,28 @@ Q_LOGGING_CATEGORY(lcBasecampIntents, "logos.basecamp.intents", QtInfoMsg)
 using namespace ShellIntents;
 
 namespace {
+
+// Qt's file dialog says "File not found" in an event loop of its own, in a box on the stack that is the dialog's child. When the
+// window goes meanwhile, it deletes that box, and the program ends with it. So the shell says it first, and without a loop.
+class OpenDialog final : public QFileDialog {
+public:
+    using QFileDialog::QFileDialog;
+
+protected:
+    void accept() override
+    {
+        for (const QString& path : selectedFiles()) {
+            if (QFileInfo::exists(path)) continue;
+            auto* box = new QMessageBox(QMessageBox::Warning, windowTitle(), MainUIBackend::tr("There is no \"%1\".").arg(path),
+                                        QMessageBox::Ok, this);
+            box->setTextFormat(Qt::PlainText);
+            box->setAttribute(Qt::WA_DeleteOnClose);
+            box->open();
+            return;
+        }
+        QFileDialog::accept();
+    }
+};
 
 template <typename> struct SignalArgs;
 template <typename Class, typename... Args>
@@ -1793,7 +1817,7 @@ bool MainUIBackend::openUserDirectory() const
 
 void MainUIBackend::chooseThemeFile()
 {
-    auto* dialog = new QFileDialog(QApplication::activeWindow(), tr("Choose a theme file"), QString(),
+    auto* dialog = new OpenDialog(QApplication::activeWindow(), tr("Choose a theme file"), QString(),
                                    tr("Logos theme (*.json)"));
     dialog->setObjectName(QStringLiteral("appearance.fileDialog"));
     dialog->setFileMode(QFileDialog::ExistingFile);
@@ -1844,7 +1868,7 @@ void MainUIBackend::wireOfflineCatalogue()
 void MainUIBackend::chooseOfflineCatalogue()
 {
     if (m_offlineCatalogue->busy()) return;
-    auto* dialog = new QFileDialog(QApplication::activeWindow(), tr("Choose the folder of the offline catalogue"));
+    auto* dialog = new OpenDialog(QApplication::activeWindow(), tr("Choose the folder of the offline catalogue"));
     dialog->setObjectName(QStringLiteral("offlineCatalogue.folderDialog"));
     dialog->setFileMode(QFileDialog::Directory);
     dialog->setAcceptMode(QFileDialog::AcceptOpen);

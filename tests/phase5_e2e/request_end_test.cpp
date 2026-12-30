@@ -16,10 +16,13 @@
 #include "intents/IntentsModuleHost.h"
 
 #include <QApplication>
+#include <QFileDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
 #include <QMetaMethod>
 #include <QPointer>
 #include <QPushButton>
@@ -27,6 +30,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
+#include <QTimer>
 
 #include <memory>
 
@@ -407,6 +412,42 @@ private slots:
                 QVERIFY2(name != "setWorkspaceApp" && name != "setCurrentVisibleApp", object->className());
             }
         }
+    }
+
+    // The shell's two file dialogs, when a name is typed that is not there: it is said without an event loop, so the window can go meanwhile.
+    void aFileThatIsNotThereIsSaidWithoutALoop_data()
+    {
+        QTest::addColumn<bool>("folder");
+        QTest::newRow("a theme file") << false;
+        QTest::newRow("the catalogue's folder") << true;
+    }
+    void aFileThatIsNotThereIsSaidWithoutALoop()
+    {
+        QFETCH(bool, folder);
+        auto window = std::make_unique<QWidget>();
+        window->show();
+        window->activateWindow();
+        QTRY_COMPARE(QApplication::activeWindow(), window.get());
+        folder ? m_window->chooseOfflineCatalogue() : m_window->chooseThemeFile();
+        const QPointer<QFileDialog> dialog = shown<QFileDialog>().value(0);
+        QVERIFY(dialog && dialog->parentWidget() == window.get());
+        dialog->findChild<QLineEdit*>()->setText(QStringLiteral("nothing-of-this-name"));
+
+        const int level = QThread::currentThread()->loopLevel();
+        int during = -1;
+        QTimer::singleShot(0, dialog, [&during, level] {
+            during = QThread::currentThread()->loopLevel();
+            if (during == level) return;
+            for (auto* box : shown<QMessageBox>()) box->reject();   // else it would wait for good
+        });
+        QMetaObject::invokeMethod(dialog, "accept");
+        QTRY_VERIFY(during >= 0);
+        QCOMPARE(during, level);
+        const QPointer<QMessageBox> box = shown<QMessageBox>().value(0);
+        QVERIFY(box && box->text().contains(QStringLiteral("nothing-of-this-name")));
+        QVERIFY(dialog->isVisible());   // to choose again
+        window.reset();
+        QVERIFY(!dialog && !box);
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.
