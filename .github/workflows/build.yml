@@ -37,9 +37,9 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       # With a core that cannot move a module's state twice, a second update could keep Basecamp from opening (B1A-R11,
       # core G1427). launcher-web-install-test is red with such a core, and this line is set with the lock on the next one.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
       - name: The core can move a state twice
         run: grep -qx 'MOVES_AGAIN_UNRUN = True' tests/b1/launcher_end/launcher_renew.py
       - name: The catalogue's key is not the test key

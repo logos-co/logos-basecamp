@@ -36,7 +36,7 @@ jobs:
 
     steps:
       # By the numbers of their commits: what runs here makes what will be signed.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -57,7 +57,7 @@ jobs:
           tar -czf "catalogue-stages-$SYSTEM.tar.gz" "$SYSTEM"
           openssl dgst -sha256 "catalogue-stages-$SYSTEM.tar.gz"
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: catalogue-stages-${{ matrix.system }}
           path: catalogue-stages-${{ matrix.system }}.tar.gz
