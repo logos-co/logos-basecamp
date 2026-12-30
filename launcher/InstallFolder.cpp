@@ -2,9 +2,10 @@
 //
 //   install-folder ask|make <file for the answer> <folder>
 //
-// `ask` changes nothing, `make` makes the folder and what is missing above it. The answer is for the person, one line of UTF-16, as
-// NSIS reads it. Exit code 0: yes; the file then names the folders above it that are made for this account, or is empty. 1: no, and the
-// file says why. Every other end, one of Windows' own too, is no answer.
+// `ask` changes nothing, `make` makes the folder and what is missing above it. The answer is one line of UTF-16, as NSIS reads it.
+// Exit code 0: yes. The file then names, after `ask`, the folders above that are to be made, for the person; after `make` the highest one
+// that was made above, for the uninstaller; or it is empty. 1: no, and the file says why, for the person. Every other end, one of
+// Windows' own too, is no answer.
 
 #include "OwnPlace.h"
 #include "SystemText.h"
@@ -32,8 +33,9 @@ int wmain(int argc, wchar_t** argv) {
     const std::wstring how = argc == 4 ? argv[1] : L"";
     if (how != L"ask" && how != L"make") return 2;
     try {
-        std::vector<std::filesystem::path> above;
+        std::vector<std::filesystem::path> above;   // the highest one first
         const std::string why = logos::launcher::setupFault(argv[3], how == L"make", above);
+        if (how == L"make" && above.size() > 1u) above.resize(1u);
         std::wstring text = logos::launcher::utf8ToWide(why);
         if (why.empty())
             for (const std::filesystem::path& p : above) text += (text.empty() ? L"" : L", ") + p.wstring();

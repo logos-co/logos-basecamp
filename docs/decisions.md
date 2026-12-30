@@ -615,6 +615,7 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     their first moment, and says on the folder page which ones it makes above. A folder that is there keeps its rights, which are the person's;
     if others can change it, another one has to be chosen. A silent run ends with exit code 3, and the reason is in
     `%TEMP%\Logos Basecamp setup.log`.
+  - The uninstaller also removes the folders above that the setup program made, each only while nothing is in it.
   - What the launcher makes above the session or the data is this account's alone too.
   - Where Windows does not run the small program that the setup program asks, as on some managed computers, the usual folder is taken all the
     same, since Basecamp asks at every start. Another folder is not.

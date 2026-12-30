@@ -5,6 +5,7 @@
 #     starts from there.
 #   - One that is there and that others can change: nothing is unpacked, its rights stay, exit code 3, the reason in the log.
 #   - The usual folder, an update over it, and the uninstaller.
+#   - The uninstaller takes the folders above along that the setup program made, and no other one, nor one with something in it.
 #   - The uninstaller while one of Basecamp's programs is in use: it waits for a moment, and otherwise removes nothing and names the program.
 #   - Where Windows does not run the small program of the setup program: the usual folder is taken, another one is not.
 param(
@@ -86,7 +87,7 @@ function Uninstall([string]$from) {
     Forget-Log
     $null = Ends 60 (Join-Path $from "Uninstall.exe") "/S"
     # It goes on in a copy of itself, and ends with the folder gone or with a word in the log.
-    for ($i = 0; $i -lt 120 -and (Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $log); $i++) { Start-Sleep -Milliseconds 500 }
+    for ($i = 0; $i -lt 120 -and ((Test-Path -LiteralPath $from) -or (Test-Path $entry)) -and -not (Test-Path -LiteralPath $log); $i++) { Start-Sleep -Milliseconds 500 }
     if (Test-Path -LiteralPath $from) {
         Start-Sleep -Milliseconds 500   # until the word is written whole
         $runs = Get-Process | Where-Object { $_.Path -like "$from\*" } | ForEach-Object { "$($_.Name) ($($_.Id))" }
@@ -127,6 +128,7 @@ try {
                 foreach ($p in $top, "$top\Programs", "$top\Programs\$name") { Is-Closed $p }
                 Runs "$top\Programs\$name"
                 Uninstall "$top\Programs\$name"
+                Need (-not (Test-Path -LiteralPath $top)) "an empty folder that the setup program made is left"
             }
             Remove-Folder $top
             Row "a folder that is there and open to others, on $disk" {
@@ -156,6 +158,16 @@ try {
         Need ((Get-ItemProperty $entry).InstallLocation -eq $usual) "it is not in $usual"
         Runs $usual
         Uninstall $usual
+    }
+    Row "of the folders above, the uninstaller removes those that the setup program made, while they are empty" {
+        New-Item -ItemType Directory "$work\there" | Out-Null
+        foreach ($i in 1, 2) { Need ((Run-Setup "$work\there\new, one\more\$name").code -eq 0) "it did not install" }   # and an update
+        Uninstall "$work\there\new, one\more\$name"
+        Need ((Test-Path -LiteralPath "$work\there") -and -not (Get-ChildItem -Force -LiteralPath "$work\there")) "not `"there`" alone is left"
+        Need ((Run-Setup "$work\there\new, one\more\$name").code -eq 0) "it did not install"
+        New-Item -ItemType File "$work\there\new, one\mine.txt" | Out-Null
+        Uninstall "$work\there\new, one\more\$name"
+        Need ((Get-ChildItem -Force -LiteralPath "$work\there\new, one").Name -eq "mine.txt") "not `"mine.txt`" alone is left"
     }
     Row "a program in use for two seconds more: the uninstaller waits" {
         Need ((Run-Setup "").code -eq 0) "it did not install"

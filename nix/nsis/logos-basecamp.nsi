@@ -222,9 +222,10 @@ FunctionEnd
 ;
 ; install-folder.exe has the core's own check of folders. $FolderSays becomes
 ; "yes", "no" or, where it did not run, "none"; $FolderText has the reason, or
-; the folders above that have to be made. Some managed computers run nothing
-; from a temporary folder: then the usual folder is taken all the same, since
-; its place is this account's alone and Basecamp asks again at every start.
+; the folders above that have to be made; after "make", the highest one that was
+; made. Some managed computers run nothing from a temporary folder: then the
+; usual folder is taken all the same, since its place is this account's alone
+; and Basecamp asks again at every start.
 Var FolderSays
 Var FolderText
 
@@ -312,6 +313,13 @@ Section "${APPNAME}" SecMain
     ${EndIf}
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
+    ; For the uninstaller. An update makes no folder, and keeps what the first setup wrote.
+    ReadRegStr $0 HKCU "${REGROOT}" "InstallDir"
+    ${If} $FolderText != ""
+        WriteRegStr HKCU "${REGROOT}" "MadeAbove" "$FolderText"
+    ${ElseIf} $0 != $INSTDIR
+        DeleteRegValue HKCU "${REGROOT}" "MadeAbove"
+    ${EndIf}
     WriteRegStr HKCU "${REGROOT}" "InstallDir" "$INSTDIR"
 
     ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
@@ -346,6 +354,24 @@ Section "Uninstall"
     Delete "$SMPROGRAMS\${APPNAME}.lnk"
     Delete "$DESKTOP\${APPNAME}.lnk"
     RMDir /r "$INSTDIR"
+    ; The folders above that the setup program made go as well, from the lowest
+    ; to the highest, while nothing is in them: RMDir without /r removes no other.
+    ReadRegStr $0 HKCU "${REGROOT}" "MadeAbove"
+    StrLen $1 "$0\"
+    StrCpy $2 "$INSTDIR" $1
+    ${If} $0 != ""
+    ${AndIf} $2 == "$0\"
+        StrCpy $1 "$INSTDIR"
+        ${Do}
+            ${GetParent} "$1" $1
+            ClearErrors
+            RMDir "$1"
+            ${If} ${Errors}
+            ${OrIf} $1 == $0
+                ${ExitDo}
+            ${EndIf}
+        ${Loop}
+    ${EndIf}
     DeleteRegKey HKCU "${UNINSTKEY}"
     DeleteRegKey HKCU "${REGROOT}"
 
