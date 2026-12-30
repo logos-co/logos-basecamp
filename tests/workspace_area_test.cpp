@@ -21,6 +21,7 @@
 #include <QQuickItem>
 #include <QQmlContext>
 #include <QQuickWidget>
+#include <QStackedWidget>
 #include <QTabBar>
 #include <QTabWidget>
 #include <QToolButton>
@@ -1846,6 +1847,46 @@ private slots:
         const auto bars = shownBars(ws);
         QCOMPARE(bars.size(), 1);
         QCOMPARE(bars.first()->tabText(bars.first()->currentIndex()), "App " + front.name);
+    }
+
+    // The workspace is a page beside the managers' and the settings. An app can be uninstalled from a manager's.
+    void anAppThatGoesBehindAnotherPageLeavesTheNextOneInFront()
+    {
+        QObject stubBackend;
+        QStackedWidget pages;
+        auto* ws = new WorkspaceArea(&stubBackend);
+        pages.addWidget(ws);
+        pages.addWidget(new QWidget);
+        pages.resize(1200, 700);
+        pages.show();
+        AppInFront front(*ws, {"A", "B"});
+        QCOMPARE(front.name, QStringLiteral("B"));
+
+        pages.setCurrentIndex(1);
+        front.settle();
+        front.close("B");
+        QCOMPARE(front.onScreen(), QString());
+        QCOMPARE(front.name, QString());
+
+        pages.setCurrentIndex(0);
+        front.settle();
+        QCOMPARE(front.onScreen(), QStringLiteral("A"));
+        QCOMPARE(front.name, QStringLiteral("A"));
+    }
+
+    // The sidebar marks the app that was asked for last, which may still be starting: coming back to the same tab is no change.
+    void comingBackToTheSameTabSaysNothing()
+    {
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"});
+        ws.hide();
+        front.settle();
+        QSignalSpy said(&ws, &WorkspaceArea::activeAppChanged);
+        ws.show();
+        front.settle();
+        QCOMPARE(front.onScreen(), QStringLiteral("B"));
+        QCOMPARE(said.count(), 0);
     }
 
     void sideBySideTheAppThatStaysIsInFront()

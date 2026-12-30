@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QStringList>
 
+#include <optional>
+
 class QDockWidget;
 class QTabBar;
 class QHideEvent;
@@ -87,7 +89,8 @@ private:
     void hideSpacerTab(QTabBar* tabBar);
     void updateQmlPluginActiveStates();
     void syncWelcomeVisibility();
-    void tellActiveApp(const QTabBar* tabBar);
+    std::optional<QString> appInFrontOf(const QTabBar* tabBar) const;
+    std::optional<QString> appInFront() const;
     void tellAppInFront();
     void setActiveApp(QString name);
     void clearWelcomeSearch();

@@ -752,28 +752,38 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
                 syncWelcomeVisibility();
                 QPointer<QTabBar> guard(tabBar);
                 QTimer::singleShot(0, this, [this, guard]() {
-                    if (guard) tellActiveApp(guard);
+                    if (!guard) return;
+                    if (const auto app = appInFrontOf(guard)) setActiveApp(*app);
                 });
             });
 }
 
-void WorkspaceArea::tellActiveApp(const QTabBar* tabBar)
+// The app of the tab that this bar shows, "" for the welcome page's; nothing when the bar says nothing.
+std::optional<QString> WorkspaceArea::appInFrontOf(const QTabBar* tabBar) const
 {
     const int idx = tabBar->currentIndex();
-    if (idx < 0 || isTabOf(m_tabBarSpacer, tabBar, idx)) return;
-    setActiveApp(appOfTab(tabBar, idx));   // none for the welcome page
+    if (idx < 0 || isTabOf(m_tabBarSpacer, tabBar, idx)) return std::nullopt;
+    return appOfTab(tabBar, idx);
+}
+
+std::optional<QString> WorkspaceArea::appInFront() const
+{
+    if (m_sideBySide) {   // all are on the screen: the one before, or else the one that was opened last
+        if (m_dockOrder.isEmpty()) return std::nullopt;
+        return m_docks.contains(m_activeApp) ? m_activeApp : m_dockOrder.last();
+    }
+    std::optional<QString> app;
+    for (const QTabBar* bar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly)) {   // not those of an app
+        if (bar->isHidden()) continue;   // Qt keeps the bars that it does not need
+        if (const auto its = appInFrontOf(bar)) app = its;
+    }
+    return app;
 }
 
 // After a change that was no click on a tab: Qt says nothing when another tab comes to the front because the one before it was removed.
 void WorkspaceArea::tellAppInFront()
 {
-    if (m_sideBySide) {   // all are on the screen: the one before, or else the one that was opened last
-        if (!m_dockOrder.isEmpty()) setActiveApp(m_docks.contains(m_activeApp) ? m_activeApp : m_dockOrder.last());
-        return;
-    }
-    for (const QTabBar* bar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly)) {   // not those of an app
-        if (!bar->isHidden()) tellActiveApp(bar);   // Qt keeps the bars that it does not need
-    }
+    if (const auto app = appInFront()) setActiveApp(*app);
 }
 
 void WorkspaceArea::setActiveApp(QString name)
@@ -1083,5 +1093,10 @@ void WorkspaceArea::showEvent(QShowEvent* event)
 {
     QMainWindow::showEvent(event);
     updateQmlPluginActiveStates();
-    QTimer::singleShot(0, this, [this]() { styleAllTabBars(); });
+    QTimer::singleShot(0, this, [this]() {
+        styleAllTabBars();
+        // An app that went while this was hidden: its tab stays the current one until now, and then the next one is in front without a
+        // word from Qt. Only a change is said: the app that was asked for last may still be starting, and the sidebar marks that one.
+        if (const auto app = appInFront(); app && *app != m_activeApp) setActiveApp(*app);
+    });
 }
