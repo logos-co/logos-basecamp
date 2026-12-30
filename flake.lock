@@ -1934,17 +1934,17 @@
         "nixpkgs": "nixpkgs_22"
       },
       "locked": {
-        "lastModified": 1798609239,
-        "narHash": "sha256-57ZY2yDITBl4Hp1SlSvD+xlDGHwzb+gVgKRYmnT83F4=",
+        "lastModified": 1798623495,
+        "narHash": "sha256-l/PBRsWB0bCcthCFUO/zU6Kqyq++bMRIc6s8bedANEM=",
         "owner": "logos-co",
         "repo": "logos-qt-host",
-        "rev": "e9adcf5a5dc67727379e64d28d059a826dafbf8f",
+        "rev": "870e38822f2981fdf7c6e0062f4a58656870fa8b",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
         "repo": "logos-qt-host",
-        "rev": "e9adcf5a5dc67727379e64d28d059a826dafbf8f",
+        "rev": "870e38822f2981fdf7c6e0062f4a58656870fa8b",
         "type": "github"
       }
     },
