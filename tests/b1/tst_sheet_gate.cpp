@@ -116,10 +116,12 @@ private slots:
         QCOMPARE(m_gate->waiting(), 3);
 
         back();   // one after another, in their order, the secret last
-        for (const char* name : {"confirm", "notice", "files", "consentPromptDialog"}) {
+        for (const char* name : {"confirm", "notice"}) {
             QTRY_COMPARE(onTheScreen(*m_window), QStringList{QString::fromLatin1(name)});
             named(QString::fromLatin1(name))->reject();
         }
+        QTRY_COMPARE(onTheScreen(*m_window), (QStringList{QStringLiteral("consentPromptDialog"), QStringLiteral("files")}));
+        named(QStringLiteral("consentPromptDialog"))->reject();
         QCOMPARE(answers, QStringList{QStringLiteral("wallet: declined: user declined")});
     }
 
@@ -253,6 +255,29 @@ private slots:
         QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("second")});
     }
 
+    // The theme's file dialog can stay open for as long as the person likes: the window is usable, with its X and its sheets.
+    void aDialogThatLeavesTheWindowUsable() {
+        QStringList answers;
+        auto service = secrets();
+        service->setForegroundState(QStringLiteral("wallet"), true);
+        auto* files = sheet(QStringLiteral("files"));
+        files->setWindowModality(Qt::NonModal);
+        m_gate->open(files);
+        QVERIFY(!m_gate->isBusy());
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although the window is there"); });
+        QCOMPARE(onTheScreen(*m_window), (QStringList{QStringLiteral("confirm"), QStringLiteral("files")}));
+        QVERIFY(m_gate->isBusy());
+        named(QStringLiteral("confirm"))->reject();
+        QVERIFY(ask(*service, "wallet", &answers) != 0);
+        QTRY_COMPARE(onTheScreen(*m_window), (QStringList{QStringLiteral("consentPromptDialog"), QStringLiteral("files")}));
+        named(QStringLiteral("consentPromptDialog"))->reject();
+        theX();
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        back();
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());   // it went with the window
+    }
+
     // A Quit of the program without a shell: what is open ends, and nothing comes after it.
     void aQuitClosesWhatIsOpen() {
         auto* files = sheet(QStringLiteral("files"));
@@ -330,8 +355,8 @@ private slots:
         if (root.isEmpty()) QSKIP("no sources beside this program");
         const QMap<QString, QString> known{
             {QStringLiteral("app/MainUIBackend.cpp: box->open();"), QStringLiteral("a box in the file dialog that is open")},
-            {QStringLiteral("app/dialogs/SheetGate.cpp: if (sheet->windowModality() == Qt::NonModal) sheet->show();"), QStringLiteral("the gate")},
-            {QStringLiteral("app/dialogs/SheetGate.cpp: else sheet->open();"), QStringLiteral("the gate")},
+            {QStringLiteral("app/dialogs/SheetGate.cpp: if (holdsTheWindow(sheet)) sheet->open();"), QStringLiteral("the gate")},
+            {QStringLiteral("app/dialogs/SheetGate.cpp: else sheet->show();"), QStringLiteral("the gate")},
             {QStringLiteral("app/macos/trafficLightsTitleBar.cpp: connect(m_minBtn, &QPushButton::clicked, this, [this]() { window()->showMinimized(); });"), QStringLiteral("the person's click")},
             {QStringLiteral("app/views/FilePick.cpp: const QString chosen = QFileDialog::getOpenFileName("), QStringLiteral("MainUIBackend asks the gate first")},
             {QStringLiteral("app/window.cpp: m_trafficLightsTitleBar->show();"), QStringLiteral("a part of the window")},

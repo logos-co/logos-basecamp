@@ -58,7 +58,8 @@ public:
     bool mayOpen() const;
     // Whether a sheet asked for now would be the next that the person sees.
     bool isFree() const { return mayOpen() && m_waiting.isEmpty(); }
-    // A sheet is open, or made and not drawn yet: the window must not hide under it.
+    // A sheet is open, or made and not drawn yet: the window must not hide under it, and no second one opens. A dialog that
+    // leaves the window usable is none of them: it goes with the window.
     bool isBusy() const;
     bool isHidden() const { return m_hidden; }
     bool hasTold() const { return m_told; }

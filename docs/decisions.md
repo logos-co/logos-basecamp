@@ -668,6 +668,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - So the right goes to no other program. Next would be `AllowSetForegroundWindow` for the window's process, which could then use
     the right at any time until the person's next click or key; and last, the same for every program (`ASFW_ANY`).
   - `logosd` has no part in it.
+  - One older place gives the right to every program: the window's process itself, at the restart that a person asks for
+    (`restartWindow()`, `shell/BasecampShellModule.cpp`). `logosd` starts the next window, so nobody knows its process number yet.
   - Whoever goes on in another window while Basecamp starts keeps that one in front. Windows refuses the launcher then, Basecamp's button in
     the taskbar flashes, and `launcher.log` says so.
   - A window that is hidden comes back first, by the launcher's link (G1483). The shell answers once it is there.
@@ -702,7 +704,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **What waits is bounded:** one question of each app and 16 in all, as the secrets (CONSENT-PROMPT.md §2.5); the next is told `busy`. It ends
     after 30 minutes: `intents_module` ends its requests so, and the shell a secret's.
   - **Minimised, or hidden by the system's own "Hide", with an icon:** the same as after the X. Without one a sheet opens as ever.
-  - **The X does nothing while a sheet is there,** one that is not drawn yet too.
+  - **The X does nothing while a sheet is there,** one that is not drawn yet too. The theme's file dialog leaves the window usable, so it is
+    no such sheet: it goes with the window.
   - **The first X says what it does,** once for each user folder, and where the icon is: a sheet of the shell's with "Close the window" (the
     default, Esc) and "Quit Basecamp". Not on macOS, where it is the custom.
   - **In the sidebar an app has a mark while it waits for a secret** and is not in front (CONSENT-PROMPT.md §2.4), open or not.
@@ -710,7 +713,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     open or just coming goes.
 - **Limits:** on Windows `logosd` is ended without notice when somebody logs off, with the window open or hidden (its `DAEMON.md`). Under
   Wayland no program is told that its window is minimised. Qt looks once for a panel on the session's D-Bus: one that comes later than
-  Basecamp gets no icon of it. A minimised window's view may still open a file dialog.
+  Basecamp gets no icon of it. A minimised window's view may still open a file dialog. The file `window-hidden` is for the X alone: a window
+  that was minimised comes back shown and in front after a restart of its process, so an app whose page is in that process can bring it up.
 - **Verification:** `tst_sheet_gate`, with a row over the shell's sources that finds a dialog which goes past the gate; `request_end_test` with
   the managers' requests; `tst_SidebarWaiting.qml`. `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends
   the session while it is hidden, and ends its process while it is hidden. On Linux it clicks the icon in a panel, its message, and Quit in its

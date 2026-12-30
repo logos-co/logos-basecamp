@@ -10,6 +10,8 @@ namespace logos::dialogs {
 
 namespace {
 constexpr int kWatchMs = 5000;   // nothing tells when a panel goes with its icons
+
+bool holdsTheWindow(const QDialog* sheet) { return sheet->windowModality() != Qt::NonModal; }
 }
 
 SheetGate::SheetGate(QWidget* window, QObject* parent) : QObject(parent), m_window(window) {
@@ -44,8 +46,8 @@ void SheetGate::openBeforeHiding(QDialog* sheet) {
 
 void SheetGate::show(QDialog* sheet) {
     m_open.append(sheet);
-    if (sheet->windowModality() == Qt::NonModal) sheet->show();
-    else sheet->open();   // never exec() (G1109)
+    if (holdsTheWindow(sheet)) sheet->open();   // never exec() (G1109)
+    else sheet->show();
 }
 
 void SheetGate::gone(QObject* sheet) {
@@ -60,6 +62,8 @@ void SheetGate::windowHidden(bool told) {
     m_hidden = true;
     m_told = told;
     emit hiddenChanged(true);
+    for (const QPointer<QDialog>& p : QList(m_open))
+        if (p && !holdsTheWindow(p)) p->reject();
     look();
 }
 
@@ -98,7 +102,7 @@ bool SheetGate::mayOpen() const {
 }
 
 bool SheetGate::isBusy() const {
-    return std::any_of(m_open.cbegin(), m_open.cend(), [](const QPointer<QDialog>& p) { return !p.isNull(); });
+    return std::any_of(m_open.cbegin(), m_open.cend(), [](const QPointer<QDialog>& p) { return p && holdsTheWindow(p); });
 }
 
 void SheetGate::look() {

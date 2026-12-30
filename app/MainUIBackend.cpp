@@ -231,7 +231,7 @@ MainUIBackend::MainUIBackend(ICoreRuntime* core,
         m_uiPluginManager,
         [this]() { return m_currentActiveSectionIndex; },
         this);
-    m_intentPresenter->setDialogProbe([this]() { return m_overlayActive; });
+    m_intentPresenter->setDialogProbe([this]() { return m_overlayActive || (m_sheets && m_sheets->isBusy()); });
     m_intentBroker->setPresenter(m_intentPresenter);
     wireIntents();
     if (m_intentsHost) wireIntentsModule();
