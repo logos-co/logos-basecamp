@@ -40,6 +40,7 @@
 
 let
   stdenv = common.stdenv;
+  arch = stdenv.hostPlatform.parsed.cpu.name;
 
   # Compile `b1_store_driver` linking the REAL production `LcnCoreRuntime` + `StoreOrder` +
   # `ViewPackageVerifier` + `UninstallOrder` + `DaemonCtlClient` + `LcnCallClient`.
@@ -153,7 +154,7 @@ EOF
     buildInputs = [ logosSdkCpp ];
     buildPhase = ''
       set -euo pipefail
-      mkdir -p work/gen work/qml work/backend_stage/variants/linux-x86_64/lib work/view_stage work/merged_stage work/evil_stage work/repo work/objects
+      mkdir -p work/gen work/qml work/backend_stage/variants/linux-${arch}/lib work/view_stage work/merged_stage work/evil_stage work/repo work/objects
       cp ${src}/tests/b1/e2e_fixture/b1_probe_backend.cddl work/
       cp ${src}/tests/b1/e2e_fixture/B1ProbeBackend.cpp work/
       cp ${src}/tests/b1/e2e_fixture/Main.qml work/qml/
@@ -168,7 +169,7 @@ EOF
         work/B1ProbeBackend.cpp \
         -Wl,--version-script=work/gen/b1_probe_backend.map \
         -lpthread \
-        -o work/backend_stage/variants/linux-x86_64/lib/libb1_probe_backend.so
+        -o work/backend_stage/variants/linux-${arch}/lib/libb1_probe_backend.so
 
       python3 - work/gen/b1_probe_backend.lcnbd work/gen work/backend_stage/manifest.edn <<'PY'
 import os, sys
@@ -243,10 +244,10 @@ edn = f"""{{
   ],
   "variants": [
     {{
-      "id": "linux-x86_64",
+      "id": "linux-${arch}",
       "platform": {{
         "os": "linux",
-        "architecture": "x86_64"
+        "architecture": "${arch}"
       }},
       "artifacts": [
         {{
@@ -279,7 +280,7 @@ PY
         --entry Main.qml \
         --title "B1 Probe View" \
         --stub-format 1 \
-        --platform linux-x86_64 \
+        --platform linux-${arch} \
         --schema-cddl "${lcnViewKit}/share/lcn-view-kit/qt_view_config.cddl" \
         --requires "$COMMIT_HEX=single" \
         --out work/view_stage
