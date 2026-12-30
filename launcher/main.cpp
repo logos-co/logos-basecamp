@@ -1717,6 +1717,11 @@ static int startBasecamp(const std::vector<std::string>& args) {
 #endif
 #if defined(__linux__)
         daemonEnvAllow.push_back("LD_LIBRARY_PATH");
+        // Dead keys and the Compose key: the AppImage's keyboard library looks for X's files of them in the Nix store. The machine's own
+        // libX11, without which the shell does not start, has them here.
+        if (std::error_code none; envOr("XLOCALEDIR", "").empty() && fs::is_directory("/usr/share/X11/locale", none))
+            ::setenv("XLOCALEDIR", "/usr/share/X11/locale", 1);
+        daemonEnvAllow.push_back("XLOCALEDIR");
 #endif
 #endif
         std::string spawnErr;

@@ -150,6 +150,7 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   # The shell's own messages come into the session's logs, not into a journal that is not there.
   export QT_FORCE_STDERR_LOGGING=1
   export XKB_CONFIG_ROOT="${pkgs.xkeyboard_config}/share/X11/xkb"   # as the AppImage's start script does
+  export XLOCALEDIR="${pkgs.xorg.libX11}/share/X11/locale"   # as the launcher does where the machine has it
   export QML_IMPORT_PATH=""
   export QML2_IMPORT_PATH=""
   export LOGOS_NO_SCHEME_REGISTER=1
@@ -232,8 +233,10 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   test -n "$QT_HOST_PID" || { echo "FAIL: lcn-qt-host not running!"; exit 1; }
   # What the AppImage's start script says of the keyboard files has to reach the shell's host. The library's own place for them is in
   # the Nix store: on any other machine the shell has no layout to give to a view, and that ends the view.
-  tr '\0' '\n' < "/proc/$QT_HOST_PID/environ" | grep -qxF "XKB_CONFIG_ROOT=$XKB_CONFIG_ROOT" || {
-    echo "FAIL: the shell's host does not know where the keyboard files are"; exit 1; }
+  for v in "XKB_CONFIG_ROOT=$XKB_CONFIG_ROOT" "XLOCALEDIR=$XLOCALEDIR"; do
+    tr '\0' '\n' < "/proc/$QT_HOST_PID/environ" | grep -qxF "$v" || {
+      echo "FAIL: the shell's host does not know where the keyboard files are: $v"; exit 1; }
+  done
 
   # Verify built-in Q5 modules & companions are registered in the live daemon!
   MODS_JSON=$("$BUNDLE/bin/logosctl" --session-dir "$SESS" --json module list)
