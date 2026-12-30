@@ -158,6 +158,16 @@ def program_of(pid):
     return os.path.basename(os.readlink(f"/proc/{pid}/exe"))
 
 
+def pids_of(name):
+    """The process ids of the package's programs of this name."""
+    if WINDOWS:
+        found = run("powershell", "-NoProfile", "-Command",
+                    f"Get-Process {name} -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{APP}\\*' }} | ForEach-Object Id", capture_output=True)
+        return [int(p) for p in found.stdout.split()]
+    return [int(p) for p in os.listdir("/proc") if p.isdigit() and os.path.exists(f"/proc/{p}/exe")
+            and os.readlink(f"/proc/{p}/exe") == f"{APP}/bin/{name}"]
+
+
 def snapshot(manager):
     return call(manager, "apps_snapshot" if manager == APPS else "packages_snapshot", {"offset": 0, "limit": 100})
 
@@ -229,13 +239,21 @@ class OnXServer:
         time.sleep(0.3)   # the page sees the pointer come before it is pressed
         run("xdotool", "click", str(button), check=True)
 
-    def look_for(self, colour, left, top):
-        """The middle of what has this colour on the screen, right of `left` and below `top`; None without any."""
+    def shot(self):
+        """Its bytes, where the first pixel is, a line's and a pixel's length in bytes, and how wide and high it is."""
         dump = subprocess.run(["xwd", "-silent", "-root"], env=env, capture_output=True, check=True).stdout
         head = struct.unpack(">25I", dump[:100])
-        width, height, size, line = head[4], head[5], head[11] // 8, head[12]
-        assert head[7] == 0 and size in (3, 4), head   # the least byte first: blue, green, red
-        pixels = head[0] + 12 * head[19]
+        assert head[7] == 0 and head[11] in (24, 32), head   # the least byte first: blue, green, red
+        return dump, head[0] + 12 * head[19], head[12], head[11] // 8, head[4], head[5]
+
+    def page(self):
+        """What the window shows right of its sidebar, as a grid of points."""
+        dump, pixels, line, size, width, height = self.shot()
+        return [dump[at:at + 3] for y in range(60, height - 20, 5) for x in range(100, width - 20, 5) for at in [pixels + y * line + size * x]]
+
+    def look_for(self, colour, left, top):
+        """The middle of what has this colour on the screen, right of `left` and below `top`; None without any."""
+        dump, pixels, line, size, width, height = self.shot()
         want = bytes(reversed(bytes.fromhex(colour)))
         near = [(x, y) for y in range(top, height) for x in range(left, width)
                 if all(abs(dump[pixels + y * line + size * x + i] - want[i]) < 12 for i in range(3))]
@@ -455,7 +473,7 @@ def settled(manager, name):
 # ── the managers' pages, as a person uses them: with the mouse, by what they show ──
 
 INSTALL, UNINSTALL = "ed7b58", "fb3748"   # the design system's `primary`, a button's, and `error`, the words "Uninstall"
-WORKSPACE = 48, 125                       # the sidebar's first button
+WORKSPACE, SETTINGS = (48, 125), (48, 765)   # the sidebar's first button and its last one
 DETAILS = 834, 600                        # where the details have their buttons: right of the list, and at the bottom
 PACKAGE_UNINSTALL = 1183, 745             # Package Manager's, which has no colour of its own
 
@@ -1347,6 +1365,33 @@ def test():
                 f.writelines(kept)
             started_again()
             assert not denied(), denied()
+
+    if not WINDOWS:   # it needs the mouse
+        @step("a logosd that stands still: the window goes on for whoever clicks in it")
+        def _():
+            def shows(button):
+                return sum(a != b for a, b in zip(person.page(), pages[button])) < len(pages[button]) / 50
+
+            pages, longest = {}, 0.0
+            for button in (SETTINGS, WORKSPACE):
+                person.click(*button)
+                time.sleep(2)
+                pages[button] = person.page()
+            assert not shows(SETTINGS), "the settings look like the workspace"
+            logosd, = pids_of("logosd")
+            os.kill(logosd, signal.SIGSTOP)
+            try:
+                for button in 6 * (SETTINGS, WORKSPACE):
+                    person.click(*button)
+                    start = time.monotonic()
+                    until(60, "the page that was clicked", lambda: shows(button), every=0.05)
+                    longest = max(longest, time.monotonic() - start)
+                    time.sleep(0.7)
+            finally:
+                os.kill(logosd, signal.SIGCONT)
+            print(f"   the longest that a click waited for its page: {longest:.1f} s")
+            assert longest < 2, "the window stood still"
+            until(30, "logosd goes on", lambda: runs("basecamp_shell"))
 
     @step("the shell heard intents_module's events")
     def _():
