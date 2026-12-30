@@ -204,7 +204,9 @@ TestCase {
             const left = item.mapToItem(view, 0, 0).x
             verify(left >= 0 && left + item.width <= view.width, name + " is inside the view")
         }
-        const wide = row(view, "wallet.send", "*")
-        verify(wide.subtitleWraps, "a long name wraps rather than lose its end")
+        // Who asks and who answers, to the end: on a phone over several lines.
+        const names = row(view, "ai.session.summarise-the-conversation", "fileverse_documents_ui").subtitleItem
+        verify(!names.truncated, "nothing cut off")
+        if (data.width === 290) verify(names.lineCount > 1, "it wraps")
     }
 }

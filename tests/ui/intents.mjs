@@ -97,11 +97,10 @@ async function openIntentRequester(app) {
 }
 
 // The chooser (confirmation) dialog; `missing` names what its absence means.
+// The dialog is there while closed too, so only `visible` says it opened.
 function waitForIntentChooser(app, description, missing) {
   return app.waitFor(async () => {
-    if (!(await findByObjectName(app.inspector, "intentChooserDialog"))) {
-      throw new Error(missing);
-    }
+    if (await visibilityOf(app, "intentChooserDialog") !== true) throw new Error(missing);
   }, { timeout: 8000, interval: 250, description });
 }
 
@@ -697,6 +696,15 @@ test("intents: a revoked choice asks again", async (app) => {
   const openIntents = async () => {
     await openSettingsEntry(app, "Intents", ["Remembered choices"]);
   };
+  // The dialog's buttons and the empty state are there while hidden, so only
+  // `visible` says whether they show.
+  const waitUntilShown = (name, description, shown = true) => app.waitFor(async () => {
+    if (await visibilityOf(app, name) !== shown) throw new Error(`${name} is ${shown ? "not " : ""}shown`);
+  }, { timeout: 10000, interval: 250, description });
+  const confirmRevokeAll = async () => {
+    await clickNamed("intents.revokeAllConfirm.confirm");
+    await waitUntilShown("intents.revokeAllConfirm.confirm", "the confirmation closed", false);
+  };
 
   await rememberProviderB(app, anchor, "app");
   // Only this one: Revoke all is next, and never with a person's own choices.
@@ -717,17 +725,12 @@ test("intents: a revoked choice asks again", async (app) => {
   mkdirSync(file);
   try {
     await clickNamed("intents.revokeAll");
-    await app.waitFor(async () => {
-      if (!(await findByObjectName(app.inspector, "intents.revokeAllConfirm.confirm")))
-        throw new Error("no confirmation");
-    }, { timeout: 8000, interval: 250, description: "Revoke all asks first" });
+    await waitUntilShown("intents.revokeAllConfirm.confirm", "Revoke all asks first");
     assertEq((await remembered()).length, 1, "nothing goes before Confirm");
-    await clickNamed("intents.revokeAllConfirm.confirm");
-    await app.waitFor(async () => {
-      if ((await remembered()).length !== 0) throw new Error("still remembered");
-      const empty = await findByObjectName(app.inspector, "intents.empty");
-      if (!empty) throw new Error("no empty state");
-    }, { timeout: 10000, interval: 300, description: "nothing remembered after Revoke all" });
+    assertEq(await visibilityOf(app, "intents.empty"), false, "the empty state while one is listed");
+    await confirmRevokeAll();
+    await waitUntilShown("intents.empty", "nothing remembered after Revoke all");
+    assertEq(JSON.stringify(await remembered()), "[]", "nothing remembered after Revoke all");
     assertEq(await evalOn(app, line.id, "shown ? message : ''"),
              "Couldn't save. 1 remembered choice comes back after a restart.", "what the page says of it");
   } finally {
