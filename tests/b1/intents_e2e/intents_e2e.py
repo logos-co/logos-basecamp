@@ -309,6 +309,16 @@ class OnXServer:
         xs, ys = zip(*near)
         return (min(xs) + max(xs)) // 2, (min(ys) + max(ys)) // 2
 
+    def has_a_mark(self):
+        """Whether an app in the sidebar has the dot that says it waits. The sidebar has the same colour elsewhere, but none so small and full."""
+        dump, pixels, line, size, width, height = self.shot()
+        want = bytes(reversed(bytes.fromhex(INSTALL)))
+        near = {(x, y) for y in range(40, height) for x in range(4, 60)
+                if all(abs(dump[pixels + y * line + size * x + i] - want[i]) < 12 for i in range(3))}
+        square = [(x, y) for x in range(4) for y in range(4)]     # the dot is six pixels wide, and round
+        around = [(x, y) for x in range(-4, 9) for y in (-4, 8)] + [(x, y) for x in (-4, 8) for y in range(-4, 9)]
+        return any(all((x + a, y + b) in near for a, b in square) and not any((x + a, y + b) in near for a, b in around) for x, y in near)
+
     def picture(self, file):
         if shutil.which("import"):
             run("import", "-window", "root", file)
@@ -1491,10 +1501,12 @@ def test():
             person.close(until(10, "the question", secret_questions)[-1])
             stage, text = probed("prompt_secret", asked)
             assert stage == "answer" and "declined" in text, (stage, text)
+            assert WINDOWS or not person.has_a_mark(), "the mark stays"
 
         def nobody_is_asked(where):
             time.sleep(3)
             assert not secret_questions(), "a question over " + where
+            assert WINDOWS or person.has_a_mark(), "no mark on the app that waits, behind " + where
 
         link("basecamp://app/app_manager_ui")
         must("module", "stop", PROBE_VIEW)
@@ -1502,6 +1514,7 @@ def test():
         must("module", "start", PROBE_VIEW)
         until(30, PROBE_VIEW + " runs again", lambda: runs(PROBE_VIEW), every=0.2)
         time.sleep(1)
+        assert WINDOWS or not person.has_a_mark(), "a mark, and nobody waits"
         asked = ask_as_probe("prompt_secret")
         nobody_is_asked("App Manager's page, by an app that came behind it")
         show_probe()

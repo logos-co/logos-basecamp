@@ -10,13 +10,17 @@ AbstractButton {
     implicitWidth: 38
 
     property bool stopped: false
+    // The section's app waits for the person's answer.
+    property bool waiting: false
 
     signal tooltipRequested(string text, real y)
+
+    Accessible.description: waiting ? qsTr("Waits for your answer") : ""
 
     onHoveredChanged: {
         if (hovered && text) {
             var pos = root.mapToItem(null, root.width, root.height / 2)
-            root.tooltipRequested(text, pos.y)
+            root.tooltipRequested(waiting ? qsTr("\"%1\" waits for your answer").arg(text) : text, pos.y)
         }
     }
 
@@ -55,6 +59,13 @@ AbstractButton {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.rightMargin: -2
+            anchors.topMargin: -2
+        }
+        WaitingMark {
+            visible: root.waiting
+            anchors.left: parent.left
+            anchors.top: parent.top
+            anchors.leftMargin: -2
             anchors.topMargin: -2
         }
     }

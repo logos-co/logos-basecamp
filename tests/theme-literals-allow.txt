@@ -36,10 +36,15 @@ Sidebar/SidebarAppDelegate.qml: height: 20 # the loading spinner, not a control
 Sidebar/SidebarAppDelegate.qml: radius: 1.5 # half a 3 px spinner dot: a circle
 Sidebar/SidebarAppDelegate.qml: anchors.rightMargin: -2 # the broken-app marker overhangs the icon's corner
 Sidebar/SidebarAppDelegate.qml: anchors.topMargin: -2 # the broken-app marker overhangs the icon's corner
+Sidebar/SidebarAppDelegate.qml: anchors.leftMargin: -2 # the waiting mark overhangs the icon's corner
 Sidebar/SidebarCircleButton.qml: width: 24 # the sidebar glyph; no 24 px icon token
 Sidebar/SidebarCircleButton.qml: height: 24 # the sidebar glyph; no 24 px icon token
 Sidebar/SidebarCircleButton.qml: anchors.rightMargin: -2 # the broken-app marker overhangs the icon's corner
 Sidebar/SidebarCircleButton.qml: anchors.topMargin: -2 # the broken-app marker overhangs the icon's corner
+Sidebar/SidebarCircleButton.qml: anchors.leftMargin: -2 # the waiting mark overhangs the icon's corner
 Sidebar/SidebarIconButton.qml: width: 24 # the sidebar glyph; no 24 px icon token
 Sidebar/SidebarIconButton.qml: height: 24 # the sidebar glyph; no 24 px icon token
 Sidebar/SidebarPanel.qml: spacing: 2 # between the sidebar's app buttons; no 2 px spacing token
+Sidebar/WaitingMark.qml: width: 12 # a dot, not a control
+Sidebar/WaitingMark.qml: height: 12 # a dot, not a control
+Sidebar/WaitingMark.qml: border.width: 2 # its rim, wider than the 1 px of a border

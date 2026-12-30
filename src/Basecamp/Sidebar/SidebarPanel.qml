@@ -136,6 +136,7 @@ Control {
                             loaded: true
                             loading: backend.loadingModules.indexOf(modelData.name) >= 0
                             stopped: (backend.stoppedApps || []).indexOf(modelData.name) >= 0
+                            waiting: (backend.waitingApps || []).indexOf(modelData.name) >= 0
                             enabled: !loading
                             checked: modelData.name === (backend.currentVisibleApp || "")
                             appName: modelData.name
@@ -163,6 +164,7 @@ Control {
                             Layout.fillWidth: true
                             loaded: false
                             loading: backend.loadingModules.indexOf(modelData.name) >= 0
+                            waiting: (backend.waitingApps || []).indexOf(modelData.name) >= 0
                             enabled: !loading
                             appName: modelData.name
                             text: modelData.displayName || modelData.name
@@ -193,6 +195,8 @@ Control {
                     icon.source: modelData.icon
                     stopped: !!modelData.app
                              && (backend.stoppedApps || []).indexOf(modelData.app) >= 0
+                    waiting: !!modelData.app
+                             && (backend.waitingApps || []).indexOf(modelData.app) >= 0
                     onClicked: root.updateLauncherIndex(modelData.section)
                     onTooltipRequested: (text, y) => root.tooltipRequested(text, y)
                 }

@@ -20,6 +20,8 @@ AbstractButton {
     property bool loaded: false
     property bool loading: false
     property bool stopped: false
+    // The app waits for the person's answer.
+    property bool waiting: false
     // True iff the backend reports this plugin has core dependencies that
     // won't let it load. When set, a marker renders top-right — clicking
     // still emits `clicked`, and the backend decides whether to load or show
@@ -52,10 +54,12 @@ AbstractButton {
 
     signal tooltipRequested(string text, real y)
 
+    Accessible.description: waiting ? qsTr("Waits for your answer") : ""
+
     onHoveredChanged: {
         if (hovered && text) {
             var pos = root.mapToItem(null, root.width, root.height / 2)
-            root.tooltipRequested(text, pos.y)
+            root.tooltipRequested(waiting ? qsTr("\"%1\" waits for your answer").arg(text) : text, pos.y)
         }
     }
 
@@ -128,6 +132,14 @@ AbstractButton {
             anchors.right: tile.right
             anchors.top: tile.top
             anchors.rightMargin: -2
+            anchors.topMargin: -2
+        }
+
+        WaitingMark {
+            visible: root.waiting
+            anchors.left: tile.left
+            anchors.top: tile.top
+            anchors.leftMargin: -2
             anchors.topMargin: -2
         }
     }

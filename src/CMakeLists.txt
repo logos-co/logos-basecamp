@@ -117,6 +117,7 @@ qt_add_qml_module(basecamp_sidebar_qml
         Basecamp/Sidebar/SidebarCircleButton.qml
         Basecamp/Sidebar/SidebarAppDelegate.qml
         Basecamp/Sidebar/BrokenAppMarker.qml
+        Basecamp/Sidebar/WaitingMark.qml
 )
 
 # The words and rules both installer apps share, from basecamp-installer-common:

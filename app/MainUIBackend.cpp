@@ -489,6 +489,15 @@ QString      MainUIBackend::workspaceApp() const     { return m_uiPluginManager-
 QStringList  MainUIBackend::loadingModules() const   { return m_uiPluginManager->loadingModules(); }
 QStringList  MainUIBackend::stoppedApps() const      { return m_uiPluginManager->stoppedApps(); }
 
+void MainUIBackend::setWaitingApps(const QSet<QString>& apps)
+{
+    QStringList waiting(apps.cbegin(), apps.cend());
+    waiting.sort();
+    if (waiting == m_waitingApps) return;
+    m_waitingApps = waiting;
+    emit waitingAppsChanged();
+}
+
 // UIPluginManager — UI plugin widget lifecycle + local unload cascade.
 void MainUIBackend::loadUiModule(const QString& n)            { m_uiPluginManager->loadUiModule(n); }
 void MainUIBackend::unloadUiModule(const QString& n)          { m_uiPluginManager->unloadUiModule(n); }

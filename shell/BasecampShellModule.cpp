@@ -1497,6 +1497,8 @@ private:
             if (m_window->sheets()->isHidden()) keepHidden(true, true);
         });
         if (m_window->backend()) {
+            connect(m_consent.get(), &logos::lcn::ConsentPromptService::waitingAppsChanged, m_window->backend(),
+                    [backend = m_window->backend()](const QSet<QString>& apps) { backend->setWaitingApps(apps); });
             connect(m_window->backend(), &MainUIBackend::workspaceAppChanged, this, frontChanged);
             connect(m_window->backend(), &MainUIBackend::currentActiveSectionIndexChanged, this, frontChanged);
         }

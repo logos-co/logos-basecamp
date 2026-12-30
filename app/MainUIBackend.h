@@ -105,6 +105,8 @@ class MainUIBackend : public QObject {
     Q_PROPERTY(QStringList loadingModules READ loadingModules NOTIFY loadingModulesChanged)
     // Open apps whose backend module stopped on its own.
     Q_PROPERTY(QStringList stoppedApps READ stoppedApps NOTIFY stoppedAppsChanged)
+    // Apps that wait for the person's answer, and are not in front.
+    Q_PROPERTY(QStringList waitingApps READ waitingApps NOTIFY waitingAppsChanged)
 
     // Build info (baked in at nix build time). See Dashboard view.
     //   * buildVersion: VERSION file contents (empty when not baked in).
@@ -193,6 +195,8 @@ public:
     QString      workspaceApp() const;   // UIPluginManager's: the app in the workspace's front tab
     QStringList  loadingModules() const;
     QStringList  stoppedApps() const;
+    QStringList  waitingApps() const { return m_waitingApps; }
+    void setWaitingApps(const QSet<QString>& apps);
 
     // Build info accessors (see Q_PROPERTY declarations above).
     QString buildVersion() const;
@@ -429,6 +433,7 @@ signals:
     void workspaceAppChanged();
     void loadingModulesChanged();
     void stoppedAppsChanged();
+    void waitingAppsChanged();
     void navigateToApps();
 
     // ── Intents ─────────────────────────────────────────────────────────
@@ -680,6 +685,7 @@ private:
     void askForChoice(const QString& id, const QString& intent, const QString& requester, const QVariantList& providers);
 
     logos::dialogs::SheetGate* m_sheets    = nullptr;
+    QStringList m_waitingApps;
     IntentChooserQueue*  m_chooserQueue    = nullptr;
     ConfirmationQueue*   m_confirmations   = nullptr;
     // [Fable's (b)] The shell's own store step for intents_module's `basecamp.confirm_install`:
