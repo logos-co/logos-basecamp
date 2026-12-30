@@ -1913,6 +1913,8 @@ def test():
                 time.sleep(1)
                 assert said() == [1, 0, 0], said()
                 sheet = quit_failed()
+                # Here nobody closed the window, and Basecamp is still the program in front.
+                until(5, "the sheet has the keys", lambda: person.is_in_front(sheet))
                 until(5, "the window takes the answer", lambda: said() == [1, 1, 1])
             time.sleep(1)   # it takes no yes in its first half second
             person.press(sheet, ["shift+Tab", "space"])
