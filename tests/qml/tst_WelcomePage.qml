@@ -394,8 +394,11 @@ TestCase {
         const page = makePage(390)
         type(page, "a")
         const shown = find(page, "welcomePage.results.apps").slots
+        const more = find(find(page, "welcomePage.results.apps"), "welcomePage.showAll")
+        verify(!more.Accessible.selected)
         for (let i = 0; i < shown; ++i) keyClick(Qt.Key_Down)
         compare(marked(page), ["+N"])
+        verify(more.Accessible.selected, "a screen reader is told, as for a tile")
         keyClick(Qt.Key_Return)
         compare(home.asked[home.asked.length - 1], "showAllResults app a")
     }
@@ -529,6 +532,28 @@ TestCase {
         compare(marked(page), ["calendar_ui"])
     }
 
+    // On "+N" as a result goes and the rest fit: its place is a tile's now,
+    // not laid out yet. Enter in that moment opens nothing.
+    function test_enter_as_the_last_tile_comes() {
+        const names = ["Calendar", "Chat", "Mail", "Storage", "Swap", "Wallet"]
+        const page = makePage(390)
+        type(page, "a")
+        const row = find(page, "welcomePage.results.apps")
+        const shown = row.slots
+        setCatalog(names.slice(0, shown + 2))
+        waitForRendering(page)
+        for (let i = 0; i < shown; ++i) keyClick(Qt.Key_Down)
+        compare(marked(page), ["+N"])
+        home.asked = []
+        setCatalog(names.slice(0, shown + 1))
+        keyClick(Qt.Key_Return)
+        compare(home.asked, [])
+        waitForRendering(page)
+        compare(row.overflow, 0)
+        verify(tile(row, names[shown].toLowerCase() + "_ui"), "all of them are tiles now")
+        compare(marked(page), [], "nobody chose it")
+    }
+
     // Held down, Enter asks once.
     function test_enter_held_asks_once() {
         const page = makePage(1280)
@@ -602,6 +627,20 @@ TestCase {
         card.forceActiveFocus()
         keyClick("q", Qt.ControlModifier | Qt.AltModifier)
         compare(field.text, "wAq", "AltGr, as Windows sends it")
+    }
+
+    // The caret stays where it was left, and what is typed goes in there.
+    function test_typing_elsewhere_goes_in_at_the_caret() {
+        const page = makePage(1280)
+        const field = find(page, "welcomePage.search")
+        type(page, "storage")
+        field.textInput.cursorPosition = 3
+        find(page, "welcomePage.filterApps").forceActiveFocus()
+        verify(!field.textInput.activeFocus)
+        keyClick("x")
+        keyClick("y")
+        compare(field.text, "stoxyrage")
+        compare(field.textInput.cursorPosition, 5)
     }
 
     // A result is marked only while Enter would open it: on a chip, Enter is

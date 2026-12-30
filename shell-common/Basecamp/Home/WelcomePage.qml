@@ -127,7 +127,7 @@ Item {
                 input.forceActiveFocus()
                 show(current < appsRow.stops ? appsRow : packagesRow)
             } else if (!input.activeFocus && isTyping(event)) {
-                input.insert(input.length, event.text)
+                input.insert(input.cursorPosition, event.text)
             } else {
                 return
             }
@@ -494,7 +494,7 @@ Item {
         function open(stop) {
             tiles.forceLayout()   // the rows may have just changed
             const result = stop < tiles.shown ? tiles.itemAtIndex(stop) : moreChip
-            result.clicked()
+            if (result) result.clicked()   // no tile for it until the row is laid out
         }
 
         Connections {
@@ -561,6 +561,7 @@ Item {
             implicitWidth: d.resultCellWidth
             implicitHeight: d.resultCellHeight
             Accessible.name: qsTr("Show all results")
+            Accessible.selected: row.current === tiles.shown
             onClicked: row.showAll()
 
             background: Item {
