@@ -9,7 +9,7 @@ nix build .#app-mock && ./result/bin/LogosBasecamp
 
 A portable directory bundle is also available via `nix build .#bin-bundle-dir-mock`.
 
-The sidebar displays `Dev build (Mocked)` in the warning color so a fixture build is never mistaken for a live node.
+The sidebar displays `Development build (Mocked)` in the warning color so a fixture build is never mistaken for a live node.
 
 ## How it works
 

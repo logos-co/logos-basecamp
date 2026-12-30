@@ -638,14 +638,14 @@ test("workspace: re-clicking an open app does not create a second dock", async (
   await closeFixtureADock(app, workspace.id, "cleanup: fixture A dock to close");
 });
 
-// --- Sidebar (A6) — footer shows the build type, with the version when present ---
+// --- Sidebar (A6) — footer shows the version, and that a build is our own ---
 //
 // Expectations are derived from backend.buildVersion / backend.isPortableBuild:
 // nix builds bake "0.0.0-dev" when VERSION is absent, but a non-nix build can
-// have an empty buildVersion, leaving the build-type token alone. Scoped to
-// sidebar.buildLabel because DashboardView renders its own "Dev build".
+// have an empty buildVersion, leaving "Development build" alone. Scoped to
+// sidebar.buildLabel because DashboardView renders its own.
 
-test("sidebar: footer shows the build type, with the version when present", async (app) => {
+test("sidebar: footer shows the version, and that a build is our own", async (app) => {
   const footer = await requireObject(app, "sidebar.buildLabel");
   const buildVersion = assertType(await evalOn(app, footer.id, "backend.buildVersion"),
                                   "string", "backend.buildVersion");
@@ -654,8 +654,7 @@ test("sidebar: footer shows the build type, with the version when present", asyn
   const text = assertType(await evalOn(app, footer.id, "text"), "string", "footer text");
 
   // Exact comparison pins the " · " separator and rejects stray suffixes.
-  const token = isPortable ? "Portable" : "Dev";
-  assertEq(text, buildVersion.length > 0 ? `${buildVersion} · ${token}` : token,
+  assertEq(text, [buildVersion, isPortable ? "" : "Development build"].filter((part) => part.length > 0).join(" · "),
            `footer text (buildVersion=${JSON.stringify(buildVersion)}, ` +
            `isPortableBuild=${isPortable})`);
 });
@@ -990,15 +989,14 @@ test("settings: Dashboard shows version, build type and commit list", async (app
   const snapshotDashboard = async () => JSON.parse(await evalOn(app, dashboard.id, `(() => {${WALK_JS}
     const out = {
       hasVersion: false, versionLabelVisible: false, hasCommits: false,
-      hasPortable: false, hasDev: false, rows: [],
+      hasOwnBuild: false, rows: [],
     };
     const names = [], hashes = [];
     walk(this, (node) => {
       if (node.text === ${JSON.stringify(buildVersion)}) out.hasVersion = true;
       // Item.visible is effective visibility, so it tracks the hidden row.
       if (node.text === "Version" && node.visible === true) out.versionLabelVisible = true;
-      if (node.text === "Portable build") out.hasPortable = true;
-      if (node.text === "Dev build") out.hasDev = true;
+      if (node.text === "Development build" && node.visible === true) out.hasOwnBuild = true;
       if (node.text === "Commits") out.hasCommits = true;
       if (node.objectName === "dashboard.commitName") names.push(node.text);
       if (node.objectName === "dashboard.commitHash") hashes.push(node.text);
@@ -1008,8 +1006,6 @@ test("settings: Dashboard shows version, build type and commit list", async (app
     return JSON.stringify(out);
   })()`));
 
-  const expectedType = isPortable ? "Portable build" : "Dev build";
-  const otherType = isPortable ? "Dev build" : "Portable build";
   await app.waitFor(async () => {
     const snap = await snapshotDashboard();
     if (buildVersion.length > 0) {
@@ -1033,12 +1029,8 @@ test("settings: Dashboard shows version, build type and commit list", async (app
         `first commit row=${JSON.stringify(snap.rows[0])} (expected ` +
         `name=${JSON.stringify(firstName)} commit=${JSON.stringify(firstCommit)})`);
     }
-    const hasExpected = isPortable ? snap.hasPortable : snap.hasDev;
-    const hasOther = isPortable ? snap.hasDev : snap.hasPortable;
-    if (hasExpected !== true || hasOther !== false) {
-      throw new Error(
-        `build-type texts: "${expectedType}"=${hasExpected} "${otherType}"=${hasOther} ` +
-        `(isPortableBuild=${isPortable}; expected the matching one alone)`);
+    if (snap.hasOwnBuild !== !isPortable) {
+      throw new Error(`"Development build"=${snap.hasOwnBuild} (isPortableBuild=${isPortable})`);
     }
   }, { timeout: 10000, interval: 500,
        description: "Dashboard to render version, build type and commit rows" });

@@ -42,7 +42,7 @@ Item {
                 wrapMode: Text.Wrap
             }
 
-            // Build summary: version (release only) + build type.
+            // Build summary: the version, and whether it is a build of our own.
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Theme.spacing.small
@@ -71,7 +71,9 @@ Item {
                 }
 
                 LogosText {
-                    text: root.portableBuild ? qsTr("Portable build") : qsTr("Dev build")
+                    objectName: "dashboard.ownBuild"
+                    visible: !root.portableBuild
+                    text: qsTr("Development build")
                     font.pixelSize: Theme.typography.primaryText
                     color: Theme.palette.textSecondary
                 }

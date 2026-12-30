@@ -254,6 +254,16 @@ TestCase {
         verify(!failed.visible)
     }
 
+    // A package says its version and no more.
+    function test_dashboard_names_only_a_build_of_our_own() {
+        const view = makeView(1200, filled())
+        const own = findChild(view, "dashboard.ownBuild")
+        verify(own.visible)
+        compare(own.text, "Development build")
+        view.portableBuild = true
+        verify(!own.visible)
+    }
+
     function test_dashboard_without_a_user_directory_hides_it() {
         const view = makeView(1200)
         verify(!findChild(view, "dashboard.openUserDirectory").visible)

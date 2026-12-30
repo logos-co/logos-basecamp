@@ -213,26 +213,14 @@ Control {
             }
         }
 
-        // Version footer — always shows the build type ("Portable" / "Dev"),
-        // prefixed with the version when one is set. Selectable so the release
-        // tag can be copied out of the sidebar.
-        LogosSelectableText {
+        BuildLabel {
             objectName: "sidebar.buildLabel"
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignHCenter
-            horizontalAlignment: TextEdit.AlignHCenter
-            text: {
-                const base = (backend.buildVersion.length > 0 ? backend.buildVersion + " · " : "")
-                    + (backend.isPortableBuild ? qsTr("Portable") : qsTr("Dev"))
-                    + (backend.devHost ? " · " + qsTr("Standalone") : "")
-                return backend.isMockBackend
-                    ? base + " " + qsTr("(Mocked)")
-                    : base
-            }
-            color: backend.isMockBackend ? Theme.palette.warning
-                                         : Theme.palette.textSecondary
-            font.pixelSize: Theme.typography.badgeText
-            wrapMode: TextEdit.WrapAnywhere
+            version: backend.buildVersion
+            packaged: backend.isPortableBuild
+            standalone: backend.devHost === true
+            mocked: backend.isMockBackend
         }
     }
 
