@@ -264,8 +264,8 @@ Every check runs in one job of `.github/workflows/checks.yml`, at one level for 
 
 | Level | When | What |
 |---|---|---|
-| `push` | a push to `master`, a pull request | x86-64 Linux without the launcher's and Form B's tests, the AppImage on Ubuntu 26.04, macOS unit tests and the app, the Windows installer |
-| `nightly` | 03:00 UTC on `master` | arm64 Linux, the launcher, Form B, the offline catalogue, macOS with a real `logosd`, the test programs for Windows |
+| `push` | a push to `master`, a pull request | x86-64 Linux without the launcher's tests and with one of Form B's, the AppImage on Ubuntu 26.04, macOS unit tests and the app, the Windows installer |
+| `nightly` | 03:00 UTC on `master` | arm64 Linux, the launcher, the rest of Form B, the offline catalogue, macOS with a real `logosd`, the test programs for Windows |
 | `full` | a push to `release/**`, before the release is made | both |
 
 Any level by hand, on any branch: `gh workflow run nightly.yml --ref <branch> -f level=push`.

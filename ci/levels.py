@@ -20,7 +20,7 @@ FLOOR = {X86: "ubuntu-26.04", ARM: "ubuntu-26.04-arm"}   # the Linux floor itsel
 
 # Every job of checks.yml but `plan` and `complete`: at which level it runs on which system. A job has each system once.
 JOBS = {
-    "linux":        {"push": [X86], "nightly": [ARM]},
+    "linux":        {"push": [X86], "nightly": [ARM]},   # with one test of the whole program in Form B, the form of macOS and Windows
     "linux-long":   {"push": [], "nightly": [X86, ARM]},
     "appimage":     {"push": [X86], "nightly": [ARM]},
     "linux-floor":  {"push": [X86], "nightly": [ARM]},

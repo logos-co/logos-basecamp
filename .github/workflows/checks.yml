@@ -99,6 +99,13 @@ jobs:
           nix build --no-link -L --keep-going
           .#intents-e2e-test
 
+      # The form that macOS and Windows have, and no push starts the program there.
+      - name: The same in Form B, all views in one process
+        if: ${{ !cancelled() }}
+        run: >-
+          nix build --no-link -L --keep-going
+          .#intents-form-b-e2e-test
+
   linux-long:
     needs: plan
     if: needs.plan.outputs.linux-long != '[]'
@@ -133,7 +140,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: >-
           nix build --no-link -L --keep-going
-          .#intents-form-b-e2e-test .#b2-form-b-e2e-test .#launcher-end-form-b-test .#launcher-renew-form-b-test
+          .#b2-form-b-e2e-test .#launcher-end-form-b-test .#launcher-renew-form-b-test
 
       - name: Form B's gates and packages, and no QML debugger in either form
         if: ${{ !cancelled() }}
