@@ -4,6 +4,7 @@
 #include "ICoreRuntime.h"
 #include "utils/HostProfile.h"
 
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QSystemTrayIcon>
@@ -69,7 +70,9 @@ public:
     // In place of the first show(): the window comes with restoreWindow(). `told`: the person had heard that an app waits.
     void startHidden(bool told);
 
-    // The quit handler's Quit has failed: the icon comes back, and the X and the sheets work again.
+    // The quit handler's Quit begins: no sheet comes any more, and the one that says that the last Quit failed goes.
+    void quitBegins();
+    // It has failed: the window comes back and says so, the icon is there again, and the X and the sheets work again.
     void goOn();
 
     // A Quit of a program without a quit handler, before its event loop ends: no sheet stays open, and the window goes.
@@ -121,6 +124,7 @@ private:
     // What the X does, on every system: Basecamp goes on. The first time a sheet says so.
     Q_SLOT void hideWindow();
     void explainHiding();
+    void sayThatTheQuitFailed(bool inFront);
     bool isWindowShown() const;
 #ifdef Q_OS_MAC
     QElapsedTimer m_startedHidden;
@@ -138,6 +142,7 @@ private:
     MainUIBackend*    m_backend    = nullptr;
     ShellHostAdapter* m_hostAdapter = nullptr;
     logos::dialogs::SheetGate* m_sheets = nullptr;
+    QPointer<QDialog> m_quitFailed;
     logos::dialogs::TrustedDialogsController* m_trustedDialogs = nullptr;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     // The plugin's root instance, reached only through the interface — this

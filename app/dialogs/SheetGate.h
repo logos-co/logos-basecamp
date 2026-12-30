@@ -2,7 +2,8 @@
 // The one door for the dialogs of the shell [G1483]. The X hides Basecamp's window, and Basecamp goes on, so an app can ask for
 // something while nobody looks. No sheet opens then: it would stand alone on the screen, brought there by an app. It waits here
 // until the person has the window back, and the icon says that an app waits, once each time that the window is hidden. The window
-// never comes by itself. With no icon to say it, an app's question is refused at once.
+// never comes by itself, but for one case: after a Quit that failed, which the person asked for and no app can. With no icon to say it,
+// an app's question is refused at once.
 //
 // Every dialog of the shell opens through open() or openForApp(), and tst_sheet_gate looks for one that does not. An app's own
 // file dialog is the view host's: it opens only for the view with `Host.active`, which no view has while the window is hidden.
@@ -38,6 +39,8 @@ public:
     // A sheet that an app asked for. `refused` is called in its place when nobody can be told of it, now or later; then the
     // sheet is the caller's to end.
     void openForApp(QDialog* sheet, std::function<void()> refused);
+    // Before the sheets that wait: what became of the person's Quit.
+    void openNext(QDialog* sheet);
     // The sheet after which the window hides: what comes meanwhile waits as if the window were hidden already.
     void openBeforeHiding(QDialog* sheet);
 
@@ -47,6 +50,7 @@ public:
     // Something may have changed that nobody tells: the system's own hide, the icon.
     void look();
     // Basecamp ends: nothing opens any more, and nobody hears of the window. Before the window is taken down, which closes its sheets.
+    // Whatever leaves the window usable still goes when the window does.
     void stop();
     void goOn();   // it did not end after all
     // Ends the sheets that are on the screen, unanswered. For a Quit that ends the event loop before the window goes.
@@ -85,6 +89,7 @@ private:
     };
 
     void ask(QDialog* sheet, std::function<void()> refused);
+    void listenTo(QDialog* sheet);
     void show(QDialog* sheet);
     void gone(QObject* sheet);
     void lookSoon();

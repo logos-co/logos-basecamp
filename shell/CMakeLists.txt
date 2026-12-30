@@ -58,6 +58,8 @@ find_package(LcnQtEmbed CONFIG REQUIRED)
 set(SHELL_EXTRA_SOURCES
     ../app/dialogs/HidingDialog.h
     ../app/dialogs/HidingDialog.cpp
+    ../app/dialogs/QuitFailedDialog.h
+    ../app/dialogs/QuitFailedDialog.cpp
     ../app/dialogs/SheetGate.h
     ../app/dialogs/SheetGate.cpp
     ../app/dialogs/WindowRestartDialog.h

@@ -911,7 +911,7 @@ public:
 
     void triggerQuit() {
         m_quitting.store(true, std::memory_order_release);
-        if (m_window) m_window->sheets()->stop();
+        if (m_window) m_window->quitBegins();
         keepHidden(false);
         QSet<QString> openSet;
         for (const auto& kv : m_mountedViews) {
@@ -933,13 +933,20 @@ public:
         }
     }
 
-    // logosd has refused the Quit or did not answer it. Whoever quit has a window again that hides at its X, and can quit again.
+    // logosd has refused the Quit or did not answer it. Whoever quit has the window again, which says so, and can quit again.
     void quitFailed() {
         if (m_stopping.load(std::memory_order_acquire) || !m_window) return;
         qWarning() << "basecamp_shell: logosd did not end Basecamp at the Quit, so Basecamp goes on";
         m_quitting.store(false, std::memory_order_release);
         m_window->goOn();
-        keepHidden(m_window->sheets()->isHidden(), m_window->sheets()->hasTold());
+        lookAtApps();   // the Quit may have stopped some
+    }
+
+    // What came while Basecamp quits is not lost when the Quit fails: it runs then, or now without a Quit, and not at all at the end.
+    void unlessItEnds(std::function<void()> then) {
+        auto here = [this, then = std::move(then)] { if (!m_stopping.load(std::memory_order_acquire)) then(); };
+        if (m_runtime) m_runtime->whenNotQuitting(this, std::move(here));
+        else here();
     }
 
     // Handles a `basecamp://` link on the Qt GUI thread strictly via `LinkUrlInbox` ->
@@ -1584,12 +1591,12 @@ private:
     // Once a run, and not before logosd has said who it is: without its id nothing can be retired.
     void settleBuiltIns() {
         if (!m_core->hasAnswered() || std::exchange(m_settledBuiltIns, true)) return;
-        m_core->settleBuiltInsOffThread(this, [this](const auto& news) { tellAppReach(news); });
+        m_core->settleBuiltInsOffThread(this, [this](const auto& news) { unlessItEnds([this, news] { tellAppReach(news); }); });
     }
 
     // logosd's first answer came after the window: all that the start above took from it.
-    void onLateAnswer() {
-        if (m_stopping.load(std::memory_order_acquire) || isQuitting()) return;
+    void onLateAnswer() { unlessItEnds([this] { takeLateAnswer(); }); }
+    void takeLateAnswer() {
         if (m_ownRules) m_ownRules->setRunSince(static_cast<std::int64_t>(m_core->startedAtMs()));
         if (m_consent) m_consent->setLocalRuntimeId(m_core->runtimeInstanceId().toStdString());
         if (!m_window || !m_window->backend()) return;   // not started yet: the rest comes with the start
@@ -1598,6 +1605,7 @@ private:
         settleBuiltIns();
         lookAtApps();
         tellOwnRules();
+        qInfo() << "basecamp_shell: the window has taken logosd's first answer";
     }
 
     void tellOwnRules() {
@@ -1639,10 +1647,12 @@ private:
             },
             [this, running, grown](bool, const QString&) {
                 m_looksAtApps = false;
-                if (m_stopping.load(std::memory_order_acquire) || isQuitting()) return;
-                tellGrown(*grown);
-                for (const Running& r : *running) askWhichRuns(r.instance, r.module);
-                if (std::exchange(m_lookAgain, false)) lookAtApps();
+                unlessItEnds([this, running, grown, beforeTheQuit = isQuitting()] {
+                    tellGrown(*grown);   // look() gives its news once
+                    if (!beforeTheQuit)
+                        for (const Running& r : *running) askWhichRuns(r.instance, r.module);
+                    if (std::exchange(m_lookAgain, false)) lookAtApps();
+                });
             });
     }
 
@@ -1667,7 +1677,7 @@ private:
     // What an app can no longer ask is said once for each new instance of the built-in: the app keeps its former grant,
     // so that every start finds it again.
     void tellAppReach(const std::vector<logos::lcn::GrantNews>& news) {
-        if (m_stopping.load(std::memory_order_acquire) || isQuitting() || !m_window || !m_window->backend()) return;
+        if (!m_window || !m_window->backend()) return;
         using What = logos::lcn::GrantNews::What;
         QSettings store(QDir(QString::fromStdString(m_config.user_dir)).filePath(QStringLiteral("built-in-parts.ini")),
                         QSettings::IniFormat);

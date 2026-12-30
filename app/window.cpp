@@ -20,10 +20,12 @@
 #include <QWindow>
 #include <QPointer>
 #include <QScopedValueRollback>
+#include <utility>
 #include "LogosBasecampPaths.h"
 #include "MainUIBackend.h"
 #include "ShellHostAdapter.h"
 #include "dialogs/HidingDialog.h"
+#include "dialogs/QuitFailedDialog.h"
 #include "dialogs/SheetGate.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "IShellHost.h"
@@ -649,13 +651,60 @@ void Window::iconActivated(QSystemTrayIcon::ActivationReason reason)
 #endif
 }
 
+void Window::quitBegins()
+{
+    if (const QPointer<QDialog> sheet = std::exchange(m_quitFailed, {})) sheet->reject();
+    m_sheets->stop();
+}
+
+namespace {
+// Qt reads the attribute only when it makes the window, and this property at each show().
+void showWithoutTheKeys(QWidget* window, bool without)
+{
+    window->setAttribute(Qt::WA_ShowWithoutActivating, without);
+    if (QWindow* handle = window->windowHandle())
+        handle->setProperty("_q_showWithoutActivating", without);
+}
+}
+
 void Window::goOn()
 {
     if (m_trayIcon)
         m_trayIcon->show();
+    // Up to 45 seconds after the Quit the person may be typing in another program, and Return or Esc would answer the sheet. Then the window
+    // comes back without the keys and asks to be looked at. No raise(): on macOS Qt puts the program in front with it.
+    const bool inFront = QGuiApplication::applicationState() == Qt::ApplicationActive;
+    if (inFront) {
+        restoreWindow();
+    } else {
+        showWithoutTheKeys(this, true);
+        if (isMinimized())
+            setWindowState(windowState() & ~Qt::WindowMinimized);
+        show();
+        showWithoutTheKeys(this, false);
+        QApplication::alert(this);
+    }
+    // After the window: the gate would say of one that is closed that an app waits there.
     m_sheets->goOn();
-    if (isVisible()) m_sheets->windowShown();
-    else m_sheets->windowHidden();
+    m_sheets->windowShown();
+    sayThatTheQuitFailed(inFront);
+}
+
+void Window::sayThatTheQuitFailed(bool inFront)
+{
+    auto* sheet = new logos::dialogs::QuitFailedDialog(this, m_hostTable);
+    if (!sheet->isTrusted()) {
+        delete sheet;   // the window is back, and the log says why
+        return;
+    }
+    showWithoutTheKeys(sheet, !inFront);
+    connect(sheet, &QDialog::finished, this, [this, sheet](int result) {
+        sheet->deleteLater();
+        m_quitFailed = nullptr;
+        if (result == QDialog::Accepted) quitApplication();
+    });
+    m_quitFailed = sheet;
+    m_sheets->openNext(sheet);
 }
 
 void Window::endForQuit()

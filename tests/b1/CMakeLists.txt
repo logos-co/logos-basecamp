@@ -276,7 +276,7 @@ target_link_libraries(tst_consent_prompt PRIVATE
 )
 add_test(NAME tst_consent_prompt COMMAND tst_consent_prompt)
 
-# 2b. tst_sheet_gate [G1483] (SheetGate + ConsentPromptService + HidingDialog, and no dialog in the sources that goes past the gate)
+# 2b. tst_sheet_gate [G1483] (SheetGate + ConsentPromptService + HidingDialog + QuitFailedDialog, and no dialog in the sources that goes past the gate)
 find_package(Qt6 COMPONENTS Test REQUIRED)
 add_executable(tst_sheet_gate
     tst_sheet_gate.cpp
@@ -288,6 +288,8 @@ add_executable(tst_sheet_gate
     ../../app/dialogs/ConsentPromptDialog.cpp
     ../../app/dialogs/HidingDialog.h
     ../../app/dialogs/HidingDialog.cpp
+    ../../app/dialogs/QuitFailedDialog.h
+    ../../app/dialogs/QuitFailedDialog.cpp
     ../../app/dialogs/SheetGate.h
     ../../app/dialogs/SheetGate.cpp
     ../../app/lcn/ConsentPromptService.h

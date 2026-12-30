@@ -24,9 +24,13 @@ SheetGate::SheetGate(QWidget* window, QObject* parent) : QObject(parent), m_wind
 void SheetGate::open(QDialog* sheet) { ask(sheet, {}); }
 void SheetGate::openForApp(QDialog* sheet, std::function<void()> refused) { ask(sheet, std::move(refused)); }
 
-void SheetGate::ask(QDialog* sheet, std::function<void()> refused) {
+void SheetGate::listenTo(QDialog* sheet) {
     connect(sheet, &QDialog::finished, this, [this, sheet] { gone(sheet); });
     connect(sheet, &QObject::destroyed, this, &SheetGate::gone);
+}
+
+void SheetGate::ask(QDialog* sheet, std::function<void()> refused) {
+    listenTo(sheet);
     if (isFree()) {
         show(sheet);
     } else if (refused && !canTell()) {
@@ -37,9 +41,14 @@ void SheetGate::ask(QDialog* sheet, std::function<void()> refused) {
     }
 }
 
+void SheetGate::openNext(QDialog* sheet) {
+    listenTo(sheet);
+    m_waiting.prepend({sheet, {}});
+    look();
+}
+
 void SheetGate::openBeforeHiding(QDialog* sheet) {
-    connect(sheet, &QDialog::finished, this, [this, sheet] { gone(sheet); });
-    connect(sheet, &QObject::destroyed, this, &SheetGate::gone);
+    listenTo(sheet);
     m_beforeHiding = sheet;
     show(sheet);
 }
@@ -58,10 +67,12 @@ void SheetGate::gone(QObject* sheet) {
 }
 
 void SheetGate::windowHidden(bool told) {
-    if (m_hidden || m_stopped) return;
-    m_hidden = true;
-    m_told = told;
-    emit hiddenChanged(true);
+    if (m_hidden) return;
+    if (!m_stopped) {
+        m_hidden = true;
+        m_told = told;
+        emit hiddenChanged(true);
+    }
     for (const QPointer<QDialog>& p : QList(m_open))
         if (p && !holdsTheWindow(p)) p->reject();
     look();

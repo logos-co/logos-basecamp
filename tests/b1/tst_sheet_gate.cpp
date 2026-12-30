@@ -3,6 +3,7 @@
 
 #include "dialogs/ConsentPromptDialog.h"
 #include "dialogs/HidingDialog.h"
+#include "dialogs/QuitFailedDialog.h"
 #include "dialogs/SheetGate.h"
 #include "lcn/ConsentPromptService.h"
 #include "lcn/HiddenWindow.h"
@@ -25,6 +26,7 @@
 #include <vector>
 
 using logos::dialogs::HidingDialog;
+using logos::dialogs::QuitFailedDialog;
 using logos::dialogs::SheetGate;
 using namespace logos::lcn;
 
@@ -291,6 +293,76 @@ private slots:
         theX();
         QCOMPARE(hidden.size(), 1);
         QVERIFY(m_gate->isHidden());
+    }
+
+    // The window comes back before the gate goes on, and what became of the Quit is said before what waited, and without a word that an
+    // app waits.
+    void whatBecameOfTheQuitComesFirst() {
+        QSignalSpy tells(m_gate.get(), &SheetGate::tell);
+        QSignalSpy hidden(m_gate.get(), &SheetGate::hiddenChanged);
+        m_gate->stop();
+        theX();
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although there is an icon"); });
+        m_window->show();
+        m_gate->goOn();
+        m_gate->windowShown();
+        m_gate->openNext(sheet(QStringLiteral("quitFailedDialog")));
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("quitFailedDialog")});
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("quitFailedDialog")});
+        named(QStringLiteral("quitFailedDialog"))->reject();
+        QTRY_COMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("confirm")});
+        QCOMPARE(tells.size(), 0);
+        QCOMPARE(hidden.size(), 0);
+    }
+
+    // A sheet that was open before the Quit stays in front, and is answered first.
+    void whatWasOpenBeforeTheQuitStaysInFront() {
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although the window is there"); });
+        m_gate->stop();
+        m_gate->openForApp(sheet(QStringLiteral("second")), [] { QFAIL("refused, although the window is there"); });
+        m_gate->goOn();
+        m_gate->windowShown();
+        m_gate->openNext(sheet(QStringLiteral("quitFailedDialog")));
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("confirm")});
+        named(QStringLiteral("confirm"))->reject();
+        QTRY_COMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("quitFailedDialog")});
+        named(QStringLiteral("quitFailedDialog"))->reject();
+        QTRY_COMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("second")});
+    }
+
+    // The X while Basecamp quits: the theme's file dialog goes with the window, as at any other time, and nothing is heard of it.
+    void aQuitThatHidesTheWindowLeavesNoDialog() {
+        QSignalSpy hidden(m_gate.get(), &SheetGate::hiddenChanged);
+        auto* files = sheet(QStringLiteral("files"));
+        files->setWindowModality(Qt::NonModal);
+        m_gate->open(files);
+        m_gate->stop();
+        QCOMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("files")});
+        theX();
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        QCOMPARE(hidden.size(), 0);
+        QVERIFY(!m_gate->isHidden());
+    }
+
+    void aFailedQuitOffersAnother() {
+        QuitFailedDialog d(m_window.get(), &m_host);
+        QVERIFY(d.isTrusted());
+        QVERIFY(d.keepButton()->isDefault());
+        QSignalSpy finished(&d, &QDialog::finished);
+        d.open();
+        d.reject();   // Esc, and the sheet's own X
+        QCOMPARE(finished.takeFirst().first().toInt(), int(QDialog::Rejected));
+        d.open();
+        d.keepButton()->click();
+        QCOMPARE(finished.takeFirst().first().toInt(), int(QDialog::Rejected));
+        d.open();
+        d.retryButton()->click();
+        QCOMPARE(finished.takeFirst().first().toInt(), int(QDialog::Accepted));
+
+        lcn_trusted_qt_host_v1_t none{};
+        QVERIFY(!QuitFailedDialog(m_window.get(), &none).isTrusted());
     }
 
     // A Quit of the program without a shell: what is open ends, and nothing comes after it.

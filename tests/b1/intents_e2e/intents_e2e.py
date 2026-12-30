@@ -259,6 +259,9 @@ class OnXServer:
     def close(self, window):   # as by the button in its title
         run("xdotool", "windowquit", window, check=True)
 
+    def is_in_front(self, window):   # and gets the keys
+        return run("xdotool", "getactivewindow", capture_output=True).stdout.strip() == window
+
     def press(self, window, keys):
         run("xdotool", "windowactivate", "--sync", window, check=True)
         run("xdotool", "key", "--delay", "80", *keys, check=True)
@@ -639,6 +642,8 @@ class Admissions:
         try:
             while head := a.recv(4, socket.MSG_WAITALL):
                 body = a.recv(int.from_bytes(head, "big"), socket.MSG_WAITALL)
+                if look and not self.lets_through(body):
+                    continue
                 if look and b"admit-group-member" in body:
                     self.seen.append(decode(body)[0]["command"])
                     if self.spoil:
@@ -654,6 +659,9 @@ class Admissions:
                 s.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+    def lets_through(self, question):
+        return True
 
     def __enter__(self):
         return self
@@ -674,6 +682,18 @@ class Mute(Admissions):
                 held.append(self.server.accept())
             except OSError:
                 return
+
+
+class LateAndDeafToAQuit(Admissions):
+    """The same place: the daemon hears nothing until it `hears`, and then everything but a Quit."""
+
+    def __init__(self):
+        self.hears = threading.Event()
+        super().__init__()
+
+    def lets_through(self, question):
+        self.hears.wait(60)
+        return b"shutdown_runtime" not in question
 
 
 def window_group():
@@ -986,6 +1006,13 @@ def close_the_window():
 
 def has_ended(how):
     until(60, how + " ends Basecamp", lambda: ctl("status")[0] != 0, every=0.5)
+
+
+def quit_failed():
+    """Basecamp says that it could not quit: the window is there, and the sheet over it."""
+    sheet = until(60, "Basecamp says that it could not quit", lambda: person.find("Basecamp .* Could Not Quit"), every=0.2)[0]
+    assert main_window(), "the sheet stands alone on the screen"
+    return sheet
 
 
 def ended_in_order(start):
@@ -1657,7 +1684,7 @@ def test():
             assert "did not end Basecamp at the Quit" not in shell_log()
             ended_in_order(started_again)
 
-        @step("a Quit that logosd does not answer: the X takes the window away all the same; then Basecamp goes on, and can be quit again")
+        @step("a Quit that logosd does not answer: the X takes the window away all the same; then it comes back and says so, and Basecamp goes on")
         def _():
             with_window()
             close_the_window()
@@ -1673,9 +1700,17 @@ def test():
                 time.sleep(3)   # the app is stopped; logosctl has no answer here either
                 assert not os.path.exists(kept), "a window that quits is kept as a hidden one"
                 assert shell_log().count(panel) == before, "a tab that says at a Quit that its app is stopped"
-                until(60, "Basecamp goes on, with its window hidden", lambda: os.path.exists(kept), every=0.5)
+                sheet = quit_failed()
+            time.sleep(1)
+            # Whoever closed the window works elsewhere by now, and a key of theirs would answer the sheet.
+            assert not person.is_in_front(sheet) and not person.is_in_front(main_window()[0]), "the window takes the keys by itself"
+            assert not os.path.exists(kept), "a window that came back is kept as a hidden one"
             until(5, "the stopped app says so in its tab", lambda: shell_log().count(panel) == before + 1)
             assert not runs(PROBE_VIEW), modules()
+            person.press(sheet, ["Escape"])
+            until(5, "the sheet goes", lambda: not person.find("Basecamp .* Could Not Quit"))
+            assert main_window(), "the window goes with the sheet"
+            close_the_window()
             basecamp()
             person.press(until(5, "the window is back", main_window)[0], ["ctrl+q"])
             has_ended("the second Ctrl+Q")
@@ -1857,6 +1892,33 @@ def test():
         basecamp()
         until(5, "the window is back", main_window)
         stop()
+
+    if not WINDOWS:   # Python has no AF_UNIX there
+        @step("a Quit before logosd's first answer: once it has failed the window takes the answer, and \"Try again\" ends Basecamp")
+        def _():
+            started_again()
+            window, process = main_window(), shell_process()
+            words = "logosd has answered late", "did not end Basecamp at the Quit", "has taken logosd's first answer"
+            before = [shell_log().count(w) for w in words]
+
+            def said():
+                return [shell_log().count(w) - n for w, n in zip(words, before)]
+            with LateAndDeafToAQuit() as logosd:
+                kill(process)   # logosd starts the window again, and the new one hears nothing from it
+                until(60, "another window", lambda: (w := main_window()) and w != window, every=0.5)
+                person.press(main_window()[0], ["ctrl+q"])
+                time.sleep(1)
+                logosd.hears.set()
+                until(20, "the late answer", lambda: said()[0] == 1)
+                time.sleep(1)
+                assert said() == [1, 0, 0], said()
+                sheet = quit_failed()
+                until(5, "the window takes the answer", lambda: said() == [1, 1, 1])
+            time.sleep(1)   # it takes no yes in its first half second
+            person.press(sheet, ["shift+Tab", "space"])
+            has_ended("\"Try again\"")
+            ended_in_order(started_again)
+            stop()
 
 
 def main():

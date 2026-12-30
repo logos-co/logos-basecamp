@@ -694,9 +694,14 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     source it comes as Quit on macOS, Windows and from an X11 session manager, and elsewhere on Linux as SIGTERM to `logosd`.
   - **A Quit never comes as a close.** Qt closes every window before it quits, and drops the Quit when one stays visible. So the shell takes
     Qt's Quit for itself, and so does the program without a shell (`app/main.cpp`: `app-mock`, `app-stage2`), which ends its open sheets first.
-  - **A Quit that fails is taken back.** `logosd` ends Basecamp. When it refuses or gives no answer in 15 seconds, the window goes on: the icon is
-    there again, sheets open, the apps that were open show that they are stopped, and the person can quit once more. Until then the X takes the
-    window away without asking, and nothing opens.
+  - **A Quit that fails is taken back, and says so.** `logosd` ends Basecamp. When it refuses or gives no answer in 15 seconds, the window comes
+    back, also when the person closed it meanwhile: the icon is there again, sheets open, and the apps that were open show that they are
+    stopped. Before every sheet that waited comes one of the shell's own, "Basecamp could not quit", with "Keep open" (the default, Esc) and
+    "Try again". A new Quit ends it. Until then the X takes the window away without asking, and nothing opens. What `logosd` said while
+    Basecamp was quitting is not lost: the shell takes it then.
+  - **A window that comes back so does not take the keys.** It can be 45 seconds after the Quit, and the person may be typing in another program,
+    where Return means something else than "Keep open". When Basecamp is not the program in front, its window comes without the keys and asks
+    to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
     as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
     open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.
@@ -706,7 +711,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **A click on the icon beside the clock always brings the window back,** in front, and never hides it: a double click arrives as a click and
     a double click. On macOS it opens the icon's menu.
   - **No dialog stands alone on the screen.** Every dialog of the shell opens through one gate (`app/dialogs/SheetGate.h`). While the window is
-    hidden it keeps them; they come one after another once the person has the window back. An app never brings the window back.
+    hidden it keeps them; they come one after another once the person has the window back. An app never brings the window back, and the window comes by itself
+    in one case only, the failed Quit, which no app can ask for.
   - **An app that waits is on the icon:** a dot, a line in its menu, and one message for each time that the window is hidden, with no app's
     name in it. That the person was told is kept in `window-hidden` too, so that an app cannot have it said again by ending the window's
     process. The shell's own notices wait without a word, equal ones as one, and 16 at the most.
@@ -729,7 +735,8 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   that was minimised comes back shown and in front after a restart of its process, so an app whose page is in that process can bring it up.
 - **Verification:** `tst_sheet_gate`, with a row over the shell's sources that finds a dialog which goes past the gate; `request_end_test` with
   the managers' requests; `tst_SidebarWaiting.qml`. `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends
-  the session while it is hidden, and ends its process while it is hidden. On Linux it clicks the icon in a panel, its message, and Quit in its
+  the session while it is hidden, and ends its process while it is hidden. On Linux it stands in `logosd`'s place and does not answer a Quit,
+  with the window closed meanwhile and with a `logosd` that has not answered at all before, clicks the icon in a panel, its message, and Quit in its
   menu, and has apps ask with an icon and without. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
   windows, and needs nobody logged in. `shutdown-test` quits the program without a shell in every way but the icon's menu, for which its check
   has no place, and closes its window.
