@@ -65,7 +65,7 @@ TestCase {
         property var intentChoices: [{ intent: "test.echo", requester: "*", requesterName: "",
                                        provider: "intent_provider_b", providerName: "Provider B",
                                        createdAt: "2026-12-23T10:00:00Z" }]
-        property int intentChoicesComingBack: 0
+        property int intentChoicesUnsaved: 0
 
         signal downloadSourceAnswered()
         signal repositoryAnswered()
@@ -221,9 +221,9 @@ TestCase {
         compare(findChild(page, "intentsView").choices.length, 0)
         const line = findChild(page, "intents.saveFailed")
         verify(!line.shown)
-        service.intentChoicesComingBack = 1
-        verify(line.shown, "how many come back reaches the screen")
-        compare(line.message, "Couldn't save. 1 remembered choice comes back after a restart.")
+        service.intentChoicesUnsaved = 1
+        verify(line.shown, "how many a restart changes reaches the screen")
+        compare(line.message, "Couldn't save. 1 change to remembered choices is lost after a restart.")
     }
 
     function test_each_request_reaches_the_service() {

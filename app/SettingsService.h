@@ -59,8 +59,8 @@ public:
     // each answers whether a rule went. A change comes back as
     // SettingsService::onIntentChoicesChanged().
     virtual QVariantList intentChoices() const = 0;
-    // How many a restart brings back: gone from the list, but still in the file.
-    virtual int intentChoicesComingBack() const = 0;
+    // How many a restart changes: revoked, replaced or new, and not in the file so.
+    virtual int intentChoicesUnsaved() const = 0;
     virtual bool revokeIntentChoice(const QString& intent, const QString& requester) = 0;
     virtual bool revokeAllIntentChoices() = 0;
 };
@@ -118,9 +118,10 @@ class SettingsService : public QObject {
     // { intent, requester ("*" for any app), requesterName, provider,
     // providerName, createdAt }, the names as the person knows the apps.
     Q_PROPERTY(QVariantList intentChoices READ intentChoices NOTIFY intentChoicesChanged)
-    // How many choices a restart brings back: gone from the list above, but
-    // still in the profile because that couldn't be saved. 0 once a save works.
-    Q_PROPERTY(int intentChoicesComingBack READ intentChoicesComingBack NOTIFY intentChoicesChanged)
+    // How many choices a restart changes, because that couldn't be saved: one
+    // revoked comes back, a new one is gone, a replaced one is the old one
+    // again. 0 once a save works.
+    Q_PROPERTY(int intentChoicesUnsaved READ intentChoicesUnsaved NOTIFY intentChoicesChanged)
 
 public:
     struct Facts {
@@ -166,7 +167,7 @@ public:
     QString chosenShell() const;
     QVariantMap shellSetAside() const { return m_facts.shellSetAside; }
     QVariantList intentChoices() const;
-    int intentChoicesComingBack() const;
+    int intentChoicesUnsaved() const;
 
     // Each action answers whether Basecamp took it.
     // Shows the user directory in the system file manager.
@@ -201,7 +202,8 @@ public:
     // The chooser asks again for this intent and requester ("*": any app).
     // Refused when nothing was remembered for them.
     Q_INVOKABLE bool revokeIntentChoice(const QString& intent, const QString& requester);
-    // The chooser asks again for everything. Refused when nothing was remembered.
+    // The chooser asks again for everything. Refused when nothing was
+    // remembered, and nothing is left in the profile to take out.
     Q_INVOKABLE bool revokeAllIntentChoices();
 
     // Basecamp tells it what changed. Not slots: nothing in QML may call them.

@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QSet>
 
 #include <algorithm>
 
@@ -86,7 +87,7 @@ bool IntentChoices::revoke(const QString& intent, const QString& requester)
 
 bool IntentChoices::revokeAll()
 {
-    if (m_rules.isEmpty()) return false;
+    if (m_rules.isEmpty() && m_saved.isEmpty()) return false;
     m_rules.clear();
     changed();
     return true;
@@ -139,13 +140,26 @@ void IntentChoices::load()
     m_saved = m_rules;
 }
 
-int IntentChoices::comingBack() const
+int IntentChoices::unsaved() const
 {
-    return int(std::count_if(m_saved.cbegin(), m_saved.cend(), [this](const Rule& saved) {
-        return std::none_of(m_rules.cbegin(), m_rules.cend(), [&saved](const Rule& rule) {
-            return rule.intent == saved.intent && rule.requester == saved.requester;
-        });
-    }));
+    // One made again as it was differs only in its date: it answers the same.
+    const auto answersAs = [](const Rule& a) {
+        return [&a](const Rule& b) {
+            return a.intent == b.intent && a.requester == b.requester && a.requesterId == b.requesterId
+                && a.provider == b.provider && a.providerId == b.providerId;
+        };
+    };
+    // By what is asked and who asks, so a replaced one counts once.
+    QSet<QPair<QString, QString>> differing;
+    const auto addMissing = [&](const QList<Rule>& from, const QList<Rule>& in) {
+        for (const Rule& rule : from) {
+            if (std::none_of(in.cbegin(), in.cend(), answersAs(rule)))
+                differing.insert({rule.intent, rule.requester});
+        }
+    };
+    addMissing(m_saved, m_rules);
+    addMissing(m_rules, m_saved);
+    return int(differing.size());
 }
 
 void IntentChoices::changed()

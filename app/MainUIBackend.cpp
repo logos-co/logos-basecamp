@@ -234,7 +234,7 @@ public:
         }
         return rows;
     }
-    int intentChoicesComingBack() const override { return m_intentChoices->comingBack(); }
+    int intentChoicesUnsaved() const override { return m_intentChoices->unsaved(); }
     bool revokeIntentChoice(const QString& intent, const QString& requester) override
     { return m_intentChoices->revoke(intent, requester); }
     bool revokeAllIntentChoices() override { return m_intentChoices->revokeAll(); }

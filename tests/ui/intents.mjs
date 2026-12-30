@@ -1,4 +1,4 @@
-import { mkdirSync, renameSync, rmdirSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   CI_MODE,
@@ -669,8 +669,9 @@ test("intents: a remembered choice survives its provider going and coming back",
 
 // Settings > Intents takes a remembered choice back (#612): after Revoke all,
 // and after Revoke, the next request opens the chooser again. The first can't
-// be saved, and the page says how many choices a restart brings back: it takes
-// the real service, its file and the page together to show that.
+// be saved: the page says how many choices a restart changes, and Revoke all
+// is still there to save it again. It takes the real service, its file and the
+// page together to show that.
 test("intents: a revoked choice asks again", async (app) => {
   let anchor = await openIntentRequester(app);
   if (!anchor) return;
@@ -732,19 +733,31 @@ test("intents: a revoked choice asks again", async (app) => {
     await waitUntilShown("intents.empty", "nothing remembered after Revoke all");
     assertEq(JSON.stringify(await remembered()), "[]", "nothing remembered after Revoke all");
     assertEq(await evalOn(app, line.id, "shown ? message : ''"),
-             "Couldn't save. 1 remembered choice comes back after a restart.", "what the page says of it");
+             "Couldn't save. 1 change to remembered choices is lost after a restart.", "what the page says of it");
   } finally {
     rmdirSync(file);
     renameSync(aside, file);
   }
 
+  // The file can be written again, and still holds the choice: Revoke all, on
+  // the empty list, takes it out.
+  assertEq(JSON.parse(readFileSync(file, "utf8")).rules.length, 1, "what the file still holds");
+  await waitUntilShown("intents.revokeAll", "Revoke all still offered");
+  await clickNamed("intents.revokeAll");
+  await waitUntilShown("intents.revokeAllConfirm.confirm", "Revoke all asks again");
+  await confirmRevokeAll();
+  await app.waitFor(async () => {
+    if (await evalOn(app, line.id, "shown")) throw new Error("the line is still there");
+  }, { timeout: 10000, interval: 250, description: "saved this time" });
+  assertEq(JSON.parse(readFileSync(file, "utf8")).rules.length, 0, "what the file holds once saved");
+  assertEq(await visibilityOf(app, "intents.revokeAll"), false, "Revoke all with nothing to revoke");
+
   anchor = await openIntentRequester(app);
   await asksAgain("the chooser after Revoke all");
 
-  // "Any app" this time. This save works, and writes the revoke above too.
+  // "Any app" this time.
   await rememberProviderB(app, anchor, "any");
   assertEq(JSON.stringify(await remembered()), JSON.stringify(["test.echo *"]), "remembered for any app");
-  assertEq(await evalOn(app, line.id, "shown"), false, "the line after a save that works");
 
   await openIntents();
   const row = "intents.choice.test.echo.*";

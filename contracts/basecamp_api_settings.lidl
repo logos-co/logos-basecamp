@@ -42,10 +42,10 @@ module basecamp_api_settings {
   ; requester ("*" for any app), requesterName, provider, providerName,
   ; createdAt} rows.
   method intentChoices() -> tstr
-  ; How many choices a restart brings back: gone from intentChoices, but still
-  ; in the profile because that couldn't be saved. Read after
-  ; intentChoicesChanged; 0 once a save works.
-  method intentChoicesComingBack() -> int
+  ; How many choices a restart changes, because that couldn't be saved: one
+  ; revoked comes back, a new one is gone, a replaced one is the old one again.
+  ; Read after intentChoicesChanged; 0 once a save works.
+  method intentChoicesUnsaved() -> int
 
   method openUserDirectory() -> bool
   method loadApp(name: tstr) -> bool
@@ -75,7 +75,8 @@ module basecamp_api_settings {
   ; Refused for a shell this Basecamp doesn't ship.
   method chooseShell(id: tstr) -> bool
   ; The chooser asks again: for one intent and requester ("*" for any app), or
-  ; for everything. Refused when nothing was remembered for them.
+  ; for everything. Refused when there is nothing to take out: not in the list,
+  ; nor, for everything, still in the profile (intentChoicesUnsaved).
   method revokeIntentChoice(intent: tstr, requester: tstr) -> bool
   method revokeAllIntentChoices() -> bool
 

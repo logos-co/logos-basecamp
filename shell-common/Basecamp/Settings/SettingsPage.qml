@@ -121,7 +121,7 @@ Item {
         savedTheme:            root.themes ? root.themes.saved : "dark"
         picture:               root.themes ? root.themes.picture : ""
         intentChoices:         root.settings.intentChoices
-        intentChoicesComingBack: root.settings.intentChoicesComingBack
+        intentChoicesUnsaved:  root.settings.intentChoicesUnsaved
 
         onOpenUserDirectoryRequested: if (!root.settings.openUserDirectory())
                                           view.reportOpenUserDirectoryFailed()

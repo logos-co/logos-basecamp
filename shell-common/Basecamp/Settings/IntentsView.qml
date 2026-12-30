@@ -18,9 +18,9 @@ Item {
     // Newest first: [{ intent, requester ("*" for any app), requesterName,
     // provider, providerName, createdAt }].
     property var choices: []
-    // How many choices a restart brings back: no longer in the list, but still
-    // in the profile, because that couldn't be saved.
-    property int comingBack: 0
+    // How many choices a restart changes, because that couldn't be saved: one
+    // revoked comes back, a new one is gone, a replaced one is the old one again.
+    property int unsaved: 0
 
     // The chooser asks again for this intent when `requester` asks ("*": any app).
     signal revokeRequested(string intent, string requester)
@@ -79,7 +79,8 @@ Item {
             objectName: "intents.revokeAll"
             Layout.alignment: Qt.AlignRight
             Layout.rightMargin: Theme.spacing.large
-            visible: !d.empty
+            // Also to save an emptied list again, when that failed.
+            visible: !d.empty || root.unsaved > 0
             text: qsTr("Revoke all")
             onClicked: revokeAllDialog.open()
         }
@@ -129,18 +130,18 @@ Item {
             }
         }
 
-        // A revoke the profile didn't take lasts only until Basecamp quits.
+        // A change the profile didn't take lasts only until Basecamp quits.
         LogosNotice {
             objectName: "intents.saveFailed"
             Layout.fillWidth: true
             Layout.leftMargin: Theme.spacing.large
             Layout.rightMargin: Theme.spacing.large
             severity: LogosNotice.Error
-            message: root.comingBack === 1
-                     ? qsTr("Couldn't save. 1 remembered choice comes back after a restart.")
-                     : qsTr("Couldn't save. %n remembered choices come back after a restart.", "",
-                            root.comingBack)
-            shown: root.comingBack > 0
+            message: root.unsaved === 1
+                     ? qsTr("Couldn't save. 1 change to remembered choices is lost after a restart.")
+                     : qsTr("Couldn't save. %n changes to remembered choices are lost after a restart.", "",
+                            root.unsaved)
+            shown: root.unsaved > 0
         }
     }
 

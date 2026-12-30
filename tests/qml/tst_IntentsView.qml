@@ -159,17 +159,17 @@ TestCase {
         tryVerify(() => findChild(view, "intents.empty").visible)
     }
 
-    // Revokes the rules file didn't take: Basecamp counts the choices a restart
-    // brings back, and the view says so under the list, for as long as any does.
-    function test_choices_that_come_back_are_said() {
+    // Changes the rules file didn't take: Basecamp counts the choices a restart
+    // changes, and the view says so under the list, for as long as there are any.
+    function test_changes_a_restart_loses_are_said() {
         const view = makeView(1200, twoChoices)
         const line = findChild(view, "intents.saveFailed")
         verify(line)
         verify(!line.shown)
 
-        view.comingBack = 1
+        view.unsaved = 1
         verify(line.shown)
-        compare(line.message, "Couldn't save. 1 remembered choice comes back after a restart.")
+        compare(line.message, "Couldn't save. 1 change to remembered choices is lost after a restart.")
         compare(line.severity, LogosNotice.Error)
         // Under the list, not over it.
         const list = findChild(view, "intents.list")
@@ -177,13 +177,32 @@ TestCase {
 
         // Revoke all leaves no list: the line stays.
         view.choices = []
-        view.comingBack = 3
+        view.unsaved = 3
         verify(findChild(view, "intents.empty").visible)
         verify(line.shown)
-        compare(line.message, "Couldn't save. 3 remembered choices come back after a restart.")
+        compare(line.message, "Couldn't save. 3 changes to remembered choices are lost after a restart.")
 
-        view.comingBack = 0
+        view.unsaved = 0
         verify(!line.shown)
+    }
+
+    // A list emptied but not saved: Revoke all is still there to save it
+    // again, and goes once that worked.
+    function test_an_unsaved_empty_list_can_be_saved_again() {
+        const view = makeView(1200, [])
+        const all = findChild(view, "intents.revokeAll")
+        verify(!all.visible)
+        view.unsaved = 1
+        verify(all.visible)
+        waitForRendering(view)
+        mouseClick(all)
+        const dialog = findChild(view, "intents.revokeAllConfirm")
+        tryVerify(() => dialog.opened)
+        mouseClick(findChild(view, "intents.revokeAllConfirm.confirm"))
+        compare(revokeAllSpy.count, 1)
+        tryVerify(() => !dialog.visible)
+        view.unsaved = 0
+        verify(!all.visible)
     }
 
     // At Settings' narrowest (a 390 px window leaves it about 290), on a
