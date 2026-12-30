@@ -12,6 +12,8 @@ A case does not read what another case left behind, and it can be moved to anoth
 
 **Own process.** Some effects cannot be rewound: the catalog stays fetched once a view has asked for it, Recently Closed stays populated once a dock has closed, and removing the default repository cannot be undone in CI without a network fetch. Putting it back fetches it, and a failed fetch leaves it gone. Those cases run in [`boot.mjs`](./boot.mjs), [`repositories-remove.mjs`](./repositories-remove.mjs) and [`repositories-restore.mjs`](./repositories-restore.mjs). Offscreen does not start the re-add process: there is no network, so that case would only skip. When a binary is configured (`--ci`, `--app`, or `local.mjs`), the runner starts a separate Basecamp on its own inspector port. `--ci` copies `LOGOS_USER_DIR`. A local launch copies `userDir` when one was set, and otherwise starts from an empty directory, not from an inherited `LOGOS_USER_DIR`. They are not registered on the shared session. With no binary, there is nothing to spawn, so they are skipped: removing the default repository cannot be undone on the app that is already up, and the boot cases only describe a process that just started.
 
+A group that needs something in the profile before Basecamp starts exports `seed(userDir)`, which writes it there.
+
 A test that writes session state and does not put it back does not belong on the shared session. Add it to an isolated group instead of extending `prepare` into a second cold start.
 
 ## Running

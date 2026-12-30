@@ -404,6 +404,10 @@ MainUIBackend::MainUIBackend(LogosAPI* logosAPI, ICoreRuntime* core,
     m_intentChoices->setOnChanged([settings = QPointer<SettingsService>(m_settings)]() {
         if (settings) settings->onIntentChoicesChanged();
     });
+    // Their apps' names come with the installed packages, read once the shell
+    // is up; an update can change one.
+    connect(m_packageCoordinator, &PackageCoordinator::installedPackagesRead,
+            m_settings, &SettingsService::onIntentChoicesChanged);
     connect(m_uiPluginManager, &UIPluginManager::uiModulesChanged,
             m_settings, &SettingsService::onAppsChanged);
     // Both managers can change the core modules; Qt coalesces the repaints.
