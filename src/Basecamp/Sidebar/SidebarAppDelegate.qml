@@ -86,6 +86,11 @@ AbstractButton {
             tileSize: d.tileSize
             dimOpacity: root.loaded ? 1.0 : 0.55
             visible: !root.loading
+
+            KeyboardMark {
+                at: root.visualFocus
+                radius: tile.radius + 2 * Theme.size.focusWidth
+            }
         }
 
         Item {

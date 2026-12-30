@@ -360,13 +360,18 @@ if(WIN32)
     target_link_libraries(tst_store_order PRIVATE Qt6::Core Qt6::Test LogosSdkQt::qt)
 endif()
 
-# 3c. Which app is in front, for Windows: tests/workspace_area_test.cpp and tests/plan_guards_test.cpp, as 3b.
+# 3c. Which app is in front, and which part of the window has the keyboard, for Windows: tests/workspace_area_test.cpp,
+# tests/window_parts_test.cpp and tests/plan_guards_test.cpp, as 3b.
 if(WIN32)
     find_package(Qt6 COMPONENTS QuickWidgets REQUIRED)
     find_package(LogosDesignSystem CONFIG REQUIRED)
     add_executable(tst_workspace_area ../workspace_area_test.cpp ../../src/WorkspaceArea.cpp ../../src/ShellDevQml.cpp)
     target_include_directories(tst_workspace_area PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../src" "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
     target_link_libraries(tst_workspace_area PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickWidgets Qt6::Test LcnQt::guard_widgets
+        Logos::DesignSystem)
+    add_executable(tst_window_parts ../window_parts_test.cpp ../../src/WindowParts.cpp ../../src/WorkspaceArea.cpp ../../src/ShellDevQml.cpp)
+    target_include_directories(tst_window_parts PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../src" "${CMAKE_CURRENT_SOURCE_DIR}/../../app")
+    target_link_libraries(tst_window_parts PRIVATE Qt6::Widgets Qt6::Quick Qt6::QuickWidgets Qt6::Test LcnQt::guard_widgets
         Logos::DesignSystem)
     add_executable(tst_plan_guards ../plan_guards_test.cpp)
     target_include_directories(tst_plan_guards PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../app")

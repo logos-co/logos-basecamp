@@ -25,6 +25,11 @@ AbstractButton {
         anchors.centerIn: parent
         source: BasecampIcons.workspace
         fillMode: Image.PreserveAspectFit
+
+        KeyboardMark {
+            at: root.visualFocus
+            radius: Theme.spacing.radiusLarge
+        }
     }
 
     contentItem: Item {

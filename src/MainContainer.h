@@ -69,6 +69,8 @@ private:
     bool isAbsent(const QString& app) const;
     void invokeOpenApp(const QString& name, const QString& repositoryUrl);
     void setupUi();
+    // The parts of the window, in the order that F6 goes to them (WindowParts): the page, with its tabs, and the sidebar.
+    QList<QWidget*> windowParts() const;
 
     QHBoxLayout* m_mainLayout;
 

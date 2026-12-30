@@ -51,6 +51,8 @@ public:
     QDockWidget* dockFor(const QString& moduleName) const { return m_docks.value(moduleName); }
     QString nameForWidget(QWidget* w) const;
     QQuickWidget* welcomePageWidget() const { return m_welcomeWidget; }
+    // What F6 goes to here (WindowParts): the app in front or the Welcome page, then the tabs; side by side each app.
+    QList<QWidget*> parts() const;
     // Front-most plugin dock's QQuickWidget, or nullptr if none is up.
     // Used by ShortcutBridge to reach dock plugin QML shortcuts.
     QQuickWidget* activeDockWidget() const;

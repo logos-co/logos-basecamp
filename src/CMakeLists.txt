@@ -53,6 +53,8 @@ set(SOURCES
     WorkspaceArea.cpp
     ShortcutBridge.h
     ShortcutBridge.cpp
+    WindowParts.h
+    WindowParts.cpp
     ShellDevQml.h
     ShellDevQml.cpp
     ThemeColours.h
@@ -118,6 +120,7 @@ qt_add_qml_module(basecamp_sidebar_qml
         Basecamp/Sidebar/SidebarAppDelegate.qml
         Basecamp/Sidebar/BrokenAppMarker.qml
         Basecamp/Sidebar/WaitingMark.qml
+        Basecamp/Sidebar/KeyboardMark.qml
 )
 
 # The words and rules both installer apps share, from basecamp-installer-common:

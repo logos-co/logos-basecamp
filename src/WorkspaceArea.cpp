@@ -718,13 +718,20 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
             QTabBar::tab:hover {
                 background: %2;
             }
+
+            QTabBar::tab:selected:focus {
+                color: %8;
+                border-bottom: 2px solid %8;
+                height: 18px;   /* as tall as before: the bar would cut the line off */
+            }
         )").arg(ThemeColours::css("background"),
                 ThemeColours::css("backgroundSecondary"),
                 ThemeColours::css("textSecondary"),
                 ThemeColours::css("backgroundSecondary", 0.6),
                 ThemeColours::css("textTertiary"))
             .arg(ThemeColours::metric("spacing.small"))
-            .arg(ThemeColours::metric("spacing.tiny")));
+            .arg(ThemeColours::metric("spacing.tiny"))
+            .arg(ThemeColours::css("text")));
     });
 
     connect(tabBar, &QTabBar::tabMoved, this, [this, tabBar](int from, int to) {
@@ -778,6 +785,18 @@ std::optional<QString> WorkspaceArea::appInFront() const
         if (const auto its = appInFrontOf(bar)) app = its;
     }
     return app;
+}
+
+QList<QWidget*> WorkspaceArea::parts() const
+{
+    const auto seen = [](const QWidget* w) { return w && !w->visibleRegion().isEmpty(); };   // Qt keeps the docks and bars that are behind
+    QList<QWidget*> all;
+    for (const QString& app : m_dockOrder)
+        if (QWidget* dock = m_docks.value(app); seen(dock)) all.append(dock);
+    if (all.isEmpty() && seen(m_welcomeWidget)) all.append(m_welcomeWidget);
+    for (QTabBar* bar : findChildren<QTabBar*>(Qt::FindDirectChildrenOnly))   // not those of an app
+        if (seen(bar)) all.append(bar);
+    return all;
 }
 
 // After a change that was no click on a tab: Qt says nothing when another tab comes to the front because the one before it was removed.

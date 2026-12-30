@@ -4,6 +4,7 @@
 #include "ShellDevQml.h"
 #include "ThemeColours.h"
 #include "ShortcutBridge.h"
+#include "WindowParts.h"
 #include <ThemeManager.h>
 #include <ThemeStore.h>
 #include "WorkspaceArea.h"
@@ -117,6 +118,8 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
                 [this](const QString&) { m_shortcutBridge->rebindDeferred(); });
     }
 
+    new WindowParts(this, [this] { return windowParts(); });
+
     // Subscribe to the host. These five arrive as IShellObserver virtual calls
     // rather than signals: a signal/slot connection would make both sides agree
     // on a metaobject, which is the coupling this boundary exists to avoid.
@@ -176,6 +179,15 @@ MainContainer::MainContainer(IShellHost* host, QWidget* parent)
     });
 
     qDebug() << "MainContainer created";
+}
+
+QList<QWidget*> MainContainer::windowParts() const
+{
+    if (m_onboardingWidget) return {m_onboardingWidget};   // it covers the window
+    QList<QWidget*> parts;
+    if (QWidget* page = m_contentStack->currentWidget()) parts = page == m_workspaceArea ? m_workspaceArea->parts() : QList<QWidget*>{page};
+    parts.append(m_sidebarWidget);
+    return parts;
 }
 
 // Connects to SidebarPanel's signals; runs again after each shell hot reload.

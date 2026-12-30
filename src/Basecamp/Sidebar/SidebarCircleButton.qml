@@ -28,6 +28,11 @@ AbstractButton {
     background: Rectangle {
         radius: width / 2
         color: root.hovered || root.checked ? Theme.palette.accentOrange: Theme.palette.surface
+
+        KeyboardMark {
+            at: root.visualFocus
+            radius: width / 2
+        }
     }
 
     contentItem: Item {

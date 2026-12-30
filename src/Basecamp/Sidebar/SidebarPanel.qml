@@ -110,6 +110,14 @@ Control {
             ScrollBar.vertical.policy: ScrollBar.AlwaysOff
 
             contentItem: Flickable {
+                id: appsView
+
+                // Tab can go to an app that is further down than the list shows.
+                function show(app: Item) {
+                    const top = app.mapToItem(contentItem, 0, 0).y
+                    contentY = Math.max(top + app.height - height, Math.min(top, contentY))
+                }
+
                 clip: true
                 contentWidth: width
                 contentHeight: appsColumn.implicitHeight
@@ -147,6 +155,7 @@ Control {
                             depBlockKind: modelData.depBlockKind || ""
                             onClicked: root.launchUIModule(modelData.name)
                             onTooltipRequested: (text, y) => root.tooltipRequested(text, y)
+                            onVisualFocusChanged: if (visualFocus) appsView.show(this)
                         }
                     }
 
@@ -174,6 +183,7 @@ Control {
                             depBlockKind: modelData.depBlockKind || ""
                             onClicked: root.launchUIModule(modelData.name)
                             onTooltipRequested: (text, y) => root.tooltipRequested(text, y)
+                            onVisualFocusChanged: if (visualFocus) appsView.show(this)
                         }
                     }
                 }

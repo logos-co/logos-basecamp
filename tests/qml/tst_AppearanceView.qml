@@ -300,6 +300,16 @@ TestCase {
         }
     }
 
+    // The only place where the way out of an app without a mouse is written down.
+    function test_keyboard_section_names_the_key() {
+        const view = makeView()
+        const text = findChild(view, "appearance.keyboard.description")
+        verify(text && text.visible)
+        verify(text.text.indexOf("Press F6 to") >= 0, text.text)
+        verify(text.text.indexOf(Qt.platform.os === "osx" ? "⇧F6" : "Shift+F6") >= 0, text.text)
+        verify(text.text.indexOf("%") < 0, "a key left unfilled")
+    }
+
     // The section is the only place the docked-layout shortcut is written down.
     function test_docked_layout_section_names_the_platform_shortcut() {
         const view = makeView()
