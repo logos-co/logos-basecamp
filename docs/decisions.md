@@ -686,6 +686,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     source it comes as Quit on macOS, Windows and from an X11 session manager, and elsewhere on Linux as SIGTERM to `logosd`.
   - **A Quit never comes as a close.** Qt closes every window before it quits, and drops the Quit when one stays visible. So the shell takes
     Qt's Quit for itself, and so does the program without a shell (`app/main.cpp`: `app-mock`, `app-stage2`), which ends its open sheets first.
+  - **A Quit that fails is taken back.** `logosd` ends Basecamp. When it refuses or gives no answer in 15 seconds, the window goes on: the icon is
+    there again, sheets open, the apps that were open show that they are stopped, and the person can quit once more. Until then the X takes the
+    window away without asking, and nothing opens.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
     as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
     open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.

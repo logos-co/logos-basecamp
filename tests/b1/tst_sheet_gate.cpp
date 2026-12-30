@@ -278,6 +278,21 @@ private slots:
         QCOMPARE(onTheScreen(*m_window), QStringList());   // it went with the window
     }
 
+    // A Quit that logosd did not answer: what waited comes with the window, and the window hides as ever.
+    void afterAQuitThatFailed() {
+        QSignalSpy hidden(m_gate.get(), &SheetGate::hiddenChanged);
+        m_gate->stop();
+        m_gate->openForApp(sheet(QStringLiteral("confirm")), [] { QFAIL("refused, although there is an icon"); });
+        QTest::qWait(50);
+        QCOMPARE(onTheScreen(*m_window), QStringList());
+        m_gate->goOn();
+        QTRY_COMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("confirm")});
+        named(QStringLiteral("confirm"))->reject();
+        theX();
+        QCOMPARE(hidden.size(), 1);
+        QVERIFY(m_gate->isHidden());
+    }
+
     // A Quit of the program without a shell: what is open ends, and nothing comes after it.
     void aQuitClosesWhatIsOpen() {
         auto* files = sheet(QStringLiteral("files"));

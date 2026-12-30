@@ -69,6 +69,9 @@ public:
     // In place of the first show(): the window comes with restoreWindow(). `told`: the person had heard that an app waits.
     void startHidden(bool told);
 
+    // The quit handler's Quit has failed: the icon comes back, and the X and the sheets work again.
+    void goOn();
+
     // A Quit of a program without a quit handler, before its event loop ends: no sheet stays open, and the window goes.
     void endForQuit();
 

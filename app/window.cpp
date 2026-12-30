@@ -548,7 +548,7 @@ void Window::closeEvent(QCloseEvent *event)
 {
     event->ignore();
     // A sheet that has just been made may not hold the X back yet, and would then be left alone on the screen.
-    if (m_sheets->isBusy() || m_sheets->isStopped())
+    if (m_sheets->isBusy())
         return;
 #ifdef Q_OS_MAC
     // In full screen, close only exits full screen (Discord-style); do not hide
@@ -558,7 +558,8 @@ void Window::closeEvent(QCloseEvent *event)
     }
     hideWindow();   // a program that stays in the Dock without a window is the custom there
 #else
-    if (logos::dialogs::HidingDialog::wasShown(LogosBasecampPaths::baseDirectory())) hideWindow();
+    // While Basecamp quits no sheet comes, and nobody needs to hear that it goes on.
+    if (m_sheets->isStopped() || logos::dialogs::HidingDialog::wasShown(LogosBasecampPaths::baseDirectory())) hideWindow();
     else explainHiding();
 #endif
 }
@@ -645,6 +646,15 @@ void Window::iconActivated(QSystemTrayIcon::ActivationReason reason)
     if (reason != QSystemTrayIcon::Context && reason != QSystemTrayIcon::Unknown)
         restoreWindow();
 #endif
+}
+
+void Window::goOn()
+{
+    if (m_trayIcon)
+        m_trayIcon->show();
+    m_sheets->goOn();
+    if (isVisible()) m_sheets->windowShown();
+    else m_sheets->windowHidden();
 }
 
 void Window::endForQuit()

@@ -82,6 +82,11 @@ void SheetGate::stop() {
     m_watch.stop();
 }
 
+void SheetGate::goOn() {
+    m_stopped = false;
+    lookSoon();
+}
+
 void SheetGate::closeOpen() {
     for (const QPointer<QDialog>& p : QList(m_open))
         if (p && p->isVisible()) p->reject();

@@ -46,6 +46,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -574,6 +575,28 @@ void testFormBManagedVsExternalQuitWire() {
     std::cout << "[PASS] testFormBManagedVsExternalQuitWire\n";
 }
 
+// One Quit at a time, and the next one once logosd has not done it. Nobody is on this socket.
+void testAQuitThatFailedCanBeAskedAgain() {
+    logos::shell::ShellRuntimeAdapter adapter({}, "/nowhere/logosctl.sock", "managed");
+    int failed = 0;
+    int stopped = 0;   // a view that goes meanwhile is told of once Basecamp goes on
+    QObject::connect(&adapter, &logos::shell::ShellRuntimeAdapter::quitFailed, [&failed] { ++failed; });
+    for (int n = 1; n <= 2; ++n) {
+        adapter.requestQuit({});
+        adapter.requestQuit({});
+        adapter.whenNotQuitting(&adapter, [&stopped] { ++stopped; });
+        assert(adapter.quitRequested() && failed == n - 1 && stopped == 2 * (n - 1));
+        for (int i = 0; failed < n && i < 2000; ++i) {
+            QCoreApplication::processEvents();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        assert(failed == n && !adapter.quitRequested() && stopped == 2 * n - 1);
+        adapter.whenNotQuitting(&adapter, [&stopped] { ++stopped; });
+        assert(stopped == 2 * n);
+    }
+    std::cout << "[PASS] testAQuitThatFailedCanBeAskedAgain\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -585,6 +608,7 @@ int main(int argc, char** argv) {
     testFormBTrustedDialogKeyboardIsolation();
     testFormBViewManagerLifecycleAndG1109();
     testFormBManagedVsExternalQuitWire();
+    testAQuitThatFailedCanBeAskedAgain();
 
     std::cout << "tst_form_b_trusted_dialog: ALL PASSED\n";
     return 0;

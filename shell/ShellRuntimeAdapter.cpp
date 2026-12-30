@@ -3,6 +3,7 @@
 #include "../app/lcn/WindowRestart.h"
 #include "../app/lcn/WorkerThreads.h"
 
+#include <QCoreApplication>
 #include <QDebug>
 #include <QFile>
 #include <QMetaObject>
@@ -537,10 +538,21 @@ void ShellRuntimeAdapter::requestQuit(const QStringList& openViewInstances) {
 void ShellRuntimeAdapter::finishQuitOffThread() {
     const std::string sock = m_ctl.socketPath();
     const QuitAction action = selectQuitAction(isManagedMode(), m_useFormBGroup);
-    logos::lcn::workers::start([sock, action, shell = m_names.present("shell")]() {
+    QPointer<ShellRuntimeAdapter> self(this);
+    logos::lcn::workers::start([self, sock, action, shell = m_names.present("shell")]() {
         logos::lcn::DaemonCtlClient ctl(sock);
-        (void)executeQuitAction(action, ctl, shell);
+        if (executeQuitAction(action, ctl, shell)) return;
+        QMetaObject::invokeMethod(qApp, [self]() {
+            if (!self) return;
+            self->m_quitInProgress.store(false, std::memory_order_release);
+            emit self->quitFailed();
+        }, Qt::QueuedConnection);
     });
+}
+
+void ShellRuntimeAdapter::whenNotQuitting(QObject* who, std::function<void()> then) {
+    if (!quitRequested()) then();
+    else connect(this, &ShellRuntimeAdapter::quitFailed, who, std::move(then), Qt::SingleShotConnection);
 }
 
 void ShellRuntimeAdapter::queryUiGroupAsync(

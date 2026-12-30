@@ -175,9 +175,13 @@ public:
     //   2. Managed mode (Form A & Form B) -> sends `shutdown_runtime` directly on `logosctl.sock`.
     //   3. External/Remote Form B -> leaves `logosd` running and sends `stop-group("ui")`.
     //   4. External/Remote Form A -> leaves `logosd` running and sends `stop_module("shell")`.
+    // One at a time. quitFailed() tells of one that logosd refused or did not answer, and the next one is asked for again.
     void requestQuit(const QStringList& openViewInstances);
+    // At once, or, while Basecamp quits, when that has failed.
+    void whenNotQuitting(QObject* who, std::function<void()> then);
 
 signals:
+    void quitFailed();
     void localRuntimeIdResolved(const QString& runtimeId);
     void modulesUpdated();
     void moduleStateEvent(const QString& instanceId, const QString& state);

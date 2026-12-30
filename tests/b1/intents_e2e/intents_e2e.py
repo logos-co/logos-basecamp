@@ -664,6 +664,18 @@ class Admissions:
         self.server.close()
 
 
+class Mute(Admissions):
+    """The same place, and nobody there ever gets an answer."""
+
+    def accept(self):
+        held = []
+        while True:
+            try:
+                held.append(self.server.accept())
+            except OSError:
+                return
+
+
 def window_group():
     return next(g for g in must("group", "ls")["groups"] if g["name"] == "ui")
 
@@ -1634,6 +1646,31 @@ def test():
         def _():
             person.press(with_window(), ["ctrl+q"])
             has_ended("Ctrl+Q")
+            assert "did not end Basecamp at the Quit" not in shell_log()
+            ended_in_order(started_again)
+
+        @step("a Quit that logosd does not answer: the X takes the window away all the same; then Basecamp goes on, and can be quit again")
+        def _():
+            with_window()
+            close_the_window()
+            basecamp()
+            show_probe()
+            kept, panel = SESS + "/window-hidden", f'showing the stopped panel for "{PROBE_APP}"'
+            before = shell_log().count(panel)
+            with Mute():
+                person.press(until(5, "the window", main_window)[0], ["ctrl+q"])
+                time.sleep(1)
+                person.close(main_window()[0])
+                until(5, "the window goes", lambda: not main_window())
+                time.sleep(3)   # the app is stopped; logosctl has no answer here either
+                assert not os.path.exists(kept), "a window that quits is kept as a hidden one"
+                assert shell_log().count(panel) == before, "a tab that says at a Quit that its app is stopped"
+                until(60, "Basecamp goes on, with its window hidden", lambda: os.path.exists(kept), every=0.5)
+            until(5, "the stopped app says so in its tab", lambda: shell_log().count(panel) == before + 1)
+            assert not runs(PROBE_VIEW), modules()
+            basecamp()
+            person.press(until(5, "the window is back", main_window)[0], ["ctrl+q"])
+            has_ended("the second Ctrl+Q")
             ended_in_order(started_again)
 
     @step("the end of the computer's session ends Basecamp, with its window hidden too, and the next start shows the window")

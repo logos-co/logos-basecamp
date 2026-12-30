@@ -321,7 +321,7 @@ private:
     void onUnmounted(const QString& mod, const QString& inst) {
         if (mod != m_viewModule || inst != m_viewInstance || !m_loaded) return;
         m_loaded = false;
-        if (m_runtime && !m_runtime->quitRequested()) emit surfaceCrashed(m_appName, 0);
+        if (m_runtime) m_runtime->whenNotQuitting(this, [this] { if (!m_loaded) emit surfaceCrashed(m_appName, 0); });
     }
 
     void attachWidget(QWidget* w) {
@@ -765,7 +765,7 @@ private:
         detachSurfaceSynchronously();
         if (!m_loaded) return;
         m_loaded = false;
-        if (m_runtime && !m_runtime->quitRequested()) emit surfaceCrashed(m_appName, 0);
+        if (m_runtime) m_runtime->whenNotQuitting(this, [this] { if (!m_loaded) emit surfaceCrashed(m_appName, 0); });
     }
 
     void attachWidget(QWidget* w) {
@@ -931,6 +931,15 @@ public:
         if (m_runtime) {
             m_runtime->requestQuit(openInstances);
         }
+    }
+
+    // logosd has refused the Quit or did not answer it. Whoever quit has a window again that hides at its X, and can quit again.
+    void quitFailed() {
+        if (m_stopping.load(std::memory_order_acquire) || !m_window) return;
+        qWarning() << "basecamp_shell: logosd did not end Basecamp at the Quit, so Basecamp goes on";
+        m_quitting.store(false, std::memory_order_release);
+        m_window->goOn();
+        keepHidden(m_window->sheets()->isHidden(), m_window->sheets()->hasTold());
     }
 
     // Handles a `basecamp://` link on the Qt GUI thread strictly via `LinkUrlInbox` ->
@@ -1489,12 +1498,12 @@ private:
             updateConsentForeground();
         };
         connect(m_window->sheets(), &logos::dialogs::SheetGate::hiddenChanged, this, [this, frontChanged](bool hidden) {
-            if (isQuitting()) return;
+            if (isQuitting() || !m_window) return;
             keepHidden(hidden, m_window->sheets()->hasTold());
             frontChanged();
         });
         connect(m_window->sheets(), &logos::dialogs::SheetGate::tell, this, [this]() {
-            if (m_window->sheets()->isHidden()) keepHidden(true, true);
+            if (m_window && m_window->sheets()->isHidden()) keepHidden(true, true);
         });
         if (m_window->backend()) {
             connect(m_consent.get(), &logos::lcn::ConsentPromptService::waitingAppsChanged, m_window->backend(),
@@ -1506,6 +1515,7 @@ private:
         // 6. Start async S1 Runtime Control event subscriptions (`logos.runtime_control.*`)
         //    and keep `PackageCoordinator` Q5 app inventory synced with live Runtime changes.
         if (m_runtime) {
+            connect(m_runtime.get(), &ShellRuntimeAdapter::quitFailed, this, &ShellWindowController::quitFailed);
             connect(m_runtime.get(), &ShellRuntimeAdapter::modulesUpdated,
                     this, [this]() {
                         if (!m_window || !m_window->backend() || m_stopping.load(std::memory_order_acquire)) return;
