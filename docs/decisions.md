@@ -755,3 +755,16 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   X and under Wayland, and compares the pictures: red before. Under Wayland it goes from the app to the shell's page and back by keys alone.
   `window_parts_test` goes round with F6, with an app that keeps every key as on Linux and with one as on macOS and Windows. `tst_link_activation` and `b2-e2e-test` hold the names that are handed on.
 - **Status:** built.
+
+### G1485: Basecamp and its apps have their icons on Linux
+- **Kind:** IMPL · **Specs:** none · **With:** `logos-design-system`, which draws them; `logos-qt-host`'s `docs/VIEW-KIT.md`, for who makes an app.
+- **Why:** on Linux every icon was missing, in the sidebar, on buttons and tabs, in the search and in the apps, and so was an app's own picture.
+  `lcn-qt-host` draws every window there by Qt Quick's software renderer. That one leaves out every effect without a word, and the design
+  system draws its icons by an effect. The builds of the new core have it since 2026-12-18; 0.4.2 sets no renderer.
+- **Decision.** `logos-design-system` is locked with its cure, here and in `logos-qt-host`: with the software renderer an icon is painted in its
+  colour without an effect, an app's picture is shown as it is, and a card goes without its shadow. With a graphics card nothing changes. Apps
+  have the controls from the host, so no app has to be built again.
+- **Limits:** on Linux an app's own picture has square corners and a card no shadow, and icons are brighter than elsewhere: the effect darkens
+  the colour by the gray of the icon's file, and without it the colour is as named. An app that draws by an effect of its own shows nothing there.
+- **Verification:** the design system's tests run a second time with the software renderer, and one reads the colours of what is drawn: red before.
+- **Status:** built.
