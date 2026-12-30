@@ -3,6 +3,9 @@
 // PackageCoordinator and the sheets are the window's own; intents_module is played.
 #include "MainUIBackend.h"
 #include "PackageCoordinator.h"
+#include "ShellSections.h"
+#include "UIPluginManager.h"
+#include "UIPluginPresenter.h"
 #include "dialogs/TrustedDialogUtil.h"
 #include "dialogs/TrustedDialogsController.h"
 #include "dialogs/TrustedInstallDialog.h"
@@ -367,6 +370,30 @@ private slots:
         QVERIFY2(m_module->answers.first().last().contains(QLatin1String("\"approved\":true")), qUtf8Printable(m_module->answers.first().last()));
         QTRY_COMPARE(sheets().size(), 0);
         QVERIFY(shown<TrustedNoticeDialog>().isEmpty());
+    }
+
+    // Once its request is answered, a person is brought back to the app that asked, if they are still at the app that answered: the one
+    // in the workspace's front tab, whatever was asked for since and never got a tab.
+    void theWayBackGoesByTheAppInTheFrontTab()
+    {
+        int section = ShellSection::Workspace;
+        const UIPluginPresenter presenter(m_window->uiPluginManager(), [&section] { return section; });
+        const QString provider = QStringLiteral("wallet_ui"), absent = QStringLiteral("absent_app");
+        m_window->setWorkspaceApp(provider);
+        QVERIFY(presenter.isAppFrontmost(provider));
+        m_window->onAppLauncherClicked(absent);
+        QCOMPARE(m_window->currentVisibleApp(), absent);
+        QVERIFY(presenter.isAppFrontmost(provider));
+        QVERIFY(!presenter.isAppFrontmost(absent));
+
+        section = ShellSection::PackageManager;
+        QVERIFY(presenter.isAppFrontmost(QStringLiteral("package_manager_ui")));
+        QVERIFY(!presenter.isAppFrontmost(provider));
+        section = ShellSection::Settings;
+        QVERIFY(!presenter.isAppFrontmost(provider));
+        section = ShellSection::Workspace;
+        m_window->setWorkspaceApp({});   // the welcome page
+        QVERIFY(!presenter.isAppFrontmost({}));
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.

@@ -1,7 +1,7 @@
 // What stops a confirmation going ahead on what it wasn't planned over: a
 // read of the installed packages that failed (FreshReads), a plan approved
 // for later whose packages or their dependents changed since (PlanBasis),
-// and which app is on screen (isFrontmost, appInFront). From basecamp#578's review.
+// and which app is on screen (appInFront). From basecamp#578's review.
 
 #include "utils/FreshReads.h"
 #include "utils/Frontmost.h"
@@ -76,21 +76,6 @@ private slots:
         // One gone is no news to the person.
         dependents["lib"] = {};
         QCOMPARE(planbasis::changed(basis, release, dependentsOf), QString());
-    }
-
-    // A section app is on screen when its section is, whatever workspace app
-    // was shown last. It used to need to be that app too, so App Manager's
-    // section never counted as App Manager being on screen.
-    void aSectionAppIsFrontmostWhenItsSectionIs()
-    {
-        const int workspace = 0, apps = 1;
-        QVERIFY(isFrontmost("app_manager_ui", apps, apps, workspace, "wallet_ui"));
-        QVERIFY(isFrontmost("app_manager_ui", apps, apps, workspace, ""));
-        QVERIFY(!isFrontmost("app_manager_ui", apps, workspace, workspace, "app_manager_ui"));
-        QVERIFY(isFrontmost("wallet_ui", -1, workspace, workspace, "wallet_ui"));
-        QVERIFY(!isFrontmost("wallet_ui", -1, apps, workspace, "wallet_ui"));
-        QVERIFY(!isFrontmost("wallet_ui", -1, workspace, workspace, "chat_ui"));
-        QVERIFY(!isFrontmost("", -1, workspace, workspace, ""));
     }
 
     // A question for a secret waits until its app is on screen. The app whose view came last used to count as that, also behind

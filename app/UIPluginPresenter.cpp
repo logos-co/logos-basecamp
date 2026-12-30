@@ -1,6 +1,5 @@
 #include "UIPluginPresenter.h"
 
-#include "ShellSections.h"
 #include "UIPluginManager.h"
 #include "utils/Frontmost.h"
 
@@ -35,20 +34,16 @@ void UIPluginPresenter::presentApp(const QString& appName)
     m_uiPluginManager->activateApp(appName);
 }
 
-// BEING THE CURRENT APP AND BEING ON SCREEN ARE DIFFERENT QUESTIONS.
-// currentVisibleApp is not cleared when the user switches to Settings — the
-// sidebar deliberately keeps highlighting the app they were last in — so the
-// name check alone would report a backgrounded app as frontmost and let a
-// request drag someone out of Settings.
+// The app in front, as it decides who may ask for a file or a secret (Frontmost.h). Not the app that was asked for last, which the
+// sidebar marks: that one may have no tab, and it stays marked in the settings.
 bool UIPluginPresenter::isAppFrontmost(const QString& appName) const
 {
     // No provider means we cannot tell which section is up. Answer false: the
     // only thing this gates is a navigation, and declining to move is the safe
     // direction.
-    if (!m_uiPluginManager || !m_sectionProvider)
+    if (!m_uiPluginManager || !m_sectionProvider || appName.isEmpty())
         return false;
-    return logos::isFrontmost(appName, m_uiPluginManager->sectionOfApp(appName), m_sectionProvider(),
-                              ShellSection::Workspace, m_uiPluginManager->currentVisibleApp());
+    return logos::appInFront(m_sectionProvider(), m_uiPluginManager->workspaceApp()) == appName;
 }
 
 bool UIPluginPresenter::anyDialogOpen() const
