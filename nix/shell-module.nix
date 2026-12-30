@@ -57,6 +57,7 @@ stdenv.mkDerivation {
   ] ++ pkgs.lib.optionals withFormAWayland [
     pkgs.qt6.qtwayland
     pkgs.wayland
+    pkgs.libxkbcommon
   ];
 
   dontStrip = true;

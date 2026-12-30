@@ -132,6 +132,9 @@ void testDaemonConfigPolicy() {
             assert(env && env->is(Kind::Array));
             assert(arrayHasText(*env, "LD_LIBRARY_PATH"));
             assert(arrayHasText(*env, "QT_FORCE_STDERR_LOGGING"));
+            // [G1484] The keyboard's data, and nothing that X would load code from.
+            assert(arrayHasText(*env, "XKB_CONFIG_ROOT") && arrayHasText(*env, "XLOCALEDIR") && arrayHasText(*env, "LC_CTYPE"));
+            assert(!arrayHasText(*env, "XLOCALELIBDIR"));
             // [B1A-R5] Never forward plugin-hijack / view-widening vars.
             assert(!arrayHasText(*env, "QT_QPA_PLATFORMTHEME"));
             assert(!arrayHasText(*env, "QT_PLUGIN_PATH"));

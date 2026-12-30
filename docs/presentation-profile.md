@@ -11,7 +11,7 @@ deployment owes for "any selected presentation profile and its platform integrat
 
 ## 1. The selection [G1179]
 
-- **Profile:** `qt-host.presentation.1`, defined in `logos-qt-host`'s `docs/PRESENTATION-PROFILE.md` (cited below
+- **Profile:** `qt-host.presentation.2`, defined in `logos-qt-host`'s `docs/PRESENTATION-PROFILE.md` (cited below
   as "the profile"). It is not a Logos profile: none is assigned for presentation [SPEC BCP l.346], and it grants
   nothing [SPEC BCP l.524-526].
 - **The embedder** is the module `basecamp_shell`: the window, the app list, the Package Manager and App Manager
@@ -79,9 +79,11 @@ deployment owes for "any selected presentation profile and its platform integrat
 Basecamp ships two coexisting Linux builds:
 
 - **Form A (default: `#app`, `#bin-bundle-dir`, `#bin-appimage`):**
-  - The shell's `lcn-qt-host` runs `FormACompositor`: an embedded Wayland server offering only the six globals listed
-    by the profile's Form A (`wl_compositor`, `wl_shm`, `xdg_wm_base`, `wl_seat`, `wl_output`, `wl_subcompositor`),
-    no clipboard, no drag and drop, and the first toplevel only.
+  - The shell's `lcn-qt-host` runs `FormACompositor`: an embedded Wayland server offering only the seven globals listed
+    by the profile's Form A (`wl_compositor`, `wl_shm`, `xdg_wm_base`, `wl_seat`, `wl_output`, `wl_subcompositor`,
+    `lcn_view_keyboard_v1`), no clipboard, no drag and drop, and the first toplevel only.
+  - The shell works out each key by the person's own keyboard, dead keys and the Compose key too, and hands a view the
+    keys of its own focus only [G1484].
   - Each view runs in its own `lcn-qt-view-host` process under `sandbox` placement (Landlock ABI >= 3 + seccomp).
     The Runtime sets up the `"surface"` socketpair between the view and `basecamp_shell` from protected configuration
     naming the two modules, so the shell learns which instance a surface belongs to from the Runtime.

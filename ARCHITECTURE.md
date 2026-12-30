@@ -1,6 +1,6 @@
 # Logos Basecamp Architecture
 
-Logos Basecamp is a modular Qt 6 desktop shell built directly on `logos-core-nim`, `logosd-nim`, and `logos-qt-host` under the `qt-host.presentation.1` presentation profile. Every component — the shell itself, every application's view, every application's backend, every companion service, and every protocol node — is a Logos Core module governed by `logosd`'s Runtime Control, Module Loader, and Capability Authority.
+Logos Basecamp is a modular Qt 6 desktop shell built directly on `logos-core-nim`, `logosd-nim`, and `logos-qt-host` under the `qt-host.presentation.2` presentation profile. Every component — the shell itself, every application's view, every application's backend, every companion service, and every protocol node — is a Logos Core module governed by `logosd`'s Runtime Control, Module Loader, and Capability Authority.
 
 ---
 
@@ -207,7 +207,7 @@ Step-by-step composition lifecycle when the user opens an app:
 
 ## 3. Presentation Forms: Form A vs. Form B
 
-Basecamp implements the `qt-host.presentation.1` profile in two forms. Linux builds support **both** forms as coexisting flake outputs: **Form A** is the default for maximum view isolation, while **Form B** provides a zero-Wayland single-process UI build matching macOS and Windows.
+Basecamp implements the `qt-host.presentation.2` profile in two forms. Linux builds support **both** forms as coexisting flake outputs: **Form A** is the default for maximum view isolation, while **Form B** provides a zero-Wayland single-process UI build matching macOS and Windows.
 
 ### Platform Comparison Matrix
 
@@ -233,10 +233,10 @@ In Form A, each app view runs in a dedicated, Widgets-free, sandboxed `lcn-qt-vi
 2. **Exact-Slice Control Channel Protocol (`FORM-A-CHANNEL.md`):**
    - Framing is a 4-byte big-endian length `1 <= L <= 65536` followed by RFC 8949 §4.2.1 deterministic CBOR.
    - `SCM_RIGHTS` file descriptors travel strictly **Embedder -> View** (at most 1 fd on `welcome`, `pick_ok`, or `save_ok`, attached exclusively at byte offset 0 of the 4-byte length header). Any descriptor sent by a view causes immediate descriptor cleanup and channel teardown.
-   - Handshake: the view sends `hello { versions: [1] }` within a 10 s deadline; the embedder creates an anonymous `socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC)`, attaches `sv[0]` to `FormACompositor` (`wl_client_create`), and returns `welcome { version: 1 }` carrying `SCM_RIGHTS(sv[1])`.
+   - Handshake: the view sends `hello { versions: [2] }` within a 10 s deadline; the embedder creates an anonymous `socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC)`, attaches `sv[0]` to `FormACompositor` (`wl_client_create`), and returns `welcome { version: 2 }` carrying `SCM_RIGHTS(sv[1])`.
    - Runtime frames: `active`, `density`, 2 s `ping`/`pong` liveness watchdog, Powerbox file pick/save (`pick_req`/`pick_ok`/`pick_err`/`pick_close`, `save_req`/`save_ok`/`save_err`/`save_done`/`save_failed`/`save_commit_ok`/`save_commit_err`), and orderly `withdraw`/`withdraw_ack` (500 ms wall-clock deadline before `_MODULE_destroy` tears down QML).
 3. **Compositor Confinement:**
-   - `FormACompositor` (`LcnQt::embed`) exposes only the six minimal Wayland globals (`wl_compositor`, `wl_shm`, `xdg_wm_base`, `wl_seat`, `wl_output`, `wl_subcompositor`), software rendering with a `wl_shm` `SIGBUS` guard, first toplevel only, no clipboard, no drag-and-drop, and automatic Wayland keyboard focus revocation whenever a shell trusted dialog opens. Right-clicks (`BTN_RIGHT`) forward to `WaylandViewSurface::handlePointerButton`, which opens in-view `Popup.Item` menus (`Logos.ViewKit`).
+   - `FormACompositor` (`LcnQt::embed`) exposes only the seven minimal Wayland globals (`wl_compositor`, `wl_shm`, `xdg_wm_base`, `wl_seat`, `wl_output`, `wl_subcompositor`, and `lcn_view_keyboard_v1`, by which a view hears the keys of its own focus and can send nothing, `G1484`), software rendering with a `wl_shm` `SIGBUS` guard, first toplevel only, no clipboard, no drag-and-drop, and automatic Wayland keyboard focus revocation whenever a shell trusted dialog opens. Right-clicks (`BTN_RIGHT`) forward to `WaylandViewSurface::handlePointerButton`, which opens in-view `Popup.Item` menus (`Logos.ViewKit`).
 
 ### 3.2 Form B (Shared `"ui"` Host Group — macOS, Windows, & Linux `#app-form-b`)
 
@@ -262,7 +262,7 @@ In Form B, `basecamp_shell`, built-in views (`package_manager_ui_view`, `app_man
 
 ## 4. How "UI as a Module" Is Materialized
 
-Under `qt-host.presentation.1`, a UI app is not a host-loaded Qt plugin or an ad-hoc directory of QML files. It is a signed, multi-module **LGX v1** package declaring two Logos Core modules:
+Under `qt-host.presentation.2`, a UI app is not a host-loaded Qt plugin or an ad-hoc directory of QML files. It is a signed, multi-module **LGX v1** package declaring two Logos Core modules:
 
 ```text
 <app>.lgx  (zero Qt6 store paths in closure)

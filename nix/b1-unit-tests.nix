@@ -55,6 +55,7 @@ stdenv.mkDerivation {
   ] ++ pkgs.lib.optionals isLinux [
     pkgs.qt6.qtwayland
     pkgs.wayland
+    pkgs.libxkbcommon
   ];
 
   dontUseCmakeConfigure = true;

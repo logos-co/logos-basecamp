@@ -235,13 +235,10 @@ jobs:
 
       # The host libraries are the list's packages (nix/host-libraries.txt), not what the image happens to carry.
       - name: What the start check needs from the runner, and the list's packages
-        env:
-          ARCH: ${{ matrix.arch }}
         run: |
-          mapfile -t libs < <(awk -v a="${ARCH%%-*}" '{ sub(/#.*/, "") } NF == 0 { next } $1 == "run-time" { print $2; next }
-            NF == 2 || $3 == a { print $2 }' nix/host-libraries.txt | sort -u)
+          mapfile -t packages < <(scripts/linux-floor-check.sh --packages)
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fuse3 xvfb xdotool weston binutils python3 "${libs[@]}"
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
 
       - name: The AppImage on Ubuntu 26.04
         run: |
@@ -256,6 +253,7 @@ jobs:
           path: |
             ${{ runner.temp }}/floor/*.log
             ${{ runner.temp }}/floor/*.txt
+            ${{ runner.temp }}/floor/pictures/*
             ${{ runner.temp }}/floor/home/**/*.log
 
   macos:

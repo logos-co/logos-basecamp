@@ -151,6 +151,7 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
   export QT_FORCE_STDERR_LOGGING=1
   export XKB_CONFIG_ROOT="${pkgs.xkeyboard_config}/share/X11/xkb"   # as the AppImage's start script does
   export XLOCALEDIR="${pkgs.xorg.libX11}/share/X11/locale"   # as the launcher does where the machine has it
+  export LANG=pt_BR.UTF-8
   export QML_IMPORT_PATH=""
   export QML2_IMPORT_PATH=""
   export LOGOS_NO_SCHEME_REGISTER=1
@@ -231,11 +232,11 @@ pkgs.runCommand "logos-basecamp-b2-e2e-test" {
 
   QT_HOST_PID=$(find_pids_by_exe "$BUNDLE/bin/lcn-qt-host" | head -n 1 || true)
   test -n "$QT_HOST_PID" || { echo "FAIL: lcn-qt-host not running!"; exit 1; }
-  # What the AppImage's start script says of the keyboard files has to reach the shell's host. The library's own place for them is in
-  # the Nix store: on any other machine the shell has no layout to give to a view, and that ends the view.
-  for v in "XKB_CONFIG_ROOT=$XKB_CONFIG_ROOT" "XLOCALEDIR=$XLOCALEDIR"; do
+  # What the AppImage's start script says of the keyboard files has to reach the shell's host, since the library's own place for them is in
+  # the Nix store. And the person's language, which says what a dead key makes of a letter [G1484].
+  for v in "XKB_CONFIG_ROOT=$XKB_CONFIG_ROOT" "XLOCALEDIR=$XLOCALEDIR" "LC_CTYPE=pt_BR.UTF-8"; do
     tr '\0' '\n' < "/proc/$QT_HOST_PID/environ" | grep -qxF "$v" || {
-      echo "FAIL: the shell's host does not know where the keyboard files are: $v"; exit 1; }
+      echo "FAIL: the shell's host does not know of the person's keyboard: $v"; exit 1; }
   done
 
   # Verify built-in Q5 modules & companions are registered in the live daemon!

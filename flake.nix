@@ -417,7 +417,7 @@
           appDeliveryDemo = logos-delivery-demo.packages.${system}.default;
           appBlockchainUi = logos-blockchain-ui.packages.${system}.default;
           appOpenmetricsUi = openmetrics-ui.packages.${system}.default;
-          # [B2 Wave 3, G1280] Multi-module Q5 `qt-host.presentation.1` `.lgx` packages (`app-lgx`).
+          # [B2 Wave 3, G1280] Multi-module Q5 `qt-host.presentation.2` `.lgx` packages (`app-lgx`).
           appPackageManagerUiQ5 = logos-package-manager-ui.packages.${system}.app-lgx;
           appAppManagerUiQ5 = logos-app-manager-ui.packages.${system}.app-lgx;
           appStorageUiQ5 = logos-storage-ui.packages.${system}.app-lgx;

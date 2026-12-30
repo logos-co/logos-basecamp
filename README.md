@@ -2,7 +2,7 @@
 
 Logos Basecamp is the desktop application shell for the Logos modular platform (`logos-core-nim`, `logosd-nim`, and `logos-qt-host`). Every shell screen, application view, application backend, companion service, and protocol node runs as a Logos Core module governed by `logosd`'s Runtime Control, Module Loader, and Capability Authority.
 
-For the full architecture — process topology, **Form A** vs. **Form B**, how **"UI as a module"** (`qt-host.presentation.1`) is materialized, and how **`Backend <-> View Module (QmlAdapter / Logos.View 1.0) <-> QML`** communicate — see [**`ARCHITECTURE.md`**](ARCHITECTURE.md).
+For the full architecture — process topology, **Form A** vs. **Form B**, how **"UI as a module"** (`qt-host.presentation.2`) is materialized, and how **`Backend <-> View Module (QmlAdapter / Logos.View 1.0) <-> QML`** communicate — see [**`ARCHITECTURE.md`**](ARCHITECTURE.md).
 
 ---
 
@@ -187,10 +187,10 @@ nix build '.#logos-qt-mcp' -o ./result-mcp
 
 ## Documentation
 
-- [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Full architecture, Form A & Form B, "UI as a module" (`qt-host.presentation.1`), and `Backend <-> View Module <-> QML` communication.
+- [**`ARCHITECTURE.md`**](ARCHITECTURE.md) — Full architecture, Form A & Form B, "UI as a module" (`qt-host.presentation.2`), and `Backend <-> View Module <-> QML` communication.
 - [**`TESTING.md`**](TESTING.md) — One-command full-stack launcher (`scripts/run-full-stack.sh`), manual build/install steps for all 8 Q5 apps and protocol modules, and automated CI gates.
 - [**`docs/running-logos-core-nim.md`**](docs/running-logos-core-nim.md) — Step-by-step build, launch, `lcn-node` integration, Testnet v0.4 peering, and troubleshooting guide.
-- [**`docs/presentation-profile.md`**](docs/presentation-profile.md) — Normative `qt-host.presentation.1` platform integration, trusted dialogs, host-group trade-offs, and security limits.
+- [**`docs/presentation-profile.md`**](docs/presentation-profile.md) — Normative `qt-host.presentation.2` platform integration, trusted dialogs, host-group trade-offs, and security limits.
 - [**`docs/app-to-app-intents.md`**](docs/app-to-app-intents.md) — Capability-based app-to-app intents and `basecamp://` deep-link rules.
 - [**`docs/spec.md`**](docs/spec.md) & [**`docs/project.md`**](docs/project.md) — Functional specification and repository/module layout.
 - [**`docs/index.md`**](docs/index.md) — Documentation index.

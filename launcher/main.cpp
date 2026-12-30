@@ -1722,6 +1722,15 @@ static int startBasecamp(const std::vector<std::string>& args) {
         if (std::error_code none; envOr("XLOCALEDIR", "").empty() && fs::is_directory("/usr/share/X11/locale", none))
             ::setenv("XLOCALEDIR", "/usr/share/X11/locale", 1);
         daemonEnvAllow.push_back("XLOCALEDIR");
+        // Which of these tables: by the language of the person's letters, as `setlocale` finds it. Not the whole of LANG: numbers and dates
+        // in the window are as they were.
+        for (const char* name : {"LC_ALL", "LC_CTYPE", "LANG"}) {
+            const std::string language = envOr(name, "");
+            if (language.empty()) continue;
+            ::setenv("LC_CTYPE", language.c_str(), 1);
+            break;
+        }
+        daemonEnvAllow.push_back("LC_CTYPE");
 #endif
 #endif
         std::string spawnErr;

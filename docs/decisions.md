@@ -726,3 +726,32 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   menu, and has apps ask with an icon and without. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
   windows, and needs nobody logged in. `shutdown-test` quits the program without a shell in every way, and closes its window.
 - **Status:** built.
+
+### G1484: On Linux, Basecamp and its apps type by the person's own keyboard
+- **Kind:** IMPL · **Specs:** none · **With:** `logos-qt-host`'s G1484, which says how, and amends its G1068.
+- **Why:** on a German keyboard ö was `;` and z was y in Basecamp and in every app, and nobody could type `@`. Qt's Wayland compositor, which
+  the shell has for the views, worked out every key of the program again by the US layout. The published builds of the new core have it on
+  Linux; 0.4.2 has no such compositor, and macOS and Windows have none.
+- **Decision.**
+  - **`logos-qt-host` is locked with its cure:** the shell keeps its keys as the desktop gives them, works out each key of a view itself, and
+    hands it over by an interface of ours that has events only (profile 2). The views' hosts get no settings, as before.
+  - **The person's language reaches the shell's host as `LC_CTYPE`,** which the launcher works out of `LC_ALL`, `LC_CTYPE` and `LANG`. It says what a
+    dead key makes of a letter: ´ and c are `ç` in Brazil and `ć` in Germany. It is for letters only, so numbers and dates are as they were.
+  - **`XLOCALEDIR` is handed on, `XLOCALELIBDIR` never:** X loads code from the second.
+  - **F6 takes the keyboard to the next part of the window, Shift+F6 to the one before,** on every system: from the app to its tab, to the
+    sidebar and back, as browsers and desktops have it. On Linux an app keeps Tab for its own fields, so nobody could leave one without a
+    mouse; on macOS and Windows Tab leaves it after its last item. The shell takes F6 at its window, before any app and any shortcut: no app
+    can keep a person in. Settings → Appearance names it, and `logos-qt-host`'s `docs/VIEW-KIT.md` says to app makers that it is taken. The
+    sidebar and the tab show where the keyboard is.
+- **Limits:**
+  - Nothing that needs an input method (Japanese, Chinese, Korean and others) can be typed on Linux. An app's fields take none. Under X the
+    shell's own fields take none either: tried with IBus, which the launcher does not name to the shell (`QT_IM_MODULE`). Not tried under Wayland.
+  - A shortcut of an app whose sign needs Shift, such as Ctrl and + on a US keyboard, does nothing. Ctrl and + of the number block works.
+  - Where the language's data is not installed, the shell's own fields take the US table for dead keys, and an app's fields the right one.
+  - On macOS Tab stops at the sidebar's buttons only with "Keyboard navigation" in System Settings, as in every program there.
+- **To know:** a secret that somebody typed on another keyboard before this, in a preview on Linux, is the text that the US layout made of the
+  keys. The same keys give another text now.
+- **Verification:** `linux-floor-check.sh` types one text on a German keyboard and on a US one, by other keys, into the shell and into an app, under
+  X and under Wayland, and compares the pictures: red before. Under Wayland it goes from the app to the shell's page and back by keys alone.
+  `window_parts_test` goes round with F6, with an app that keeps every key as on Linux and with one as on macOS and Windows. `tst_link_activation` and `b2-e2e-test` hold the names that are handed on.
+- **Status:** built.

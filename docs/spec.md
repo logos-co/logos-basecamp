@@ -3,7 +3,7 @@
 ## Overall Description
 
 Logos Basecamp is the desktop application shell for the Logos modular platform, built on `logos-core-nim`, `logosd`,
-and `logos-qt-host` under the `qt-host.presentation.1` presentation profile.
+and `logos-qt-host` under the `qt-host.presentation.2` presentation profile.
 
 Every runtime component in Basecamp — the shell itself (`basecamp_shell`), every app's UI (`<app>_view`), every app's
 backend (`<app>_backend`), and every protocol/system service — is a Logos module managed by `logosd` and executed in
@@ -55,7 +55,7 @@ Basecamp has a single runtime unit: the **Logos module**, supervised by `logosd`
    `logos-module-host` (`sandbox` placement on Linux and macOS; `process` placement on Windows). All inter-module RPC
    and event streams use deterministic CBOR over Runtime-enforced capability grants (`Option A2`).
 3. **View modules (`<app>_view`)**: Thin format-1 native stubs plus declarative QML resources verified against
-   `qt-host.presentation.1`. At runtime, `lcn_qml_adapter` loads the QML into a guarded `QQmlEngine`, exposes the
+   `qt-host.presentation.2`. At runtime, `lcn_qml_adapter` loads the QML into a guarded `QQmlEngine`, exposes the
    contract-generated `Backend` and `Host` objects (`Logos.View 1.0`), and renders into the shell via Form A or Form B.
 
 ### Navigation Model

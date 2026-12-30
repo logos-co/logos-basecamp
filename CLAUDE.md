@@ -1,7 +1,7 @@
 # Logos Basecamp — Developer Guide
 
 Logos Basecamp is a Qt 6.12.1 / C++20 desktop shell on `logos-core-nim`, `logosd`, and `logos-qt-host` under the
-`qt-host.presentation.1` presentation profile. For the complete architecture (Form A vs. Form B, "UI as a module",
+`qt-host.presentation.2` presentation profile. For the complete architecture (Form A vs. Form B, "UI as a module",
 Q5 `.lgx` bundles, and `Backend <-> View Module <-> QML` interfaces), see [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Building & Running
@@ -168,7 +168,7 @@ Prefer high-level tools (`qml_find_and_click`, `qml_find_by_type`, `qml_find_by_
 - [TESTING.md](TESTING.md) — Full-stack launcher (`scripts/run-full-stack.sh`), manual setup steps, and test gates
 - [README.md](README.md) — Quick start, CLI flags, builds, bundles, and bundled Q5 apps
 - [docs/running-logos-core-nim.md](docs/running-logos-core-nim.md) — Full runbook (Managed/External/Remote, devnet & live Testnet)
-- [docs/presentation-profile.md](docs/presentation-profile.md) — `qt-host.presentation.1` integration and platform limits
+- [docs/presentation-profile.md](docs/presentation-profile.md) — `qt-host.presentation.2` integration and platform limits
 - [docs/app-to-app-intents.md](docs/app-to-app-intents.md) — `intents_module` presenter, `StoreOrder`, and `basecamp://` links
 - [docs/project.md](docs/project.md) — Directory map, flake inputs, and verification matrix
 - [docs/spec.md](docs/spec.md) — Product specification

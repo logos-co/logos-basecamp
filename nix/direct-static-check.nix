@@ -61,6 +61,7 @@ stdenv.mkDerivation {
     pkgs.qt6.qtdeclarative
     pkgs.qt6.qtwayland
     pkgs.wayland
+    pkgs.libxkbcommon
     pkgs.icu
     logosSdkCpp
     logosViewModule
