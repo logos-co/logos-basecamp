@@ -74,9 +74,13 @@ namespace {
 
 // Qt's file dialog says "File not found" in an event loop of its own, in a box on the stack that is the dialog's child. When the
 // window goes meanwhile, it deletes that box, and the program ends with it. So the shell says it first, and without a loop.
+// Qt asks before it deletes a file in the same way. This dialog only chooses what is there: it renames, deletes and makes nothing.
 class OpenDialog final : public QFileDialog {
 public:
-    using QFileDialog::QFileDialog;
+    OpenDialog(QWidget* parent, const QString& title, const QString& filter = {}) : QFileDialog(parent, title, QString(), filter)
+    {
+        setOption(QFileDialog::ReadOnly);
+    }
 
 protected:
     void accept() override
@@ -1817,8 +1821,7 @@ bool MainUIBackend::openUserDirectory() const
 
 void MainUIBackend::chooseThemeFile()
 {
-    auto* dialog = new OpenDialog(QApplication::activeWindow(), tr("Choose a theme file"), QString(),
-                                   tr("Logos theme (*.json)"));
+    auto* dialog = new OpenDialog(QApplication::activeWindow(), tr("Choose a theme file"), tr("Logos theme (*.json)"));
     dialog->setObjectName(QStringLiteral("appearance.fileDialog"));
     dialog->setFileMode(QFileDialog::ExistingFile);
     dialog->setAcceptMode(QFileDialog::AcceptOpen);

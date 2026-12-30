@@ -22,6 +22,7 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMetaMethod>
 #include <QPointer>
@@ -32,6 +33,8 @@
 #include <QTest>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
+#include <QTreeView>
 
 #include <memory>
 
@@ -448,6 +451,31 @@ private slots:
         QVERIFY(dialog->isVisible());   // to choose again
         window.reset();
         QVERIFY(!dialog && !box);
+    }
+
+    // They choose what is there. Qt's "Delete" would ask in an event loop too.
+    void itsFileDialogsChangeNothing_data() { aFileThatIsNotThereIsSaidWithoutALoop_data(); }
+    void itsFileDialogsChangeNothing()
+    {
+        QFETCH(bool, folder);
+        QTemporaryDir place;
+        QVERIFY(QDir(place.path()).mkdir(QStringLiteral("one")));
+        folder ? m_window->chooseOfflineCatalogue() : m_window->chooseThemeFile();
+        const std::unique_ptr<QFileDialog> dialog(shown<QFileDialog>().value(0));
+        QVERIFY(dialog);
+        dialog->setDirectory(place.path());
+        dialog->setViewMode(QFileDialog::Detail);
+        QVERIFY(!dialog->findChild<QToolButton*>(QStringLiteral("newFolderButton"))->isEnabled());
+        auto* files = dialog->findChild<QTreeView*>(QStringLiteral("treeView"));
+        QTRY_COMPARE(files->model()->rowCount(files->rootIndex()), 1);
+        files->setCurrentIndex(files->model()->index(0, 0, files->rootIndex()));
+        emit files->customContextMenuRequested(files->visualRect(files->currentIndex()).center());
+        const auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        QVERIFY(menu);
+        QStringList on;
+        for (const QAction* action : menu->actions())
+            if (action->isEnabled() && !action->isSeparator() && !action->isCheckable()) on << action->text();
+        QCOMPARE(on, QStringList());
     }
 
     // Each plan of an uninstall has its request's id, that for several packages too, which only an app in the shell asks for.
