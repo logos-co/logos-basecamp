@@ -363,6 +363,10 @@ Section "Uninstall"
         IntOp $Tries $Tries - 1
         Sleep 250
     ${LoopUntil} $Tries == 0
+    ${If} $Tries == 0
+        !insertmacro SayInLog "A shortcut of ${APPNAME} was still held by another program, and stays. It leads to nothing, and can be deleted."
+        DetailPrint "A shortcut of ${APPNAME} was still held by another program, and stays."
+    ${EndIf}
     RMDir /r "$INSTDIR"
     ; The folders above that the setup program made go as well, from the lowest
     ; to the highest, while nothing is in them: RMDir without /r removes no other.
