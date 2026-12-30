@@ -226,7 +226,7 @@ TrustedInstallDialog::TrustedInstallDialog(const InstallDialogSpec& spec,
         accept();
     });
 
-    m_trustAndConfirmBtn = new QPushButton(QStringLiteral("Trust & %1").arg(verb), this);
+    m_trustAndConfirmBtn = new QPushButton(QStringLiteral("Trust && %1").arg(verb), this);   // one "&" would make Alt+Space this yes
     m_trustAndConfirmBtn->setObjectName(QStringLiteral("trustedInstallTrustAndConfirm"));
     m_trustAndConfirmBtn->setAutoDefault(false);
     m_trustAndConfirmBtn->setDefault(false);

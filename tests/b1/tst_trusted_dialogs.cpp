@@ -634,7 +634,7 @@ void testASheetsFirstMoment() {
     {
         TrustedInstallDialog sheet(install, &parent, &table);
         auto* trustAndInstall = sheet.findChild<QPushButton*>(QStringLiteral("trustedInstallTrustAndConfirm"));
-        assert(trustAndInstall);
+        assert(trustAndInstall && trustAndInstall->text() == QStringLiteral("Trust && Install"));   // shown with one "&"
         QList<bool> yes;
         QObject::connect(&sheet, &TrustedInstallDialog::confirmed, [&yes](const QString&, bool trust) { yes << trust; });
         const auto say = [&sheet](std::initializer_list<const char*> what) {
