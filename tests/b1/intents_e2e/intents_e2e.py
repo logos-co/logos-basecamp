@@ -1763,7 +1763,10 @@ def test():
     if not WINDOWS:   # Windows has no such key
         @step("Ctrl+Q ends Basecamp")
         def _():
-            person.press(with_window(), ["ctrl+q"])
+            window, start = with_window(), time.monotonic()
+            person.press(window, ["ctrl+q"])
+            until(10, "the window goes", lambda: not main_window(), every=0.05)
+            soon("the window's end", start)
             has_ended("Ctrl+Q")
             assert "did not end Basecamp at the Quit" not in shell_log()
             ended_in_order(started_again)
