@@ -346,19 +346,25 @@ private slots:
         QCOMPARE(marks, (QList<bool>{true, false}));
         QCOMPARE(hidden.count(), 0);
 
-        // The X before they come: hidden as ever, which says once more that somebody waits. The window alone brings nothing.
+        // The X before they come: hidden as ever. The window alone brings nothing, and whoever has been told is not told again.
         m_gate->stop();
         m_gate->goOn(false);
         asks("first");
         theX();
         QCOMPARE(hidden.count(), 1);
         asks("second");
-        QCOMPARE(tells.count(), 3);
+        QCOMPARE(tells.count(), 2);
         back();
         QTest::qWait(50);
         QCOMPARE(onTheScreen(*m_window), QStringList());
         comes();
+        QCOMPARE(tells.count(), 2);
+        theX();   // and the next time is a new one
+        asks("third");
         QCOMPARE(tells.count(), 3);
+        back();
+        QTRY_COMPARE(onTheScreen(*m_window), QStringList{QStringLiteral("third")});
+        named(QStringLiteral("third"))->reject();
 
         // Without an icon nothing opens either; an app waits for as long as the window is there, and is refused after the X.
         m_icon = false;

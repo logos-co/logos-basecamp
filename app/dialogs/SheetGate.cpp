@@ -70,7 +70,7 @@ void SheetGate::windowHidden(bool told) {
     if (m_hidden) return;
     if (!m_stopped) {
         m_hidden = true;
-        m_told = told;
+        m_told = told || (m_alone && m_told);   // whoever is not there has heard it once, whatever becomes of the window meanwhile
         emit hiddenChanged(true);
     }
     for (const QPointer<QDialog>& p : QList(m_open))
@@ -81,7 +81,8 @@ void SheetGate::windowHidden(bool told) {
 void SheetGate::windowShown() {
     if (m_stopped) return;
     if (m_hidden) {
-        m_hidden = m_told = false;
+        m_hidden = false;
+        m_told = m_alone && m_told;
         emit hiddenChanged(false);
     }
     lookSoon();   // the window is not on the screen before its show() is over

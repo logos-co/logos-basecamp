@@ -698,14 +698,17 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     back, also when the person closed it meanwhile or put it into the taskbar: the icon is there again, sheets open, and apps that were stopped
     show it. A `logosd` that stands still does a Quit once it goes on, though the person has read that there was none. So the
     shell first asks it for its `daemon-info`, and stops the apps and sends the Quit only after the answer. Before every sheet that waited comes one of the shell's own, "Basecamp could not quit", with "Keep open" (the default, Esc) and
-    "Try again". A new Quit ends it. Until then the X takes the window away without asking, and nothing opens. What `logosd` said while
-    Basecamp was quitting is not lost: the shell takes it then.
+    "Try again". A new Quit ends it. While Basecamp quits, the X takes the window away without asking, and nothing opens. What `logosd` said
+    meanwhile is not lost: the shell takes it once the Quit has failed.
+    *Known limit:* a `logosd` that stands still just after that answer. The stops of the apps have no end of their own on this side, so the
+    Quit then neither goes on nor fails, and the window itself can stand still until `logosd` goes on: core's host side waits without a time
+    limit for the answer to the call that prepares a stop.
   - **A window that comes back so does not take the keys.** It can be many seconds after the Quit, and the person may be typing in another program,
     where Return means something else than "Keep open". When Basecamp is not the program in front, its window comes without the keys and asks
     to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps. On Linux
     a window that is in the taskbar stays there and asks, and the sheet comes when the person does: on X the window manager gives the keys to a
     window that leaves the taskbar (openbox does), Qt asks for them for every modal sheet, and on Wayland Qt hears of no taskbar. Until the person
-    comes nothing else opens either. An app that asks meanwhile has the icon's mark and its one message as with a hidden window, and its
+    comes no other sheet opens by itself either. An app that asks meanwhile has the icon's mark and one message as with a hidden window, and its
     question waits for the same 30 minutes; the person reads first what became of their Quit. On Windows a maximised window that
     was closed meanwhile comes back in its normal size.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken

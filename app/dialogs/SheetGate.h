@@ -52,8 +52,8 @@ public:
     // Basecamp ends: nothing opens any more, and nobody hears of the window. Before the window is taken down, which closes its sheets.
     // Whatever leaves the window usable still goes when the window does.
     void stop();
-    // It did not end after all. While nobody is there to read that, nothing opens, and of an app that asks the person is told as of a hidden
-    // window, until it goes on again with them.
+    // It did not end after all. While nobody is there to read that, no sheet that came to the gate opens, and of an app that asks the person is
+    // told as of a hidden window, until it goes on again with them.
     void goOn(bool somebodyIsThere = true);
     bool isStopped() const { return m_stopped; }
 
@@ -75,7 +75,7 @@ signals:
     void hiddenChanged(bool hidden);
     // An app waits and the person does not see the window, or no longer. For the icon's mark.
     void appWaits(bool waits);
-    // The one message for each time that the window is hidden.
+    // The one message for each time that the person does not see the window.
     void tell();
     // The window is hidden, and nothing can say that an app waits.
     void nobodyToTell();
