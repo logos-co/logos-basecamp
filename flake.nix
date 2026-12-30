@@ -947,6 +947,8 @@ PY
           phase5-e2e-test = phase5E2ETest;
         }
         // lib.optionalAttrs pkgs.stdenv.isLinux {
+          # Every way to quit the program without a shell (`app-mock`, `app-stage2`), and that the X is none of them [G1483].
+          shutdown-test = import ./nix/shutdown-test.nix { inherit pkgs src logosQtMcp; appPkg = appInspector; };
           # [G1202] The Linux floor, Ubuntu 26.04: the gate over what ships, its controls, and the step's test.
           glibc-gate = import ./nix/glibc-gate.nix { inherit pkgs; bundle = binBundleDir; };
           glibc-gate-negative = import ./nix/glibc-gate.nix {
@@ -1554,6 +1556,7 @@ PY
         offline-catalogue-e2e-test = self.packages.${system}.offline-catalogue-e2e-test;
         intents-e2e-test = self.packages.${system}.intents-e2e-test;
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
+        shutdown-test = self.packages.${system}.shutdown-test;
         launcher-end-test = self.packages.${system}.launcher-end-test;
         launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
         launcher-waits-test = self.packages.${system}.launcher-waits-test;

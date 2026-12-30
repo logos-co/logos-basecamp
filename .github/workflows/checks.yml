@@ -170,6 +170,10 @@ jobs:
           .#glibc-gate-form-b .#host-sonames-gate-form-b .#no-wayland-gate-form-b .#qml-debugger-test
           .#checks.${{ matrix.arch }}.bin-bundle-dir-form-b .#checks.${{ matrix.arch }}.bin-appimage-form-b
 
+      - name: Every way to quit the program without a shell
+        if: ${{ !cancelled() }}
+        run: nix build --no-link -L .#shutdown-test
+
   appimage:
     needs: plan
     if: needs.plan.outputs.appimage != '[]'

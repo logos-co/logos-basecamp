@@ -543,6 +543,7 @@ void Window::setIcon(bool appWaits)
     m_appWaitsAction->setVisible(appWaits);
 }
 
+// The X, and never a Quit: the shell takes Qt's Quit for itself, and so does app/main.cpp.
 void Window::closeEvent(QCloseEvent *event)
 {
     event->ignore();
@@ -644,6 +645,14 @@ void Window::iconActivated(QSystemTrayIcon::ActivationReason reason)
     if (reason != QSystemTrayIcon::Context && reason != QSystemTrayIcon::Unknown)
         restoreWindow();
 #endif
+}
+
+void Window::endForQuit()
+{
+    m_sheets->stop();
+    if (m_trustedDialogs) m_trustedDialogs->closeAll();
+    m_sheets->closeOpen();
+    hide();
 }
 
 void Window::quitApplication()

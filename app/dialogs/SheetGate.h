@@ -48,6 +48,8 @@ public:
     void look();
     // Basecamp ends: nothing opens any more, and nobody hears of the window. Before the window is taken down, which closes its sheets.
     void stop();
+    // Ends the sheets that are on the screen, unanswered. For a Quit that ends the event loop before the window goes.
+    void closeOpen();
     bool isStopped() const { return m_stopped; }
 
     // How many secrets wait. They have a queue of their own, since each waits for its app too.

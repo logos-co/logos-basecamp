@@ -104,6 +104,23 @@ static void installUnixSignalHandlers(QApplication& app)
 #endif
 
 namespace {
+// Qt closes every window before it quits, and drops the Quit when one stays visible. The window takes a close for the X, which
+// hides it or asks first [G1483]. So a Quit ends the event loop here, whoever sent it: a menu, a key, a signal, the system.
+class QuitsWithoutClosing final : public QObject {
+public:
+    explicit QuitsWithoutClosing(Window* window) : QObject(window), m_window(window) { qApp->installEventFilter(this); }
+    bool eventFilter(QObject* to, QEvent* event) override
+    {
+        if (to != qApp || event->type() != QEvent::Quit) return false;
+        m_window->endForQuit();
+        QCoreApplication::exit(0);
+        return true;
+    }
+
+private:
+    Window* const m_window;
+};
+
 // How long a quit waits for the threads beside the window (WorkerThreads.h): a package change, or a list that is being read.
 constexpr int kQuitWorkerWaitMs = 120000;
 }  // namespace
@@ -627,6 +644,7 @@ int main(int argc, char* argv[])
     auto mainWindow = std::make_unique<Window>(core.get(), hostProfile, intentsHost.release());
     if (windowWidth > 0 || windowHeight > 0)
         mainWindow->setLaunchSize(windowWidth, windowHeight);
+    new QuitsWithoutClosing(mainWindow.get());
     mainWindow->show();
 
     if (hostProfile.registerUrlScheme && !SchemeRegistrar::registerScheme()) {

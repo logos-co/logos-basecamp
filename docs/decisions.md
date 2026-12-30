@@ -678,10 +678,12 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
 ### G1483: The X hides the window, and Basecamp goes on
 - **Kind:** IMPL · **Specs:** none.
 - **Why:** the owner decided so on 2026-12-30, for every system. It had been so before: from `0505668e` (2026-12-18) on the shell took the X
-  for a Quit, and the test that knew better (`tests/shutdown-tests.mjs`) is in no check since the move to the new core.
+  for a Quit, and the test that knew better (`tests/shutdown-tests.mjs`) was in no check since the move to the new core.
 - **Decision.** The shell leaves the window's close to the window (`Window::closeEvent`), which hides it, with an icon or without one.
   - **Quit stays Quit:** in the icon's menu and the app's, Ctrl+Q, Cmd+Q and the Dock. So does the end of the computer's session: by Qt's
     source it comes as Quit on macOS, Windows and from an X11 session manager, and elsewhere on Linux as SIGTERM to `logosd`.
+  - **A Quit never comes as a close.** Qt closes every window before it quits, and drops the Quit when one stays visible. So the shell takes
+    Qt's Quit for itself, and so does the program without a shell (`app/main.cpp`: `app-mock`, `app-stage2`), which ends its open sheets first.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
     as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
     open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.
@@ -713,5 +715,5 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   the managers' requests; `tst_SidebarWaiting.qml`. `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends
   the session while it is hidden, and ends its process while it is hidden. On Linux it clicks the icon in a panel, its message, and Quit in its
   menu, and has apps ask with an icon and without. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
-  windows, and needs nobody logged in.
+  windows, and needs nobody logged in. `shutdown-test` quits the program without a shell in every way, and closes its window.
 - **Status:** built.

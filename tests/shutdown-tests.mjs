@@ -15,6 +15,8 @@
 //   - SIGINT   (Ctrl+C from a terminal launch)
 //   - Linux only: Ctrl+Q QShortcut wired to Window::quitApplication
 //   - macOS only: Quit QAction (QuitRole) wired to Window::quitApplication
+//   - Linux only: the same while the first X's sheet is open, and that sheet's own Quit
+//   - and the window's close, which is no quit
 //
 // Usage:
 //   node tests/shutdown-tests.mjs <app-binary>
@@ -252,6 +254,37 @@ results.push(await runTest("Window.close() does not quit; app keeps running (tra
     );
   }
 }));
+
+// The first X asks before the window goes (once for each user folder, not on macOS). A Quit may not be taken for an X then either.
+async function firstXsSheet() {
+  const inspector = new Inspector();
+  await inspector.connect();
+  const win = await findByObjectName(inspector, "logosMainWindow");
+  if (!win) throw new Error("Window objectName=logosMainWindow not found");
+  await inspector.send("callMethod", { objectId: win.id, method: "close" });
+  await new Promise((r) => setTimeout(r, 1000));
+  const sheet = await findByObjectName(inspector, "hidingDialog");
+  if (!sheet) throw new Error("the first X opens no sheet");
+  return inspector;
+}
+
+if (process.platform !== "darwin") {
+  results.push(await runTest("SIGTERM quits while the first X's sheet is open", async (child) => {
+    (await firstXsSheet()).disconnect();
+    child.kill("SIGTERM");
+    await assertCleanTeardown(child);
+  }));
+
+  results.push(await runTest("Quit Basecamp in the first X's sheet quits", async (child) => {
+    const inspector = await firstXsSheet();
+    const button = await findByObjectName(inspector, "hidingQuitButton");
+    if (!button) throw new Error("the sheet has no button hidingQuitButton");
+    const res = await inspector.send("callMethod", { objectId: button.id, method: "click" });
+    inspector.disconnect();
+    if (res.error) throw new Error(`callMethod(click) failed: ${res.error}`);
+    await assertCleanTeardown(child);
+  }));
+}
 
 // Tray "Quit" action: must terminate the process. Same wiring as ⌘Q on mac
 // / Ctrl+Q on Linux, but a distinct connection worth guarding.

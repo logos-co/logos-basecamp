@@ -69,6 +69,9 @@ public:
     // In place of the first show(): the window comes with restoreWindow(). `told`: the person had heard that an app waits.
     void startHidden(bool told);
 
+    // A Quit of a program without a quit handler, before its event loop ends: no sheet stays open, and the window goes.
+    void endForQuit();
+
     // The size to open at and grow back to, before show(); a dimension <= 0
     // keeps the current one. A plain resize() before show() is undone by the
     // first fit, which restores m_desiredSize.
