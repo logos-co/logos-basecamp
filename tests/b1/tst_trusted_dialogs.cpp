@@ -630,6 +630,21 @@ void testASheetsFirstMoment() {
         }
     }
 
+    // The question for a secret has its OK off until something was typed, so it is not in the list above. Its Cancel counts at once too.
+    for (const bool byKey : {false, true}) {
+        const LongMoment moment;
+        ConsentPromptDialog sheet(ConsentPromptViewModel{}, &parent, &table);
+        sheet.open();
+        QKeyEvent letter(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+        QApplication::sendEvent(sheet.primaryInput(), &letter);
+        settle();
+        assert(sheet.okButton()->isEnabled() && !takesYes(&sheet));
+        click(sheet.okButton());
+        assert(sheet.isVisible());
+        byKey ? key(sheet.cancelButton(), Qt::Key_Escape) : click(sheet.cancelButton());
+        assert(!sheet.isVisible() && sheet.result() == QDialog::Rejected);
+    }
+
     // The sheet to install has its own rule for its buttons, by the verdict on the publisher, which comes while it is open.
     {
         TrustedInstallDialog sheet(install, &parent, &table);

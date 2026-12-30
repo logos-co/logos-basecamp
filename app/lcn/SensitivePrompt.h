@@ -15,6 +15,9 @@ namespace logos::lcn {
 
 // C++-owned sensitive passphrase entry & transmission ([BC-C10], IFC l.380, BCP l.399).
 //
+// Of the older start only (`app-stage2`) and never in the shell module, whose question for a secret is ConsentPromptDialog
+// (shell-single-image-gate, check 6).
+//
 // Passphrases NEVER pass through QML's V4 JavaScript garbage-collected string heap:
 // when a UI app submits a `basecamp.sensitive.prompt` / `promptSensitive` intent,
 // Basecamp presents a native C++ password dialog (never QML TextField), encodes the
