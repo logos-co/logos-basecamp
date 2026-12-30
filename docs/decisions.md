@@ -701,7 +701,9 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
     Basecamp was quitting is not lost: the shell takes it then.
   - **A window that comes back so does not take the keys.** It can be 45 seconds after the Quit, and the person may be typing in another program,
     where Return means something else than "Keep open". When Basecamp is not the program in front, its window comes without the keys and asks
-    to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps.
+    to be looked at, as the system does that: a button in the taskbar that blinks, an icon in the Dock that jumps. Two things that it costs:
+    on Windows a maximised window that was closed meanwhile comes back in its normal size, and on Wayland, where Qt hears of no taskbar, a
+    window stays in it and only asks.
   - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
     as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
     open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.

@@ -678,14 +678,21 @@ void Window::goOn()
         restoreWindow();
     } else {
         showWithoutTheKeys(this, true);
+        // In the taskbar it is a visible one to Qt, whose way out of there takes the keys on Windows and on X. Hidden first, it comes by
+        // show(), which reads the property. On Wayland Qt hears of no taskbar, and a window that another one covers looks the same to it:
+        // there it stays where it is, and asks to be looked at.
+        if (isMinimized()) {
 #ifndef Q_OS_MAC
-        // In the taskbar it is a visible one to Qt, whose way out of there takes the keys on Windows and is no more than a wish elsewhere.
-        // Hidden first, it comes by show() alone, which reads the property.
-        if (!isWindowShown())
             hide();
 #endif
-        if (isMinimized())
+#ifdef Q_OS_LINUX
+            // On X the state's change alone asks for the window, and with the time of the person's last key. This show() has it say "no
+            // keys" before, and brings nothing on the screen yet.
+            show();
+            hide();
+#endif
             setWindowState(windowState() & ~Qt::WindowMinimized);
+        }
         show();
 #ifdef Q_OS_MAC
         macDeminiaturize(this);   // as in restoreWindow(); alone it puts no program in front
