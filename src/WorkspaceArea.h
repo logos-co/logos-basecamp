@@ -91,8 +91,8 @@ private:
     void tellAppInFront();
     void setActiveApp(QString name);
     void clearWelcomeSearch();
-    QString moduleNameForTabText(const QString& tabText) const;
-    bool isWelcomeTab(const QTabBar* tabBar, int index) const;
+    static bool isTabOf(const QDockWidget* dock, const QTabBar* tabBar, int index);
+    QString appOfTab(const QTabBar* tabBar, int index) const;
 
     void placeDockInGrid(QDockWidget* dock, int gridIndex);
 

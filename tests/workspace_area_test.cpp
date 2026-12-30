@@ -124,9 +124,9 @@ void toggleLayoutMode(WorkspaceArea& ws)
 }
 
 // A workspace with apps, and the one that is in front: what `activeAppChanged` said last, or nobody once that one is closed, as
-// UIPluginManager keeps it.
+// UIPluginManager keeps it. The apps' tabs are named after them, or all `label`.
 struct AppInFront {
-    AppInFront(WorkspaceArea& workspace, const QStringList& apps) : ws(workspace)
+    AppInFront(WorkspaceArea& workspace, const QStringList& apps, const QString& label = {}) : ws(workspace)
     {
         QObject::connect(&ws, &WorkspaceArea::activeAppChanged, &ws, [this](const QString& app) { name = app; });
         ws.resize(1200, 700);
@@ -136,7 +136,7 @@ struct AppInFront {
             auto* w = new QWidget;
             w->setFocusPolicy(Qt::StrongFocus);   // as the widgets of the apps' views
             widgets.insert(app, w);
-            ws.addPluginDock(w, app, "App " + app);
+            ws.addPluginDock(w, app, label.isEmpty() ? "App " + app : label);
             settle();
             name = app;                           // the host says it when an app is opened
         }
@@ -147,6 +147,29 @@ struct AppInFront {
         ws.removePluginDock(app);
         if (name == app) name.clear();
         settle();
+    }
+    // The app that a person sees, by its widget: with tabs there is one at most.
+    QString onScreen() const
+    {
+        for (auto it = widgets.cbegin(); it != widgets.cend(); ++it)
+            if (!it.value()->visibleRegion().isEmpty()) return it.key();
+        return {};
+    }
+    // Clicks each tab that a person sees, from left to right; the apps that came, and `then` at each of them.
+    QStringList clickEachTab(const std::function<void(int tab)>& then)
+    {
+        QStringList seen;
+        QTabBar* bar = tabBarOf(ws);
+        for (int i = 0; i < bar->count(); ++i) {
+            if (!bar->isTabVisible(i)) continue;
+            QTest::mouseClick(bar, Qt::LeftButton, {}, bar->tabRect(i).center());
+            settle();
+            const QString app = onScreen();
+            if (app.isEmpty()) continue;   // the welcome page
+            seen << app;
+            then(i);
+        }
+        return seen;
     }
 
     WorkspaceArea& ws;
@@ -165,12 +188,12 @@ QString shownOrder(QTabBar* bar)
     return out.join(QLatin1Char(' '));
 }
 
-// Drags `text`'s tab to `to` a step at a time, the event loop running between
+// Drags tab `index` to `to` a step at a time, the event loop running between
 // steps as for a person's mouse; `eachStep` looks at the bar after each.
-void dragTab(QTabBar* bar, const QString& text, QPoint to,
+void dragTab(QTabBar* bar, int index, QPoint to,
              const std::function<void()>& eachStep = {})
 {
-    const QPoint from = bar->tabRect(tabIndexFor(bar, text)).center();
+    const QPoint from = bar->tabRect(index).center();
     QTest::mousePress(bar, Qt::LeftButton, {}, from);
     const int steps = 24;
     for (int s = 1; s <= steps; ++s) {
@@ -180,6 +203,12 @@ void dragTab(QTabBar* bar, const QString& text, QPoint to,
     }
     QTest::mouseRelease(bar, Qt::LeftButton, {}, to);
     processDeferred();
+}
+
+void dragTab(QTabBar* bar, const QString& text, QPoint to,
+             const std::function<void()>& eachStep = {})
+{
+    dragTab(bar, tabIndexFor(bar, text), to, eachStep);
 }
 
 } // namespace
@@ -1027,6 +1056,107 @@ private slots:
         emit bar->tabCloseRequested(app);
         QCOMPARE(closed.count(), 1);
         QCOMPARE(closed.first().at(0).toString(), QStringLiteral("welcome_app"));
+    }
+
+    // ── A tab is the app under it ────────────────────────────────────────
+    //
+    // The name on a tab is the app's choice: two apps may have the same one, or that of the workspace's own tabs. What a person does
+    // to a tab is done to the app under it, and that app is named as the one in front.
+
+    static void appsOfOneName()
+    {
+        QTest::addColumn<QString>("label");
+        QTest::newRow("both Notes") << "Notes";
+        QTest::newRow("both as the Welcome tab") << "Welcome";
+        QTest::newRow("both as the hidden spacer") << "__tabbar_spacer__";
+        QTest::newRow("both Notes[*], which Qt shows as Notes") << "Notes[*]";
+    }
+
+    void theAppThatIsOpenedIsShown_data() { appsOfOneName(); }
+    void theAppThatIsOpenedIsShown()
+    {
+        QFETCH(QString, label);
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"}, label);
+        QCOMPARE(front.onScreen(), QStringLiteral("B"));   // the one opened last
+        for (const QString app : {"A", "B", "A"}) {        // as from the sidebar
+            ws.activatePluginDock(app);
+            front.settle();
+            QCOMPARE(front.onScreen(), app);
+            QCOMPARE(front.name, app);
+        }
+    }
+
+    void theTabThatIsClickedNamesItsApp_data() { appsOfOneName(); }
+    void theTabThatIsClickedNamesItsApp()
+    {
+        QFETCH(QString, label);
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"}, label);
+        QStringList named;
+        QCOMPARE(front.clickEachTab([&](int) { named << front.name; }), (QStringList{"A", "B"}));
+        QCOMPARE(named, (QStringList{"A", "B"}));
+    }
+
+    void theCloseButtonIsItsApps_data() { appsOfOneName(); }
+    void theCloseButtonIsItsApps()
+    {
+        QFETCH(QString, label);
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"}, label);
+        QSignalSpy closed(&ws, &WorkspaceArea::pluginClosed);
+        const QStringList seen = front.clickEachTab([&](int tab) {
+            if (auto* x = qobject_cast<QToolButton*>(tabBarOf(ws)->tabButton(tab, QTabBar::LeftSide))) x->click();
+        });
+        QCOMPARE(seen, (QStringList{"A", "B"}));
+        QStringList names;
+        for (const auto& app : std::as_const(closed)) names << app.first().toString();
+        QCOMPARE(names, seen);
+    }
+
+    void aDraggedTabTakesItsAppAlong_data() { appsOfOneName(); }
+    void aDraggedTabTakesItsAppAlong()
+    {
+        QFETCH(QString, label);
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"}, label);
+        QList<int> tabs;
+        front.clickEachTab([&](int tab) { tabs << tab; });
+        QCOMPARE(tabs.size(), 2);
+        QTabBar* bar = tabBarOf(ws);
+        dragTab(bar, tabs.first(), bar->tabRect(tabs.last()).center());
+
+        QStringList named;
+        QCOMPARE(front.clickEachTab([&](int) { named << front.name; }), (QStringList{"B", "A"}));
+        QCOMPARE(named, (QStringList{"B", "A"}));
+    }
+
+    // With one name for both it is all that tells them apart.
+    void eachTabHasTheIconOfItsApp_data() { appsOfOneName(); }
+    void eachTabHasTheIconOfItsApp()
+    {
+        QFETCH(QString, label);
+        QObject stubBackend;
+        WorkspaceArea ws(&stubBackend);
+        AppInFront front(ws, {"A", "B"}, label);
+        const QHash<QString, QColor> colours{{"A", Qt::red}, {"B", Qt::blue}};
+        for (auto it = colours.cbegin(); it != colours.cend(); ++it) {
+            QPixmap icon(16, 16);
+            icon.fill(it.value());
+            front.widgets.value(it.key())->setWindowIcon(QIcon(icon));
+        }
+        front.settle();
+        QList<QColor> icons;
+        const QStringList seen = front.clickEachTab([&](int tab) {
+            const QPixmap icon = tabBarOf(ws)->tabIcon(tab).pixmap(16);
+            icons << (icon.isNull() ? QColor() : icon.toImage().pixelColor(8, 8));
+        });
+        QCOMPARE(seen, (QStringList{"A", "B"}));
+        QCOMPARE(icons, (QList<QColor>{colours["A"], colours["B"]}));
     }
 
     // ── Welcome tab regressions ──────────────────────────────────────────

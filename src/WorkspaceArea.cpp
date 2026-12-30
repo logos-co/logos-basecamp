@@ -578,10 +578,9 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     if (m_sideBySide) setActiveApp(moduleName);
     syncWelcomeVisibility();
 
-    const QString tabText = dock->windowTitle();
     for (QTabBar* bar : findChildren<QTabBar*>()) {
         for (int i = 0; i < bar->count(); ++i) {
-            if (bar->tabText(i) == tabText && !isWelcomeTab(bar, i)) {
+            if (isTabOf(dock, bar, i)) {
                 bar->setCurrentIndex(i);
                 break;
             }
@@ -590,21 +589,20 @@ void WorkspaceArea::activatePluginDock(const QString& moduleName)
     updateQmlPluginActiveStates();
 }
 
-QString WorkspaceArea::moduleNameForTabText(const QString& tabText) const
+// By its dock and never by its text, which an app chooses: two apps may have the same name, and an app may have the name of the
+// Welcome tab or of the spacer. Qt keeps each tab's dock in its data (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
+bool WorkspaceArea::isTabOf(const QDockWidget* dock, const QTabBar* tabBar, int index)
 {
-    if (tabText.isEmpty()) return {};
-    for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
-        if (it.value() && it.value()->windowTitle() == tabText) return it.key();
-    }
-    return {};
+    return dock && tabBar
+        && qvariant_cast<quintptr>(tabBar->tabData(index)) == reinterpret_cast<quintptr>(dock);
 }
 
-// By its dock, as an app may be titled "Welcome" too: Qt keeps each tab's dock
-// in its data (QDockAreaLayoutInfo::updateTabBar) and finds docks by it.
-bool WorkspaceArea::isWelcomeTab(const QTabBar* tabBar, int index) const
+QString WorkspaceArea::appOfTab(const QTabBar* tabBar, int index) const
 {
-    return m_welcomeDock && tabBar
-        && qvariant_cast<quintptr>(tabBar->tabData(index)) == reinterpret_cast<quintptr>(m_welcomeDock);
+    for (auto it = m_docks.cbegin(); it != m_docks.cend(); ++it) {
+        if (isTabOf(it.value(), tabBar, index)) return it.key();
+    }
+    return {};
 }
 
 QString WorkspaceArea::nameForWidget(QWidget* w) const
@@ -739,9 +737,8 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
 
     connect(tabBar, &QTabBar::tabCloseRequested, this,
             [this, tabBar](int index) {
-                if (isWelcomeTab(tabBar, index)) return;
-                const QString moduleName = moduleNameForTabText(tabBar->tabText(index));
-                if (moduleName.isEmpty()) return;
+                const QString moduleName = appOfTab(tabBar, index);
+                if (moduleName.isEmpty()) return;   // the welcome page
                 emit pluginClosed(moduleName);
             });
 
@@ -762,8 +759,8 @@ void WorkspaceArea::customizeTabBarStyle(QTabBar* tabBar)
 void WorkspaceArea::tellActiveApp(const QTabBar* tabBar)
 {
     const int idx = tabBar->currentIndex();
-    if (idx < 0 || tabBar->tabText(idx) == kTabBarSpacerName) return;
-    setActiveApp(isWelcomeTab(tabBar, idx) ? QString() : moduleNameForTabText(tabBar->tabText(idx)));
+    if (idx < 0 || isTabOf(m_tabBarSpacer, tabBar, idx)) return;
+    setActiveApp(appOfTab(tabBar, idx));   // none for the welcome page
 }
 
 // After a change that was no click on a tab: Qt says nothing when another tab comes to the front because the one before it was removed.
@@ -789,10 +786,7 @@ void WorkspaceArea::installTabBarCloseButtons(QTabBar* tabBar)
     if (!tabBar) return;
     const QTabBar::ButtonPosition closeSide = QTabBar::LeftSide;
     for (int i = 0; i < tabBar->count(); ++i) {
-        if (isWelcomeTab(tabBar, i)
-            || tabBar->tabText(i) == kTabBarSpacerName) {
-            continue;
-        }
+        if (isTabOf(m_welcomeDock, tabBar, i) || isTabOf(m_tabBarSpacer, tabBar, i)) continue;
         if (tabBar->tabButton(i, closeSide)) continue;
         auto* btn = new QToolButton(tabBar);
         btn->setIcon(qApp->style()->standardIcon(QStyle::SP_TitleBarCloseButton));
@@ -826,7 +820,7 @@ void WorkspaceArea::hideSpacerTab(QTabBar* tabBar)
 {
     if (!tabBar) return;
     for (int i = 0; i < tabBar->count(); ++i) {
-        if (tabBar->tabText(i) != kTabBarSpacerName) continue;
+        if (!isTabOf(m_tabBarSpacer, tabBar, i)) continue;
         tabBar->setTabVisible(i, false);
         tabBar->setTabEnabled(i, false);   // block drag and click
         break;
@@ -859,15 +853,13 @@ void WorkspaceArea::styleAllTabBars()
         installTabBarCloseButtons(tabBar);
 
         for (int i = 0; i < tabBar->count(); ++i) {
-            const QString tabText = tabBar->tabText(i);
-            if (tabText == kTabBarSpacerName) continue;
-            if (isWelcomeTab(tabBar, i)) {
+            if (isTabOf(m_welcomeDock, tabBar, i)) {
                 static const QIcon welcomeIcon = welcomeTabIcon();
                 if (!welcomeIcon.isNull()) tabBar->setTabIcon(i, welcomeIcon);
                 continue;
             }
 
-            if (auto* dock = m_docks.value(moduleNameForTabText(tabText))) {
+            if (auto* dock = m_docks.value(appOfTab(tabBar, i))) {
                 const QIcon icon = dock->windowIcon();
                 if (!icon.isNull()) tabBar->setTabIcon(i, icon);
             }
@@ -890,7 +882,7 @@ void WorkspaceArea::syncWelcomeVisibility()
     for (QTabBar* bar : m_sideBySide ? QList<QTabBar*>{} : findChildren<QTabBar*>()) {
         const int idx = bar->currentIndex();
         if (idx < 0) continue;
-        welcomeIsCurrent = isWelcomeTab(bar, idx) || bar->tabText(idx) == kTabBarSpacerName;
+        welcomeIsCurrent = isTabOf(m_welcomeDock, bar, idx) || isTabOf(m_tabBarSpacer, bar, idx);
         break;
     }
 
@@ -1054,12 +1046,9 @@ bool WorkspaceArea::eventFilter(QObject* watched, QEvent* event)
 
                 const QIcon icon = widget->windowIcon();
                 it.value()->setWindowIcon(icon);
-                const QString& name = it.key();
                 for (QTabBar* tabBar : findChildren<QTabBar*>()) {
                     for (int i = 0; i < tabBar->count(); ++i) {
-                        if (!isWelcomeTab(tabBar, i)
-                            && moduleNameForTabText(tabBar->tabText(i)) == name)
-                            tabBar->setTabIcon(i, icon);
+                        if (isTabOf(it.value(), tabBar, i)) tabBar->setTabIcon(i, icon);
                     }
                 }
                 break;
