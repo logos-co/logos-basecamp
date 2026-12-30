@@ -5,6 +5,7 @@
 
 #include <QHash>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 
 class LogosQmlBridge;
@@ -18,11 +19,11 @@ class LogosQmlBridge;
 // It also holds the one thing the runtime refuses to — which bridge is which
 // app. The runtime uses bridge POINTERS as identity; the name lives here.
 //
-// ⚠ DESTRUCTION ORDER. Must be constructed BEFORE anything owning bridges
-// (UIPluginManager) so Qt's reverse-order destruction kills it after them;
-// otherwise a bridge destructor calls bridgeDestroyed() on freed memory. The
-// destructor also nulls the router on every bridge it still knows, so the rule
-// has a backstop rather than only a comment.
+// ⚠ DESTRUCTION ORDER. Qt deletes children in the order they were created, not
+// in reverse, so MainUIBackend frees the broker before this adapter, and a
+// bridge whose view is still alive then outlives both. Neither side may rely on
+// the other being there: the broker is a QPointer, and the destructor nulls the
+// router on every bridge it still knows.
 class IntentBridgeAdapter : public QObject, public LogosIntentRouter {
     Q_OBJECT
 public:
@@ -63,6 +64,6 @@ private:
 
     BridgeEndpoint* endpointFor(LogosQmlBridge* bridge) const;
 
-    IntentBroker* m_broker = nullptr;
+    QPointer<IntentBroker> m_broker;
     QHash<LogosQmlBridge*, BridgeEndpoint*> m_endpoints;
 };
