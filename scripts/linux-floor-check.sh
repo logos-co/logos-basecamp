@@ -156,6 +156,8 @@ elif start wayland-view 75 XDG_RUNTIME_DIR="$w/wl" XDG_SESSION_TYPE=wayland WAYL
     "$w/floor.AppImage" --new-instance --user-dir "$w/home/bc" --intents-attention immediate \
     --uri basecamp://app/package_manager_ui; then
   m=$(main); vh=$(mine lcn-qt-view-host | head -1)
+  # `Seccomp: 2` tells of the files too: core takes a host's files away (Landlock) before its system calls, and ends a host where
+  # either fails (logos-core-nim, sandbox_linux.c).
   status=$([ -n "$vh" ] && grep -E '^(NoNewPrivs|Seccomp):' "/proc/$vh/status" | paste -sd' ' | tr -s '\t ' ' ')
   vh_widgets=$([ -n "$vh" ] && grep -E 'libQt6(Quick)?Widgets' "/proc/$vh/maps" 2>/dev/null | head -1 || true)
   view=$(LD_LIBRARY_PATH=$root/usr/lib "$root/usr/bin/logosctl" --session-dir "$w/home/bc/session" --json module list | python3 -c 'import json, sys
