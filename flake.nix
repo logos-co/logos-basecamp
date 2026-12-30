@@ -1321,6 +1321,11 @@ PY
               test -x "$appDir/MacOS/logosctl"
               test -x "$appDir/MacOS/lcn-pkg"
               test -x "$appDir/MacOS/own-rules-reader"
+              python3 ${./nix/macos-signed.py} "$appDir" ${./scripts/sign-and-notarize.sh}
+              grep -v 'MacOS/own-rules-reader' ${./scripts/sign-and-notarize.sh} > "$TMPDIR/unsigned.sh"
+              if python3 ${./nix/macos-signed.py} "$appDir" "$TMPDIR/unsigned.sh"; then
+                echo "macos-signed.py does not see a program that the script leaves out"; exit 1
+              fi
               test -f "$appDir/libexec/lcn-qt-host/liblcn_qml_adapter.dylib"
               test -x "$appDir/libexec/logos-core/logos-module-host"
               test -x "$appDir/libexec/logos-core/logos_keyholder"

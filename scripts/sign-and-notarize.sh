@@ -247,6 +247,8 @@ if [[ "$MODE" =~ ^(sign|both)$ ]]; then
       "${CONTENTS}/MacOS/lcn-qt-host" \
       "${CONTENTS}/MacOS/logosd" \
       "${CONTENTS}/MacOS/logosctl" \
+      "${CONTENTS}/MacOS/lcn-pkg" \
+      "${CONTENTS}/MacOS/own-rules-reader" \
       "${CONTENTS}/MacOS/LogosBasecamp.bin" \
       "${CONTENTS}/MacOS/logos-basecamp" \
       "${CONTENTS}/MacOS/logos_host" \
