@@ -123,9 +123,12 @@ class Session:
 
     def killed(self, start):
         """The launcher and all that it started end at once, as a crash or a power cut does it."""
-        for pid in [start.process.pid] + [p for p, (_, c) in processes().items() if self.dir + " " in c + " "]:
+        pids = {start.process.pid} | {p for p, (_, c) in processes().items() if self.dir + " " in c + " "}
+        for pid in pids:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
+        # By number: on Linux a process that ends has no arguments any more while it still holds the session's lock.
+        until(10, "what was killed is gone", lambda: not pids & processes().keys())
         until(10, "nothing runs", lambda: not self.daemons())
 
     def start(self, **more):
