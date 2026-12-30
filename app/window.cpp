@@ -653,6 +653,7 @@ void Window::iconActivated(QSystemTrayIcon::ActivationReason reason)
 
 void Window::quitBegins()
 {
+    disconnect(m_untilInFront);
     if (const QPointer<QDialog> sheet = std::exchange(m_quitFailed, {})) sheet->reject();
     m_sheets->stop();
 }
@@ -671,43 +672,47 @@ void Window::goOn()
 {
     if (m_trayIcon)
         m_trayIcon->show();
-    // Up to 45 seconds after the Quit the person may be typing in another program, and Return or Esc would answer the sheet. Then the window
-    // comes back without the keys and asks to be looked at. No raise(): on macOS Qt puts the program in front with it.
-    const bool inFront = QGuiApplication::applicationState() == Qt::ApplicationActive;
-    if (inFront) {
+    if (QGuiApplication::applicationState() == Qt::ApplicationActive) {
         restoreWindow();
-    } else {
-        showWithoutTheKeys(this, true);
-        // In the taskbar it is a visible one to Qt, whose way out of there takes the keys on Windows and on X. Hidden first, it comes by
-        // show(), which reads the property. On Wayland Qt hears of no taskbar, and a window that another one covers looks the same to it:
-        // there it stays where it is, and asks to be looked at.
-        if (isMinimized()) {
-#ifndef Q_OS_MAC
-            hide();
-#endif
-#ifdef Q_OS_LINUX
-            // On X the state's change alone asks for the window, and with the time of the person's last key. This show() has it say "no
-            // keys" before, and brings nothing on the screen yet.
-            show();
-            hide();
-#endif
-            setWindowState(windowState() & ~Qt::WindowMinimized);
-        }
-        show();
-#ifdef Q_OS_MAC
-        macDeminiaturize(this);   // as in restoreWindow(); alone it puts no program in front
-#endif
-        showWithoutTheKeys(this, false);
-        QApplication::alert(this);
+        sayThatTheQuitFailed();
+        return;
     }
-    // After the window: the gate would say of one that is closed that an app waits there.
-    m_sheets->goOn();
-    m_sheets->windowShown();
+    // Up to 45 seconds after the Quit the person may be typing in another program, and Return or Esc would answer the sheet. So the window
+    // comes back without the keys and asks to be looked at. No raise(): on macOS Qt puts the program in front with it.
+    showWithoutTheKeys(this, true);
+#if defined(Q_OS_WIN) || defined(Q_OS_MAC)
+    if (isMinimized()) {
+#ifdef Q_OS_WIN
+        hide();   // to Qt it is a visible one, whose way out of the taskbar takes the keys (SW_SHOWNORMAL): hidden first, it comes by show()
+#endif
+        setWindowState(windowState() & ~Qt::WindowMinimized);
+    }
+    show();
+#ifdef Q_OS_MAC
+    macDeminiaturize(this);   // as in restoreWindow(); alone it puts no program in front
+#endif
+    showWithoutTheKeys(this, false);
+    QApplication::alert(this);
     sayThatTheQuitFailed();
+#else
+    // On X a window that leaves the taskbar gets the keys, and Qt asks for them for every modal sheet; on Wayland it hears of no taskbar. So
+    // one that is there stays there, and the sheet comes with the person. Until then no other sheet does, as during the Quit.
+    show();
+    showWithoutTheKeys(this, false);
+    QApplication::alert(this);
+    m_untilInFront = connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state != Qt::ApplicationActive) return;
+        disconnect(m_untilInFront);
+        sayThatTheQuitFailed();
+    });
+#endif
 }
 
 void Window::sayThatTheQuitFailed()
 {
+    // After the window: the gate would say of one that is closed that an app waits there.
+    m_sheets->goOn();
+    m_sheets->windowShown();
     auto* sheet = new logos::dialogs::QuitFailedDialog(this, m_hostTable);
     if (!sheet->isTrusted()) {
         delete sheet;   // the window is back, and the log says why

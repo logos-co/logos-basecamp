@@ -143,6 +143,7 @@ private:
     ShellHostAdapter* m_hostAdapter = nullptr;
     logos::dialogs::SheetGate* m_sheets = nullptr;
     QPointer<QDialog> m_quitFailed;
+    QMetaObject::Connection m_untilInFront;   // the Quit has failed, and nobody was there to hear it
     logos::dialogs::TrustedDialogsController* m_trustedDialogs = nullptr;
     const lcn_trusted_qt_host_v1_t* m_hostTable = nullptr;
     // The plugin's root instance, reached only through the interface — this

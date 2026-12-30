@@ -11,7 +11,7 @@
 }:
 
 pkgs.runCommand "logos-basecamp-${name}" {
-  nativeBuildInputs = [ pkgs.openbox pkgs.procps pkgs.python3 pkgs.stalonetray pkgs.xdotool pkgs.xorg.xorgserver pkgs.xorg.xwd ];
+  nativeBuildInputs = [ pkgs.openbox pkgs.procps pkgs.python3 pkgs.stalonetray pkgs.xdotool pkgs.xorg.xmessage pkgs.xorg.xorgserver pkgs.xorg.xprop pkgs.xorg.xwd ];
   passthru = { inherit catalog; };
 } ''
   set -o pipefail

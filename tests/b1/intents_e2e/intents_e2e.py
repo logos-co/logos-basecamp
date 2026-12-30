@@ -5,7 +5,7 @@ tests/windows/run-basecamp-win-apps.ps1.
     python3 -I intents_e2e.py <Basecamp package> <catalog directory> <work directory>
 
 The person is a keyboard: a sheet takes only that. On Linux it is an X server's, and Xvfb, openbox, xdotool and xwd have to be on
-PATH, and stalonetray; there the person has a mouse as well, for the buttons of the managers' pages. On Windows it is the computer's own, so
+PATH, and stalonetray, xmessage and xprop; there the person has a mouse as well, for the buttons of the managers' pages. On Windows it is the computer's own, so
 somebody has to be logged in with the screen unlocked, and leave it alone. There the package is used where it is, as the installer put it.
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
@@ -261,6 +261,22 @@ class OnXServer:
 
     def is_in_front(self, window):   # and gets the keys
         return run("xdotool", "getactivewindow", capture_output=True).stdout.strip() == window
+
+    def to_front(self, window):
+        run("xdotool", "windowactivate", "--sync", window, check=True)
+
+    def is_asked_to_look_at(self, window):
+        return "_NET_WM_STATE_DEMANDS_ATTENTION" in run("xprop", "-id", window, "_NET_WM_STATE", capture_output=True, check=True).stdout
+
+    @contextlib.contextmanager
+    def another_window(self):
+        """What the person works in beside Basecamp."""
+        program = subprocess.Popen(["xmessage", "-title", "another program", "hello"], env=env)
+        try:
+            yield until(10, "another program's window", lambda: self.find("^another program$"))[0]
+        finally:
+            program.terminate()
+            program.wait()
 
     def press(self, window, keys):
         run("xdotool", "windowactivate", "--sync", window, check=True)
@@ -1015,10 +1031,29 @@ def quit_failed():
     return sheet
 
 
-def takes_no_keys(sheet):
-    """Whoever put the window away works elsewhere by now, and a key of theirs would answer the sheet."""
-    time.sleep(1)
-    assert not person.is_in_front(sheet) and not person.is_in_front(main_window()[0]), "the window takes the keys by itself"
+def quit_fails_behind(put_away, meanwhile=lambda: None):
+    """The person quits, puts the window away and works in another program, and logosd does not answer. Then their keys are still that
+    program's, Basecamp asks to be looked at, and says what happened once they come. Whether its window was there before that, and the sheet."""
+    window, words = main_window()[0], "did not end Basecamp at the Quit"
+    before = shell_log().count(words)
+    with person.another_window() as other, Mute():
+        person.press(window, ["ctrl+q"])
+        time.sleep(1)
+        put_away(window)
+        until(5, "the window goes", lambda: not main_window())
+        person.to_front(other)
+        meanwhile()
+        until(60, "the Quit fails", lambda: shell_log().count(words) > before)
+        time.sleep(2)
+        assert person.is_in_front(other), "Basecamp takes the keys"
+        assert not person.find("Basecamp .* Could Not Quit"), "a sheet while the person works elsewhere: on X it would have the keys"
+        assert person.is_asked_to_look_at(window), "nothing asks the person to come"
+        there = bool(main_window())
+        person.to_front(window)
+        sheet = quit_failed()
+        until(5, "the sheet has the keys", lambda: person.is_in_front(sheet))
+        time.sleep(1)
+    return there, sheet
 
 
 def keep_open(sheet):
@@ -1704,28 +1739,20 @@ def test():
             show_probe()
             kept, panel = SESS + "/window-hidden", f'showing the stopped panel for "{PROBE_APP}"'
             before = shell_log().count(panel)
-            with Mute():
-                person.press(until(5, "the window", main_window)[0], ["ctrl+q"])
-                time.sleep(1)
-                person.close(main_window()[0])
-                until(5, "the window goes", lambda: not main_window())
+
+            def quits():
                 time.sleep(3)   # the app is stopped; logosctl has no answer here either
                 assert not os.path.exists(kept), "a window that quits is kept as a hidden one"
                 assert shell_log().count(panel) == before, "a tab that says at a Quit that its app is stopped"
-                sheet = quit_failed()
-            takes_no_keys(sheet)
+            until(5, "the window", main_window)
+            there, sheet = quit_fails_behind(person.close, quits)
+            assert there, "the window does not come back by itself"
             assert not os.path.exists(kept), "a window that came back is kept as a hidden one"
             until(5, "the stopped app says so in its tab", lambda: shell_log().count(panel) == before + 1)
             assert not runs(PROBE_VIEW), modules()
             keep_open(sheet)
-            # And from the taskbar, where the window is a visible one for the shell.
-            with Mute():
-                person.press(main_window()[0], ["ctrl+q"])
-                time.sleep(1)
-                person.minimise(main_window()[0])
-                until(5, "it is minimised", lambda: not main_window())
-                sheet = quit_failed()
-            takes_no_keys(sheet)
+            there, sheet = quit_fails_behind(person.minimise)
+            assert not there, "it leaves the taskbar by itself: on X that takes the keys"
             keep_open(sheet)
             close_the_window()
             basecamp()
