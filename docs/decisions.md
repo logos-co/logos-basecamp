@@ -688,8 +688,10 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - **A restart by `logosd` leaves it as it was.** On Windows and macOS the apps' pages are in the window's process: an app could bring the
     window up by ending it. So the shell keeps a file in the session's folder while the window is hidden (`HiddenWindow.h`). It goes when
     the window is shown, at a Quit, and when the launcher starts a `logosd`: whoever starts Basecamp wants to see it.
+  - **A click on the icon beside the clock always brings the window back,** in front, and never hides it: a double click arrives as a click and
+    a double click. On macOS it opens the icon's menu.
 - **Limit:** on Windows `logosd` is ended without notice when somebody logs off, with the window open or hidden (its `DAEMON.md`).
 - **Verification:** `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends the session while it is hidden,
-  and ends its process while it is hidden. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
+  and ends its process while it is hidden. On Linux it clicks the icon in a panel, and Quit in its menu. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
   windows, and needs nobody logged in.
 - **Status:** built.

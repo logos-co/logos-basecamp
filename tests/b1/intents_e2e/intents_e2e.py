@@ -5,7 +5,7 @@ tests/windows/run-basecamp-win-apps.ps1.
     python3 -I intents_e2e.py <Basecamp package> <catalog directory> <work directory>
 
 The person is a keyboard: a sheet takes only that. On Linux it is an X server's, and Xvfb, openbox, xdotool and xwd have to be on
-PATH; there the person has a mouse as well, for the buttons of the managers' pages. On Windows it is the computer's own, so
+PATH, and stalonetray; there the person has a mouse as well, for the buttons of the managers' pages. On Windows it is the computer's own, so
 somebody has to be logged in with the screen unlocked, and leave it alone. There the package is used where it is, as the installer put it.
 Every step is tried, also after one that failed; the exit code is 1 when any did."""
 
@@ -243,10 +243,24 @@ class OnXServer:
         run("xdotool", "windowactivate", "--sync", window, check=True)
         run("xdotool", "key", "--delay", "80", *keys, check=True)
 
-    def click(self, x, y, button=1):
+    def click(self, x, y, button=1, times=1):
         run("xdotool", "mousemove", str(x), str(y), check=True)
         time.sleep(0.3)   # the page sees the pointer come before it is pressed
-        run("xdotool", "click", str(button), check=True)
+        run("xdotool", "click", "--repeat", str(times), "--delay", "80", str(button), check=True)
+
+    @contextlib.contextmanager
+    def place_for_icons(self):
+        """A panel for the programs' icons, as most desktops have one. It gives the middle of the first icon that comes there."""
+        x, y = 1240, 780
+        panel = subprocess.Popen(["stalonetray", "--geometry", f"1x1+{x}+{y}", "--icon-size", "24", "--slot-size", "24", "--window-layer", "top"],
+                                 env=env, stderr=open(WORK + "/icons.log", "w"))
+        try:
+            time.sleep(1)
+            assert panel.poll() is None, open(WORK + "/icons.log").read()
+            yield x + 12, y + 12
+        finally:
+            panel.terminate()
+            panel.wait()
 
     def log_out(self, window):
         """A desktop's session ends its programs so."""
@@ -1559,6 +1573,26 @@ def test():
         has_ended("the session's end")
         ended_in_order(started_again)
         until(5, "the window", main_window)
+
+    if not WINDOWS:   # there a person has to look: the icon is Windows' own business
+        @step("an icon in the desktop's panel: a click on it brings a hidden window back, and so does a double click; its Quit ends Basecamp")
+        def _():
+            with_window()
+            stop()
+            with person.place_for_icons() as icon:
+                started_again()
+                for times in (1, 2):
+                    close_the_window()
+                    person.click(*icon, times=times)
+                    until(5, f"the window is back after {times} clicks", main_window)
+                    time.sleep(2)
+                    assert main_window(), f"the window came and went after {times} clicks"
+                close_the_window()
+                person.click(*icon, button=3)
+                time.sleep(1)
+                run("xdotool", "key", "--delay", "200", "Up", "Return", check=True)   # the menu's last line
+                has_ended("Quit in the icon's menu")
+            ended_in_order(started_again)
 
     @step("the shell heard intents_module's events")
     def _():

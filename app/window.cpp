@@ -586,22 +586,14 @@ void Window::showHideWindow()
 
 void Window::iconActivated(QSystemTrayIcon::ActivationReason reason)
 {
-    switch (reason) {
-    case QSystemTrayIcon::Trigger:
-        // Single click - toggle window visibility
-        showHideWindow();
-        break;
-    case QSystemTrayIcon::DoubleClick:
-        // Double click - also toggle (some platforms use double click)
-        showHideWindow();
-        break;
-    case QSystemTrayIcon::MiddleClick:
-        // Middle click - toggle as well
-        showHideWindow();
-        break;
-    default:
-        break;
-    }
+#ifdef Q_OS_MAC
+    Q_UNUSED(reason);   // it says that the icon's menu opens, and the menu has it all
+#else
+    // Always back, never away: a double click arrives as a click and a double click, and to whoever clicks here a window behind others
+    // is as good as hidden.
+    if (reason != QSystemTrayIcon::Context && reason != QSystemTrayIcon::Unknown)
+        restoreWindow();
+#endif
 }
 
 void Window::quitApplication()
