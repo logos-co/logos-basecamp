@@ -670,7 +670,26 @@ This repository's rows of the decisions ledger. Planning copies them into logos-
   - `logosd` has no part in it.
   - Whoever goes on in another window while Basecamp starts keeps that one in front. Windows refuses the launcher then, Basecamp's button in
     the taskbar flashes, and `launcher.log` says so.
-- **Limit:** a window that is hidden, and not only in the taskbar, is not looked for.
+  - A window that is hidden comes back first, by the launcher's link (G1483). The shell answers once it is there.
 - **Verification:** the step "Basecamp comes in front of the window that it is started from" of `intents_e2e.py` on Windows, which needs somebody
   logged in.
+- **Status:** built.
+
+### G1483: The X hides the window, and Basecamp goes on
+- **Kind:** IMPL · **Specs:** none.
+- **Why:** the owner decided so on 2026-12-30, for every system. It had been so before: from `0505668e` (2026-12-18) on the shell took the X
+  for a Quit, and the test that knew better (`tests/shutdown-tests.mjs`) is in no check since the move to the new core.
+- **Decision.** The shell leaves the window's close to the window (`Window::closeEvent`), which hides it, with an icon or without one.
+  - **Quit stays Quit:** in the icon's menu and the app's, Ctrl+Q, Cmd+Q and the Dock. So does the end of the computer's session: by Qt's
+    source it comes as Quit on macOS, Windows and from an X11 session manager, and elsewhere on Linux as SIGTERM to `logosd`.
+  - **Another start brings the window back.** The launcher sends the shell the plain link `basecamp://`, which `open_link` has always taken
+    as "raise the window and nothing else". So there is no new method, and a shell of an older package understands it too. A web page can
+    open that link as well, after its browser has asked: it brings the window back, as every `basecamp://` link does, and nothing else.
+  - **A restart by `logosd` leaves it as it was.** On Windows and macOS the apps' pages are in the window's process: an app could bring the
+    window up by ending it. So the shell keeps a file in the session's folder while the window is hidden (`HiddenWindow.h`). It goes when
+    the window is shown, at a Quit, and when the launcher starts a `logosd`: whoever starts Basecamp wants to see it.
+- **Limit:** on Windows `logosd` is ended without notice when somebody logs off, with the window open or hidden (its `DAEMON.md`).
+- **Verification:** `intents_e2e.py` closes the window by its X, brings it back by a start and by a link, ends the session while it is hidden,
+  and ends its process while it is hidden. The row "the X hides the window" of `run-launcher-win.ps1` does the same with Windows' own
+  windows, and needs nobody logged in.
 - **Status:** built.

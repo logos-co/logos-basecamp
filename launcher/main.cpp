@@ -24,6 +24,7 @@
 #include "OwnPlace.h"
 #include "lcn/DaemonCtlClient.h"
 #endif
+#include "lcn/HiddenWindow.h"
 #include "Progress.h"
 #include "RenewSession.h"
 #include "SessionCommands.h"
@@ -1723,6 +1724,7 @@ static int startBasecamp(const std::vector<std::string>& args) {
                                    startLog.string(), daemonEnvAllow, &spawnErr);
         };
         if (stopped()) return endStopped();
+        logos::lcn::forgetHidden(sessPath);
         if (!begin()) return endFailed("failed to start logosd: " + spawnErr);
 
         // Wait until logosd answers `module list` and `"shell"` is ready (or fails), as long as it gets on.
@@ -1810,6 +1812,12 @@ static int startBasecamp(const std::vector<std::string>& args) {
         }
     }
     if (stopped()) return endStopped();
+    if (attached && !noWaitWindow) {   // the window may be hidden, or in the taskbar alone
+        std::string why;
+        if (!logos::launcher::deliverOpenLink(logosctlPath.string(), sessPath.string(), shell, "basecamp://", &why, ask))
+            logLines(logsDir, {"Basecamp runs already, and its window could not be brought back: " + logos::launcher::messageOf(why)});
+        if (stopped()) return endStopped();
+    }
 #if defined(_WIN32)
     // Before the notice below goes, which may be what the person has in front.
     if (const auto groups = noWaitWindow ? std::nullopt : logos::lcn::DaemonCtlClient(sessPath.string() + "/run/logosctl.sock").hostGroups()) {

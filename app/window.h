@@ -4,6 +4,7 @@
 #include "ICoreRuntime.h"
 #include "utils/HostProfile.h"
 
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <QSystemTrayIcon>
 // QPointer<QScreen> needs QScreen COMPLETE -- QPointer static_asserts that its
@@ -62,6 +63,9 @@ public:
     // lives in here.
     void restoreWindow();
 
+    // In place of the first show(): the window comes with restoreWindow().
+    void startHidden();
+
     // The size to open at and grow back to, before show(); a dimension <= 0
     // keeps the current one. A plain resize() before show() is undone by the
     // first fit, which restores m_desiredSize.
@@ -106,6 +110,7 @@ private:
     void setIcon();
     bool isWindowShown() const;
 #ifdef Q_OS_MAC
+    QElapsedTimer m_startedHidden;
     void setupMacOSDockReopen();
     void createMenuBar();
 #endif

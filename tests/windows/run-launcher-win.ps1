@@ -5,6 +5,7 @@
 #   - A file that another program holds for a moment stops no start, one that it goes on holding does, with the reason.
 #   - A start waits as long as its logosd gets on, a second one with a link too, and ends one that hangs. Starts at the same
 #     time make a new session once.
+#   - The X hides the window and Basecamp goes on, in windows of Windows' own; a start brings the window back (G1483).
 #   - An error that nothing expected is told, in the session's log too.
 #   - A package, a session or data in a folder that other accounts can change: Basecamp does not start and says which folder
 #     that is and what helps (G1480). Copies of the package are made for it, in a new folder directly under C:\ too.
@@ -39,6 +40,31 @@ Add-Type -Namespace Lcn -Name Resources -MemberDefinition @'
 Add-Type -Namespace Lcn -Name Stand -MemberDefinition @'
 [DllImport("ntdll.dll")] public static extern int NtSuspendProcess(IntPtr process);
 [DllImport("ntdll.dll")] public static extern int NtResumeProcess(IntPtr process);
+'@
+Add-Type -Namespace Lcn -Name Windows -MemberDefinition @'
+delegate bool Each(IntPtr window, IntPtr none);
+[DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr none);
+[DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window, System.Text.StringBuilder text, int size);
+[DllImport("user32.dll")] static extern int GetWindowLongW(IntPtr window, int index);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr w, IntPtr l);
+[DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint ms, out IntPtr answer);
+// By its own mark. IsWindowVisible says no to every window of a desktop that nobody sees.
+public static bool IsShown(IntPtr window) { return (GetWindowLongW(window, -16) & 0x10000000) != 0; }
+// The window of this process with that title, hidden or not.
+public static IntPtr Of(uint process, string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((window, none) => {
+        uint owner; GetWindowThreadProcessId(window, out owner);
+        var text = new System.Text.StringBuilder(256); GetWindowTextW(window, text, 256);
+        if (owner == process && text.ToString() == title) found = window;
+        return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+}
+public static bool Say(IntPtr window, uint message, int w, long l) {
+    IntPtr answer; return SendMessageTimeoutW(window, message, (IntPtr)w, (IntPtr)l, 2, 5000, out answer) != IntPtr.Zero;
+}
 '@
 Add-Type -Namespace Lcn -Name Rights -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential, Pack = 4)] public struct One { public uint Count; public long Luid; public uint Attributes; }
@@ -268,6 +294,54 @@ try {
         $stop = Finish (Begin $logosctl @("--session-dir", "$base\s", "daemon", "stop", "--wait"))
         Need ($stop.code -eq 0) "logosctl daemon stop: $($stop.text)"
         for ($i = 0; $i -lt 20 -and (Mine).Count; $i++) { Start-Sleep -Milliseconds 250 }
+    }
+    # Windows' own windows here. Over SSH they are on a desktop that nobody sees, and it has them all the same.
+    Row "the X hides the window and Basecamp goes on, a start brings it back, a crash does not, and the end of the computer's session ends it" {
+        $base = Join-Path $WorkDir "x"
+        New-Folder $base
+        $arguments = @("--session-dir", "$base\s", "--user-dir", "$base\u")
+        function Host-Now { @(Mine | Where-Object { $_.Name -eq "lcn-qt-host.exe" } | ForEach-Object { $_.ProcessId }) }
+        function Window-Now { foreach ($id in Host-Now) { $w = [Lcn.Windows]::Of($id, "Logos Basecamp"); if ($w -ne [IntPtr]::Zero) { return $w } }; [IntPtr]::Zero }
+        function Shown { $w = Window-Now; $w -ne [IntPtr]::Zero -and [Lcn.Windows]::IsShown($w) }
+        function Within([int]$seconds, [string]$what, [scriptblock]$look) {
+            for ($i = 0; $i -lt 4 * $seconds; $i++) { if (& $look) { return }; Start-Sleep -Milliseconds 250 }
+            throw "not in $seconds s: $what"
+        }
+        function Start-It { $end = Finish (Begin $launcher $arguments @{ QT_QPA_PLATFORM = "windows" }); Need ($end.code -eq 0) "exit $($end.code): $($end.text)" }
+        function Press-X {
+            $before = Host-Now
+            Need ([Lcn.Windows]::PostMessageW((Window-Now), 0x10, [IntPtr]::Zero, [IntPtr]::Zero)) "the window takes no message"   # WM_CLOSE
+            Within 10 "the window goes" { -not (Shown) }
+            Start-Sleep -Seconds 5   # Basecamp ends in less
+            Need ("$(Host-Now)" -eq "$before" -and $before) "Basecamp ended, or its window's program did: $((Mine | ForEach-Object Name) -join ', ')"
+            Need (-not (Shown)) "the window came back by itself"
+        }
+        Start-It
+        Within 5 "the window" { Shown }
+        Press-X
+        Start-It
+        Within 5 "the window is back" { Shown }
+        Write-Host "   hidden by the X, and back by a start"
+        Press-X
+        $before = Host-Now
+        Stop-Process -Id $before[0] -Force
+        Within 60 "another program has the window" { $now = Host-Now; $now -and "$now" -ne "$before" -and (Window-Now) -ne [IntPtr]::Zero }
+        Start-Sleep -Seconds 5
+        Need (-not (Shown)) "a crash brought the window up"
+        Start-It
+        Within 5 "the window is back after the crash" { Shown }
+        Write-Host "   hidden after a crash too, and back by a start"
+        Press-X
+        $w = Window-Now
+        # What Windows says to every window at a log off or a shutdown. It would end the programs then; here they end by themselves or not at all.
+        Need ([Lcn.Windows]::Say($w, 0x11, 0, 0x80000000)) "the window does not answer WM_QUERYENDSESSION"
+        Need ([Lcn.Windows]::Say($w, 0x16, 1, 0x80000000)) "the window does not answer WM_ENDSESSION"
+        Within 60 "Basecamp ends with the computer's session" { (Mine).Count -eq 0 }
+        Start-It
+        Within 5 "the window at the next start" { Shown }
+        $stop = Finish (Begin $logosctl @("--session-dir", "$base\s", "daemon", "stop", "--wait"))
+        Need ($stop.code -eq 0) "logosctl daemon stop: $($stop.text)"
+        Within 5 "everything ends" { (Mine).Count -eq 0 }
     }
     Row "three starts at once of a session that is not made yet" {
         $base = Join-Path $WorkDir "three"

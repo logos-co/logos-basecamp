@@ -410,6 +410,9 @@ void Window::fitFrameToAvailableGeometry()
 void Window::setupMacOSDockReopen()
 {
     connect(qApp, &QApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        // Qt puts a program in front that has just started: that is no click in the Dock.
+        if (m_startedHidden.isValid() && m_startedHidden.elapsed() < 5000)
+            return;
         if (state == Qt::ApplicationActive && !isWindowShown())
             restoreWindow();
     });
@@ -499,6 +502,9 @@ void Window::setIcon()
 
 void Window::closeEvent(QCloseEvent *event)
 {
+    // Some panels come later than Basecamp.
+    if (!m_trayIcon)
+        createTrayIcon();
 #ifdef Q_OS_MAC
     // In full screen, close only exits full screen (Discord-style); do not hide
     if (windowState() & Qt::WindowFullScreen) {
@@ -508,24 +514,18 @@ void Window::closeEvent(QCloseEvent *event)
     }
 #endif
 
-    if (m_trayIcon && m_trayIcon->isVisible()) {
-        // Hide the window instead of closing
-        hide();
-        event->ignore();
-        
-        // Show a message to inform the user
-        if (m_trayIcon->supportsMessages()) {
-            m_trayIcon->showMessage(
-                tr("Logos Basecamp"),
-                tr("The application will continue to run in the system tray. "
-                   "Click the tray icon to restore the window."),
-                QSystemTrayIcon::Information,
-                2000
-            );
-        }
-    } else {
-        // No tray: close only hides — setQuitOnLastWindowClosed(false) keeps the app running.
-        event->accept();
+    // Basecamp goes on, also where there is no icon: another start of it brings the window back.
+    hide();
+    event->ignore();
+
+    if (m_trayIcon && m_trayIcon->supportsMessages()) {
+        m_trayIcon->showMessage(
+            tr("Logos Basecamp"),
+            tr("The application will continue to run in the system tray. "
+               "Click the tray icon to restore the window."),
+            QSystemTrayIcon::Information,
+            2000
+        );
     }
 }
 
@@ -566,6 +566,13 @@ void Window::restoreWindow()
 #endif
     raise();
     activateWindow();
+}
+
+void Window::startHidden()
+{
+#ifdef Q_OS_MAC
+    m_startedHidden.start();
+#endif
 }
 
 void Window::showHideWindow()

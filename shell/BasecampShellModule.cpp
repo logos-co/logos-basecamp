@@ -13,6 +13,7 @@
 #include "../app/intents/PresenterAnswer.h"
 #include "../app/interfaces/DefaultApps.h"
 #include "../app/lcn/ConsentPromptService.h"
+#include "../app/lcn/HiddenWindow.h"
 #include "../app/lcn/LcnCoreRuntime.h"
 #include "../app/lcn/StoreOrder.h"
 #include "../app/lcn/OwnRulesNews.h"
@@ -894,8 +895,17 @@ public:
         }
     }
 
+    // What logosd's next start of the window goes by (HiddenWindow.h).
+    void keepHidden(bool hidden) {
+        const std::filesystem::path session = logos::lcn::pathOf(QString::fromStdString(m_config.session_dir));
+        if (!hidden) logos::lcn::forgetHidden(session);
+        else if (!logos::lcn::writeWhole(session / logos::lcn::kHiddenFile, {}))
+            qWarning() << "basecamp_shell: the session's folder takes no file: a restart of the window would show it";
+    }
+
     void triggerQuit() {
         m_quitting.store(true, std::memory_order_release);
+        keepHidden(false);
         QSet<QString> openSet;
         for (const auto& kv : m_mountedViews) {
             if (!kv.second.instanceId.isEmpty()) {
@@ -937,6 +947,13 @@ public:
 
         if (!m_window || !m_window->backend()) {
             LinkUrlInbox::instance().post(qurl);
+            answer(true, {});
+            return;
+        }
+
+        // Another start of Basecamp. At once, and not only when the apps are known, as the inbox has it.
+        if (parsed.kind == LinkUrl::Request::RaiseOnly) {
+            m_window->restoreWindow();
             answer(true, {});
             return;
         }
@@ -1082,12 +1099,9 @@ protected:
                 handleLinkUrlOnGui(u.toStdString());
                 return true;
             }
-        } else if (watched == m_window.get() && event->type() == QEvent::Close) {
-            if (!m_stopping.load(std::memory_order_acquire)) {
-                event->ignore();
-                triggerQuit();
-                return true;
-            }
+        } else if (watched == m_window.get() && !event->spontaneous() &&
+                   (event->type() == QEvent::Hide || event->type() == QEvent::Show)) {
+            if (!isQuitting()) keepHidden(event->type() == QEvent::Hide);
         } else if (watched == m_window.get() &&
                    (event->type() == QEvent::WindowActivate || event->type() == QEvent::WindowDeactivate)) {
             updateConsentForeground();
@@ -1498,8 +1512,13 @@ private:
         if (m_hostTable && m_hostTable->allow_view_window && m_window->windowHandle()) {
             m_hostTable->allow_view_window(m_hostTable->host_ctx, m_window->windowHandle());
         }
-        m_window->show();
-        m_window->activateWindow();
+        if (logos::lcn::wasHidden(logos::lcn::pathOf(QString::fromStdString(m_config.session_dir)))) {
+            qInfo() << "basecamp_shell: the window was hidden before, and stays so";
+            m_window->startHidden();
+        } else {
+            m_window->show();
+            m_window->activateWindow();
+        }
 
         m_windowReady.store(true, std::memory_order_release);
         updateConsentForeground();

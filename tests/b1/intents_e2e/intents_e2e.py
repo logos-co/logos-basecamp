@@ -170,6 +170,13 @@ def pids_of(name):
             and os.readlink(f"/proc/{p}/exe") == f"{APP}/bin/{name}"]
 
 
+def kill(pid):
+    if WINDOWS:
+        run("taskkill", "/F", "/PID", str(pid), capture_output=True, check=True)
+    else:
+        os.kill(pid, signal.SIGKILL)
+
+
 def snapshot(manager):
     return call(manager, "apps_snapshot" if manager == APPS else "packages_snapshot", {"offset": 0, "limit": 100})
 
@@ -241,6 +248,10 @@ class OnXServer:
         time.sleep(0.3)   # the page sees the pointer come before it is pressed
         run("xdotool", "click", str(button), check=True)
 
+    def log_out(self, window):
+        """A desktop's session ends its programs so."""
+        run("pkill", "-TERM", "-f", "logosd --session-dir " + SESS + "( |$)", check=True)
+
     def shot(self):
         """Its bytes, where the first pixel is, a line's and a pixel's length in bytes, and how wide and high it is."""
         dump = subprocess.run(["xwd", "-silent", "-root"], env=env, capture_output=True, check=True).stdout
@@ -283,6 +294,7 @@ class OnWindows:
                                     ("IsWindowVisible", w.BOOL, w.HWND), ("SetForegroundWindow", w.BOOL, w.HWND),
                                     ("GetForegroundWindow", w.HWND), ("EnumWindows", w.BOOL, self.each, w.LPARAM),
                                     ("PostMessageW", w.BOOL, w.HWND, w.UINT, w.WPARAM, w.LPARAM),
+                                    ("SendMessageTimeoutW", ctypes.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM, w.UINT, w.UINT, w.LPVOID),
                                     ("GetWindowThreadProcessId", w.DWORD, w.HWND, w.LPDWORD),
                                     ("CreateWindowExW", w.HWND, w.DWORD, w.LPCWSTR, w.LPCWSTR, w.DWORD, *[ctypes.c_int] * 4,
                                      w.HWND, w.HMENU, w.HINSTANCE, w.LPVOID),
@@ -335,6 +347,12 @@ class OnWindows:
 
     def close(self, window):
         assert self.u.PostMessageW(window, 0x0010, 0, 0)   # WM_CLOSE
+
+    def log_out(self, window):
+        """What Windows says to a window when somebody logs off or shuts the computer down. It would end the programs then: here they end
+        by themselves or not at all."""
+        for message, yes in (0x0011, 0), (0x0016, 1):   # WM_QUERYENDSESSION, WM_ENDSESSION
+            assert self.u.SendMessageTimeoutW(window, message, yes, 0x80000000, 2, 5000, None), "the window does not answer"
 
     def key(self, name, up):
         one = self.Input(type=1, key=self.Key(vk=self.KEYS[name], flags=2 if up else 0))
@@ -870,6 +888,43 @@ def basecamp():
         "--timeout-ms", "60000", check=True, timeout=120)
 
 
+def main_window():
+    return person.find(MAIN_WINDOW + "$")
+
+
+def shell_process():
+    """The process that has Basecamp's window."""
+    return next(h["pid"] for h in must("host-stats")["hosts"] if program_of(h["pid"]) == "lcn-qt-host")
+
+
+def with_window():
+    """Basecamp runs, also after a step that failed, and this is its window."""
+    basecamp()
+    return until(10, "the window", main_window)[0]
+
+
+def close_the_window():
+    """By the X in its title: the window goes, and nothing else does."""
+    process = shell_process()
+    person.close(until(10, "the window", main_window)[0])
+    until(10, "the window goes", lambda: not main_window())
+    time.sleep(4)   # Basecamp ends in less
+    assert shell_process() == process and runs("basecamp_shell"), modules()
+    assert not main_window(), "the window came back by itself"
+
+
+def has_ended(how):
+    until(60, how + " ends Basecamp", lambda: ctl("status")[0] != 0, every=0.5)
+
+
+def ended_in_order(start):
+    """What this start finds of the logosd before it."""
+    words = "the Runtime ended without completing shutdown"
+    before = shell_log().count(words)
+    start()
+    assert shell_log().count(words) == before, "logosd was cut off"
+
+
 def comes_in_front():
     """Basecamp starts from another program's window, as from the Explorer's, and its own has to be in front of that one then [G1482]."""
     behind = []
@@ -895,6 +950,9 @@ def comes_in_front():
         ask(APPS, "request_uninstall", SHIPPED, "Uninstall")
         started("it runs, and asks something", "Basecamp .* Uninstall Package.*")
         answer("Uninstall", "no")
+        if not behind:
+            close_the_window()
+            started("it runs, and its window is hidden")
     assert not behind, "not in front: " + "; ".join(behind)
 
 
@@ -1477,6 +1535,31 @@ def test():
             assert longest < 2, "the window stood still"
             until(30, "logosd goes on", lambda: runs("basecamp_shell"))
 
+    @step("the X hides the window and Basecamp goes on; a start brings the window back, and so does a link")
+    def _():
+        process = shell_process()
+        for back in (basecamp, lambda: link("basecamp://app/app_manager_ui")):
+            close_the_window()
+            back()
+            until(5, "the window is back", main_window)
+        assert shell_process() == process, "another window"
+
+    if not WINDOWS:   # Windows has no such key
+        @step("Ctrl+Q ends Basecamp")
+        def _():
+            person.press(with_window(), ["ctrl+q"])
+            has_ended("Ctrl+Q")
+            ended_in_order(started_again)
+
+    @step("the end of the computer's session ends Basecamp, with its window hidden too, and the next start shows the window")
+    def _():
+        window = with_window()
+        close_the_window()
+        person.log_out(window)
+        has_ended("the session's end")
+        ended_in_order(started_again)
+        until(5, "the window", main_window)
+
     @step("the shell heard intents_module's events")
     def _():
         log = shell_log()
@@ -1490,6 +1573,19 @@ def test():
     def _():
         stop()
         assert "ended unexpectedly" not in shell_log()
+
+    @step("a window that was hidden stays hidden when logosd starts it again after a crash, and a start brings it back")
+    def _():
+        started_again()
+        close_the_window()
+        process = shell_process()
+        kill(process)
+        until(60, "another process has the window", lambda: runs("basecamp_shell") and shell_process() != process, every=0.5)
+        time.sleep(4)
+        assert not main_window(), "the window came by itself"
+        basecamp()
+        until(5, "the window is back", main_window)
+        stop()
 
 
 def main():
