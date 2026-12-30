@@ -405,7 +405,7 @@ IntentDialog {
                         // What the user needs to judge "should this app get this
                         // capability", and nothing else. Every field is resolved
                         // shell-side; the provider contributes none of it.
-                        ColumnLayout {
+                        Item {
                             id: facts_
 
                             objectName: "intentProviderFacts_" + modelData.moduleName
@@ -413,7 +413,8 @@ IntentDialog {
                             Layout.leftMargin: Theme.spacing.medium
                             Layout.bottomMargin: Theme.spacing.small
                             visible: row.expanded
-                            spacing: Theme.spacing.tiny
+                            implicitWidth: factsColumn.implicitWidth
+                            implicitHeight: factsColumn.implicitHeight
 
                             // Absorbs clicks, so reading the panel cannot choose the
                             // provider by accident. The row around it stays live.
@@ -423,95 +424,102 @@ IntentDialog {
                                 onClicked: function (mouse) { mouse.accepted = true }
                             }
 
-                            Rectangle {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Theme.size.borderWidth
-                                Layout.bottomMargin: Theme.spacing.tiny
-                                color: Theme.palette.border
-                            }
+                            ColumnLayout {
+                                id: factsColumn
 
-                            InstallTrustLine {
-                                objectName: "intentProviderTrust_" + modelData.moduleName
-                                Layout.fillWidth: true
-                                verdict: row.facts.trust
-                            }
+                                anchors.fill: parent
+                                spacing: Theme.spacing.tiny
 
-                            Repeater {
-                                model: [
-                                    { label: qsTr("Package"), value: modelData.moduleName },
-                                    { label: qsTr("Version"), value: row.facts.version || "" },
-                                    { label: qsTr("Install"), value: row.facts.installType || "" }
-                                ]
+                                Rectangle {
+                                    Layout.fillWidth: true
+                                    Layout.preferredHeight: Theme.size.borderWidth
+                                    Layout.bottomMargin: Theme.spacing.tiny
+                                    color: Theme.palette.border
+                                }
 
-                                delegate: RowLayout {
+                                InstallTrustLine {
+                                    objectName: "intentProviderTrust_" + modelData.moduleName
+                                    Layout.fillWidth: true
+                                    verdict: row.facts.trust
+                                }
+
+                                Repeater {
+                                    model: [
+                                        { label: qsTr("Package"), value: modelData.moduleName },
+                                        { label: qsTr("Version"), value: row.facts.version || "" },
+                                        { label: qsTr("Install"), value: row.facts.installType || "" }
+                                    ]
+
+                                    delegate: RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: Theme.spacing.small
+                                        visible: modelData.value !== ""
+
+                                        LogosText {
+                                            Layout.preferredWidth: 64
+                                            text: modelData.label
+                                            font.pixelSize: Theme.typography.secondaryText
+                                            color: Theme.palette.textSubtle
+                                        }
+
+                                        LogosText {
+                                            Layout.fillWidth: true
+                                            text: modelData.value
+                                            font.pixelSize: Theme.typography.secondaryText
+                                            color: Theme.palette.textSecondary
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+
+                                // Pulled out of the fact rows above because it is the
+                                // one value a user acts on elsewhere: they open it. A
+                                // catalog URL was here before, which for anything on
+                                // GitHub meant raw.githubusercontent.com/<path> — not
+                                // a page, not readable, and elided to a stub besides.
+                                RowLayout {
+                                    objectName: "intentProviderSource_" + modelData.moduleName
                                     Layout.fillWidth: true
                                     spacing: Theme.spacing.small
-                                    visible: modelData.value !== ""
+                                    visible: row.source.link !== ""
 
                                     LogosText {
                                         Layout.preferredWidth: 64
-                                        text: modelData.label
+                                        Layout.alignment: Qt.AlignTop
+                                        text: qsTr("From")
                                         font.pixelSize: Theme.typography.secondaryText
                                         color: Theme.palette.textSubtle
                                     }
 
-                                    LogosText {
+                                    LogosSelectableText {
+                                        objectName: "intentProviderSourceLink_" + modelData.moduleName
                                         Layout.fillWidth: true
-                                        text: modelData.value
+                                        text: row.source.link
                                         font.pixelSize: Theme.typography.secondaryText
                                         color: Theme.palette.textSecondary
-                                        elide: Text.ElideRight
+                                        wrapMode: TextEdit.WrapAnywhere
+                                        persistentSelection: true
+                                    }
+
+                                    LogosCopyButton {
+                                        objectName: "intentProviderSourceCopy_" + modelData.moduleName
+                                        Layout.alignment: Qt.AlignTop
+                                        value: row.source.link
+                                        size: 20
+                                        iconSize: 14
                                     }
                                 }
-                            }
-
-                            // Pulled out of the fact rows above because it is the
-                            // one value a user acts on elsewhere: they open it. A
-                            // catalog URL was here before, which for anything on
-                            // GitHub meant raw.githubusercontent.com/<path> — not
-                            // a page, not readable, and elided to a stub besides.
-                            RowLayout {
-                                objectName: "intentProviderSource_" + modelData.moduleName
-                                Layout.fillWidth: true
-                                spacing: Theme.spacing.small
-                                visible: row.source.link !== ""
 
                                 LogosText {
-                                    Layout.preferredWidth: 64
-                                    Layout.alignment: Qt.AlignTop
-                                    text: qsTr("From")
+                                    Layout.fillWidth: true
+                                    text: row.facts.description || ""
                                     font.pixelSize: Theme.typography.secondaryText
                                     color: Theme.palette.textSubtle
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 3
+                                    elide: Text.ElideRight
+                                    visible: text !== ""
                                 }
-
-                                LogosSelectableText {
-                                    objectName: "intentProviderSourceLink_" + modelData.moduleName
-                                    Layout.fillWidth: true
-                                    text: row.source.link
-                                    font.pixelSize: Theme.typography.secondaryText
-                                    color: Theme.palette.textSecondary
-                                    wrapMode: TextEdit.WrapAnywhere
-                                    persistentSelection: true
-                                }
-
-                                LogosCopyButton {
-                                    objectName: "intentProviderSourceCopy_" + modelData.moduleName
-                                    Layout.alignment: Qt.AlignTop
-                                    value: row.source.link
-                                    size: 20
-                                    iconSize: 14
-                                }
-                            }
-
-                            LogosText {
-                                Layout.fillWidth: true
-                                text: row.facts.description || ""
-                                font.pixelSize: Theme.typography.secondaryText
-                                color: Theme.palette.textSubtle
-                                wrapMode: Text.Wrap
-                                maximumLineCount: 3
-                                elide: Text.ElideRight
-                                visible: text !== ""
                             }
                         }
                     }

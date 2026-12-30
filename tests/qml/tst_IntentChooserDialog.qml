@@ -572,6 +572,32 @@ TestCase {
         dlg.destroy();
     }
 
+    // Reading the panel is not choosing: a click in it stays in it. The area
+    // that absorbs the click fills the panel from outside its layout, since Qt
+    // warns about anchors on an item that a layout manages.
+    function test_a_click_in_the_details_does_not_choose() {
+        failOnWarning(/managed by a layout/);
+        var dlg = dialogComp.createObject(testCase);
+        dlg.detailsLookup = function (name) { return { moduleName: name, version: "1.0.0" }; };
+        dlg.openWith({ dispatchId: "d-10", intent: "wallet.send", requesterName: "chat_ui", providers: testCase.twoProviders });
+        waitForRendering(testCase);
+        dlg.toggleDetails("wallet_a");
+
+        var row = null, facts = null;
+        tryVerify(function () {
+            row = deepFind(dlg.contentItem, "intentProvider_wallet_a");
+            facts = deepFind(dlg.contentItem, "intentProviderFacts_wallet_a");
+            return row !== null && facts !== null && facts.visible && facts.height > 40;
+        }, 5000, "the panel is open");
+
+        mouseClick(facts, facts.width / 2, facts.height / 2);
+        verify(!row.highlighted, "a click in the panel leaves the choice alone");
+        mouseClick(row, 10, 10);
+        verify(row.highlighted, "a click on the row still chooses");
+
+        dlg.destroy();
+    }
+
     // How long the choice lasts travels with the answer, and only for a
     // provider the shell said may be remembered.
     function test_the_remember_option_travels_with_the_answer() {
