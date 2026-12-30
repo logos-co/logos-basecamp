@@ -1568,6 +1568,7 @@ PY
         intents-form-b-e2e-test = self.packages.${system}.intents-form-b-e2e-test;
         shutdown-test = self.packages.${system}.shutdown-test;
         launcher-end-test = self.packages.${system}.launcher-end-test;
+        launcher-views-test = self.packages.${system}.launcher-views-test;
         launcher-end-form-b-test = self.packages.${system}.launcher-end-form-b-test;
         launcher-waits-test = self.packages.${system}.launcher-waits-test;
         launcher-renew-test = self.packages.${system}.launcher-renew-test;
