@@ -297,6 +297,21 @@ private slots:
         QTRY_VERIFY(!chooser);
     }
 
+    // The next chooser comes once the one before it is closed, and not only the first of all.
+    void eachChooserHasItsTurn()
+    {
+        const QVariantList apps{QVariantMap{{QStringLiteral("moduleName"), QStringLiteral("wallet_ui")}}};
+        for (const char* id : {"c1", "c2", "c3"})
+            emit m_host->chooserRequested(QString::fromLatin1(id), QStringLiteral("wallet.send"), QStringLiteral("notes_ui"), apps);
+        for (const char* id : {"c1", "c2", "c3"}) {
+            QTRY_COMPARE(shown<logos::dialogs::TrustedIntentChooserDialog>().size(), 1);
+            auto* chooser = shown<logos::dialogs::TrustedIntentChooserDialog>().first();
+            QCOMPARE(chooser->dispatchId(), QString::fromLatin1(id));
+            chooser->close();   // by its own X
+        }
+        QTRY_COMPARE(shown<logos::dialogs::TrustedIntentChooserDialog>().size(), 0);
+    }
+
     // The app took it back a moment before, and the shell has not looked since.
     void aYesToARequestThatJustEndedIsAnsweredInWords()
     {

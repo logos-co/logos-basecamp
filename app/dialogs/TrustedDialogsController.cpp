@@ -227,6 +227,7 @@ TrustedDialogsController::TrustedDialogsController(MainUIBackend* backend,
                         });
                 connect(dlg, &TrustedIntentChooserDialog::cancelled, this,
                         [this](const QString& did) { m_backend->cancelIntentChooser(did); });
+                connect(dlg, &QDialog::finished, this, [this, dispatchId]() { m_backend->intentChooserClosed(dispatchId); });
                 trackAndOpen(dlg);
             });
 
